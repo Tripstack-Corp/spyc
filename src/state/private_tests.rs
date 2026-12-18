@@ -124,6 +124,14 @@ const AT_ANY_UMASK: &[&str] = &[
     "child_io::tests::a_childs_files_are_this_users_alone",
 ];
 
+/// The tests of the same that read what only Linux shows, a process's open
+/// files under `/proc`: a session jar's error file.
+#[cfg(target_os = "linux")]
+const AT_ANY_UMASK_LINUX: &[&str] =
+    &["pane::jar::session_start_tests::checks::a_session_jars_error_file_is_this_users_alone"];
+#[cfg(not(target_os = "linux"))]
+const AT_ANY_UMASK_LINUX: &[&str] = &[];
+
 /// Every directory spyc makes in its state directory is `0700` and every file
 /// `0600`, at whatever umask this process has.
 #[test]
@@ -171,6 +179,7 @@ fn private_at_umask(umask: &str) {
         .arg(std::env::current_exe().unwrap())
         .arg("--exact")
         .args(AT_ANY_UMASK)
+        .args(AT_ANY_UMASK_LINUX)
         .args(["--nocapture", "--test-threads=1"])
         .env(AT_UMASK, umask)
         .fork_output()
@@ -185,7 +194,7 @@ fn private_at_umask(umask: &str) {
         said.contains(&format!("at umask {umask}")),
         "the copy ran at another umask:\n{said}"
     );
-    let all = format!("{} passed", AT_ANY_UMASK.len());
+    let all = format!("{} passed", AT_ANY_UMASK.len() + AT_ANY_UMASK_LINUX.len());
     assert!(
         said.contains(&all),
         "the copy didn't run each test:\n{said}"

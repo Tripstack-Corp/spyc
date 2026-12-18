@@ -24,7 +24,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -247,16 +247,45 @@ fn start_jar(mut cfg: crate::state::Config, start: Start) -> anyhow::Result<()> 
     // A debug build's test can stop the jar here: its lock taken, its socket
     // not yet bound.
     crate::pause::at("lock-taken");
-    if cfg.socket.exists() {
-        if UnixStream::connect(&cfg.socket).is_ok() {
-            return Err(Answered(cfg.socket.clone()).into());
-        }
-        std::fs::remove_file(&cfg.socket)?;
-    }
+    clear_dead_socket(&cfg.socket)?;
+    crate::pause::at("stale-removed");
     let listener = UnixListener::bind(&cfg.socket)
         .with_context(|| format!("bind {}", cfg.socket.display()))?;
     std::fs::set_permissions(&cfg.socket, std::fs::Permissions::from_mode(0o600))?;
     jar::run(cfg, listener, start.token)
+}
+
+/// Make way for this jar's socket at `socket`, in the directory
+/// [`private_dir`] passed, with the name's lock held (#1742, the owner's
+/// ruling of 2026-12-10): a socket of this user's there that refuses a
+/// connection (`ECONNREFUSED`) is a dead jar's, and is removed. Only the
+/// lock's holder removes it, never through a link, and never opens the lock
+/// file again: closing any descriptor of it would let go of the lock.
+/// Anything else at the path refuses the start, naming it: a jar that
+/// answers, or a file that can't be told about.
+fn clear_dead_socket(socket: &Path) -> anyhow::Result<()> {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    let meta = match socket.symlink_metadata() {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e).with_context(|| format!("look at {}", socket.display())),
+    };
+    let uid = rustix::process::getuid().as_raw();
+    if !meta.file_type().is_socket() || meta.uid() != uid {
+        bail!(
+            "{} is no socket of uid {uid}'s (a link?); it stays, and the jar refuses to run",
+            socket.display()
+        );
+    }
+    match crate::client::reach_now(socket) {
+        Ok(()) => Err(Answered(socket.to_path_buf()).into()),
+        Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => std::fs::remove_file(socket)
+            .with_context(|| format!("remove the dead socket {}", socket.display())),
+        Err(e) => bail!(
+            "can't tell whether a jar listens on {} ({e}); it stays, and the jar refuses to run",
+            socket.display()
+        ),
+    }
 }
 
 /// A jar listens only in a directory that is this user's alone: anyone else
@@ -699,6 +728,99 @@ mod tests {
         assert!(
             Start::parse(&fine[..]).is_ok(),
             "premise: only the rows are wrong"
+        );
+    }
+
+    /// A private directory under `/tmp` for a test's socket (a socket's
+    /// path is short), removed when it is dropped.
+    struct SocketDir(PathBuf);
+
+    impl SocketDir {
+        fn new(name: &str) -> Self {
+            let dir = PathBuf::from(format!("/tmp/jar-clear-{}-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::DirBuilder::new()
+                .mode(0o700)
+                .create(&dir)
+                .expect("a directory");
+            Self(dir)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for SocketDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// #1742, the owner's ruling of 2026-12-10: a dead socket at the jar's
+    /// path, which refuses a connection, is removed.
+    #[test]
+    fn a_dead_socket_is_removed() {
+        let dir = SocketDir::new("dead");
+        let socket = dir.path().join("j.sock");
+        drop(UnixListener::bind(&socket).unwrap());
+        clear_dead_socket(&socket).expect("a dead socket is no one's");
+        assert!(socket.symlink_metadata().is_err(), "the dead socket stayed");
+        clear_dead_socket(&socket).expect("nothing there is no one's");
+    }
+
+    /// A socket something listens at is left, and the jar refuses to run.
+    #[test]
+    fn a_live_socket_is_left_and_refused() {
+        let dir = SocketDir::new("live");
+        let socket = dir.path().join("j.sock");
+        let _live = UnixListener::bind(&socket).unwrap();
+        let e = clear_dead_socket(&socket).expect_err("a live socket is someone's");
+        assert!(format!("{e:#}").contains("already listening"), "{e:#}");
+        assert!(
+            socket.symlink_metadata().is_ok(),
+            "a live socket was removed"
+        );
+    }
+
+    /// A connection turned away otherwise than refused (`EACCES` here: the
+    /// socket's mode lets no one connect) says nothing about a jar there:
+    /// the socket is left, and the refusal names it.
+    #[test]
+    fn a_socket_that_turns_a_connection_away_otherwise_is_left_and_named() {
+        let dir = SocketDir::new("eacces");
+        let socket = dir.path().join("j.sock");
+        let _live = UnixListener::bind(&socket).unwrap();
+        std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let e = clear_dead_socket(&socket).expect_err("a socket that can't be told about");
+        let said = format!("{e:#}");
+        assert!(
+            said.contains("can't tell") && said.contains(&socket.display().to_string()),
+            "{said}"
+        );
+        assert!(socket.symlink_metadata().is_ok(), "the socket was removed");
+    }
+
+    /// A link at the jar's path, to a dead socket, is removed neither itself
+    /// nor through: only a socket is.
+    #[test]
+    fn a_link_at_the_path_is_left_and_so_is_what_it_leads_to() {
+        let dir = SocketDir::new("link");
+        let socket = dir.path().join("j.sock");
+        let dead = dir.path().join("dead.sock");
+        drop(UnixListener::bind(&dead).unwrap());
+        std::os::unix::fs::symlink(&dead, &socket).unwrap();
+        let e = clear_dead_socket(&socket).expect_err("a link is no socket");
+        assert!(format!("{e:#}").contains("no socket"), "{e:#}");
+        assert!(
+            socket
+                .symlink_metadata()
+                .is_ok_and(|m| m.file_type().is_symlink()),
+            "the link was removed"
+        );
+        assert!(
+            dead.symlink_metadata().is_ok(),
+            "the socket it leads to was removed"
         );
     }
 }

@@ -24,6 +24,7 @@ on:
       - "src/mcp/**"
       - "src/state/sessions/**"
       - "src/app/detach.rs"
+      - "src/app/detach/**"
       - "src/app/session*.rs"
       - "src/app/jar_*.rs"
       - "src/app/orphan_jars.rs"

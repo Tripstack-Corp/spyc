@@ -1,7 +1,8 @@
 //! Why a new jar's start failed before the jar welcomed spyc (C11, #1473):
 //! a jar that ended after spyc's hello reached it may have started the
 //! tab's program, so its tab reads `[jar lost]`; one that ended before, or
-//! that doesn't speak this wire version, started nothing.
+//! that doesn't speak this wire version, started nothing. A session's
+//! start whose own jar exited says so here too, in the same words (#1742).
 
 use super::NoUsableJar;
 
@@ -56,11 +57,37 @@ pub(super) fn unwelcomed_after(e: &anyhow::Error, socket: &std::path::Path) -> a
 /// the tab: one that doesn't speak this wire version is no usable jar.
 pub(super) fn jar_ended(status: std::process::ExitStatus) -> anyhow::Error {
     if status.code() == Some(spyc_jar::cli::WIRE_NOT_SERVED) {
-        return NoUsableJar(format!(
-            "the tab's jar doesn't speak wire version {}",
-            spyc_jar::proto::VERSION
-        ))
-        .into();
+        let why = format!("the tab's jar {}", wire_not_spoken());
+        return NoUsableJar(why).into();
     }
     anyhow::anyhow!("the tab's jar ended before it answered: {status}")
+}
+
+/// What a jar that exits [`spyc_jar::cli::WIRE_NOT_SERVED`] is, in the words
+/// a tab's start and a session's both use.
+pub(super) fn wire_not_spoken() -> String {
+    format!("doesn't speak wire version {}", spyc_jar::proto::VERSION)
+}
+
+/// What to do about a jar that can't be used, as a tab's start
+/// ([`NoUsableJar`]) and a session's whose jar exits
+/// [`spyc_jar::cli::WIRE_NOT_SERVED`] both say.
+pub(super) const CHECK_INSTALL: &str = "Check spyc's installation: spyc-jar belongs beside spyc";
+
+/// A session's start whose own jar exited, as `status` says, and why, as
+/// `said`: one that doesn't speak this wire version is named so, with
+/// [`CHECK_INSTALL`].
+pub(super) fn didnt_start(
+    name: &str,
+    status: std::process::ExitStatus,
+    said: Option<String>,
+) -> anyhow::Error {
+    let why = said.map_or_else(String::new, |said| format!(": {said}"));
+    if status.code() == Some(spyc_jar::cli::WIRE_NOT_SERVED) {
+        let wire = wire_not_spoken();
+        return anyhow::anyhow!(
+            "{name}'s jar didn't start: it {wire} ({status}){why}. {CHECK_INSTALL}"
+        );
+    }
+    anyhow::anyhow!("{name}'s jar didn't start: it exited ({status}){why}")
 }

@@ -50,7 +50,9 @@ mod offsets;
 pub mod orphans;
 pub mod place;
 mod ps_name;
+mod refused;
 mod repaint;
+mod said;
 pub mod session;
 pub mod shutdown;
 pub mod snapshots;
@@ -95,6 +97,8 @@ mod refusal_tests;
 mod repaint_tests;
 #[cfg(test)]
 mod reply_tests;
+#[cfg(test)]
+mod session_start_tests;
 #[cfg(test)]
 mod start_tests;
 #[cfg(test)]
@@ -151,11 +155,8 @@ pub struct NoUsableJar(pub String);
 
 impl std::fmt::Display for NoUsableJar {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "no usable spyc-jar: {}. Check spyc's installation: spyc-jar belongs beside spyc",
-            self.0
-        )
+        let hint = welcome::CHECK_INSTALL;
+        write!(f, "no usable spyc-jar: {}. {hint}", self.0)
     }
 }
 

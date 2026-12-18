@@ -109,6 +109,10 @@ const REST_OF_FRAME: Duration = Duration::from_secs(3600);
 
 /// The least a connection waits for its welcome.
 const WELCOME_WAIT: Duration = Duration::from_secs(5);
+// spyc's `a_start_whose_jar_is_slow_to_welcome_is_not_called_taken_by_a_clock`
+// looks at 10 s, past this wait, or a start given up on at its end would
+// pass it.
+const _: () = assert!(WELCOME_WAIT.as_secs() < 10);
 
 impl Client {
     /// Connect to the jar at `socket` as `role`, presenting its `token`
@@ -137,12 +141,40 @@ impl Client {
         role: Role,
         wait: Duration,
         token: &[u8],
+        waiting: impl FnMut() -> bool,
+    ) -> anyhow::Result<(Self, Msg)> {
+        Self::reach(socket, role, wait, token)?.welcome_while(waiting)
+    }
+
+    /// [`Self::connect_while`], its connection tried without waiting, and
+    /// tried again while `waiting` holds, asked between tries: a socket
+    /// whose backlog is full takes a blocking connect on Linux for ever. Only
+    /// `waiting` ends the tries, never a count of them or a clock (#1742,
+    /// the owner's ruling of 2026-12-12); the clock only paces them.
+    pub fn connect_asking(
+        socket: &Path,
+        role: Role,
+        token: &[u8],
         mut waiting: impl FnMut() -> bool,
     ) -> anyhow::Result<(Self, Msg)> {
-        let mut client = Self::reach(socket, role, wait, token)?;
+        let stream = loop {
+            match connect_now(socket) {
+                Ok(stream) => break stream,
+                Err(e) if !waiting() => {
+                    return Err(anyhow::anyhow!("connect {}: {e}", socket.display()));
+                }
+                Err(_) => std::thread::sleep(CONNECT_RETRY),
+            }
+        };
+        Self::hello(stream, role, token)?.welcome_while(waiting)
+    }
+
+    /// The welcome on this connection, waited for as long as `waiting` says,
+    /// asked again after each [`WELCOME_WAIT`] of silence.
+    fn welcome_while(mut self, mut waiting: impl FnMut() -> bool) -> anyhow::Result<(Self, Msg)> {
         loop {
-            match client.recv(WELCOME_WAIT)? {
-                Some(w @ Msg::Welcome { .. }) => return Ok((client, w)),
+            match self.recv(WELCOME_WAIT)? {
+                Some(w @ Msg::Welcome { .. }) => return Ok((self, w)),
                 Some(Msg::Refused { reason, why }) => {
                     return Err(Refusal {
                         reason,
@@ -204,6 +236,12 @@ impl Client {
                 Err(_) => std::thread::sleep(CONNECT_RETRY),
             }
         };
+        Self::hello(stream, role, token)
+    }
+
+    /// A client on `stream`, a connection made, once it has said `hello` as
+    /// `role`.
+    fn hello(stream: UnixStream, role: Role, token: &[u8]) -> anyhow::Result<Self> {
         let client = Self {
             read: std::io::BufReader::with_capacity(1 << 16, stream.try_clone()?),
             timeout: None,
@@ -660,17 +698,19 @@ fn self_write(c: &Client) -> Arc<Mutex<UnixStream>> {
 /// is answered for without the hang a blocking connect has on Linux. A
 /// refusal says nothing on its own: macOS refuses a full backlog too.
 pub fn answers_now(socket: &Path) -> bool {
+    reach_now(socket).is_ok()
+}
+
+/// A connection to `socket` tried at once, as [`answers_now`] tries it: why
+/// it failed, when it did. `ConnectionRefused` is `ECONNREFUSED`: nothing
+/// listens there, or (on macOS) its backlog is full.
+pub fn reach_now(socket: &Path) -> io::Result<()> {
     use rustix::net::{AddressFamily, SocketAddrUnix, SocketType};
-    let Ok(addr) = SocketAddrUnix::new(socket) else {
-        return false;
-    };
-    let Ok(sock) = rustix::net::socket(AddressFamily::UNIX, SocketType::STREAM, None) else {
-        return false;
-    };
-    if rustix::io::ioctl_fionbio(&sock, true).is_err() {
-        return false;
-    }
-    rustix::net::connect(&sock, &addr).is_ok()
+    let addr = SocketAddrUnix::new(socket)?;
+    let sock = rustix::net::socket(AddressFamily::UNIX, SocketType::STREAM, None)?;
+    rustix::io::ioctl_fionbio(&sock, true)?;
+    rustix::net::connect(&sock, &addr)?;
+    Ok(())
 }
 
 /// A jar [`Client::connect`] couldn't reach before its wait ran out: no
@@ -689,6 +729,33 @@ impl std::fmt::Display for Unreached {
 }
 
 impl std::error::Error for Unreached {}
+
+/// A connection to `socket` tried at once, as [`reach_now`] tries it, and
+/// kept: one that would wait (a full backlog, on Linux) fails with
+/// `WouldBlock`. The stream waits on its reads and writes as any other.
+fn connect_now(socket: &Path) -> io::Result<UnixStream> {
+    use rustix::net::{AddressFamily, SocketAddrUnix, SocketType};
+    let addr = SocketAddrUnix::new(socket)?;
+    // Close-on-exec, so a child started meanwhile doesn't keep the
+    // connection: at once on Linux, straight after elsewhere.
+    #[cfg(target_os = "linux")]
+    let sock = rustix::net::socket_with(
+        AddressFamily::UNIX,
+        SocketType::STREAM,
+        rustix::net::SocketFlags::CLOEXEC,
+        None,
+    )?;
+    #[cfg(not(target_os = "linux"))]
+    let sock = {
+        let sock = rustix::net::socket(AddressFamily::UNIX, SocketType::STREAM, None)?;
+        rustix::io::fcntl_setfd(&sock, rustix::io::FdFlags::CLOEXEC)?;
+        sock
+    };
+    rustix::io::ioctl_fionbio(&sock, true)?;
+    rustix::net::connect(&sock, &addr)?;
+    rustix::io::ioctl_fionbio(&sock, false)?;
+    Ok(UnixStream::from(sock))
+}
 
 /// Whether a refused connect to `socket` means its jar has gone: nothing
 /// holds its lock, so no jar runs there, and trying again would only wait

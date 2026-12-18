@@ -8,9 +8,9 @@
 pub(super) const KEPT: &[(&str, &str, &str)] = &[
     (
         "src/pane/jar/session.rs",
-        "std::fs::remove_file(&socket)",
-        "a stale socket: the jar that bound it has ended, and it says where \
-         nothing runs",
+        "let _starting = starting(&sessions, place.hold.saturating_mul(2), &mut notes)?;",
+        "the start lock's empty file, which no later spyc reads to find or take a \
+         session",
     ),
     (
         "src/pane/jar/session.rs",
@@ -26,10 +26,11 @@ pub(super) const KEPT: &[(&str, &str, &str)] = &[
     ),
     (
         "src/pane/jar/session.rs",
-        "super::tokens::forget(place, &socket);",
+        "give_back_token(place, &socket, prior.as_ref());",
         "the session's jar didn't come up (it failed to spawn, exited, or wasn't \
-         live in time and was killed), so the handover stays where it is and \
-         the token goes with that jar",
+         live in time and was killed), or another's is bound at the name, so the \
+         handover stays where it is: the token goes with that jar, and the token \
+         file holds what it held before the start",
     ),
 ];
 
@@ -42,7 +43,7 @@ pub(super) const PROBES: &[(&str, &str)] = &[
         "let _ = crate::state::sessions::save_session_durably(&self.build_manifest());",
     ),
     (
-        "src/app/project_move.rs",
+        "src/app/project_move/moved_start.rs",
         "let _ = crate::state::sessions::save_session_durably(saved);",
     ),
 ];
@@ -95,11 +96,11 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
          not a `PtyHost`",
     ),
     (
-        "src/app/project_move.rs",
+        "src/app/project_move/moved_start.rs",
         "start_moved_session",
         "drop",
-        "`.map(drop)` drops the session jar's socket path `session::start` returns, \
-         not a `PtyHost`",
+        "`.map(drop)` drops the session jar's socket path `session::start_noting` \
+         returns, not a `PtyHost`",
     ),
     (
         "src/fs/disk_tree.rs",
@@ -447,13 +448,13 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "watches spyc's own jar for a terminal: it reads, and writes nothing",
     ),
     (
-        "src/pane/jar/session.rs",
+        "src/pane/jar/session/own_link.rs",
         "wait_for_link",
         false,
         "links to spyc's own jar while spyc waits for it at its start: it connects and reads, and writes nothing",
     ),
     (
-        "src/pane/jar/session.rs",
+        "src/pane/jar/session/own_link.rs",
         "hear",
         false,
         "hears ^C and a terminate signal while spyc waits for its own jar at its start: it writes nothing",
@@ -1042,6 +1043,12 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/pane/jar/session.rs",
+        "starting",
+        "makes the empty lock file session jar starts take, which no later spyc reads to find \
+         or take a session",
+    ),
+    (
+        "src/pane/jar/session.rs",
         "forget_name",
         "removes the name an ended session went by: in `session::start` before a new jar binds \
          its address (in KEPT), and in the sweep, never inside a step of a handover",
@@ -1145,6 +1152,11 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     (
         "src/state/event_log.rs",
         "carry",
+        "the session's event log, which says where no program runs",
+    ),
+    (
+        "src/state/event_log.rs",
+        "back",
         "the session's event log, which says where no program runs",
     ),
     (

@@ -73,6 +73,31 @@ pub(super) struct PendingScopeWait {
     pub(super) reply: std::sync::mpsc::Sender<crate::mcp_cmd::McpResponse>,
 }
 
+/// One `^d`'s handover, from its ask to the handover once its session jar
+/// is bound: what it carries across the names it tries and the starts it
+/// waits on.
+#[derive(Default)]
+pub(super) struct HandoverState {
+    /// `^d` in a plain spyc, for the loop to save the session and start its
+    /// jar before it hands over (`App::prepare_handover`).
+    pub(super) asked: bool,
+    /// `^d`'s session jar is starting on a worker (`App::prepare_handover`).
+    pub(super) starting: bool,
+    /// How many names this `^d` found another session's jar bound at.
+    pub(super) names_taken: u8,
+    /// Set when the user stops waiting for the start's jar, which it then
+    /// ends; a new one for each start.
+    pub(super) stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Whether the start said its jar hasn't answered, so `^d` again stops
+    /// waiting.
+    pub(super) slow: bool,
+    /// The name the session went by before this `^d` took another, which
+    /// it goes by again when the `^d` stays.
+    pub(super) first_name: Option<String>,
+    /// A handover, for `lib.rs` once the loop ends.
+    pub(super) handover: Option<super::detach::Handover>,
+}
+
 /// MVU Phase 5: the **Runtime** cluster — IO handles (channels, worker
 /// endpoints, pty hosts, threads) held disjointly from the domain Model
 /// (`App.state`) and the render/derived `ViewState`. Fields migrate in
@@ -118,15 +143,12 @@ pub(super) struct Runtime {
     /// (`orphan_jars`).
     pub(super) inputs_read: std::sync::Arc<std::sync::atomic::AtomicU64>,
     pub(super) inputs_handled: u64,
-    /// `^d` in a plain spyc, for the loop to save the session and start its
-    /// jar before it hands over (`App::prepare_handover`).
-    pub(super) handover_asked: bool,
-    /// `^d`'s session jar is starting on a worker (`App::prepare_handover`).
-    pub(super) handover_starting: bool,
+    /// `^d`'s handover ([`HandoverState`]).
+    pub(super) handover_state: HandoverState,
     /// Where that worker's start lands.
-    pub(super) handover_starts: Landing<super::detach::HandoverStart>,
-    /// A handover, for `lib.rs` once the loop ends.
-    pub(super) handover: Option<super::detach::Handover>,
+    pub(super) handover_starts: Landing<super::landing::Progress<super::detach::HandoverStart>>,
+    /// The id of the save the `^d` that started this spyc made.
+    pub(super) handed_save: Option<u64>,
     /// `:upgrade`, for the loop to look for the new binary.
     pub(super) upgrade_pending: bool,
     /// The binary spyc started from, to tell a new install (`:upgrade`).
@@ -328,7 +350,9 @@ pub(super) struct Runtime {
     /// What each look at a tab's jar came to: the tab's id and label too.
     pub(super) jar_upgrade_results: Landing<(String, String, super::jar_upgrades::Looked)>,
     /// A detached project's session jar, started or not (`project_move`).
-    pub(super) moved_starts: Landing<super::project_move::MovedStart>,
+    pub(super) moved_starts: Landing<super::landing::Progress<super::project_move::MovedStart>>,
+    /// Those starts still waited for, each with its stop.
+    pub(super) moved_waits: Vec<super::project_move::MovedWait>,
     /// Another session's spyc, asked to let its session go (`:attach project`).
     pub(super) attach_releases: Landing<super::project_move::Released>,
     /// This spyc let its session go to another (`spyc/release`): it saves
@@ -441,8 +465,6 @@ impl Runtime {
         mcp_cmd_rx: Option<std::sync::mpsc::Receiver<crate::mcp_cmd::McpRequest>>,
         active: super::state::ProjectId,
     ) -> Self {
-        let mut projects = std::collections::HashMap::new();
-        projects.insert(active, ProjectRuntime::default());
         Self {
             git_result_rx,
             git_worker_tx,
@@ -458,10 +480,9 @@ impl Runtime {
             detach_pending: false,
             inputs_read: std::sync::Arc::default(),
             inputs_handled: 0,
-            handover_asked: false,
-            handover_starting: false,
+            handover_state: HandoverState::default(),
+            handed_save: None,
             handover_starts: Landing::default(),
-            handover: None,
             upgrade_pending: false,
             started_from: None,
             loop_wake: std::sync::Arc::default(),
@@ -473,7 +494,7 @@ impl Runtime {
             scope_waiters: Vec::new(),
             cooking: super::cooking::Cooking::default(),
             cooking_since: None,
-            projects,
+            projects: std::collections::HashMap::from([(active, ProjectRuntime::default())]),
             active,
             lua: None,
             lua_registry: lua::LuaRegistry::default(),
@@ -514,6 +535,7 @@ impl Runtime {
             jar_upgrades: super::jar_upgrades::JarUpgrades::default(),
             jar_upgrade_results: Landing::default(),
             moved_starts: Landing::default(),
+            moved_waits: Vec::new(),
             attach_releases: Landing::default(),
             released: false,
             release_on_quit: None,

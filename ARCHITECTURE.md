@@ -1430,6 +1430,63 @@ then the tab waits instead of saying who owns it. The spyc a `:detach` leaves
 runs on, and owns a moved jar again only through an `:attach`, which has the
 moved spyc let its jars go first.
 
+<!-- SPYC-TRAP: session-bound-by-its-own-jar -->
+A session goes by a name once its own jar is bound at `sessions/<NAME>.sock`
+(#1742), so `session::start` counts a start as its own only when the jar
+holding the name's lock is, by pid and start, the one this start spawned
+(`F_GETLK` names the holder), and the jar it reaches there is, by the
+kernel's peer pid, that one. Whose jar holds a name is told from facts, never
+from a clock (the owner's ruling): the start's own jar exited means it didn't
+start, said with how it exited; a live holder that isn't its jar means taken;
+a holder that can't be read means it can't tell, and refuses without taking
+another name. A jar that never answers is waited for with no time limit:
+after a few seconds `^d` says so, and `^d` again ends the start's own jar by
+its pid. Read from a clock instead, a slow welcome, or a jar that bound and
+died before its welcome, was called another session's, and `^d` renamed away
+for nothing. Every start in a sessions
+directory holds `starting.lock`, a `flock`, from its look at the
+name until then. Two `^d` under one name at once each found the name free,
+each saved its token over the other's, and each took the jar that bound first
+for its own: one spyc let its tabs go into a session that wasn't its own. A
+start whose jar isn't the one bound is `NameTaken`: it ends its jar, and while
+the token file still holds the token it saved, puts back what the file held
+before, which a starter that skipped the lock may have kept for the jar bound
+there. `^d` then takes another name and starts again, going back to its first
+name once eight have been refused. A session that leaves a name another goes by
+leaves that name's event log too: its lines stay where both sessions wrote
+them. A `^d` trying another name writes that name's log from what the session
+holds, which the spyc in its jar reads back; when the try fails, what it noted
+meanwhile goes to the log it had, and the tried name's log goes. Read back
+from a shared log, the session's own lines came twice, and its try's lines
+stayed in a log no session went by. Who holds a name's lock is asked as a
+reader would ask (`F_RDLCK`), so a process only reading it (`lock::state`,
+as every spyc's launch reads every session's) is never taken for a jar.
+spyc's own check before a start removes nothing at the name, whether the
+name's lock is free or its lock file is missing (a crash's, whose lock file a
+cleaner of `$TMPDIR` took, or a jar's from before the lock). A socket there
+that refuses a connection (`ECONNREFUSED`) is a dead jar's: the start goes
+on, and its jar removes the socket once it holds the name's lock, only a
+socket, never through a link, in its own private directory, and without
+opening the lock file again, since closing any descriptor of it lets go of
+an `fcntl` lock. Only the lock's holder removes, so another spyc's check
+never removes a socket a jar has bound, nor anything a link at the name
+leads to. With the lock free, spyc's check doesn't connect: a jar ending
+lets go of its lock a moment before its socket closes, so a dead jar's
+socket may still answer then, and a start right after it was refused as
+taken. Anything else at the name (a link, a file that isn't a socket, a
+directory open to others, with no lock file any answer but a refusal) can't
+be told, and the refusal names the path. macOS refuses a full backlog too, so there a jar from before the
+lock that isn't accepting reads as dead; every jar since R32b has its lock
+file, kept fresh while it lives. Once its own jar holds the name's lock, a
+start connects to the socket at the name without waiting, and tries again
+until the connection is made, its jar ends or the person stops the start
+(`^d`): a listener whose backlog is full, bound there by another after the
+start began, takes a blocking connect on Linux for ever. No count of tries
+and no clock gives that connection up; a clock only paces the tries. The spyc a `^d` starts restores the save that `^d` made, by its id
+(`--handed-over-session`), not the newest under the name, which the other
+`^d` saved under too. Nothing reports a wrong answer here: each spyc
+believes it has detached.
+
 Both orders are checked by crashing spyc, not by reading the code: a debug
 build ends itself with `SIGKILL` at a named point after each write and each
 jar let go in these handovers when `SPYC_HANDOVER_FAULT` names it

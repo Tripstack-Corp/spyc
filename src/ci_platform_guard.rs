@@ -109,6 +109,7 @@ fn jar_changes() -> Vec<String> {
         "src/app/orphan_jars.rs".to_string(),
         "src/app/jar_info.rs".to_string(),
         "src/app/detach.rs".to_string(),
+        "src/app/detach/upgrade.rs".to_string(),
         "src/patience.rs".to_string(),
         "Cargo.lock".to_string(),
     ];

@@ -111,6 +111,62 @@ fn open_lock(socket: &Path, user: u32) -> Opened {
     }
 }
 
+/// Who holds a jar's lock, as the kernel says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Holder {
+    /// No lock file: no jar has taken its lock there.
+    Missing,
+    /// The file is there and nothing holds it.
+    Free,
+    /// The process with this pid holds it.
+    Held(u32),
+    /// Who holds it can't be read, or what is at its path is no lock file
+    /// of this user's: a link, a FIFO, a directory, another user's file.
+    Unreadable,
+}
+
+/// Who holds the lock of the jar at `socket`, as `F_GETLK` names it.
+///
+/// `F_GETLK` names the holder without taking the lock, so a jar starting
+/// meanwhile isn't held up. It asks as a reader would (`F_RDLCK`), so only
+/// a jar's exclusive lock is named: a reader's (`state`'s, for its moment)
+/// holds no jar. The file is opened as [`state`] opens it: without following
+/// a link or waiting, since an open of a FIFO there to read would wait for a
+/// writer. A link at the lock path, or anything there but a regular file of
+/// this user's (another user's file included), reads `Unreadable`.
+///
+/// Never call it from a jar's own process: closing any descriptor of the
+/// file lets go of the process's lock on it.
+pub fn holder(socket: &Path) -> Holder {
+    holder_for(socket, rustix::process::getuid().as_raw())
+}
+
+/// [`holder`], reading only a lock file of `user`'s.
+fn holder_for(socket: &Path, user: u32) -> Holder {
+    use nix::fcntl::{FcntlArg, fcntl};
+    use nix::libc;
+    let file = match open_lock(socket, user) {
+        Opened::Lock(file) => file,
+        Opened::Missing => return Holder::Missing,
+        Opened::Unreadable => return Holder::Unreadable,
+    };
+    let mut asked = libc::flock {
+        l_type: libc::F_RDLCK as libc::c_short,
+        l_whence: libc::SEEK_SET as libc::c_short,
+        l_start: 0,
+        l_len: 0,
+        l_pid: 0,
+    };
+    match fcntl(&file, FcntlArg::F_GETLK(&mut asked)) {
+        Ok(_) if asked.l_type == libc::F_UNLCK as libc::c_short => Holder::Free,
+        Ok(_) => u32::try_from(asked.l_pid)
+            .ok()
+            .filter(|pid| *pid != 0)
+            .map_or(Holder::Unreadable, Holder::Held),
+        Err(_) => Holder::Unreadable,
+    }
+}
+
 /// The lock this process took, when it took one. A jar that crossed an
 /// upgrade's `exec` holds its lock through a descriptor it can't name, and
 /// has `None` here until it makes the file again.
@@ -378,6 +434,121 @@ mod tests {
             state_for(&socket, me.wrapping_add(1)),
             LockState::Unknown,
             "another user's file at the lock's path was read as a lock"
+        );
+    }
+
+    /// The test below, by its name, for the holder tests to run in a process
+    /// of its own; and what tells it the lock file to hold.
+    const LOCK_HOLDER: &str = "lock::tests::a_lock_holder_in_a_process_of_its_own";
+    const HOLD: &str = "SPYC_JAR_TEST_HOLD_LOCK";
+
+    /// Run by [`Holding`] in a process of its own: holds the exclusive lock
+    /// on the file `HOLD` names, as a jar does, until its input ends.
+    #[test]
+    #[ignore = "run by the holder tests, in a process of its own"]
+    fn a_lock_holder_in_a_process_of_its_own() {
+        use std::io::Read as _;
+        let Some(at) = std::env::var_os(HOLD).map(PathBuf::from) else {
+            return;
+        };
+        let file = OpenOptions::new().read(true).write(true).open(&at).unwrap();
+        rustix::fs::fcntl_lock(&file, FlockOperation::LockExclusive).unwrap();
+        std::fs::write(ready(&at), b"").unwrap();
+        let _ = std::io::stdin().read_to_end(&mut Vec::new());
+    }
+
+    fn ready(at: &Path) -> PathBuf {
+        let mut ready = at.as_os_str().to_owned();
+        ready.push(".ready");
+        ready.into()
+    }
+
+    /// Another process holding the lock of the jar at a socket, its file made
+    /// there, as a jar holds it; it lets go and is reaped when dropped.
+    struct Holding(std::process::Child);
+
+    impl Holding {
+        fn at(socket: &Path) -> Self {
+            let at = path(socket);
+            std::fs::write(&at, b"").unwrap();
+            let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    LOCK_HOLDER,
+                    "--exact",
+                    "--ignored",
+                    "--test-threads=1",
+                    "-q",
+                ])
+                .env(HOLD, &at)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            let mut holding = Self(child);
+            crate::patience::until(
+                "the holder to take the lock",
+                Duration::from_millis(20),
+                || {
+                    let ended = holding.0.try_wait().unwrap();
+                    assert!(ended.is_none(), "the holder ended first: {ended:?}");
+                    ready(&at).exists()
+                },
+            );
+            holding
+        }
+
+        fn pid(&self) -> u32 {
+            self.0.id()
+        }
+    }
+
+    impl Drop for Holding {
+        fn drop(&mut self) {
+            drop(self.0.stdin.take());
+            let _ = self.0.wait();
+        }
+    }
+
+    /// #1742: `holder` opens a lock file as `state` does, so a link at the
+    /// lock path is no lock, even to a file a jar holds: it reads
+    /// `Unreadable`, never that jar's pid.
+    #[test]
+    fn a_link_at_the_lock_path_to_a_held_lock_reads_unreadable() {
+        let tmp = Tmp::new("held-link");
+        let real = tmp.socket("real");
+        let jar = Holding::at(&real);
+        assert_eq!(
+            holder(&real),
+            Holder::Held(jar.pid()),
+            "premise: the file the link leads to is held"
+        );
+        let socket = tmp.socket("jar");
+        std::os::unix::fs::symlink(path(&real), path(&socket)).unwrap();
+        assert_eq!(
+            holder(&socket),
+            Holder::Unreadable,
+            "a link at the lock's path was followed to its holder"
+        );
+    }
+
+    /// #1742: a held lock file of another user's says nothing of this user's
+    /// jar: `Unreadable`, never held or free. The file is this test's, read
+    /// as if by the next user up.
+    #[test]
+    fn a_held_lock_file_of_another_users_reads_unreadable() {
+        let tmp = Tmp::new("held-theirs");
+        let socket = tmp.socket("jar");
+        let jar = Holding::at(&socket);
+        let me = rustix::process::getuid().as_raw();
+        assert_eq!(
+            holder_for(&socket, me),
+            Holder::Held(jar.pid()),
+            "premise: read by its owner, it is held"
+        );
+        assert_eq!(
+            holder_for(&socket, me.wrapping_add(1)),
+            Holder::Unreadable,
+            "another user's held file at the lock's path was read as a lock"
         );
     }
 

@@ -66,7 +66,7 @@ fn a_lua_request_landing_while_the_sessions_jar_starts_is_dropped() {
         .unwrap();
         crate::state::with_config_root(&config, || app.apply_lua_binding("narrow"));
         // `^d`'s handover under way: its session jar starting.
-        app.runtime.handover_starting = true;
+        app.runtime.handover_state.starting = true;
         let mut patience = crate::patience::Patience::new(
             "the wait in a_lua_request_landing_while_the_sessions_jar_starts_is_dropped",
         );

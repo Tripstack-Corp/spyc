@@ -102,6 +102,15 @@ impl<T> Landing<T> {
     }
 }
 
+/// What a worker that may have to wait lands: that it waits, or that what
+/// it waits on hasn't answered after the seconds given, which the loop shows
+/// while it does, then what it returns.
+pub enum Progress<T> {
+    Waiting,
+    Slow(u64),
+    Done(T),
+}
+
 impl super::App {
     /// Flash the newest panic noted off the UI thread ([`crate::take_worker_panics`]),
     /// with a count of any older ones. Whether one was shown.

@@ -26,13 +26,19 @@
 //! restarted in that jar read it. A name another running session goes by, or
 //! has for its address, is refused, so `spyc attach NAME` means one.
 
+mod adopted_name;
+
 use anyhow::Context;
 
 use super::App;
+use super::landing::Progress;
+
+mod start_notes;
 use super::proc::ForegroundExec;
 use super::tasks::TaskStatus;
 use crate::Tui;
 use crate::handover_fault::{self, Point};
+use start_notes::HandoverNotes;
 
 /// A handover, left for `lib.rs` once the loop ends: the session is saved
 /// and, for `^d`, its jar runs.
@@ -71,48 +77,27 @@ pub(super) struct HandoverStart {
     name: String,
     exe: std::path::PathBuf,
     saved: SavedReleased,
-    started: Result<(), String>,
+    started: Result<(), Refused>,
 }
 
-/// The binary spyc runs from, as it was when spyc started: an install puts a
-/// new file at the path, with another inode or a later modification time.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BinaryStamp {
-    path: std::path::PathBuf,
-    inode: u64,
-    modified: Option<std::time::SystemTime>,
+/// Why `^d`'s session jar didn't start.
+pub(super) enum Refused {
+    /// Another session's jar is bound at the name (`session::NameTaken`):
+    /// the session takes another and starts again.
+    NameTaken,
+    /// Anything else: spyc stays, its tabs with it.
+    Failed(String),
 }
 
-impl BinaryStamp {
-    /// The file at `path` now.
-    pub fn of(path: &std::path::Path) -> Option<Self> {
-        use std::os::unix::fs::MetadataExt;
-        let meta = std::fs::metadata(path).ok()?;
-        Some(Self {
-            path: path.to_path_buf(),
-            inode: meta.ino(),
-            modified: meta.modified().ok(),
-        })
-    }
+/// How many names `^d` starts its session's jar under in turn, each after
+/// the first taken because another session's jar was bound at the one
+/// before: more than one only when sessions start at the same moment.
+const NAME_TRIES: u8 = 8;
 
-    /// The binary spyc runs from, now.
-    pub fn installed() -> Option<Self> {
-        crate::paths::installed_spyc()
-            .ok()
-            .and_then(|p| Self::of(&p))
-    }
-
-    /// Whether `now` is another file than this one: a new install.
-    pub fn replaced_by(&self, now: &Self) -> bool {
-        self.inode != now.inode || self.modified != now.modified
-    }
-}
-
-/// `:upgrade`: hand the session to the spyc installed since this one started.
-pub(super) const fn cmd_upgrade(app: &mut App, _args: &str) -> Vec<super::Effect> {
-    app.runtime.upgrade_pending = true;
-    Vec::new()
-}
+mod upgrade;
+pub use upgrade::BinaryStamp;
+pub(super) use upgrade::cmd_upgrade;
+use upgrade::upgrade_args;
 
 impl App {
     /// Quit, or with `detach`, detach: the keys and commands that leave spyc.
@@ -122,6 +107,12 @@ impl App {
         } else {
             self.request_quit();
         }
+    }
+
+    /// The id of the save a `^d` handed this spyc, its own jar's
+    /// ([`HANDED_OVER_SESSION`]).
+    pub const fn set_handed_save(&mut self, id: Option<u64>) {
+        self.runtime.handed_save = id;
     }
 
     /// `^d` / `:detach`.
@@ -134,7 +125,7 @@ impl App {
             self.state.flash_error(why);
             return;
         }
-        self.runtime.handover_asked = true;
+        self.runtime.handover_state.asked = true;
     }
 
     /// Why `^d` in a plain spyc would be refused, when it would.
@@ -168,13 +159,22 @@ impl App {
     /// stays, its tabs its own, and says why.
     pub(super) fn prepare_handover(&mut self) {
         let _step = crate::handover_fault::step();
-        let Some(name) = self.state.session_name.clone() else {
+        let Some(mut name) = self.state.session_name.clone() else {
             return;
         };
-        if self.runtime.handover_starting {
+        if self.runtime.handover_state.starting {
             self.state
                 .flash_info(format!("detach: {name}'s jar is starting"));
             return;
+        }
+        self.runtime
+            .handover_state
+            .first_name
+            .get_or_insert_with(|| name.clone());
+        // Bound by another session's jar already: never saved under it, where
+        // that session's spyc could take this save for its own.
+        if self.name_bound_elsewhere(&name) {
+            name = self.take_unbound_name(&name);
         }
         let ready = crate::paths::installed_spyc().and_then(|exe| {
             let cwd = std::env::current_dir().context("spyc's directory")?;
@@ -182,7 +182,7 @@ impl App {
         });
         let (exe, cwd) = match ready {
             Ok(ready) => ready,
-            Err(e) => return self.state.flash_error(refused_detach(&e)),
+            Err(e) => return self.handover_stays(&e),
         };
         // SPYC-TRAP(handover-ready-before-release): saved, synced, and its jar
         // running before any jar is let go; a failure of either stays here.
@@ -190,51 +190,89 @@ impl App {
             Ok(saved) => saved,
             Err(e) => {
                 let e = anyhow::Error::new(e).context(format!("{name} wasn't saved"));
-                return self.state.flash_error(refused_detach(&e));
+                return self.handover_stays(&e);
             }
         };
         // Noted before the jar starts, its spyc writing to the same log: the
         // log tells the handover in the order it happens. A start that fails
         // is noted after it, as spyc stays.
         self.state.note_event(&format!(
-            "detached: spyc moves into {name}'s own jar, its tabs running on"
+            "detach: starting {name}'s own jar for spyc to move into, its tabs running on"
         ));
+        self.try_event_log(&name);
         self.flush_events();
         let size = crossterm::terminal::size().map_or((24, 80), |(cols, rows)| (rows, cols));
         let results = self
             .runtime
             .handover_starts
             .sender_waking(self.loop_waker(super::Wake::PaneStart));
+        let waits = self
+            .runtime
+            .handover_starts
+            .sender_waking(self.loop_waker(super::Wake::PaneStart));
         let (named, at, kept) = (name.clone(), exe.clone(), saved.clone());
         let place = self.runtime.jar_place.clone();
+        self.runtime.handover_state.stop = std::sync::Arc::default();
+        self.runtime.handover_state.slow = false;
+        let notes = HandoverNotes {
+            waits,
+            stop: std::sync::Arc::clone(&self.runtime.handover_state.stop),
+        };
         super::landing::spawn_worker(
             results,
             move || {
                 let _step = crate::handover_fault::step();
-                let started =
-                    crate::pane::jar::session::start(place, &named, handover_argv(&at), &cwd, size)
-                        .map(drop)
-                        .map_err(|e| format!("{e:#}"));
+                let started = crate::pane::jar::session::start_noting(
+                    place,
+                    &named,
+                    handover_argv(&at, Some(kept.id())),
+                    &cwd,
+                    size,
+                    notes,
+                )
+                .map(drop)
+                .map_err(|e| {
+                    if e.is::<crate::pane::jar::session::NameTaken>() {
+                        Refused::NameTaken
+                    } else {
+                        Refused::Failed(format!("{e:#}"))
+                    }
+                });
                 if started.is_ok() {
                     handover_fault::reached(Point::DetachJarStarted);
                 }
-                HandoverStart {
+                Progress::Done(HandoverStart {
                     name: named,
                     exe: at,
                     saved: kept,
                     started,
-                }
+                })
             },
-            move |why| HandoverStart {
-                name,
-                exe,
-                saved,
-                started: Err(why),
+            move |why| {
+                Progress::Done(HandoverStart {
+                    name,
+                    exe,
+                    saved,
+                    started: Err(Refused::Failed(why)),
+                })
             },
         );
-        self.runtime.handover_starting = true;
+        self.runtime.handover_state.starting = true;
+        let starting = self.state.session_name.clone().unwrap_or_default();
+        let renamed = self
+            .handover_renamed()
+            .map_or_else(String::new, |(renamed, _)| renamed);
         self.state
-            .flash_progress("detach: starting the session's own jar");
+            .flash_progress(format!("detach: {renamed}starting {starting}'s own jar"));
+    }
+
+    /// The rename `^d` made, as its progress says it, with the name it took
+    /// instead: each progress flash says it, a flash of its own being gone at
+    /// once.
+    fn handover_renamed(&self) -> Option<(String, String)> {
+        let first = self.runtime.handover_state.first_name.as_deref()?;
+        let name = self.state.session_name.as_deref()?;
+        (first != name).then(|| (format!("{first} is another session's; "), name.to_string()))
     }
 
     /// `^d`'s session jar has started, its spyc running and waiting for this
@@ -244,23 +282,57 @@ impl App {
     pub(crate) fn apply_handover_starts(&mut self) -> bool {
         let landed = self.runtime.handover_starts.drain();
         let drawn = !landed.is_empty();
-        for HandoverStart {
-            name,
-            exe,
-            saved,
-            started,
-        } in landed
-        {
-            self.runtime.handover_starting = false;
+        for landed in landed {
+            let HandoverStart {
+                name,
+                exe,
+                saved,
+                started,
+            } = match landed {
+                Progress::Done(start) => start,
+                Progress::Waiting => {
+                    self.note_handover_waiting();
+                    continue;
+                }
+                Progress::Slow(secs) => {
+                    self.note_handover_slow(secs);
+                    continue;
+                }
+            };
+            self.runtime.handover_state.starting = false;
+            self.runtime.handover_state.slow = false;
             self.state.clear_progress_flash();
-            if let Err(why) = started {
-                self.keep_session();
-                self.state
-                    .flash_error(refused_detach(&anyhow::anyhow!("{why}")));
-                continue;
+            match started {
+                Ok(()) => {}
+                // A session goes by a name once its jar is bound there
+                // (#1742): another's was, so this one takes another.
+                Err(Refused::NameTaken)
+                    if self.runtime.handover_state.names_taken + 1 < NAME_TRIES =>
+                {
+                    self.runtime.handover_state.names_taken += 1;
+                    self.runtime
+                        .handover_state
+                        .first_name
+                        .get_or_insert_with(|| name.clone());
+                    self.back_event_log();
+                    self.take_unbound_name(&name);
+                    self.prepare_handover();
+                    continue;
+                }
+                Err(why) => {
+                    let why = match why {
+                        Refused::NameTaken => format!("{name} already runs in a jar of its own"),
+                        Refused::Failed(why) => why,
+                    };
+                    self.handover_stays(&anyhow::anyhow!("{why}"));
+                    self.keep_session();
+                    continue;
+                }
             }
+            self.runtime.handover_state.names_taken = 0;
+            self.runtime.handover_state.first_name = None;
             self.runtime.released = true;
-            self.runtime.handover = Some(Handover {
+            self.runtime.handover_state.handover = Some(Handover {
                 name,
                 in_place: false,
                 exe,
@@ -271,17 +343,6 @@ impl App {
         drawn
     }
 
-    /// Whether input is dropped while `^d`'s session jar starts: the spyc it
-    /// starts restores the session as saved, so nothing may change it
-    /// meanwhile. The loop still draws and answers agents.
-    pub(super) fn input_held_for_handover(&mut self) -> bool {
-        if self.runtime.handover_starting {
-            self.state
-                .flash_progress("detach: starting the session's own jar; keys are dropped");
-        }
-        self.runtime.handover_starting
-    }
-
     /// An MCP call refused while `^d`'s session jar starts: one that changes
     /// what the session keeps, which the spyc there restores as saved, or
     /// ends it. The agent asks again once spyc is in its jar.
@@ -289,7 +350,7 @@ impl App {
         &self,
         command: &crate::mcp_cmd::McpCommand,
     ) -> Option<crate::mcp_cmd::McpResponse> {
-        (self.runtime.handover_starting && command.changes_the_session()).then(|| {
+        (self.runtime.handover_state.starting && command.changes_the_session()).then(|| {
             crate::mcp_cmd::McpResponse::Error {
                 message: MID_HANDOVER.into(),
             }
@@ -358,6 +419,17 @@ impl App {
         self.state.flash_error(said);
     }
 
+    /// A `^d` that stays, for `e`: the session goes by the name it had
+    /// before the handover took others, and says why.
+    fn handover_stays(&mut self, e: &anyhow::Error) {
+        self.runtime.handover_state.names_taken = 0;
+        self.back_event_log();
+        if let Some(first) = self.runtime.handover_state.first_name.take() {
+            self.state.session_name = Some(first);
+        }
+        self.state.flash_error(refused_detach(e));
+    }
+
     /// The session saved again as this spyc's, after a handover that stayed.
     fn keep_session(&mut self) {
         let _step = crate::handover_fault::step();
@@ -397,7 +469,7 @@ impl App {
                     }
                 };
                 self.runtime.released = true;
-                self.runtime.handover = Some(Handover {
+                self.runtime.handover_state.handover = Some(Handover {
                     name,
                     in_place: true,
                     exe: at.path,
@@ -407,55 +479,6 @@ impl App {
             }
             _ => self.detach(),
         }
-    }
-
-    /// `spyc/upgrade`, from `spyc attach`: answered before anything starts
-    /// (H7), `{"upgrading": true}` with the upgrade under way, or why it
-    /// won't be, which `spyc attach` says and attaches at once.
-    pub(super) fn accept_upgrade(&mut self) -> crate::mcp_cmd::McpResponse {
-        use crate::mcp_cmd::McpResponse;
-        if let Some(why) = self.upgrade_refusal() {
-            let said = format!("upgrade: {why}");
-            self.state
-                .note_event(&format!("refused spyc/upgrade: {why}"));
-            self.state.flash_error(said.clone());
-            return McpResponse::Error { message: said };
-        }
-        self.runtime.upgrade_pending = true;
-        McpResponse::Ok {
-            message: serde_json::json!({ "upgrading": true }).to_string(),
-        }
-    }
-
-    /// Why `:upgrade` can't start now, as [`Self::upgrade`] would find: no
-    /// newer spyc installed, or, outside a session jar of its own, a tab or
-    /// task outside a jar or a session with no name.
-    fn upgrade_refusal(&self) -> Option<String> {
-        let (newer, now) = self.newer_install();
-        if !newer {
-            let at = now.map_or_else(String::new, |n| format!(" at {}", n.path.display()));
-            return Some(format!("no newer spyc is installed{at}"));
-        }
-        if self.state.session_name.is_none() {
-            return Some("the session has no name".into());
-        }
-        if self.runtime.own_jar.is_none()
-            && let Some(what) = self.unjarred()
-        {
-            return Some(format!("{what} runs outside a jar and would end with spyc"));
-        }
-        None
-    }
-
-    /// Whether a spyc newer than this one is installed where it runs from, and
-    /// the file there now: `:upgrade`'s test, and what `spyc attach` asks.
-    pub(super) fn newer_install(&self) -> (bool, Option<BinaryStamp>) {
-        let now = BinaryStamp::installed();
-        let newer = match (&self.runtime.started_from, &now) {
-            (Some(then), Some(now)) => then.replaced_by(now),
-            _ => false,
-        };
-        (newer, now)
     }
 
     /// What runs outside a jar, which a handover would end: a tab, a `!`
@@ -489,7 +512,7 @@ impl App {
 
     /// The handover the loop ended for, if it did.
     pub const fn take_handover(&mut self) -> Option<Handover> {
-        self.runtime.handover.take()
+        self.runtime.handover_state.handover.take()
     }
 
     /// Hand the session over, once the loop has ended and the terminal is
@@ -586,7 +609,7 @@ impl App {
         if upgrade {
             self.upgrade();
         }
-        let handover = std::mem::take(&mut self.runtime.handover_asked);
+        let handover = std::mem::take(&mut self.runtime.handover_state.asked);
         if handover {
             self.prepare_handover();
         }
@@ -660,11 +683,81 @@ impl App {
         self.runtime.ssh_agent = Some(agent);
     }
 
+    /// Whether another session's jar is bound at `name`, or may be, in the
+    /// sessions directory: a session goes by a name once its jar is bound
+    /// there (#1742).
+    pub(super) fn name_bound_elsewhere(&self, name: &str) -> bool {
+        let own = self
+            .runtime
+            .own_jar
+            .as_ref()
+            .map(|j| j.address().to_string());
+        self.runtime
+            .sessions_dir
+            .as_deref()
+            .is_some_and(|s| crate::pane::jar::attach::named_elsewhere(s, name, own.as_deref()))
+    }
+
+    /// Have the session go by a name no other session's jar is bound at, in
+    /// place of `taken`, which one is, and say so: two sessions never go by
+    /// one name (#1742, #1743). The name it takes.
+    pub(super) fn take_unbound_name(&mut self, taken: &str) -> String {
+        use crate::state::session_names::generate;
+        let saved = crate::state::sessions::names_saved(self.state.session_id);
+        // A `^d`'s try writes the session's history to the name's log, which
+        // must be no other session's. One another session binds in a race
+        // still gets it: only a starter that skips the start lock can.
+        let logs = crate::state::state_root().map(|root| root.join("events"));
+        let logged = |n: &str| {
+            logs.as_deref()
+                .and_then(|dir| crate::state::event_log::file_for(dir, n))
+                .is_some_and(|log| log.symlink_metadata().is_ok())
+        };
+        let name = (0..64)
+            .map(|_| generate())
+            .find(|n| {
+                n != taken && !saved.contains(n) && !logged(n) && !self.name_bound_elsewhere(n)
+            })
+            .unwrap_or_else(|| format!("{}_{}", generate(), crate::sysinfo::epoch_secs()));
+        // A `^d` trying names tells the log itself.
+        if self.runtime.handover_state.first_name.is_none() {
+            self.leave_event_log(taken);
+        }
+        let said = format!("{taken} is another session's; this one goes by {name}");
+        self.state.flash_info(said);
+        self.state.session_name = Some(name.clone());
+        name
+    }
+
+    /// Whether a saved session no spyc runs goes by `name`, this one's own
+    /// save aside: `spyc -r` restores it under that name (#1743).
+    fn name_saved_elsewhere(&self, name: &str) -> bool {
+        let sessions = self
+            .runtime
+            .sessions_dir
+            .clone()
+            .unwrap_or_else(crate::pane::jar::place::this_users_sessions);
+        let own = self
+            .runtime
+            .own_jar
+            .as_ref()
+            .map(|j| j.socket().to_path_buf());
+        crate::state::sessions::load_manifests().iter().any(|m| {
+            m.name == name
+                && Some(m.id) != self.state.session_id
+                && !m.running_in(&sessions, own.as_deref())
+        })
+    }
+
     /// Have the session go by `name`, already normalized. A name its jar's
     /// socket couldn't be bound at is refused here, as it's given: a session
     /// renamed in its own jar keeps its address, but its name is the address
     /// of the next jar it starts, after `spyc -r`.
     pub(super) fn name_session(&mut self, name: String) {
+        if self.state.session_name.as_ref() == Some(&name) {
+            self.state.flash_info(format!("session name: {name}"));
+            return;
+        }
         let own = self
             .runtime
             .own_jar
@@ -681,6 +774,12 @@ impl App {
         {
             self.state.flash_error(format!(
                 "name: another session goes by {name}; `spyc attach {name}` reaches it"
+            ));
+            return;
+        }
+        if self.name_saved_elsewhere(&name) {
+            self.state.flash_error(format!(
+                "name: a saved session goes by {name}; `spyc -r` restores it under that name"
             ));
             return;
         }
@@ -724,19 +823,17 @@ impl App {
         // Its own jar's lock says nothing of the spyc that saved the session
         // (#1352): it is passed over.
         let sessions = crate::pane::jar::place::this_users_sessions();
-        let named: Vec<_> = crate::state::sessions::load_manifests()
-            .into_iter()
-            .filter(|m| m.name == name || m.name == address)
-            .collect();
-        let Some(manifest) = named
-            .iter()
-            .filter(|m| !m.saved_elsewhere() && !m.running_in(&sessions, Some(&socket)))
-            .max_by_key(|m| m.epoch_secs)
-        else {
+        let manifests = crate::state::sessions::load_manifests();
+        let Some(manifest) = own_session_save(
+            manifests.clone(),
+            (&name, &address),
+            self.runtime.handed_save,
+            |m| m.saved_elsewhere() || m.running_in(&sessions, Some(&socket)),
+        ) else {
             // No one is here to ask about a session saved elsewhere (#1848).
-            if let Some(saved) = named
+            if let Some(saved) = manifests
                 .iter()
-                .filter(|m| m.saved_elsewhere())
+                .filter(|m| (m.name == name || m.name == address) && m.saved_elsewhere())
                 .max_by_key(|m| m.epoch_secs)
                 .and_then(crate::state::sessions::Manifest::saved_where)
             {
@@ -747,7 +844,7 @@ impl App {
             }
             return Vec::new();
         };
-        let effects = self.restore_session(manifest);
+        let effects = self.restore_session(&manifest);
         // Saved before a rename, the session came back under its address.
         self.state.session_name = Some(name);
         effects
@@ -811,37 +908,43 @@ impl App {
 /// (`pane::jar::take::took_over_from`).
 pub const HANDED_OVER_BY: &str = "--handed-over-by";
 
+/// The flag that tells that spyc the id of the save it restores.
+pub const HANDED_OVER_SESSION: &str = "--handed-over-session";
+
 /// What a quit, `spyc shutdown` or an MCP call that changes the session is
 /// told while `^d`'s session jar starts.
 pub(super) const MID_HANDOVER: &str =
     "spyc is moving into its session's own jar: ask again once it has";
 
+/// The save a spyc in its own jar, named `name` at `address`, restores: the
+/// one `handed` names, from the `^d` that started it, else the newest one
+/// going by either; and only one no running spyc saved. Two `^d` under one
+/// name at once each saved under it, and only the id tells them apart.
+fn own_session_save(
+    manifests: Vec<crate::state::sessions::Manifest>,
+    (name, address): (&str, &str),
+    handed: Option<u64>,
+    running: impl Fn(&crate::state::sessions::Manifest) -> bool,
+) -> Option<crate::state::sessions::Manifest> {
+    manifests
+        .into_iter()
+        .filter(|m| handed.map_or(m.name == name || m.name == address, |id| m.id == id))
+        .filter(|m| !running(m))
+        .max_by_key(|m| m.epoch_secs)
+}
+
 /// The command line of the spyc a `^d` or a `:detach` starts in a session's
 /// own jar: the binary installed, handed a debug build's knobs
-/// (`spyc_jar::knobs`), told this spyc's pid, whose jars it waits for.
-pub(super) fn handover_argv(exe: &std::path::Path) -> Vec<String> {
+/// (`spyc_jar::knobs`), told this spyc's pid, whose jars it waits for, and
+/// the id of the save it restores when there is one.
+pub(super) fn handover_argv(exe: &std::path::Path, saved: Option<u64>) -> Vec<String> {
     let mut argv = vec![exe.display().to_string()];
     argv.extend(spyc_jar::knobs::spyc_args());
     argv.extend([HANDED_OVER_BY.to_string(), std::process::id().to_string()]);
-    argv
-}
-
-/// The arguments an `:upgrade` in place runs the new binary with: this
-/// spyc's, less the pid of the spyc it took the session from, which is no
-/// longer holding anything (and whose number may be another's by now).
-fn upgrade_args(mut args: impl Iterator<Item = std::ffi::OsString>) -> Vec<std::ffi::OsString> {
-    let mut out = Vec::new();
-    while let Some(arg) = args.next() {
-        if arg == HANDED_OVER_BY {
-            args.next();
-        } else if !arg
-            .to_string_lossy()
-            .starts_with(&format!("{HANDED_OVER_BY}="))
-        {
-            out.push(arg);
-        }
+    if let Some(saved) = saved {
+        argv.extend([HANDED_OVER_SESSION.to_string(), saved.to_string()]);
     }
-    out
+    argv
 }
 
 /// What a `^d` that stays says.
@@ -905,6 +1008,335 @@ mod tests {
         });
     }
 
+    /// The start of `^d`'s session jar under `name`, landed as refused
+    /// because another session's jar is bound there.
+    fn refused_at(app: &App, name: &str) {
+        app.runtime
+            .handover_starts
+            .land(Progress::Done(HandoverStart {
+                name: name.into(),
+                exe: std::path::PathBuf::from("/nowhere/spyc"),
+                saved: SavedReleased { id: 1 },
+                started: Err(Refused::NameTaken),
+            }));
+    }
+
+    /// A place for jars in `dir` with no jar binary: each start `^d` asks
+    /// for fails, and never in this user's own sessions directory.
+    fn no_jars_in(app: &mut App, dir: &std::path::Path) {
+        app.runtime.jar_place = Some(crate::pane::jar::Place {
+            binary: dir.join("no-spyc-jar"),
+            dirs: vec![dir.join("run")],
+            tokens: dir.join("tokens"),
+            hold: std::time::Duration::from_secs(1),
+            repaint_hold: std::time::Duration::from_secs(1),
+        });
+    }
+
+    /// #1742, the owner's ruling: a `^d` whose session jar hasn't answered
+    /// says so on the status line, and how to stop waiting; `^d` before then
+    /// stops nothing, `^d` after it stops the wait, and the `^d` stays,
+    /// saying it stopped.
+    #[test]
+    fn a_detach_whose_jar_hasnt_answered_says_so_and_ctrl_d_stops_it() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        use std::sync::atomic::Ordering;
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            app.state.session_name = Some("SLOW_NAME".into());
+            app.runtime.handover_state.starting = true;
+            let ctrl_d = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL);
+            assert!(app.input_held_for_handover(Some(&ctrl_d)));
+            assert!(
+                !app.runtime.handover_state.stop.load(Ordering::SeqCst),
+                "a ^d before the jar was slow stopped the wait"
+            );
+            app.runtime.handover_starts.land(Progress::Slow(10));
+            app.apply_handover_starts();
+            let shown = app.flash_text().unwrap_or_default().to_string();
+            assert!(
+                shown.contains("SLOW_NAME's jar hasn't answered after 10 s")
+                    && shown.contains("^d again stops waiting"),
+                "the status line didn't say the jar hasn't answered: {shown:?}"
+            );
+            assert!(app.input_held_for_handover(Some(&ctrl_d)));
+            assert!(
+                app.runtime.handover_state.stop.load(Ordering::SeqCst),
+                "^d again didn't stop the wait"
+            );
+            app.runtime
+                .handover_starts
+                .land(Progress::Done(HandoverStart {
+                    name: "SLOW_NAME".into(),
+                    exe: std::path::PathBuf::from("/nowhere/spyc"),
+                    saved: SavedReleased { id: 1 },
+                    started: Err(Refused::Failed(
+                        "stopped waiting for SLOW_NAME's jar, and ended it (pid 1)".into(),
+                    )),
+                }));
+            app.apply_handover_starts();
+            let shown = app.flash_text().unwrap_or_default().to_string();
+            assert!(
+                shown.contains("stopped waiting for SLOW_NAME's jar"),
+                "the ^d didn't say it stopped waiting: {shown:?}"
+            );
+            assert!(!app.state.should_quit, "a stopped ^d ended spyc");
+        });
+    }
+
+    /// #1742, the owner's ask: a `^d` whose start waits for another session's
+    /// jar to start (the start lock held) says so on the status line while it
+    /// waits, not only once the wait gives up; and a rename the `^d` made, as
+    /// the start's own flash did.
+    #[test]
+    fn a_detach_waiting_for_another_sessions_start_says_so() {
+        let wait = "waiting for another session's jar to start";
+        let shown = waited_flash(None);
+        assert!(
+            shown.contains(wait),
+            "the status line didn't name the wait: {shown:?}"
+        );
+        let shown = waited_flash(Some("FIRST_NAME"));
+        assert!(
+            shown.contains(&format!(
+                "FIRST_NAME is another session's; {wait} WAITING_NAME's"
+            )),
+            "the wait covers the rename: {shown:?}"
+        );
+    }
+
+    /// What the status line shows once a `^d` under `WAITING_NAME`, taken in
+    /// place of `first` when given, waits for the start lock another start
+    /// holds, or once its start lands if it never says it waits.
+    fn waited_flash(first: Option<&str>) -> String {
+        let tmp = tempfile::Builder::new()
+            .prefix("dw")
+            .tempdir_in("/tmp")
+            .unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            no_jars_in(&mut app, tmp.path());
+            let sessions = app
+                .runtime
+                .jar_place
+                .as_ref()
+                .unwrap()
+                .prepare_sessions()
+                .unwrap();
+            let held = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(sessions.join("starting.lock"))
+                .unwrap();
+            rustix::fs::flock(&held, rustix::fs::FlockOperation::LockExclusive).unwrap();
+            app.state.session_name = Some("WAITING_NAME".into());
+            app.runtime.handover_state.first_name = first.map(String::from);
+            app.prepare_handover();
+            assert!(
+                app.runtime.handover_state.starting,
+                "no start asked: {:?}",
+                app.flash_text()
+            );
+            let mut patience = crate::patience::Patience::new("the ^d to say it waits, or land");
+            while app.runtime.handover_state.starting {
+                app.apply_handover_starts();
+                if app.flash_text().unwrap_or_default().contains("waiting for") {
+                    break;
+                }
+                patience.tick(String::new);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let shown = app.flash_text().unwrap_or_default().to_string();
+            drop(held);
+            while app.runtime.handover_state.starting {
+                app.apply_handover_starts();
+                patience.tick(String::new);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            shown
+        })
+    }
+
+    /// Wait for the start a `^d`'s new name asked for to land, and drop it:
+    /// these tests land each start's answer themselves.
+    fn drop_started(app: &mut App) {
+        let mut patience = crate::patience::Patience::new("the handover's start to land");
+        while app.runtime.handover_starts.drain().is_empty() {
+            patience.tick(String::new);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    /// #1742, the owner's direction: a bind decides a name. A `^d` whose
+    /// session jar's bind was refused, another session's jar bound at its
+    /// name first (as two `^d` at once meet it), takes another name and
+    /// starts again rather than staying; and after [`NAME_TRIES`] names
+    /// refused so, it stays with its tabs and says why.
+    #[test]
+    fn a_detach_whose_bind_was_refused_takes_another_name_and_starts_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            no_jars_in(&mut app, tmp.path());
+            app.state.session_name = Some("SAME_NAME".into());
+            app.runtime.handover_state.starting = true;
+            refused_at(&app, "SAME_NAME");
+            app.apply_handover_starts();
+            drop_started(&mut app);
+            let name = app.state.session_name.clone().unwrap_or_default();
+            assert_ne!(name, "SAME_NAME", "the refused name kept");
+            assert_eq!(
+                app.runtime.handover_state.names_taken, 1,
+                "no new start asked"
+            );
+            assert!(!app.state.should_quit, "left before a jar of its own ran");
+            // The last of NAME_TRIES names, NAME_TRIES - 1 of them taken in
+            // place of a refused one, is the last start.
+            app.runtime.handover_state.names_taken = NAME_TRIES - 2;
+            app.runtime.handover_state.starting = true;
+            refused_at(&app, &name);
+            app.apply_handover_starts();
+            drop_started(&mut app);
+            assert_eq!(
+                app.runtime.handover_state.names_taken,
+                NAME_TRIES - 1,
+                "the name before the last refused"
+            );
+            let name = app.state.session_name.clone().unwrap_or_default();
+            app.runtime.handover_state.starting = true;
+            refused_at(&app, &name);
+            app.apply_handover_starts();
+            let flash = app.flash_text().unwrap_or_default().to_string();
+            assert!(flash.contains("can't detach"), "{flash}");
+            assert_eq!(app.runtime.handover_state.names_taken, 0);
+            assert!(!app.state.should_quit, "a refused detach ended spyc");
+            assert_eq!(
+                app.state.session_name.as_deref(),
+                Some("SAME_NAME"),
+                "a spyc that never detached keeps a name it took trying to"
+            );
+        });
+    }
+
+    /// #1742, the refuter's: a rename on a refused bind is seen, not covered at
+    /// once by the start that follows it.
+    #[test]
+    fn a_detachs_rename_is_seen() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            no_jars_in(&mut app, tmp.path());
+            app.state.session_name = Some("SAME_NAME".into());
+            app.runtime.handover_state.starting = true;
+            refused_at(&app, "SAME_NAME");
+            app.apply_handover_starts();
+            let name = app.state.session_name.clone().unwrap_or_default();
+            let flash = app.flash_text().unwrap_or_default().to_string();
+            assert!(
+                flash.contains("SAME_NAME") && flash.contains(&name),
+                "the rename isn't shown: {flash:?}"
+            );
+        });
+    }
+
+    /// #1742, the refuter's: the spyc a `^d` starts restores the save its
+    /// `^d` made, named by its id, never a newer one going by the same name
+    /// that another spyc's `^d` made at the same moment.
+    #[test]
+    fn a_handed_over_session_is_the_save_its_detach_made() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            let base = app.build_manifest();
+            let save = |id: u64, epoch_secs: u64| crate::state::sessions::Manifest {
+                id,
+                epoch_secs,
+                name: "SAME_NAME".into(),
+                pid: None,
+                process_started: None,
+                ..base.clone()
+            };
+            let picked = own_session_save(
+                vec![save(1, 100), save(2, 200)],
+                ("SAME_NAME", "SAME_NAME"),
+                Some(1),
+                |_| false,
+            );
+            assert_eq!(
+                picked.map(|m| m.id),
+                Some(1),
+                "another detach's save restored"
+            );
+        });
+    }
+
+    /// #1743's done-when: a name a session takes is none a saved session goes
+    /// by either, at a rename as at a launch.
+    #[test]
+    fn a_name_taken_is_none_a_saved_session_goes_by() {
+        let tmp = tempfile::tempdir().unwrap();
+        let sockets = tempfile::Builder::new()
+            .prefix("sv")
+            .tempdir_in("/tmp")
+            .unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            app.runtime.sessions_dir = Some(sockets.path().to_path_buf());
+            let mut other = app.build_manifest();
+            other.id += 1;
+            other.name = "SAVED_NAME".into();
+            other.pid = None;
+            crate::state::sessions::save_session(&other).unwrap();
+            let forced = |names: &[&str]| {
+                crate::state::session_names::FORCED.with(|f| {
+                    f.borrow_mut()
+                        .extend(names.iter().map(|n| (*n).to_string()));
+                });
+            };
+            forced(&["SAVED_NAME", "GINGER_MACE"]);
+            let renamed = app.take_unbound_name("SAME_NAME");
+            forced(&["SAVED_NAME", "GINGER_MACE"]);
+            let launched = crate::app::bootstrap::launch_name(sockets.path());
+            crate::state::session_names::FORCED.with(|f| f.borrow_mut().clear());
+            assert_eq!(
+                renamed, "GINGER_MACE",
+                "a rename took a saved session's name"
+            );
+            assert_eq!(
+                launched, "GINGER_MACE",
+                "a launch took a saved session's name"
+            );
+        });
+    }
+
+    /// #1742, the refuter's fourth round: a `^d`'s rename passes over a name
+    /// an ended session left a log under, which its try would write the
+    /// session's history into beside that session's.
+    #[test]
+    fn a_name_taken_is_none_a_log_is_kept_under() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            app.runtime.sessions_dir = Some(tmp.path().join("sessions"));
+            let events = crate::state::state_root().unwrap().join("events");
+            std::fs::create_dir_all(&events).unwrap();
+            std::fs::write(events.join("LOGGED_NAME.log"), "an ended session's line\n").unwrap();
+            crate::state::session_names::FORCED.with(|f| {
+                f.borrow_mut()
+                    .extend(["LOGGED_NAME", "GINGER_MACE"].map(String::from));
+            });
+            let renamed = app.take_unbound_name("SAME_NAME");
+            crate::state::session_names::FORCED.with(|f| f.borrow_mut().clear());
+            assert_eq!(
+                renamed, "GINGER_MACE",
+                "a rename took a name a log is kept under"
+            );
+        });
+    }
+
     #[test]
     fn a_new_file_at_the_path_is_an_install_and_the_same_one_isnt() {
         let dir = tempfile::tempdir().unwrap();
@@ -931,7 +1363,7 @@ mod tests {
             let capture = app.runtime.pending_capture.as_ref().expect("a capture");
             assert!(!capture.host.jarred(), "premise: no jar");
             app.detach();
-            let asked = app.runtime.handover_asked;
+            let asked = app.runtime.handover_state.asked;
             let flash = app.flash_text().unwrap_or_default();
             assert!(!asked, "a handover was asked with a capture outside a jar");
             assert!(flash.contains("outside a jar"), "{flash}");
@@ -958,15 +1390,49 @@ mod tests {
     /// anything over.
     #[test]
     fn an_upgrade_in_place_drops_the_pid_it_was_handed_over_by() {
-        let args = ["-r", HANDED_OVER_BY, "4242", "--color", "never"].map(std::ffi::OsString::from);
+        let args = [
+            "-r",
+            HANDED_OVER_BY,
+            "4242",
+            "--color",
+            "never",
+            HANDED_OVER_SESSION,
+            "7",
+        ]
+        .map(std::ffi::OsString::from);
         assert_eq!(
             upgrade_args(args.into_iter()),
             ["-r", "--color", "never"].map(std::ffi::OsString::from)
         );
-        let joined = [format!("{HANDED_OVER_BY}=4242"), "-r".into()].map(std::ffi::OsString::from);
+        let joined = [
+            format!("{HANDED_OVER_BY}=4242"),
+            "-r".into(),
+            format!("{HANDED_OVER_SESSION}=7"),
+        ]
+        .map(std::ffi::OsString::from);
         assert_eq!(
             upgrade_args(joined.into_iter()),
             ["-r"].map(std::ffi::OsString::from)
+        );
+    }
+
+    /// The spyc a `^d` starts in the session's jar is handed a debug build's
+    /// knobs first, which `knobs::take` reads only there, then this spyc's pid
+    /// and the id of the save it restores (#1742).
+    #[test]
+    fn a_detachs_spyc_is_handed_its_knobs_then_the_save_it_restores() {
+        let mut want = vec!["/bin/spyc".to_string()];
+        want.extend(spyc_jar::knobs::spyc_args());
+        want.extend([
+            HANDED_OVER_BY.to_string(),
+            std::process::id().to_string(),
+            HANDED_OVER_SESSION.to_string(),
+            "7".to_string(),
+        ]);
+        assert_eq!(
+            handover_argv(std::path::Path::new("/bin/spyc"), Some(7)),
+            want,
+            "the spyc a ^d starts isn't told its knobs, this spyc's pid and the save it restores, in that order"
         );
     }
 
@@ -985,7 +1451,7 @@ mod tests {
             released.pid = None;
             released.process_started = None;
             crate::state::sessions::save_session(&released).unwrap();
-            app.runtime.handover_starting = true;
+            app.runtime.handover_state.starting = true;
 
             app.save_session();
             assert!(!app.autosave_session(), "an autosave wrote the session");
@@ -1011,7 +1477,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         crate::state::with_state_root(&tmp.path().join("state"), || {
             let mut app = App::test_app(tmp.path().to_path_buf());
-            app.runtime.handover_starting = true;
+            app.runtime.handover_state.starting = true;
             // A double quit, as a Lua `spyc.action("quit", 2)` sends it.
             app.request_quit();
             app.request_quit();
@@ -1043,7 +1509,7 @@ mod tests {
                 claimed_at_secs: 0,
             });
             let dir = app.state.cur().listing.dir.clone();
-            app.runtime.handover_starting = true;
+            app.runtime.handover_state.starting = true;
             let elsewhere = tmp.path().join("sub").display().to_string();
             let changing = vec![
                 McpCommand::NavigateTo {
@@ -1109,9 +1575,145 @@ mod tests {
             let mut app = App::test_app(tmp.path().to_path_buf());
             app.state.session_name = Some("ANISE".into());
             app.detach();
-            assert!(app.runtime.handover_asked);
+            assert!(app.runtime.handover_state.asked);
             assert!(!app.state.should_quit);
             assert_eq!(app.take_handover(), None);
+        });
+    }
+
+    /// #1742, the refuter's third round: a `^d` that takes another name, its
+    /// own another session's too, and stays keeps each line once, and where
+    /// a session goes by its name: the name it tried had a log of what this
+    /// session holds while the try lasted, gone once it is no session's;
+    /// what was noted meanwhile is in the log of the name it goes by again,
+    /// beside what the other session wrote there.
+    #[test]
+    fn a_detach_that_renames_and_stays_keeps_each_line_once_where_it_belongs() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            no_jars_in(&mut app, tmp.path());
+            app.start_event_log();
+            let events = crate::state::state_root().unwrap().join("events");
+            let log = |name: &str| {
+                std::fs::read_to_string(events.join(format!("{name}.log"))).unwrap_or_default()
+            };
+            app.state.session_name = Some("SHARED".into());
+            app.state.note_event("this session's first line");
+            app.flush_events();
+            let other = log("SHARED")
+                .lines()
+                .find(|l| l.contains("this session's first line"))
+                .expect("the first line written")
+                .replace("this session's first line", "the other session's line");
+            crate::state::event_log::append(&events, &events.join("SHARED.log"), &[other]).unwrap();
+            app.runtime.handover_state.starting = true;
+            refused_at(&app, "SHARED");
+            app.apply_handover_starts();
+            let tried = app.state.session_name.clone().unwrap_or_default();
+            app.flush_events();
+            assert!(
+                log(&tried).contains("this session's first line"),
+                "the spyc in {tried}'s jar would read none of this session's lines: {:?}",
+                log(&tried)
+            );
+            let mut patience = crate::patience::Patience::new("the start to land");
+            while !app.apply_handover_starts() {
+                patience.tick(String::new);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            app.flush_events();
+            app.apply_earlier_events();
+            assert_eq!(app.state.session_name.as_deref(), Some("SHARED"));
+            let held = |what: &str| {
+                app.state
+                    .events
+                    .iter()
+                    .filter(|e| e.text.contains(what))
+                    .count()
+            };
+            for what in [
+                "this session's first line",
+                &format!("goes by {tried}"),
+                "can't detach",
+            ] {
+                assert_eq!(held(what), 1, "{what:?} held {} times", held(what));
+            }
+            assert_eq!(
+                held("the other session's line"),
+                0,
+                "another session's line held"
+            );
+            let shared = log("SHARED");
+            for what in [
+                "the other session's line",
+                &format!("goes by {tried}"),
+                &format!("starting {tried}'s own jar"),
+                "can't detach",
+            ] {
+                assert!(
+                    shared.contains(what),
+                    "{what:?} isn't in SHARED.log: {shared:?}"
+                );
+            }
+            assert_eq!(
+                shared.matches("this session's first line").count(),
+                1,
+                "{shared:?}"
+            );
+            assert!(
+                !events.join(format!("{tried}.log")).exists(),
+                "a log for {tried}, which no session goes by: {:?}",
+                log(&tried)
+            );
+        });
+    }
+
+    /// `:name` with the name the session goes by already is no rename, and
+    /// isn't refused for a saved session going by it too.
+    #[test]
+    fn a_name_the_session_goes_by_is_no_rename_to_refuse() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            app.runtime.sessions_dir = Some(tmp.path().join("sessions"));
+            app.state.session_name = Some("SAME_NAME".into());
+            let mut older = app.build_manifest();
+            older.id += 1;
+            older.pid = None;
+            crate::state::sessions::save_session(&older).unwrap();
+            app.name_session("SAME_NAME".into());
+            let flash = app.flash_text().unwrap_or_default().to_string();
+            assert!(
+                !flash.contains("saved session"),
+                "the name it goes by refused: {flash}"
+            );
+            assert_eq!(app.state.session_name.as_deref(), Some("SAME_NAME"));
+        });
+    }
+
+    /// #1743's done-when: `:name` refuses a name a saved session no spyc
+    /// runs goes by, which `spyc -r` restores under it, and says so.
+    #[test]
+    fn a_name_a_saved_session_goes_by_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            app.runtime.sessions_dir = Some(tmp.path().join("sessions"));
+            app.state.session_name = Some("ANISE".into());
+            let mut other = app.build_manifest();
+            other.id += 1;
+            other.name = "SAVED_NAME".into();
+            other.pid = None;
+            crate::state::sessions::save_session(&other).unwrap();
+            app.name_session("SAVED_NAME".into());
+            assert_eq!(
+                app.state.session_name.as_deref(),
+                Some("ANISE"),
+                "renamed to a saved session's name"
+            );
+            let flash = app.flash_text().unwrap_or_default();
+            assert!(flash.contains("a saved session"), "{flash}");
         });
     }
 
@@ -1137,6 +1739,198 @@ mod tests {
             assert!(flash.contains("too long"), "{flash}");
             app.name_session("GENERAL_WORK".into());
             assert_eq!(app.state.session_name.as_deref(), Some("GENERAL_WORK"));
+        });
+    }
+
+    /// A place for jars in `dir` whose jar stops at its `lock-taken` pause
+    /// point, its lock taken and its socket unbound, which nothing here lets
+    /// it pass: it never answers. Its pid goes to `dir/jar-pid`. The
+    /// sessions' directory.
+    fn held_jars_in(app: &mut App, dir: &std::path::Path) -> std::path::PathBuf {
+        use crate::fork_lock::Fork as _;
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(dir.join("lock-taken"))
+                .fork_status()
+                .unwrap()
+                .success()
+        );
+        let held = dir.join("held-jar");
+        crate::fork_lock::write_program(
+            &held,
+            format!(
+                "#!/bin/sh\necho $$ > '{d}/jar-pid'\nSPYC_JAR_PAUSE=lock-taken SPYC_JAR_PAUSE_DIR='{d}' exec '{jar}' \"$@\"\n",
+                d = dir.display(),
+                jar = crate::pane::jar::test_dir::built_jar().display()
+            ),
+        )
+        .unwrap();
+        let place = crate::pane::jar::Place {
+            binary: held,
+            dirs: vec![dir.join("spyc"), dir.join("spyc").join("jars")],
+            tokens: dir.join("tokens"),
+            hold: std::time::Duration::from_secs(1),
+            repaint_hold: std::time::Duration::from_secs(1),
+        };
+        let sessions = place.prepare_sessions().unwrap();
+        app.runtime.jar_place = Some(place);
+        sessions
+    }
+
+    /// Land `^d`'s start until it ends, or until `slow` and it has said
+    /// its jar hasn't answered.
+    fn land_starts(app: &mut App, slow: bool) {
+        let mut patience = crate::patience::Patience::new("the ^d's start to land");
+        while app.runtime.handover_state.starting && !(slow && app.runtime.handover_state.slow) {
+            app.apply_handover_starts();
+            patience.tick(String::new);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    /// `^d` pressed while `^d`'s start runs.
+    fn ctrl_d_again(app: &mut App) {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let ctrl_d = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL);
+        assert!(app.input_held_for_handover(Some(&ctrl_d)));
+    }
+
+    /// The owner's ruling of 2026-12-10, at `^d`: the session's name holds a
+    /// crash's leftovers, a socket nothing listens at, with a lock file
+    /// nothing holds or with none. `^d` starts its jar there, never refusing
+    /// as can't tell; held at `lock-taken`, that jar then hasn't answered,
+    /// and `^d` again stops it.
+    fn detach_at_a_dead_socket(lock_file: bool) {
+        let tmp = tempfile::Builder::new()
+            .prefix("dd")
+            .tempdir_in("/tmp")
+            .unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            let socket = held_jars_in(&mut app, tmp.path()).join("CRASH_NAME.sock");
+            crate::pane::jar::test_dir::dead_socket(&socket);
+            if lock_file {
+                std::fs::write(spyc_jar::lock::path(&socket), b"").unwrap();
+            }
+            app.state.session_name = Some("CRASH_NAME".into());
+            app.prepare_handover();
+            assert!(
+                app.runtime.handover_state.starting,
+                "no start: {:?}",
+                app.flash_text()
+            );
+            land_starts(&mut app, true);
+            let started = app.runtime.handover_state.starting;
+            let shown = app.flash_text().unwrap_or_default().to_string();
+            if started {
+                ctrl_d_again(&mut app);
+                land_starts(&mut app, false);
+            }
+            assert!(
+                started && shown.contains("CRASH_NAME's jar hasn't answered"),
+                "a ^d at a dead socket (its lock file there: {lock_file}) didn't start its jar: {shown:?}"
+            );
+        });
+    }
+
+    #[test]
+    fn a_detach_at_a_dead_socket_with_no_lock_file_starts_its_jar() {
+        detach_at_a_dead_socket(false);
+    }
+
+    #[test]
+    fn a_detach_at_a_dead_socket_whose_lock_is_free_starts_its_jar() {
+        detach_at_a_dead_socket(true);
+    }
+
+    /// The owner's rulings, at `^d`: a `^d` that can't tell who holds its
+    /// session's name stays under that name and says so, naming the socket;
+    /// it takes no other name, which only another session's jar there
+    /// does. Here a socket with no lock file beside it, something listening
+    /// there, turns a connection away with `EACCES`.
+    #[test]
+    fn a_detach_that_cant_tell_who_holds_its_name_stays_under_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::Builder::new()
+            .prefix("dc")
+            .tempdir_in("/tmp")
+            .unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            let socket = held_jars_in(&mut app, tmp.path()).join("UNSURE_NAME.sock");
+            let _listening = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+            std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o000)).unwrap();
+            app.state.session_name = Some("UNSURE_NAME".into());
+            app.prepare_handover();
+            land_starts(&mut app, true);
+            if app.runtime.handover_state.starting {
+                ctrl_d_again(&mut app);
+                land_starts(&mut app, false);
+            }
+            let shown = app.flash_text().unwrap_or_default().to_string();
+            assert!(
+                shown.contains("can't tell who holds UNSURE_NAME")
+                    && shown.contains(&socket.display().to_string()),
+                "a ^d that couldn't tell who holds its name didn't say so, naming the socket: {shown:?}"
+            );
+            assert_eq!(
+                app.state.session_name.as_deref(),
+                Some("UNSURE_NAME"),
+                "a ^d that couldn't tell who holds its name took another"
+            );
+            assert!(!app.state.should_quit, "a ^d that couldn't tell left");
+        });
+    }
+
+    /// The owner's ruling, at `^d`, its start's own worker and notes: the
+    /// jar never answers; the status line says so and how to stop; `^d`
+    /// again stops the wait, the worker ends that jar by its pid, and the
+    /// `^d` stays, saying so. The stop an earlier `^d` left set stops
+    /// nothing.
+    #[test]
+    fn a_detach_whose_jar_never_answers_is_stopped_by_ctrl_d_again() {
+        let tmp = tempfile::Builder::new()
+            .prefix("dw")
+            .tempdir_in("/tmp")
+            .unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            held_jars_in(&mut app, tmp.path());
+            app.state.session_name = Some("SLOW_NAME".into());
+            app.runtime.handover_state.stop =
+                std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+            app.prepare_handover();
+            assert!(
+                app.runtime.handover_state.starting,
+                "no start: {:?}",
+                app.flash_text()
+            );
+            land_starts(&mut app, true);
+            let shown = app.flash_text().unwrap_or_default().to_string();
+            assert!(
+                app.runtime.handover_state.starting && app.runtime.handover_state.slow,
+                "the start ended before it said its jar hadn't answered: {shown:?}"
+            );
+            assert!(shown.contains("^d again stops waiting"), "{shown:?}");
+            let jar: u32 = std::fs::read_to_string(tmp.path().join("jar-pid"))
+                .unwrap()
+                .trim()
+                .parse()
+                .unwrap();
+            ctrl_d_again(&mut app);
+            land_starts(&mut app, false);
+            let shown = app.flash_text().unwrap_or_default().to_string();
+            assert!(
+                shown.contains("stopped waiting for SLOW_NAME's jar")
+                    && shown.contains(&format!("pid {jar}")),
+                "the ^d didn't say it stopped, and which jar: {shown:?}"
+            );
+            assert!(
+                !crate::proc_group::alive(jar),
+                "the ^d's jar {jar} runs on after the stop"
+            );
+            assert!(!app.state.should_quit, "a stopped ^d left");
+            assert_eq!(app.state.session_name.as_deref(), Some("SLOW_NAME"));
         });
     }
 }

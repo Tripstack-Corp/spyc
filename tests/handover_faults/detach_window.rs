@@ -466,3 +466,132 @@ fn a_spyc_started_mid_upgrade_offers_none_of_its_jars() {
     nothing_lost(&world, &before, "a spyc started mid :upgrade");
     no_check_fired(&world, "after the :upgrade");
 }
+
+/// Kill `s`, as a crash ends a spyc, and wait for its end.
+fn crash(s: &mut Spyc) {
+    let pid = s.pid();
+    let p = rustix::process::Pid::from_raw(pid).expect("a pid");
+    rustix::process::kill_process(p, rustix::process::Signal::KILL).expect("kill -KILL");
+    let status = s.exit();
+    assert!(
+        status.signal().is_some_and(|s| s.starts_with("Killed")),
+        "spyc {pid} wasn't killed: {status:?}"
+    );
+}
+
+/// A `^d` hands the spyc it starts its own save, never the newest under its
+/// name (refuter round 2's h1): A and C go by one name; A's `^d` saves A's
+/// session and starts its jar, whose spyc stands at `app.new`; C then saves
+/// under the name, later, and crashes. Let go, the spyc in A's jar restores
+/// A's save and takes back A's jars.
+#[test]
+fn a_ctrl_d_restores_its_own_save_not_a_newer_crashed_one_under_its_name() {
+    let _turn = Turn::take();
+    let (world, go) = World::pausing_spyc_at("app.new");
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let _ = std::process::Command::new(spyc)
+        .arg("--version")
+        .fork_output();
+    let (home_a, alpha) = (world.home("ha", TABS), world.project("alpha"));
+    let mut a = Spyc::start(&world, spyc, (&home_a, &alpha), &[], None);
+    drop(hold(&go, "A stands at app.new"));
+    a.wait_drawn("alpha-files.txt");
+    let (home_c, gamma) = (world.home("hc", TABS), world.project("gamma"));
+    let mut c = Spyc::start(&world, spyc, (&home_c, &gamma), &[], None);
+    drop(hold(&go, "C stands at app.new"));
+    c.wait_drawn("gamma-files.txt");
+    let before = running(&world, &[(a.pid(), TABS), (c.pid(), TABS)]);
+    let a_jars: Vec<PathBuf> = before
+        .jars
+        .keys()
+        .filter(|s| pid_of(s, "owner_pid") == Some(a.pid()))
+        .cloned()
+        .collect();
+    assert_eq!(a_jars.len(), TABS, "premise: A's jars");
+    for s in [&a, &c] {
+        s.type_keys(b":name SAME_NAME\r");
+        eventually(
+            "the session takes the name",
+            || squeezed(&s.text()).contains("sessionname:SAME_NAME"),
+            || s.tail(),
+        );
+    }
+    a.type_keys(b"\x04");
+    assert!(a.exit().success(), "A's ^d failed: {}", a.tail());
+    let gate = hold(&go, "the spyc in A's session jar stands at app.new");
+    let a_saved = world
+        .saved()
+        .into_iter()
+        .find(|m| m.pid.is_none() && m.name == "SAME_NAME")
+        .unwrap_or_else(|| {
+            panic!(
+                "premise: A's ^d saved SAME_NAME as no running spyc's: {:?}",
+                world.saved()
+            )
+        });
+    // A save's epoch counts whole seconds: C's comes in a later one.
+    eventually(
+        "a second after A's save",
+        || {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .is_ok_and(|d| d.as_secs() > a_saved.epoch)
+        },
+        String::new,
+    );
+    let delta = world.project("delta");
+    c.type_keys(b" n\x15");
+    c.type_keys(format!("{}\r", delta.display()).as_bytes());
+    c.wait_drawn("delta-files.txt");
+    let c_pid = c.pid();
+    eventually(
+        "C saves under SAME_NAME after A's ^d",
+        || {
+            world
+                .saved()
+                .iter()
+                .any(|m| m.pid == Some(c_pid) && m.name == "SAME_NAME" && m.epoch > a_saved.epoch)
+        },
+        || format!("{:?}", world.saved()),
+    );
+    crash(&mut c);
+    drop(gate);
+    let socket = {
+        eventually(
+            "A's session jar runs",
+            || world.sessions().len() == 1,
+            String::new,
+        );
+        world.sessions().remove(0)
+    };
+    let taker = answered_pid(&socket, "program_pid");
+    let terminal = Terminal::attach(&world, &socket);
+    eventually(
+        "the spyc in A's session jar draws a project",
+        || {
+            let t = terminal.text();
+            ["alpha-files.txt", "gamma-files.txt", "delta-files.txt"]
+                .iter()
+                .any(|f| t.contains(f))
+        },
+        || terminal.text(),
+    );
+    let t = terminal.text();
+    assert!(
+        t.contains("alpha-files.txt")
+            && !t.contains("gamma-files.txt")
+            && !t.contains("delta-files.txt"),
+        "the spyc A's ^d started restored a newer save under its name (C's, crashed), not the one A handed it"
+    );
+    wait_owned(&world, &a_jars, taker);
+    for j in &a_jars {
+        if let Err(why) = program_held(j, before.jars[j]) {
+            panic!("A's jar after the restore: {why}");
+        }
+    }
+    no_check_fired(
+        &world,
+        "a ^d's restore beside a crashed save under its name",
+    );
+}

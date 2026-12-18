@@ -1244,9 +1244,15 @@ fn bring_back(world: &World, before: &Before, back: Back) -> Vec<Spyc> {
 enum Handover {
     /// `^d` in a plain spyc.
     Detach,
-    /// `^d` in a plain spyc whose session's jar can't start: its socket is
-    /// taken.
+    /// `^d` in a plain spyc whose session's jar can't start: no socket can
+    /// be bound.
     DetachRefused,
+    /// `^d` in a plain spyc whose session's jar starts and can't bind its
+    /// socket: spyc stays.
+    DetachBindFails,
+    /// `^d` in a plain spyc whose session's name may be another's, a socket
+    /// there: it takes another name and starts again (#1742).
+    DetachRenamed,
     /// `:upgrade` in spyc's own jar, a newer spyc installed.
     Upgrade,
     /// `:detach project`, its project one of two, each with its tabs.
@@ -1368,7 +1374,10 @@ fn run(case: &Case) {
         .arg("--version")
         .fork_output();
     let (before, _alive) = match case.handover {
-        Handover::Detach | Handover::DetachRefused => crash_detach(&world, case),
+        Handover::Detach
+        | Handover::DetachRefused
+        | Handover::DetachBindFails
+        | Handover::DetachRenamed => crash_detach(&world, case),
         Handover::Upgrade => crash_upgrade(&world, case),
         Handover::DetachProject | Handover::DetachTab => crash_move(&world, case),
         Handover::AttachProjectGiver
@@ -1436,26 +1445,79 @@ fn plain(
     (a, jars)
 }
 
+/// A directory no socket can be bound in until this drops.
+struct Unbindable(PathBuf);
+
+impl Drop for Unbindable {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o700));
+    }
+}
+
 /// `^d` in a plain spyc running [`TABS`] tabs, killed at the point.
 fn crash_detach(world: &World, case: &Case) -> (Before, Vec<Spyc>) {
     let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
     let (mut a, jars) = plain(world, spyc, ("ha", "alpha"), case.runs, case.fault());
     let before = running(world, &[(a.pid(), jars)]);
-    let _taken = matches!(case.handover, Handover::DetachRefused).then(|| {
-        let name = world
-            .saved()
-            .into_iter()
-            .find(|m| m.pid == Some(a.pid()))
-            .expect("the session saved")
-            .name;
-        let socket = world.runtime().join(format!("spyc/sessions/{name}.sock"));
-        std::os::unix::net::UnixListener::bind(socket).unwrap()
+    // Refused: the sessions directory takes no socket, so no session jar
+    // can be bound. (Another session's jar at the name is no refusal: the
+    // session takes another name, #1742.)
+    // Or the start's lock and the jar's are there already, so the jar starts
+    // and only its bind fails.
+    let refused = matches!(
+        case.handover,
+        Handover::DetachRefused | Handover::DetachBindFails
+    );
+    let _unbindable = refused.then(|| {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        let sessions = world.runtime().join("spyc/sessions");
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&sessions)
+            .unwrap();
+        if matches!(case.handover, Handover::DetachBindFails) {
+            let name = session_name(world);
+            for lock in ["starting.lock".to_string(), format!("{name}.sock.lock")] {
+                std::fs::write(sessions.join(lock), "").unwrap();
+            }
+        }
+        std::fs::set_permissions(&sessions, std::fs::Permissions::from_mode(0o500)).unwrap();
+        Unbindable(sessions)
+    });
+    // No socket at its name yet, but its jar's lock held by a live process,
+    // this test's: another session's jar before it binds, which the look
+    // before the save doesn't see, so the start finds the name taken.
+    let held = matches!(case.handover, Handover::DetachRenamed).then(|| {
+        use std::os::unix::fs::DirBuilderExt;
+        let sessions = world.runtime().join("spyc/sessions");
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&sessions)
+            .unwrap();
+        let at = sessions.join(format!("{}.sock", session_name(world)));
+        let lock = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(spyc_jar::lock::path(&at))
+            .unwrap();
+        rustix::fs::fcntl_lock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive)
+            .unwrap();
+        (at, lock)
     });
     a.type_keys(b"\x04");
-    if case.fault().is_none() && matches!(case.handover, Handover::DetachRefused) {
+    if case.fault().is_none() && refused {
         // Refused, spyc stays with every tab, the session saved as its own
         // again (`detach.kept`'s step run to its end).
-        a.wait_drawn("can't detach");
+        a.wait_drawn(if matches!(case.handover, Handover::DetachBindFails) {
+            "jar didn't start"
+        } else {
+            "can't detach"
+        });
         assert!(alive(a.pid()), "spyc left after a refused ^d; {}", a.tail());
         let mut before = before;
         before.owners.push(a.pid());
@@ -1465,7 +1527,37 @@ fn crash_detach(world: &World, case: &Case) -> (Before, Vec<Spyc>) {
         assert!(a.exit().success(), "the ^d failed: {}", a.tail());
     }
     case.ends(world, &mut a);
+    if let Some((at, lock)) = held {
+        drop(lock);
+        std::fs::remove_file(spyc_jar::lock::path(&at)).unwrap();
+        if case.fault().is_none() {
+            let others: Vec<PathBuf> = world.sessions();
+            assert!(
+                !others.is_empty() && !others.contains(&at),
+                "the ^d ran under no other name: {others:?}"
+            );
+        }
+    }
     (before, Vec::new())
+}
+
+/// The name the one spyc running in `world` goes by, from its event log.
+fn session_name(world: &World) -> String {
+    let dir = world.state().join("spyc/events");
+    let logs = || -> Vec<String> {
+        std::fs::read_dir(&dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| Some(e.file_name().to_str()?.strip_suffix(".log")?.to_string()))
+            .collect()
+    };
+    eventually(
+        "spyc's session keeps its event log",
+        || logs().len() == 1,
+        || format!("{:?}", logs()),
+    );
+    logs().remove(0)
 }
 
 /// `:upgrade` in the own jar of a session that `^d` started from a spyc
@@ -2597,6 +2689,9 @@ cases! {
     detach_first_released: Detach, "detach.released:1", Attach, Tabs;
     detach_last_released: Detach, "detach.released:2", Attach, Tabs;
     detach_kept: DetachRefused, "detach.kept", Restore, Tabs;
+    detach_bind_fails_kept: DetachBindFails, "detach.kept", Restore, Tabs;
+    detach_renamed_saved: DetachRenamed, "detach.saved:2", Restore, Tabs;
+    detach_renamed_released: DetachRenamed, "detach.released:1", Attach, Tabs;
     detach_task_saved: Detach, "detach.saved", Restore, Task;
     detach_task_released: Detach, "detach.released:3", Attach, Task;
     upgrade_saved: Upgrade, "upgrade.saved", Restore, Tabs;
@@ -2628,6 +2723,8 @@ cases! {
     // Controls: each handover run to its end, nothing killed.
     detach_done: Detach, "", Attach, Task;
     detach_refused_done: DetachRefused, "", Restore, Tabs;
+    detach_bind_fails_done: DetachBindFails, "", Restore, Tabs;
+    detach_renamed_done: DetachRenamed, "", Attach, Tabs;
     upgrade_done: Upgrade, "", Restore, Tabs;
     move_done: DetachProject, "", Attach, Task;
     move_tab_done: DetachTab, "", Attach, Tabs;

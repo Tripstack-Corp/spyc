@@ -1,9 +1,10 @@
 //! A jar's record of how it failed: `<socket>.log`, beside its socket.
 //!
 //! It is private to its user, so a tab that says its jar was lost, or a bug
-//! report, has something to read (review finding B2). spyc starts a jar with
-//! its standard error on `/dev/null`, and a jar outlives the spyc that
-//! started it, so the jar writes it itself.
+//! report, has something to read (review finding B2). spyc starts a tab's
+//! jar with its standard error on `/dev/null` (a session's on a file only its
+//! start reads), and a jar outlives the spyc that started it, so the jar
+//! writes it itself.
 //!
 //! It holds why a jar ended other than well, a panic in any of its threads,
 //! which ends the jar (code 101) rather than leave it half-alive, and how its

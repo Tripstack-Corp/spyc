@@ -420,13 +420,18 @@ pub(super) fn initial_pane(
 
 /// The name a spyc starts with, before any jar of its own names it: none a
 /// running session in `sessions` goes by or is addressed at, as `:name`
-/// refuses one (#1732). A spyc that went by another's name took
+/// refuses one (#1732), nor one a saved session goes by, which `spyc -r
+/// NAME` restores (#1743). A spyc that went by another's name took
 /// `:attach project NAME` of that session for its own. Its look reads each
 /// session's lock, never its jar.
 pub(super) fn launch_name(sessions: &std::path::Path) -> String {
     use crate::state::session_names::generate;
+    let saved = crate::state::sessions::names_saved(None);
     (0..64)
         .map(|_| generate())
-        .find(|name| !crate::pane::jar::attach::named_elsewhere(sessions, name, None))
+        .find(|name| {
+            !saved.contains(name)
+                && !crate::pane::jar::attach::named_elsewhere(sessions, name, None)
+        })
         .unwrap_or_else(|| format!("{}_{}", generate(), crate::sysinfo::epoch_secs()))
 }

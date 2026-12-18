@@ -36,9 +36,10 @@ unicode-width = "0.2"
 # A unix socket's peer (its user and pid), and another process's session:
 # nix reads each as a plain number, where rustix makes a `Pid` of a 0 the
 # kernel answers (`src/process.rs`). And macOS's `posix_spawn`, whose child
-# gets only the descriptors it's handed (`src/spawn.rs`, #1614).
+# gets only the descriptors it's handed (`src/spawn.rs`, #1614). And
+# `F_GETLK`, which rustix doesn't wrap: who holds a jar's lock (`src/lock.rs`).
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
-nix = { version = "0.32", default-features = false, features = ["process", "signal", "socket", "term", "user"] }
+nix = { version = "0.32", default-features = false, features = ["fs", "process", "signal", "socket", "term", "user"] }
 
 # Handlers set without `unsafe`: the jar's own `SIGCHLD` handler, so a
 # starter that left it ignored can't make the kernel reap the jar's program

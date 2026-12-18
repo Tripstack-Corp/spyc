@@ -37,11 +37,15 @@
 //! taken back as a restore takes them, and that session ends as it does for
 //! `:attach project`.
 
+mod moved_tab;
+
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use super::landing::spawn_worker;
+
+mod moved_start;
 use super::message::Wake;
 use super::state::ProjectId;
 use super::{App, Effect};
@@ -49,16 +53,20 @@ use crate::handover_fault::{self, Point};
 use crate::pane::{AgentActivity, ReportedStatus, TabInfo};
 use crate::state::scope_registry::ScopeClaim;
 use crate::state::sessions::{Held, MANIFEST_VERSION, Manifest, SavedLive};
+pub(super) use moved_start::{MovedStart, MovedWait};
 
 /// `:detach`, `:detach project [name]` and `:detach tab [N]`.
 pub(super) fn cmd_detach(app: &mut App, args: &str) -> Vec<Effect> {
-    if app.runtime.handover_starting {
+    if app.runtime.handover_state.starting {
         app.state
             .flash_info("detach: the session's own jar is starting");
         return Vec::new();
     }
     match super::command_table::split_name_args(args.trim()) {
         ("", _) => app.detach(),
+        // A detached session's jar that hasn't answered: `:detach` again stops
+        // waiting for it.
+        _ if app.stop_slow_moves() => {}
         ("project", name) => app.detach_project(name),
         ("tab", n) => app.detach_tab(n),
         _ => app.state.flash_error(format!(
@@ -67,14 +75,6 @@ pub(super) fn cmd_detach(app: &mut App, args: &str) -> Vec<Effect> {
         )),
     }
     Vec::new()
-}
-
-/// A detached project's session jar, started or not.
-pub(super) struct MovedStart {
-    /// What moved, as its flashes name it.
-    shown: String,
-    name: String,
-    started: Result<(), String>,
 }
 
 impl App {
@@ -262,233 +262,11 @@ impl App {
         crate::pause::at("move.resaved");
         handover_fault::reached(Point::MoveResaved);
     }
-
-    /// Start session `name`'s own jar, its spyc running at once in `cwd`, on a
-    /// worker: it waits for the jar's socket. `shown` is what moved, as its
-    /// flashes name it.
-    fn start_moved_session(&mut self, shown: String, name: String, cwd: PathBuf) {
-        let _step = crate::handover_fault::step();
-        let exe = match crate::paths::installed_spyc() {
-            Ok(exe) => exe,
-            Err(e) => {
-                self.state.flash_error(format!(
-                    "{shown}'s session {name} didn't start ({e:#}); \
-                     its tabs run on in their jars, and `spyc -r` takes them back"
-                ));
-                return;
-            }
-        };
-        let size = crossterm::terminal::size().map_or((24, 80), |(cols, rows)| (rows, cols));
-        let results = self
-            .runtime
-            .moved_starts
-            .sender_waking(self.loop_waker(Wake::PaneStart));
-        let (for_work, named) = (shown.clone(), name.clone());
-        let place = self.runtime.jar_place.clone();
-        spawn_worker(
-            results,
-            move || {
-                let _step = crate::handover_fault::step();
-                let argv = super::detach::handover_argv(&exe);
-                let started = crate::pane::jar::session::start(place, &named, argv, &cwd, size)
-                    .map(drop)
-                    .map_err(|e| format!("{e:#}"));
-                if started.is_ok() {
-                    handover_fault::reached(Point::MoveJarStarted);
-                }
-                if handover_fault::probe("worker-write") {
-                    // The run-time check's probe on a worker (#1423): a write
-                    // with no point after it, which must end this step.
-                    if let Some(saved) = crate::state::sessions::load_manifests().first() {
-                        let _ = crate::state::sessions::save_session_durably(saved);
-                    }
-                }
-                MovedStart {
-                    shown: for_work,
-                    name: named,
-                    started,
-                }
-            },
-            move |why| MovedStart {
-                shown,
-                name,
-                started: Err(why),
-            },
-        );
-    }
-
-    /// What the detached projects' session jars did. Whether there is
-    /// anything to draw.
-    pub(crate) fn apply_moved_starts(&mut self) -> bool {
-        let landed = self.runtime.moved_starts.drain();
-        let drawn = !landed.is_empty();
-        for MovedStart {
-            shown,
-            name,
-            started,
-        } in landed
-        {
-            match started {
-                Ok(()) => self.state.flash_info(format!(
-                    "{shown} runs on as session {name}: `spyc attach {name}` reaches it"
-                )),
-                Err(why) => self.state.flash_error(format!(
-                    "{shown}'s session {name} didn't start ({why}); \
-                     its tabs run on in their jars, and `spyc -r` takes them back"
-                )),
-            }
-        }
-        drawn
-    }
-}
-
-impl App {
-    /// `:detach tab [N]`: tab N of the project in view, counted from 1 as
-    /// `^a 1` counts, or the active one.
-    pub(super) fn detach_tab(&mut self, n: &str) {
-        let _step = crate::handover_fault::step();
-        let Some(index) = self.tab_to_move(n) else {
-            return;
-        };
-        let (label, pane_id, owner) = {
-            let tabs = self.runtime.project().pane_tabs.as_ref();
-            let info = &tabs.expect("tab_to_move found the tab").tabs()[index].info;
-            (
-                info.shown_label(),
-                info.id.clone(),
-                info.claim_owner.clone(),
-            )
-        };
-        let name = match unused_session_name(self.runtime.sessions_dir.as_deref()) {
-            Ok(name) => name,
-            Err(e) => {
-                self.state
-                    .flash_error(format!("can't detach tab {label}: {e:#}"));
-                return;
-            }
-        };
-        let Some(manifest) = self.moved_tab_manifest(&pane_id, &owner, &name) else {
-            self.state.flash_error(format!(
-                "detach tab: {label} has no saved form, so it stays"
-            ));
-            return;
-        };
-        // SPYC-TRAP(move-saved-before-release): the session is on disk before
-        // any jar is let go; a spyc that dies in between strands nothing.
-        if let Err(e) = crate::state::sessions::save_session_durably(&manifest) {
-            self.state.flash_error(format!(
-                "detach tab {label}: it wasn't saved, so it stays: {e:#}"
-            ));
-            return;
-        }
-        handover_fault::reached(Point::MoveTabSaved);
-        let cwd = manifest
-            .projects
-            .first()
-            .map_or_default(|p| p.anchor().to_path_buf());
-        self.state
-            .note_event(&format!("detaching tab {label} into session {name}"));
-        self.let_tab_go(index, pane_id, owner, &name);
-        self.start_moved_session(label, name, cwd);
-    }
-
-    /// The index of tab `n` of the project in view, the active one for none;
-    /// flashed when there's none, or it can't move: still starting, ended, or
-    /// outside a jar.
-    fn tab_to_move(&mut self, n: &str) -> Option<usize> {
-        let Some(tabs) = self.runtime.project().pane_tabs.as_ref() else {
-            self.state.flash_error("detach tab: no tab is open");
-            return None;
-        };
-        let index = if n.is_empty() {
-            tabs.active_index()
-        } else {
-            match n.parse::<usize>() {
-                Ok(k) if (1..=tabs.len()).contains(&k) => k - 1,
-                _ => {
-                    let count = tabs.len();
-                    self.state.flash_error(format!(
-                        "detach tab: no tab {n}; this project's are 1 to {count}"
-                    ));
-                    return None;
-                }
-            }
-        };
-        let entry = &tabs.tabs()[index];
-        let why = if entry.pane.starting() {
-            "it's still starting"
-        } else if entry.pane.is_closed() {
-            "its program has ended"
-        } else if !entry.pane.host.jarred() {
-            "it runs outside a jar and would end"
-        } else {
-            return Some(index);
-        };
-        let label = entry.info.shown_label();
-        self.state
-            .flash_error(format!("can't detach tab {label}: {why}"));
-        None
-    }
-
-    /// The project in view as a session of its own named `name`, holding only
-    /// its tab `pane_id`, with that tab's claims (`owner`'s) and last report.
-    /// `None` when the save has no such tab.
-    pub(super) fn moved_tab_manifest(
-        &mut self,
-        pane_id: &str,
-        owner: &str,
-        name: &str,
-    ) -> Option<Manifest> {
-        let mut project = self.closed_snapshot(self.state.active).project;
-        project.tabs.retain(|t| t.pane_id == pane_id);
-        if project.tabs.is_empty() {
-            return None;
-        }
-        project.active_tab = 0;
-        project.pane_focused = true;
-        let owners: HashSet<String> = std::iter::once(owner.to_string())
-            .filter(|o| !o.is_empty())
-            .collect();
-        Some(self.session_of(project, &owners, name))
-    }
-
-    /// Let tab `index` of the project in view go, its program running on: end
-    /// the connection to its jar, close its agent's MCP connection as it next
-    /// speaks, and close the tab, its claims gone with it, the user left on
-    /// the tab they were on; then save this session without it.
-    fn let_tab_go(&mut self, index: usize, pane_id: String, owner: String, name: &str) {
-        let _step = crate::handover_fault::step();
-        let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut() else {
-            return;
-        };
-        let users = tabs.active_info().id.clone();
-        tabs.switch_to(index);
-        tabs.active().host.sever_jar();
-        handover_fault::reached(Point::MoveTabReleased);
-        // Severed first, so what closing the tab sends its jar goes nowhere.
-        self.close_active_tab_now();
-        if let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut()
-            && let Some(back) = tabs.tabs().iter().position(|e| e.info.id == users)
-        {
-            tabs.switch_to(back);
-        }
-        crate::mcp::panes_moved(vec![pane_id]);
-        if !owner.is_empty() {
-            self.drop_claims_of(
-                &HashSet::from([owner]),
-                &format!("this agent's tab moved to session {name}"),
-            );
-        }
-        if self.autosave_session() {
-            self.runtime.autosave_last_saved_fp = Some(self.session_fingerprint());
-        }
-        handover_fault::reached(Point::MoveTabResaved);
-    }
 }
 
 /// `:attach`, `:attach project NAME` and `:attach tab NAME`.
 pub(super) fn cmd_attach(app: &mut App, args: &str) -> Vec<Effect> {
-    if app.runtime.handover_starting {
+    if app.runtime.handover_state.starting {
         app.state
             .flash_info("attach: the session's own jar is starting");
         return Vec::new();
@@ -629,8 +407,13 @@ impl App {
             .running_sessions()
             .into_iter()
             .find(|r| r.name == name || r.address == name);
-        let own = self.state.session_name.as_deref() == Some(name)
-            || session.as_ref().is_some_and(|r| self.is_this_session(r));
+        // A running session that answers to the name is this one only when
+        // it is: a plain spyc going by the name of a session another spyc
+        // bound first takes it for that session (#1742).
+        let own = session.as_ref().map_or_else(
+            || self.state.session_name.as_deref() == Some(name),
+            |r| self.is_this_session(r),
+        );
         if own {
             self.state
                 .flash_error(format!("attach {word}: {name} is this session"));
@@ -644,12 +427,17 @@ impl App {
         session.map(|s| (s.name, s.socket))
     }
 
-    /// Whether `running` is this spyc's session: its own jar's, else one going
-    /// by its name.
+    /// Whether `running` is this spyc's session: its own jar's, else one whose
+    /// jar runs this spyc as its program. A name says nothing: a plain spyc
+    /// can go by the name of one another spyc bound (#1742).
     fn is_this_session(&self, running: &crate::pane::jar::attach::Running) -> bool {
         match &self.runtime.own_jar {
             Some(jar) => running.address == jar.address(),
-            None => self.state.session_name.as_deref() == Some(running.name.as_str()),
+            None => crate::pane::jar::place::describe(&running.socket).is_ok_and(|fields| {
+                fields
+                    .iter()
+                    .any(|(k, v)| k == "program_pid" && v.parse() == Ok(std::process::id()))
+            }),
         }
     }
 
@@ -990,6 +778,135 @@ pub(super) fn land_carried_status(info: &mut TabInfo, adopted: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1742, the owner's ruling: a detached session's jar that hasn't
+    /// answered is said so, with how to stop waiting; `:detach` again stops
+    /// it, its worker ends that jar by its pid, and the detach says it
+    /// stopped. The jar here is held at `lock-taken`, so it never answers.
+    #[test]
+    fn a_detached_sessions_jar_that_hasnt_answered_is_stopped_by_detach_again() {
+        let tmp = tempfile::Builder::new()
+            .prefix("ms")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let dir = tmp.path();
+        crate::state::with_state_root(&dir.join("state"), || {
+            let mut app = App::test_app(dir.to_path_buf());
+            app.runtime.jar_place = Some(held_jar_place(dir));
+            app.start_moved_session("ANISE".into(), "MOVE_NAME".into(), dir.to_path_buf());
+            let shown = shown_once(&mut app, &["hasn't answered", "didn't start", "runs on as"]);
+            assert!(
+                shown.contains("MOVE_NAME's jar hasn't answered")
+                    && shown.contains(":detach again stops waiting"),
+                "the status line didn't say how to stop waiting: {shown:?}"
+            );
+            let jar: u32 = std::fs::read_to_string(dir.join("jar-pid"))
+                .unwrap()
+                .trim()
+                .parse()
+                .unwrap();
+            super::cmd_detach(&mut app, "project");
+            let shown = shown_once(&mut app, &["didn't start", "runs on as"]);
+            assert!(
+                shown.contains("stopped waiting for MOVE_NAME's jar"),
+                "the detach didn't say it stopped waiting: {shown:?}"
+            );
+            assert!(
+                !crate::proc_group::alive(jar),
+                "the detached session's jar {jar} runs on after the stop"
+            );
+        });
+    }
+
+    /// A place for jars in `dir` whose jar stops at its `lock-taken` pause
+    /// point, its lock taken and its socket unbound, until a test opens and
+    /// closes the FIFO there, which none here does: it never answers. Its
+    /// pid goes to `dir/jar-pid`.
+    fn held_jar_place(dir: &std::path::Path) -> crate::pane::jar::Place {
+        use crate::fork_lock::Fork as _;
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(dir.join("lock-taken"))
+                .fork_status()
+                .unwrap()
+                .success()
+        );
+        let held = dir.join("held-jar");
+        crate::fork_lock::write_program(
+            &held,
+            format!(
+                "#!/bin/sh\necho $$ > '{d}/jar-pid'\nSPYC_JAR_PAUSE=lock-taken SPYC_JAR_PAUSE_DIR='{d}' exec '{jar}' \"$@\"\n",
+                d = dir.display(),
+                jar = crate::pane::jar::test_dir::built_jar().display()
+            ),
+        )
+        .unwrap();
+        crate::pane::jar::Place {
+            binary: held,
+            dirs: vec![dir.join("spyc"), dir.join("spyc").join("jars")],
+            tokens: dir.join("tokens"),
+            hold: Duration::from_secs(1),
+            repaint_hold: Duration::from_secs(1),
+        }
+    }
+
+    /// The owner's ruling of 2026-12-10, at `:detach project`: the detached
+    /// session's name holds a crash's leftovers, a socket nothing listens at,
+    /// with a lock file nothing holds or with none. Its jar starts there;
+    /// held at `lock-taken`, it then hasn't answered, and `:detach` again
+    /// stops it.
+    fn detach_project_at_a_dead_socket(lock_file: bool) {
+        let tmp = tempfile::Builder::new()
+            .prefix("md")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let dir = tmp.path();
+        crate::state::with_state_root(&dir.join("state"), || {
+            let mut app = App::test_app(dir.to_path_buf());
+            let place = held_jar_place(dir);
+            let socket = place.prepare_sessions().unwrap().join("MOVE_NAME.sock");
+            crate::pane::jar::test_dir::dead_socket(&socket);
+            if lock_file {
+                std::fs::write(spyc_jar::lock::path(&socket), b"").unwrap();
+            }
+            app.runtime.jar_place = Some(place);
+            app.start_moved_session("ANISE".into(), "MOVE_NAME".into(), dir.to_path_buf());
+            let shown = shown_once(&mut app, &["hasn't answered", "didn't start", "runs on as"]);
+            if shown.contains("hasn't answered") {
+                super::cmd_detach(&mut app, "project");
+                let _ = shown_once(&mut app, &["didn't start", "runs on as"]);
+            }
+            assert!(
+                shown.contains("MOVE_NAME's jar hasn't answered"),
+                "a :detach project at a dead socket (its lock file there: {lock_file}) didn't start its jar: {shown:?}"
+            );
+        });
+    }
+
+    #[test]
+    fn a_detached_project_at_a_dead_socket_with_no_lock_file_starts_its_jar() {
+        detach_project_at_a_dead_socket(false);
+    }
+
+    #[test]
+    fn a_detached_project_at_a_dead_socket_whose_lock_is_free_starts_its_jar() {
+        detach_project_at_a_dead_socket(true);
+    }
+
+    /// The status line once it shows any of `said`, as the detached
+    /// session's start lands.
+    fn shown_once(app: &mut App, said: &[&str]) -> String {
+        let mut patience = crate::patience::Patience::new("the detach to say what its start did");
+        loop {
+            app.apply_moved_starts();
+            let shown = app.flash_text().unwrap_or_default().to_string();
+            if said.iter().any(|s| shown.contains(s)) {
+                return shown;
+            }
+            patience.tick(String::new);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
 
     fn carrying(status: &str) -> TabInfo {
         let mut info = TabInfo::new("claude", std::path::Path::new("/"));

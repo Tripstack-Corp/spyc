@@ -149,7 +149,7 @@ projects are open, their chips take the project's place) and persist across
   picker; `:project name` alone says its name, and `./name` reaches a
   directory named `name`. `:startdir` manages start dir.
   `:name <NEW>` renames the session (normalized to
-  `[A-Z0-9_]`), unless another running session goes by that name or the name is too long
+  `[A-Z0-9_]`), unless another running session, or a saved one no spyc runs, goes by that name, or the name is too long
   for the session's socket, which spyc then says; a click
   on the session's name on the status bar, or its menu's `:name`, opens the
   `:` line holding `name` and the current name, to edit. `:whoami` flashes `user@host`.
@@ -160,8 +160,22 @@ projects are open, their chips take the project's place) and persist across
   (open in the current listing dir, "open here").
 - **Session names** are generated at session creation from ~30
   spices, joined pairwise: `CUMIN_SAFFRON`, `HARISSA_SUMAC`, etc.,
-  never one a running session already goes by. Shown as the primary column in the `-r` session picker so you can
-  pick by memory instead of by timestamp.
+  never one a running or saved session already goes by. Shown as the
+  primary column in the `-r` session picker so you can pick by memory
+  instead of by timestamp. A name belongs to the session whose jar is
+  running under it: a `^d` that finds another session's jar under its
+  name, or a `-r` restore of a name another running session goes by, takes
+  a new name and says so. A `^d` that can't start a jar under eight names
+  in turn stays, under the name it had. A `^d` whose jar exits before it
+  answers stays and says how the jar exited; one that can't tell whose jar
+  holds the name stays and says so, naming the socket it found there,
+  under the same name. A socket left at the name by a session whose jar
+  died, with its lock file or without, holds nothing back: the new jar
+  takes the name's lock, then the socket's place. A `^d` whose jar
+  hasn't answered after a few seconds says so on the status line and keeps
+  waiting; `^d` again stops waiting, ends that jar, and spyc stays. A
+  `:detach project` or `:detach tab` whose session's jar hasn't answered
+  says so too, and `:detach` again stops waiting and ends that jar.
 
 ## Session management
 

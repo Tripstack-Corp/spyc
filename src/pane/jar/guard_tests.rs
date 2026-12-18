@@ -884,3 +884,465 @@ fn test_only_state_is_named_only_under_a_test_gate() {
         "test-only state named outside a test gate, so a shipping build carries it: {ungated:#?}"
     );
 }
+
+/// The functions of `lock.rs` that name the jar's lock file: they take it,
+/// make it again, read it from a client, set its times or remove it.
+const LOCK_FILE_FNS: [&str; 6] = ["take", "keep", "remake", "open_lock", "freshen", "forget"];
+
+/// The functions of `lock.rs` that name the jar's lock file to a caller:
+/// its path, and the two that open it without holding its lock.
+const LOCK_FILE_READS: [&str; 3] = ["path", "state", "holder"];
+
+/// The functions outside `lock.rs` that reach the jar's lock file, by name:
+/// each runs only in a client's process, never in a jar's. `cli.rs`'s `main`
+/// (and `main_built`, which calls it) start a jar too, and reach the file
+/// only in their client arms, `describe` and `attach`.
+const LOCK_FILE_CLIENTS: [(&str, &str); 16] = [
+    ("attach.rs", "described"),
+    ("attach.rs", "reconnect"),
+    ("attach.rs", "relay"),
+    ("attach.rs", "run"),
+    ("cli.rs", "main"),
+    ("cli.rs", "main_built"),
+    ("cli.rs", "program_events"),
+    ("cli.rs", "upgrade"),
+    ("client.rs", "connect"),
+    ("client.rs", "connect_waiting"),
+    ("client.rs", "connect_while"),
+    ("client.rs", "connect_within"),
+    ("client.rs", "describe"),
+    ("client.rs", "describe_within"),
+    ("client.rs", "gone"),
+    ("client.rs", "reach"),
+];
+
+/// Whether `line` calls `function` by its bare name, not defining it.
+fn calls(line: &str, function: &str) -> bool {
+    let call = format!("{function}(");
+    line.match_indices(&call).any(|(at, _)| {
+        let before = &line[..at];
+        !before.ends_with("fn ")
+            && !before
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.')
+    })
+}
+
+/// One file of the jar crate's production code, as the lock-file scan reads
+/// it: its functions' lines, and the names its `use`s bring in.
+struct JarFile {
+    /// Each function's name and code lines, in order; `""` for the lines
+    /// before the first.
+    fns: Vec<(String, Vec<String>)>,
+    /// Each name a `use` brings in, and the path it names.
+    uses: BTreeMap<String, Vec<String>>,
+    /// The paths a `use …::*` brings in whole.
+    globs: Vec<Vec<String>>,
+}
+
+impl JarFile {
+    fn new(code: &str) -> Self {
+        let (mut fns, mut function) = (Vec::new(), (String::new(), Vec::new()));
+        for line in code.lines() {
+            let t = line.trim();
+            if let Some(name) = defined(t) {
+                fns.push(std::mem::replace(&mut function, (name, Vec::new())));
+            }
+            function.1.push(t.to_string());
+        }
+        fns.push(function);
+        let (uses, globs) = uses_in(code);
+        Self { fns, uses, globs }
+    }
+
+    fn defines(&self, function: &str) -> bool {
+        self.fns.iter().any(|(name, _)| name == function)
+    }
+}
+
+/// The function `line` defines, if it does: `fn name` at a word's start,
+/// with no `.` before it.
+fn defined(line: &str) -> Option<String> {
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    let at = line
+        .match_indices("fn ")
+        .map(|(at, _)| at)
+        .find(|at| !line[..*at].chars().next_back().is_some_and(ident))?;
+    if line[..at].contains('.') {
+        return None;
+    }
+    let name: String = line[at + 3..].chars().take_while(|c| ident(*c)).collect();
+    (!name.is_empty()).then_some(name)
+}
+
+/// The names the `use`s in `code` bring in, each with the path it names,
+/// and the paths they bring in whole (`…::*`).
+fn uses_in(code: &str) -> (BTreeMap<String, Vec<String>>, Vec<Vec<String>>) {
+    let (mut uses, mut globs) = (BTreeMap::new(), Vec::new());
+    let mut open: Option<String> = None;
+    for line in code.lines() {
+        let t = line.trim();
+        let text = if let Some(open) = open.take() {
+            format!("{open} {t}")
+        } else {
+            let unmarked = t.strip_prefix("pub").map_or(t, |rest| {
+                rest.split_once(' ').map_or(rest, |(_, item)| item)
+            });
+            let Some(tree) = unmarked.strip_prefix("use ") else {
+                continue;
+            };
+            tree.to_string()
+        };
+        match text.split_once(';') {
+            Some((tree, _)) => used_names(&[], &tidied(tree), &mut uses, &mut globs),
+            None => open = Some(text),
+        }
+    }
+    (uses, globs)
+}
+
+/// A `use` tree on one line, with no space in it but around `as`.
+fn tidied(tree: &str) -> String {
+    let mut tidy = tree.split_whitespace().collect::<Vec<_>>().join(" ");
+    for mark in ["::", "{", "}", ","] {
+        tidy = tidy
+            .replace(&format!(" {mark}"), mark)
+            .replace(&format!("{mark} "), mark);
+    }
+    tidy
+}
+
+/// Each name the `use` tree `tree` brings in under `prefix`, with the path
+/// it names, into `uses`, and each path it brings in whole into `globs`.
+fn used_names(
+    prefix: &[String],
+    tree: &str,
+    uses: &mut BTreeMap<String, Vec<String>>,
+    globs: &mut Vec<Vec<String>>,
+) {
+    let tree = tree.trim_start_matches("::");
+    if tree.is_empty() {
+        return;
+    }
+    if let Some((base, inner)) = tree.split_once('{') {
+        let mut path = prefix.to_vec();
+        path.extend(base.split("::").filter(|s| !s.is_empty()).map(String::from));
+        for branch in top_level(inner.strip_suffix('}').unwrap_or(inner)) {
+            used_names(&path, branch, uses, globs);
+        }
+        return;
+    }
+    let (named, alias) = tree
+        .split_once(" as ")
+        .map_or((tree, None), |(named, alias)| (named, Some(alias)));
+    let mut path: Vec<String> = prefix
+        .iter()
+        .cloned()
+        .chain(named.split("::").map(String::from))
+        .collect();
+    match path.last().map(String::as_str) {
+        Some("*") => {
+            path.pop();
+            globs.push(path);
+            return;
+        }
+        Some("self") => {
+            path.pop();
+        }
+        _ => {}
+    }
+    let name = alias.map(str::to_string).or_else(|| path.last().cloned());
+    if let Some(name) = name.filter(|name| name != "_") {
+        uses.insert(name, path);
+    }
+}
+
+/// `list` split at its commas outside braces.
+fn top_level(list: &str) -> Vec<&str> {
+    let (mut parts, mut depth, mut from) = (Vec::new(), 0_i32, 0);
+    for (at, c) in list.char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => depth -= 1,
+            ',' if depth == 0 => {
+                parts.push(&list[from..at]);
+                from = at + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&list[from..]);
+    parts
+}
+
+/// Each call in `line`: the path written before the function's name, and
+/// the name. A method's call (`.name(`) and a function's definition are no
+/// call here.
+fn calls_in(line: &str) -> Vec<(Vec<String>, String)> {
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    let chars: Vec<char> = line.chars().collect();
+    let word_from = |end: usize| {
+        let mut from = end;
+        while from > 0 && ident(chars[from - 1]) {
+            from -= 1;
+        }
+        from
+    };
+    let mut found = Vec::new();
+    for (at, c) in chars.iter().enumerate() {
+        let from = word_from(at);
+        if *c != '(' || from == at {
+            continue;
+        }
+        let (mut path, mut start) = (Vec::new(), from);
+        while start >= 2 && chars[start - 1] == ':' && chars[start - 2] == ':' {
+            let segment = word_from(start - 2);
+            if segment == start - 2 {
+                break;
+            }
+            path.insert(0, chars[segment..start - 2].iter().collect::<String>());
+            start = segment;
+        }
+        let before: String = chars[..start].iter().collect();
+        let before = before.trim_end();
+        let defines = path.is_empty() && (before == "fn" || before.ends_with(" fn"));
+        if (start > 0 && chars[start - 1] == '.') || defines {
+            continue;
+        }
+        found.push((path, chars[from..at].iter().collect()));
+    }
+    found
+}
+
+/// The jar crate's production code, as the lock-file scan reads it.
+struct JarCrate {
+    /// Each file, by its path under `src`.
+    files: BTreeMap<String, JarFile>,
+    /// The file of each module, by its name: `jar/mod.rs` is `jar`'s.
+    modules: BTreeMap<String, String>,
+    /// The file that defines each type, by its name, for each name only one
+    /// file defines.
+    types: BTreeMap<String, String>,
+}
+
+impl JarCrate {
+    fn read(src: &Path) -> Self {
+        let mut files = BTreeMap::new();
+        let mut dirs = vec![src.to_path_buf()];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    dirs.push(path);
+                    continue;
+                }
+                if path.extension().is_none_or(|x| x != "rs") {
+                    continue;
+                }
+                let file = path
+                    .strip_prefix(src)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned();
+                let text = std::fs::read_to_string(&path).unwrap();
+                let code =
+                    crate::guard_support::code_only(&crate::guard_support::production_half(&text));
+                files.insert(file, JarFile::new(&code));
+            }
+        }
+        let modules = files
+            .keys()
+            .filter_map(|file| {
+                let stem = file
+                    .strip_suffix("/mod.rs")
+                    .or_else(|| file.strip_suffix(".rs"))?;
+                let name = stem.rsplit('/').next()?;
+                (name != "lib").then(|| (name.to_string(), file.clone()))
+            })
+            .collect();
+        let (mut types, mut twice) = (BTreeMap::new(), BTreeSet::new());
+        for (file, jar_file) in &files {
+            for line in jar_file.fns.iter().flat_map(|(_, lines)| lines) {
+                let words: Vec<&str> = line.split_whitespace().collect();
+                for pair in words.windows(2) {
+                    if !matches!(pair[0], "struct" | "enum" | "trait") {
+                        continue;
+                    }
+                    let name: String = pair[1]
+                        .chars()
+                        .take_while(|c| c.is_alphanumeric() || *c == '_')
+                        .collect();
+                    if types
+                        .insert(name.clone(), file.clone())
+                        .is_some_and(|other| other != *file)
+                    {
+                        twice.insert(name);
+                    }
+                }
+            }
+        }
+        for name in twice {
+            types.remove(&name);
+        }
+        Self {
+            files,
+            modules,
+            types,
+        }
+    }
+
+    /// The file of the module or type of this crate that `path` names last.
+    fn module(&self, path: &[String]) -> Option<&String> {
+        path.iter()
+            .rev()
+            .find_map(|s| self.types.get(s).or_else(|| self.modules.get(s)))
+    }
+
+    /// The function of this crate a call in `file` reaches, as its file and
+    /// name: the `path` written before `name`, read through `file`'s `use`s.
+    fn target(&self, file: &str, path: &[String], name: &str) -> Option<(String, String)> {
+        let here = &self.files[file];
+        let full: Vec<String> = match path.first().map(String::as_str) {
+            None => match here.uses.get(name) {
+                Some(full) => full.clone(),
+                None if here.defines(name) => return Some((file.to_string(), name.to_string())),
+                None => {
+                    return here.globs.iter().find_map(|glob| {
+                        let module = self.module(glob)?;
+                        self.files[module]
+                            .defines(name)
+                            .then(|| (module.clone(), name.to_string()))
+                    });
+                }
+            },
+            Some("Self") => return Some((file.to_string(), name.to_string())),
+            Some(first) => {
+                let mut full = here
+                    .uses
+                    .get(first)
+                    .cloned()
+                    .unwrap_or_else(|| vec![first.to_string()]);
+                full.extend(path[1..].iter().cloned());
+                full.push(name.to_string());
+                full
+            }
+        };
+        let (name, path) = full.split_last()?;
+        let first = path.first()?;
+        let ours = matches!(first.as_str(), "crate" | "super" | "self")
+            || self.module(std::slice::from_ref(first)).is_some();
+        Some((self.module(path).filter(|_| ours)?.clone(), name.clone()))
+    }
+}
+
+/// The functions of `lock.rs` that name its file (a bare call of a
+/// [`LOCK_FILE_READS`] function), and each line that does in any other.
+fn lock_own(krate: &JarCrate) -> (BTreeSet<String>, Vec<String>) {
+    let (mut own, mut named) = (BTreeSet::new(), Vec::new());
+    let fns = krate
+        .files
+        .get("lock.rs")
+        .map_or(&[][..], |lock| lock.fns.as_slice());
+    for (function, lines) in fns {
+        for line in lines {
+            if !LOCK_FILE_READS.iter().any(|f| calls(line, f)) {
+                continue;
+            }
+            if LOCK_FILE_FNS.contains(&function.as_str()) {
+                own.insert(function.clone());
+            } else {
+                named.push(format!("lock.rs: {function}: {line}"));
+            }
+        }
+    }
+    (own, named)
+}
+
+/// Each function outside `lock.rs` that reaches the jar's lock file, with
+/// the first of its lines that does: one that calls a [`LOCK_FILE_READS`]
+/// function by any path or `use` alias, names one as `lock::<name>`, or
+/// calls a function that reaches the file, followed until no more are found.
+fn reaching(krate: &JarCrate) -> BTreeMap<(String, String), String> {
+    let mut reach = BTreeMap::new();
+    loop {
+        let found = reach.len();
+        for (file, jar_file) in &krate.files {
+            if file == "lock.rs" {
+                continue;
+            }
+            for (function, lines) in &jar_file.fns {
+                let at = (file.clone(), function.clone());
+                if reach.contains_key(&at) {
+                    continue;
+                }
+                let hit = lines.iter().find(|line| {
+                    LOCK_FILE_READS
+                        .iter()
+                        .any(|f| names(line, &format!("lock::{f}")))
+                        || calls_in(line).iter().any(|(path, name)| {
+                            krate.target(file, path, name).is_some_and(|target| {
+                                (target.0 == "lock.rs"
+                                    && LOCK_FILE_READS.contains(&target.1.as_str()))
+                                    || reach.contains_key(&target)
+                            })
+                        })
+                });
+                if let Some(line) = hit {
+                    reach.insert(at, line.clone());
+                }
+            }
+        }
+        if reach.len() == found {
+            return reach;
+        }
+    }
+}
+
+/// Issue #1742, the refuter's point (f), every site: no code a jar runs opens
+/// its lock file but the lock's own. An `fcntl` lock is the process's, so a
+/// descriptor of the file opened and closed anywhere in the jar lets go of
+/// its lock. In `lock.rs` only [`LOCK_FILE_FNS`] name the file; elsewhere
+/// only [`LOCK_FILE_CLIENTS`] reach it, by name: through a call of a
+/// [`LOCK_FILE_READS`] function by any path or `use` alias, or a call of a
+/// function that reaches it, followed through the crate.
+///
+/// What the scan doesn't see: a lock path built by hand (the socket's path
+/// with `.lock` pushed on, then opened), and a call through a method, a
+/// function value or a trait. The behaviour tests catch a jar that reopens
+/// its lock file at today's site, in `clear_dead_socket`:
+/// `a_jar_holds_the_names_lock_after_it_removes_a_dead_socket` and the
+/// dead-socket starts in `session_start_tests`.
+#[test]
+fn only_a_client_and_the_lock_itself_name_a_jars_lock_file() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/spyc-jar/src");
+    let krate = JarCrate::read(&src);
+    let (own, mut named) = lock_own(&krate);
+    let reach = reaching(&krate);
+    let clients: BTreeSet<(String, String)> = LOCK_FILE_CLIENTS
+        .iter()
+        .map(|(file, function)| ((*file).to_string(), (*function).to_string()))
+        .collect();
+    named.extend(
+        reach
+            .iter()
+            .filter(|(at, _)| !clients.contains(*at))
+            .map(|((file, function), line)| format!("{file}: {function}: {line}")),
+    );
+    let unseen: Vec<_> = LOCK_FILE_FNS
+        .iter()
+        .filter(|f| !own.contains(**f))
+        .collect();
+    let unreached: Vec<_> = clients
+        .iter()
+        .filter(|at| !reach.contains_key(*at))
+        .collect();
+    assert!(
+        unseen.is_empty() && unreached.is_empty(),
+        "premise: the scan finds each of lock.rs's own functions naming its file ({unseen:?} found nowhere) and each client's function reaching it ({unreached:?} reach nothing)"
+    );
+    assert!(
+        named.is_empty(),
+        "the jar's own code reaches its lock file, and closing a descriptor of it lets go of the lock: {named:#?}"
+    );
+}

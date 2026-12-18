@@ -2603,7 +2603,7 @@ fn the_event_log_follows_a_session_through_a_handover_and_a_quit() {
     let log = dirs.state.join(format!("spyc/events/{name}.log"));
     let wanted = [
         "started, pid",
-        "detached: spyc moves into",
+        "detach: starting",
         "started, pid",
         "terminal attached",
         "quit: the session saved",

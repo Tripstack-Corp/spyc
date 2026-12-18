@@ -24,6 +24,11 @@ const FLUSH_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 pub(super) struct EventWriter {
     tx: Sender<Write>,
     told: Option<String>,
+    /// Whether the next name told carries the lines written under the last.
+    carry: bool,
+    /// Whether a `^d` tries a name, and the name told before it.
+    trying: bool,
+    tried_from: Option<String>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -49,6 +54,9 @@ impl App {
         self.runtime.event_writer = Some(EventWriter {
             tx,
             told: None,
+            carry: true,
+            trying: false,
+            tried_from: None,
             thread,
         });
     }
@@ -79,16 +87,69 @@ impl App {
         }
     }
 
+    /// The session leaves its log behind at its next name when the log was
+    /// written under `shared`, another session's name too: a carry would
+    /// move that session's lines to this one's (#1742).
+    pub(super) fn leave_event_log(&mut self, shared: &str) {
+        if let Some(writer) = &mut self.runtime.event_writer
+            && writer.told.as_deref() == Some(shared)
+        {
+            writer.carry = false;
+        }
+    }
+
+    /// A `^d` starts the session's jar under `name`: when the log is under
+    /// another, `name`'s is written from what the session holds, which the
+    /// spyc in that jar reads back, and written to until the try fails
+    /// ([`Self::back_event_log`]). Nothing noted is put in a log twice, and
+    /// no other session's lines are taken along (#1742).
+    pub(super) fn try_event_log(&mut self, name: &str) {
+        let held: Vec<String> = self.state.events.iter().map(Event::to_line).collect();
+        if let Some(writer) = &mut self.runtime.event_writer
+            && writer.told.as_deref() != Some(name)
+        {
+            let _ = writer.tx.send(Write::Try(name.to_string(), held));
+            let before = writer.told.replace(name.to_string());
+            if !writer.trying {
+                writer.trying = true;
+                writer.tried_from = before;
+            }
+        }
+        // What the try noted goes to the tried name's log, and back with it.
+        self.settle_events();
+    }
+
+    /// The `^d`'s try of a name failed: the log is the one it was before.
+    pub(super) fn back_event_log(&mut self) {
+        self.settle_events();
+        if let Some(writer) = &mut self.runtime.event_writer
+            && writer.trying
+        {
+            let _ = writer.tx.send(Write::Back);
+            writer.trying = false;
+            writer.told = writer.tried_from.take();
+        }
+    }
+
     /// Stamp what was noted since the last pass, keep it, and have it
     /// written. Whether the frame changed.
     pub(crate) fn settle_events(&mut self) -> bool {
         let pending = self.state.events.take_pending();
+        // A `^d` trying names tells the writer itself.
         if let Some(writer) = &mut self.runtime.event_writer
+            && self.runtime.handover_state.first_name.is_none()
             && let Some(name) = self.state.session_name.as_deref()
             && writer.told.as_deref() != Some(name)
         {
-            let _ = writer.tx.send(Write::Session(name.to_string()));
-            writer.told = Some(name.to_string());
+            let name = name.to_string();
+            let told = if writer.carry {
+                Write::Session(name.clone())
+            } else {
+                Write::Switch(name.clone())
+            };
+            let _ = writer.tx.send(told);
+            writer.told = Some(name);
+            writer.carry = true;
         }
         if pending.is_empty() {
             return false;
