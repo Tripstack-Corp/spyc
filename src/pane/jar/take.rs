@@ -10,8 +10,8 @@
 //! trust (the 3.0 review, E2) leaves the tab detached, its screen saying
 //! which.
 //!
-//! A spyc a `^d` started in the session's own jar, and one an `:attach` gives
-//! a session to, is told which spyc it took the session from
+//! A spyc a `^d` or a `:detach` started in a session's own jar, and one an
+//! `:attach` gives a session to, is told which spyc it took the session from
 //! (`took_over_from`). That spyc lets its jars go as it hands the session
 //! over, and a jar says so only once it has seen the connection close, so a
 //! jar that still names it is waited for in the same way: on the jar's own
@@ -66,8 +66,8 @@ fn by_pid(pid: Option<u32>) -> String {
     pid.map_or_else(String::new, |p| format!(" (pid {p})"))
 }
 
-/// The spycs this one took a session from: by a `^d`'s handover, at the
-/// start, and by each `:attach`.
+/// The spycs this one took a session from: by a `^d`'s handover or a
+/// `:detach`, at the start, and by each `:attach`.
 static TOOK_OVER_FROM: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
 
 /// Say this spyc took a session from the spyc `pid`, whose jars it waits
