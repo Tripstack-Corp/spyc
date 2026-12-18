@@ -190,7 +190,15 @@ pub(super) const OWNER_SPYC: &str = "owner_spyc";
 /// `exec` closed does until the jar sees it gone.
 pub(super) fn own_spyc() -> &'static str {
     static OWN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    OWN.get_or_init(|| format!("{}@{}", std::process::id(), host_name()))
+    OWN.get_or_init(|| format!("{}@{}", std::process::id(), own_host()))
+}
+
+/// This host's name as this spyc first read it, the host of its word: a
+/// rename after it (macOS renames a host with no `HostName` set when it
+/// joins another network) never makes that word another host's.
+fn own_host() -> &'static str {
+    static HOST: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    HOST.get_or_init(host_name)
 }
 
 /// This machine's name, as `uname` gives it.
@@ -241,7 +249,7 @@ pub(super) fn holder(socket: &Path) -> Option<Holder> {
 /// a session from.
 fn holder_by(owner_spyc: Option<&str>, owner_pid: Option<u32>) -> Holder {
     let pid = match owner_spyc.map(|s| s.split_once('@')) {
-        Some(Some((pid, host))) if host == host_name() => pid.parse::<u32>().ok(),
+        Some(Some((pid, host))) if host == own_host() => pid.parse::<u32>().ok(),
         Some(_) => return Holder::Other(None),
         None => owner_pid,
     };
