@@ -438,29 +438,66 @@ fn not_started_at(
             size,
         );
     }
+    let (why, lost) = ended_reading(e, retake, forgot);
+    jar::ended(&why, lost, size)
+}
+
+/// What the stand-in of a tab whose start failed with `e`, no jar holding its
+/// program, says, and how it's labelled. A take-back's (`retake`) names no
+/// program once it fails, so `^a R` refuses it (#1792) and it says so, never
+/// that `^a R` starts it again (#1934).
+fn ended_reading(e: &anyhow::Error, retake: bool, forgot: bool) -> (String, jar::Lost) {
     // A jar spyc ended unwelcomed may have started the program (C11).
     let lost = if retake || e.downcast_ref::<jar::Unwelcomed>().is_some() {
         jar::Lost::Gone
     } else {
         jar::Lost::Unstarted
     };
-    jar::ended(
-        &format!(
-            "spyc: {e:#}\n\n{}\n",
-            if forgot {
-                "Nothing names what its start may have started, so this tab can't be restarted: \
-             ^a x closes the tab."
-            } else {
-                "^a R starts it again"
-            }
-        ),
-        lost,
-        size,
-    )
+    let then = if retake {
+        "Nothing names its program now, so this tab can't be restarted: ^a x closes the tab."
+    } else if forgot {
+        "Nothing names what its start may have started, so this tab can't be restarted: ^a x \
+         closes the tab."
+    } else {
+        "^a R starts it again"
+    };
+    (format!("spyc: {e:#}\n\n{then}\n"), lost)
 }
 
 #[cfg(test)]
 mod tests {
+    /// #1934: a tab whose take-back found no jar names no program, so `^a R`
+    /// refuses it: its screen says it can't be restarted, never that `^a R`
+    /// starts it again, and what it says agrees with its `[jar lost]` label
+    /// whether or not a fact shows its jar ended, so never that its program
+    /// may still run. A tab whose start never ran still offers `^a R`.
+    #[test]
+    fn a_failed_take_back_promises_no_restart_and_agrees_with_its_label() {
+        use crate::pane::jar::{Lost, NoJarToTake};
+        for ended in [true, false] {
+            let e: anyhow::Error = NoJarToTake {
+                socket: "/tmp/j.sock".into(),
+                ended,
+            }
+            .into();
+            let (why, lost) = super::ended_reading(&e, true, false);
+            assert_eq!(lost, Lost::Gone, "{why}");
+            assert!(
+                why.contains("can't be restarted") && !why.contains("^a R starts it again"),
+                "{why}"
+            );
+            assert!(
+                !why.contains("may still run")
+                    && (why.contains("has gone") || why.contains("is lost")),
+                "the text disagrees with the tab's [jar lost]: {why}"
+            );
+        }
+        let e = anyhow::anyhow!("no place for the tab's jar");
+        let (why, lost) = super::ended_reading(&e, false, false);
+        assert_eq!(lost, Lost::Unstarted, "{why}");
+        assert!(why.contains("^a R starts it again"), "{why}");
+    }
+
     /// #1582: the refusal's flash is one clipped row, so the `kill` that
     /// ends what still runs comes before the names, and at most three are
     /// named, the rest counted; every pid is still in the `kill`.

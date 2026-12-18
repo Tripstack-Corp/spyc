@@ -536,6 +536,10 @@ const SECTIONS: &[Section] = &[
             ("[N⏸]", "task #N is paused (SIGSTOP)"),
             ("[N✓]", "task #N exited cleanly (status 0)"),
             ("[N✗]", "task #N exited with error / signal"),
+            (
+                "[N?]",
+                "task #N's exit is unknown: its jar lost or never learned it",
+            ),
             ("[SCROLL]", "lower pane is in scrollback view (^a v)"),
             ("[ZOOM]", "the active region is zoomed (^a z)"),
         ],

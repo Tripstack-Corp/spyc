@@ -94,6 +94,12 @@ impl Place {
         })
     }
 
+    /// Where spyc saves its sessions (`state::sessions::sessions_dir`):
+    /// beside the tokens, in spyc's state directory, whichever thread asks.
+    fn saved_sessions(&self) -> PathBuf {
+        self.tokens.with_file_name("sessions")
+    }
+
     /// The directory the sockets are in.
     pub fn sockets(&self) -> &Path {
         self.dirs.last().map_or(Path::new("/"), PathBuf::as_path)
@@ -477,15 +483,67 @@ pub(super) const SWEEP_AFTER: std::time::Duration = std::time::Duration::from_se
 
 /// Remove the sockets in `place` at least `age` old whose jars are gone, and
 /// their tokens and lock files (R32): the pane jars' and the sessions' (the
-/// 3.0 review, E7), and the names gone sessions went by. How many.
+/// 3.0 review, E7), and the names gone sessions went by. A gone jar whose
+/// socket a saved session names is left for that session's restore, and
+/// every gone jar while a saved session can't be read or is in a newer
+/// format (#1934).
+/// How many.
 pub(super) fn sweep(place: &Place, age: std::time::Duration) -> usize {
     debug_assert!(
         !crate::handover_fault::in_step(),
         "the jar sweep runs inside a step of a handover"
     );
+    let named = std::cell::OnceCell::new();
+    let saved = |p: &Path| {
+        named
+            .get_or_init(|| saved_sockets(place))
+            .as_ref()
+            .is_none_or(|set| names(set, p))
+    };
     let sessions = sessions_dir(&place.dirs);
-    let swept = sweep_dir(place, place.sockets(), age) + sweep_dir(place, &sessions, age);
+    let swept =
+        sweep_dir(place, place.sockets(), age, &saved) + sweep_dir(place, &sessions, age, &saved);
     swept + sweep_session_tokens(place) + super::session::sweep_names(&sessions)
+}
+
+/// The jars' sockets the sessions saved in `place`'s state name, each tab's,
+/// each closed project's tab's and each task's, as saved and as
+/// [`resolved`]: what a restore of one of them takes back. `None` when a
+/// session may name one the read can't see
+/// (`state::sessions::jar_sockets_named_in`).
+fn saved_sockets(place: &Place) -> Option<std::collections::BTreeSet<PathBuf>> {
+    let named = crate::state::sessions::jar_sockets_named_in(&place.saved_sessions())?;
+    let mut dirs = std::collections::BTreeMap::new();
+    let spelled: Vec<PathBuf> = named.iter().map(|s| resolved(s, &mut dirs)).collect();
+    Some(named.into_iter().chain(spelled).collect())
+}
+
+/// Whether `set`, the sockets the saved sessions name ([`saved_sockets`]),
+/// names the socket at `socket`: as it is, as [`resolved`], or by the text
+/// either reads as, U+FFFD for each byte that isn't UTF-8, which is all a
+/// session saved before #1821 holds of a socket whose path isn't UTF-8.
+fn names(set: &std::collections::BTreeSet<PathBuf>, socket: &Path) -> bool {
+    let real = resolved(socket, &mut std::collections::BTreeMap::new());
+    [socket, real.as_path()]
+        .into_iter()
+        .any(|s| set.contains(s) || set.contains(Path::new(&*s.to_string_lossy())))
+}
+
+/// `socket` with its directory's links resolved, so that two spellings of
+/// one socket's directory, a `TMPDIR` through a link and the directory it
+/// links to, name one socket; as given when its directory can't be resolved.
+/// `dirs` holds the directories resolved so far.
+fn resolved(
+    socket: &Path,
+    dirs: &mut std::collections::BTreeMap<PathBuf, Option<PathBuf>>,
+) -> PathBuf {
+    let (Some(dir), Some(name)) = (socket.parent(), socket.file_name()) else {
+        return socket.to_path_buf();
+    };
+    dirs.entry(dir.to_path_buf())
+        .or_insert_with(|| dir.canonicalize().ok())
+        .as_ref()
+        .map_or_else(|| socket.to_path_buf(), |dir| dir.join(name))
 }
 
 /// Forget each session's token whose session is gone on evidence, though
@@ -509,8 +567,14 @@ fn sweep_session_tokens(place: &Place) -> usize {
         .count()
 }
 
-/// [`sweep`], in `dir`.
-fn sweep_dir(place: &Place, dir: &Path, age: std::time::Duration) -> usize {
+/// [`sweep`], in `dir`, leaving the sockets `saved` says a saved session
+/// names.
+fn sweep_dir(
+    place: &Place,
+    dir: &Path,
+    age: std::time::Duration,
+    saved: &dyn Fn(&Path) -> bool,
+) -> usize {
     // Nothing is removed from a directory this user can't trust.
     let Ok(sockets) = sockets_in(dir) else {
         return 0;
@@ -523,7 +587,13 @@ fn sweep_dir(place: &Place, dir: &Path, age: std::time::Duration) -> usize {
     sockets
         .into_iter()
         .filter(|p| old_enough(p))
-        .filter(|p| socket_state(p) == SocketState::Stale && std::fs::remove_file(p).is_ok())
+        // SPYC-TRAP(jar-sweep-keeps-the-fact): a gone jar a saved session
+        // names, or may name, keeps its socket and free lock file, from which
+        // that session's take-back reads that its jar ended, whichever spyc
+        // swept.
+        .filter(|p| {
+            socket_state(p) == SocketState::Stale && !saved(p) && std::fs::remove_file(p).is_ok()
+        })
         .inspect(|p| {
             // A token another machine's spyc keeps under this name is its own,
             // and so is the name (#1848).

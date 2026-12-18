@@ -133,7 +133,8 @@ pub use place::Place;
 use session::LINK_WAIT;
 pub use snapshots::{SnapshotSink, Snapshotter};
 pub use take::{
-    NoToken, OtherSpyc, OwnedElsewhere, held_says, owned_elsewhere_now, took_over_from,
+    NoJarToTake, NoToken, OtherSpyc, OwnedElsewhere, held_says, owned_elsewhere_now,
+    take_back_found_ended, took_over_from,
 };
 pub use tokens::{
     give_back_all as give_back_tokens, known as token_known, take_notes as take_token_notes,
@@ -673,6 +674,15 @@ const _: () = {
     assert!(PING_EVERY.as_millis() < spyc_jar::limits::OWNER_DEADLINE.as_millis());
 };
 
+/// Why a take-back found no jar where `spec` names one: [`NoJarToTake`], read
+/// on the start's worker from what its record names.
+fn no_jar_to_take(spec: &Spec) -> anyhow::Error {
+    match spec.adopt.as_deref() {
+        Some(socket) => NoJarToTake::found(socket, spec.adopt_process).into(),
+        None => anyhow::anyhow!("a take-back named no jar to take"),
+    }
+}
+
 /// Start a jar running `argv` in `cwd` at `rows` x `cols`, with `env` added
 /// to spyc's own, and take it as its owner.
 ///
@@ -697,7 +707,7 @@ pub fn spawn(
         return Ok(jarred);
     }
     if spec.retake {
-        anyhow::bail!("this tab's jar has gone, and its program with it");
+        return Err(no_jar_to_take(spec));
     }
     let socket = place.socket(&spec.name);
     ending::clear_for_start(place, &socket, spec.watch.as_ref())?;
@@ -1010,4 +1020,11 @@ fn sweep_once(place: &Place) {
         let n = place::sweep(place, place::SWEEP_AFTER);
         crate::spyc_debug!("jar sweep: {n} stale socket(s) removed");
     });
+}
+
+/// The sweep a spyc's first jar start runs ([`sweep_once`]), for a test
+/// whose process has made its first start already. How many it removed.
+#[cfg(test)]
+pub fn sweep_as_a_first_start_does(place: &Place) -> usize {
+    place::sweep(place, place::SWEEP_AFTER)
 }

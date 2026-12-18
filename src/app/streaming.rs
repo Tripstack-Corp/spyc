@@ -91,20 +91,13 @@ impl App {
                 {
                     self.clear_chord_hint();
                 }
-                // Status glyph mirrors the bottom-status-bar conventions
-                // (✓ for exit 0, ✗ for everything else) so the pager title
-                // tells the user at a glance whether their command succeeded.
-                let (exit_info, ok) = match status {
-                    ExitOutcome::Exited { code, success } => {
-                        if success {
-                            ("exit 0".to_string(), true)
-                        } else {
-                            (format!("exit {code}"), false)
-                        }
-                    }
-                    ExitOutcome::Errored(e) => (format!("error: {e}"), false),
+                // Status glyph mirrors the divider's task tags (✓ for exit 0,
+                // ✗ for a failure, ? with no exit to judge by) so the pager
+                // title tells the user at a glance how their command ended.
+                let (exit_info, glyph) = match status {
+                    ExitOutcome::Ended(end) => (end.to_string(), end.glyph()),
+                    ExitOutcome::Errored(e) => (format!("error: {e}"), "\u{2717}"), // ✗
                 };
-                let glyph = if ok { "\u{2713}" } else { "\u{2717}" }; // ✓ / ✗
                 let title = format!(
                     "{glyph} {} — {exit_info}",
                     spyc_jar::clean::shown_name(&capture.title)
@@ -144,15 +137,7 @@ impl App {
                     return;
                 };
                 let (status_text, status_val) = match status {
-                    ExitOutcome::Exited { code, success } => {
-                        if success {
-                            ("exit 0".to_string(), TaskStatus::Exited(0))
-                        } else {
-                            #[allow(clippy::cast_possible_wrap)]
-                            let code = code as i32;
-                            (format!("exit {code}"), TaskStatus::Exited(code))
-                        }
-                    }
+                    ExitOutcome::Ended(end) => (end.to_string(), TaskStatus::Exited(end)),
                     ExitOutcome::Errored(msg) => {
                         (format!("error: {msg}"), TaskStatus::Crashed(msg))
                     }
@@ -991,7 +976,7 @@ mod drain_tests {
             assert_eq!(answers.last(), Some(&true), "the exit must draw");
             assert!(matches!(
                 app.runtime.background_tasks.tasks[0].status,
-                TaskStatus::Exited(3)
+                TaskStatus::Exited(crate::pane::pty_host::ProgramEnd::Code(3))
             ));
             let flash = app.flash_text().unwrap_or_default();
             assert!(flash.starts_with("task #1: cat — exit 3 ("), "{flash}");
@@ -1011,7 +996,7 @@ mod drain_tests {
             });
             assert!(matches!(
                 app.runtime.background_tasks.tasks[0].status,
-                TaskStatus::Exited(0)
+                TaskStatus::Exited(crate::pane::pty_host::ProgramEnd::Code(0))
             ));
             let flash = app.flash_text().unwrap_or_default();
             assert!(flash.starts_with("task #1: true — exit 0 ("), "{flash}");

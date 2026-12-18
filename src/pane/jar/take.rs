@@ -44,6 +44,77 @@ pub(super) const LET_GO_POLL: Duration = Duration::from_millis(100);
 const LET_GO_RESTORING: Duration =
     spyc_jar::limits::OWNER_DEADLINE.saturating_add(Duration::from_secs(1));
 
+/// A take-back that found no jar where its record says. `ended` when a fact
+/// shows the jar ended: the process its record names doesn't run, or its
+/// lock file is there and nothing holds it. Otherwise nothing there says
+/// whether it runs: its socket and lock file are gone, as a logout's cleanup
+/// leaves a jar that runs on (R4-1).
+#[derive(Debug)]
+pub struct NoJarToTake {
+    pub socket: std::path::PathBuf,
+    pub ended: bool,
+}
+
+impl NoJarToTake {
+    /// What a take-back of the jar at `socket`, whose record names
+    /// `process`, found once [`super::held`] found no jar there.
+    pub(super) fn found(socket: &Path, process: Option<JarProcess>) -> Self {
+        Self {
+            socket: socket.to_path_buf(),
+            ended: process.is_some() || lock_is_free(socket),
+        }
+    }
+
+    /// What a capture's or task's take-back says, of `whose` jar (`this
+    /// task's`): one with no fact that its jar ended says its program may
+    /// still run, as it may.
+    pub fn said_of(&self, whose: &str) -> String {
+        if self.ended {
+            return format!("{whose} jar has gone, and its program with it");
+        }
+        format!(
+            "{whose} jar can't be found or reached at {}, and nothing there says it ended: its \
+             socket and lock file are gone, as a logout's cleanup leaves a jar that runs on, so \
+             its program may still run there; nothing was started",
+            self.socket.display()
+        )
+    }
+}
+
+/// A tab's take-back, as its `[jar lost]` stand-in says it: the label a
+/// restart's refusal reads (#1792), so one with no fact that its jar ended
+/// says its jar is lost to spyc and its program's end unseen.
+impl std::fmt::Display for NoJarToTake {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.ended {
+            return f.write_str("this tab's jar has gone, and its program with it");
+        }
+        write!(
+            f,
+            "this tab's jar is lost: it can't be found or reached at {}, and nothing there \
+             says whether it ended, so its program's end wasn't seen; nothing was started",
+            self.socket.display()
+        )
+    }
+}
+
+impl std::error::Error for NoJarToTake {}
+
+/// Whether the jar at `socket` has ended, as its lock says: the lock file is
+/// there and nothing holds it. A sweep leaves both while a saved session
+/// names the socket (SPYC-TRAP `jar-sweep-keeps-the-fact`).
+fn lock_is_free(socket: &Path) -> bool {
+    spyc_jar::lock::state(socket) == spyc_jar::lock::LockState::Free
+}
+
+/// Whether a take-back of the jar at `socket` that failed with `e` found the
+/// jar ended, by a fact: as [`NoJarToTake`] read it, or for one that failed
+/// otherwise, by the jar's lock now.
+pub fn take_back_found_ended(e: &anyhow::Error, socket: &Path) -> bool {
+    e.downcast_ref::<NoJarToTake>()
+        .map_or_else(|| lock_is_free(socket), |n| n.ended)
+}
+
 /// A jar another spyc owns: its program is that spyc's, and is never ended
 /// or started a second time from here.
 #[derive(Debug)]

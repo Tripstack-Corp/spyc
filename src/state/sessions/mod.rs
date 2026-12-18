@@ -12,6 +12,9 @@ use serde::{Deserialize, Serialize};
 
 pub mod claim;
 mod manifest;
+#[cfg(test)]
+pub mod mid_read;
+mod named_sockets;
 mod program_state;
 mod resume_token;
 mod saved_path;
@@ -20,13 +23,14 @@ pub use manifest::{
     ClosedProject, Held, MANIFEST_VERSION, Manifest, ProcessExact, SavedLive, SavedProject,
     SavedTask, another_spyc_runs, label_of, parse_manifest, project_list_label,
 };
+pub use named_sockets::jar_sockets_named_in;
 pub use program_state::SavedProgramState;
 pub use resume_token::{
     extract_agy_resume_token, extract_claude_resume_token, extract_codex_resume_token, is_uuid,
 };
 pub use spared::kept_from_the_prune;
 
-const MAX_SESSIONS: usize = 20;
+pub const MAX_SESSIONS: usize = 20;
 
 /// Which interactive coding agent (if any) the tab is hosting.
 /// Drives session-save and resume-on-restore behaviour — claude uses
@@ -905,7 +909,7 @@ pub fn format_relative_time(epoch_secs: u64) -> String {
 }
 
 #[cfg(test)]
-mod cross_version_tests;
+pub mod cross_version_tests;
 #[cfg(test)]
 #[path = "elsewhere_tests.rs"]
 pub mod elsewhere;

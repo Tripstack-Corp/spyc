@@ -980,6 +980,72 @@ forgotten unless the person took its session over. An older spyc's record
 says nothing of where it ran and is judged by its pid as before, so a home
 shared with a machine still on an older build isn't protected.
 
+<!-- SPYC-TRAP: jar-sweep-keeps-the-fact -->
+Any spyc's first jar start sweeps the jar place: the restoring spyc's own,
+before any of its take-backs reads a lock, another session's, or the new
+image an `:upgrade` `exec`s. A sweep that took a killed jar's socket and
+free lock file would leave a later take-back nothing to tell that jar from
+one a logout's cleanup left running (`jar unreachable`), and a fact the
+sweeping spyc kept in memory would reach no other process and no `exec`. So
+a sweep leaves a gone jar whose socket a saved session names, a tab's, a
+closed project's tab's or a task's (`place::saved_sockets`): its free lock
+stays on the disk, where any spyc's take-back reads that the jar ended (`jar
+lost`), whichever spyc swept and however long after. What is kept is bounded
+by the saved sessions (`MAX_SESSIONS`, and those running spycs saved): once
+no saved session names a socket, because its session was saved again
+without it or is gone, the next sweep takes it, and a jar started at that
+socket replaces it. The ten seconds decide only when an unnamed socket goes,
+never what a take-back says (#1934).
+
+What the sweep can't be sure no saved session names, it keeps
+(`state::sessions::jar_sockets_named_in`). It lists and reads the sessions
+through `state::private`, as `load_manifests_in` reads them for a restore,
+and passes over what a restore passes over: a link, a FIFO, a directory or
+another user's file, which `state::private` opens none of, names nothing a
+restore takes back, and is never opened, so a FIFO is never waited on. Each
+file it reads, it parses as the restore does (`parse_manifest`), and it
+names the sockets a restore takes back from it (`Manifest::jar_sockets`):
+its projects' tabs', its closed projects' tabs' and its tasks', and nothing
+else, so a project's saved variable named `jar_socket_bytes` is a variable.
+A file the parse refuses keeps every gone jar: one it can't read, or finds
+empty, cut short or not a session, one of a version this spyc doesn't read,
+a newer spyc's among them, or one whose socket field holds no path the parse
+reads (a `jar_socket` that isn't text, `jar_socket_bytes` that aren't
+bytes 0 to 255). So does a sessions directory it can't list. A
+`jar_socket_bytes` of `null` reads as none, as the restore reads it. A
+session a spyc saved before #1821 names a socket whose path isn't UTF-8 by
+its text alone, U+FFFD for each byte that isn't, so a gone jar whose socket
+path reads as a named text is kept too.
+
+That is bounded by the prune (`prune_old`), which ranks every session file
+by its write time alone, never by what it holds
+(`session-prune-by-last-save`): a save prunes on the loop thread, which
+reads no file to rank it. A file the parse refuses goes after
+`MAX_SESSIONS` later saves, as any file does. One dated ahead of the clock
+outlives newer saves until the clock passes its date or later saves outrank
+it (#2116), and every sweep meanwhile keeps every gone jar: that fails safe,
+only gone jars' files pile up. With no save at all, nothing prunes a bad
+file, and every sweep keeps every gone jar until a spyc saves again. A save
+renames a new file into place, and `:attach project` saves its own file
+before it removes the other's while its first jar start sweeps on a worker,
+so the read lists the directory, reads each file, and lists it again, until
+a listing matches the one before it with every file read; a file gone
+before its read is another pass, what every pass read counts, and a listing
+that never settles in eight passes is unsure. A listing knows a file by its
+name, inode, size, and write and change times to the nanosecond, so a file
+saved in its place lists as changed even at the inode it had; the times are
+compared for equality, never for how old they are. A socket compares by its
+directory resolved, so a session that spelled its `TMPDIR` through a link
+names the same socket.
+
+The kept fact covers the spycs that share a state directory
+(`XDG_STATE_HOME`, else `HOME`): a sweep reads that directory's sessions
+alone, while the sockets are in the runtime directory (`XDG_RUNTIME_DIR`,
+else `TMPDIR`). Two spycs of one user that share a
+runtime directory but not a state directory don't read each other's
+sessions: one's sweep can take a gone jar only the other's session names,
+and that session's restore reads it `jar unreachable`, not `jar lost`.
+
 <!-- SPYC-TRAP: jar-lock-outlives-its-connections -->
 A connection that ends is judged by `place::state_after_end`, not by one
 reading of the lock. An ending process's descriptors close in the kernel's

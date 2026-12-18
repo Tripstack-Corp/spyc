@@ -11,6 +11,7 @@ use crate::ui::list_view::Row;
 use crate::ui::status_flags;
 
 use crate::app::{App, TaskStatus, View, state};
+use crate::pane::pty_host::Verdict;
 
 /// A listing row's pending-archive-change marker, mapped onto the gutter's
 /// vocabulary. `None` when the row isn't a member of a mount, or nothing about it
@@ -98,19 +99,28 @@ enum TaskTone {
     Unread,
     Ok,
     Failed,
+    /// An end with no exit to judge by.
+    Unknown,
 }
 
 /// A background task's divider glyph: `⏸` paused, `+` running with output
 /// arrived since the last `:fg`, `●` running quietly, `✓` exited cleanly, `✗`
-/// a non-zero exit, a kill or a crash.
+/// a non-zero exit, a signal or a crash, `?` an end with no exit to judge by.
 const fn task_glyph(status: &TaskStatus, paused: bool, unread: bool) -> (&'static str, TaskTone) {
     match (status, unread) {
         // Pausing is the user's explicit act, so it outranks unread output.
         (TaskStatus::Running, _) if paused => ("\u{23f8}", TaskTone::Running),
         (TaskStatus::Running, true) => ("+", TaskTone::Unread),
         (TaskStatus::Running, false) => ("\u{25cf}", TaskTone::Running),
-        (TaskStatus::Exited(0), _) => ("\u{2713}", TaskTone::Ok),
-        (TaskStatus::Exited(_) | TaskStatus::Crashed(_), _) => ("\u{2717}", TaskTone::Failed),
+        (TaskStatus::Exited(end), _) => (
+            end.glyph(),
+            match end.verdict() {
+                Verdict::Succeeded => TaskTone::Ok,
+                Verdict::Failed => TaskTone::Failed,
+                Verdict::Unknown => TaskTone::Unknown,
+            },
+        ),
+        (TaskStatus::Crashed(_), _) => ("\u{2717}", TaskTone::Failed),
     }
 }
 
@@ -202,6 +212,7 @@ impl App {
                 TaskTone::Unread => self.view.theme.take, // teal -- pulls the eye
                 TaskTone::Ok => self.view.theme.exec,     // soft green
                 TaskTone::Failed => ratatui::style::Color::Rgb(0xf7, 0x76, 0x8e), // tokyo red
+                TaskTone::Unknown => self.view.theme.symlink, // lavender -- no exit to judge by
             };
             spans.push(Span::styled(
                 text,
@@ -507,11 +518,17 @@ impl App {
     /// Status-bar header: the left (path / view name) and right
     /// (status tags) halves of the top line, per current view.
     pub(super) fn header_parts(&self) -> (String, status_flags::Suffix) {
+        self.header_parts_with(true)
+    }
+
+    /// [`Self::header_parts`], the background tasks' tag left out of the
+    /// suffix unless `tasks`.
+    pub(super) fn header_parts_with(&self, tasks: bool) -> (String, status_flags::Suffix) {
         match self.state.cur().view {
             View::Dir => (
                 crate::paths::display_tilde(&self.state.cur().listing.dir),
                 {
-                    let mut suffix = self.flags_suffix();
+                    let mut suffix = self.flags_suffix(tasks);
                     // `TopList` zoom collapses the pane (no divider), so its
                     // zoom cue can't ride the pane divider like `BottomPane`'s
                     // does — surface it here, the same fallback the bg-task tag
@@ -554,11 +571,11 @@ impl App {
     }
 
     /// The focused column's state as the status bar's suffix words it in a
-    /// directory, before the zoom cue.
-    fn flags_suffix(&self) -> status_flags::Suffix {
+    /// directory, before the zoom cue; the tasks' tag only with `tasks`.
+    fn flags_suffix(&self, tasks: bool) -> status_flags::Suffix {
         let col = self.state.cur();
         let hidden = col.listing.entries.len().saturating_sub(col.rows.len());
-        let bg_tag = self.status_bar_tasks_tag();
+        let bg_tag = self.status_bar_tasks_tag().filter(|_| tasks);
         // Inside a mounted archive, say so — the path alone reads
         // like an ordinary directory under a file, which is exactly
         // what it is, but not obviously deliberate.
@@ -603,23 +620,45 @@ impl App {
         )
     }
 
-    /// The background tasks' tag the status bar's suffix carries, `bg:N●` or
-    /// `bg:N●M✓` once some are done. Bg tasks normally render in the divider
-    /// line above the pane (distinct colour, right-aligned); `None` while
-    /// there is one, or no task.
+    /// The background tasks' tag the status bar's suffix carries, `bg:N●`,
+    /// then the finished ones by how they ended (`bg:N●M✓K✗J?`, a count of 0
+    /// left out). Bg tasks normally render in the divider line above the pane
+    /// (distinct colour, right-aligned); `None` while there is one, or no
+    /// task.
     fn status_bar_tasks_tag(&self) -> Option<String> {
         if self.runtime.project().pane_tabs.is_some() {
             return None;
         }
         let running = self.runtime.background_tasks.running_count();
-        let done = self.runtime.background_tasks.done_count();
-        if running == 0 && done == 0 {
-            None
-        } else if done == 0 {
-            Some(format!("bg:{running}\u{25cf}"))
-        } else {
-            Some(format!("bg:{running}\u{25cf}{done}\u{2713}"))
-        }
+        let done = self.runtime.background_tasks.done_counts();
+        (running > 0 || done.total() > 0).then(|| format!("bg:{running}\u{25cf}{}", done.tag()))
+    }
+
+    /// Whether the `A` overlay, drawn over the status bar's row in
+    /// `frame_area`, would show part of the tasks' tag the bar drew in `rect`
+    /// as `line`, and hide the rest (#1934).
+    pub(super) fn overlay_cuts_tasks_tag(
+        &self,
+        frame_area: ratatui::layout::Rect,
+        rect: ratatui::layout::Rect,
+        line: &ratatui::text::Line<'_>,
+    ) -> bool {
+        let (Some(tag), Some((from, to))) = (
+            self.status_bar_tasks_tag(),
+            self.activity_hud_span(frame_area, rect.y),
+        ) else {
+            return false;
+        };
+        let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+        let Some(at) = text.rfind(&tag) else {
+            return false;
+        };
+        let start = usize::from(rect.x) + crate::ui::display_width(&text[..at]);
+        let end = start + crate::ui::display_width(&tag);
+        let (from, to) = (usize::from(from), usize::from(to));
+        let covered = from <= start && end <= to;
+        let apart = end <= from || to <= start;
+        !covered && !apart
     }
 
     /// Record where the status bar drew the tasks' tag, given where the bar
@@ -637,7 +676,7 @@ impl App {
         if self.state.cur().view != View::Dir {
             return;
         }
-        let suffix = self.flags_suffix();
+        let suffix = self.flags_suffix(true);
         let form = if drawn.short {
             suffix.short.as_deref()
         } else {

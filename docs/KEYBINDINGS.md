@@ -281,8 +281,9 @@ Long captured commands shouldn't lock you out of spyc.
 
 Backgrounded tasks render in the pane divider as `[N+]` (running, new
 output), `[N●]` (running, quiescent), `[N⏸]` (paused via `S`), `[N✓]`
-(exit 0), `[N✗]` (non-zero / killed / crashed), in a distinct colour
-from pane tabs.
+(exit 0), `[N✗]` (non-zero / killed / crashed), `[N?]` (no exit to judge
+by: its jar lost it or never learned it), in a distinct colour from pane
+tabs.
 When a viewed task exits, closing the task viewer pushes its
 final rendered view into the buffer-history stack so `[b` walks
 back to it later.

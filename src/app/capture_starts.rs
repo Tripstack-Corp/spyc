@@ -155,13 +155,27 @@ impl App {
                 if let Some(why) = jar::no_usable_jar(&e) {
                     self.capture_has_no_usable_jar(why);
                 }
-                let why = format!("spyc: {e:#}\n");
+                let why = match e.downcast_ref::<jar::NoJarToTake>() {
+                    Some(none) => format!("spyc: {}\n", none.said_of(self.whose_jar(id))),
+                    None => format!("spyc: {e:#}\n"),
+                };
                 // A jar that may still hold the program keeps its record. A
                 // task's record names no jar process: it is only ever taken
                 // back, never started again (`retake_jar`).
                 let held = jar::held(socket.as_deref(), None);
                 let lost = if held.is_some() {
                     jar::Lost::Held
+                } else if let Some(socket) = socket.as_deref() {
+                    // A start with a socket took back a jar whose program ran
+                    // before (a restored task, or a host whose lease lapsed).
+                    // Its jar is lost only where a fact shows the jar ended;
+                    // otherwise it can't be found or reached, and its program
+                    // may run on (R4-1).
+                    if jar::take_back_found_ended(&e, socket) {
+                        jar::Lost::Gone
+                    } else {
+                        jar::Lost::Unreached
+                    }
                 } else if e.downcast_ref::<jar::Unwelcomed>().is_some() {
                     // Ended unwelcomed, perhaps with its program (C11).
                     jar::Lost::Gone
@@ -201,6 +215,23 @@ impl App {
         host.set_wake(wake);
         host.fire_wake_now();
         end(std::mem::replace(slot, host));
+    }
+}
+
+impl App {
+    /// Whose jar the start `id` took back, as its output names it: the
+    /// capture's or a task's.
+    fn whose_jar(&self, id: u64) -> &'static str {
+        let capture = self
+            .runtime
+            .pending_capture
+            .as_ref()
+            .is_some_and(|c| c.jar_start == Some(id));
+        if capture {
+            "this capture's"
+        } else {
+            "this task's"
+        }
     }
 }
 

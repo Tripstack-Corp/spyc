@@ -359,7 +359,9 @@ it printed meanwhile; a `!` capture that was running is offered back with
 the jars no spyc owns. A tab
 whose jar can't start says why and ends `[not started]`, and `^a R` starts
 it again; a jar that started and then failed before spyc reached it leaves a
-tab that can't be restarted, which `^a x` closes. A program slow to start (macOS checking a new binary before its
+tab that can't be restarted, which `^a x` closes. So does a tab whose jar
+ended its lease and has gone by the time spyc takes it back: it reads
+`[jar lost]`, and nothing names its program any more. A program slow to start (macOS checking a new binary before its
 first run, a loaded machine) is waited for as long as its jar runs: after
 10 s the tab says it hasn't started yet, and it opens once it has. A
 program that ignores the hangup can outlive its jar: `^a R` on that

@@ -162,10 +162,57 @@ const FILES: &[&str] = &[
     "src/proc_group/table.rs",
 ];
 
+/// What a leaf type can hold, as the place rule reads it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Leaf {
+    /// A path, or a jar's socket as text or bytes: a field holding one,
+    /// directly or through another type, may hold a jar's socket.
+    MayHoldAPath,
+    /// No path: a flag, a number, an id, or a wrapper whose type arguments
+    /// the walk reads as types of their own.
+    HoldsNoPath,
+}
+
+use Leaf::{HoldsNoPath, MayHoldAPath};
+
 /// Types from outside spyc that a manifest holds, none of them an enum of
-/// values a later spyc may add to.
-const LEAVES: &[&str] = &[
-    "Option", "Vec", "BTreeMap", "String", "PathBuf", "Uuid", "bool", "u16", "u32", "u64", "usize",
+/// values a later spyc may add to, each with whether it can hold a path, or
+/// a jar's socket as text or bytes, and why. This table is where that
+/// decision is made, and the one place: [`path_types`] is read from it. A
+/// leaf the walk meets fails it until it is here, and an entry without a
+/// decision doesn't compile. No test checks a decision itself, so a
+/// reviewer reads each one: a type that can hold a path decided as one that
+/// can't is the one way a socket's field gets past [`jar_socket_places`].
+const LEAVES: &[(&str, Leaf, &str)] = &[
+    ("PathBuf", MayHoldAPath, "a path"),
+    ("Path", MayHoldAPath, "a path, boxed or borrowed"),
+    ("OsString", MayHoldAPath, "a path's bytes"),
+    ("OsStr", MayHoldAPath, "a path's bytes, boxed or borrowed"),
+    (
+        "String",
+        MayHoldAPath,
+        "text: version 3 saved every path as text",
+    ),
+    ("str", MayHoldAPath, "text, boxed or borrowed"),
+    (
+        "char",
+        MayHoldAPath,
+        "a character: text can be saved as a list of them",
+    ),
+    (
+        "u8",
+        MayHoldAPath,
+        "a byte: a path can be saved as a list of them, as `jar_socket_bytes` is",
+    ),
+    ("bool", HoldsNoPath, "a flag"),
+    ("u16", HoldsNoPath, "a number"),
+    ("u32", HoldsNoPath, "a number"),
+    ("u64", HoldsNoPath, "a number"),
+    ("usize", HoldsNoPath, "a number"),
+    ("Uuid", HoldsNoPath, "an id, parsed as 128 bits"),
+    ("Option", HoldsNoPath, "the walk reads what it holds"),
+    ("Vec", HoldsNoPath, "the walk reads what it holds"),
+    ("BTreeMap", HoldsNoPath, "the walk reads what it holds"),
 ];
 
 /// Whether an enum's own `Deserialize` reads a value this build doesn't know.
@@ -272,14 +319,18 @@ fn names_in(owner: &str, ty: &syn::Type, out: &mut Vec<String>) {
 }
 
 /// One field the walk met: the type it is in, its name (its position, in a
-/// tuple), the types its type names, and the reader its serde attribute
-/// names. Copied out of the parsed field: `syn::Field` is `Clone` only with
-/// syn's `clone-impls` feature, which the macOS build doesn't turn on.
+/// tuple), the types its type names, the reader its serde attribute names,
+/// and its serde attributes' text. Copied out of the parsed field:
+/// `syn::Field` is `Clone` only with syn's `clone-impls` feature, which the
+/// macOS build doesn't turn on.
 struct Walked {
     owner: String,
+    /// The variant it is in, for a field of an enum.
+    variant: Option<String>,
     name: String,
     holds: Vec<String>,
     reader: Option<String>,
+    serde: String,
 }
 
 /// What a walk of the types a manifest holds found.
@@ -307,40 +358,241 @@ fn walk(from: &[&str]) -> Walk {
         if !walk.types.insert(name.clone()) {
             continue;
         }
-        let fields: Vec<&syn::Field> = match defined.get(&name) {
+        let fields: Vec<(Option<String>, usize, &syn::Field)> = match defined.get(&name) {
             Some(syn::Item::Struct(s)) => {
                 walk.structs.insert(name.clone());
-                s.fields.iter().collect()
+                (s.fields.iter().enumerate())
+                    .map(|(at, field)| (None, at, field))
+                    .collect()
             }
             Some(syn::Item::Enum(e)) => {
                 walk.enums.insert(name.clone());
-                e.variants.iter().flat_map(|v| v.fields.iter()).collect()
+                (e.variants.iter())
+                    .flat_map(|v| {
+                        let variant = v.ident.to_string();
+                        (v.fields.iter().enumerate())
+                            .map(move |(at, field)| (Some(variant.clone()), at, field))
+                    })
+                    .collect()
             }
             Some(_) => unreachable!("defined() holds structs and enums"),
             None => {
                 assert!(
-                    LEAVES.contains(&name.as_str()),
+                    LEAVES.iter().any(|(leaf, _, _)| *leaf == name),
                     "a manifest holds {name}, which no file of FILES defines: add its file"
                 );
                 continue;
             }
         };
-        for (at, field) in fields.into_iter().enumerate() {
+        for (variant, at, field) in fields {
             names_in(&name, &field.ty, &mut todo);
             let mut holds = Vec::new();
             names_in(&name, &field.ty, &mut holds);
             walk.fields.push(Walked {
                 owner: name.clone(),
+                variant,
                 name: field
                     .ident
                     .as_ref()
                     .map_or_else(|| at.to_string(), ToString::to_string),
                 holds,
                 reader: reader_of(field),
+                serde: serde_text(field),
             });
         }
     }
     walk
+}
+
+/// The text inside a field's `#[serde(…)]` attributes.
+fn serde_text(field: &syn::Field) -> String {
+    (field.attrs.iter())
+        .filter(|a| a.path().is_ident("serde"))
+        .filter_map(|a| a.meta.require_list().ok())
+        .map(|list| list.tokens.to_string())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The leaf types [`LEAVES`] decides may hold a path.
+fn path_types() -> BTreeSet<&'static str> {
+    (LEAVES.iter())
+        .filter(|(_, leaf, _)| *leaf == MayHoldAPath)
+        .map(|(name, _, _)| *name)
+        .collect()
+}
+
+/// The fields of the types a manifest holds, as [`place_of`] names them,
+/// that hold a type that may hold a path but hold no jar's socket, each
+/// with what it holds.
+const NOT_SOCKETS: &[(&str, &str)] = &[
+    ("Manifest.name", "the session's name, `:name`'s spice pair"),
+    ("Manifest.saved_at", "when the session was saved, as text"),
+    ("ManifestV1.cwd", "the version 1 session's directory"),
+    ("ManifestV1.name", "the version 1 session's name"),
+    (
+        "ManifestV1.project_home",
+        "the version 1 session's `PROJECT_HOME`",
+    ),
+    (
+        "ManifestV1.saved_at",
+        "when the version 1 session was saved, as text",
+    ),
+    ("SavedColumn.cursor", "the file under a column's cursor"),
+    ("SavedColumn.filter", "a column's `=` filter"),
+    ("SavedColumn.picks", "a column's picked files"),
+    (
+        "SavedLive.blocked_on",
+        "what the agent last said it is blocked on",
+    ),
+    ("SavedLive.note", "the note of the agent's last report"),
+    ("SavedLive.status", "the agent's last reported state"),
+    (
+        "SavedProject.env",
+        "`:setenv -p`'s variables, which no restore takes a jar from",
+    ),
+    ("SavedProject.home", "the project's `PROJECT_HOME`"),
+    ("SavedProject.label", "the project's label"),
+    ("SavedProject.left_cwd", "column `a`'s directory"),
+    (
+        "SavedProject.start_dir",
+        "the directory the project opened in",
+    ),
+    ("SavedTab.agent_session_id", "the agent's resume token"),
+    ("SavedTab.agent_session_name", "the agent's session name"),
+    (
+        "SavedTab.claim_owner",
+        "the key the tab's scope claims are restored onto",
+    ),
+    ("SavedTab.claude_home", "the tab's Claude Code home"),
+    ("SavedTab.codex_home", "the tab's `CODEX_HOME`"),
+    (
+        "SavedTab.command",
+        "the tab's command line, which a restore runs again",
+    ),
+    (
+        "SavedTab.copy_of",
+        "the host a copied session's tab may still run on",
+    ),
+    ("SavedTab.cwd", "the directory the tab's program starts in"),
+    ("SavedTab.label", "the tab's label"),
+    ("SavedTab.pane_id", "the tab's `SPYC_PANE_ID`"),
+    ("SavedTask.cmd_display", "the task's command, as shown"),
+    ("SavedTask.title", "the task's title"),
+    ("SavedVsplit.preview_path", "the file the split previews"),
+    ("SavedVsplit.right_cwd", "column `b`'s directory"),
+    ("ScopeClaim.note", "a scope claim's note"),
+    ("ScopeClaim.owner", "the key of the tab holding the claim"),
+    ("ScopeClaim.owner_label", "that tab's label"),
+    ("ScopeClaim.paths", "the files and globs the claim covers"),
+    ("ScopeClaim.pr", "the pull request the claim is for"),
+    ("ScopeIntent::Unknown.0", "an intent a later spyc saved"),
+    ("Table.host", "the host's name, to show"),
+    ("Table.place", "the machine's id"),
+];
+
+/// A walked field as `Type.field`, or `Enum::Variant.field` for a field of
+/// an enum's variant, so one name names one field.
+fn place_of(walked: &Walked) -> String {
+    match &walked.variant {
+        Some(variant) => format!("{}::{variant}.{}", walked.owner, walked.name),
+        None => format!("{}.{}", walked.owner, walked.name),
+    }
+}
+
+/// Whether a walked field's type names a leaf [`LEAVES`] decides may hold a
+/// path: a path, text or bytes.
+fn holds_a_path(walked: &Walked) -> bool {
+    let paths = path_types();
+    walked.holds.iter().any(|h| paths.contains(h.as_str()))
+}
+
+/// Whether a walked field's name or serde attribute names a socket, in any
+/// case.
+fn names_a_socket(walked: &Walked) -> bool {
+    walked.name.to_lowercase().contains("socket") || walked.serde.to_lowercase().contains("socket")
+}
+
+/// Whether a walked field holds a jar's socket itself: its name or serde
+/// attribute names a socket, or it may hold a path and [`NOT_SOCKETS`]
+/// doesn't name it.
+fn is_a_socket(walked: &Walked) -> bool {
+    let listed = NOT_SOCKETS
+        .iter()
+        .any(|(field, _)| *field == place_of(walked));
+    names_a_socket(walked) || (holds_a_path(walked) && !listed)
+}
+
+/// Where a saved session of any version this build reads may hold a jar's
+/// socket, as [`place_of`] names a field. A place starts from a field's
+/// type, not its name: each field of a type a manifest holds whose type
+/// names a leaf [`LEAVES`] decides may hold a path (a path, text or bytes,
+/// directly or through `Option`, `Vec`, a map or a newtype) and that
+/// [`NOT_SOCKETS`] doesn't name, and each field whose name or serde
+/// attribute names a socket in any case. Then each field whose type names a
+/// type holding a place, to a fixed point. Found by the walk from
+/// `Manifest` and `ManifestV1`, so a field reads as the compiler reads it,
+/// however rustfmt lays it out, an enum's variants are read as a struct's
+/// fields, and an alias, a `Box` or a leaf [`LEAVES`] doesn't decide fails
+/// the walk. It fails closed: when [`LEAVES`] decides a type twice, two
+/// fields share a name, the walk finds no field that may hold a path, or
+/// [`NOT_SOCKETS`] names a field that holds none (#1934).
+pub fn jar_socket_places() -> BTreeSet<String> {
+    let mut decided = BTreeSet::new();
+    let twice: Vec<&str> = (LEAVES.iter())
+        .map(|(name, _, _)| *name)
+        .filter(|name| !decided.insert(*name))
+        .collect();
+    assert!(
+        twice.is_empty(),
+        "LEAVES decides these more than once: {twice:?}"
+    );
+    let walk = walk(&["Manifest", "ManifestV1"]);
+    let mut named = BTreeSet::new();
+    let shared: Vec<String> = (walk.fields.iter())
+        .map(place_of)
+        .filter(|place| !named.insert(place.clone()))
+        .collect();
+    assert!(
+        shared.is_empty(),
+        "fields that share a name, so one NOT_SOCKETS entry would cover each: {shared:?}"
+    );
+    let paths: BTreeSet<String> = (walk.fields.iter())
+        .filter(|walked| holds_a_path(walked))
+        .map(place_of)
+        .collect();
+    assert!(
+        !paths.is_empty(),
+        "premise: the walk finds the fields that may hold a path: types {:?}",
+        walk.types
+    );
+    let gone: Vec<&str> = (NOT_SOCKETS.iter())
+        .map(|(field, _)| *field)
+        .filter(|field| !paths.contains(*field))
+        .collect();
+    assert!(
+        gone.is_empty(),
+        "NOT_SOCKETS names fields that hold nothing that may hold a path: {gone:?}"
+    );
+    let sockets: Vec<&Walked> = (walk.fields.iter())
+        .filter(|walked| is_a_socket(walked))
+        .collect();
+    let mut holders: BTreeSet<String> = sockets.iter().map(|w| w.owner.clone()).collect();
+    let mut places: BTreeSet<String> = sockets.into_iter().map(place_of).collect();
+    loop {
+        let mut grew = false;
+        for walked in &walk.fields {
+            if walked.holds.iter().any(|name| holders.contains(name))
+                && places.insert(place_of(walked))
+            {
+                holders.insert(walked.owner.clone());
+                grew = true;
+            }
+        }
+        if !grew {
+            return places;
+        }
+    }
 }
 
 /// The function a field's `#[serde(deserialize_with = "…")]` names, if any.

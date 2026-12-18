@@ -617,10 +617,14 @@ pub enum Lost {
     Gone,
     /// The jar never started the program: it couldn't run, or didn't answer.
     Unstarted,
+    /// A take-back found no jar where its record says, and nothing there
+    /// shows the jar ended: its socket and lock file are gone, as a logout's
+    /// cleanup leaves a jar that runs on. Its program may still run.
+    Unreached,
 }
 
 impl Lost {
-    pub const ALL: [Self; 3] = [Self::Held, Self::Gone, Self::Unstarted];
+    pub const ALL: [Self; 4] = [Self::Held, Self::Gone, Self::Unstarted, Self::Unreached];
 
     /// What the pane's exit status carries, and its tab shows.
     pub const fn label(self) -> &'static str {
@@ -628,6 +632,7 @@ impl Lost {
             Self::Held => "detached",
             Self::Gone => "jar lost",
             Self::Unstarted => "not started",
+            Self::Unreached => "jar unreachable",
         }
     }
 }

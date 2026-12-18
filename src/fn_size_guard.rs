@@ -47,10 +47,6 @@ const FUNCTION: Rule = Rule {
             211,
         ),
         ("src/app/prompt.rs::App::dispatch_prompt", 151),
-        (
-            "src/app/render/activity_hud.rs::App::render_activity_hud",
-            157,
-        ),
         ("src/app/render/overlays.rs::App::render_image_gallery", 129),
         ("src/app/state/apply.rs::AppState::apply", 350),
         ("src/app/state/dispatch.rs::AppState::dispatch_command", 174),
