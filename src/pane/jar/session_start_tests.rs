@@ -1494,12 +1494,14 @@ mod checks {
 
     /// Notes that count each time the start asks whether to stop, and stop
     /// once told to.
+    #[cfg(target_os = "linux")]
     #[derive(Clone, Default)]
     struct Asking {
         asked: Arc<std::sync::atomic::AtomicUsize>,
         stop: Arc<AtomicBool>,
     }
 
+    #[cfg(target_os = "linux")]
     impl StartNotes for Asking {
         fn stopped(&mut self) -> bool {
             self.asked.fetch_add(1, Ordering::SeqCst);
