@@ -426,14 +426,12 @@ fn a_detached_start_whose_reader_has_gone_exits_1() {
     drop(started.stdout.take());
     drop(held);
     let mut errors = String::new();
-    let _ = std::io::Read::read_to_string(
-        &mut started.stderr.take().expect("its errors"),
-        &mut errors,
-    );
+    let mut stderr = started.stderr.take().expect("its errors");
+    let _ = stderr.read_to_string(&mut errors);
     let status = started.wait().expect("wait for the detached start");
-    let program: u32 = spyc_jar::client::describe(&socket)
-        .map(|fields| field(&fields, "program_pid").parse().unwrap_or(0))
-        .unwrap_or(0);
+    let program: u32 = spyc_jar::client::describe(&socket).map_or(0, |fields| {
+        field(&fields, "program_pid").parse().unwrap_or(0)
+    });
     let _end_program = EndByPid(vec![program]);
     assert!(!errors.contains("panicked"), "it panicked: {errors}");
     assert_eq!(status.code(), Some(1), "{status:?}: {errors}");
