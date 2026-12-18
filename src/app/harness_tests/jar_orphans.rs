@@ -245,8 +245,13 @@ fn a_jar_whose_program_ended_is_restored_as_a_tab_showing_its_end() {
             label.ends_with("[exited 3]"),
             "the tab doesn't say how its program exited: {label}"
         );
+        // A jar's socket goes before its process ends (`spyc-jar`'s `end`),
+        // and `^a R` refuses to start a program beside a jar whose process
+        // still runs: the jar has ended once both have gone (#2170).
         eventually("its jar ends once its exit is collected", || {
-            !socket.exists()
+            let pane = tabs(&mut app).active();
+            let process = pane.host.jar_facts().process;
+            !socket.exists() && crate::pane::jar::held(pane.jar_socket(), process).is_none()
         });
         assert_eq!(started(), 1, "restoring it started the program again");
 
