@@ -90,9 +90,12 @@ fn a_hooks_restart_of_a_tab_still_starting_never_says_it_restarted_and_another_g
         app.restart_claude_tab(&ids[1]);
         let flash = app.flash_text().unwrap_or_default().to_string();
         app.restart_claude_tab(&ids[0]);
-        eventually("the first tab's program started again", || {
+        // Its restart's note is flashed as its start lands, after its
+        // program runs: the flash is cleared once it has, so `later` holds
+        // only what the second tab's start says.
+        eventually("the first tab's restart to land", || {
             app.apply_pane_starts();
-            starts(&one).len() == 2
+            starts(&one).len() == 2 && !tabs(&mut app).tabs()[0].pane.starting()
         });
         assert!(!alive(first), "the first tab's program ran twice");
         app.state.flash = None;
