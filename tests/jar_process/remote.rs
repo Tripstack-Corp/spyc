@@ -188,3 +188,141 @@ fn a_jar_says_where_its_program_is_and_what_runs_in_front() {
         "the directory of the job in front: {fields:?}"
     );
 }
+
+/// Ends a detached jar and its program, neither of them this test's child,
+/// by their pids, however the test ends; each leads a process group of its
+/// own. The jar's lifeline (`test_jars::tie`) ends one this test never
+/// learned of.
+struct EndByPid(Vec<u32>);
+
+impl Drop for EndByPid {
+    fn drop(&mut self) {
+        use rustix::process::{Pid, Signal, kill_process, kill_process_group};
+        for pid in self.0.iter().filter_map(|p| i32::try_from(*p).ok().and_then(Pid::from_raw)) {
+            let _ = kill_process_group(pid, Signal::CONT);
+            let _ = kill_process_group(pid, Signal::KILL);
+            let _ = kill_process(pid, Signal::KILL);
+        }
+    }
+}
+
+/// Run a detached start (`--detach`) of a jar at `socket` running `argv`,
+/// as `ssh host spyc-jar …` runs one: whether it exited 0, then what it
+/// printed and what it wrote to its standard error, each read to its end.
+/// A start whose jar kept either open would hold an ssh session open; here
+/// the hang guard reports it.
+fn detached_start(socket: &Path, argv: &[&str]) -> (bool, String, String) {
+    let start_at = socket.with_extension("start");
+    std::fs::write(&start_at, start(socket, None, argv).encode()).expect("write the start");
+    let binary = env!("CARGO_BIN_EXE_spyc-jar");
+    warm(binary);
+    let mut command = Command::new(binary);
+    test_jars::tie(&mut command);
+    let mut started = command
+        .env_remove("RUST_BACKTRACE")
+        .env_remove("RUST_LIB_BACKTRACE")
+        .args(["--wire", "1", "--detach"])
+        .stdin(std::fs::File::open(&start_at).expect("open the start"))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .fork_spawn()
+        .expect("run the detached start");
+    std::fs::remove_file(&start_at).expect("remove the start");
+    let to_end = |mut from: Box<dyn Read + Send>| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut all = Vec::new();
+            let _ = from.read_to_end(&mut all);
+            let _ = tx.send(all);
+        });
+        rx
+    };
+    let out = to_end(Box::new(started.stdout.take().expect("its output")));
+    let err = to_end(Box::new(started.stderr.take().expect("its errors")));
+    let out = received(&out, "the detached start's output to end");
+    let err = received(&err, "the detached start's errors to end");
+    let mut status = None;
+    eventually("the detached start to exit", || {
+        status = started.try_wait().expect("try_wait");
+        status.is_some()
+    });
+    (
+        status.is_some_and(|s| s.success()),
+        String::from_utf8_lossy(&out).into_owned(),
+        String::from_utf8_lossy(&err).into_owned(),
+    )
+}
+
+/// J1: `ssh host spyc-jar …` returns only once every descriptor of the
+/// session's is closed, and spyc can't watch for a socket on another host.
+/// So a detached start reads its start, leaves a jar running in a session of
+/// its own, and exits 0 once that jar holds its lock and listens, having
+/// printed one line, `ready PID INSTANCE`: the jar's pid and its instance,
+/// as its `describe` gives them. Neither its output nor its errors stay
+/// open behind it.
+#[test]
+fn a_detached_start_returns_once_its_jar_is_ready_and_names_it() {
+    let dir = socket_dir();
+    let socket = dir.path().join("j.sock");
+    let (ok, out, err) = detached_start(&socket, &["/bin/cat"]);
+    let words: Vec<&str> = out
+        .strip_suffix('\n')
+        .filter(|line| !line.contains('\n'))
+        .map_or_else(Vec::new, |line| line.split(' ').collect());
+    let ["ready", pid, instance] = words.as_slice() else {
+        panic!("not one ready line: {out:?}; its errors: {err:?}");
+    };
+    let pid: u32 = pid.parse().expect("the jar's pid");
+    let fields = spyc_jar::client::describe(&socket).expect("describe the jar");
+    let program: u32 = field(&fields, "program_pid").parse().unwrap_or(0);
+    let _end = EndByPid(vec![pid, program]);
+    assert!(ok, "the detached start exited 0: {out:?} {err:?}");
+    assert_eq!(field(&fields, "pid"), pid.to_string(), "{fields:?}");
+    assert_eq!(field(&fields, "instance"), *instance, "{fields:?}");
+    assert_eq!(
+        rustix::process::Pid::from_raw(i32::try_from(pid).expect("a pid"))
+            .and_then(spyc_jar::process::session_of),
+        Some(i32::try_from(pid).expect("a pid")),
+        "the jar leads a session of its own"
+    );
+    assert!(
+        !test_jars::children_of(std::process::id()).contains(&pid),
+        "the jar is no child of the test's"
+    );
+    let (mut owner, _) =
+        Client::connect(&socket, Role::Owner, WAIT, TOKEN).expect("the jar welcomes its owner");
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    owner
+        .send(&Msg::Input {
+            bytes: b"detached\n".to_vec(),
+        })
+        .expect("input");
+    read_until(&mut owner, true, |s| s.contains("detached\r\ndetached"));
+}
+
+/// A detached start whose jar can't start says why on its one line,
+/// `failed WHY`, exits non-zero, and leaves no jar: here the socket's
+/// directory is open to others, which a jar refuses.
+#[test]
+fn a_detached_start_that_fails_says_why_on_its_one_line() {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    let dir = socket_dir();
+    let open = dir.path().join("open");
+    std::fs::DirBuilder::new()
+        .mode(0o755)
+        .create(&open)
+        .expect("a directory");
+    std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let socket = open.join("j.sock");
+    let (ok, out, err) = detached_start(&socket, &["/bin/cat"]);
+    assert!(!ok, "a failed start exits non-zero: {out:?} {err:?}");
+    assert!(
+        out.starts_with("failed ") && out.ends_with('\n') && out.lines().count() == 1,
+        "one failed line: {out:?}; its errors: {err:?}"
+    );
+    assert!(out.contains("0700"), "it says why: {out:?}");
+    assert!(
+        socket.symlink_metadata().is_err(),
+        "no jar listens at the socket"
+    );
+}
