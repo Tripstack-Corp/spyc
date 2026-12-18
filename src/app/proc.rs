@@ -282,9 +282,8 @@ fn foreground_command(
     subshell: bool,
     place: ChildPlace,
 ) -> std::process::Command {
-    // std forks, rather than spawn, a bare name whose `PATH` the environment
-    // changes; a fork's child can die in macOS's fork handler (#1610). Found
-    // here on that `PATH`, the program is a path, and its start is a spawn.
+    // A bare name whose `PATH` the environment changes is found here on that
+    // `PATH`, as `exec` finds it, and started by its path.
     let found = on_path(program, place.env, place.cwd);
     let mut cmd =
         std::process::Command::new(found.as_deref().unwrap_or(std::path::Path::new(program)));
@@ -308,12 +307,48 @@ fn foreground_command(
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
     }
+    // SPYC-TRAP(foreground-child-takes-terminal): the child's group holds the
+    // terminal before its program runs; spyc's hand-over after the start is too
+    // late for a shell that looks at once (#2136).
+    #[cfg(unix)]
+    take_terminal_in_child(&mut cmd);
     if subshell {
         // A marker the shell's own prompt can show (#686); spyc never reads
         // this back, only sets it for the child.
         cmd.env("SPYC_SUBSHELL", "1");
     }
     cmd
+}
+
+/// Make `cmd`'s child take its terminal (its standard input's) for its own
+/// process group before it runs its program, as a job-control shell's child
+/// does: a program that looks at once whether it holds its terminal (an
+/// interactive shell) finds it does, whenever spyc's own hand-over in
+/// [`run_child_in_foreground`] comes. `SIGTTOU` is ignored around the
+/// call, since a process outside the terminal's foreground group that sets
+/// it is stopped otherwise, and put back as it was. A standard input that
+/// isn't a terminal is left as it is.
+///
+/// A start with a step before `exec` is a fork, never a spawn: on macOS
+/// [`run_child_in_foreground`] settles libnotify before it (#1610).
+#[cfg(unix)]
+fn take_terminal_in_child(cmd: &mut std::process::Command) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: the closure runs in the forked child before `exec`, where only
+    // async-signal-safe calls may run: `signal`, `setpgid`, `getpid` and
+    // `tcsetpgrp`, each on POSIX's list. It allocates nothing, takes no lock
+    // and touches nothing but its own stack.
+    unsafe {
+        cmd.pre_exec(|| {
+            let before = libc::signal(libc::SIGTTOU, libc::SIG_IGN);
+            libc::setpgid(0, 0);
+            libc::tcsetpgrp(libc::STDIN_FILENO, libc::getpid());
+            if before != libc::SIG_ERR {
+                libc::signal(libc::SIGTTOU, before);
+            }
+            Ok(())
+        });
+    }
 }
 
 /// `program` on the `PATH` that `env` sets, as an `exec` looks for it, its
@@ -369,6 +404,8 @@ fn run_child_in_foreground(
         paint_subshell_banner(terminal);
     }
 
+    #[cfg(target_os = "macos")]
+    crate::pane::pty_host::settle_libnotify_before_fork();
     let mut child = match crate::fork_lock::forking(|| cmd.spawn()) {
         Ok(c) => c,
         Err(e) => {
@@ -377,6 +414,12 @@ fn run_child_in_foreground(
             // before returning the error — otherwise the `?` would skip
             // `resume_tui` and leave the terminal in raw/alt-screen mode on the
             // way out. The caller turns this Err into a flash, not an abort.
+            // The child takes the terminal before its `exec`
+            // (`take_terminal_in_child`), so one whose `exec` failed has
+            // taken it: spyc takes it back first, or its next read is stopped
+            // (`SIGTTIN`) under a job-control shell, or refused.
+            #[cfg(unix)]
+            give_terminal_to(rustix::process::getpgrp());
             resume_tui(terminal)?;
             return Err(e.into());
         }
@@ -387,17 +430,16 @@ fn run_child_in_foreground(
     crate::pause::at("foreground.spawned");
 
     // Make the child's process group the foreground group of the
-    // controlling tty. Now ^C / ^\ from the kernel's tty driver go
-    // to the child only. SIGTTOU is ignored globally (see
-    // `install_signal_handlers`) so the restore call below doesn't
-    // suspend us.
+    // controlling tty: the parent's half of the hand-over, the child having
+    // taken it itself before its program ran (`take_terminal_in_child`).
+    // Now ^C / ^\ from the kernel's tty driver go to the child only.
+    // SIGTTOU is ignored globally (see `install_signal_handlers`) so the
+    // restore call below doesn't suspend us.
     #[cfg(unix)]
     let saved_pgid = {
-        use std::os::fd::AsFd;
         let our_pgid = rustix::process::getpgrp();
         if let Some(child_pid) = rustix::process::Pid::from_raw(child.id() as i32) {
-            let stdin = std::io::stdin();
-            let _ = rustix::termios::tcsetpgrp(stdin.as_fd(), child_pid);
+            give_terminal_to(child_pid);
         }
         our_pgid
     };
@@ -410,11 +452,7 @@ fn run_child_in_foreground(
     // tty input would still be delivered to the child's (now-dead)
     // group and the kernel would EIO subsequent reads.
     #[cfg(unix)]
-    {
-        use std::os::fd::AsFd;
-        let stdin = std::io::stdin();
-        let _ = rustix::termios::tcsetpgrp(stdin.as_fd(), saved_pgid);
-    }
+    give_terminal_to(saved_pgid);
 
     if pause_after {
         let mut stdout = std::io::stdout();
@@ -428,6 +466,16 @@ fn run_child_in_foreground(
 
     resume_tui(terminal)?;
     Ok(())
+}
+
+/// Make `pgid` the foreground group of spyc's terminal (its standard input).
+/// spyc ignores `SIGTTOU` (`install_signal_handlers`), so the call succeeds
+/// from a group that doesn't hold the terminal. A standard input that isn't a
+/// terminal is left as it is.
+#[cfg(unix)]
+fn give_terminal_to(pgid: rustix::process::Pid) {
+    use std::os::fd::AsFd;
+    let _ = rustix::termios::tcsetpgrp(std::io::stdin().as_fd(), pgid);
 }
 
 /// Print the #686 subshell marker right after `suspend_tui` and set the
@@ -695,9 +743,8 @@ mod foreground_path_tests {
         path
     }
 
-    /// A bare name with a `PATH` from `:setenv` is started by its path, so
-    /// std spawns it rather than forks (#1610), and the first directory that
-    /// holds it as a program wins.
+    /// A bare name with a `PATH` from `:setenv` is started by its path, and
+    /// the first directory that holds it as a program wins.
     #[test]
     fn a_bare_name_on_a_setenv_path_starts_by_its_path() {
         let tmp = tempfile::tempdir().unwrap();

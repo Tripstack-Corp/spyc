@@ -1227,8 +1227,9 @@ mod tests {
             // `^d` and `:upgrade` `exec` spyc itself.
             ("app/detach.rs", "CommandExt", 1),
             // The foreground `$` and `!`: a program in spyc's own terminal,
-            // which spyc waits on, never a tab's.
-            ("app/proc.rs", "CommandExt", 2),
+            // which spyc waits on, never a tab's; and the `pre_exec` in which
+            // that program takes the terminal (#2136).
+            ("app/proc.rs", "CommandExt", 3),
         ]
         .into_iter()
         .map(|(f, p, n)| ((f.to_string(), p), n))

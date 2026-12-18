@@ -959,9 +959,10 @@ fn spawn_native(
 /// fork pre-exec") and dies of `SIGKILL` before it runs anything.
 /// `notify_is_valid_token` passes the same gate here and waits out a first
 /// pass in progress, so the fork copies it finished. It goes with the
-/// jarless path that forks (#1612).
+/// jarless path that forks (#1612), and with a foreground child's start,
+/// which forks for its step before `exec` (#2136).
 #[cfg(target_os = "macos")]
-fn settle_libnotify_before_fork() {
+pub(crate) fn settle_libnotify_before_fork() {
     unsafe extern "C" {
         fn notify_is_valid_token(val: std::ffi::c_int) -> bool;
     }

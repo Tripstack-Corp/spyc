@@ -609,6 +609,28 @@ reopens the second commander there.
   is head-truncated at 1 MB (the tail of a `cargo build` is what
   the user wants).
 
+<!-- SPYC-TRAP: foreground-child-takes-terminal -->
+**A foreground child takes the terminal itself, before its program runs.**
+`run_child_in_foreground` (`src/app/proc.rs`) starts `$`'s shell, the
+editor and every other foreground child in a process group of its own, and
+that group must hold the terminal before the program's first instruction: an
+interactive shell (dash, bash) looks as it starts whether its group holds its
+terminal and, if not, stops itself with `SIGTTIN`. spyc's `tcsetpgrp` after
+the start loses that race now and then under load, and nothing continues the
+stopped shell: keys echo, nothing runs, and spyc waits on the child for ever
+(#2136). So the child takes the terminal in a step of its own before `exec`
+(`take_terminal_in_child`: `setpgid(0, 0)`, then `tcsetpgrp` on its standard
+input with `SIGTTOU` ignored around the call and put back as it was), as a
+job-control shell's child does, and spyc's `tcsetpgrp` after the start stays
+as the parent's half of the same hand-over. A child whose `exec` then fails
+has taken the terminal all the same, so spyc takes it back before it
+redraws: else its next read is stopped (`SIGTTIN`) under a job-control
+shell, or refused. A `SIGCONT` after spyc's
+hand-over would not close the race: the shell can look before the hand-over
+and stop itself after the `SIGCONT`. A step before `exec` makes the start a
+fork, never a `posix_spawn`, so on macOS libnotify's setup is settled first
+(#1610).
+
 <!-- SPYC-TRAP: ghostty-terminal-send -->
 `GhosttyEngine` carries a raw `GhosttyTerminal` from `spyc-vt-sys`, which the C
 API makes neither `Send` nor `Sync`. `unsafe impl Send` is what lets `Pane`
