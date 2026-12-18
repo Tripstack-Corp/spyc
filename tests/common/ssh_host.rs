@@ -4,7 +4,10 @@
 //! an unprivileged `sshd` on `127.0.0.1` with its own configuration, host
 //! key and `AuthorizedKeysFile`, a throwaway client key, a `known_hosts`
 //! naming that host key alone, and a `HOME` for each side. No root, no second
-//! account, no agent: the far side is this user with a `HOME` of its own.
+//! account, no agent: the far side is this user with a `HOME` of its own,
+//! and reads none of the account's own files: `PermitUserRC no` keeps
+//! `~/.ssh/rc` from running, and the account's shell starts with the far
+//! side's `HOME` (`SetEnv`), so the start-up files it reads are under it.
 //!
 //! One connection, a `ControlMaster`, carries every forward (`-L` and
 //! `-R` of Unix sockets) and every command run on the far side. Its fault
@@ -389,7 +392,7 @@ impl SshHost {
     /// would connect by itself, and its `ProxyCommand` makes that fail.
     pub fn run(&self, script: &str) -> Output {
         let line = format!(
-            "cd {home} && HOME={home} exec /bin/sh -c {script}",
+            "cd {home} && exec /bin/sh -c {script}",
             home = quoted(&self.remote_dir().display().to_string()),
             script = quoted(script),
         );
@@ -612,9 +615,12 @@ fn write_configs(root: &Path, port: u16) {
          AllowTcpForwarding yes\n\
          AllowStreamLocalForwarding yes\n\
          StreamLocalBindUnlink yes\n\
+         PermitUserRC no\n\
+         SetEnv \"HOME={home}\"\n\
          LogLevel VERBOSE\n",
         host_key = at("host_key"),
         authorized = at("authorized_keys"),
+        home = at("remote"),
     );
     let ssh = format!(
         "Host {HOST}\n\
