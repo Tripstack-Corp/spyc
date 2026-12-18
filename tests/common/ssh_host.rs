@@ -373,7 +373,8 @@ impl SshHost {
     }
 
     /// Run `script` in `sh` on the far side, through the connection, its
-    /// `HOME` the far side's.
+    /// `HOME` the far side's. Only through the master: with none, `ssh`
+    /// would connect by itself, and its `ProxyCommand` makes that fail.
     pub fn run(&self, script: &str) -> Output {
         let line = format!(
             "cd {home} && HOME={home} exec /bin/sh -c {script}",
@@ -381,7 +382,7 @@ impl SshHost {
             script = quoted(script),
         );
         self.ssh()
-            .arg(HOST)
+            .args(["-o", "ProxyCommand=false", HOST])
             .arg(line)
             .fork_output()
             .expect("run a command on the far side")
