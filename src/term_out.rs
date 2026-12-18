@@ -1,0 +1,225 @@
+//! The terminal's output, written on a thread of its own (#2188).
+//!
+//! What spyc writes to its terminal while the TUI is up goes through
+//! [`TermOut`]: each frame, each mode it sets, the title, OSC 9 and OSC 52. A
+//! write is held until `flush`, which hands it to the writer thread whole and
+//! returns at once, so the loop never waits on the terminal. A terminal that
+//! stops reading (an SSH client stopped or asleep, or spyc's own jar holding
+//! back while its client falls a window behind) holds only the writer, and
+//! every agent's MCP call is still answered.
+//!
+//! The loop draws no frame while the writer still has bytes
+//! ([`frame_waits`]); it is woken when the terminal has taken them, and draws
+//! the screen as it is then. Frames coalesce; nothing handed over is dropped or
+//! reordered, so ratatui's last frame stays what the terminal was sent.
+//!
+//! [`drain`] waits for the writer, where spyc writes to or reads from its
+//! terminal some other way: a probe, a foreground program, the way out.
+
+use std::io::{self, Write};
+use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
+
+/// A handle to the terminal: what it is given is held until `flush`, then
+/// written by the writer thread.
+#[derive(Default)]
+pub struct TermOut {
+    held: Vec<u8>,
+}
+
+impl Write for TermOut {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.held.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    /// Hand what is held to the writer, without waiting for it. A write the
+    /// writer failed since the last flush is this flush's error, as a write
+    /// of its own would have been.
+    fn flush(&mut self) -> io::Result<()> {
+        let bytes = std::mem::take(&mut self.held);
+        let w = writer();
+        let failed = {
+            let mut queue = w.lock();
+            if !bytes.is_empty() {
+                queue.bytes.extend_from_slice(&bytes);
+            }
+            queue.failed.take()
+        };
+        if !bytes.is_empty() {
+            w.more.notify_all();
+        }
+        match failed {
+            Some(kind) => Err(io::Error::new(kind, "the terminal refused a write")),
+            None => Ok(()),
+        }
+    }
+}
+
+impl Drop for TermOut {
+    fn drop(&mut self) {
+        let _ = self.flush();
+    }
+}
+
+/// What waits for the writer thread.
+#[derive(Default)]
+struct Queue {
+    /// Bytes handed over and not yet taken by the writer.
+    bytes: Vec<u8>,
+    /// Whether the writer is writing a batch it took.
+    writing: bool,
+    /// What runs once the writer has written everything ([`frame_waits`]).
+    then: Option<Box<dyn FnOnce() + Send>>,
+    /// A write the terminal refused, for the next flush to report.
+    failed: Option<io::ErrorKind>,
+}
+
+impl Queue {
+    const fn idle(&self) -> bool {
+        self.bytes.is_empty() && !self.writing
+    }
+}
+
+struct Writer {
+    queue: Mutex<Queue>,
+    /// Signalled when bytes are handed over.
+    more: Condvar,
+    /// Signalled when the writer has written everything.
+    drained: Condvar,
+}
+
+impl Writer {
+    fn lock(&self) -> MutexGuard<'_, Queue> {
+        self.queue.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// The one writer, its thread started with the first write.
+fn writer() -> &'static Writer {
+    static WRITER: OnceLock<Writer> = OnceLock::new();
+    WRITER.get_or_init(|| {
+        let spawned = std::thread::Builder::new()
+            .name("spyc-terminal-writer".into())
+            .spawn(|| write_on(writer()));
+        if let Err(e) = spawned {
+            crate::spyc_debug!("no thread for the terminal's output: {e:#}");
+        }
+        Writer {
+            queue: Mutex::new(Queue::default()),
+            more: Condvar::new(),
+            drained: Condvar::new(),
+        }
+    })
+}
+
+/// The writer thread: each batch handed over, written whole to standard
+/// output, for as long as spyc runs.
+fn write_on(w: &Writer) {
+    loop {
+        let batch = {
+            let mut queue = w.lock();
+            while queue.bytes.is_empty() {
+                queue = w.more.wait(queue).unwrap_or_else(PoisonError::into_inner);
+            }
+            queue.writing = true;
+            std::mem::take(&mut queue.bytes)
+        };
+        let wrote = write_all(&batch);
+        let then = {
+            let mut queue = w.lock();
+            queue.writing = false;
+            if let Err(e) = wrote {
+                queue.failed = Some(e.kind());
+            }
+            if !queue.idle() {
+                continue;
+            }
+            w.drained.notify_all();
+            queue.then.take()
+        };
+        if let Some(then) = then {
+            then();
+        }
+    }
+}
+
+/// Write `bytes` whole to standard output, from the descriptor itself: std's
+/// buffer and its lock stay out of it, so a write that waits holds nothing
+/// another thread takes.
+fn write_all(mut bytes: &[u8]) -> io::Result<()> {
+    use rustix::event::{PollFd, PollFlags, poll};
+    let out = io::stdout();
+    while !bytes.is_empty() {
+        match rustix::io::write(&out, bytes) {
+            Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+            Ok(n) => bytes = &bytes[n..],
+            Err(rustix::io::Errno::INTR) => {}
+            // A descriptor someone else made non-blocking: wait until it
+            // takes more.
+            Err(rustix::io::Errno::AGAIN) => {
+                let mut fds = [PollFd::new(&out, PollFlags::OUT)];
+                let _ = poll(&mut fds, None);
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(())
+}
+
+/// Whether the next frame waits for the terminal: true when the writer still
+/// has bytes, and then `then` runs, on the writer's thread, once it has
+/// written them all. A frame that waits is drawn after: the loop asks again
+/// when `then` wakes it.
+pub fn frame_waits(then: impl FnOnce() + Send + 'static) -> bool {
+    let mut queue = writer().lock();
+    if queue.idle() {
+        return false;
+    }
+    queue.then = Some(Box::new(then));
+    true
+}
+
+/// Whether the writer has written everything handed to it.
+pub fn written() -> bool {
+    writer().lock().idle()
+}
+
+/// Wait until the writer has written everything handed to it: before spyc
+/// writes to or reads from its terminal by another way, and before it lets
+/// the terminal go. Waits as long as the terminal does, as a write would.
+pub fn drain() {
+    let w = writer();
+    drop(
+        w.drained
+            .wait_while(w.lock(), |queue| !queue.idle())
+            .unwrap_or_else(PoisonError::into_inner),
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Nothing reaches the writer before a flush, and a flush returns with
+    /// the writer free to take it: a write never waits on the terminal.
+    #[test]
+    fn a_write_is_held_until_its_flush_hands_it_over() {
+        let mut out = TermOut::default();
+        out.write_all(b"").unwrap();
+        assert_eq!(out.held, b"");
+        out.write_all(b"x").unwrap();
+        assert_eq!(out.held, b"x");
+        out.flush().unwrap();
+        assert_eq!(out.held, b"", "the flush handed it over");
+        drain();
+        assert!(written());
+    }
+
+    /// With nothing left to write, a frame is drawn at once and `then` is
+    /// never kept.
+    #[test]
+    fn a_frame_waits_only_while_the_writer_has_bytes() {
+        drain();
+        assert!(!frame_waits(|| {}));
+    }
+}

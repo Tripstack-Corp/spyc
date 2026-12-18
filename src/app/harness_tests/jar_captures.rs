@@ -315,7 +315,7 @@ fn run_capture_effects(app: &mut App, fx: Vec<Effect>) {
     use ratatui::layout::Rect;
     use ratatui::{Terminal, TerminalOptions, Viewport};
     let mut terminal = Terminal::with_options(
-        CrosstermBackend::new(std::io::stdout()),
+        CrosstermBackend::new(crate::term_out::TermOut::default()),
         TerminalOptions {
             viewport: Viewport::Fixed(Rect::new(0, 0, 100, 32)),
         },

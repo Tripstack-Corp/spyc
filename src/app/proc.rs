@@ -532,6 +532,8 @@ fn paint_subshell_banner(terminal: &Tui) {
         let _ = stdout.flush();
     }
     let _ = crate::term_title::set(subshell_banner::MARKER);
+    // In the terminal before the shell writes there.
+    crate::term_out::drain();
 }
 
 /// Whether the input reader passes `ev` to the loop: everything but a
@@ -678,7 +680,38 @@ impl super::App {
         foreground_exec: &ForegroundExec,
     ) -> bool {
         let attached = self.settle_own_jar(terminal, foreground_exec);
-        self.settle_continued(terminal) || attached
+        let continued = self.settle_continued(terminal);
+        self.settle_frame_owed() || continued || attached
+    }
+
+    /// Whether this frame waits for the terminal to take the last one
+    /// (#2188): the loop draws nothing more while it is still writing, so a
+    /// terminal that stops reading holds the writer and never the loop.
+    /// The writer wakes the loop once it has written everything, and
+    /// [`Self::settle_frame_owed`] draws the screen as it is then. A full
+    /// repaint asked for waits with it.
+    pub(super) fn frame_waits(&mut self, pending_clear: bool) -> bool {
+        let wake = self.runtime.pane_wake_tx.clone();
+        let waits = crate::term_out::frame_waits(move || {
+            if let Some(wake) = wake {
+                let _ = wake.send(Message::Wake(Wake::Terminal));
+            }
+        });
+        if waits {
+            self.view.frame_owed = true;
+            self.view.needs_full_repaint |= pending_clear;
+        }
+        waits
+    }
+
+    /// A frame held for the terminal, now that it has taken everything
+    /// before it: whether there is one to draw.
+    fn settle_frame_owed(&mut self) -> bool {
+        if !self.view.frame_owed || !crate::term_out::written() {
+            return false;
+        }
+        self.view.frame_owed = false;
+        true
     }
 
     /// spyc was continued since the last pass, after a stop from outside it:

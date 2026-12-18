@@ -56,6 +56,7 @@ mod state;
 mod stderr_capture;
 mod sysinfo;
 mod taskfile;
+mod term_out;
 mod term_title;
 mod terminal;
 #[cfg(test)]

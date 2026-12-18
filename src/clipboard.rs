@@ -421,7 +421,7 @@ const OSC52_MAX_BASE64: usize = 74_994;
 /// there's no SSH session to justify the trade.
 pub fn copy_osc52(text: &str) -> Result<(), String> {
     let seq = osc52_sequence(text, std::env::var_os("TMUX").is_some())?;
-    let mut out = io::stdout();
+    let mut out = crate::term_out::TermOut::default();
     out.write_all(seq.as_bytes())
         .and_then(|()| out.flush())
         .map_err(|e| format!("osc52: {e}"))

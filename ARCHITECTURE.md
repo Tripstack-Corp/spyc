@@ -338,6 +338,23 @@ Goal: 0 draws-per-second at idle. Implementation:
 The activity overlay (`A` toggle) reports dps and bytes/sec for
 ongoing tuning.
 
+## A terminal that stops reading
+
+<!-- SPYC-TRAP: terminal-writes-through-term-out -->
+spyc's loop never writes to its terminal itself (#2188). Every write while the
+TUI is up, each frame, mode, title, OSC 9 and OSC 52, goes through
+`src/term_out.rs`: a `flush` hands the bytes to one writer thread and returns.
+A terminal that stops reading (an SSH client stopped, a laptop asleep, or
+spyc's own jar holding back while its client is a window behind) holds the
+writer alone, and the loop goes on answering every agent's MCP call. While the
+writer has bytes the loop draws no frame; the writer wakes it once the terminal
+has taken them all, and it draws the screen as it is then. Frames coalesce and
+none is dropped or reordered, so ratatui's last frame stays what the terminal
+was sent. A write straight to standard output from the loop waits on such a
+terminal again, and can land between a frame's bytes: code that must write or
+read the terminal itself (a probe, a foreground program, the way out) first
+waits for the writer (`term_out::drain`).
+
 ## No live cursor reads (the SSH rule)
 
 <!-- SPYC-TRAP: cursor-read-ssh -->

@@ -25,7 +25,7 @@ use ratatui::{Terminal, backend::CrosstermBackend};
 
 use crate::term_title;
 
-pub type Tui = Terminal<CrosstermBackend<io::Stdout>>;
+pub type Tui = Terminal<CrosstermBackend<crate::term_out::TermOut>>;
 
 /// Hide the mouse pointer while the TUI is active. Uses the "pointer
 /// mode" extension supported by xterm, iTerm2, Kitty, WezTerm, and
@@ -498,7 +498,11 @@ pub fn setup_terminal(probe: bool) -> Result<Tui> {
     // Best-effort: terminals that don't implement xterm CSI 22;0t just
     // ignore it.
     let _ = term_title::push();
-    let backend = CrosstermBackend::new(stdout);
+    // SPYC-TRAP(terminal-writes-through-term-out): from here on every write
+    // to the terminal goes through the writer (`term_out`): one straight to
+    // standard output can wait on a terminal that stopped reading, and lands
+    // between a frame's bytes.
+    let backend = CrosstermBackend::new(crate::term_out::TermOut::default());
     let terminal = Terminal::new(backend)?;
     Ok(terminal)
 }
@@ -526,6 +530,8 @@ pub fn detach_reset(terminal: &mut Tui) -> Result<()> {
     let out = terminal.backend_mut();
     out.write_all(terminal_restore_seq().as_bytes())?;
     out.flush()?;
+    // In the terminal before the jar ends its client.
+    crate::term_out::drain();
     Ok(())
 }
 
@@ -626,6 +632,8 @@ pub fn reattach(terminal: &mut Tui) -> Result<Option<ratatui_image::picker::Pick
         EnableAlternateScroll,
         HideMousePointer
     )?;
+    // The probes write and read the terminal themselves.
+    crate::term_out::drain();
     let picker = detect_image_picker();
     push_keyboard_enhancement(true);
     let _ = term_title::push();
@@ -649,6 +657,7 @@ pub fn restore_terminal(terminal: &mut Tui) -> Result<()> {
     record_mouse_capture(false);
     KEY_EVENT_TYPES_ON.store(false, Ordering::Relaxed);
     terminal.show_cursor()?;
+    crate::term_out::drain();
     Ok(())
 }
 
@@ -801,6 +810,8 @@ pub fn suspend_tui(terminal: &mut Tui) -> Result<()> {
     // `settle_mouse_mode` reclaim it on the next iteration after we resume.
     record_mouse_capture(false);
     terminal.show_cursor()?;
+    // The child writes to the terminal itself.
+    crate::term_out::drain();
     Ok(())
 }
 

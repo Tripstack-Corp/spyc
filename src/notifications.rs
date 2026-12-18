@@ -20,7 +20,7 @@
 //!
 //! The `auto` default routes to OSC 9 over SSH and the OS notifier locally.
 
-use std::io::{self, Write};
+use std::io::Write;
 
 /// Fire a desktop notification titled `summary` with detail `body`, off-thread
 /// and best-effort: an unsupported / failed backend is silently ignored (the tab
@@ -41,7 +41,7 @@ pub fn send(summary: String, body: String) {
 /// `\x07` reaches the host terminal (tmux forwards it per the user's bell
 /// settings). A failed stdout write is ignored — not worth aborting the loop.
 pub fn ring_bell() {
-    let mut out = io::stdout();
+    let mut out = crate::term_out::TermOut::default();
     let _ = out.write_all(b"\x07");
     let _ = out.flush();
 }
@@ -55,7 +55,7 @@ const OSC9_AT_MOST: usize = 200;
 /// sequence early and inject escapes) and wrapped for tmux passthrough.
 pub fn notify_osc9(message: &str) {
     let wrapped = osc9_sequence(message, std::env::var_os("TMUX").is_some());
-    let mut out = io::stdout();
+    let mut out = crate::term_out::TermOut::default();
     let _ = out.write_all(wrapped.as_bytes());
     let _ = out.flush();
 }

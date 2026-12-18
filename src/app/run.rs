@@ -454,7 +454,7 @@ impl App {
         ctx.draw.dirty = false;
         // spyc in its own jar with no terminal set up has nothing to draw on;
         // the next attach repaints in full.
-        if !self.has_terminal() {
+        if !self.has_terminal() || self.frame_waits(pending_clear) {
             return Ok(());
         }
         // Title compose + dedup stay loop-side; only the

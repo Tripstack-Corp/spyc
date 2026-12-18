@@ -71,7 +71,7 @@ fn append_usage(path: &Path, total: u64, stamp: &str) {
 
 fn terminal_and_foreground() -> (crate::Tui, ForegroundExec) {
     let terminal = Terminal::with_options(
-        CrosstermBackend::new(std::io::stdout()),
+        CrosstermBackend::new(crate::term_out::TermOut::default()),
         TerminalOptions {
             viewport: Viewport::Fixed(Rect::new(0, 0, 100, 32)),
         },
