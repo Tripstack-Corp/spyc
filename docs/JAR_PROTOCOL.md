@@ -991,7 +991,8 @@ and directory), each empty when unknown, as it is everywhere but Linux and
 macOS.
 `owner_spyc` is which spyc owns the jar in that spyc's own word, `PID@HOST`:
 over an ssh forward the jar's peer is sshd, so `owner_pid` names no spyc, and a
-spyc goes by `owner_spyc` when the owner gave one. The jar forgets
+spyc goes by `owner_spyc` when the owner gave one and the jar gives #2182's
+keys (an older jar keeps the word after its owner goes). The jar forgets
 `owner_mcp` and `owner_spyc` when its owner goes. What each gives a process without the token, and what spyc does
 with it, is in `SECURITY.md`, "What a jar tells anyone who asks". Among them the
 jar sets `owner_left` as its owner leaves, before it closes the connection:
