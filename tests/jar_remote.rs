@@ -1,0 +1,527 @@
+#![cfg(unix)]
+// Helpers outside `#[test]` fns, where `.config/clippy.toml`'s test allowance stops.
+#![allow(clippy::unwrap_used)]
+
+//! A jar reached through OpenSSH, as a remote tab will reach one (#2182):
+//! today's jar behind a Unix-socket forward of a real `ssh` connection, and
+//! the harness's fault points on that connection (`common/ssh_host.rs`).
+//! The spike's runs, as tests: an attach over the forward, the link killed
+//! mid-output, the link stalled past the jar's deadline (R21), and a reverse
+//! forward dropped. Each skips, saying why, where OpenSSH can't run; on
+//! CI's Linux jobs it fails instead.
+
+use std::fmt::Write as _;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+use spyc_jar::client::Client;
+use spyc_jar::proto::{Msg, Role};
+
+#[path = "../src/patience.rs"]
+mod patience;
+#[path = "../src/test_jars.rs"]
+mod test_jars;
+#[path = "../src/test_programs.rs"]
+mod test_programs;
+
+#[path = "../src/fork_lock.rs"]
+mod fork_lock;
+use fork_lock::{Fork, spawn_on};
+
+#[path = "common/ssh_host.rs"]
+mod ssh_host;
+use ssh_host::{Missing, SshHost, when_missing};
+
+use patience::Patience;
+
+const TOKEN: &[u8] = b"remote-jar-test-token-0123456789";
+
+/// A jar on the far side: its socket in the far side's `HOME`, ended with
+/// the test.
+struct Jar {
+    socket: PathBuf,
+    process: Child,
+}
+
+impl Drop for Jar {
+    fn drop(&mut self) {
+        test_jars::end_jar(&mut self.process, None);
+    }
+}
+
+impl Jar {
+    /// A jar on `host`'s far side running `script` in `/bin/sh`, with
+    /// `flags` after `--wire 1`, once it answers.
+    fn start(host: &SshHost, flags: &[&str], script: &str) -> Self {
+        let socket = host.remote_dir().join("j.sock");
+        let mut process = test_jars::tie(&mut Command::new(env!("CARGO_BIN_EXE_spyc-jar")))
+            .args(["--wire", "1"])
+            .args(flags)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .fork_spawn()
+            .unwrap();
+        process
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(
+                &spyc_jar::cli::Start {
+                    token: TOKEN.to_vec(),
+                    socket: socket.clone(),
+                    cwd: None,
+                    rows: 24,
+                    cols: 80,
+                    hold: None,
+                    exit_linger: None,
+                    argv: ["/bin/sh", "-c", script].map(String::from).to_vec(),
+                }
+                .encode(),
+            )
+            .unwrap();
+        let mut patience = Patience::new("the jar to answer");
+        while spyc_jar::client::describe(&socket).is_err() {
+            patience.tick(|| "the jar never answered".to_string());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Self { socket, process }
+    }
+
+    /// What the jar says of `key`, asked on its own host.
+    fn described(&self, key: &str) -> Option<String> {
+        described(&self.socket, key)
+    }
+
+    /// Wait until the jar's owner is a connection from the far side's
+    /// `sshd`: what a forward's client looks like to the jar.
+    fn wait_owned_through(&self, host: &SshHost) {
+        let mut patience = Patience::new("the jar to take an owner through the forward");
+        loop {
+            let owner = self.described("owner_pid");
+            let far = host.far_end_pids();
+            if owner
+                .as_deref()
+                .and_then(|p| p.parse::<u32>().ok())
+                .is_some_and(|p| far.contains(&p))
+            {
+                return;
+            }
+            patience.tick(|| format!("owner_pid {owner:?}, the far side {far:?}"));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Wait until the jar has no owner.
+    fn wait_ownerless(&self) {
+        let mut patience = Patience::new("the jar to lose its owner");
+        while self
+            .described("owner")
+            .is_none_or(|o| !o.starts_with("none"))
+        {
+            patience.tick(|| format!("owner {:?}", self.described("owner")));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+/// What the jar at `socket` says of `key`.
+fn described(socket: &Path, key: &str) -> Option<String> {
+    spyc_jar::client::describe(socket)
+        .ok()?
+        .into_iter()
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v)
+}
+
+/// `spyc-jar attach` on a PTY of the test's own.
+struct Attached {
+    client: Box<dyn portable_pty::Child + Send + Sync>,
+    master: Box<dyn portable_pty::MasterPty + Send>,
+    keys: Box<dyn Write + Send>,
+    seen: Arc<Mutex<Vec<u8>>>,
+}
+
+impl Attached {
+    /// The attach client on the jar at `socket`, `token_file` its token.
+    fn start(socket: &Path, token_file: &Path) -> Self {
+        let pair = native_pty_system()
+            .openpty(PtySize {
+                rows: 24,
+                cols: 80,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .unwrap();
+        let keys = pair.master.take_writer().unwrap();
+        let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_spyc-jar"));
+        cmd.arg("attach");
+        cmd.arg(socket);
+        cmd.arg(token_file);
+        let client = spawn_on(&*pair.slave, cmd).unwrap();
+        drop(pair.slave);
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        {
+            let seen = Arc::clone(&seen);
+            let mut reader = pair.master.try_clone_reader().unwrap();
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 16384];
+                while let Ok(n) = reader.read(&mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    seen.lock().unwrap().extend_from_slice(&buf[..n]);
+                }
+            });
+        }
+        Self {
+            client,
+            master: pair.master,
+            keys,
+            seen,
+        }
+    }
+
+    fn shown(&self) -> String {
+        String::from_utf8_lossy(&self.seen.lock().unwrap()).into_owned()
+    }
+
+    fn running(&mut self) -> bool {
+        self.client.try_wait().unwrap().is_none()
+    }
+
+    fn type_keys(&mut self, keys: &[u8]) {
+        self.keys.write_all(keys).unwrap();
+        self.keys.flush().unwrap();
+    }
+
+    fn resize(&self, rows: u16, cols: u16) {
+        self.master
+            .resize(PtySize {
+                rows,
+                cols,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .unwrap();
+    }
+
+    /// Type `line` until the terminal shows `answer`: keys typed before the
+    /// client relays them go nowhere.
+    fn type_until_shown(&mut self, line: &str, answer: &str) {
+        let mut patience = Patience::new(format!("{answer} after typing {line}"));
+        while !self.shown().contains(answer) {
+            patience.tick(|| {
+                format!(
+                    "never shown: {answer}; the terminal showed: {}",
+                    self.shown()
+                )
+            });
+            self.type_keys(format!("{line}\r").as_bytes());
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    }
+}
+
+impl Drop for Attached {
+    fn drop(&mut self) {
+        let _ = self.client.kill();
+    }
+}
+
+/// What an owner or a reader has read: the output's bytes, and every gap.
+#[derive(Default)]
+struct Seen {
+    text: Vec<u8>,
+    gaps: Vec<(u64, u64)>,
+}
+
+impl Seen {
+    fn shows(&self, needle: &str) -> bool {
+        String::from_utf8_lossy(&self.text).contains(needle)
+    }
+}
+
+/// Read output on `client`, acknowledging it, until `done` holds.
+fn read_until(client: &mut Client, read: &mut Seen, done: impl Fn(&Seen) -> bool) {
+    let mut patience = Patience::new("output to read");
+    while !done(read) {
+        patience.tick(|| {
+            let tail = &read.text[read.text.len().saturating_sub(200)..];
+            format!(
+                "read {} bytes, ending {:?}",
+                read.text.len(),
+                String::from_utf8_lossy(tail)
+            )
+        });
+        match client.recv(Duration::from_millis(200)).expect("recv") {
+            Some(Msg::Output { offset, bytes }) => {
+                read.text.extend_from_slice(&bytes);
+                let next = offset + u64::try_from(bytes.len()).unwrap();
+                client.send(&Msg::Ack { offset: next }).expect("ack");
+            }
+            Some(Msg::Gap { from, to }) => read.gaps.push((from, to)),
+            _ => {}
+        }
+    }
+}
+
+/// Connect to the jar at `socket` as `role`, as long as it takes.
+fn connect(socket: &Path, role: Role) -> (Client, Msg) {
+    spyc_jar::patience::install_hang_sampler();
+    Client::connect(socket, role, patience::HANG_GUARD / 2, TOKEN)
+        .unwrap_or_else(|e| panic!("connect to {} as {role:?}: {e:#}", socket.display()))
+}
+
+/// The harness skips where OpenSSH is missing and fails on CI's Linux jobs,
+/// where a skip would pass every remote test unrun.
+#[test]
+fn a_missing_openssh_skips_except_where_the_tests_must_run() {
+    assert_eq!(
+        when_missing("no sshd".into(), false),
+        Missing::Skip("no sshd".into())
+    );
+    assert!(
+        matches!(when_missing("no sshd".into(), true), Missing::Fail(why) if why.contains("no sshd")),
+        "CI's Linux jobs fail on a missing sshd"
+    );
+}
+
+/// The far side runs in a `HOME` of its own, and every command goes
+/// through the one connection: the far side's `sshd` processes are the
+/// same before and after.
+#[test]
+fn commands_on_the_far_side_reuse_the_one_connection() {
+    let Some(host) = SshHost::start() else {
+        return;
+    };
+    let before = host.far_end_pids();
+    assert!(!before.is_empty(), "premise: a connection: {}", host.said());
+    let out = host.run("echo \"home=$HOME\"; echo \"cwd=$(pwd -P)\"");
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "the command failed: {said} {}",
+        host.said()
+    );
+    let remote = std::fs::canonicalize(host.remote_dir()).unwrap();
+    assert!(
+        said.contains(&format!("home={}\n", host.remote_dir().display())),
+        "HOME on the far side: {said}"
+    );
+    assert!(
+        said.contains(&format!("cwd={}\n", remote.display())),
+        "the far side's directory: {said}"
+    );
+    assert_eq!(
+        host.far_end_pids(),
+        before,
+        "a command made a connection of its own"
+    );
+}
+
+/// Spike run 1: `spyc-jar attach` through a forward types and reads,
+/// takes a resize to the program, detaches with `^\` and attaches again;
+/// a lookup through the forward reaches the same jar.
+#[test]
+fn an_attach_through_a_forward_types_resizes_detaches_and_attaches_again() {
+    let Some(mut host) = SshHost::start() else {
+        return;
+    };
+    let jar = Jar::start(&host, &[], &test_programs::echoes_lines_and_size());
+    let near = host.local_dir().join("j.sock");
+    host.forward(&near, &jar.socket);
+    assert_eq!(
+        described(&near, "instance"),
+        jar.described("instance"),
+        "a lookup through the forward reached another jar"
+    );
+    let token_file = host.local_dir().join("token");
+    std::fs::write(&token_file, TOKEN).unwrap();
+
+    let mut term = Attached::start(&near, &token_file);
+    jar.wait_owned_through(&host);
+    term.type_until_shown("one", "got=one");
+    term.resize(40, 120);
+    term.type_until_shown("size", "size=40 120");
+
+    term.type_keys(b"\x1c");
+    let mut patience = Patience::new("the client to detach");
+    while term.running() {
+        patience.tick(|| format!("it never detached: {}", term.shown()));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        term.shown().contains("[detached]"),
+        "the client ended without detaching: {}",
+        term.shown()
+    );
+    jar.wait_ownerless();
+
+    let mut again = Attached::start(&near, &token_file);
+    jar.wait_owned_through(&host);
+    again.type_until_shown("again", "got=again");
+    assert!(
+        again.running(),
+        "the second client ended: {}",
+        again.shown()
+    );
+}
+
+/// Spike run 4: the link killed while the program prints. The owner's
+/// connection ends, the jar loses its owner and the program runs on; over a
+/// new connection a reader's replay holds every line, with no gap.
+#[test]
+fn the_link_killed_mid_output_loses_nothing() {
+    let Some(mut host) = SshHost::start() else {
+        return;
+    };
+    let half = host.remote_dir().join("half");
+    let jar = Jar::start(
+        &host,
+        &[],
+        &test_programs::prints_lines_held_halfway(2000, &half),
+    );
+    let near = host.local_dir().join("j.sock");
+    host.forward(&near, &jar.socket);
+    let (mut owner, _) = connect(&near, Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    let mut read = Seen::default();
+    read_until(&mut owner, &mut read, |r| r.shows("LINE-1000\r\n"));
+
+    std::fs::write(&half, "").unwrap();
+    read_until(&mut owner, &mut read, |r| r.shows("LINE-1001\r\n"));
+    host.kill_link();
+    let mut patience = Patience::new("the owner's connection to end with the link");
+    while owner.recv(Duration::from_millis(200)).is_ok() {
+        patience.tick(|| "it never ended".to_string());
+    }
+    jar.wait_ownerless();
+    assert_eq!(
+        jar.described("exit"),
+        None,
+        "the program ended with the link"
+    );
+
+    host.reconnect();
+    let (mut reader, welcome) = connect(&near, Role::Reader);
+    reader.send(&Msg::Replay { from: 0 }).expect("replay");
+    let mut replayed = Seen::default();
+    read_until(&mut reader, &mut replayed, |r| r.shows("DONE-LOOP"));
+    assert!(
+        matches!(welcome, Msg::Welcome { base: 0, .. }),
+        "the jar dropped history: {welcome:?}"
+    );
+    assert_eq!(replayed.gaps, [], "the replay had gaps");
+    let text = String::from_utf8_lossy(&replayed.text);
+    let want = (1..=2000).fold(String::new(), |mut want, i| {
+        let _ = write!(want, "LINE-{i}\r\n");
+        want
+    });
+    assert!(
+        text.starts_with(&want),
+        "the replay lost or broke lines: {:?}",
+        String::from_utf8_lossy(&replayed.text[..replayed.text.len().min(300)])
+    );
+}
+
+/// Spike run 5, R21 through a stalled link: the far side's `sshd` stopped,
+/// the owner's pings stop reaching the jar, and the jar drops it as silent at
+/// its deadline while the program runs on. Once the link runs again, the
+/// owner hears its connection end.
+#[test]
+fn a_stalled_link_loses_its_owner_at_the_jars_deadline() {
+    let Some(mut host) = SshHost::start() else {
+        return;
+    };
+    let jar = Jar::start(
+        &host,
+        &["--deadline-ms", "2000"],
+        &test_programs::echoes_lines(),
+    );
+    let near = host.local_dir().join("j.sock");
+    host.forward(&near, &jar.socket);
+    let (owner, _) = connect(&near, Role::Owner);
+    let (mut rx, outbox) = owner
+        .split_queued(Duration::from_millis(250), patience::HANG_GUARD)
+        .unwrap_or_else(|u| panic!("split the owner: {u:?}"));
+    // The pings are answered through the link: it carries them.
+    let mut patience = Patience::new("a pong through the link");
+    loop {
+        if let Some(Msg::Pong { .. }) = rx.recv(Duration::from_millis(200)).expect("recv") {
+            break;
+        }
+        patience.tick(|| "no pong".to_string());
+    }
+    jar.wait_owned_through(&host);
+    assert_eq!(
+        jar.described("owner_left"),
+        None,
+        "premise: no owner has left"
+    );
+
+    let stall = host.stall_link();
+    let mut patience = Patience::new("the jar to drop its owner behind the stalled link");
+    while jar.described("owner_left").as_deref() != Some("silent") {
+        patience.tick(|| format!("owner {:?}", jar.described("owner")));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(
+        jar.described("exit"),
+        None,
+        "the program ended with the stall"
+    );
+    drop(stall);
+
+    let mut patience = Patience::new("the owner to hear its connection end");
+    while rx.recv(Duration::from_millis(200)).is_ok() {
+        patience.tick(|| "it never ended".to_string());
+    }
+    drop(outbox);
+}
+
+/// The reverse forward's fault point: dropped, the far side's socket takes
+/// no more connections while the link stays up.
+#[test]
+fn a_dropped_reverse_forward_takes_no_connection() {
+    use std::io::BufRead;
+    use std::os::unix::net::{UnixListener, UnixStream};
+    let Some(mut host) = SshHost::start() else {
+        return;
+    };
+    let here = host.local_dir().join("mcp.sock");
+    let listener = UnixListener::bind(&here).unwrap();
+    std::thread::spawn(move || {
+        for conn in listener.incoming().map_while(Result::ok) {
+            let mut line = String::new();
+            let mut reader = std::io::BufReader::new(&conn);
+            if reader.read_line(&mut line).is_ok() {
+                let _ = (&conn).write_all(format!("heard {line}").as_bytes());
+            }
+        }
+    });
+    let there = host.remote_dir().join("mcp.sock");
+    host.reverse(&there, &here);
+    let mut conn = UnixStream::connect(&there).unwrap();
+    conn.write_all(b"ping\n").unwrap();
+    let mut answer = String::new();
+    std::io::BufReader::new(&conn)
+        .read_line(&mut answer)
+        .unwrap();
+    assert_eq!(answer, "heard ping\n", "through the reverse forward");
+
+    host.drop_reverse(&there);
+    let mut patience = Patience::new("the far side's socket to refuse");
+    while UnixStream::connect(&there).is_ok() {
+        patience.tick(|| host.said());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        host.run("true").status.success(),
+        "the link went with the forward"
+    );
+}

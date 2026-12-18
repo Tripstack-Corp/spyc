@@ -96,6 +96,14 @@ pub fn echoes_lines_flooding_on_request() -> String {
     )
 }
 
+/// [`echoes_lines`], a line `size` printing `size=ROWS COLS` first, the
+/// size its terminal has then.
+pub fn echoes_lines_and_size() -> String {
+    capped(
+        "while read l; do if [ \"$l\" = size ]; then echo \"size=$(stty size)\" || exit 1; fi; echo got=$l || exit 1; done",
+    )
+}
+
 /// Prints `n` bytes of lines of `a`, then [`echoes_lines`].
 pub fn prints_lines_then_echoes(n: u64) -> String {
     capped(&format!(
@@ -107,6 +115,19 @@ pub fn prints_lines_then_echoes(n: u64) -> String {
 pub fn numbered_lines(n: u32) -> String {
     capped(&format!(
         "i=0; while [ $i -lt {n} ]; do echo line$i || exit 1; i=$((i+1)); done; echo END || exit 1"
+    ))
+}
+
+/// Prints `LINE-1` to `LINE-{n/2}`, waits for `go` as [`held_until`]
+/// does, prints the rest to `LINE-{n}` 5 ms apart, so a test acts while
+/// they come, then `DONE-LOOP`, and copies its input nowhere until it ends.
+pub fn prints_lines_held_halfway(n: u32, go: &Path) -> String {
+    capped(&format!(
+        "i=0; while [ $i -lt {half} ]; do i=$((i+1)); echo LINE-$i || exit 1; done; {wait}; \
+         while [ $i -lt {n} ]; do i=$((i+1)); echo LINE-$i || exit 1; sleep 0.005; done; \
+         echo DONE-LOOP || exit 1; exec cat >/dev/null",
+        half = n / 2,
+        wait = held_until(go),
     ))
 }
 
@@ -504,6 +525,12 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
             Term,
         ),
         p("numbered_lines", numbered_lines(20_000), Term),
+        p(
+            "prints_lines_held_halfway",
+            prints_lines_held_halfway(2000, &go),
+            Dir,
+        ),
+        p("echoes_lines_and_size", echoes_lines_and_size(), Term),
         p("counts_to", counts_to(3000), Term),
         p("counts_flat_out", counts_flat_out(), Term),
         p("counts_and_echoes", counts_and_echoes(), Term),

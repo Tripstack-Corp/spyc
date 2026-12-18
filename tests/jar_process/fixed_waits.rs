@@ -220,6 +220,7 @@ fn sources() -> Vec<Source> {
             "src/pane/jar/owner_tests.rs",
             include_str!("../../src/pane/jar/owner_tests.rs"),
         ),
+        whole("tests/jar_remote.rs", include_str!("../jar_remote.rs")),
     ]
 }
 
