@@ -15,6 +15,7 @@
 //! would keep it after the jar was gone.
 
 use std::fs::{File, OpenOptions};
+use std::os::fd::OwnedFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
@@ -41,7 +42,9 @@ pub enum LockState {
     Held,
     /// Nothing holds it: the jar is gone.
     Free,
-    /// No lock file, or one that can't be read: nothing can be concluded.
+    /// No lock file, or nothing at its path that can be read as one (a
+    /// link, a FIFO, anything but a regular file of this user's): nothing
+    /// can be concluded.
     Unknown,
 }
 
@@ -50,19 +53,61 @@ pub enum LockState {
 ///
 /// Never from a jar's own process: closing any descriptor of the file lets
 /// go of the process's lock on it.
+///
+/// Only a regular file of this user's is read, opened without following a
+/// link or waiting (#2126): a caller may be spyc's loop, and a FIFO with no
+/// writer at the path would hold it in its open.
 pub fn state(socket: &Path) -> LockState {
     state_for(socket, rustix::process::getuid().as_raw())
 }
 
 /// [`state`], reading only a lock file of `user`'s.
-fn state_for(socket: &Path, _user: u32) -> LockState {
-    let Ok(file) = File::open(path(socket)) else {
-        return LockState::Unknown;
+fn state_for(socket: &Path, user: u32) -> LockState {
+    let file = match open_lock(socket, user) {
+        Opened::Lock(file) => file,
+        Opened::Missing | Opened::Unreadable => return LockState::Unknown,
     };
     match rustix::fs::fcntl_lock(&file, FlockOperation::NonBlockingLockShared) {
         Ok(()) => LockState::Free,
         Err(Errno::AGAIN | Errno::ACCESS) => LockState::Held,
         Err(_) => LockState::Unknown,
+    }
+}
+
+/// What [`open_lock`] found at a jar's lock path.
+enum Opened {
+    /// A regular file of the user's, open to read.
+    Lock(OwnedFd),
+    /// Nothing at the path.
+    Missing,
+    /// Something else, or something that couldn't be opened or examined: a
+    /// link, a FIFO, a directory, another user's file.
+    Unreadable,
+}
+
+/// Open the lock file of the jar at `socket` to read, without following a
+/// link or waiting, when it is a regular file of `user`'s.
+///
+/// Never from a jar's own process: closing the descriptor lets go of that
+/// process's lock on the file.
+fn open_lock(socket: &Path, user: u32) -> Opened {
+    use rustix::fs::{FileType, Mode, OFlags};
+    let file = match rustix::fs::open(
+        path(socket),
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        Ok(file) => file,
+        Err(Errno::NOENT) => return Opened::Missing,
+        Err(_) => return Opened::Unreadable,
+    };
+    let lock_file = rustix::fs::fstat(&file).is_ok_and(|st| {
+        FileType::from_raw_mode(st.st_mode) == FileType::RegularFile && st.st_uid == user
+    });
+    if lock_file {
+        Opened::Lock(file)
+    } else {
+        Opened::Unreadable
     }
 }
 
