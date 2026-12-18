@@ -126,3 +126,65 @@ fn a_start_carries_its_programs_environment() {
         "the program's environment, as its start carried it"
     );
 }
+
+/// J3: spyc reads a tab's live directory and the job in front of its program
+/// from its own process table, by the pids the jar names, and a remote jar's
+/// pids name nothing there. So the jar says them itself, read on its own
+/// host: `program_cwd`, the program's directory now, and for the process
+/// group in front of its terminal, `foreground_pid`, its command and its
+/// directory. Linux reads them from `/proc`.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_jar_says_where_its_program_is_and_what_runs_in_front() {
+    let dirs = tempfile::tempdir().expect("tempdir");
+    let (shell, job) = (dirs.path().join("shell"), dirs.path().join("job"));
+    for dir in [&shell, &job] {
+        std::fs::create_dir(dir).expect("a directory");
+    }
+    let script = format!(
+        "set -m\ncd '{}'\nsh -c 'cd \"$1\" && exec sleep 1000' job '{}'\nexec sleep 1000",
+        shell.display(),
+        job.display()
+    );
+    let mut jar = Jar::start(&[], &sh(&script));
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    let program = jar.program.expect("the welcome names the program");
+    let in_front = |s: &Seen| {
+        s.frames.iter().rev().find_map(|f| match f {
+            Msg::Foreground { pgid } => Some(*pgid),
+            _ => None,
+        })
+    };
+    let seen = read_until(&mut owner, true, |s| {
+        in_front(s).is_some_and(|pgid| pgid != 0 && pgid != program)
+    });
+    let job_pid = in_front(&seen).expect("the job in front");
+    let real = |dir: &Path| {
+        std::fs::canonicalize(dir)
+            .expect("the directory's real path")
+            .display()
+            .to_string()
+    };
+    // The job's shell `exec`s `sleep` once it is in front.
+    let mut fields = Vec::new();
+    eventually("the job in front to run sleep", || {
+        fields = spyc_jar::client::describe(&jar.socket).expect("describe");
+        field(&fields, "foreground_command") == "sleep 1000"
+    });
+    assert_eq!(
+        field(&fields, "program_cwd"),
+        real(&shell),
+        "the program's directory now: {fields:?}"
+    );
+    assert_eq!(
+        field(&fields, "foreground_pid"),
+        job_pid.to_string(),
+        "the group in front: {fields:?}"
+    );
+    assert_eq!(
+        field(&fields, "foreground_cwd"),
+        real(&job),
+        "the directory of the job in front: {fields:?}"
+    );
+}
