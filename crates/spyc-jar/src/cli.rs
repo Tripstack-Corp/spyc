@@ -162,7 +162,7 @@ fn run_jar(all: &[OsString]) -> anyhow::Result<()> {
     }
     // `--detach`: this process only starts the jar, and says how that went.
     if all.iter().any(|a| a == DETACH_FLAG) {
-        std::process::exit(detach(all));
+        detach(all);
     }
     crate::pause::prepare();
     keep_children();
@@ -311,34 +311,33 @@ const READY_FLAG: &str = "--ready";
 /// `--detach`: start the jar as a child, which leaves this session, and say
 /// how that went in one line on standard output: `ready PID INSTANCE` once
 /// the jar holds its lock and listens (its pid, and its instance as
-/// `describe` gives it), or `failed WHY`. What it returns is this
-/// process's exit status: 0 when the jar is ready, the jar's own exit
-/// status when it isn't, or 1.
+/// `describe` gives it), or `failed WHY`; then exit, 0 when the jar is
+/// ready, else 1.
 ///
 /// `ssh host spyc-jar …` returns only once every descriptor of its session
 /// is closed, and a jar started as its child would keep them, so the jar
 /// closes its output and errors once it has said it's ready. A session
 /// leader, as sshd makes a command it runs, can't leave its session; the
 /// jar, this process's child, can.
-fn detach(all: &[OsString]) -> i32 {
+fn detach(all: &[OsString]) -> ! {
     match start_detached(all) {
         Ok(ready) => {
             println!("ready {ready}");
-            0
+            std::process::exit(0)
         }
-        Err((code, why)) => {
+        Err(why) => {
             println!(
                 "failed {}",
                 crate::clean::shown(&why, crate::client::SHOWN_AT_MOST)
             );
-            code
+            std::process::exit(1)
         }
     }
 }
 
 /// Start the jar a detached start names: what its ready line says after
-/// `ready `, or the status to exit with and why it didn't start.
-fn start_detached(all: &[OsString]) -> Result<String, (i32, String)> {
+/// `ready `, or why it didn't start.
+fn start_detached(all: &[OsString]) -> Result<String, String> {
     use std::io::{Read, Write};
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
@@ -346,8 +345,8 @@ fn start_detached(all: &[OsString]) -> Result<String, (i32, String)> {
     std::io::stdin()
         .take(START_MAX + 1)
         .read_to_end(&mut start)
-        .map_err(|e| (1, format!("reading its start from stdin: {e}")))?;
-    let exe = std::env::current_exe().map_err(|e| (1, format!("the jar's own binary: {e}")))?;
+        .map_err(|e| format!("reading its start from stdin: {e}"))?;
+    let exe = std::env::current_exe().map_err(|e| format!("the jar's own binary: {e}"))?;
     let mut cmd = Command::new(exe);
     if let Some(name) = all.first() {
         cmd.arg0(name);
@@ -359,7 +358,7 @@ fn start_detached(all: &[OsString]) -> Result<String, (i32, String)> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| (1, format!("start the jar: {e}")))?;
+        .map_err(|e| format!("start the jar: {e}"))?;
     // A jar that refused its flags has gone without reading it.
     if let Some(mut input) = jar.stdin.take() {
         let _ = input.write_all(&start);
@@ -380,15 +379,15 @@ fn start_detached(all: &[OsString]) -> Result<String, (i32, String)> {
     if let Some(stderr) = jar.stderr.take() {
         let _ = stderr.take(START_MAX).read_to_end(&mut errors);
     }
-    let status = jar.wait().map_err(|e| (1, format!("wait for the jar: {e}")))?;
+    let status = jar.wait().map_err(|e| format!("wait for the jar: {e}"))?;
     let why = why_it_failed(&String::from_utf8_lossy(&errors));
     Err(match status.code() {
-        Some(code) if code != 0 => (code, why),
-        Some(_) => (1, format!("the jar ended before it was ready: {why}")),
+        Some(0) => format!("the jar ended before it was ready: {why}"),
+        Some(code) => format!("{why} (exit {code})"),
         None => {
             use std::os::unix::process::ExitStatusExt;
             let signal = status.signal().unwrap_or(0);
-            (1, format!("the jar was ended by signal {signal}: {why}"))
+            format!("the jar was ended by signal {signal}: {why}")
         }
     })
 }

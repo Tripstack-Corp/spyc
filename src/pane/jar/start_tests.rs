@@ -401,7 +401,13 @@ mod checks {
     #[test]
     fn no_reader_waits_for_the_end_of_a_pipe_another_spawn_can_hold() {
         /// Where a pipe stays, and why.
-        const EXCEPTIONS: [(&str, usize, &str); 9] = [
+        const EXCEPTIONS: [(&str, usize, &str); 10] = [
+            (
+                "crates/spyc-jar/src/cli.rs",
+                3,
+                "`spyc-jar --detach` (#2182), a process of its own that spawns its one \
+                 child, the jar, from its one thread: no other spawn can take a writer",
+            ),
             (
                 "src/clipboard.rs",
                 3,
