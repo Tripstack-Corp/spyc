@@ -38,6 +38,9 @@ pub struct Orphan {
     pub cwd: String,
     /// That directory has since gone.
     pub cwd_gone: bool,
+    /// Its program has ended, as the jar says: it keeps the exit for an
+    /// owner to collect (#2050).
+    pub ended: bool,
     /// The running spyc whose saved session lists it, which isn't answering
     /// it: the jar is that spyc's.
     pub held_by: Option<u32>,
@@ -50,6 +53,8 @@ pub fn find(place: Option<Place>) -> Vec<Orphan> {
     let Some(place) = place.or_else(|| Place::for_this_user().ok()) else {
         return Vec::new();
     };
+    // A test holds the look here, before it reads any jar.
+    crate::pause::at("orphans-before-reads");
     let sockets = match super::place::sockets_in(place.sockets()) {
         Ok(sockets) => sockets,
         Err(e) => {
@@ -146,6 +151,7 @@ fn orphan(place: &Place, socket: PathBuf) -> Option<Orphan> {
             !cwd.is_empty() && !Path::new(&cwd).is_dir()
         },
         cwd: get("cwd"),
+        ended: fields.iter().any(|(k, _)| k == "exit"),
         held_by: None,
     })
 }

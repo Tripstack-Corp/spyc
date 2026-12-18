@@ -31,6 +31,15 @@ impl PtyHost {
         self.jar_socket.as_deref()
     }
 
+    /// The guard on the jar this start started (`PtySpec::keep_unfinished`),
+    /// for the pane to finish once it is made; disarmed otherwise.
+    pub const fn take_unfinished(&mut self) -> crate::pane::jar::start_mark::Unfinished {
+        std::mem::replace(
+            &mut self.unfinished,
+            crate::pane::jar::start_mark::Unfinished::NONE,
+        )
+    }
+
     /// The program's jar, to ask of it what takes a while (an upgrade) off the
     /// loop; `None` without one.
     pub fn jar_signals(&self) -> Option<crate::pane::jar::Signals> {

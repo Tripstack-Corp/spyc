@@ -497,6 +497,133 @@ fn a_start_that_panics_on_its_worker_leaves_no_program_running() {
     quit_ends_all(&world, &mut a, &seen);
 }
 
+/// What `world`'s jars say of themselves, and the lines of its spycs' debug
+/// logs (`SPYC_DEBUG`) about jars, for a wait that runs out.
+fn jars_and_log(world: &World) -> String {
+    let jars: Vec<_> = world
+        .jars()
+        .iter()
+        .map(|s| {
+            let said: Vec<_> = ["owner", "program_pid", "exit", "exit_linger"]
+                .into_iter()
+                .map(|k| (k, described(s, k)))
+                .collect();
+            (
+                s.file_name().map(|n| n.to_string_lossy().into_owned()),
+                said,
+            )
+        })
+        .collect();
+    let log: Vec<String> = std::fs::read_dir(world.state().join("spyc"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("spyc-debug-"))
+        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .flat_map(|text| {
+            text.lines()
+                .filter(|l| !l.starts_with(' ') && (l.contains("jar") || l.contains("orphan")))
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let last = &log[log.len().saturating_sub(40)..];
+    format!("jars: {jars:?}\ndebug log, its last lines about jars: {last:#?}")
+}
+
+/// The jar tokens and start marks in `world`'s state, by name, but those of
+/// its sessions' own jars.
+fn tokens_not_of_sessions(world: &World) -> Vec<String> {
+    let sessions: Vec<String> = world
+        .sessions()
+        .iter()
+        .filter_map(|s| Some(s.file_stem()?.to_string_lossy().into_owned()))
+        .collect();
+    std::fs::read_dir(world.state().join("spyc/jar-tokens"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|name| {
+            let stem = name.trim_start_matches('.').trim_end_matches(".starting");
+            !sessions.iter().any(|s| s == stem)
+        })
+        .collect()
+}
+
+/// #2050: a tab's start that panics on its worker once its jar runs tells
+/// that jar to end and forgets it, its token and its start mark, so the look
+/// for jars no spyc owns offers it to no one. Under load the look could ask
+/// the jar after it had let its owner go, its program killed and its exit
+/// not taken, and offer it as one whose program still ran. Here the look
+/// waits (`orphans-before-reads`) while the test reads what is left of the
+/// jar.
+#[test]
+fn a_start_that_panics_on_its_worker_offers_its_jar_to_no_one() {
+    use super::detach_window::{LOOKED, looked};
+    assert!(
+        include_str!("../../src/app/orphan_jars.rs")
+            .contains(&format!("spyc_debug!(\"{LOOKED}{{offered}}\")")),
+        "src/app/orphan_jars.rs no longer logs {LOOKED:?}, which this test reads"
+    );
+    let _turn = Turn::take();
+    let (world, before_reads) = World::pausing_spyc_at("orphans-before-reads");
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let _ = std::process::Command::new(spyc)
+        .arg("--version")
+        .fork_output();
+    let home = world.home("ha", 1);
+    let dir = world.project("alpha");
+    let mut a = Spyc::start_with(
+        &world,
+        spyc,
+        (&home, &dir),
+        &[],
+        &[("SPYC_PANIC_AT", "tui.start"), ("SPYC_DEBUG", "1")],
+    );
+    let seen = || format!("{}\n{}", jars_and_log(&world), a.tail());
+    let mut look = None;
+    eventually(
+        "the look for jars no spyc owns stands before its reads",
+        || {
+            look = look.take().or_else(|| opened_to_write(&before_reads));
+            look.is_some()
+        },
+        seen,
+    );
+    eventually(
+        "premise: spyc notes the start that stopped at tui.start",
+        || start_stopped(&world, a.pid()),
+        seen,
+    );
+    // The start has landed: the look starts only after.
+    let left = tokens_not_of_sessions(&world);
+    assert!(
+        left.is_empty(),
+        "the start that panicked once its jar ran left that jar's token or start mark, so a \
+         look could offer the jar it had told to end: {left:?}; {}",
+        seen()
+    );
+    drop(look);
+    let mut said = None;
+    eventually(
+        "the look lands",
+        || {
+            said = looked(&world);
+            said.is_some()
+        },
+        seen,
+    );
+    assert_eq!(
+        said.as_deref(),
+        Some(format!("{LOOKED}0").as_str()),
+        "spyc offered the jar of its own start, which it had told to end, as one no spyc owns: {}",
+        seen()
+    );
+    quit(&mut a);
+}
+
 /// #1875: a `^a R` whose start panics on its worker leaves no program of
 /// the tab's running. That start had run, so the tab names no program
 /// (#1792), and the next `^a R` starts nothing and says the tab can't be
@@ -698,4 +825,273 @@ fn processes_of(state: &Path, known: &[i32]) -> Vec<i32> {
         .into_iter()
         .filter(|pid| !known.contains(pid))
         .collect()
+}
+
+/// #2050, the owner's ruling 45: a tab's start that fails or panics once
+/// the jar it started runs tells that jar to end and forgets it. Here the
+/// start fails (`point`, `tui.jar-parts.err`) or panics (`tui.jar-parts`)
+/// as its host takes the jar's parts, before the pane is made. Each fact is
+/// read once, at the point that settles it, never waited for: once spyc has
+/// noted the failure, no token or start mark is left; the look for jars no
+/// spyc owns, held (`orphans-before-reads`) until then, offers none; and once
+/// spyc has quit and every jar has read its connection to the end, so has
+/// acted on any Kill spyc sent it, every program the start began has ended
+/// or has a SIGKILL pending (read from `/proc`, on Linux only).
+fn a_start_that_fails_taking_its_jar(point: &str) {
+    use super::detach_window::{LOOKED, looked};
+    let _turn = Turn::take();
+    let (world, before_reads) = World::pausing_spyc_at("orphans-before-reads");
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let _ = std::process::Command::new(spyc)
+        .arg("--version")
+        .fork_output();
+    let home = world.home("ha", 1);
+    let dir = world.project("alpha");
+    let mut a = Spyc::start_with(
+        &world,
+        spyc,
+        (&home, &dir),
+        &[],
+        &[("SPYC_PANIC_AT", point), ("SPYC_DEBUG", "1")],
+    );
+    let seen = || format!("{}\n{}", jars_and_log(&world), a.tail());
+    let mut look = None;
+    eventually(
+        "the look for jars no spyc owns stands before its reads",
+        || {
+            look = look.take().or_else(|| opened_to_write(&before_reads));
+            look.is_some()
+        },
+        seen,
+    );
+    eventually(
+        &format!("premise: spyc notes the start that failed at {point}"),
+        || stopped_at(&world, a.pid(), point),
+        || format!("{:?}; {}", noted_by(&world, a.pid()), seen()),
+    );
+    // Noted, the failure has dropped the start's guard: what it forgot is
+    // gone now, with no wait for the programs.
+    let left = tokens_not_of_sessions(&world);
+    assert!(
+        left.is_empty(),
+        "[{point}] the failed start left its jar's token or start mark: {left:?}; {}",
+        seen()
+    );
+    let mut programs: Vec<i32> = world.starts().into_iter().map(|(p, _)| p).collect();
+    programs.extend(world.jars().iter().filter_map(|s| pid_of(s, "program_pid")));
+    programs.sort_unstable();
+    programs.dedup();
+    drop(look);
+    let mut said = None;
+    eventually(
+        "the look lands",
+        || {
+            said = looked(&world);
+            said.is_some()
+        },
+        seen,
+    );
+    assert_eq!(
+        said.as_deref(),
+        Some(format!("{LOOKED}0").as_str()),
+        "[{point}] {}",
+        seen()
+    );
+    quit(&mut a);
+    // A jar reads its owner's frames in order and acts on a Kill as it reads
+    // it: once it has read the connection to its end, any Kill spyc sent has
+    // reached the program.
+    eventually(
+        "every jar has read its owner's connection to its end, or has gone",
+        || {
+            world
+                .jars()
+                .iter()
+                .all(|s| described(s, "owner").is_none_or(|o| o.starts_with("none")))
+        },
+        || jars_and_log(&world),
+    );
+    #[cfg(target_os = "linux")]
+    {
+        let untold: Vec<i32> = programs
+            .iter()
+            .copied()
+            .filter(|p| !ended_or_killed(*p))
+            .collect();
+        assert!(
+            untold.is_empty(),
+            "[{point}] programs the failed start began neither ended nor were told to end: \
+             {untold:?}; {}",
+            jars_and_log(&world)
+        );
+    }
+    eventually(
+        &format!("[{point}] every program the failed start began ends"),
+        || programs.iter().all(|p| !alive(*p)),
+        || jars_and_log(&world),
+    );
+}
+
+/// Whether process `pid` has ended, is ending, or has a SIGKILL pending,
+/// read once from `/proc`.
+#[cfg(target_os = "linux")]
+fn ended_or_killed(pid: i32) -> bool {
+    const PF_EXITING: u64 = 0x4;
+    const SIGKILL: u64 = 1 << (9 - 1);
+    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+        return true;
+    };
+    // The fields after the command's closing parenthesis: the state, then
+    // six on, the task's flags.
+    let Some(after) = stat.rfind(')').map(|i| &stat[i + 1..]) else {
+        return true;
+    };
+    let fields: Vec<&str> = after.split_whitespace().collect();
+    if matches!(fields.first().copied(), Some("Z" | "X" | "x")) {
+        return true;
+    }
+    let flags: u64 = fields.get(6).and_then(|s| s.parse().ok()).unwrap_or(0);
+    if flags & PF_EXITING != 0 {
+        return true;
+    }
+    std::fs::read_to_string(format!("/proc/{pid}/status"))
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| l.starts_with("SigPnd:") || l.starts_with("ShdPnd:"))
+        .any(|l| {
+            u64::from_str_radix(l.split_whitespace().nth(1).unwrap_or("0"), 16)
+                .is_ok_and(|mask| mask & SIGKILL != 0)
+        })
+}
+
+/// Whether spyc `pid` has noted that a tab's start stopped at `point`.
+fn stopped_at(world: &World, pid: i32, point: &str) -> bool {
+    noted_by(world, pid)
+        .iter()
+        .any(|l| l.contains("didn't start") && l.contains(&format!(" at {point},")))
+}
+
+/// [`a_start_that_fails_taking_its_jar`], failing there.
+#[test]
+fn a_start_that_fails_taking_its_jar_ends_and_forgets_it() {
+    a_start_that_fails_taking_its_jar("tui.jar-parts.err");
+}
+
+/// [`a_start_that_fails_taking_its_jar`], panicking there.
+#[test]
+fn a_start_that_panics_taking_its_jar_ends_and_forgets_it() {
+    a_start_that_fails_taking_its_jar("tui.jar-parts");
+}
+
+/// #2050: the owner's ruling 45 covers only a jar the start itself started.
+/// A `spyc -r` whose take-back of a tab's program fails (`point`,
+/// `tui.jar-parts.err`) or panics (`tui.jar-parts`) as its host takes the
+/// jar's parts leaves that program running in its jar (`keeps_running`) and
+/// keeps the jar's token, so a spyc can still offer it or take it back. One
+/// that panics once its host is made (`tui.start`) keeps the token too,
+/// though the host's drop has ended the program, as on a quit.
+fn a_take_back_that_fails(point: &str, keeps_running: bool) {
+    let _turn = Turn::take();
+    let world = World::new();
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let (mut a, before) = plain_with(&world, false, &[("SPYC_PANIC_AT", "tui.command")]);
+    a.type_keys(b":panic-here\r");
+    let _ = a.exit();
+    eventually(
+        "every jar hears its crashed spyc go",
+        || before.jars.keys().all(|s| answered_owner(s).is_none()),
+        || format!("jars {:?}", before.jars.keys().collect::<Vec<_>>()),
+    );
+    let tokens: Vec<String> = tokens_not_of_sessions(&world)
+        .into_iter()
+        .filter(|t| !t.ends_with(".starting"))
+        .collect();
+    assert_eq!(
+        tokens.len(),
+        TABS,
+        "premise: a token for each tab's jar: {tokens:?}"
+    );
+    let saved = world.saved();
+    let pick = saved
+        .iter()
+        .filter(|m| !m.running())
+        .max_by_key(|m| m.epoch)
+        .unwrap_or_else(|| panic!("no saved session to restore: {saved:?}"));
+    let home = world.home("restore", 0);
+    let r = Spyc::start_with(
+        &world,
+        Path::new(env!("CARGO_BIN_EXE_spyc")),
+        (&home, &world.root),
+        &["-r"],
+        &[("SPYC_PANIC_AT", point), ("SPYC_DEBUG", "1")],
+    );
+    let mut number = None;
+    eventually(
+        &format!("the -r picker lists {}", pick.name),
+        || {
+            number = picker_number(&r.text(), &pick.name);
+            number.is_some()
+        },
+        || r.tail(),
+    );
+    r.type_keys(&[number.unwrap()]);
+    eventually(
+        &format!("premise: the -r spyc notes the take-back that failed at {point}"),
+        || stopped_at(&world, r.pid(), point),
+        || format!("{:?}; {}", noted_by(&world, r.pid()), r.tail()),
+    );
+    // The failed take-back's connection can stay up with no pane, so its jar
+    // may name the -r spyc as its owner too.
+    eventually(
+        "the -r spyc takes back the jar whose take-back didn't fail",
+        || {
+            before
+                .jars
+                .keys()
+                .filter(|s| answered_owner(s) == Some(r.pid()))
+                .count()
+                >= TABS - 1
+        },
+        || format!("{}\n{}", jars_and_log(&world), r.tail()),
+    );
+    if keeps_running {
+        nothing_lost(
+            &world,
+            &before,
+            &format!("[{point}] a take-back that failed left its program running"),
+        );
+    }
+    let now = tokens_not_of_sessions(&world);
+    let gone: Vec<&String> = tokens.iter().filter(|t| !now.contains(t)).collect();
+    assert!(
+        gone.is_empty(),
+        "[{point}] a take-back that failed forgot its jar's token: {gone:?}; {}",
+        jars_and_log(&world)
+    );
+    eprintln!(
+        "#2050 [{point}] the -r spyc's look: {:?}; {}",
+        super::detach_window::looked(&world),
+        jars_and_log(&world)
+    );
+}
+
+/// [`a_take_back_that_fails`], failing there.
+#[test]
+fn a_take_back_that_fails_taking_its_jar_leaves_the_program_running() {
+    a_take_back_that_fails("tui.jar-parts.err", true);
+}
+
+/// [`a_take_back_that_fails`], panicking there.
+#[test]
+fn a_take_back_that_panics_taking_its_jar_leaves_the_program_running() {
+    a_take_back_that_fails("tui.jar-parts", true);
+}
+
+/// [`a_take_back_that_fails`], panicking once its host is made, before its
+/// pane: the guard `Pane::launch` holds there is a take-back's, which never
+/// forgets.
+#[test]
+fn a_take_back_that_panics_before_its_pane_keeps_its_jars_token() {
+    a_take_back_that_fails("tui.start", false);
 }

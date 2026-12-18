@@ -217,25 +217,7 @@ impl App {
         if found.is_empty() || !matches!(self.state.mode, Mode::Normal) {
             return false;
         }
-        let names: Vec<String> = found.iter().map(described).collect();
-        let held: Vec<String> = self
-            .runtime
-            .orphan_jars
-            .held
-            .iter()
-            .map(described)
-            .collect();
-        let left = if held.is_empty() {
-            String::new()
-        } else {
-            format!(" Left to their spyc: {}.", held.join(", "))
-        };
-        let text = format!(
-            "{} jar(s) no spyc owns, their programs still running: {}. Restore them \
-             here, or discard them, ending their programs?{left}",
-            found.len(),
-            names.join(", ")
-        );
+        let text = offer_text(found, &self.runtime.orphan_jars.held);
         self.ask_about_orphans(PromptKind::OrphanJars, text);
         true
     }
@@ -429,10 +411,37 @@ fn held_by_sessions(saved: &[(Manifest, bool)]) -> HashSet<PathBuf> {
         .collect()
 }
 
-/// An orphan as the pop-up names it; one a running spyc holds, by that
-/// spyc.
+/// The offer of `found`, naming those `held` by a running spyc: it says
+/// their programs still run only when none of them has ended (#2050).
+fn offer_text(found: &[Orphan], held: &[Orphan]) -> String {
+    let names: Vec<String> = found.iter().map(described).collect();
+    let held: Vec<String> = held.iter().map(described).collect();
+    let left = if held.is_empty() {
+        String::new()
+    } else {
+        format!(" Left to their spyc: {}.", held.join(", "))
+    };
+    let (running, ending) = if found.iter().any(|o| o.ended) {
+        ("", "ending any program still running")
+    } else {
+        (", their programs still running", "ending their programs")
+    };
+    format!(
+        "{} jar(s) no spyc owns{running}: {}. Restore them here, or discard them, {ending}?{left}",
+        found.len(),
+        names.join(", ")
+    )
+}
+
+/// An orphan as the pop-up names it: one whose program has ended says so,
+/// and one a running spyc holds, by that spyc.
 fn described(o: &Orphan) -> String {
     let what = named(o);
+    let what = if o.ended {
+        format!("{what}, its program ended")
+    } else {
+        what
+    };
     match o.held_by {
         Some(pid) => format!("{what}, held by spyc {pid}, not answering"),
         None => what,
@@ -606,6 +615,7 @@ mod tests {
             pane_id: String::new(),
             cwd: String::from_utf8_lossy(b"/home/u/caf\xe9").into_owned(),
             cwd_gone: true,
+            ended: false,
             held_by: None,
         };
         assert_eq!(saved_tab(orphan).cwd, home.path());
@@ -626,8 +636,33 @@ mod tests {
             pane_id: String::new(),
             cwd: cwd.into(),
             cwd_gone: false,
+            ended: false,
             held_by: None,
         }
+    }
+
+    /// #2050: the offer says the programs of the jars it names still run
+    /// only when none has ended, and names one that has as ended.
+    #[test]
+    fn an_offer_says_programs_still_run_only_when_none_has_ended() {
+        let running = orphan("build", "make", "", "");
+        let ended = Orphan {
+            ended: true,
+            ..orphan("test", "make test", "", "")
+        };
+        let all_run = offer_text(std::slice::from_ref(&running), &[]);
+        assert!(
+            all_run.contains("their programs still running"),
+            "{all_run}"
+        );
+        let one_ended = offer_text(&[running, ended], &[]);
+        assert!(!one_ended.contains("still running:"), "{one_ended}");
+        assert!(!one_ended.contains("ending their programs"), "{one_ended}");
+        assert!(one_ended.contains("test, its program ended"), "{one_ended}");
+        assert!(
+            one_ended.starts_with("2 jar(s) no spyc owns: "),
+            "{one_ended}"
+        );
     }
 
     /// The pop-up names each jar no spyc owns by what it was told, its label

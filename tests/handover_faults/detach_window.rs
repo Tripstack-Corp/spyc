@@ -15,11 +15,11 @@ use super::*;
 
 /// The line a spyc's debug log (`SPYC_DEBUG`) gives its look for jars no
 /// spyc owns once it lands, the count after it.
-const LOOKED: &str = "orphan jars: the look offers ";
+pub const LOOKED: &str = "orphan jars: the look offers ";
 
 /// The line in this world's debug logs that starts with [`LOOKED`]: only
 /// the third spyc here writes one.
-fn looked(world: &World) -> Option<String> {
+pub fn looked(world: &World) -> Option<String> {
     std::fs::read_dir(world.state().join("spyc"))
         .into_iter()
         .flatten()

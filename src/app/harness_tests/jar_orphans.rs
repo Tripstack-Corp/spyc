@@ -525,6 +525,7 @@ fn a_jar_a_stopped_spyc_holds_is_named_and_never_ended() {
             pane_id: String::new(),
             cwd: String::new(),
             cwd_gone: false,
+            ended: false,
             held_by,
         };
         let asked = |app: &App| {
