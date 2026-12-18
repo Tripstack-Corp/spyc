@@ -237,11 +237,23 @@ pub(super) fn holder(socket: &Path) -> Option<Holder> {
     if !field("owner").is_some_and(|o| o.starts_with("connected")) {
         return Some(Holder::Nobody);
     }
+    // A jar from before #2182 keeps `owner_spyc` once its owner has gone,
+    // so only a jar that describes itself by #2182's keys is taken at it.
+    let forgets = SINCE_OWNER_SPYC.iter().all(|key| field(key).is_some());
     Some(holder_by(
-        field(OWNER_SPYC).filter(|s| !s.is_empty()),
+        field(OWNER_SPYC).filter(|s| forgets && !s.is_empty()),
         field("owner_pid").and_then(|p| p.parse::<u32>().ok()),
     ))
 }
+
+/// The keys a jar describes itself by since it forgets `owner_spyc` with
+/// its owner (#2182).
+const SINCE_OWNER_SPYC: [&str; 4] = [
+    "program_cwd",
+    "foreground_pid",
+    "foreground_command",
+    "foreground_cwd",
+];
 
 /// Who owns a jar whose owner is connected: by that owner's own word,
 /// `owner_spyc`, when it gave one (#2182), else by the pid the jar gives

@@ -353,20 +353,20 @@ mod checks {
         let elsewhere = format!("{mine}@another-host");
         let held = held_by(
             "jm",
-            &[
+            &since_2182(&[
                 ("owner", "connected"),
                 ("owner_pid", "1"),
                 ("owner_spyc", this.as_str()),
-            ],
+            ]),
         );
         assert_eq!(held, Some(Holder::This), "this spyc, by its own word");
         let held = held_by(
             "jn",
-            &[
+            &since_2182(&[
                 ("owner", "connected"),
                 ("owner_pid", mine.as_str()),
                 ("owner_spyc", elsewhere.as_str()),
-            ],
+            ]),
         );
         assert!(
             matches!(held, Some(Holder::Other(_))),
