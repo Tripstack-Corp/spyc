@@ -175,7 +175,9 @@ projects are open, their chips take the project's place) and persist across
   hasn't answered after a few seconds says so on the status line and keeps
   waiting; `^d` again stops waiting, ends that jar, and spyc stays. A
   `:detach project` or `:detach tab` whose session's jar hasn't answered
-  says so too, and `:detach` again stops waiting and ends that jar.
+  says so too, and `^d` then stops waiting and ends that jar; the project
+  or tab stays, its tabs with it. Until that note, `^d` is dropped with
+  every other key.
 
 ## Session management
 

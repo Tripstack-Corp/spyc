@@ -277,7 +277,7 @@ impl App {
         self.runtime.lua_events.startup_pending = false;
         let origin = self.runtime.lua_origin;
         let here = origin == self.state.active;
-        let held = self.runtime.handover_state.starting;
+        let held = self.runtime.handover_state.held();
         let mut effects = Vec::new();
         let mut applied_a_request = false;
         let mut dropped = false;
