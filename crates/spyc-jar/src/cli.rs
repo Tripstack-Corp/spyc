@@ -976,7 +976,11 @@ mod tests {
             Start::parse_with_env(&bytes).unwrap(),
             (sent.clone(), env.clone())
         );
-        assert_eq!(Start::parse(&bytes).unwrap(), sent, "read past without --env");
+        assert_eq!(
+            Start::parse(&bytes).unwrap(),
+            sent,
+            "read past without --env"
+        );
         let later = [&bytes[..], b"later\0"].concat();
         assert_eq!(Start::parse_with_env(&later).unwrap(), (sent.clone(), env));
         let none = [&sent.encode()[..], &Start::env_bytes(&[])].concat();
