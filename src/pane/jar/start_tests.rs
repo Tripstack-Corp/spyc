@@ -401,7 +401,7 @@ mod checks {
     #[test]
     fn no_reader_waits_for_the_end_of_a_pipe_another_spawn_can_hold() {
         /// Where a pipe stays, and why.
-        const EXCEPTIONS: [(&str, usize, &str); 10] = [
+        const EXCEPTIONS: [(&str, usize, &str); 11] = [
             (
                 "crates/spyc-jar/src/cli.rs",
                 3,
@@ -466,6 +466,12 @@ mod checks {
                 1,
                 "the jar's bells (issue #1425), made as the jar is set up, before it has \
                  a thread that spawns; nobody waits for their end",
+            ),
+            (
+                "src/pane/jar/fake.rs",
+                1,
+                "the test jar's wake (#2187): its reading thread waits for a byte a \
+                 vanish writes, never for the end, and holds the writer itself",
             ),
         ];
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
