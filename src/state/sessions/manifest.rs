@@ -1725,12 +1725,16 @@ mod tests {
             })
             .unwrap()
         };
+        // The program by its pid, not its group: until the jar's `pty-child`
+        // has called `setsid`, no group bears its number, so a group kill in
+        // that instant reaches nothing and the program runs on.
         let kill = |socket: &std::path::Path| {
             let program = said(socket, "program_pid")
                 .and_then(|p| p.parse::<i32>().ok())
                 .and_then(rustix::process::Pid::from_raw)
                 .unwrap();
-            let _ = rustix::process::kill_process_group(program, rustix::process::Signal::KILL);
+            rustix::process::kill_process(program, rustix::process::Signal::KILL)
+                .expect("the program, alive, takes the kill");
         };
         let mut live = (!dead_first).then(|| spawn("live"));
         let mut dead = Vec::new();
