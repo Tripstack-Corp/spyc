@@ -962,7 +962,7 @@ fn spawn_native(
 /// jarless path that forks (#1612), and with a foreground child's start,
 /// which forks for its step before `exec` (#2136).
 #[cfg(target_os = "macos")]
-pub(crate) fn settle_libnotify_before_fork() {
+pub fn settle_libnotify_before_fork() {
     unsafe extern "C" {
         fn notify_is_valid_token(val: std::ffi::c_int) -> bool;
     }
