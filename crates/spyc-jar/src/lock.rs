@@ -15,6 +15,7 @@
 //! would keep it after the jar was gone.
 
 use std::fs::{File, OpenOptions};
+use std::os::fd::OwnedFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
@@ -41,7 +42,9 @@ pub enum LockState {
     Held,
     /// Nothing holds it: the jar is gone.
     Free,
-    /// No lock file, or one that can't be read: nothing can be concluded.
+    /// No lock file, or nothing at its path that can be read as one (a
+    /// link, a FIFO, anything but a regular file of this user's): nothing
+    /// can be concluded.
     Unknown,
 }
 
@@ -50,14 +53,61 @@ pub enum LockState {
 ///
 /// Never from a jar's own process: closing any descriptor of the file lets
 /// go of the process's lock on it.
+///
+/// Only a regular file of this user's is read, opened without following a
+/// link or waiting (#2126): a caller may be spyc's loop, and a FIFO with no
+/// writer at the path would hold it in its open.
 pub fn state(socket: &Path) -> LockState {
-    let Ok(file) = File::open(path(socket)) else {
-        return LockState::Unknown;
+    state_for(socket, rustix::process::getuid().as_raw())
+}
+
+/// [`state`], reading only a lock file of `user`'s.
+fn state_for(socket: &Path, user: u32) -> LockState {
+    let file = match open_lock(socket, user) {
+        Opened::Lock(file) => file,
+        Opened::Missing | Opened::Unreadable => return LockState::Unknown,
     };
     match rustix::fs::fcntl_lock(&file, FlockOperation::NonBlockingLockShared) {
         Ok(()) => LockState::Free,
         Err(Errno::AGAIN | Errno::ACCESS) => LockState::Held,
         Err(_) => LockState::Unknown,
+    }
+}
+
+/// What [`open_lock`] found at a jar's lock path.
+enum Opened {
+    /// A regular file of the user's, open to read.
+    Lock(OwnedFd),
+    /// Nothing at the path.
+    Missing,
+    /// Something else, or something that couldn't be opened or examined: a
+    /// link, a FIFO, a directory, another user's file.
+    Unreadable,
+}
+
+/// Open the lock file of the jar at `socket` to read, without following a
+/// link or waiting, when it is a regular file of `user`'s.
+///
+/// Never from a jar's own process: closing the descriptor lets go of that
+/// process's lock on the file.
+fn open_lock(socket: &Path, user: u32) -> Opened {
+    use rustix::fs::{FileType, Mode, OFlags};
+    let file = match rustix::fs::open(
+        path(socket),
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        Ok(file) => file,
+        Err(Errno::NOENT) => return Opened::Missing,
+        Err(_) => return Opened::Unreadable,
+    };
+    let lock_file = rustix::fs::fstat(&file).is_ok_and(|st| {
+        FileType::from_raw_mode(st.st_mode) == FileType::RegularFile && st.st_uid == user
+    });
+    if lock_file {
+        Opened::Lock(file)
+    } else {
+        Opened::Unreadable
     }
 }
 
@@ -196,4 +246,151 @@ pub(crate) fn freshen(socket: &Path) {
 /// Remove the lock file of a jar that is ending.
 pub(crate) fn forget(socket: &Path) {
     let _ = std::fs::remove_file(path(socket));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A directory of the test's own, removed when it's dropped.
+    struct Tmp(PathBuf);
+
+    impl Tmp {
+        fn new(name: &str) -> Self {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let dir = std::env::temp_dir().join(format!("jar-lock-{name}-{nanos}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+
+        /// The socket of a jar named `name` here.
+        fn socket(&self, name: &str) -> PathBuf {
+            self.0.join(format!("{name}.sock"))
+        }
+    }
+
+    impl Drop for Tmp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn mkfifo(at: &Path) {
+        let made = std::process::Command::new("mkfifo")
+            .arg(at)
+            .status()
+            .unwrap();
+        assert!(made.success(), "mkfifo {}", at.display());
+    }
+
+    /// #2126: a FIFO at a jar's lock path is no lock, whoever has it open.
+    /// Here the test holds it open to read and write, so no open of it waits.
+    #[test]
+    fn a_fifo_at_the_lock_path_says_nothing() {
+        let tmp = Tmp::new("fifo");
+        let socket = tmp.socket("jar");
+        mkfifo(&path(&socket));
+        let _writer = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path(&socket))
+            .unwrap();
+        assert_eq!(
+            state(&socket),
+            LockState::Unknown,
+            "a FIFO at the lock's path was read as a lock"
+        );
+    }
+
+    /// #2126: a FIFO with no writer at a jar's lock path doesn't hold the
+    /// caller, which may be spyc's loop: `state` answers, and says nothing.
+    /// An open that waits for a writer never answers, so only the hang guard
+    /// can tell it from a slow one.
+    #[test]
+    fn a_fifo_with_no_writer_at_the_lock_path_never_holds_the_caller() {
+        let tmp = Tmp::new("fifo-alone");
+        let socket = tmp.socket("jar");
+        mkfifo(&path(&socket));
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(state(&socket));
+        });
+        let mut answer = None;
+        crate::patience::until(
+            "lock::state to answer for a FIFO with no writer at the lock's path",
+            Duration::from_millis(20),
+            || {
+                match rx.try_recv() {
+                    Ok(said) => answer = Some(said),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        panic!("lock::state panicked on a FIFO at the lock's path")
+                    }
+                }
+                answer.is_some()
+            },
+        );
+        assert_eq!(
+            answer,
+            Some(LockState::Unknown),
+            "a FIFO at the lock's path was read as a lock"
+        );
+    }
+
+    /// #2126: a link at a jar's lock path isn't followed, even to a lock
+    /// file that could be read.
+    #[test]
+    fn a_link_at_the_lock_path_is_not_followed() {
+        let tmp = Tmp::new("link");
+        let real = tmp.socket("real");
+        std::fs::write(path(&real), b"").unwrap();
+        assert_eq!(
+            state(&real),
+            LockState::Free,
+            "premise: the file the link leads to is a free lock"
+        );
+        let socket = tmp.socket("jar");
+        std::os::unix::fs::symlink(path(&real), path(&socket)).unwrap();
+        assert_eq!(
+            state(&socket),
+            LockState::Unknown,
+            "a link at the lock's path was followed"
+        );
+    }
+
+    /// #2126: a lock file of another user's says nothing of this user's jar.
+    /// The file is this test's, read as if by the next user up.
+    #[test]
+    fn a_lock_file_of_another_users_says_nothing() {
+        let tmp = Tmp::new("theirs");
+        let socket = tmp.socket("jar");
+        std::fs::write(path(&socket), b"").unwrap();
+        let me = rustix::process::getuid().as_raw();
+        assert_eq!(
+            state_for(&socket, me),
+            LockState::Free,
+            "premise: read by its owner, it is a free lock"
+        );
+        assert_eq!(
+            state_for(&socket, me.wrapping_add(1)),
+            LockState::Unknown,
+            "another user's file at the lock's path was read as a lock"
+        );
+    }
+
+    /// #2126: a directory at a jar's lock path is no lock.
+    #[test]
+    fn a_directory_at_the_lock_path_says_nothing() {
+        let tmp = Tmp::new("dir");
+        let socket = tmp.socket("jar");
+        std::fs::create_dir(path(&socket)).unwrap();
+        assert_eq!(
+            state(&socket),
+            LockState::Unknown,
+            "a directory at the lock's path was read as a lock"
+        );
+    }
 }
