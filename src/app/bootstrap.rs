@@ -35,7 +35,12 @@ impl App {
     /// A spyc, its session picked with `-r` when `resume`. One that
     /// `restores_own` (in its session's own jar) restores that session itself,
     /// so it opens neither the startup tabs nor the picker.
-    pub fn new(resume: bool, restores_own: bool, cli_color: crate::config::ColorMode) -> Self {
+    pub fn new(
+        resume: bool,
+        restores_own: bool,
+        cli_color: crate::config::ColorMode,
+        colour: &crate::ui::color_depth::Hints,
+    ) -> Self {
         let (cwd, start_error) = if let Ok(d) = std::env::current_dir() {
             (d, None)
         } else {
@@ -72,18 +77,10 @@ impl App {
         let user_keymap = UserKeymap::from_bindings(config.bindings.clone());
         let theme = Theme::default().with_overrides(&config.colors);
         // Resolve the render colour depth: `--color` (cli_color) > `[layout]
-        // color_depth` > auto-detect. When it isn't TrueColor the per-frame
-        // render quantizes RGB → 256-colour for truecolor-blind terminals. Auto
-        // ignores $COLORTERM inside GNU screen ($STY set, not tmux) — screen
-        // inherits a truecolor claim it can't honour. Env reads are fine here
-        // (impure bootstrap).
-        let in_screen = std::env::var_os("STY").is_some() && std::env::var_os("TMUX").is_none();
-        let color_depth = crate::ui::color_depth::resolve(
-            cli_color,
-            config.layout.color_depth,
-            std::env::var("COLORTERM").ok().as_deref(),
-            in_screen,
-        );
+        // color_depth` > auto (`ui::color_depth::resolve`). When it isn't
+        // TrueColor the per-frame render quantizes RGB → 256-colour for
+        // truecolor-blind terminals.
+        let color_depth = colour.resolve(cli_color, config.layout.color_depth);
 
         // Always anchor PROJECT_HOME on the launch dir. Gating this on
         // `cwd.join(".git").exists()` would leave `project_home` None

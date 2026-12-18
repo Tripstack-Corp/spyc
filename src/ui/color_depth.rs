@@ -18,7 +18,8 @@ use ratatui::style::Color;
 use crate::config::ColorMode;
 
 /// The concrete colour depth spyc renders at — resolved once at startup from the
-/// [`ColorMode`] preference (CLI > config > `$COLORTERM` auto-detect).
+/// [`ColorMode`] preference (CLI > config > auto: `$COLORTERM`, else the
+/// terminal's own answer).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ColorDepth {
     /// 24-bit RGB — emit `Color::Rgb` unchanged (the native path).
@@ -36,27 +37,73 @@ pub enum ColorDepth {
 ///   and is off by default), so the claim is a lie. Its 256-colour support is
 ///   solid, so 256 is the reliable default. Explicit `--color truecolor` still
 ///   forces it for a screen configured to pass RGB through.
-/// - otherwise → truecolor when `$COLORTERM` advertises `truecolor`/`24bit`, else
-///   256. This mirrors the de-facto `COLORTERM` convention.
+/// - otherwise → truecolor when `$COLORTERM` advertises `truecolor`/`24bit` (the
+///   de-facto `COLORTERM` convention), or when the terminal, asked, said it
+///   draws 24-bit colour (`answered_24bit`, [`Hints::asks_terminal`]); else 256. No
+///   answer is never a yes.
 pub fn resolve(
     cli: ColorMode,
     config: ColorMode,
     colorterm: Option<&str>,
     in_screen: bool,
+    answered_24bit: bool,
 ) -> ColorDepth {
     let mode = if cli == ColorMode::Auto { config } else { cli };
     match mode {
         ColorMode::TrueColor => ColorDepth::TrueColor,
         ColorMode::Ansi256 => ColorDepth::Ansi256,
         ColorMode::Auto => {
-            let truecolor = !in_screen
-                && colorterm.is_some_and(|c| c.contains("truecolor") || c.contains("24bit"));
+            let truecolor = !in_screen && (claims_24bit(colorterm) || answered_24bit);
             if truecolor {
                 ColorDepth::TrueColor
             } else {
                 ColorDepth::Ansi256
             }
         }
+    }
+}
+
+/// Whether `$COLORTERM` advertises 24-bit colour.
+fn claims_24bit(colorterm: Option<&str>) -> bool {
+    colorterm.is_some_and(|c| c.contains("truecolor") || c.contains("24bit"))
+}
+
+/// What spyc knows of its terminal's colours before its first frame: what the
+/// environment says, read at startup, and what the terminal answered.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Hints {
+    /// `$COLORTERM`.
+    pub colorterm: Option<String>,
+    /// Inside GNU screen: `$STY` set, not tmux.
+    pub in_screen: bool,
+    /// Under a multiplexer, here or at the other end of an SSH login: `$STY`
+    /// or `$TMUX` set, or a `TERM` of `screen…` or `tmux…`.
+    pub multiplexer: bool,
+    /// The terminal, asked, said it draws 24-bit colour (#2185).
+    pub answered_24bit: bool,
+}
+
+impl Hints {
+    /// Whether to ask the terminal if it draws 24-bit colour (#2185):
+    /// `--color auto` (the config isn't read yet; one that forces a depth
+    /// ignores the answer) with no `$COLORTERM` claim, which OpenSSH doesn't
+    /// forward, and no multiplexer. A multiplexer draws for its clients itself:
+    /// tmux's passthrough would carry the question to the terminal outside it,
+    /// whose answer says nothing of tmux, and GNU screen passes a DCS's text
+    /// to its terminal as it stands.
+    pub fn asks_terminal(&self, cli: ColorMode) -> bool {
+        cli == ColorMode::Auto && !claims_24bit(self.colorterm.as_deref()) && !self.multiplexer
+    }
+
+    /// [`resolve`] with these hints.
+    pub fn resolve(&self, cli: ColorMode, config: ColorMode) -> ColorDepth {
+        resolve(
+            cli,
+            config,
+            self.colorterm.as_deref(),
+            self.in_screen,
+            self.answered_24bit,
+        )
     }
 }
 
@@ -146,31 +193,44 @@ mod tests {
                 ColorMode::Ansi256,
                 ColorMode::TrueColor,
                 Some("truecolor"),
+                false,
                 false
             ),
             ColorDepth::Ansi256
         );
         // CLI Auto → fall back to config.
         assert_eq!(
-            resolve(ColorMode::Auto, ColorMode::TrueColor, None, false),
+            resolve(ColorMode::Auto, ColorMode::TrueColor, None, false, false),
             ColorDepth::TrueColor
         );
         // Both Auto → env decides.
         assert_eq!(
-            resolve(ColorMode::Auto, ColorMode::Auto, Some("truecolor"), false),
+            resolve(
+                ColorMode::Auto,
+                ColorMode::Auto,
+                Some("truecolor"),
+                false,
+                false
+            ),
             ColorDepth::TrueColor
         );
         assert_eq!(
-            resolve(ColorMode::Auto, ColorMode::Auto, Some("24bit"), false),
+            resolve(
+                ColorMode::Auto,
+                ColorMode::Auto,
+                Some("24bit"),
+                false,
+                false
+            ),
             ColorDepth::TrueColor
         );
         // Auto with no/other COLORTERM → 256.
         assert_eq!(
-            resolve(ColorMode::Auto, ColorMode::Auto, None, false),
+            resolve(ColorMode::Auto, ColorMode::Auto, None, false, false),
             ColorDepth::Ansi256
         );
         assert_eq!(
-            resolve(ColorMode::Auto, ColorMode::Auto, Some(""), false),
+            resolve(ColorMode::Auto, ColorMode::Auto, Some(""), false, false),
             ColorDepth::Ansi256
         );
     }
@@ -180,7 +240,13 @@ mod tests {
         // Screen inherits COLORTERM=truecolor from the outer terminal but can't
         // render 24-bit SGR → auto must drop to 256 despite the claim.
         assert_eq!(
-            resolve(ColorMode::Auto, ColorMode::Auto, Some("truecolor"), true),
+            resolve(
+                ColorMode::Auto,
+                ColorMode::Auto,
+                Some("truecolor"),
+                true,
+                false
+            ),
             ColorDepth::Ansi256
         );
         // But an explicit request is still honoured (screen configured for RGB).
@@ -189,13 +255,87 @@ mod tests {
                 ColorMode::TrueColor,
                 ColorMode::Auto,
                 Some("truecolor"),
-                true
+                true,
+                false
             ),
             ColorDepth::TrueColor
         );
         assert_eq!(
-            resolve(ColorMode::Auto, ColorMode::TrueColor, None, true),
+            resolve(ColorMode::Auto, ColorMode::TrueColor, None, true, false),
             ColorDepth::TrueColor
+        );
+    }
+
+    /// #2185: no `$COLORTERM` (an SSH login) and a terminal that kept the
+    /// 24-bit colour it was asked about → truecolor; no answer → 256.
+    #[test]
+    fn auto_takes_the_terminals_answer_when_colorterm_says_nothing() {
+        assert_eq!(
+            resolve(ColorMode::Auto, ColorMode::Auto, None, false, true),
+            ColorDepth::TrueColor
+        );
+        assert_eq!(
+            resolve(ColorMode::Auto, ColorMode::Auto, None, false, false),
+            ColorDepth::Ansi256
+        );
+        // Screen still gets 256, whatever answered.
+        assert_eq!(
+            resolve(ColorMode::Auto, ColorMode::Auto, None, true, true),
+            ColorDepth::Ansi256
+        );
+        // A forced depth ignores the answer.
+        assert_eq!(
+            resolve(ColorMode::Ansi256, ColorMode::Auto, None, false, true),
+            ColorDepth::Ansi256
+        );
+        assert_eq!(
+            resolve(ColorMode::Auto, ColorMode::Ansi256, None, false, true),
+            ColorDepth::Ansi256
+        );
+    }
+
+    /// The terminal is asked only when its answer can matter and the question
+    /// reaches the terminal spyc draws on.
+    #[test]
+    fn the_terminal_is_asked_only_for_auto_with_nothing_to_go_on() {
+        let ssh = Hints::default();
+        assert!(ssh.asks_terminal(ColorMode::Auto));
+        assert!(!ssh.asks_terminal(ColorMode::Ansi256));
+        assert!(!ssh.asks_terminal(ColorMode::TrueColor));
+        let claimed = Hints {
+            colorterm: Some("truecolor".into()),
+            ..Hints::default()
+        };
+        assert!(!claimed.asks_terminal(ColorMode::Auto));
+        let other = Hints {
+            colorterm: Some("yes".into()),
+            ..Hints::default()
+        };
+        assert!(other.asks_terminal(ColorMode::Auto));
+        let multiplexed = Hints {
+            multiplexer: true,
+            ..Hints::default()
+        };
+        assert!(!multiplexed.asks_terminal(ColorMode::Auto));
+    }
+
+    #[test]
+    fn hints_resolve_as_their_parts_do() {
+        let answered = Hints {
+            answered_24bit: true,
+            ..Hints::default()
+        };
+        assert_eq!(
+            answered.resolve(ColorMode::Auto, ColorMode::Auto),
+            ColorDepth::TrueColor
+        );
+        let screen = Hints {
+            in_screen: true,
+            ..answered
+        };
+        assert_eq!(
+            screen.resolve(ColorMode::Auto, ColorMode::Auto),
+            ColorDepth::Ansi256
         );
     }
 

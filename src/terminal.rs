@@ -462,23 +462,70 @@ pub fn install_signal_handlers() {
     }
 }
 
+/// What spyc knows of its terminal before its first frame: with one attached
+/// (`probe`), the image protocol it speaks and, for `--color auto` with
+/// nothing in the environment to go on (an SSH login: OpenSSH doesn't forward
+/// `COLORTERM`), whether it draws 24-bit colour (#2185). Asked before the
+/// input reader spawns, as the probe reads the replies from stdin.
+pub fn ask_at_start(
+    probe: bool,
+    cli: crate::config::ColorMode,
+) -> (
+    Option<ratatui_image::picker::Picker>,
+    crate::ui::color_depth::Hints,
+) {
+    let mut colour = colour_hints();
+    if !probe {
+        return (None, colour);
+    }
+    let (picker, truecolor) = ask(colour.asks_terminal(cli));
+    colour.answered_24bit = truecolor;
+    (picker, colour)
+}
+
+/// What the environment says of the terminal's colours.
+fn colour_hints() -> crate::ui::color_depth::Hints {
+    let set = |var| std::env::var_os(var).is_some();
+    let term = std::env::var("TERM").unwrap_or_default();
+    crate::ui::color_depth::Hints {
+        colorterm: std::env::var("COLORTERM").ok(),
+        in_screen: set("STY") && !set("TMUX"),
+        multiplexer: set("STY")
+            || set("TMUX")
+            || term.starts_with("screen")
+            || term.starts_with("tmux"),
+        answered_24bit: false,
+    }
+}
+
 /// Detect the terminal graphics protocol + font cell size for inline mermaid
-/// rendering, by asking the terminal (`image_probe`). iTerm2 answers none of
+/// rendering, by asking the terminal (`image_probe`), as a terminal attaches.
+pub fn detect_image_picker() -> Option<ratatui_image::picker::Picker> {
+    ask(false).0
+}
+
+/// The terminal's image protocol and, when `truecolor` asks, whether it kept a
+/// 24-bit colour. iTerm2 answers none of
 /// the Kitty/Sixel queries and so falls back to `Halfblocks` (which renders
 /// nothing useful for a diagram). iTerm2 has its own inline-image protocol, so
-/// when the env identifies iTerm2 we force it. Returns `None` only if the query
-/// couldn't be written (→ mermaid `i` reports "no image protocol").
-pub fn detect_image_picker() -> Option<ratatui_image::picker::Picker> {
+/// when the env identifies iTerm2 we force it. The protocol is `None` only if
+/// the query couldn't be written (→ mermaid `i` reports "no image protocol").
+fn ask(truecolor: bool) -> (Option<ratatui_image::picker::Picker>, bool) {
     use ratatui_image::picker::{Picker, ProtocolType};
     let set = |var| std::env::var(var).is_ok_and(|v| !v.is_empty());
     let steer = image_probe::Steer {
         tmux: Picker::halfblocks().tmux_detected(),
         no_kitty_or_sixel: set("WEZTERM_EXECUTABLE") || set("KONSOLE_VERSION"),
+        truecolor,
     };
     // SPYC-TRAP(probe-reader-ends-with-probe): read the replies on this thread
     // and stop at the DA1 reply; a reader left on stdin takes the user's keys.
-    let mut picker =
-        image_probe::probe(io::stdin(), &mut io::stdout(), steer, image_probe::BACKSTOP).ok()?;
+    let Ok(probed) =
+        image_probe::probe(io::stdin(), &mut io::stdout(), steer, image_probe::BACKSTOP)
+    else {
+        return (None, false);
+    };
+    let mut picker = probed.picker;
     // SPYC-TRAP(iterm-osc1337): do not drop the iTerm2 override below — iTerm2
     // answers the Kitty probe but only its native OSC 1337 actually paints, so
     // images silently fail to render on iTerm2 without it.
@@ -493,7 +540,7 @@ pub fn detect_image_picker() -> Option<ratatui_image::picker::Picker> {
     if is_iterm && picker.protocol_type() != ProtocolType::Iterm2 {
         picker.set_protocol_type(ProtocolType::Iterm2);
     }
-    Some(picker)
+    (Some(picker), probed.truecolor)
 }
 
 /// Take the terminal for the TUI. With `probe` false, nothing is asked of it:

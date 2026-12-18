@@ -447,7 +447,7 @@ pub struct ViewState {
     pub(super) hud_term: String,
     pub(super) hud_truecolor: bool,
     /// Resolved colour depth for this session (CLI `--color` > `[layout]
-    /// color_depth` > `$COLORTERM` auto-detect). When not `TrueColor`, the
+    /// color_depth` > auto: `$COLORTERM`, else the terminal's answer). When not `TrueColor`, the
     /// per-frame render downgrades every `Color::Rgb` to the nearest 256-colour
     /// index so terminals that can't parse 24-bit SGR (old GNU screen) still get
     /// colours. `hud_truecolor` is derived from this — they never disagree.

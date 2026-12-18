@@ -305,7 +305,8 @@ Goal: 0 draws-per-second at idle. Implementation:
   `ColorDepth` isn't `TrueColor`. Resolution is CLI `--color` >
   `[layout] color_depth` > auto, where auto forces 256 inside GNU
   screen (`$STY` set, not tmux — screen inherits a `$COLORTERM`
-  truecolor claim it can't honour) else keys off `$COLORTERM`. On the
+  truecolor claim it can't honour) else keys off `$COLORTERM`, and with
+  no claim there takes the terminal's own answer (below, #2185). On the
   buffer, not the theme, so it catches syntect / diffs / ANSI
   passthrough too; a no-op at `TrueColor`.
 - Per-frame: emoji width pinning. When a VS16 emoji's cell (`🌶️`,
@@ -395,6 +396,30 @@ spike's stage 2b, a spyc started with no terminal attached lost the first keys
 of the terminal that attached later to that thread. A probe that reads past
 its last reply, or on a thread that outlives it, takes keys from spyc's input
 reader without any error.
+
+<!-- SPYC-TRAP: truecolor-asked-before-da1 -->
+**Truecolor is asked, never guessed (#2185).** OpenSSH forwards `TERM` and
+not `COLORTERM`, so a spyc started over SSH, from spyc's own pane or from any
+truecolor terminal, found no claim and drew in 256 colours. With `--color
+auto`, no `COLORTERM` claim and no multiplexer, the startup probe asks two
+things before its DA1: XTGETTCAP for the terminfo capabilities `RGB` and
+`Tc`, and a DECRQSS round trip (set a 24-bit foreground, ask for the pen with
+`ESC P $ q m ESC \`, reset it). Either is enough: a `1+r` answer naming `RGB`
+or `Tc`, or a pen that comes back holding the colour (`38:2::1:2:3` from
+Ghostty, xterm, iTerm2, VTE and spyc's pane, `38:2:1:2:3` from kitty,
+`38;2;1;2;3` from Contour). Each covers terminals the other misses: WezTerm
+answers only XTGETTCAP, and spyc's pane only DECRQSS, since its XTGETTCAP
+answers would come from Ghostty's terminfo, not spyc's. No answer by the DA1
+reply or the backstop is 256, never a guess from a timer.
+`pane::engine_ghostty::replies::answered` must keep admitting `ESC P 1 $ r`,
+or a spyc in an SSH login from a pane draws 256 again with no error. Three
+more things fail silently: the questions asked after DA1 (their answers reach
+the input reader as keys), asked through tmux's passthrough (the terminal
+outside tmux answers for a tmux that may not draw 24-bit), and asked inside
+GNU screen, which passes a DCS's text to its terminal as it stands and renders
+no 24-bit SGR; `$STY`, `$TMUX` or a `TERM` of `screen…` or `tmux…` skips
+them. The answer is read once, at startup: a terminal that attaches later
+(`spyc attach`) keeps the depth the first one gave.
 
 Distinct from that: `setup_terminal` / `resume_tui` emit a one-shot
 `Clear(ClearType::All)` (`\x1b[2J`) right after `EnterAlternateScreen`.
