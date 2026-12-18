@@ -1020,7 +1020,7 @@ Version 1's start flags from #2182, for a jar started on another host through
 - `--detach`: the jar starts in a session of its own and the command exits
   once the jar holds its lock and listens, having printed one line,
   `ready PID INSTANCE` (the jar's pid, and its instance as `describe` gives
-  it) or `failed WHY`. It exits 0 when ready, else with the jar's status.
+  it) or `failed WHY`. It exits 0 when ready, else 1.
 
 `spyc-jar probe SOCKET` prints `held` while a jar holds the socket's lock
 (R32b), `free` once its jar has gone, and `none` where no jar ever ran. It
