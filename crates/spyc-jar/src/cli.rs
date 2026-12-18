@@ -319,20 +319,28 @@ const READY_FLAG: &str = "--ready";
 /// closes its output and errors once it has said it's ready. A session
 /// leader, as sshd makes a command it runs, can't leave its session; the
 /// jar, this process's child, can.
+///
+/// A reader gone before the line, as when the ssh link drops, makes it
+/// exit 1 with the jar running on: spyc chose the jar's socket and token,
+/// so `probe` and a connect find it.
 fn detach(all: &[OsString]) -> ! {
-    match start_detached(all) {
-        Ok(ready) => {
-            println!("ready {ready}");
-            std::process::exit(0)
-        }
-        Err(why) => {
-            println!(
+    use std::io::Write;
+    let (line, ready) = match start_detached(all) {
+        Ok(ready) => (format!("ready {ready}"), true),
+        Err(why) => (
+            format!(
                 "failed {}",
                 crate::clean::shown(&why, crate::client::SHOWN_AT_MOST)
-            );
-            std::process::exit(1)
-        }
+            ),
+            false,
+        ),
+    };
+    let mut out = std::io::stdout().lock();
+    let said = writeln!(out, "{line}").and_then(|()| out.flush()).is_ok();
+    if ready && said {
+        std::process::exit(0)
     }
+    std::process::exit(1)
 }
 
 /// Start the jar a detached start names: what its ready line says after
