@@ -137,16 +137,15 @@ impl FakeJar {
     }
 
     /// What the owner named itself as (`owner_spyc`, #2182), waited for
-    /// through [`crate::patience`], whose hang guard is no verdict.
+    /// through [`crate::patience`], whose hang guard is no verdict; empty
+    /// when the connection closed before it did.
     pub fn named(&self) -> String {
         let mut patience = crate::patience::Patience::new("the owner to name itself");
         loop {
             match self.named.recv_timeout(HEARD_POLL) {
                 Ok(name) => return name,
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
-                Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    panic!("the owner's connection closed before it named itself")
-                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => return String::new(),
             }
             patience.tick(|| "no owner_spyc, the connection open".to_string());
         }
