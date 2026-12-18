@@ -1302,7 +1302,10 @@ request is known not to have run (#2107): the spyc a pane left by `:detach
 project` or `:detach tab` answers that pane's next request "not run"
 (`src/mcp/moved.rs`) before it closes, never a request it ran and never a
 notification, and the proxy sends exactly that request on, once, to the spyc
-it follows to, so the agent reads that spyc's answer and no error. The jar can
+it follows to, so the agent reads that spyc's answer and no error. It answers
+so from the moment the move starts, while the moved session's jar starts and
+before it lets the pane's jar go, so no call reaches it as the pane's own
+then; when that jar doesn't start, it answers the pane again (#2037). The jar can
 still name the spyc the pane left as the proxy follows, while that spyc lets
 the jar go, so that spyc answers an `initialize` naming the pane "not run"
 too, rather than binding it by its cwd, and the proxy asks the jar again until

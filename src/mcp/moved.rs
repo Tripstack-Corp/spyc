@@ -1,5 +1,7 @@
-//! The panes whose projects left this spyc (`:detach project`, `:detach
-//! tab`), as the MCP socket threads see them. A connection bound to one
+//! The panes whose projects are leaving this spyc or have left it (`:detach
+//! project`, `:detach tab`), as the MCP socket threads see them: marked as
+//! the move starts, and unmarked when the moved session's jar doesn't start
+//! (#2037). A connection bound to one
 //! answers its next message "not run" when it is a request, unrun, and
 //! closes, so its proxy follows the pane's jar to the spyc that has it now
 //! (R30a) and sends that request there, once (#2107). A request this spyc
@@ -29,20 +31,25 @@ pub(super) const NOT_RUN_MARK: &str = "spyc/notRun";
 /// A "not run" answer's message.
 const NOT_RUN_SAYS: &str = "not run: this pane moved to another spyc";
 
-/// The panes whose projects moved to a session of their own (`:detach
-/// project`, `:detach tab`). A connection bound to one answers its next
+/// The panes whose projects are moving or moved to a session of their own
+/// (`:detach project`, `:detach tab`). A connection bound to one answers its next
 /// message as [`answer_not_run`] does and closes.
 static MOVED_PANES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
-/// Mark `panes` moved ([`MOVED_PANES`]).
+/// Mark `panes` moved ([`MOVED_PANES`]), each once.
 pub fn panes_moved(panes: impl IntoIterator<Item = String>) {
-    MOVED_PANES
+    let mut moved = MOVED_PANES
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .extend(panes);
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    for pane in panes {
+        if !moved.contains(&pane) {
+            moved.push(pane);
+        }
+    }
 }
 
-/// Unmark `panes`, back in this spyc (`:attach project`).
+/// Unmark `panes`, back in this spyc (`:attach project`), or kept by a move
+/// whose session's jar didn't start.
 pub fn panes_returned(panes: &[String]) {
     MOVED_PANES
         .lock()
