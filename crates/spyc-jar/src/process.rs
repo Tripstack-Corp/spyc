@@ -200,7 +200,19 @@ mod tests {
             .stdin(Stdio::null())
             .spawn()
             .expect("start sleep");
-        let (cwd, command) = (cwd_of(child.id()), command_of(child.id()));
+        // `spawn` returns once the child's `exec` has let go of this
+        // process's memory, before the kernel has put the new command line
+        // in place: until then it reads as none.
+        let mut patience = crate::patience::Patience::new("the child's command line");
+        let command = loop {
+            let command = command_of(child.id());
+            if !command.is_empty() {
+                break command;
+            }
+            patience.tick(String::new);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        let cwd = cwd_of(child.id());
         child.kill().expect("kill sleep");
         child.wait().expect("reap sleep");
         assert_eq!(cwd, dir.display().to_string());
