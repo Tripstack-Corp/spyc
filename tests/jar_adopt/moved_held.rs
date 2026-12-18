@@ -5,6 +5,10 @@
 //! so is the call after it. A proxy the agent starts then, whose own
 //! `initialize` no spyc has answered, has it answered by the spyc the tab
 //! moved to.
+//!
+//! #2133, #2145: the spyc the tab moved to waits for the held jar, however
+//! long it is held, and takes it back once it is let on; it never leaves the
+//! tab detached as another spyc's.
 
 use super::*;
 use crate::fork_lock::Fork;
@@ -357,6 +361,113 @@ fn detach_tab_with_the_jar_held_the_first_call_is_the_new_spycs() {
 #[test]
 fn detach_project_with_the_jar_held_the_first_call_is_the_new_spycs() {
     first_call_after_a_move_with_the_jar_held("codex", Move::Project);
+}
+
+/// What the spyc a tab moved to shows when it leaves the tab detached as
+/// another spyc's (`pane::jar::take`'s `owned_elsewhere`), squeezed.
+const LEFT_AS_ANOTHERS: &str = "foranotherspyc";
+
+/// What it shows while it waits for the spyc the tab came from to let the
+/// jar go (`pane::jar::take`'s `Holder::Predecessor`), squeezed.
+const WAITS_FOR_THE_GIVER: &str = "stillheldbythespycthissessioncamefrom";
+
+/// #2145, #2133: the jar a moved tab left, held as the spyc it left lets it
+/// go, still names that spyc when the spyc the tab moved to asks for it. That
+/// spyc waits for the jar to let go, never taking it for another spyc's, and
+/// takes it once it does. The jar is let on only once the spyc the tab moved
+/// to has said, on its own screen, what it made of the jar.
+fn a_held_jar_is_waited_for_by_the_spyc_the_tab_moved_to(agent: &str, how: Move) {
+    let mut held = a_tab_whose_jar_holds(agent);
+    let first_pid = held.first.pid();
+    if matches!(how, Move::Project) {
+        open_a_second_project(&held.first, &held.dirs, &held.tab_socket, &mut held.left);
+    }
+    let holding = hold(&held.pause);
+    let (name, moved) = move_away(&mut held, how);
+    still_held(&held);
+    let session = Spyc::start(&held.dirs, &["attach", &name]);
+    held.left.0.push(session.pid());
+    let mut shown = String::new();
+    session.eventually(
+        "the spyc the tab moved to says what it made of the held jar",
+        || {
+            shown = squeezed(&session.since_last_screen());
+            shown.contains(LEFT_AS_ANOTHERS) || shown.contains(WAITS_FOR_THE_GIVER)
+        },
+    );
+    holding.let_on();
+    assert!(
+        !shown.contains(LEFT_AS_ANOTHERS),
+        "{how:?}, {agent}: the spyc the tab moved to ({moved}) left the tab detached as another \
+         spyc's while the held jar named the spyc the tab left ({first_pid}): {shown}"
+    );
+    taken_back(&held, moved);
+}
+
+#[test]
+fn detach_tab_with_the_jar_held_the_new_spyc_waits_for_the_jar() {
+    a_held_jar_is_waited_for_by_the_spyc_the_tab_moved_to("claude", Move::Tab);
+}
+
+#[test]
+fn detach_project_with_the_jar_held_the_new_spyc_waits_for_the_jar() {
+    a_held_jar_is_waited_for_by_the_spyc_the_tab_moved_to("codex", Move::Project);
+}
+
+/// #2133: the jar a moved tab left, held for `held_for` as the spyc it left
+/// lets it go, is taken back by the spyc the tab moved to once it is let on.
+/// That spyc's own screen says whether it left the tab detached as another
+/// spyc's, so a stranded tab fails the test on what it shows.
+fn a_jar_held_for_a_while_is_taken_back(agent: &str, how: Move, held_for: Duration) {
+    let mut held = a_tab_whose_jar_holds(agent);
+    let first_pid = held.first.pid();
+    if matches!(how, Move::Project) {
+        open_a_second_project(&held.first, &held.dirs, &held.tab_socket, &mut held.left);
+    }
+    let holding = hold(&held.pause);
+    let (name, moved) = move_away(&mut held, how);
+    still_held(&held);
+    std::thread::sleep(held_for);
+    still_held(&held);
+    holding.let_on();
+    let session = Spyc::start(&held.dirs, &["attach", &name]);
+    held.left.0.push(session.pid());
+    let mut shown = String::new();
+    session.eventually(
+        "the spyc the tab moved to takes the jar back, or says it left the tab as another spyc's",
+        || {
+            shown = squeezed(&session.since_last_screen());
+            shown.contains(LEFT_AS_ANOTHERS)
+                || described(&held.tab_socket, "owner_pid") == Some(moved.to_string())
+        },
+    );
+    assert!(
+        !shown.contains(LEFT_AS_ANOTHERS),
+        "{how:?}, {agent}: with the jar held {held_for:?} as the spyc the tab left ({first_pid}) \
+         let it go, the spyc the tab moved to ({moved}) left the tab detached as another spyc's: \
+         {shown}"
+    );
+    taken_back(&held, moved);
+}
+
+#[test]
+fn detach_tab_with_the_jar_held_a_second_it_is_taken_back() {
+    a_jar_held_for_a_while_is_taken_back("claude", Move::Tab, Duration::from_secs(1));
+}
+
+#[test]
+fn detach_tab_with_the_jar_held_five_seconds_it_is_taken_back() {
+    a_jar_held_for_a_while_is_taken_back("claude", Move::Tab, Duration::from_secs(5));
+}
+
+#[test]
+fn detach_project_with_the_jar_held_a_second_it_is_taken_back() {
+    a_jar_held_for_a_while_is_taken_back("codex", Move::Project, Duration::from_secs(1));
+}
+
+#[test]
+fn detach_project_with_the_jar_held_five_seconds_it_is_taken_back() {
+    a_jar_held_for_a_while_is_taken_back("codex", Move::Project, Duration::from_secs(5));
 }
 
 /// A proxy the agent starts as its tab moves (a new session, or `/mcp`
