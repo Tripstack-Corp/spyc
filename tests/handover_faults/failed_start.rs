@@ -24,7 +24,7 @@ fn is_stopped(pid: i32) -> bool {
 }
 
 /// Every descendant of `root`: its pid, name and state.
-fn descendants(root: i32) -> Vec<(i32, String, char)> {
+pub fn descendants(root: i32) -> Vec<(i32, String, char)> {
     let table: Vec<(i32, String, char, i32)> = std::fs::read_dir("/proc")
         .unwrap()
         .flatten()
@@ -45,7 +45,7 @@ fn descendants(root: i32) -> Vec<(i32, String, char)> {
 }
 
 /// How much spyc has shown so far.
-fn mark(at: &Spyc) -> usize {
+pub fn mark(at: &Spyc) -> usize {
     at.seen.lock().unwrap().len()
 }
 
@@ -67,7 +67,7 @@ fn foreground_group(at: &Spyc) -> Option<i32> {
 
 /// spyc's group holds its terminal, spyc isn't stopped, and nothing under it
 /// is.
-fn spyc_holds_its_terminal(at: &Spyc, when: &str) {
+pub fn spyc_holds_its_terminal(at: &Spyc, when: &str) {
     let me = proc_stat(at.pid());
     assert_eq!(
         foreground_group(at),
