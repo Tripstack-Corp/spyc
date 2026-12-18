@@ -195,11 +195,23 @@ pub(super) fn own_spyc() -> &'static str {
 
 /// This machine's name, as `uname` gives it.
 fn host_name() -> String {
+    #[cfg(test)]
+    if let Some(renamed) = RENAMED.with(|r| r.borrow().clone()) {
+        return renamed;
+    }
     rustix::system::uname()
         .nodename()
         .to_string_lossy()
         .trim()
         .to_owned()
+}
+
+/// The host's name a test gives this thread, as after a rename: macOS
+/// renames a host with no `HostName` set when it joins another network.
+#[cfg(test)]
+thread_local! {
+    pub(super) static RENAMED: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// Who owns the jar at `socket`; `None` when it doesn't answer.

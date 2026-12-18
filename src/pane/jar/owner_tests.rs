@@ -315,6 +315,21 @@ mod checks {
         )
     }
 
+    /// `fields` and the keys a jar describes itself by since #2182, empty.
+    fn since_2182<'a>(fields: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
+        let keys = [
+            "program_cwd",
+            "foreground_pid",
+            "foreground_command",
+            "foreground_cwd",
+        ];
+        fields
+            .iter()
+            .copied()
+            .chain(keys.into_iter().map(|k| (k, "")))
+            .collect()
+    }
+
     /// Who owns a jar that describes its owner by `fields`.
     fn held_by(name: &str, fields: &[(&str, &str)]) -> Option<super::super::take::Holder> {
         let dir = TestDir::new(name);
@@ -374,5 +389,26 @@ mod checks {
     fn a_spyc_names_itself_to_each_jar_it_takes() {
         let (jar, _host) = super::super::fake::host_in_fake_jar(std::process::id());
         assert_eq!(jar.named(), this_spyc());
+    }
+
+    /// #2182: a spyc names itself to its jars as it is when it first does,
+    /// `PID@HOST`, and knows that word for its own after its host is
+    /// renamed (macOS renames a host with no `HostName` set when it joins
+    /// another network), so its own jar is never taken for another host's.
+    #[test]
+    fn a_spyc_knows_its_own_word_after_its_host_is_renamed() {
+        use super::super::take::{Holder, RENAMED, own_spyc};
+        let word = own_spyc().to_string();
+        RENAMED.with(|r| *r.borrow_mut() = Some("a-renamed-host".into()));
+        let held = held_by(
+            "jr",
+            &since_2182(&[
+                ("owner", "connected"),
+                ("owner_pid", "1"),
+                ("owner_spyc", word.as_str()),
+            ]),
+        );
+        RENAMED.with(|r| *r.borrow_mut() = None);
+        assert_eq!(held, Some(Holder::This), "its own word, {word}, after a rename");
     }
 }
