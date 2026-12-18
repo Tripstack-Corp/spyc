@@ -741,6 +741,9 @@ mod copy_tests {
             std::fs::set_permissions(&stub, perms).unwrap();
 
             let mut app = App::test_app(tmp.path().to_path_buf());
+            // A local session's yank: over SSH, `via = "auto"` writes OSC 52
+            // and runs no helper, so nothing would land.
+            app.view.is_ssh = false;
             crate::clipboard::with_reap_budget(Duration::from_secs(10), || {
                 crate::clipboard::with_clipboard_override(&stub, || {
                     app.deliver_clipboard("hello")
@@ -784,6 +787,9 @@ mod copy_tests {
         crate::state::with_state_root(tmp.path(), || {
             let stub = persisting_helper(tmp.path());
             let mut app = App::test_app(tmp.path().to_path_buf());
+            // A local session's yank: over SSH, `via = "auto"` writes OSC 52
+            // and runs no helper, so nothing would land.
+            app.view.is_ssh = false;
 
             crate::clipboard::with_reap_budget(Duration::from_millis(150), || {
                 crate::clipboard::with_clipboard_override(&stub, || {

@@ -45,14 +45,17 @@ fn stale_socket(pid: u32, root: &Path) -> PathBuf {
     sock
 }
 
-/// A live spyc: a listener under this test's pid that takes every connect.
+/// A live spyc: a listener under this test's pid that takes every connect and
+/// holds it until its client closes it. macOS forgets a stream's peer address
+/// once the far end closes, so a connection dropped at once would leave
+/// [`peer`] nothing to read.
 fn live_spyc(root: &Path) -> PathBuf {
     touch_root_marker(&state_dir().unwrap(), std::process::id(), root);
     let sock = socket_path_for(std::process::id()).unwrap();
     let listener = UnixListener::bind(&sock).unwrap();
     std::thread::spawn(move || {
-        for c in listener.incoming() {
-            drop(c);
+        for mut c in listener.incoming().flatten() {
+            let _ = std::io::copy(&mut c, &mut std::io::sink());
         }
     });
     sock
