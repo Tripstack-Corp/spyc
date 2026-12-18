@@ -11,7 +11,12 @@ use super::Shared;
 /// B8).
 pub(super) fn describe(shared: &Shared) -> Vec<(String, String)> {
     let (jar, build) = from_the_file_system(shared);
-    let [program_cwd, foreground_pid, foreground_command, foreground_cwd] = live(shared);
+    let [
+        program_cwd,
+        foreground_pid,
+        foreground_command,
+        foreground_cwd,
+    ] = live(shared);
     let st = shared.lock();
     let id = shared
         .cfg
