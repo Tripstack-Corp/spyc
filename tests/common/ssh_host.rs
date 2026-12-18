@@ -16,9 +16,10 @@
 //! Where it runs: on Linux wherever `sshd`, `ssh` and `ssh-keygen` are
 //! found, and on macOS only when `SPYC_TEST_SSHD` names an `sshd`, so a
 //! test run on a Mac makes no key unasked. Elsewhere [`SshHost::start`]
-//! prints why and the test skips, except on CI's Linux jobs
-//! (`GITHUB_ACTIONS`), where a missing tool fails the test: `ci.yml`
-//! installs `openssh-server`, and a skip there would hide every remote test.
+//! prints why and the test skips, except on Linux in CI (`CI` set, as the
+//! zsh tests read it, or `GITHUB_ACTIONS=true`), where a missing tool fails
+//! the test: `ci.yml` installs `openssh-server`, and a skip there would hide
+//! every remote test.
 //!
 //! The processes it starts end when it is dropped, a test's panic included.
 //! A test process killed outright leaves its `sshd` behind.
@@ -28,6 +29,7 @@
 
 #![allow(dead_code)]
 
+use std::ffi::OsStr;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
@@ -79,7 +81,17 @@ pub fn when_missing(missing: String, must_run: bool) -> Missing {
 
 /// Whether this is one of CI's Linux jobs, where the tools must be there.
 pub fn must_run_here() -> bool {
-    cfg!(target_os = "linux") && std::env::var_os("GITHUB_ACTIONS").is_some_and(|v| v == "true")
+    must_run(
+        cfg!(target_os = "linux"),
+        std::env::var_os("CI").as_deref(),
+        std::env::var_os("GITHUB_ACTIONS").as_deref(),
+    )
+}
+
+/// Whether a machine must run the remote tests, given whether it is Linux
+/// and its `CI` and `GITHUB_ACTIONS`: Linux in CI must.
+pub fn must_run(linux: bool, ci: Option<&OsStr>, github_actions: Option<&OsStr>) -> bool {
+    linux && (ci.is_some() || github_actions.is_some_and(|v| v == "true"))
 }
 
 /// The OpenSSH programs, or why they can't be used here.

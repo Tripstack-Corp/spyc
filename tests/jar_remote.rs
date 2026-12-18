@@ -10,6 +10,7 @@
 //! forward dropped. Each skips, saying why, where OpenSSH can't run; on
 //! CI's Linux jobs it fails instead.
 
+use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -34,7 +35,7 @@ use fork_lock::{Fork, spawn_on};
 
 #[path = "common/ssh_host.rs"]
 mod ssh_host;
-use ssh_host::{Missing, SshHost, when_missing};
+use ssh_host::{Missing, SshHost, must_run, when_missing};
 
 use patience::Patience;
 
@@ -299,6 +300,11 @@ fn a_missing_openssh_skips_except_where_the_tests_must_run() {
         matches!(when_missing("no sshd".into(), true), Missing::Fail(why) if why.contains("no sshd")),
         "CI's Linux jobs fail on a missing sshd"
     );
+    let set = Some(OsStr::new("true"));
+    assert!(must_run(true, set, None), "Linux, CI set");
+    assert!(must_run(true, None, set), "Linux, GITHUB_ACTIONS=true");
+    assert!(!must_run(true, None, None), "Linux outside CI");
+    assert!(!must_run(false, set, set), "a Mac in CI");
 }
 
 /// The far side runs in a `HOME` of its own, and every command goes
