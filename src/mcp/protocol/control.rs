@@ -15,8 +15,29 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::super::framing::{send_error, send_result};
-use super::{RELEASE_METHOD, RELEASE_WAIT, UPGRADE_METHOD, tell};
+use super::tell;
 use crate::mcp_cmd::{McpCommand, McpRequest, McpResponse, ReleaseAnswer};
+
+/// The request `spyc attach` sends a spyc older than the one installed, once
+/// the user says yes, to have it `:upgrade`: answered `{"upgrading": true}`
+/// before it starts, or an error naming why it won't (H7). Its
+/// `params.token` is the session's (`control`).
+pub(in crate::mcp) const UPGRADE_METHOD: &str = "spyc/upgrade";
+
+/// The request `spyc shutdown` sends a session's spyc, once the user says yes,
+/// to have it save the session and quit. A request, not a notification: a spyc
+/// that predates it answers "Method not found" rather than nothing. Its
+/// `params.token` is the session's (`control`).
+pub(in crate::mcp) const SHUTDOWN_METHOD: &str = "spyc/shutdown";
+
+/// The request `:attach project` sends another session's spyc to have it let
+/// its session go for the asking spyc to take: `{"session": <id>}`, the file
+/// it saved. Its `params.token` is the session's (`control`).
+pub(in crate::mcp) const RELEASE_METHOD: &str = "spyc/release";
+
+/// How long the socket thread waits for the loop to release its session: a
+/// save, which resolves each agent's conversation from its files.
+const RELEASE_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// The error code of a control request whose loop didn't answer within the
 /// socket thread's wait, and may still act on it (#1492). `spyc attach`
