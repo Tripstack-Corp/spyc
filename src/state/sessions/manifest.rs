@@ -103,7 +103,8 @@ pub struct Around<'a> {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Judged {
     pub taken: Option<Taken>,
-    /// The jars it names that another live process owns.
+    /// The jars it names that a running spyc owns and its saved session
+    /// names: that spyc's, so a restore leaves them to it.
     pub held: HashSet<PathBuf>,
     /// The jars it names that may be live and didn't answer in time: nothing
     /// is concluded of them, so a restore neither takes nor starts them, and
@@ -120,9 +121,9 @@ impl Judged {
         }
     }
 
-    /// What a restore leaves out: what another process holds and what didn't
-    /// answer. A copy, of a session another spyc has, takes no jar and starts
-    /// every tab fresh, so it leaves out nothing.
+    /// What a restore leaves out: what a running spyc's session holds and
+    /// what didn't answer. A copy, of a session another spyc has, takes no
+    /// jar and starts every tab fresh, so it leaves out nothing.
     pub fn left_out(&self) -> HashSet<PathBuf> {
         if self.taken.is_some() {
             return HashSet::new();
@@ -494,23 +495,23 @@ impl Manifest {
         }
         // A jar another live process owns holds the session only while no
         // running spyc's saved session names it: one that does has taken
-        // it, as a restore of a dead giver's file does.
+        // it, as a restore of a dead giver's file does, and the restore
+        // leaves it to that spyc. One no such session names stays in this
+        // record, its tab `[detached]`, so a record names it while it may
+        // run.
         let mut on_its_way = false;
         for socket in self.jar_sockets() {
             match crate::pane::jar::owned(socket) {
                 Owned::ByAnother(pid) => {
-                    on_its_way |= !all.iter().any(|m| {
+                    let taken = all.iter().any(|m| {
                         m.id != self.id
                             && pid.is_some()
                             && m.pid == pid
                             && m.jar_sockets().any(|s| s == socket)
                             && m.running_in(sessions, own)
                     });
-                    // This spyc's own record, which only its take-over of a
-                    // session saved on another table writes before it is
-                    // restored (#1848), gave no jar away by a handover: the
-                    // tab comes back `[detached]` and stays in the file.
-                    if !self.saved_by_this_spyc() {
+                    on_its_way |= !taken;
+                    if taken {
                         judged.held.insert(socket.to_path_buf());
                     }
                 }
@@ -553,12 +554,6 @@ impl Manifest {
         })
         .taken
         .is_some()
-    }
-
-    /// Whether this spyc saved it: its pid and start are this process's.
-    fn saved_by_this_spyc(&self) -> bool {
-        self.pid == Some(std::process::id())
-            && self.process_started == crate::proc_group::own_start_secs()
     }
 
     /// Whether this is the session of the session jar at `own`, this spyc's.

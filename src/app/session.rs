@@ -21,7 +21,6 @@ use crate::ui::pager::{self, PagerView};
 
 use std::time::{Duration, Instant};
 
-use super::session_picker::picker_lines;
 use super::state::{AppState, ProjectId, Side, VsplitMode};
 use super::{App, Deadline, RunCtx};
 
@@ -644,18 +643,12 @@ impl App {
         // already (#2037): marked, and restored only as a copy. Its jars are
         // asked off the loop, the row `checking` until they answer.
         let judged = self.judge_sessions(&manifests);
-        let all_lines = picker_lines(&manifests, &judged);
-        self.state.pending_sessions = Some(manifests);
-        self.state.session_verdicts = judged;
-        self.state.session_pick = None;
-        let mut view = pager::PagerView::new_plain(
-            "sessions — j/k navigate, Enter restore, n new, q close",
-            all_lines,
-        );
         // Opens on the newest session.
-        view.picker_cursor = Some(Self::SESSION_PICKER_HEADER_ROWS);
-        view.picker = Some(pager::PickerKind::Sessions);
-        self.set_pager(view);
+        self.open_session_picker(
+            "sessions — j/k navigate, Enter restore, n new, q close",
+            manifests,
+            judged,
+        );
     }
 
     /// Rows above the first session in the `-r` picker: `[n] new session`.

@@ -284,6 +284,7 @@ impl App {
         self.state.pending_sessions = None;
         self.state.session_pick = None;
         self.state.session_verdicts.clear();
+        self.state.taking_over = None;
         self.clear_pager();
         self.view.needs_full_repaint = true;
         // One saved on another process table comes back on a person's
@@ -296,13 +297,50 @@ impl App {
 
     /// Restore `manifest`, a session a person took over from another process
     /// table (#1848), as a pick restores one: its jars asked off spyc's loop,
-    /// the restore made once they answer, said in a flash meanwhile.
+    /// the restore made once they answer, said in a flash meanwhile. It
+    /// waits in the picker, its one row, as a pick does: a modal pager, so no
+    /// tab is opened meanwhile that its restore would end.
     pub(super) fn restore_taken_over(&mut self, manifest: Manifest) -> Vec<Effect> {
         let all = crate::state::sessions::load_manifests();
         let judged = self.judge_rows(std::slice::from_ref(&manifest), &all);
-        self.state.pending_sessions = Some(vec![manifest]);
+        let name = spyc_jar::clean::shown(&manifest.name, ROW_NAME_COLS);
+        let title =
+            format!("taking over {name}: checking its jars, then restoring it — q drops it");
+        self.open_session_picker(&title, vec![manifest], judged);
+        self.state.taking_over = Some(name);
+        self.pick_session(0).unwrap_or_default()
+    }
+
+    /// Show `manifests` as the `-r` picker's rows, as `judged` so far, its
+    /// cursor on the first.
+    pub(super) fn open_session_picker(
+        &mut self,
+        title: &str,
+        manifests: Vec<Manifest>,
+        judged: Vec<Option<Judged>>,
+    ) {
+        let lines = picker_lines(&manifests, &judged);
+        self.state.pending_sessions = Some(manifests);
         self.state.session_verdicts = judged;
         self.state.session_pick = None;
-        self.pick_session(0).unwrap_or_default()
+        let mut view = crate::ui::pager::PagerView::new_plain(title, lines);
+        view.picker_cursor = Some(Self::SESSION_PICKER_HEADER_ROWS);
+        view.picker = Some(crate::ui::pager::PickerKind::Sessions);
+        self.set_pager(view);
+    }
+
+    /// Forget the `-r` picker's rows. A take-over waiting in it is dropped,
+    /// and a flash says so: its record is this spyc's already, so `spyc -r`
+    /// restores it once this spyc has quit. Whether one was.
+    pub(crate) fn drop_pending_sessions(&mut self) -> bool {
+        self.state.pending_sessions = None;
+        self.state.session_pick = None;
+        let Some(name) = self.state.taking_over.take() else {
+            return false;
+        };
+        self.state.flash_info(format!(
+            "the take-over of {name} was dropped: `spyc -r` restores it once this spyc has quit"
+        ));
+        true
     }
 }

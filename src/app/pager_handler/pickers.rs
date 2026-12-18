@@ -214,8 +214,7 @@ impl App {
         self.view.project_mut().pager_history.drop_pickers();
         self.state.pending_worktrees = None;
         self.state.pending_projects = None;
-        self.state.pending_sessions = None;
-        self.state.session_pick = None;
+        self.drop_pending_sessions();
         self.view.pending_history_pick = None;
         self.view.pending_jump_history = None;
     }
@@ -478,11 +477,8 @@ impl App {
                     let cursor = view.picker_cursor.unwrap_or(0);
                     if cursor < Self::SESSION_PICKER_HEADER_ROWS {
                         // "New session" header.
-                        self.state.pending_sessions = None;
-                        self.state.session_pick = None;
                         self.clear_pager();
-                        self.view.needs_full_repaint = true;
-                        self.state.flash_info("new session");
+                        self.new_session_from_picker();
                         return Some(Vec::new());
                     }
                     let idx = cursor - Self::SESSION_PICKER_HEADER_ROWS;
@@ -492,10 +488,7 @@ impl App {
                 }
                 KeyCode::Char('n' | 'N') => {
                     self.clear_pager();
-                    self.state.pending_sessions = None;
-                    self.state.session_pick = None;
-                    self.view.needs_full_repaint = true;
-                    self.state.flash_info("new session");
+                    self.new_session_from_picker();
                     return Some(Vec::new());
                 }
                 _ => {}
@@ -503,6 +496,14 @@ impl App {
         }
 
         None
+    }
+
+    /// The `-r` picker's `n`: no session restored, its rows forgotten.
+    fn new_session_from_picker(&mut self) {
+        self.view.needs_full_repaint = true;
+        if !self.drop_pending_sessions() {
+            self.state.flash_info("new session");
+        }
     }
 }
 

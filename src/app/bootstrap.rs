@@ -199,6 +199,7 @@ impl App {
             pending_sessions: None,
             session_verdicts: Vec::new(),
             session_pick: None,
+            taking_over: None,
             startup_commands: Vec::new(),
             last_search: None,
             quit_pending: None,
