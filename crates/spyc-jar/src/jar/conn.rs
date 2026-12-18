@@ -468,7 +468,8 @@ pub(super) fn release(shared: &Shared, id: u64) {
         st.owner = None;
         st.ownerless_since = Some(Instant::now());
         // The owner's own: its MCP socket (R30a) and which spyc it is (#2182).
-        st.info.retain(|(k, _)| k != "owner_mcp" && k != "owner_spyc");
+        st.info
+            .retain(|(k, _)| k != "owner_mcp" && k != "owner_spyc");
         // Unless it was told why as it went, it closed its connection.
         if !st.info.iter().any(|(k, _)| k == OWNER_LEFT) {
             set_info(&mut st, OWNER_LEFT, OwnerLeft::Closed.word());
