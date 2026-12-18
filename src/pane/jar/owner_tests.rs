@@ -373,13 +373,6 @@ mod checks {
     #[test]
     fn a_spyc_names_itself_to_each_jar_it_takes() {
         let (jar, _host) = super::super::fake::host_in_fake_jar(std::process::id());
-        let named = loop {
-            match jar.next() {
-                Msg::SetInfo { key, value } if key == "owner_spyc" => break value,
-                Msg::SetInfo { .. } => {}
-                other => panic!("the spyc sent {other:?} before it named itself"),
-            }
-        };
-        assert_eq!(named, this_spyc());
+        assert_eq!(jar.named(), this_spyc());
     }
 }
