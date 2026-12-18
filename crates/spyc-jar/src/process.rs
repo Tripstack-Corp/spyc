@@ -52,6 +52,57 @@ pub fn session_of_terminal(_tty: impl std::os::fd::AsFd) -> Option<i32> {
     None
 }
 
+/// The directory process `pid` works in, as the kernel names it; empty when
+/// it can't be read (the process has gone, or is no process: 0) or this
+/// platform's jar can't say.
+#[cfg(target_os = "linux")]
+#[must_use]
+pub fn cwd_of(pid: u32) -> String {
+    if pid == 0 {
+        return String::new();
+    }
+    std::fs::read_link(format!("/proc/{pid}/cwd"))
+        .map_or_else(|_| String::new(), |dir| dir.display().to_string())
+}
+
+/// The directory process `pid` works in: macOS needs `proc_pidinfo`, which
+/// the jar can't call without `unsafe`, so this jar says nothing.
+#[cfg(not(target_os = "linux"))]
+#[must_use]
+pub const fn cwd_of(_pid: u32) -> String {
+    String::new()
+}
+
+/// The command line process `pid` runs, its arguments joined by single
+/// spaces, as `describe`'s `program` is; empty when it can't be read, and
+/// for a process that has none (a kernel thread, a zombie).
+#[cfg(target_os = "linux")]
+#[must_use]
+pub fn command_of(pid: u32) -> String {
+    if pid == 0 {
+        return String::new();
+    }
+    let Ok(line) = std::fs::read(format!("/proc/{pid}/cmdline")) else {
+        return String::new();
+    };
+    let line = line.strip_suffix(&[0]).unwrap_or(&line);
+    if line.is_empty() {
+        return String::new();
+    }
+    line.split(|&b| b == 0)
+        .map(String::from_utf8_lossy)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The command line process `pid` runs: as [`cwd_of`], this jar can't
+/// say off Linux.
+#[cfg(not(target_os = "linux"))]
+#[must_use]
+pub const fn command_of(_pid: u32) -> String {
+    String::new()
+}
+
 #[cfg(test)]
 mod tests {
     use super::session_of;
@@ -81,6 +132,27 @@ mod tests {
         );
         child.kill().expect("kill sleep");
         child.wait().expect("reap sleep");
+    }
+
+    /// #2182: a child's directory and command line read as it was started,
+    /// and a pid that names no process reads as nothing.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_childs_directory_and_command_read_as_started() {
+        use super::{command_of, cwd_of};
+        let dir = std::env::temp_dir().canonicalize().expect("the temp dir");
+        let mut child = Command::new("sleep")
+            .args(["100", "a b"])
+            .current_dir(&dir)
+            .stdin(Stdio::null())
+            .spawn()
+            .expect("start sleep");
+        let (cwd, command) = (cwd_of(child.id()), command_of(child.id()));
+        child.kill().expect("kill sleep");
+        child.wait().expect("reap sleep");
+        assert_eq!(cwd, dir.display().to_string());
+        assert_eq!(command, "sleep 100 a b");
+        assert_eq!((cwd_of(0), command_of(0)), (String::new(), String::new()));
     }
 
     /// On Linux, every process `/proc` lists reads as its `stat` line says,
