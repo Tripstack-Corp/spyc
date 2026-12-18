@@ -21,7 +21,10 @@
 //! blocked on a prompt reports nothing until it's answered. An agent's MCP
 //! proxy follows its jar to the new spyc (R30a): this spyc answers the moved
 //! panes' next request "not run" and closes their connections
-//! (`mcp::panes_moved`), and the proxy sends that request on (#2107).
+//! (`mcp::panes_moved`), and the proxy sends that request on (#2107). It
+//! does so from the moment the move starts, so no call is answered here as
+//! a moving tab's own while the new session's jar starts; when that jar
+//! doesn't start, it answers them again (#2037).
 //!
 //! `:attach project NAME` is the way back: another running session's projects
 //! come into this spyc. `:attach` lists the sessions there are. This spyc asks

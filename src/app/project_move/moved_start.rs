@@ -33,6 +33,8 @@ pub(in crate::app) struct MovedStart {
     shown: String,
     name: String,
     moving: Moving,
+    /// The panes marked moved as the move started (`mcp::panes_moved`).
+    panes: Vec<String>,
     /// The moved session's saved id: its file goes when the jar didn't start.
     id: u64,
     started: Result<(), String>,
@@ -72,7 +74,9 @@ impl App {
     /// told this spyc's pid, on a worker: it waits for the jar's socket.
     /// `moving` stays this spyc's until the jar runs
     /// ([`Self::apply_moved_starts`] lets it go), and meanwhile keys are
-    /// dropped and nothing saves this session, as while `^d`'s jar starts.
+    /// dropped and nothing saves this session, as while `^d`'s jar starts,
+    /// and its panes' MCP calls are answered "not run", for their proxies to
+    /// follow the jars to the spyc that takes them.
     /// `shown` is what moved, as its flashes name it; `id`, the moved
     /// session's saved id.
     pub(super) fn start_moved_session(
@@ -98,6 +102,9 @@ impl App {
             .moved_starts
             .sender_waking(self.loop_waker(Wake::PaneStart));
         let (for_work, named) = (shown.clone(), name.clone());
+        let panes = self.panes_of(&moving);
+        crate::mcp::panes_moved(panes.iter().cloned());
+        let (marked, unmarked) = (panes.clone(), panes);
         let (moved, kept) = (moving.clone(), moving);
         let place = self.runtime.jar_place.clone();
         let (stop, slow) = (Arc::default(), Arc::default());
@@ -133,6 +140,7 @@ impl App {
                     shown: for_work,
                     name: named,
                     moving: moved,
+                    panes: marked,
                     id,
                     started,
                 })
@@ -142,11 +150,26 @@ impl App {
                     shown,
                     name,
                     moving: kept,
+                    panes: unmarked,
                     id,
                     started: Err(why),
                 })
             },
         );
+    }
+
+    /// The panes `moving` takes: each tab's of a project, or the one tab's.
+    fn panes_of(&mut self, moving: &Moving) -> Vec<String> {
+        match moving {
+            Moving::Project(id) => self.in_project(*id, |app| {
+                let tabs = app.runtime.project().pane_tabs.as_ref();
+                tabs.map_or(&[][..], |t| t.tabs())
+                    .iter()
+                    .map(|e| e.info.id.clone())
+                    .collect()
+            }),
+            Moving::Tab { pane_id, .. } => vec![pane_id.clone()],
+        }
     }
 
     /// Hold the handover lock of the moved session saved under `id` until
@@ -178,6 +201,7 @@ impl App {
                 shown,
                 name,
                 moving,
+                panes,
                 id,
                 started,
             } = match landed {
@@ -197,6 +221,8 @@ impl App {
             self.runtime.handover_state.starting = false;
             self.state.clear_progress_flash();
             if let Err(why) = started {
+                // Every jar still this spyc's: it answers their agents again.
+                crate::mcp::panes_returned(&panes);
                 self.keep_moved(&shown, &name, id, &why);
                 continue;
             }
