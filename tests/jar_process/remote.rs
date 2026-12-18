@@ -190,6 +190,64 @@ fn a_jar_says_where_its_program_is_and_what_runs_in_front() {
     );
 }
 
+/// The pids of `parent`'s children whose command line is `command`, its
+/// arguments joined by spaces, read from `/proc`.
+#[cfg(target_os = "linux")]
+fn children_running(parent: u32, command: &str) -> Vec<u32> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir("/proc").expect("/proc").flatten() {
+        let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
+            continue;
+        };
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+        let ppid = stat
+            .rsplit_once(") ")
+            .and_then(|(_, rest)| rest.split(' ').nth(1))
+            .and_then(|p| p.parse::<u32>().ok());
+        if ppid != Some(parent) {
+            continue;
+        }
+        let line = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+        let words: Vec<String> = line
+            .split(|&b| b == 0)
+            .filter(|w| !w.is_empty())
+            .map(|w| String::from_utf8_lossy(w).into_owned())
+            .collect();
+        if words.join(" ") == command {
+            out.push(pid);
+        }
+    }
+    out
+}
+
+/// J3: with no owner connected, nothing has the jar read which group is in
+/// front of its terminal: no output, no owner's word. A lookup's
+/// `describe` still names the job in front now, not the one before it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_lookup_with_no_owner_hears_the_job_in_front_now() {
+    let jar = Jar::start(&[], &sh("set -m\nsleep 0.2\nsleep 1000\nexec sleep 1000"));
+    let program: u32 = described(&jar, "program_pid")
+        .parse()
+        .expect("the program's pid");
+    let mut job = Vec::new();
+    eventually("the shell's job to run sleep 1000", || {
+        job = children_running(program, "sleep 1000");
+        !job.is_empty()
+    });
+    let fields = spyc_jar::client::describe(&jar.socket).expect("describe");
+    assert_eq!(
+        field(&fields, "foreground_pid"),
+        job[0].to_string(),
+        "the job in front: {fields:?}"
+    );
+    assert_eq!(
+        field(&fields, "foreground_command"),
+        "sleep 1000",
+        "{fields:?}"
+    );
+}
+
 /// Ends a detached jar and its program, neither of them this test's child,
 /// by their pids, however the test ends; each leads a process group of its
 /// own. The jar's lifeline (`test_jars::tie`) ends one this test never
