@@ -255,8 +255,8 @@ impl App {
         // does a session a handover gives to its own jar's spyc, which takes
         // none of its jars (#2037).
         let running = manifest.saved_elsewhere() || judged.taken.is_some();
-        // What another live process holds, which a handover gave it before
-        // this session's spyc died, stays its own, never restored beside it;
+        // What a running spyc's session names and that spyc holds, which a
+        // handover gave it before this session's spyc died, stays its own;
         // a jar that didn't answer is left alone, never taken as no one's or
         // started again, and its tab stays in the file, which the restore
         // then doesn't adopt, for a later one to try (#2037).

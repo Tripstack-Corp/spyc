@@ -265,7 +265,11 @@ spyc auto-saves your workspace on quit and can restore it on startup.
     was, its conversations resumed, and from then on it is this machine's.
     Its jars are checked first, as a pick's are, saying so: a jar that
     doesn't answer is left out and kept saved, as above, and a tab whose
-    jar a program on this machine holds comes back `[detached]`.
+    jar a program on this machine holds comes back `[detached]` and stays
+    saved, so a later `spyc -r` takes it back once that program lets go.
+    While its jars are checked the list stays up, showing that session
+    alone; closing it drops the take-over, and `spyc -r` restores the
+    session once this spyc has quit.
     A container restarted without a machine id reads its earlier run as
     another machine's, so this is how it gets its session back. Only one
     spyc can take a session: another that tries, or that was asked before

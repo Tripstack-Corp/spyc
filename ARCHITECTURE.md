@@ -1641,7 +1641,8 @@ setting alike: nothing decides what a build does by its version
   starts twice. A giver that dies lets go of the lock and leaves its jars
   with no owner, and `spyc -r` takes the session whole. Its own jar's
   spyc, by the session's name, takes it whoever holds the jars meanwhile.
-  And a restore leaves out what another live spyc owns (`Manifest::without_jars`):
+  And a restore leaves out what a running spyc owns and its saved session
+  names (`Judged::held`, `Manifest::without_jars`):
   a giver that dies after the moved session's jar runs and before it saves
   its session without what moved leaves a file naming jars that jar's spyc
   takes, and `spyc -r` of that file restores the rest, never a second copy
@@ -1658,10 +1659,15 @@ setting alike: nothing decides what a build does by its version
   says `no answer`. A dead jar whose lock file a cleaner removed answers
   no differently, so the restore doesn't adopt the file either: like a
   project it couldn't open, the tab stays saved there for a later `-r`
-  (the refuter's round 6). A take-over's record is this spyc's by the time
-  its jars are asked, and gave no jar away by a handover, so a jar another
-  live process owns isn't left out: its tab comes back `[detached]` and
-  stays in the file. The
+  (the refuter's round 6). A jar any other live process owns that no
+  running spyc's saved session names isn't left out, by any restore (a
+  take-over's, and every later `spyc -r` of that record): its tab comes back
+  `[detached]` and stays in the file, so a record names every tab whose jar
+  may still run (the refuter's round 9). A take-over waits for its jars in
+  the picker, its one row, as a pick does: a modal pager, so no tab is
+  opened meanwhile that the restore, which replaces the project's tabs,
+  would end. Closing it drops the take-over and says so; the record is this
+  spyc's already, so `spyc -r` restores it once this spyc has quit. The
   restore's message names only what was found: a running pid, a session jar
   running its spyc, or a jar another process owns.
 - **Nothing spyc sends waits on the jar** (finding 4). Frames queue for one
