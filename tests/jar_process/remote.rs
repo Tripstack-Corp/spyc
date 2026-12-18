@@ -133,8 +133,9 @@ fn a_start_carries_its_programs_environment() {
 /// pids name nothing there. So the jar says them itself, read on its own
 /// host: `program_cwd`, the program's directory now, and for the process
 /// group in front of its terminal, `foreground_pid`, its command and its
-/// directory. Linux reads them from `/proc`.
-#[cfg(target_os = "linux")]
+/// directory. Linux reads them from `/proc`, macOS from the kernel's
+/// process table (`proc_pidinfo`, `sysctl`).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn a_jar_says_where_its_program_is_and_what_runs_in_front() {
     let dirs = tempfile::tempdir().expect("tempdir");

@@ -136,7 +136,7 @@ mod tests {
 
     /// #2182: a child's directory and command line read as it was started,
     /// and a pid that names no process reads as nothing.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn a_childs_directory_and_command_read_as_started() {
         use super::{command_of, cwd_of};
