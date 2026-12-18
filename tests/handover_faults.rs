@@ -43,6 +43,10 @@ mod subshell;
 #[path = "handover_faults/failed_start.rs"]
 mod failed_start;
 
+#[cfg(target_os = "linux")]
+#[path = "handover_faults/stopped_child.rs"]
+mod stopped_child;
+
 /// How long one look for an event waits before the wait's patience is told.
 const READ_POLL: Duration = Duration::from_millis(200);
 
