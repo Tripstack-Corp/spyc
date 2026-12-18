@@ -116,11 +116,17 @@ pub(super) fn describe(shared: &Shared) -> Vec<(String, String)> {
 /// the jar's host for one spyc reaches through ssh (#2182): the program's
 /// directory now (`program_cwd`), and the group in front of its terminal
 /// (`foreground_pid`), its command and its directory. Each is empty when it
-/// can't be read. Read with the state's lock let go: reading another
-/// process's command line can wait on that process (review finding B8).
+/// can't be read. The group in front is read now: with no owner connected,
+/// nothing else has the jar read it since the program's last output. The
+/// rest is read with the state's lock let go: reading another process's
+/// command line can wait on that process (review finding B8).
 fn live(shared: &Shared) -> [(&'static str, String); 4] {
     use crate::process::{command_of, cwd_of};
-    let fg = shared.lock().fg;
+    let fg = {
+        let mut st = shared.lock();
+        super::life::read_foreground(shared, &mut st);
+        st.fg
+    };
     [
         ("program_cwd", cwd_of(shared.child_pid())),
         (
