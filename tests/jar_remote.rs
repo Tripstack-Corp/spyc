@@ -210,6 +210,16 @@ impl Attached {
             .unwrap();
     }
 
+    /// Wait until the terminal shows `text`: the reader may take the
+    /// client's last bytes after the client has ended.
+    fn wait_shown(&self, text: &str) {
+        let mut patience = Patience::new(format!("{text} shown"));
+        while !self.shown().contains(text) {
+            patience.tick(|| format!("never shown: {text}; the terminal showed: {}", self.shown()));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     /// Type `line` until the terminal shows `answer`: keys typed before the
     /// client relays them go nowhere.
     fn type_until_shown(&mut self, line: &str, answer: &str) {
@@ -355,11 +365,7 @@ fn an_attach_through_a_forward_types_resizes_detaches_and_attaches_again() {
         patience.tick(|| format!("it never detached: {}", term.shown()));
         std::thread::sleep(Duration::from_millis(20));
     }
-    assert!(
-        term.shown().contains("[detached]"),
-        "the client ended without detaching: {}",
-        term.shown()
-    );
+    term.wait_shown("[detached]");
     jar.wait_ownerless();
 
     let mut again = Attached::start(&near, &token_file);
