@@ -148,41 +148,40 @@ fn a_jar_says_where_its_program_is_and_what_runs_in_front() {
         shell.display(),
         job.display()
     );
-    let mut jar = Jar::start(&[], &sh(&script));
-    let mut owner = jar.connect(Role::Owner);
-    owner.send(&Msg::Replay { from: 0 }).expect("replay");
-    let program = jar.program.expect("the welcome names the program");
-    let in_front = |s: &Seen| {
-        s.frames.iter().rev().find_map(|f| match f {
-            Msg::Foreground { pgid } => Some(*pgid),
-            _ => None,
-        })
+    let jar = Jar::start(&[], &sh(&script));
+    let program = described(&jar, "program_pid");
+    // The job's shell `exec`s `sleep` once it is in front. No owner is
+    // connected: the lookup has the jar read which group is in front.
+    let mut patience = Patience::new("the job in front to run sleep");
+    let fields = loop {
+        let fields = spyc_jar::client::describe(&jar.socket).expect("describe");
+        if field(&fields, "foreground_command") == "sleep 1000" {
+            break fields;
+        }
+        patience.tick(|| format!("{fields:?}"));
+        std::thread::sleep(Duration::from_millis(20));
     };
-    let seen = read_until(&mut owner, true, |s| {
-        in_front(s).is_some_and(|pgid| pgid != 0 && pgid != program)
-    });
-    let job_pid = in_front(&seen).expect("the job in front");
     let real = |dir: &Path| {
         std::fs::canonicalize(dir)
             .expect("the directory's real path")
             .display()
             .to_string()
     };
-    // The job's shell `exec`s `sleep` once it is in front.
-    let mut fields = Vec::new();
-    eventually("the job in front to run sleep", || {
-        fields = spyc_jar::client::describe(&jar.socket).expect("describe");
-        field(&fields, "foreground_command") == "sleep 1000"
-    });
+    let job_pid: i32 = field(&fields, "foreground_pid")
+        .parse()
+        .expect("the group in front");
+    assert_ne!(job_pid.to_string(), program, "a job in front: {fields:?}");
+    assert_eq!(
+        rustix::process::Pid::from_raw(job_pid)
+            .and_then(|pid| rustix::process::getpgid(Some(pid)).ok())
+            .map(|group| group.as_raw_nonzero().get()),
+        Some(job_pid),
+        "the job leads the group in front: {fields:?}"
+    );
     assert_eq!(
         field(&fields, "program_cwd"),
         real(&shell),
         "the program's directory now: {fields:?}"
-    );
-    assert_eq!(
-        field(&fields, "foreground_pid"),
-        job_pid.to_string(),
-        "the group in front: {fields:?}"
     );
     assert_eq!(
         field(&fields, "foreground_cwd"),
