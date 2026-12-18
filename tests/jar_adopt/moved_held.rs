@@ -4,7 +4,10 @@
 //! answered by the spyc the tab moved to, never run in the spyc it left, and
 //! so is the call after it. A proxy the agent starts then, whose own
 //! `initialize` no spyc has answered, has it answered by the spyc the tab
-//! moved to.
+//! moved to. So is a call made while the spyc the tab leaves is still
+//! starting the moved session's jar (#2037), held at a pause point
+//! (`SPYC_PAUSE`); when that jar doesn't start, the call is answered by the
+//! spyc the tab stays in.
 //!
 //! #2133, #2145: the spyc the tab moved to waits for the held jar, however
 //! long it is held, and takes it back once it is let on; it never leaves the
@@ -122,11 +125,29 @@ fn a_tab_whose_jar_holds(agent: &str) -> Held {
 /// A spyc whose one tab hosts `agent` in a jar, which can be held as the
 /// spyc lets it go when `pausable`, and the environment the agent was given.
 fn a_tab_hosting(agent: &str, pausable: bool) -> Held {
-    a_tab_hosting_env(agent, pausable, &[])
+    a_tab_hosting_with(agent, pausable, None, &[])
 }
 
 /// [`a_tab_hosting`], its spyc started with `more` in its environment.
 fn a_tab_hosting_env(agent: &str, pausable: bool, more: &[(&str, &std::ffi::OsStr)]) -> Held {
+    a_tab_hosting_with(agent, pausable, None, more)
+}
+
+/// [`a_tab_hosting`], its spyc also asked to stop at its pause point `point`
+/// (`SPYC_PAUSE`) once [`spyc_held_at`] makes that FIFO.
+fn a_tab_hosting_paused_at(agent: &str, pausable: bool, point: Option<&'static str>) -> Held {
+    a_tab_hosting_with(agent, pausable, point, &[])
+}
+
+/// [`a_tab_hosting`], its spyc asked to stop at `point` as
+/// [`a_tab_hosting_paused_at`]'s is, and started with `more` in its
+/// environment as [`a_tab_hosting_env`]'s is.
+fn a_tab_hosting_with(
+    agent: &str,
+    pausable: bool,
+    point: Option<&'static str>,
+    more: &[(&str, &std::ffi::OsStr)],
+) -> Held {
     let probe = tempfile::NamedTempFile::new_in("/tmp").unwrap();
     let env_file = probe.path().to_path_buf();
     let dirs = dirs_hosting(
@@ -140,8 +161,15 @@ fn a_tab_hosting_env(agent: &str, pausable: bool, more: &[(&str, &std::ffi::OsSt
         ("SPYC_JAR_PAUSE", std::ffi::OsStr::new("owner-leaving")),
         ("SPYC_JAR_PAUSE_DIR", pause.as_os_str()),
     ];
-    let held: &[(&str, &std::ffi::OsStr)] = if pausable { &pausing } else { &[] };
-    let extra: Vec<(&str, &std::ffi::OsStr)> = held.iter().chain(more).copied().collect();
+    let mut extra: Vec<(&str, &std::ffi::OsStr)> = Vec::new();
+    if pausable {
+        extra.extend(pausing);
+    }
+    if let Some(point) = point {
+        extra.push(("SPYC_PAUSE", std::ffi::OsStr::new(point)));
+        extra.push(("SPYC_PAUSE_DIR", pause.as_os_str()));
+    }
+    extra.extend_from_slice(more);
     let first = Spyc::start_env(&dirs, &[], &extra);
     left.0.push(first.pid());
     first.eventually("the tab's program starts", || {
@@ -224,20 +252,7 @@ fn hold(pause: &Path) -> Holding {
 /// that session's spyc.
 fn move_away(held: &mut Held, how: Move) -> (String, i64) {
     let before = live_sessions(&held.dirs);
-    match how {
-        Move::Tab => held.first.type_keys(b":detach tab 1\r"),
-        Move::Project => {
-            let project = held
-                .dirs
-                .project
-                .file_name()
-                .unwrap()
-                .to_string_lossy()
-                .into_owned();
-            held.first
-                .type_keys(format!(":detach project {project}\r").as_bytes());
-        }
-    }
+    type_the_move(held, how);
     let mut session = None;
     held.first.eventually("a new session jar", || {
         session = live_sessions(&held.dirs)
@@ -258,6 +273,24 @@ fn move_away(held: &mut Held, how: Move) -> (String, i64) {
     let moved: i32 = moved.unwrap().parse().unwrap();
     held.left.0.push(moved);
     (name, i64::from(moved))
+}
+
+/// Move the tab `how`, without a wait: `:detach tab 1` or `:detach project`.
+fn type_the_move(held: &Held, how: Move) {
+    match how {
+        Move::Tab => held.first.type_keys(b":detach tab 1\r"),
+        Move::Project => {
+            let project = held
+                .dirs
+                .project
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            held.first
+                .type_keys(format!(":detach project {project}\r").as_bytes());
+        }
+    }
 }
 
 /// The premise of a held move: the tab's jar still names the spyc it left.
@@ -293,6 +326,11 @@ fn let_on_then_reply(
     early: Option<String>,
 ) -> Option<serde_json::Value> {
     holding.let_on();
+    reply_after(proxy, early)
+}
+
+/// The reply: `early`, or the next to come.
+fn reply_after(proxy: &mut Proxy, early: Option<String>) -> Option<serde_json::Value> {
     match early {
         Some(line) => Some(serde_json::from_str(&line).unwrap()),
         None => proxy.reply(),
@@ -310,10 +348,15 @@ fn taken_back(held: &Held, owner: i64) {
 /// The answer to `get_spyc_context` as request `id`, as [`context_in`]
 /// reads it.
 fn context(proxy: &mut Proxy, id: u32) -> String {
-    proxy.send(&format!(
-        "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"tools/call\",\"params\":{{\"name\":\"get_spyc_context\",\"arguments\":{{}}}}}}"
-    ));
+    proxy.send(&context_call(id));
     context_in(proxy.reply().as_ref())
+}
+
+/// `get_spyc_context` as request `id`.
+fn context_call(id: u32) -> String {
+    format!(
+        "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"tools/call\",\"params\":{{\"name\":\"get_spyc_context\",\"arguments\":{{}}}}}}"
+    )
 }
 
 fn first_call_after_a_move_with_the_jar_held(agent: &str, how: Move) {
@@ -474,6 +517,166 @@ fn detach_project_with_the_jar_held_a_second_it_is_taken_back() {
 #[test]
 fn detach_project_with_the_jar_held_five_seconds_it_is_taken_back() {
     a_jar_held_for_a_while_is_taken_back("codex", Move::Project, Duration::from_secs(5));
+}
+
+/// The pause point the spyc a tab leaves reaches once the moved session's
+/// jar runs, before it hears so and lets the tab's jar go.
+const JAR_STARTED: &str = "move.jar-started";
+
+/// The pause point it reaches before it starts that jar.
+const JAR_STARTING: &str = "move.jar-starting";
+
+/// The test's end of the FIFO that holds a spyc at a pause point, opened
+/// once the spyc stands there; dropped, it lets the spyc on.
+type Pausing = mpsc::Receiver<std::io::Result<std::fs::File>>;
+
+/// Make the FIFO that holds the spyc the tab leaves at its pause point
+/// `point`.
+fn spyc_held_at(pause: &Path, point: &str) -> Pausing {
+    let fifo = pause.join(point);
+    let made = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .fork_status()
+        .unwrap();
+    assert!(made.success(), "mkfifo");
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let end = std::fs::OpenOptions::new().write(true).open(&fifo);
+        let _ = std::fs::remove_file(&fifo);
+        let _ = tx.send(end);
+    });
+    rx
+}
+
+/// Wait until the spyc the tab leaves stands at the pause point `point`,
+/// held by `pausing` ([`spyc_held_at`]): the end that lets it on.
+fn standing_at(held: &Held, pausing: &Pausing, point: &str) -> std::fs::File {
+    let mut end = None;
+    held.first
+        .eventually(&format!("the spyc the tab leaves held at {point}"), || {
+            end = pausing.try_recv().ok();
+            end.is_some()
+        });
+    end.unwrap().unwrap()
+}
+
+/// A proxy for the agent, initialized, whose first call the spyc the tab is
+/// in answers.
+fn a_proxy_the_first_spyc_answers(held: &Held) -> Proxy {
+    let mut proxy = Proxy::start(&held.dirs, &held.agent_env);
+    proxy.send(INITIALIZE);
+    assert!(proxy.reply().is_some(), "the proxy initialized");
+    proxy.send(INITIALIZED);
+    assert_eq!(
+        proxy.answering_spyc(2),
+        Ok(i64::from(held.first.pid())),
+        "premise: the spyc the tab is in answers"
+    );
+    proxy
+}
+
+/// #2037: the spyc a tab leaves, held at `move.jar-started`: the moved
+/// session's spyc runs, and the spyc the tab leaves has yet to hear so, the
+/// tab's jar still its own. The agent's call then is answered "not run"
+/// there, and the proxy follows the jar back to it, which refuses it, until
+/// the jar is let go to the spyc the tab moved to, which answers the call.
+/// It is never answered by the spyc the tab leaves as the tab's own. A reply
+/// first, with no refusal, ends the wait too.
+fn a_call_as_the_moved_sessions_jar_runs(agent: &str, how: Move) {
+    let mut held = a_tab_hosting_paused_at(agent, false, Some(JAR_STARTED));
+    let mut proxy = a_proxy_the_first_spyc_answers(&held);
+    if matches!(how, Move::Project) {
+        open_a_second_project(&held.first, &held.dirs, &held.tab_socket, &mut held.left);
+    }
+    let pausing = spyc_held_at(&held.pause, JAR_STARTED);
+    let (_, moved) = move_away(&mut held, how);
+    let end = standing_at(&held, &pausing, JAR_STARTED);
+    still_held(&held);
+    proxy.send(&context_call(3));
+    let (early, refusal_seen) = reply_or_logged(&held, &proxy, REFUSED);
+    drop(end);
+    let answered = context_in(reply_after(&mut proxy, early).as_ref());
+    taken_back(&held, moved);
+    let after = proxy.answering_spyc(4);
+    let first_pid = held.first.pid();
+    assert!(
+        answered.starts_with(&format!("pid {moved},")),
+        "{how:?}, {agent}: with the spyc the tab leaves ({first_pid}) held at {JAR_STARTED} and \
+         the moved session's spyc ({moved}) running, the agent's call was answered: {answered}"
+    );
+    assert!(
+        refusal_seen,
+        "premise: the proxy reached the spyc the tab leaves through the jar it still holds"
+    );
+    assert_eq!(after, Ok(moved), "{how:?}, {agent}: the call after it");
+}
+
+#[test]
+fn detach_tab_a_call_as_the_moved_sessions_jar_runs_is_the_new_spycs() {
+    a_call_as_the_moved_sessions_jar_runs("claude", Move::Tab);
+}
+
+#[test]
+fn detach_project_a_call_as_the_moved_sessions_jar_runs_is_the_new_spycs() {
+    a_call_as_the_moved_sessions_jar_runs("codex", Move::Project);
+}
+
+/// #2037: a move whose session's jar can't start (where it would be made is
+/// a file, as in `tests/handover_faults.rs`'s `move_kept`), the spyc the tab
+/// is in held at `move.jar-starting`. The agent's call then is answered
+/// "not run" there, and the proxy follows the jar back to it, which refuses
+/// it while the move is under way. Once the jar has failed to start the tab
+/// stays, and that spyc answers the call for the tab, with no error, and the
+/// call after it.
+fn a_call_as_a_move_that_fails_starts(agent: &str, how: Move) {
+    let mut held = a_tab_hosting_paused_at(agent, false, Some(JAR_STARTING));
+    let mut proxy = a_proxy_the_first_spyc_answers(&held);
+    if matches!(how, Move::Project) {
+        open_a_second_project(&held.first, &held.dirs, &held.tab_socket, &mut held.left);
+    }
+    let sessions = held.dirs.runtime.join("spyc/sessions");
+    if sessions.is_dir() {
+        std::fs::remove_dir(&sessions).unwrap();
+    }
+    std::fs::write(&sessions, "").unwrap();
+    let pausing = spyc_held_at(&held.pause, JAR_STARTING);
+    type_the_move(&held, how);
+    let end = standing_at(&held, &pausing, JAR_STARTING);
+    proxy.send(&context_call(3));
+    let (early, refusal_seen) = reply_or_logged(&held, &proxy, REFUSED);
+    drop(end);
+    let answered = context_in(reply_after(&mut proxy, early).as_ref());
+    held.first
+        .eventually("the spyc says the moved session didn't start", || {
+            held.first.shows("didn't start")
+        });
+    let after = context(&mut proxy, 4);
+    let first_pid = held.first.pid();
+    for (which, answered) in [
+        ("the call as it started", &answered),
+        ("the call after it", &after),
+    ] {
+        assert!(
+            answered.starts_with(&format!("pid {first_pid},")) && !answered.contains("pane none"),
+            "{how:?}, {agent}: a move whose session's jar didn't start, {which} was answered: \
+             {answered}"
+        );
+    }
+    still_held(&held);
+    assert!(
+        refusal_seen,
+        "premise: the spyc the tab is in refused the proxy while the move was under way"
+    );
+}
+
+#[test]
+fn detach_tab_that_fails_a_call_as_it_starts_is_the_spyc_it_stays_ins() {
+    a_call_as_a_move_that_fails_starts("claude", Move::Tab);
+}
+
+#[test]
+fn detach_project_that_fails_a_call_as_it_starts_is_the_spyc_it_stays_ins() {
+    a_call_as_a_move_that_fails_starts("codex", Move::Project);
 }
 
 /// A proxy the agent starts as its tab moves (a new session, or `/mcp`
