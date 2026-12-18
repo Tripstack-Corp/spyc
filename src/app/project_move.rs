@@ -787,12 +787,14 @@ pub(super) fn land_carried_status(info: &mut TabInfo, adopted: bool) {
 mod tests {
     use super::*;
 
-    /// #1742, the owner's ruling: a detached session's jar that hasn't
-    /// answered is said so, with how to stop waiting; `:detach` again stops
-    /// it, its worker ends that jar by its pid, and the detach says it
-    /// stopped. The jar here is held at `lock-taken`, so it never answers.
+    /// #1742, the owner's ruling, with #2037's held keys (owner ruling 55): a
+    /// detached session's jar that hasn't answered is said so, with how to
+    /// stop waiting; `^d`, typed while keys are held, stops it, its worker
+    /// ends that jar by its pid, and the detach says it stopped. A `^d`
+    /// before that note is dropped like any key. The jar here is held at
+    /// `lock-taken`, so it never answers.
     #[test]
-    fn a_detached_sessions_jar_that_hasnt_answered_is_stopped_by_detach_again() {
+    fn a_detached_sessions_jar_that_hasnt_answered_is_stopped_by_ctrl_d() {
         let tmp = tempfile::Builder::new()
             .prefix("ms")
             .tempdir_in("/tmp")
@@ -813,18 +815,20 @@ mod tests {
                 0,
                 dir.to_path_buf(),
             );
+            ctrl_d(&mut app);
             let shown = shown_once(&mut app, &["hasn't answered", "didn't start", "runs on as"]);
             assert!(
                 shown.contains("MOVE_NAME's jar hasn't answered")
-                    && shown.contains(":detach again stops waiting"),
-                "the status line didn't say how to stop waiting: {shown:?}"
+                    && shown.contains("^d stops waiting"),
+                "the status line didn't say how to stop waiting, or the ^d before it stopped it: \
+                 {shown:?}"
             );
             let jar: u32 = std::fs::read_to_string(dir.join("jar-pid"))
                 .unwrap()
                 .trim()
                 .parse()
                 .unwrap();
-            super::cmd_detach(&mut app, "project");
+            ctrl_d(&mut app);
             let shown = shown_once(&mut app, &["didn't start", "runs on as"]);
             assert!(
                 shown.contains("stopped waiting for MOVE_NAME's jar"),
@@ -872,8 +876,7 @@ mod tests {
     /// The owner's ruling of 2026-12-10, at `:detach project`: the detached
     /// session's name holds a crash's leftovers, a socket nothing listens at,
     /// with a lock file nothing holds or with none. Its jar starts there;
-    /// held at `lock-taken`, it then hasn't answered, and `:detach` again
-    /// stops it.
+    /// held at `lock-taken`, it then hasn't answered, and `^d` stops it.
     fn detach_project_at_a_dead_socket(lock_file: bool) {
         let tmp = tempfile::Builder::new()
             .prefix("md")
@@ -903,7 +906,7 @@ mod tests {
             );
             let shown = shown_once(&mut app, &["hasn't answered", "didn't start", "runs on as"]);
             if shown.contains("hasn't answered") {
-                super::cmd_detach(&mut app, "project");
+                ctrl_d(&mut app);
                 let _ = shown_once(&mut app, &["didn't start", "runs on as"]);
             }
             assert!(
@@ -921,6 +924,17 @@ mod tests {
     #[test]
     fn a_detached_project_at_a_dead_socket_whose_lock_is_free_starts_its_jar() {
         detach_project_at_a_dead_socket(true);
+    }
+
+    /// `^d` typed while a detached session's jar starts: held, as every key
+    /// is then.
+    fn ctrl_d(app: &mut App) {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let ctrl_d = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL);
+        assert!(
+            app.input_held_for_handover(Some(&ctrl_d)),
+            "a ^d reached spyc while a detached session's jar started"
+        );
     }
 
     /// The status line once it shows any of `said`, as the detached
