@@ -569,6 +569,9 @@ struct Attached {
     tty: Option<PathBuf>,
     /// Its PTY's controlling end, to resize its terminal.
     master: Arc<Mutex<Box<dyn portable_pty::MasterPty + Send>>>,
+    /// Held by its reader before each read: a test that holds it is a
+    /// terminal that has stopped reading.
+    reading: Arc<Mutex<()>>,
 }
 
 impl Attached {
@@ -579,6 +582,12 @@ impl Attached {
     /// [`Self::start`], with `extra` added to spyc's environment, which the
     /// jars it starts inherit.
     fn start_env(dirs: &Dirs, args: &[&str], extra: &[(&str, &Path)]) -> Self {
+        Self::start_program(dirs, Path::new(env!("CARGO_BIN_EXE_spyc")), args, extra)
+    }
+
+    /// `program ARGS` on a PTY of the test's own, as [`Self::start_env`]
+    /// starts spyc.
+    fn start_program(dirs: &Dirs, program: &Path, args: &[&str], extra: &[(&str, &Path)]) -> Self {
         use portable_pty::{CommandBuilder, PtySize, native_pty_system};
         use std::io::Read;
         let pair = native_pty_system()
@@ -589,7 +598,7 @@ impl Attached {
                 pixel_height: 0,
             })
             .unwrap();
-        let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_spyc"));
+        let mut cmd = CommandBuilder::new(program);
         cmd.args(args);
         cmd.cwd(&dirs.project);
         cmd.env_clear();
@@ -609,14 +618,23 @@ impl Attached {
         let tty = pair.master.tty_name();
         let mut reader = pair.master.try_clone_reader().unwrap();
         let master = Arc::new(Mutex::new(pair.master));
+        let gate = Arc::new(Mutex::new(()));
         {
             let (seen, keys) = (Arc::clone(&seen), Arc::clone(&keys));
             let held = Arc::clone(&master);
+            let gate = Arc::clone(&gate);
             std::thread::spawn(move || {
                 let _master = held;
                 let _reading = reading;
                 let mut buf = [0u8; 8192];
-                while let Ok(n) = reader.read(&mut buf) {
+                loop {
+                    drop(
+                        gate.lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner),
+                    );
+                    let Ok(n) = reader.read(&mut buf) else {
+                        break;
+                    };
                     if n == 0 {
                         break;
                     }
@@ -638,7 +656,15 @@ impl Attached {
             read_out,
             tty,
             master,
+            reading: gate,
         }
+    }
+
+    /// Stop reading its terminal, as an SSH client stopped or a computer
+    /// asleep stops, until what this returns is dropped. What its program
+    /// writes waits in its PTY, then in the program's write.
+    fn stop_reading(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.reading.lock().unwrap()
     }
 
     /// Resize its terminal, as a window resized.
@@ -2572,3 +2598,6 @@ fn a_session_jar_killed_while_its_spyc_waits_starts_nothing_twice() {
     );
     drop(held);
 }
+
+#[path = "session_jar/stalled.rs"]
+mod stalled;
