@@ -2113,6 +2113,18 @@ mod tests {
         spycs.join().expect("the stand-in spycs end")
     }
 
+    /// The proxy's lines on `from_proxy`, read onto `read` up to its answer
+    /// to the request `id`.
+    fn read_to_answer(from_proxy: &mut BufReader<UnixStream>, read: &mut Vec<Value>, id: &Value) {
+        use std::io::BufRead as _;
+        while answers_to(read, id).is_empty() {
+            let mut line = String::new();
+            let n = from_proxy.read_line(&mut line).expect("the proxy's output");
+            assert!(n > 0, "the proxy ended before answering {id}: {read:#?}");
+            read.push(serde_json::from_str(&line).expect("the proxy writes JSON"));
+        }
+    }
+
     /// How many `initialize`s `heard` holds.
     fn initializes(heard: &[Value]) -> usize {
         heard.iter().filter(|m| m["method"] == "initialize").count()
@@ -2136,29 +2148,55 @@ mod tests {
         let (first, server_side) = UnixStream::pair().unwrap();
         let first_spyc = std::thread::spawn(move || refuses_and_goes(server_side));
         let spycs = refused_then_served(listener);
-        let stdin: String = [
+        let (mut agent, stdin) = UnixStream::pair().unwrap();
+        let (stdout, from_proxy) = UnixStream::pair().unwrap();
+        let proxy = {
+            let (dir, socket) = (dir.path().to_path_buf(), jar.socket.clone());
+            std::thread::spawn(move || {
+                // A wait the second look at the jar falls well inside.
+                crate::state::with_state_root(&dir, || {
+                    super::super::server::proxy_following(
+                        BufReader::new(stdin),
+                        stdout,
+                        first,
+                        (None, None, Some(&socket)),
+                        Duration::from_secs(5),
+                    )
+                })
+                .unwrap();
+            })
+        };
+        for msg in [
             json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}}),
             json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
-        ]
-        .iter()
-        .map(|m| m.to_string() + "\n")
-        .collect();
-        let mut stdout = Vec::new();
-        // A wait the second look at the jar falls well inside.
-        crate::state::with_state_root(dir.path(), || {
-            super::super::server::proxy_following(
-                std::io::Cursor::new(stdin),
-                &mut stdout,
-                first,
-                (None, None, Some(&jar.socket)),
-                Duration::from_secs(5),
-            )
-        })
-        .unwrap();
-        let read = agent_read(&stdout);
+        ] {
+            writeln!(agent, "{msg}").expect("the agent's line");
+        }
+        let mut from_proxy = BufReader::new(from_proxy);
+        let mut read = Vec::new();
+        read_to_answer(&mut from_proxy, &mut read, &json!(0));
+        // The agent's input ends once the spyc with the pane has answered a
+        // later request, so what the agent sent before it has reached that
+        // spyc: the proxy ends with its input and lets go what it hasn't
+        // written (#2172).
+        let ping = json!({"jsonrpc": "2.0", "id": 1, "method": "ping"});
+        writeln!(agent, "{ping}").expect("the agent's line");
+        read_to_answer(&mut from_proxy, &mut read, &json!(1));
+        agent
+            .shutdown(std::net::Shutdown::Write)
+            .expect("the agent's input ends");
+        proxy.join().expect("the proxy ends");
+        let mut rest = Vec::new();
+        std::io::Read::read_to_end(&mut from_proxy, &mut rest).expect("the proxy's output");
+        read.extend(agent_read(&rest));
         let heard = ended_at(&mcp, spycs);
         let first_heard = first_spyc.join().expect("the first spyc ends");
         assert_eq!(initializes(&first_heard), 1, "premise: {first_heard:#?}");
+        let pong = answers_to(&read, &json!(1));
+        assert!(
+            pong.len() == 1 && pong[0].get("result").is_some(),
+            "premise, the spyc with the pane answered the ping: {read:#?}"
+        );
         let init = answers_to(&read, &json!(0));
         assert_eq!(init.len(), 1, "{read:#?}");
         assert!(
