@@ -332,6 +332,54 @@ fn a_detached_start_that_fails_says_why_on_its_one_line() {
     );
 }
 
+/// A detached start whose reader has gone before its ready line, as when
+/// the ssh link drops, exits 1 and never panics. Its jar runs on, where
+/// `probe` and a connect find it: spyc chose its socket and token.
+#[test]
+fn a_detached_start_whose_reader_has_gone_exits_1() {
+    let pause = Pause::new(&["lock-taken"]);
+    let dir = socket_dir();
+    let socket = dir.path().join("j.sock");
+    let start_at = dir.path().join("start");
+    std::fs::write(&start_at, start(&socket, None, &["/bin/cat"]).encode())
+        .expect("write the start");
+    let binary = env!("CARGO_BIN_EXE_spyc-jar");
+    warm(binary);
+    let mut command = Command::new(binary);
+    test_jars::tie(&mut command);
+    let mut started = command
+        .env_remove("RUST_BACKTRACE")
+        .env_remove("RUST_LIB_BACKTRACE")
+        .envs(pause.env())
+        .args(["--wire", "1", "--detach"])
+        .stdin(std::fs::File::open(&start_at).expect("open the start"))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .fork_spawn()
+        .expect("run the detached start");
+    let held = pause.reached("lock-taken");
+    let jar = match spyc_jar::lock::holder(&socket) {
+        spyc_jar::lock::Holder::Held(pid) => pid,
+        other => panic!("the jar holds its lock: {other:?}"),
+    };
+    let _end = EndByPid(vec![jar]);
+    // The reader's end of the start's output gone before its line.
+    drop(started.stdout.take());
+    drop(held);
+    let mut errors = String::new();
+    let _ = std::io::Read::read_to_string(
+        &mut started.stderr.take().expect("its errors"),
+        &mut errors,
+    );
+    let status = started.wait().expect("wait for the detached start");
+    let program: u32 = spyc_jar::client::describe(&socket)
+        .map(|fields| field(&fields, "program_pid").parse().unwrap_or(0))
+        .unwrap_or(0);
+    let _end_program = EndByPid(vec![program]);
+    assert!(!errors.contains("panicked"), "it panicked: {errors}");
+    assert_eq!(status.code(), Some(1), "{status:?}: {errors}");
+}
+
 /// #2182: `owner_spyc`, which spyc owns the jar in that spyc's own word,
 /// is the owner's and goes with it, as `owner_mcp` does: a spyc that takes
 /// the jar next is never named by the last one's word before it gives its
