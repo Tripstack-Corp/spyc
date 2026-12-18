@@ -2136,6 +2136,8 @@ mod program_start;
 mod record;
 #[path = "jar_process/release.rs"]
 mod release;
+#[path = "jar_process/remote.rs"]
+mod remote;
 #[cfg(target_os = "macos")]
 #[path = "jar_process/rewritten.rs"]
 mod rewritten;
@@ -2145,8 +2147,6 @@ mod room;
 mod upgrade_claim;
 #[path = "jar_process/upgrade_states.rs"]
 mod upgrade_states;
-#[path = "jar_process/remote.rs"]
-mod remote;
 
 // The review's probes, as requirements. A jar can't be wedged by a client
 // that stops reading or a program that stops reading (finding 4), nor held by
