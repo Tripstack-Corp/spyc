@@ -1415,3 +1415,102 @@ fn a_take_over_asks_its_jars_off_spycs_loop() {
         assert!(restored(&app), "the take-over never restored the session");
     });
 }
+
+/// Session 1 saved elsewhere, the jar of its first tab stopped and the
+/// second answering, and `t` on it: the take-over waits on the stopped jar.
+/// The app, the app the tabs were crashed from, and the stopped jar's pid.
+fn taking_over_a_stopped_jar(dir: &std::path::Path) -> (App, App, i32) {
+    let (first, jars) = crashed_jars(dir, 2);
+    let mut app = super::jar_start::jar_app(
+        dir,
+        super::jar_start::built_jar(),
+        crate::pane::jar::place::HOLD,
+    );
+    let saved: Vec<_> = jars
+        .iter()
+        .map(|(id, s, _)| elsewhere::tab("cat", crate_root(), id, s))
+        .collect();
+    elsewhere::save_with(1, "ELSEWHERE_TEST", crate_root(), saved);
+    send_signal(jars[0].2, rustix::process::Signal::STOP);
+    app.show_session_picker();
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Char('t'));
+    let said = app.flash_text().map_or_default(str::to_string);
+    assert!(
+        said.contains("checking") && !restored(&app),
+        "premise: the take-over waits on the stopped jar: {said:?}"
+    );
+    (app, first, jars[0].2)
+}
+
+/// The jar sockets of the tabs of `app`'s project in view.
+fn tab_sockets(app: &mut App) -> Vec<std::path::PathBuf> {
+    if app.runtime.project_mut().pane_tabs.is_none() {
+        return Vec::new();
+    }
+    super::jar_start::tabs(app)
+        .tabs()
+        .iter()
+        .filter_map(|t| t.pane.jar_socket().map(std::path::Path::to_path_buf))
+        .collect()
+}
+
+/// #2037 at #1848's take-over (refuter 9): while a take-over waits on its
+/// jars, `^a c` and a command, as a person opens a tab, open none that the
+/// restore then ends: a restore ends no tab it didn't make.
+#[test]
+fn a_take_over_ends_no_tab_it_didnt_make() {
+    let dir = super::jar_start::short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let (mut app, _first, stopped) = taking_over_a_stopped_jar(dir.path());
+        let _ = app.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL));
+        press(&mut app, KeyCode::Char('c'));
+        if let crate::app::Mode::Prompting(p) = &mut app.state.mode
+            && matches!(p.kind, crate::app::PromptKind::PaneNewTabCmd { .. })
+        {
+            "cat".clone_into(&mut p.buffer);
+            if let Some(editor) = p.editor.as_mut() {
+                editor.set_content("cat");
+            }
+        }
+        press(&mut app, KeyCode::Enter);
+        if app.runtime.project_mut().pane_tabs.is_some() {
+            super::jar_start::land(&mut app);
+        }
+        let opened = tab_sockets(&mut app);
+        send_signal(stopped, rustix::process::Signal::CONT);
+        settle_pick(&mut app);
+        settle_tabs(&mut app);
+        let said = app.flash_text().map_or_default(str::to_string);
+        assert!(restored(&app), "the take-over never restored the session: {said:?}");
+        let now = tab_sockets(&mut app);
+        for socket in &opened {
+            assert!(
+                now.contains(socket),
+                "the take-over's restore ended the tab opened while it checked its jars ({}): \
+                 {said:?}",
+                socket.display()
+            );
+        }
+    });
+}
+
+/// #2037 at #1848's take-over (refuter 9): closing what a take-over waits in
+/// drops it, and says so, and that `spyc -r` restores it: its record is this
+/// spyc's already.
+#[test]
+fn a_dropped_take_over_says_spyc_r_restores_it() {
+    let dir = super::jar_start::short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let (mut app, _first, stopped) = taking_over_a_stopped_jar(dir.path());
+        press(&mut app, KeyCode::Esc);
+        let said = app.flash_text().map_or_default(str::to_string);
+        let dropped = app.state.pending_sessions.is_none();
+        send_signal(stopped, rustix::process::Signal::CONT);
+        assert!(
+            said.contains("dropped") && said.contains("spyc -r"),
+            "a dropped take-over doesn't say so, or that `spyc -r` restores it: {said:?}"
+        );
+        assert!(dropped, "the take-over said it was dropped, and wasn't: {said:?}");
+    });
+}
