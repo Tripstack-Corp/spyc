@@ -4,7 +4,7 @@
 //! this spyc holds is never offered, and the look is made once.
 
 use super::jar_start::{
-    built_jar, end, eventually, jar_app, jar_says, land, live_tab, short_dir, tabs,
+    built_jar, end, eventually, jar_app, jar_says, land, live_tab, short_dir, shows, tabs,
 };
 use super::*;
 use crate::fork_lock::Fork;
@@ -15,6 +15,21 @@ use std::path::Path;
 fn left_by_a_crash(dir: &Path) -> (i32, std::path::PathBuf) {
     let mut first = jar_app(dir, built_jar(), crate::pane::jar::place::HOLD);
     let program = live_tab(&mut first, dir);
+    (program, crash(first))
+}
+
+/// A tab running `program` in `dir`, left by a crash of its spyc as
+/// [`left_by_a_crash`] leaves one: its jar's socket.
+fn tab_left_by_a_crash(dir: &Path, program: &str) -> std::path::PathBuf {
+    let mut first = jar_app(dir, built_jar(), crate::pane::jar::place::HOLD);
+    assert!(first.open_pane_tab_in(program, dir));
+    land(&mut first);
+    crash(first)
+}
+
+/// `first` crashes, its tab's jar and program running on, the jar told what
+/// it holds: that jar's socket.
+fn crash(mut first: App) -> std::path::PathBuf {
     let socket = tabs(&mut first)
         .active()
         .jar_socket()
@@ -34,7 +49,7 @@ fn left_by_a_crash(dir: &Path) -> (i32, std::path::PathBuf) {
     eventually("the jar hears its owner go", || {
         jar_says(&socket, "owner").is_some_and(|o| o.starts_with("none"))
     });
-    (program, socket)
+    socket
 }
 
 /// Look for jars no spyc owns, as the loop does once startup settles, and
@@ -57,7 +72,66 @@ fn offering(app: &App) -> bool {
 }
 
 fn asking_to_end(app: &App) -> bool {
-    matches!(&app.state.mode, Mode::Prompting(p) if matches!(p.kind, PromptKind::OrphanJarsDiscard))
+    matches!(&app.state.mode, Mode::Prompting(p) if matches!(p.kind, PromptKind::OrphanJarsDiscard { .. }))
+}
+
+/// A jar no spyc owns named `name`, as a look reports it, its program
+/// `ended` or still running; nothing answers at its socket in `dir`.
+fn reported(dir: &Path, name: &str, ended: bool) -> crate::pane::jar::orphans::Orphan {
+    crate::pane::jar::orphans::Orphan {
+        socket: dir.join(format!("{name}.sock")),
+        is: "pane".into(),
+        label: name.into(),
+        command: "make".into(),
+        program: String::new(),
+        agent: String::new(),
+        project: String::new(),
+        project_home: String::new(),
+        pane_id: String::new(),
+        cwd: String::new(),
+        cwd_gone: false,
+        ended,
+        held_by: None,
+    }
+}
+
+/// `found` offered, as a look lands it, and `d` typed there.
+fn asked_to_discard(app: &mut App, found: Vec<crate::pane::jar::orphans::Orphan>) {
+    app.runtime.orphan_results.land(found);
+    assert!(app.apply_orphan_jars());
+    assert!(offering(app), "nothing offered");
+    drawn(app);
+    typed(app, 'd');
+    assert!(asking_to_end(app), "premise: `d` asks");
+}
+
+/// `n` at the question, back to the offer, then `Esc` there.
+fn leave(app: &mut App) {
+    drawn(app);
+    typed(app, 'n');
+    drawn(app);
+    app.runtime
+        .inputs_read
+        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    app.runtime.inputs_handled += 1;
+    app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
+        .unwrap();
+    assert!(!offering(app), "premise: `Esc` leaves them");
+}
+
+/// The frame drawn now, a row a line.
+fn on_screen(app: &mut App) -> String {
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 32)).unwrap();
+    terminal.draw(|f| app.render(f)).unwrap();
+    let buf = terminal.backend().buffer().clone();
+    (0..buf.area.height)
+        .map(|y| {
+            (0..buf.area.width)
+                .map(|x| buf.cell((x, y)).map_or(" ", |c| c.symbol()))
+                .collect::<String>()
+                + "\n"
+        })
+        .collect()
 }
 
 /// What is up now drawn, as the loop draws a frame.
@@ -115,6 +189,196 @@ fn a_jar_no_spyc_owns_is_offered_and_restored_as_its_tab() {
         );
         assert!(!app.settle_orphan_jars(), "the look is made once");
         end(&mut app);
+    });
+}
+
+/// #2131, the owner's ruling: a jar whose program ended with no spyc there
+/// is restored as a tab showing the program's last screen and how it
+/// exited. Its exit is collected once, as a live tab's is, so its jar ends,
+/// and `^a R` there starts the program again.
+#[test]
+fn a_jar_whose_program_ended_is_restored_as_a_tab_showing_its_end() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let (starts, fifo) = (dir.path().join("starts"), dir.path().join("fifo"));
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&fifo)
+                .fork_status()
+                .unwrap()
+                .success()
+        );
+        let program = format!(
+            "sh -c 'echo $$ >> {}; read line < {}; echo \"said $line\"; exit 3'",
+            starts.display(),
+            fifo.display()
+        );
+        let socket = tab_left_by_a_crash(dir.path(), &program);
+        let started = || std::fs::read_to_string(&starts).map_or(0, |s| s.lines().count());
+        eventually("its program started", || started() == 1);
+        // The program ends with no spyc there; its jar keeps the exit.
+        let told = std::thread::spawn(move || std::fs::write(fifo, "goodbye\n"));
+        eventually("its jar keeps its program's exit", || {
+            jar_says(&socket, "exit").is_some()
+        });
+        told.join().unwrap().unwrap();
+
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        look(&mut app);
+        assert!(offering(&app), "spyc offers the jar back");
+        drawn(&mut app);
+        typed(&mut app, 'r');
+        land(&mut app);
+        shows(&mut app, "said goodbye");
+        let mut label = String::new();
+        eventually("the tab to mark its program's end", || {
+            app.drain_pane_output();
+            tabs(&mut app).mark_exited();
+            tabs(&mut app)
+                .active_info()
+                .label
+                .as_given(crate::pane::tabs::AsGiven::ForTest)
+                .clone_into(&mut label);
+            label.contains("[exited")
+        });
+        assert!(
+            label.ends_with("[exited 3]"),
+            "the tab doesn't say how its program exited: {label}"
+        );
+        eventually("its jar ends once its exit is collected", || {
+            !socket.exists()
+        });
+        assert_eq!(started(), 1, "restoring it started the program again");
+
+        app.restart_active_tab();
+        assert!(
+            !matches!(&app.state.mode, Mode::Prompting(_)),
+            "`^a R` asks first on a tab whose program has ended"
+        );
+        eventually("`^a R` starts the program again", || {
+            app.apply_pane_starts();
+            started() == 2
+        });
+        end(&mut app);
+    });
+}
+
+/// #2131: the question whether to end the programs of jars no spyc owns
+/// counts only those still running, and names a jar whose program has ended
+/// apart, as ended: it holds nothing to end. Discarded, that jar goes too.
+#[test]
+fn the_question_to_end_them_counts_only_programs_still_running() {
+    use crate::pane::jar::orphans::Orphan;
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let orphan = |name: &str, ended| reported(dir.path(), name, ended);
+        let asked = |app: &App| {
+            if let Mode::Prompting(p) = &app.state.mode {
+                p.prefix.clone()
+            } else {
+                String::new()
+            }
+        };
+        let ask_to_end = |app: &mut App, found: Vec<Orphan>| {
+            asked_to_discard(app, found);
+            asked(app)
+        };
+
+        let yes = |app: &mut App| {
+            drawn(app);
+            app.runtime
+                .inputs_read
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            app.runtime.inputs_handled += 1;
+            let fx = app.handle_key(key('Y')).unwrap();
+            (fx, app.flash_text().unwrap_or_default().to_string())
+        };
+
+        let running = ask_to_end(&mut app, vec![orphan("build", false)]);
+        assert!(
+            running.starts_with("End 1 program(s) no spyc owns: build"),
+            "{running}"
+        );
+        assert!(!running.contains("ended"), "{running}");
+        leave(&mut app);
+        assert_eq!(
+            app.flash_text().unwrap_or_default(),
+            "jars: left running (spyc --jars lists them)"
+        );
+
+        let mixed = ask_to_end(&mut app, vec![orphan("build", false), orphan("test", true)]);
+        assert!(
+            mixed.starts_with("End 1 program(s) no spyc owns: build"),
+            "an ended program is counted among those to end: {mixed}"
+        );
+        assert!(
+            !mixed.contains("build, test"),
+            "an ended program is named among those to end: {mixed}"
+        );
+        assert!(
+            mixed.contains(" The jar whose program has ended goes too: test."),
+            "the ended one isn't named as ended, in words for one: {mixed}"
+        );
+        let (_, said) = yes(&mut app);
+        assert!(
+            said.starts_with("jars: ending 1 program(s) no spyc owned"),
+            "`Y` counts what the question didn't: {said}"
+        );
+
+        let two = ask_to_end(
+            &mut app,
+            vec![
+                orphan("build", false),
+                orphan("test", true),
+                orphan("lint", true),
+            ],
+        );
+        assert!(
+            two.contains(" The 2 jars whose programs have ended go too: test, lint."),
+            "{two}"
+        );
+        leave(&mut app);
+        assert_eq!(
+            app.flash_text().unwrap_or_default(),
+            "jars: left as they are (spyc --jars lists them)",
+            "`Esc` says only that a program still runs"
+        );
+
+        let ended = ask_to_end(&mut app, vec![orphan("test", true)]);
+        assert!(
+            !ended.contains("End "),
+            "asked to end a program that has ended: {ended}"
+        );
+        assert!(
+            ended.starts_with("Discard the jar no spyc owns whose program has ended: test?"),
+            "{ended}"
+        );
+        leave(&mut app);
+        let left = app.flash_text().unwrap_or_default().to_string();
+        assert!(
+            left.starts_with("jars: ") && !left.contains("running"),
+            "`Esc` says a program that has ended runs: {left}"
+        );
+
+        ask_to_end(&mut app, vec![orphan("test", true), orphan("lint", true)]);
+        let (_, said) = yes(&mut app);
+        assert_eq!(
+            said, "jars: discarding the 2 jars no spyc owned whose programs had ended",
+            "`Y` doesn't count the jars it discards, in words for several"
+        );
+
+        ask_to_end(&mut app, vec![orphan("test", true)]);
+        let (fx, said) = yes(&mut app);
+        let gone = [dir.path().join("test.sock")];
+        assert!(
+            matches!(fx.as_slice(), [Effect::DiscardOrphanJars { sockets }] if *sockets == gone),
+            "the ended program's jar isn't discarded: {fx:?}"
+        );
+        assert!(
+            said.starts_with("jars: discarding the jar") && !said.contains("ending"),
+            "`Y` says it ends a program that has ended: {said}"
+        );
     });
 }
 
@@ -580,4 +844,77 @@ fn a_jar_a_stopped_spyc_holds_is_named_and_never_ended() {
 /// The offer is up again, naming the held jar.
 fn asking_again(app: &App, asked: &impl Fn(&App) -> String) -> bool {
     offering(app) && asked(app).contains("held by spyc 4242")
+}
+
+/// #2131: the question `d` asks when every program has ended, as drawn:
+/// its frame, title and answers, offers to end nothing, and its title says
+/// what its text asks, of one jar or several.
+#[test]
+fn the_question_about_ended_jars_offers_to_end_nothing_on_screen() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        for (found, title) in [
+            (
+                vec![reported(dir.path(), "test", true)],
+                "discard the jar? ",
+            ),
+            (
+                vec![
+                    reported(dir.path(), "test", true),
+                    reported(dir.path(), "lint", true),
+                ],
+                "discard jars? ",
+            ),
+        ] {
+            asked_to_discard(&mut app, found);
+            let shown = on_screen(&mut app);
+            assert!(
+                shown.contains("┌ spyc — "),
+                "premise: the question about the ended jar is drawn:\n{shown}"
+            );
+            assert!(
+                !shown.contains("end their programs") && !shown.contains("ends them"),
+                "the question about jars whose programs have ended offers to end them:\n{shown}"
+            );
+            assert!(
+                shown.contains(&format!("┌ spyc — {title}"))
+                    && shown.contains("[Y] shift-y discards"),
+                "the title doesn't say what the question asks ({title}):\n{shown}"
+            );
+            leave(&mut app);
+        }
+    });
+}
+
+/// #2131: the question `d` asks while a program still runs, as drawn,
+/// offers to end it, whether a jar whose program has ended is offered with
+/// it or not.
+#[test]
+fn the_question_about_a_running_program_offers_to_end_it_on_screen() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        for found in [
+            vec![reported(dir.path(), "build", false)],
+            vec![
+                reported(dir.path(), "build", false),
+                reported(dir.path(), "test", true),
+            ],
+        ] {
+            let jars = found.len();
+            asked_to_discard(&mut app, found);
+            let shown = on_screen(&mut app);
+            assert!(
+                shown.contains("┌ spyc — end their programs? ")
+                    && shown.contains("[Y] shift-y ends them"),
+                "the question to end a program still running ({jars} jar(s)) doesn't say so:\n{shown}"
+            );
+            assert!(
+                !shown.contains("discard jars") && !shown.contains("shift-y discards"),
+                "the question to end a program still running ({jars} jar(s)) asks only to discard:\n{shown}"
+            );
+            leave(&mut app);
+        }
+    });
 }

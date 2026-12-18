@@ -8,7 +8,7 @@ use ratatui::Frame;
 
 use crossterm::event::KeyCode;
 
-use crate::app::{App, Mode, PromptKind};
+use crate::app::{App, Mode, OrphanDiscard, PromptKind};
 
 /// A consent pop-up's answer: its key as drawn, its word, and the key it
 /// stands for.
@@ -44,11 +44,33 @@ const fn consent_frame(kind: &PromptKind) -> Option<(&'static str, u16, &'static
                 ("[Esc] ", "not now", KeyCode::Esc),
             ],
         ),
-        PromptKind::OrphanJarsDiscard => (
+        PromptKind::OrphanJarsDiscard {
+            asks: OrphanDiscard::Programs,
+        } => (
             " spyc — end their programs? ",
             90,
             &[
                 ("[Y] ", "shift-y ends them     ", KeyCode::Char('Y')),
+                ("[n] ", "no", KeyCode::Char('n')),
+            ],
+        ),
+        PromptKind::OrphanJarsDiscard {
+            asks: OrphanDiscard::Jar,
+        } => (
+            " spyc — discard the jar? ",
+            90,
+            &[
+                ("[Y] ", "shift-y discards     ", KeyCode::Char('Y')),
+                ("[n] ", "no", KeyCode::Char('n')),
+            ],
+        ),
+        PromptKind::OrphanJarsDiscard {
+            asks: OrphanDiscard::Jars,
+        } => (
+            " spyc — discard jars? ",
+            90,
+            &[
+                ("[Y] ", "shift-y discards     ", KeyCode::Char('Y')),
                 ("[n] ", "no", KeyCode::Char('n')),
             ],
         ),

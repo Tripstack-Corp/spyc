@@ -201,10 +201,24 @@ pub enum PromptKind {
         Box<crate::state::sessions::Manifest>,
         Box<crate::state::sessions::claim::Shown>,
     ),
-    /// `d` at [`Self::OrphanJars`]: end their programs? Only `Y`, shift-y,
-    /// does, which no word typed by accident gives; any other key goes back to
-    /// the offer.
-    OrphanJarsDiscard,
+    /// `d` at [`Self::OrphanJars`]: end their programs, or, with every
+    /// program ended, discard their jars? `asks` says which, for its title.
+    /// Only `Y`, shift-y, does, which no word typed by accident gives; any
+    /// other key goes back to the offer.
+    OrphanJarsDiscard {
+        asks: OrphanDiscard,
+    },
+}
+
+/// What `d`'s question about jars no spyc owns asks (#2131), told by the
+/// helper that words it, so its title agrees with its text.
+pub enum OrphanDiscard {
+    /// End the programs still running; a jar whose program has ended goes too.
+    Programs,
+    /// Discard the one jar, its program ended.
+    Jar,
+    /// Discard several jars, their programs ended.
+    Jars,
 }
 
 impl PromptKind {
@@ -218,7 +232,7 @@ impl PromptKind {
                 | Self::ProjectTabsConsent { .. }
                 | Self::JarlessFallback
                 | Self::OrphanJars
-                | Self::OrphanJarsDiscard
+                | Self::OrphanJarsDiscard { .. }
         )
     }
 

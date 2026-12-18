@@ -7,7 +7,12 @@
 //! capture as a background task, or to discard them (`d`), ending their
 //! programs, which it asks about again (`PromptKind::OrphanJarsDiscard`): only
 //! `Y`, shift-y, there ends them. Not now leaves them running, for `spyc
-//! --jars` to list. A jar a running spyc's saved session lists is that
+//! --jars` to list. A jar whose program has ended is named as ended
+//! (#2131): restored, its tab takes the jar back as any other, so it shows
+//! the program's last screen and its exit, which the tab's link collects as
+//! a live tab's, and the jar ends; the question whether to end them counts
+//! only programs still running, and with none running asks whether to
+//! discard their jars. A jar a running spyc's saved session lists is that
 //! spyc's, stopped past its lease (#1793): it is named as held by that spyc,
 //! not answering, and is neither restored nor discarded here.
 //!
@@ -36,7 +41,7 @@ use crate::pane::jar::orphans::Orphan;
 use crate::state::sessions::{AgentKind, Manifest, SavedTab, SavedTask};
 
 use super::landing::spawn_worker;
-use super::{App, Effect, Mode, Prompt, PromptKind, Wake};
+use super::{App, Effect, Mode, OrphanDiscard, Prompt, PromptKind, Wake};
 
 /// Where this session's look for jars no spyc owns is.
 #[derive(Default)]
@@ -235,7 +240,7 @@ impl App {
         let up = matches!(
             &self.state.mode,
             Mode::Prompting(p)
-                if matches!(p.kind, PromptKind::OrphanJars | PromptKind::OrphanJarsDiscard)
+                if matches!(p.kind, PromptKind::OrphanJars | PromptKind::OrphanJarsDiscard { .. })
         );
         if up && self.runtime.orphan_jars.shown_after.is_none() {
             self.runtime.orphan_jars.shown_after = Some(inputs_seen);
@@ -252,7 +257,7 @@ impl App {
     }
 
     /// The answer: `r` restores them, `d` (lowercase: caps lock gives `D`)
-    /// asks whether to end their programs, `Esc` leaves them running, and any other key asks again. A
+    /// asks whether to end their programs, `Esc` leaves them as they are, and any other key asks again. A
     /// key typed before the pop-up appeared answers nothing.
     pub(in crate::app) fn handle_orphan_jars_key(&mut self, key: KeyEvent) -> Vec<Effect> {
         if !self.typed_after_the_ask() {
@@ -271,22 +276,19 @@ impl App {
                     .flash_info(format!("jars: taking back {n} no spyc owned"));
             }
             KeyCode::Char('d') => {
-                let found = &self.runtime.orphan_jars.found;
-                let names: Vec<String> = found.iter().map(described).collect();
-                let text = format!(
-                    "End {} program(s) no spyc owns: {}? Their jars end with them, and what \
-                     they were doing is lost. Y (shift-y) ends them; any other key doesn't.",
-                    found.len(),
-                    names.join(", ")
-                );
-                self.ask_about_orphans(PromptKind::OrphanJarsDiscard, text);
+                let (asks, text) = discard_text(&self.runtime.orphan_jars.found);
+                self.ask_about_orphans(PromptKind::OrphanJarsDiscard { asks }, text);
             }
             KeyCode::Esc => {
                 self.state.mode = Mode::Normal;
+                let left = if self.runtime.orphan_jars.found.iter().any(|o| o.ended) {
+                    "jars: left as they are (spyc --jars lists them)"
+                } else {
+                    "jars: left running (spyc --jars lists them)"
+                };
                 self.runtime.orphan_jars.found.clear();
                 self.runtime.orphan_jars.held.clear();
-                self.state
-                    .flash_info("jars: left running (spyc --jars lists them)");
+                self.state.flash_info(left);
             }
             _ => {}
         }
@@ -310,8 +312,7 @@ impl App {
         self.state.mode = Mode::Normal;
         let found = std::mem::take(&mut self.runtime.orphan_jars.found);
         self.runtime.orphan_jars.held.clear();
-        self.state
-            .flash_info(format!("jars: ending {} no spyc owned", found.len()));
+        self.state.flash_info(discard_flash(&found));
         // C13: ending them is the executor's.
         vec![Effect::DiscardOrphanJars {
             sockets: found.into_iter().map(|o| o.socket).collect(),
@@ -412,7 +413,8 @@ fn held_by_sessions(saved: &[(Manifest, bool)]) -> HashSet<PathBuf> {
 }
 
 /// The offer of `found`, naming those `held` by a running spyc: it says
-/// their programs still run only when none of them has ended (#2050).
+/// their programs still run only when none of them has ended (#2050), and
+/// offers to end them only while one runs (#2131).
 fn offer_text(found: &[Orphan], held: &[Orphan]) -> String {
     let names: Vec<String> = found.iter().map(described).collect();
     let held: Vec<String> = held.iter().map(described).collect();
@@ -421,16 +423,91 @@ fn offer_text(found: &[Orphan], held: &[Orphan]) -> String {
     } else {
         format!(" Left to their spyc: {}.", held.join(", "))
     };
-    let (running, ending) = if found.iter().any(|o| o.ended) {
-        ("", "ending any program still running")
+    let (running, ending) = if found.iter().all(|o| o.ended) {
+        ("", "")
+    } else if found.iter().any(|o| o.ended) {
+        ("", ", ending any program still running")
     } else {
-        (", their programs still running", "ending their programs")
+        (", their programs still running", ", ending their programs")
     };
     format!(
-        "{} jar(s) no spyc owns{running}: {}. Restore them here, or discard them, {ending}?{left}",
+        "{} jar(s) no spyc owns{running}: {}. Restore them here, or discard them{ending}?{left}",
         found.len(),
         names.join(", ")
     )
+}
+
+/// The question whether to discard `found`, and what it asks, for its title:
+/// it counts only the programs still running, which a discard ends, and
+/// names apart the jars whose programs have ended, which hold nothing to end
+/// (#2131).
+fn discard_text(found: &[Orphan]) -> (OrphanDiscard, String) {
+    let (ended, running): (Vec<&Orphan>, Vec<&Orphan>) = found.iter().partition(|o| o.ended);
+    let names = |list: &[&Orphan]| list.iter().map(|o| named(o)).collect::<Vec<_>>().join(", ");
+    if running.is_empty() {
+        return match ended.as_slice() {
+            [one] => (
+                OrphanDiscard::Jar,
+                format!(
+                    "Discard the jar no spyc owns whose program has ended: {}? What it shows \
+                     and how its program ended are lost. Y (shift-y) discards it; any other key \
+                     doesn't.",
+                    named(one)
+                ),
+            ),
+            many => (
+                OrphanDiscard::Jars,
+                format!(
+                    "Discard the {} jars no spyc owns whose programs have ended: {}? What they \
+                     show and how their programs ended are lost. Y (shift-y) discards them; any \
+                     other key doesn't.",
+                    many.len(),
+                    names(many)
+                ),
+            ),
+        };
+    }
+    let ended = match ended.as_slice() {
+        [] => String::new(),
+        [one] => format!(" The jar whose program has ended goes too: {}.", named(one)),
+        many => format!(
+            " The {} jars whose programs have ended go too: {}.",
+            many.len(),
+            names(many)
+        ),
+    };
+    (
+        OrphanDiscard::Programs,
+        format!(
+            "End {} program(s) no spyc owns: {}? Their jars end with them, and what they were \
+             doing is lost.{ended} Y (shift-y) ends them; any other key doesn't.",
+            running.len(),
+            names(&running)
+        ),
+    )
+}
+
+/// What `Y` says it does with `found`: it counts what the question counted,
+/// the programs it ends, and the jars whose programs had ended apart.
+fn discard_flash(found: &[Orphan]) -> String {
+    let ended = found.iter().filter(|o| o.ended).count();
+    let running = found.len() - ended;
+    let jars = match ended {
+        1 => "the jar".to_string(),
+        n => format!("the {n} jars"),
+    };
+    let whose = if ended == 1 {
+        "whose program had ended"
+    } else {
+        "whose programs had ended"
+    };
+    match (running, ended) {
+        (0, _) => format!("jars: discarding {jars} no spyc owned {whose}"),
+        (n, 0) => format!("jars: ending {n} program(s) no spyc owned"),
+        (n, _) => {
+            format!("jars: ending {n} program(s) no spyc owned, and discarding {jars} {whose}")
+        }
+    }
 }
 
 /// An orphan as the pop-up names it: one whose program has ended says so,
@@ -662,6 +739,34 @@ mod tests {
         assert!(
             one_ended.starts_with("2 jar(s) no spyc owns: "),
             "{one_ended}"
+        );
+    }
+
+    /// #2131: an offer whose jars' programs have all ended offers to end
+    /// none of them.
+    #[test]
+    fn an_offer_of_programs_that_have_ended_offers_to_end_none() {
+        let ended = Orphan {
+            ended: true,
+            ..orphan("test", "make test", "", "")
+        };
+        let offer = offer_text(std::slice::from_ref(&ended), &[]);
+        assert!(!offer.contains("ending"), "{offer}");
+        assert!(offer.contains("test, its program ended"), "{offer}");
+    }
+
+    /// #2131: an offer of a jar whose program has ended beside one whose
+    /// program still runs says that discarding them ends that program.
+    #[test]
+    fn an_offer_of_a_mix_says_discarding_ends_the_program_still_running() {
+        let ended = Orphan {
+            ended: true,
+            ..orphan("test", "make test", "", "")
+        };
+        let offer = offer_text(&[orphan("build", "make", "", ""), ended], &[]);
+        assert!(
+            offer.contains("Restore them here, or discard them, ending any program still running?"),
+            "{offer}"
         );
     }
 
