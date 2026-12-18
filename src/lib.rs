@@ -777,6 +777,9 @@ mod hang_sampler_guard;
 mod fn_size_guard;
 
 #[cfg(test)]
+mod jar_clock_guard;
+
+#[cfg(test)]
 mod link_guard;
 
 #[cfg(test)]
