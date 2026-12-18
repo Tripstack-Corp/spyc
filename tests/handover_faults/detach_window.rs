@@ -2173,7 +2173,6 @@ fn a_take_over_keeps_the_tab_of_a_jar_a_live_process_holds() {
     );
 }
 
-
 /// #2037 at #1848's take-over (refuter 9): the take-over's `[detached]` tab,
 /// whose jar a live process holds (the test, as a spyc would be), through a
 /// restart of the taker (killed, then `spyc -r` while the process still holds
@@ -2248,7 +2247,10 @@ fn a_take_overs_detached_tab_survives_a_restart() {
     let still_held = answered_owner(&jars[0]) == Some(me);
     pinging.store(false, std::sync::atomic::Ordering::Relaxed);
     let _ = pinger.join();
-    assert!(still_held, "premise: the test held the jar through the restart");
+    assert!(
+        still_held,
+        "premise: the test held the jar through the restart"
+    );
     assert!(
         restarted.jars.contains(&jars[0]) && restarted.held == TABS,
         "the restart's save dropped the tab whose jar a live process holds: {restarted:?}; \
@@ -2273,8 +2275,7 @@ fn a_take_overs_detached_tab_survives_a_restart() {
         .filter(|j| *j == &jars[0])
         .count();
     assert_eq!(
-        named,
-        1,
+        named, 1,
         "the later spyc's records name the held tab's jar {named} times"
     );
 }

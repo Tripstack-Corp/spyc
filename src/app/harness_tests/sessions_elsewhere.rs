@@ -1482,7 +1482,10 @@ fn a_take_over_ends_no_tab_it_didnt_make() {
         settle_pick(&mut app);
         settle_tabs(&mut app);
         let said = app.flash_text().map_or_default(str::to_string);
-        assert!(restored(&app), "the take-over never restored the session: {said:?}");
+        assert!(
+            restored(&app),
+            "the take-over never restored the session: {said:?}"
+        );
         let now = tab_sockets(&mut app);
         for socket in &opened {
             assert!(
@@ -1511,6 +1514,9 @@ fn a_dropped_take_over_says_spyc_r_restores_it() {
             said.contains("dropped") && said.contains("spyc -r"),
             "a dropped take-over doesn't say so, or that `spyc -r` restores it: {said:?}"
         );
-        assert!(dropped, "the take-over said it was dropped, and wasn't: {said:?}");
+        assert!(
+            dropped,
+            "the take-over said it was dropped, and wasn't: {said:?}"
+        );
     });
 }
