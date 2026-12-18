@@ -394,7 +394,8 @@ another open one. Its tabs keep running, its agents keep spyc's tools and their 
 and an agent that was waiting on you still shows it. An agent's first spyc call after the
 move is answered by the new session's spyc, with no error. `spyc attach NAME` reaches the new
 session. While the new session's spyc starts, keys are dropped, as they are for `^d`; when
-it can't start, spyc says why and the project stays, its tabs with it. The only project open
+it can't start, spyc says why and the project stays, its tabs with it, and its agents' spyc
+calls are answered here again. The only project open
 stays (`^d` detaches all of spyc), and so does one with a tab outside a jar, a tab still
 starting, or an editor open.
 
