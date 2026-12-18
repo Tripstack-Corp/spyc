@@ -665,6 +665,34 @@ mod tests {
         );
     }
 
+    /// #2131: an offer whose jars' programs have all ended offers to end
+    /// none of them.
+    #[test]
+    fn an_offer_of_programs_that_have_ended_offers_to_end_none() {
+        let ended = Orphan {
+            ended: true,
+            ..orphan("test", "make test", "", "")
+        };
+        let offer = offer_text(std::slice::from_ref(&ended), &[]);
+        assert!(!offer.contains("ending"), "{offer}");
+        assert!(offer.contains("test, its program ended"), "{offer}");
+    }
+
+    /// #2131: an offer of a jar whose program has ended beside one whose
+    /// program still runs says that discarding them ends that program.
+    #[test]
+    fn an_offer_of_a_mix_says_discarding_ends_the_program_still_running() {
+        let ended = Orphan {
+            ended: true,
+            ..orphan("test", "make test", "", "")
+        };
+        let offer = offer_text(&[orphan("build", "make", "", ""), ended], &[]);
+        assert!(
+            offer.contains("Restore them here, or discard them, ending any program still running?"),
+            "{offer}"
+        );
+    }
+
     /// The pop-up names each jar no spyc owns by what it was told, its label
     /// else its command, on one line: a control character, a newline among
     /// them, is escaped.
