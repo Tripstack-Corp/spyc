@@ -180,6 +180,28 @@ pub(super) enum Holder {
     Met(UnknownKind),
 }
 
+/// The jar's key for which spyc owns it, in that spyc's own word (#2182).
+pub(super) const OWNER_SPYC: &str = "owner_spyc";
+
+/// This spyc as it names itself to each jar it takes (`owner_spyc`):
+/// `PID@HOST`. Over an ssh forward the jar's peer is sshd, so the pid the
+/// jar gives for its owner names no spyc. The pid stays across an
+/// `:upgrade` in place, an `exec`, as a jar's lease on a connection that
+/// `exec` closed does until the jar sees it gone.
+pub(super) fn own_spyc() -> &'static str {
+    static OWN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    OWN.get_or_init(|| format!("{}@{}", std::process::id(), host_name()))
+}
+
+/// This machine's name, as `uname` gives it.
+fn host_name() -> String {
+    rustix::system::uname()
+        .nodename()
+        .to_string_lossy()
+        .trim()
+        .to_owned()
+}
+
 /// Who owns the jar at `socket`; `None` when it doesn't answer.
 pub(super) fn holder(socket: &Path) -> Option<Holder> {
     let fields = match super::place::describe(socket) {
@@ -195,14 +217,28 @@ pub(super) fn holder(socket: &Path) -> Option<Holder> {
     if !field("owner").is_some_and(|o| o.starts_with("connected")) {
         return Some(Holder::Nobody);
     }
-    let Some(pid) = field("owner_pid").and_then(|p| p.parse::<u32>().ok()) else {
-        return Some(Holder::Unnamed);
+    Some(holder_by(
+        field(OWNER_SPYC).filter(|s| !s.is_empty()),
+        field("owner_pid").and_then(|p| p.parse::<u32>().ok()),
+    ))
+}
+
+/// Who owns a jar whose owner is connected: by that owner's own word,
+/// `owner_spyc`, when it gave one (#2182), else by the pid the jar gives
+/// for it. A spyc on another host is never this one, nor one this spyc took
+/// a session from.
+fn holder_by(owner_spyc: Option<&str>, owner_pid: Option<u32>) -> Holder {
+    let pid = match owner_spyc.map(|s| s.split_once('@')) {
+        Some(Some((pid, host))) if host == host_name() => pid.parse::<u32>().ok(),
+        Some(_) => return Holder::Other(None),
+        None => owner_pid,
     };
-    Some(match pid {
-        p if p == std::process::id() => Holder::This,
-        p if took_over_from_pid(p) => Holder::Predecessor(p),
-        _ => Holder::Other(Some(pid)),
-    })
+    match pid {
+        None => Holder::Unnamed,
+        Some(p) if p == std::process::id() => Holder::This,
+        Some(p) if took_over_from_pid(p) => Holder::Predecessor(p),
+        Some(p) => Holder::Other(Some(p)),
+    }
 }
 
 /// What a jar says of its owner to a judge of a saved session (#2037).
