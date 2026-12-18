@@ -173,10 +173,17 @@ jobs:
       # The floor is a ratchet nothing moves automatically: keep it about a
       # point under main's measured line coverage, raise it when that climbs,
       # never lower it to get a merge through.
+      #
+      # An instrumented process writes its profile as it exits, so one a test
+      # ends with SIGKILL in that moment (a jar, a validator, a spyc) leaves
+      # it cut short: empty, or a header longer than the file (#2171).
+      # llvm-profdata's default fails the whole merge on one such profile;
+      # `--failure-mode all` merges every whole one, names each cut one in a
+      # warning, and still fails when none is whole.
       - name: Coverage (fail under 84% lines)
         env:
           CARGO_TARGET_DIR: target-cov
-        run: cargo llvm-cov --locked --all-targets --fail-under-lines 84
+        run: cargo llvm-cov --locked --all-targets --failure-mode all --fail-under-lines 84
 
   size:
     name: Release binary size (Linux x86_64)
