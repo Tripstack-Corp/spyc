@@ -62,6 +62,9 @@ pub(crate) fn start(cfg: &Config, slave: File) -> anyhow::Result<u32> {
     if let Some(cwd) = &cfg.cwd {
         cmd.current_dir(cwd);
     }
+    // What the start carried for the program (`--env`), before the jar's own
+    // socket, which a start can't name otherwise.
+    cmd.envs(cfg.env.iter().map(|(k, v)| (k, v)));
     // Where the program, and anything it starts, finds this jar: the program
     // connects as role `program` to hear of attaches, and an agent's MCP proxy
     // asks the jar where its owner is, without working out the path again

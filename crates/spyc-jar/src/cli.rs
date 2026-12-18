@@ -10,7 +10,13 @@
 //!
 //! Options, which spyc leaves at their defaults: `--ring BYTES`,
 //! `--window BYTES`, `--deadline-ms N`, `--linger-ms N`,
-//! `--linger-ownerless-ms N`.
+//! `--linger-ownerless-ms N`. `--env`: the start carries the program's
+//! environment after its arguments ([`Start::env_bytes`]), for a jar started
+//! through ssh, whose own environment is sshd's.
+//!
+//! `spyc-jar probe SOCKET` prints `held`, `free` or `none`, what the lock
+//! of the jar at `SOCKET` says (R32b), for a client that can't read it: one
+//! on another host.
 //!
 //! `--wire N` names the protocol version its starter speaks. A jar that
 //! doesn't speak it exits with [`WIRE_NOT_SERVED`] before it reads anything
@@ -158,8 +164,10 @@ fn run_jar(all: &[OsString]) -> anyhow::Result<()> {
         .skip(1)
         .map(|a| text(a, "a flag"))
         .collect::<anyhow::Result<Vec<String>>>()?;
-    let cfg = parse(flags.into_iter())?;
-    let start = read_start()?;
+    // `--env`: the program's environment follows the start's arguments.
+    let with_env = flags.iter().any(|f| f == ENV_FLAG);
+    let cfg = parse(flags.into_iter().filter(|f| f != ENV_FLAG))?;
+    let (start, env) = read_start(with_env)?;
     let socket =
         std::env::current_dir().map_or_else(|_| start.socket.clone(), |d| d.join(&start.socket));
     // A start that fails once this process holds its socket's lock is
@@ -167,7 +175,7 @@ fn run_jar(all: &[OsString]) -> anyhow::Result<()> {
     // Only the lock's holder writes that record: a start that failed before,
     // as at a live jar's socket, would write into that jar's. A start that
     // found another jar answering there writes nothing either (`Answered`).
-    start_jar(cfg, start).inspect_err(|e| {
+    start_jar(cfg, start, env).inspect_err(|e| {
         if crate::lock::taken()
             && !e.is::<Answered>()
             && socket.parent().is_some_and(|d| socket_dir(d).is_ok())
@@ -208,8 +216,8 @@ fn keep_children() {
 }
 
 /// Run a jar from its `start`, its flags in `cfg`.
-fn start_jar(mut cfg: crate::state::Config, start: Start) -> anyhow::Result<()> {
-    (cfg.socket, cfg.cwd, cfg.argv) = (start.socket, start.cwd, start.argv);
+fn start_jar(mut cfg: crate::state::Config, start: Start, env: Environment) -> anyhow::Result<()> {
+    (cfg.socket, cfg.cwd, cfg.argv, cfg.env) = (start.socket, start.cwd, start.argv, env);
     // The jar works in `/` (review finding B6): the directory its starter
     // was in, a volume open in one of spyc's columns, can then be ejected
     // while it runs. Its program still starts where it was started, and the
@@ -342,6 +350,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> anyhow::Result<Config> {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs()),
         start_on_owner: None,
+        env: Vec::new(),
     };
     while let Some(a) = args.next() {
         let mut value = |name: &str| args.next().with_context(|| format!("{name} needs a value"));
@@ -454,6 +463,36 @@ impl Start {
     /// after the last argument, each ended by a NUL, are a later build's, and
     /// read past.
     pub fn parse(input: &[u8]) -> anyhow::Result<Self> {
+        Self::parse_fields(input).map(|(start, _)| start)
+    }
+
+    /// [`Start::parse`] for a start that carries its program's environment
+    /// after its arguments (`--env`): the start and the pairs. The pairs are
+    /// [`Start::env_bytes`]'s, and must be there; fields after them are a
+    /// later build's, and read past.
+    pub fn parse_with_env(input: &[u8]) -> anyhow::Result<(Self, Environment)> {
+        let (start, after) = Self::parse_fields(input)?;
+        Ok((start, environment(&after)?))
+    }
+
+    /// What a start that carries its program's environment has after its
+    /// arguments: how many pairs, then each `KEY=VALUE`, each ended by a
+    /// NUL, the count in decimal. A key is never empty and holds no `=`.
+    pub fn env_bytes(env: &[(OsString, OsString)]) -> Vec<u8> {
+        use std::os::unix::ffi::OsStrExt;
+        let mut out = env.len().to_string().into_bytes();
+        out.push(0);
+        for (k, v) in env {
+            out.extend_from_slice(k.as_bytes());
+            out.push(b'=');
+            out.extend_from_slice(v.as_bytes());
+            out.push(0);
+        }
+        out
+    }
+
+    /// The start, and the fields after its arguments.
+    fn parse_fields(input: &[u8]) -> anyhow::Result<(Self, Vec<&[u8]>)> {
         use std::os::unix::ffi::OsStringExt;
         let number = |field: &[u8], what: &str| -> anyhow::Result<u64> {
             std::str::from_utf8(field)
@@ -488,13 +527,17 @@ impl Start {
             bail!("its socket, {}, isn't an absolute path", socket.display());
         }
         let count = number(count, "count")?;
-        let Some(argv) = usize::try_from(count).ok().and_then(|n| rest.get(..n)) else {
+        let Some((argv, after)) = usize::try_from(count)
+            .ok()
+            .filter(|n| *n <= rest.len())
+            .map(|n| rest.split_at(n))
+        else {
             bail!("{} arguments, not the {count} its count says", rest.len());
         };
         if argv.is_empty() {
             bail!("no program");
         }
-        Ok(Self {
+        let start = Self {
             token,
             socket,
             cwd: (!cwd.is_empty()).then(|| std::ffi::OsString::from_vec(cwd.to_vec()).into()),
@@ -514,7 +557,8 @@ impl Start {
                 .iter()
                 .map(|a| String::from_utf8(a.to_vec()).context("an argument isn't UTF-8"))
                 .collect::<anyhow::Result<_>>()?,
-        })
+        };
+        Ok((start, after.to_vec()))
     }
 }
 
@@ -522,7 +566,7 @@ impl Start {
 /// environment, which other processes can read, and the program with it. A
 /// jar without them refuses to run: every client but a lookup would be
 /// refused.
-fn read_start() -> anyhow::Result<Start> {
+fn read_start(with_env: bool) -> anyhow::Result<(Start, Environment)> {
     use std::io::Read;
     // SPYC-TRAP(jar-token-stdin): never from argv or the environment, which
     // other processes, the jar's own program among them, can read.
@@ -534,7 +578,51 @@ fn read_start() -> anyhow::Result<Start> {
     if buf.len() as u64 > START_MAX {
         bail!("spyc-jar: more than {START_MAX} bytes on stdin; refusing to run");
     }
-    Start::parse(&buf).context("spyc-jar: no start on stdin; refusing to run")
+    if with_env {
+        Start::parse_with_env(&buf)
+    } else {
+        Start::parse(&buf).map(|start| (start, Vec::new()))
+    }
+    .context("spyc-jar: no start on stdin; refusing to run")
+}
+
+/// The flag that says a start carries its program's environment after its
+/// arguments (#2182).
+const ENV_FLAG: &str = "--env";
+
+/// A program's environment as a start carries it: each key and its value.
+pub type Environment = Vec<(OsString, OsString)>;
+
+/// The pairs [`Start::env_bytes`] wrote, from the fields after a start's
+/// arguments: a count, then that many `KEY=VALUE`; later fields are read
+/// past.
+fn environment(fields: &[&[u8]]) -> anyhow::Result<Environment> {
+    use std::os::unix::ffi::OsStrExt;
+    let [count, rest @ ..] = fields else {
+        bail!("no environment after its arguments");
+    };
+    let count = std::str::from_utf8(count)
+        .ok()
+        .and_then(|c| c.parse::<usize>().ok())
+        .context("its environment's count isn't a number")?;
+    let Some(pairs) = rest.get(..count) else {
+        bail!(
+            "{} environment pairs, not the {count} its count says",
+            rest.len()
+        );
+    };
+    pairs
+        .iter()
+        .map(|pair| {
+            let Some(eq) = pair.iter().position(|&b| b == b'=').filter(|&at| at > 0) else {
+                bail!("an environment pair isn't KEY=VALUE");
+            };
+            Ok((
+                OsStr::from_bytes(&pair[..eq]).to_owned(),
+                OsStr::from_bytes(&pair[eq + 1..]).to_owned(),
+            ))
+        })
+        .collect()
 }
 
 /// How long a jar keeps its program's output and exit, once the program has
@@ -709,6 +797,48 @@ mod tests {
             parse(flags.into_iter()).is_err(),
             "a flag version 1 doesn't name"
         );
+    }
+
+    /// #2182: a start with `--env` carries its program's environment after
+    /// its arguments, bytes as written, `=` in a value and all; fields after
+    /// the pairs are a later build's and read past; and a jar without
+    /// `--env` reads past the pairs, as a version-1 jar does.
+    #[test]
+    fn a_start_carries_an_environment_after_its_arguments() {
+        use std::os::unix::ffi::OsStrExt;
+        let sent = start(&["/bin/sh", "-c", "env"]);
+        let env: Environment = vec![
+            ("SPYC_PANE_ID".into(), "p-1".into()),
+            ("A".into(), "b=c d".into()),
+            ("EMPTY".into(), OsString::new()),
+            ("RAW".into(), OsStr::from_bytes(b"caf\xe9").to_owned()),
+        ];
+        let bytes = [&sent.encode()[..], &Start::env_bytes(&env)].concat();
+        assert_eq!(
+            Start::parse_with_env(&bytes).unwrap(),
+            (sent.clone(), env.clone())
+        );
+        assert_eq!(Start::parse(&bytes).unwrap(), sent, "read past without --env");
+        let later = [&bytes[..], b"later\0"].concat();
+        assert_eq!(Start::parse_with_env(&later).unwrap(), (sent.clone(), env));
+        let none = [&sent.encode()[..], &Start::env_bytes(&[])].concat();
+        assert_eq!(Start::parse_with_env(&none).unwrap(), (sent, Vec::new()));
+    }
+
+    /// An environment a start says it carries and doesn't, cut short, or
+    /// with a pair that isn't `KEY=VALUE`, starts nothing.
+    #[test]
+    fn a_start_without_the_environment_it_says_it_carries_is_refused() {
+        let head = start(&["/bin/cat"]).encode();
+        let with = |tail: &[u8]| Start::parse_with_env(&[&head[..], tail].concat());
+        let whole = Start::env_bytes(&[("K".into(), "v".into()), ("L".into(), "w".into())]);
+        assert!(with(&whole).is_ok(), "premise: the whole environment reads");
+        for cut in 0..whole.len() {
+            assert!(with(&whole[..cut]).is_err(), "{:?}", &whole[..cut]);
+        }
+        for bad in [&b"1\0NOEQUALS\0"[..], b"1\0=v\0", b"x\0K=v\0", b"2\0K=v\0"] {
+            assert!(with(bad).is_err(), "{bad:?}");
+        }
     }
 
     /// A start cut short, run on, or missing its token or program, starts

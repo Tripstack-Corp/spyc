@@ -512,6 +512,7 @@ mod tests {
             instance: 1,
             created: 0,
             start_on_owner: Some(Duration::from_secs(60)),
+            env: Vec::new(),
         };
         let (master, slave) = crate::pty::open(&cfg).expect("a PTY");
         let listener = UnixListener::bind(&cfg.socket).expect("bind");
