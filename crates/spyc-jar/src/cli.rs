@@ -97,6 +97,11 @@ pub fn main() -> anyhow::Result<()> {
             )?;
             upgrade(Path::new(socket), &token, binary)
         }
+        Some("probe") => {
+            let socket = arg(2).context("usage: spyc-jar probe SOCKET")?;
+            println!("{}", probed(crate::lock::state(Path::new(socket))));
+            Ok(())
+        }
         Some("attach") => {
             let (Some(socket), Some(token)) = (arg(2), arg(3)) else {
                 bail!("usage: spyc-jar attach SOCKET TOKEN_FILE");
@@ -105,6 +110,20 @@ pub fn main() -> anyhow::Result<()> {
             crate::attach::run(Path::new(socket), &token)
         }
         _ => run_jar(&args),
+    }
+}
+
+/// What `spyc-jar probe SOCKET` prints for a jar's lock (R32b): `held` while
+/// a jar lives, however busy, `free` once it has gone, and `none` where no
+/// lock can be read, which concludes nothing. Run on the jar's host, it
+/// tells a busy jar from a gone one where spyc can't read the lock itself:
+/// through an ssh forward, which accepts a connection whether or not the
+/// jar behind it lives (#2182).
+const fn probed(state: crate::lock::LockState) -> &'static str {
+    match state {
+        crate::lock::LockState::Held => "held",
+        crate::lock::LockState::Free => "free",
+        crate::lock::LockState::Unknown => "none",
     }
 }
 
