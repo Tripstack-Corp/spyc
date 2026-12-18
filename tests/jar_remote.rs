@@ -41,6 +41,14 @@ use patience::Patience;
 
 const TOKEN: &[u8] = b"remote-jar-test-token-0123456789";
 
+/// The stall test's owner deadline, twice [`OWNER_QUIET`].
+const STALL_DEADLINE_MS: &str = "24000";
+
+/// How long the stall test's owner stays quiet before each ping: past the
+/// jar's default owner deadline (10 s) and inside [`STALL_DEADLINE_MS`], so
+/// a jar that keeps the owner through it read `--deadline-ms`.
+const OWNER_QUIET: Duration = Duration::from_secs(12);
+
 /// A jar on the far side: its socket in the far side's `HOME`, ended with
 /// the test.
 struct Jar {
@@ -448,8 +456,10 @@ fn the_link_killed_mid_output_loses_nothing() {
 
 /// Spike run 5, R21 through a stalled link: the far side's `sshd` stopped,
 /// the owner's pings stop reaching the jar, and the jar drops it as silent at
-/// its deadline while the program runs on. Once the link runs again, the
-/// owner hears its connection end.
+/// its deadline while the program runs on. The deadline is the one the jar
+/// was started with: the owner pings only after a quiet past the default's,
+/// and is kept through it. Once the link runs again, the owner hears its
+/// connection end.
 #[test]
 fn a_stalled_link_loses_its_owner_at_the_jars_deadline() {
     let Some(mut host) = SshHost::start() else {
@@ -457,22 +467,30 @@ fn a_stalled_link_loses_its_owner_at_the_jars_deadline() {
     };
     let jar = Jar::start(
         &host,
-        &["--deadline-ms", "2000"],
+        &["--deadline-ms", STALL_DEADLINE_MS],
         &test_programs::echoes_lines(),
     );
     let near = host.local_dir().join("j.sock");
     host.forward(&near, &jar.socket);
     let (owner, _) = connect(&near, Role::Owner);
     let (mut rx, outbox) = owner
-        .split_queued(Duration::from_millis(250), patience::HANG_GUARD)
+        .split_queued(OWNER_QUIET, patience::HANG_GUARD)
         .unwrap_or_else(|u| panic!("split the owner: {u:?}"));
-    // The pings are answered through the link: it carries them.
+    // The first ping goes once the owner has been quiet past the jar's default
+    // deadline. Its answer comes through the link, and shows the jar kept the
+    // owner through that quiet.
     let mut patience = Patience::new("a pong through the link");
     loop {
-        if let Some(Msg::Pong { .. }) = rx.recv(Duration::from_millis(200)).expect("recv") {
-            break;
+        match rx.recv(Duration::from_millis(200)) {
+            Ok(Some(Msg::Pong { .. })) => break,
+            Ok(_) => {}
+            Err(e) => panic!(
+                "the owner's first ping went unanswered, owner_left {:?}: the jar kept a \
+                 deadline other than --deadline-ms {STALL_DEADLINE_MS}: {e:#}",
+                jar.described("owner_left")
+            ),
         }
-        patience.tick(|| "no pong".to_string());
+        patience.tick(|| format!("no pong, owner_left {:?}", jar.described("owner_left")));
     }
     jar.wait_owned_through(&host);
     assert_eq!(
