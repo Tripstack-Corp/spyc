@@ -270,6 +270,14 @@ pub fn host_in_fake_jar(pid: u32) -> (FakeJar, PtyHost) {
 /// [`host_in_fake_jar`], taken back from a jar whose head is `head`: the
 /// bytes the test sends before it are the replay.
 pub fn host_in_fake_jar_at(pid: u32, head: u64) -> (FakeJar, PtyHost) {
+    fake_jar_with(pid, head, |socket| host_at(socket, head))
+}
+
+/// A [`FakeJar`] that names `pid` as its program and whose head is `head`,
+/// and its one owner, what `owner` makes of the jar's socket: a host, or a
+/// bare client a test drives itself. The owner asks for the jar's log from
+/// the start.
+pub fn fake_jar_with<T>(pid: u32, head: u64, owner: impl FnOnce(&Path) -> T) -> (FakeJar, T) {
     let dir = test_dir::TestDir::new("jf");
     let socket = dir.path().join("fake.sock");
     let listener = UnixListener::bind(&socket).expect("bind the fake jar's socket");
@@ -351,7 +359,7 @@ pub fn host_in_fake_jar_at(pid: u32, head: u64) -> (FakeJar, PtyHost) {
             }
         }
     });
-    let host = host_at(&socket, head);
+    let owner = owner(&socket);
     let to_owner = conn_rx
         .recv_timeout(WAIT)
         .expect("the fake jar's connection");
@@ -370,7 +378,7 @@ pub fn host_in_fake_jar_at(pid: u32, head: u64) -> (FakeJar, PtyHost) {
         Msg::Replay { from: 0 },
         "premise: the owner asks for its log"
     );
-    (jar, host)
+    (jar, owner)
 }
 
 /// A host whose program runs in the jar at `socket`, taken as its owner
