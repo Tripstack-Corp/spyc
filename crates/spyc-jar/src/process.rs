@@ -65,9 +65,22 @@ pub fn cwd_of(pid: u32) -> String {
         .map_or_else(|_| String::new(), |dir| dir.display().to_string())
 }
 
-/// The directory process `pid` works in: macOS needs `proc_pidinfo`, which
-/// the jar can't call without `unsafe`, so this jar says nothing.
-#[cfg(not(target_os = "linux"))]
+/// The directory process `pid` works in, as the kernel names it
+/// (`proc_pidinfo`'s `PROC_PIDVNODEPATHINFO`, which `sysinfo` calls, so
+/// this crate has no `unsafe`); empty as on Linux.
+#[cfg(target_os = "macos")]
+#[must_use]
+pub fn cwd_of(pid: u32) -> String {
+    let kind = sysinfo::ProcessRefreshKind::nothing().with_cwd(sysinfo::UpdateKind::Always);
+    read_on_macos(pid, kind, |process| {
+        process
+            .cwd()
+            .map_or_else(String::new, |dir| dir.display().to_string())
+    })
+}
+
+/// The directory process `pid` works in: this platform's jar can't say.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 #[must_use]
 pub const fn cwd_of(_pid: u32) -> String {
     String::new()
@@ -95,9 +108,49 @@ pub fn command_of(pid: u32) -> String {
         .join(" ")
 }
 
-/// The command line process `pid` runs: as [`cwd_of`], this jar can't
-/// say off Linux.
-#[cfg(not(target_os = "linux"))]
+/// The command line process `pid` runs, read from its argument area
+/// (`sysctl`'s `KERN_PROCARGS2`, through `sysinfo`); empty as on Linux,
+/// and for another user's process, whose arguments the kernel doesn't give.
+#[cfg(target_os = "macos")]
+#[must_use]
+pub fn command_of(pid: u32) -> String {
+    let kind = sysinfo::ProcessRefreshKind::nothing().with_cmd(sysinfo::UpdateKind::Always);
+    read_on_macos(pid, kind, |process| {
+        process
+            .cmd()
+            .iter()
+            .map(|arg| arg.to_string_lossy())
+            .collect::<Vec<_>>()
+            .join(" ")
+    })
+}
+
+/// What `read` makes of process `pid`, read with `kind` alone; empty
+/// when no process has the pid (0 among them) or it can't be read.
+///
+/// Each read is one call into the kernel, and none waits for the process to
+/// run. Two can wait all the same, as their Linux reads can: the arguments
+/// are copied from the process's memory, a wait while it holds its memory
+/// map's lock, and a directory's path is built from its file system, a
+/// wait on a network one whose server has gone.
+#[cfg(target_os = "macos")]
+fn read_on_macos(
+    pid: u32,
+    kind: sysinfo::ProcessRefreshKind,
+    read: impl Fn(&sysinfo::Process) -> String,
+) -> String {
+    if pid == 0 {
+        return String::new();
+    }
+    let pid = sysinfo::Pid::from_u32(pid);
+    let mut system = sysinfo::System::new();
+    system.refresh_processes_specifics(sysinfo::ProcessesToUpdate::Some(&[pid]), true, kind);
+    system.process(pid).map_or_else(String::new, read)
+}
+
+/// The command line process `pid` runs: as [`cwd_of`], this platform's
+/// jar can't say.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 #[must_use]
 pub const fn command_of(_pid: u32) -> String {
     String::new()

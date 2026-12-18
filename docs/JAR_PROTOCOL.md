@@ -987,7 +987,8 @@ jar that ends well removes it), `owner`,
 after `size`, where its program is now and what runs in front of it:
 `program_cwd`, `foreground_pid` (the process group in front),
 `foreground_command` and `foreground_cwd` (that group's leader's command line
-and directory), each empty when unknown, as it is everywhere but Linux.
+and directory), each empty when unknown, as it is everywhere but Linux and
+macOS.
 `owner_spyc` is which spyc owns the jar in that spyc's own word, `PID@HOST`:
 over an ssh forward the jar's peer is sshd, so `owner_pid` names no spyc, and a
 spyc goes by `owner_spyc` when the owner gave one. The jar forgets
