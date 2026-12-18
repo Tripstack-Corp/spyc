@@ -1271,8 +1271,9 @@ the agent reads "not run", and the request has run nowhere. With no answered
 `initialize` to replay, as for a proxy that starts while its pane moves, the
 agent's own `initialize` is what the follow sends to bind, so a spyc that
 refuses it is passed by the same way, each try after a new look at the jar.
-The agent's cancel is read as it comes, while the proxy follows, so a held
-request the agent cancels then is never sent on. A request the
+The agent's cancel is read as it comes, while the proxy follows, so a request
+the agent cancels then, a held one or one that waits for a spyc to take the
+pane (#2132), is never sent on, nor answered. A request the
 spyc it went on to answers "not run" too goes no further: that answer is the
 agent's. Any other error is the agent's answer as it came. The answer's code,
 `-31001`, is outside the range JSON-RPC reserves (`-32768` to `-32000`),
