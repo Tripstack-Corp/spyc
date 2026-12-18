@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use crate::mcp_cmd::{McpCommand, McpRequest, McpResponse};
 
 mod control;
-pub(super) use control::LOOP_DIDNT_ANSWER;
+pub(super) use control::{LOOP_DIDNT_ANSWER, RELEASE_METHOD, SHUTDOWN_METHOD, UPGRADE_METHOD};
 
 use super::deadline::{
     READ_TOOL_TIMEOUT, REPLY_BUDGETS_META, published_budgets, reply_budget, scope_wait_ms,
@@ -141,18 +141,6 @@ impl Caller {
     }
 }
 
-/// The request `spyc attach` sends a spyc older than the one installed, once
-/// the user says yes, to have it `:upgrade`: answered `{"upgrading": true}`
-/// before it starts, or an error naming why it won't (H7). Its
-/// `params.token` is the session's (`control`).
-pub(super) const UPGRADE_METHOD: &str = "spyc/upgrade";
-
-/// The request `spyc shutdown` sends a session's spyc, once the user says yes,
-/// to have it save the session and quit. A request, not a notification: a spyc
-/// that predates it answers "Method not found" rather than nothing. Its
-/// `params.token` is the session's (`control`).
-pub(super) const SHUTDOWN_METHOD: &str = "spyc/shutdown";
-
 /// The request `spyc attach` sends a session's spyc to learn whether a newer
 /// spyc is installed where it runs from: `{"behind": bool}`.
 pub(super) const BEHIND_METHOD: &str = "spyc/behind";
@@ -161,15 +149,6 @@ pub(super) const BEHIND_METHOD: &str = "spyc/behind";
 /// spyc whose saved session lists them (#2037): `params.sockets`, the jars'
 /// paths, answered `{"holds": [bool, …]}`.
 pub(super) const HOLDS_METHOD: &str = "spyc/holds";
-
-/// The request `:attach project` sends another session's spyc to have it let
-/// its session go for the asking spyc to take: `{"session": <id>}`, the file
-/// it saved. Its `params.token` is the session's (`control`).
-pub(super) const RELEASE_METHOD: &str = "spyc/release";
-
-/// How long the socket thread waits for the loop to release its session: a
-/// save, which resolves each agent's conversation from its files.
-const RELEASE_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 
 fn tell(tx: &std::sync::mpsc::Sender<McpRequest>, command: McpCommand) {
     let (reply_tx, _) = std::sync::mpsc::channel();
