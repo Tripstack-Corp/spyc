@@ -214,10 +214,10 @@ fn host_name() -> String {
         .to_owned()
 }
 
-/// The host's name a test gives this thread, as after a rename: macOS
-/// renames a host with no `HostName` set when it joins another network.
 #[cfg(test)]
 thread_local! {
+    /// The host's name a test gives this thread, as after a rename: macOS
+    /// renames a host with no `HostName` set when it joins another network.
     pub(super) static RENAMED: std::cell::RefCell<Option<String>> =
         const { std::cell::RefCell::new(None) };
 }
