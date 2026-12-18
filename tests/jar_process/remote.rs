@@ -53,3 +53,76 @@ fn a_probe_tells_a_live_jar_from_a_gone_one_by_its_lock() {
         probe(&jar.socket) == (true, "free\n".to_string())
     });
 }
+
+/// A jar started with `flags` after `--wire 1`, its start's bytes followed
+/// by `tail`, as a later starter writes fields after the arguments.
+fn started_with(flags: &[&str], tail: &[u8], argv: &[&str]) -> Jar {
+    use std::os::unix::process::CommandExt;
+    let dir = socket_dir();
+    let socket = dir.path().join("j.sock");
+    let stderr = tempfile::Builder::new()
+        .prefix("jar-stderr")
+        .tempfile()
+        .expect("the jar's stderr file");
+    let start_at = dir.path().join("start");
+    std::fs::write(
+        &start_at,
+        [&start(&socket, None, argv).encode()[..], tail].concat(),
+    )
+    .expect("write the start");
+    let binary = env!("CARGO_BIN_EXE_spyc-jar");
+    warm(binary);
+    let mut command = Command::new(binary);
+    command.arg0(NAME);
+    test_jars::tie(&mut command);
+    let process = command
+        .env_remove("RUST_BACKTRACE")
+        .env_remove("RUST_LIB_BACKTRACE")
+        .env("SPYC_JAR_STRETCH", STRETCHED)
+        .args(["--wire", "1"])
+        .args(flags)
+        .stdin(std::fs::File::open(&start_at).expect("open the start"))
+        .stdout(Stdio::null())
+        .stderr(stderr.reopen().expect("the jar's stderr file"))
+        .fork_spawn()
+        .expect("spawn the jar");
+    std::fs::remove_file(&start_at).expect("remove the start");
+    let mut jar = Jar {
+        dir,
+        socket,
+        process,
+        program: None,
+        stderr,
+    };
+    jar.until_bound();
+    jar
+}
+
+/// The text after `tag` up to the end of its line, once that line has
+/// ended.
+fn line_after(text: &[u8], tag: &str) -> Option<String> {
+    let text = String::from_utf8_lossy(text);
+    let rest = &text[text.find(tag)? + tag.len()..];
+    let end = rest.find(['\r', '\n'])?;
+    Some(rest[..end].to_string())
+}
+
+/// J2: through ssh a jar gets sshd's login environment, not spyc's, so a
+/// start carries the program's own (the tab's `SPYC_PANE_ID`, `TERM`, its
+/// `[pane]` pairs) after its arguments, on standard input like the rest of
+/// it, never on a command line `ps` shows. `--env` says it is there. The
+/// jar's own `SPYC_JAR_SOCKET` still names the jar.
+#[test]
+fn a_start_carries_its_programs_environment() {
+    let env = b"3\0SPYC_PANE_ID=pane-2182\0TERM=xterm-2182\0SPYC_JAR_SOCKET=/elsewhere\0";
+    let script = "printf 'env:%s|%s|%s\\n' \"$SPYC_PANE_ID\" \"$TERM\" \"$SPYC_JAR_SOCKET\"; exec cat";
+    let mut jar = started_with(&["--env"], env, &sh(script));
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    let seen = read_until(&mut owner, true, |s| line_after(&s.text, "env:").is_some());
+    assert_eq!(
+        line_after(&seen.text, "env:"),
+        Some(format!("pane-2182|xterm-2182|{}", jar.socket.display())),
+        "the program's environment, as its start carried it"
+    );
+}
