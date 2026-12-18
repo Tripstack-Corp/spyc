@@ -75,15 +75,19 @@ pub(super) struct PendingScopeWait {
 
 /// One `^d`'s handover, from its ask to the handover once its session jar
 /// is bound: what it carries across the names it tries and the starts it
-/// waits on.
+/// waits on; and whether a `:detach`'s session jar starts.
 #[derive(Default)]
 pub(super) struct HandoverState {
     /// `^d` in a plain spyc, for the loop to save the session and start its
     /// jar before it hands over (`App::prepare_handover`).
     pub(super) asked: bool,
-    /// A session jar `^d` or a `:detach` hands a session to is starting on a
-    /// worker (`App::prepare_handover`, `App::apply_moved_starts`).
+    /// `^d`'s session jar is starting on a worker (`App::prepare_handover`).
     pub(super) starting: bool,
+    /// A `:detach project` or `:detach tab`'s session jar is starting on a
+    /// worker (`App::start_moved_session`): input and what changes the
+    /// session are held as while `starting`, and `^d` stops a wait said to
+    /// be slow (#2037, owner ruling 55).
+    pub(super) moving: bool,
     /// How many names this `^d` found another session's jar bound at.
     pub(super) names_taken: u8,
     /// Set when the user stops waiting for the start's jar, which it then
@@ -97,6 +101,14 @@ pub(super) struct HandoverState {
     pub(super) first_name: Option<String>,
     /// A handover, for `lib.rs` once the loop ends.
     pub(super) handover: Option<super::detach::Handover>,
+}
+
+impl HandoverState {
+    /// Whether a session jar `^d` or a `:detach` hands a session to is
+    /// starting, so input and whatever changes the session wait for it.
+    pub(super) const fn held(&self) -> bool {
+        self.starting || self.moving
+    }
 }
 
 /// MVU Phase 5: the **Runtime** cluster — IO handles (channels, worker

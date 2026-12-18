@@ -29,14 +29,16 @@ impl crate::pane::jar::session::StartNotes for HandoverNotes {
 }
 
 impl App {
-    /// Whether input is dropped while `^d`'s session jar starts: the spyc it
-    /// starts restores the session as saved, so nothing may change it
-    /// meanwhile. The loop still draws and answers agents.
+    /// Whether input is dropped while `^d`'s or a `:detach`'s session jar
+    /// starts: the spyc it starts restores the session as saved, so nothing
+    /// may change it meanwhile. The loop still draws and answers agents.
+    /// `^d` stops a wait the status line has said is slow; before that it is
+    /// dropped like any key.
     pub(in crate::app) fn input_held_for_handover(
         &mut self,
         key: Option<&crossterm::event::KeyEvent>,
     ) -> bool {
-        if !self.runtime.handover_state.starting {
+        if !self.runtime.handover_state.held() {
             return false;
         }
         let ctrl_d = key.is_some_and(|key| {
@@ -45,7 +47,9 @@ impl App {
                     .modifiers
                     .contains(crossterm::event::KeyModifiers::CONTROL)
         });
-        if self.runtime.handover_state.slow && ctrl_d {
+        if self.runtime.handover_state.moving {
+            self.drop_key_while_moving(ctrl_d);
+        } else if self.runtime.handover_state.slow && ctrl_d {
             // The worker ends its own jar, by its pid, and lands as a `^d` that
             // stays.
             self.runtime
