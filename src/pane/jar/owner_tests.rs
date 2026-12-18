@@ -411,4 +411,28 @@ mod checks {
         RENAMED.with(|r| *r.borrow_mut() = None);
         assert_eq!(held, Some(Holder::This), "its own word, {word}, after a rename");
     }
+
+    /// #2182: a jar from before #2182 keeps `owner_spyc` once its owner
+    /// has gone, so a word this spyc left there can outlive its connection
+    /// while an owner that names no spyc (an older spyc, `spyc-jar attach`)
+    /// holds the jar. A jar that doesn't describe itself by #2182's keys is
+    /// known by its owner's pid alone.
+    #[test]
+    fn an_older_jars_owner_is_known_by_its_pid_alone() {
+        use super::super::take::Holder;
+        let this = this_spyc();
+        let held = held_by(
+            "jp",
+            &[
+                ("owner", "connected"),
+                ("owner_pid", "4242"),
+                ("owner_spyc", this.as_str()),
+            ],
+        );
+        assert_eq!(
+            held,
+            Some(Holder::Other(Some(4242))),
+            "an older jar's word of a gone owner, under another"
+        );
+    }
 }
