@@ -199,7 +199,11 @@ struct EndByPid(Vec<u32>);
 impl Drop for EndByPid {
     fn drop(&mut self) {
         use rustix::process::{Pid, Signal, kill_process, kill_process_group};
-        for pid in self.0.iter().filter_map(|p| i32::try_from(*p).ok().and_then(Pid::from_raw)) {
+        for pid in self
+            .0
+            .iter()
+            .filter_map(|p| i32::try_from(*p).ok().and_then(Pid::from_raw))
+        {
             let _ = kill_process_group(pid, Signal::CONT);
             let _ = kill_process_group(pid, Signal::KILL);
             let _ = kill_process(pid, Signal::KILL);
