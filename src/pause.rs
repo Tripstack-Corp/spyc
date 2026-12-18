@@ -8,7 +8,9 @@
 //! `spyc/release` before it writes it, and `release.written`, once that
 //! write has returned; and `move.resaved`, `:detach project` with every
 //! moved jar let go and this session saved without the project, before the
-//! moved session's own jar starts (#1965). They are the jar's mechanism
+//! moved session's own jar starts (#1965); and `foreground.spawned`, a
+//! foreground child (`$`, the editor) started and spyc's own hand-over of
+//! the terminal to it still to come (#2136). They are the jar's mechanism
 //! (`spyc_jar::pause`), asked for by spyc's own variables: spyc stops at a
 //! point named in `SPYC_PAUSE` (comma-separated), once per process, when the
 //! test has made a FIFO named after it in `SPYC_PAUSE_DIR`, until the test
