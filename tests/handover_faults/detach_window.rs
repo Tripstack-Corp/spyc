@@ -2172,3 +2172,109 @@ fn a_take_over_keeps_the_tab_of_a_jar_a_live_process_holds() {
         "the taker's save dropped the tab whose jar a live process holds: {saved:?}"
     );
 }
+
+
+/// #2037 at #1848's take-over (refuter 9): the take-over's `[detached]` tab,
+/// whose jar a live process holds (the test, as a spyc would be), through a
+/// restart of the taker (killed, then `spyc -r` while the process still holds
+/// the jar) and a later `spyc -r` once it lets go. Every record names the tab
+/// while its jar may run, and the later restore takes the jar back, one tab
+/// for it.
+#[test]
+fn a_take_overs_detached_tab_survives_a_restart() {
+    let _turn = Turn::take();
+    let (world, name, jars) = crashed_plain();
+    let stem = jars[0].file_stem().unwrap();
+    let token =
+        spyc_jar::client::read_token_file(&world.state().join("spyc/jar-tokens").join(stem))
+            .unwrap();
+    let (owner, _) = connect_jar(&jars[0], Role::Owner, &token);
+    let pinging = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let pinger = {
+        let pinging = Arc::clone(&pinging);
+        std::thread::spawn(move || {
+            let mut n = 0;
+            while pinging.load(std::sync::atomic::Ordering::Relaxed) {
+                n += 1;
+                let _ = owner.send(&Msg::Ping { n });
+                std::thread::sleep(Duration::from_millis(500));
+            }
+            drop(owner);
+        })
+    };
+    let me = i32::try_from(std::process::id()).unwrap();
+    eventually(
+        "the test owns the first jar",
+        || answered_owner(&jars[0]) == Some(me),
+        String::new,
+    );
+    let (path, epoch) = made_elsewhere(&world, &name);
+    let record = || {
+        Saved::parse(
+            &serde_json::from_slice(&std::fs::read(&path).expect("the record is kept"))
+                .expect("json"),
+        )
+        .expect("a record")
+    };
+    let mut d = spyc_r(&world, "hd");
+    let number = listed(&d, &name);
+    d.type_keys(&[number, b't']);
+    eventually(
+        "the take-over takes the jar no one owns",
+        || answered_owner(&jars[1]) == Some(d.pid()),
+        || d.tail(),
+    );
+    eventually("the taker saves", || record().epoch != epoch, || d.tail());
+    let taker = record();
+    assert!(
+        taker.jars.contains(&jars[0]) && taker.held == TABS,
+        "premise: the taker's save keeps the tab whose jar a live process holds: {taker:?}"
+    );
+    signal(d.pid(), rustix::process::Signal::KILL);
+    let _ = d.exit();
+    eventually(
+        "the taker's jar has no owner",
+        || ownerless(&jars[1]),
+        String::new,
+    );
+    let (mut f, status, number) = spyc_r_row_in(&world, &name, "hf");
+    spyc_r_picks(&world, &f, number);
+    eventually(
+        "the restart adopts the record",
+        || record().pid == Some(f.pid()),
+        || f.tail(),
+    );
+    let restarted = record();
+    let still_held = answered_owner(&jars[0]) == Some(me);
+    pinging.store(false, std::sync::atomic::Ordering::Relaxed);
+    let _ = pinger.join();
+    assert!(still_held, "premise: the test held the jar through the restart");
+    assert!(
+        restarted.jars.contains(&jars[0]) && restarted.held == TABS,
+        "the restart's save dropped the tab whose jar a live process holds: {restarted:?}; \
+         row {status:?}"
+    );
+    signal(f.pid(), rustix::process::Signal::KILL);
+    let _ = f.exit();
+    eventually(
+        "every jar of the session has no owner",
+        || jars.iter().all(|j| ownerless(j)),
+        String::new,
+    );
+    let (g, _, number) = spyc_r_row_in(&world, &name, "hg");
+    spyc_r_picks(&world, &g, number);
+    eventually(
+        "the later spyc -r takes every jar back",
+        || jars.iter().all(|j| answered_owner(j) == Some(g.pid())),
+        || g.tail(),
+    );
+    let named = jars_saved_by(&world, g.pid())
+        .iter()
+        .filter(|j| *j == &jars[0])
+        .count();
+    assert_eq!(
+        named,
+        1,
+        "the later spyc's records name the held tab's jar {named} times"
+    );
+}
