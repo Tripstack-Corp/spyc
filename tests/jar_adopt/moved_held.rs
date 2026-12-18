@@ -122,6 +122,11 @@ fn a_tab_whose_jar_holds(agent: &str) -> Held {
 /// A spyc whose one tab hosts `agent` in a jar, which can be held as the
 /// spyc lets it go when `pausable`, and the environment the agent was given.
 fn a_tab_hosting(agent: &str, pausable: bool) -> Held {
+    a_tab_hosting_env(agent, pausable, &[])
+}
+
+/// [`a_tab_hosting`], its spyc started with `more` in its environment.
+fn a_tab_hosting_env(agent: &str, pausable: bool, more: &[(&str, &std::ffi::OsStr)]) -> Held {
     let probe = tempfile::NamedTempFile::new_in("/tmp").unwrap();
     let env_file = probe.path().to_path_buf();
     let dirs = dirs_hosting(
@@ -135,8 +140,9 @@ fn a_tab_hosting(agent: &str, pausable: bool) -> Held {
         ("SPYC_JAR_PAUSE", std::ffi::OsStr::new("owner-leaving")),
         ("SPYC_JAR_PAUSE_DIR", pause.as_os_str()),
     ];
-    let extra: &[(&str, &std::ffi::OsStr)] = if pausable { &pausing } else { &[] };
-    let first = Spyc::start_env(&dirs, &[], extra);
+    let held: &[(&str, &std::ffi::OsStr)] = if pausable { &pausing } else { &[] };
+    let extra: Vec<(&str, &std::ffi::OsStr)> = held.iter().chain(more).copied().collect();
+    let first = Spyc::start_env(&dirs, &[], &extra);
     left.0.push(first.pid());
     first.eventually("the tab's program starts", || {
         !noted(&dirs.pidfile).is_empty()
@@ -537,4 +543,112 @@ fn a_tab_that_comes_back_is_answered_for_its_pane_where_it_came_back() {
             "{which} once the tab came back: {answered}"
         );
     }
+}
+
+/// A tab that comes back by `:attach tab`, the spyc it left held once it has
+/// let every jar go and before it quits (`release.let-go`, #2155): the
+/// agent's call then is answered for its pane by the spyc it came back to,
+/// never refused there as a call of a project that has closed.
+#[test]
+fn a_call_as_the_spyc_a_tab_left_quits_is_answered_where_it_came_back() {
+    let pauses = tempfile::tempdir().unwrap();
+    let mut held = a_tab_hosting_env(
+        "claude",
+        false,
+        &[
+            ("SPYC_PAUSE", "release.let-go".as_ref()),
+            ("SPYC_PAUSE_DIR", pauses.path().as_os_str()),
+        ],
+    );
+    let first_pid = i64::from(held.first.pid());
+    let fifo = pauses.path().join("release.let-go");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .fork_status()
+        .unwrap();
+    assert!(made.success(), "mkfifo");
+    let mut proxy = Proxy::start(&held.dirs, &held.agent_env);
+    proxy.send(INITIALIZE);
+    assert!(proxy.reply().is_some(), "the proxy initialized");
+    proxy.send(INITIALIZED);
+    let (name, moved) = move_away(&mut held, Move::Tab);
+    taken_back(&held, moved);
+    let away = context(&mut proxy, 3);
+    held.first
+        .type_keys(format!(":attach tab {name}\r").as_bytes());
+    let quitting = held_at(&held.first, fifo);
+    taken_back(&held, first_pid);
+    let next = context(&mut proxy, 4);
+    drop(quitting);
+    assert!(away.starts_with(&format!("pid {moved},")), "away: {away}");
+    assert!(
+        next.starts_with(&format!("pid {first_pid},")) && !next.contains("pane none"),
+        "the call as the spyc the tab left quits, its jars let go: {next}"
+    );
+}
+
+/// A tab that `:attach tab` would bring back, the handover unconfirmed: the
+/// spyc it moved to, its answer to `spyc/release` held at `release.answer`
+/// past its wait (cut to a second), keeps the tab (#2155). The agent's next
+/// call is answered there, for its pane, never "not run".
+#[test]
+fn a_call_after_an_unconfirmed_attach_is_answered_where_the_tab_stayed() {
+    let pauses = tempfile::tempdir().unwrap();
+    let mut held = a_tab_hosting_env(
+        "claude",
+        false,
+        &[
+            ("SPYC_PAUSE", "release.answer".as_ref()),
+            ("SPYC_PAUSE_DIR", pauses.path().as_os_str()),
+            ("SPYC_RELEASE_ANSWER_WAIT_MS", "1000".as_ref()),
+        ],
+    );
+    let fifo = pauses.path().join("release.answer");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .fork_status()
+        .unwrap();
+    assert!(made.success(), "mkfifo");
+    let mut proxy = Proxy::start(&held.dirs, &held.agent_env);
+    proxy.send(INITIALIZE);
+    assert!(proxy.reply().is_some(), "the proxy initialized");
+    proxy.send(INITIALIZED);
+    let (name, moved) = move_away(&mut held, Move::Tab);
+    taken_back(&held, moved);
+    let away = context(&mut proxy, 3);
+    held.first
+        .type_keys(format!(":attach tab {name}\r").as_bytes());
+    let answering = held_at(&held.first, fifo);
+    let log = held.dirs.state.join(format!("spyc/stderr/{moved}.log"));
+    held.first
+        .eventually("the spyc the tab moved to keeps it", || {
+            std::fs::read_to_string(&log).is_ok_and(|l| l.contains("wasn't confirmed"))
+        });
+    let next = context(&mut proxy, 4);
+    drop(answering);
+    assert!(away.starts_with(&format!("pid {moved},")), "away: {away}");
+    assert!(
+        next.starts_with(&format!("pid {moved},")) && !next.contains("pane none"),
+        "the call once the spyc the tab moved to kept it: {next}"
+    );
+}
+
+/// Wait until the spyc that opens `fifo` to read stands at its pause point:
+/// the test's open of it to write returns then. Dropping the file lets that
+/// spyc go on.
+fn held_at(waiting: &Spyc, fifo: PathBuf) -> std::fs::File {
+    let what = format!(
+        "a spyc stands at {}",
+        fifo.file_name().unwrap().to_string_lossy()
+    );
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(std::fs::OpenOptions::new().write(true).open(&fifo));
+    });
+    let mut opened = None;
+    waiting.eventually(&what, || {
+        opened = rx.try_recv().ok();
+        opened.is_some()
+    });
+    opened.unwrap().unwrap()
 }

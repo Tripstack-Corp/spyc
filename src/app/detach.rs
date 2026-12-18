@@ -382,6 +382,7 @@ impl App {
         }
         handover_fault::reached(Point::ReleaseTokenForgotten);
         self.release_jars(saved, Point::ReleaseReleased);
+        crate::pause::at("release.let-go");
         true
     }
 
