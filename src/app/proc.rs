@@ -382,6 +382,10 @@ fn run_child_in_foreground(
         }
     };
 
+    // `foreground.spawned`: a debug build held here at a test's asking, the
+    // child started and spyc's own hand-over of the terminal still to come.
+    crate::pause::at("foreground.spawned");
+
     // Make the child's process group the foreground group of the
     // controlling tty. Now ^C / ^\ from the kernel's tty driver go
     // to the child only. SIGTTOU is ignored globally (see
@@ -1001,5 +1005,198 @@ mod foreground_exec_tests {
         .fork_output()
         .expect("sh runs");
         assert_eq!(String::from_utf8(out.stdout).unwrap(), "fg");
+    }
+
+    /// Set, [`a_foreground_shell_on_its_own_terminal`] starts its shell.
+    const FG_HELPER: &str = "SPYC_TEST_FOREGROUND_SHELL";
+
+    /// The prompt of that shell (`PS1`).
+    const FG_PROMPT: &str = "FG-READY> ";
+
+    /// A stopped (`T`) child of `parent`: its pid and what it is.
+    fn stopped_child(parent: u32) -> Option<(i32, String)> {
+        let parent = parent.to_string();
+        if std::path::Path::new("/proc").is_dir() {
+            return std::fs::read_dir("/proc").ok()?.flatten().find_map(|e| {
+                let stat = std::fs::read_to_string(e.path().join("stat")).ok()?;
+                let (head, rest) = stat.rsplit_once(')')?;
+                let mut fields = rest.split_whitespace();
+                let (state, ppid) = (fields.next()?, fields.next()?);
+                let pid = e.file_name().to_str()?.parse().ok()?;
+                (state == "T" && ppid == parent).then(|| (pid, format!("{head}) {state}")))
+            });
+        }
+        let out = std::process::Command::new("ps")
+            .args(["-A", "-o", "pid=,ppid=,stat=,comm="])
+            .fork_output()
+            .ok()?;
+        String::from_utf8_lossy(&out.stdout).lines().find_map(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            if f.len() >= 4 && f[1] == parent && f[2].starts_with('T') {
+                return Some((f[0].parse().ok()?, l.trim().to_string()));
+            }
+            None
+        })
+    }
+
+    /// #2136: the program a foreground child runs starts with its starter's
+    /// `SIGTTOU`, ignored or not: the step before `exec` that ignores it to
+    /// take the terminal puts back what it found.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_foreground_childs_program_keeps_its_starters_sigttou() {
+        fn ignored_in_the_program() -> bool {
+            let out = super::foreground_command(
+                "cat",
+                &["/proc/self/status".to_string()],
+                false,
+                super::ChildPlace {
+                    cwd: None,
+                    env: &[],
+                },
+            )
+            .fork_output()
+            .expect("cat runs");
+            let status = String::from_utf8(out.stdout).unwrap();
+            let line = status
+                .lines()
+                .find(|l| l.starts_with("SigIgn:"))
+                .expect("a SigIgn line");
+            let mask = u64::from_str_radix(line["SigIgn:".len()..].trim(), 16).unwrap();
+            mask & (1u64 << (libc::SIGTTOU - 1)) != 0
+        }
+        // SAFETY: `signal` sets this test binary's own disposition, put back
+        // below; no handler runs.
+        let was = unsafe { libc::signal(libc::SIGTTOU, libc::SIG_DFL) };
+        let at_default = ignored_in_the_program();
+        // SAFETY: as above.
+        unsafe { libc::signal(libc::SIGTTOU, libc::SIG_IGN) };
+        let when_ignored = ignored_in_the_program();
+        // SAFETY: as above: what was there before the test.
+        unsafe { libc::signal(libc::SIGTTOU, was) };
+        assert!(
+            !at_default,
+            "SIGTTOU at its default in the starter, ignored in the child's program"
+        );
+        assert!(
+            when_ignored,
+            "SIGTTOU ignored in the starter, as spyc has it, not in the child's program"
+        );
+    }
+
+    /// #2136: a foreground child holds its terminal before its program runs,
+    /// whatever its starter's `SIGTTOU`. An interactive shell looks at once
+    /// whether its group holds its terminal and stops itself if not. Started
+    /// by a process that hands it nothing itself and ignores no signal (this
+    /// test binary, leading a session on a PTY of its own), the shell still
+    /// prompts and runs what is typed.
+    #[test]
+    fn a_foreground_child_holds_its_terminal_before_its_program_runs() {
+        use std::io::{Read, Write};
+        let pair = portable_pty::native_pty_system()
+            .openpty(portable_pty::PtySize {
+                rows: 24,
+                cols: 80,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .unwrap();
+        let mut cmd = portable_pty::CommandBuilder::new(std::env::current_exe().unwrap());
+        cmd.args([
+            "--exact",
+            "app::proc::foreground_exec_tests::a_foreground_shell_on_its_own_terminal",
+            "--ignored",
+            "--nocapture",
+            "--test-threads=1",
+        ]);
+        cmd.env(FG_HELPER, "1");
+        let mut starter = crate::fork_lock::spawn_on(&*pair.slave, cmd).unwrap();
+        drop(pair.slave);
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut reader = pair.master.try_clone_reader().unwrap();
+        {
+            let seen = std::sync::Arc::clone(&seen);
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 4096];
+                while let Ok(n) = reader.read(&mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    seen.lock().unwrap().extend_from_slice(&buf[..n]);
+                }
+            });
+        }
+        let shown = || String::from_utf8_lossy(&seen.lock().unwrap()).into_owned();
+        let pid = starter.process_id().unwrap();
+        let mut stopped = None;
+        let mut patience = crate::patience::Patience::new("the shell prompts, or stops");
+        while !shown().contains(FG_PROMPT) {
+            stopped = stopped_child(pid);
+            if stopped.is_some() {
+                break;
+            }
+            patience.tick(|| format!("the terminal showed: {:?}", shown()));
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        if let Some((child, what)) = stopped {
+            let _ = rustix::process::kill_process(
+                rustix::process::Pid::from_raw(child).unwrap(),
+                rustix::process::Signal::KILL,
+            );
+            let _ = starter.kill();
+            let _ = starter.wait();
+            panic!(
+                "the shell's start stopped before its group held the terminal ({what}), so it \
+                 never runs what is typed; the terminal showed: {:?}",
+                shown()
+            );
+        }
+        let mut keys = pair.master.take_writer().unwrap();
+        keys.write_all(b"echo answer-$((6*7)); exit\n").unwrap();
+        keys.flush().unwrap();
+        let mut patience = crate::patience::Patience::new("the shell runs what is typed");
+        while !shown().contains("answer-42") {
+            patience.tick(|| format!("the terminal showed: {:?}", shown()));
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let mut patience = crate::patience::Patience::new("the starter ends");
+        let status = loop {
+            if let Some(status) = starter.try_wait().unwrap() {
+                break status;
+            }
+            patience.tick(|| format!("the terminal showed: {:?}", shown()));
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        assert!(status.success(), "the starter failed: {:?}", shown());
+    }
+
+    /// Run by [`a_foreground_child_holds_its_terminal_before_its_program_runs`],
+    /// leading a session on a PTY of its own: an interactive shell started as
+    /// spyc starts a foreground child, with no hand-over of the terminal from
+    /// this side, waited for.
+    #[test]
+    #[ignore = "run by a_foreground_child_holds_its_terminal_before_its_program_runs"]
+    fn a_foreground_shell_on_its_own_terminal() {
+        if std::env::var_os(FG_HELPER).is_none() {
+            return;
+        }
+        let env = [
+            ("PS1".to_string(), FG_PROMPT.to_string()),
+            ("ENV".to_string(), String::new()),
+        ];
+        let status = super::foreground_command(
+            "sh",
+            &["-i".to_string()],
+            false,
+            super::ChildPlace {
+                cwd: None,
+                env: &env,
+            },
+        )
+        .fork_spawn()
+        .expect("sh starts")
+        .wait()
+        .expect("sh ends");
+        assert!(status.success(), "the shell: {status:?}");
     }
 }

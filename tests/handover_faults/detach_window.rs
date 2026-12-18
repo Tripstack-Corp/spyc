@@ -162,7 +162,7 @@ fn found_fifo(world: &World) -> PathBuf {
 
 /// The FIFO opened to write once a spyc stands at its pause: the spyc stays
 /// there until the file is dropped.
-fn hold(fifo: &Path, what: &str) -> std::fs::File {
+pub fn hold(fifo: &Path, what: &str) -> std::fs::File {
     let mut gate = None;
     eventually(
         what,

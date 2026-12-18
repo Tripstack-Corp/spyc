@@ -36,6 +36,13 @@ mod panics;
 #[path = "handover_faults/detach_window.rs"]
 mod detach_window;
 
+#[path = "handover_faults/subshell.rs"]
+mod subshell;
+
+#[cfg(target_os = "linux")]
+#[path = "handover_faults/failed_start.rs"]
+mod failed_start;
+
 /// How long one look for an event waits before the wait's patience is told.
 const READ_POLL: Duration = Duration::from_millis(200);
 
