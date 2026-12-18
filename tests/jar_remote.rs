@@ -402,6 +402,11 @@ fn the_link_killed_mid_output_loses_nothing() {
     }
     jar.wait_ownerless();
     assert_eq!(
+        jar.described("owner_left").as_deref(),
+        Some("closed"),
+        "the owner left other than by its connection ending with the link"
+    );
+    assert_eq!(
         jar.described("exit"),
         None,
         "the program ended with the link"
