@@ -1281,7 +1281,8 @@ unknown and to check before trying it again, as it does for a call whose wait
 runs out; only `initialize` goes again, as the follow replays it to every
 spyc anyway. Never "try again" for a call that may have run. One lost
 request is known not to have run (#2107): the spyc a pane left by `:detach
-project` or `:detach tab` answers that pane's next request "not run"
+project` or `:detach tab`, or that let its jar go for `^d`, `:upgrade` or
+another spyc's `:attach` (#2155), answers that pane's next request "not run"
 (`src/mcp/moved.rs`) before it closes, never a request it ran and never a
 notification, and the proxy sends exactly that request on, once, to the spyc
 it follows to, so the agent reads that spyc's answer and no error. The jar can

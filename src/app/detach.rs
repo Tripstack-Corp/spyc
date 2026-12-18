@@ -9,6 +9,11 @@
 //! restores is the one saved. When either fails it stays, and says why. Only
 //! then does it leave the loop, end each jar's connection as a crash would, and
 //! end, naming the session `spyc attach` takes (`hand_over`, from `lib.rs`).
+//! Letting the jars go (`release_jars`, for `^d`, `:upgrade` and another
+//! spyc's `:attach`) first marks every tab's pane moved
+//! (`mcp::panes_moved`): an agent's call from then until spyc exits is
+//! answered "not run", never as a call of a project that has closed, and its
+//! proxy follows the jar to the spyc that takes it (#2155).
 //! The spyc the jar starts restores the session by its name and takes each jar
 //! back once this spyc has let it go (`restore_own_session`,
 //! `pane::jar::take`): until then it waits on each jar, never taking one for
@@ -579,6 +584,14 @@ impl App {
     /// point after each jar let go (`handover_fault`).
     pub(super) fn release_jars(&mut self, _saved: SavedReleased, released: Point) {
         let _step = crate::handover_fault::step();
+        // Each tab's agent is answered "not run" from here until spyc exits,
+        // so its proxy follows the jar to the spyc that takes it (#2155).
+        let panes: Vec<String> = self
+            .runtime
+            .every_tab_set()
+            .flat_map(|(_, tabs)| tabs.tabs().iter().map(|e| e.info.id.clone()))
+            .collect();
+        crate::mcp::panes_moved(panes);
         if handover_fault::probe("unmarked-write") {
             // The run-time check's own probe (#1423): a write with no point
             // after it, which must end a debug build here.

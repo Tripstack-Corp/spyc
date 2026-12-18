@@ -1,13 +1,14 @@
 //! The panes whose projects left this spyc (`:detach project`, `:detach
-//! tab`), as the MCP socket threads see them. A connection bound to one
-//! answers its next message "not run" when it is a request, unrun, and
-//! closes, so its proxy follows the pane's jar to the spyc that has it now
-//! (R30a) and sends that request there, once (#2107). A request this spyc
-//! ran is never answered so, nor is a notification. An `initialize` naming
-//! one is answered "not run" too, and never bound by its cwd instead: a
-//! proxy whose jar still names this spyc asks the jar again until it names
-//! the spyc that has the pane. A pane that comes back (`:attach project`) is
-//! answered here again.
+//! tab`), or whose jars it let go to another (`^d`, `:upgrade`, another
+//! spyc's `:attach`, #2155), as the MCP socket threads see them. A
+//! connection bound to one answers its next message "not run" when it is a
+//! request, unrun, and closes, so its proxy follows the pane's jar to the
+//! spyc that has it now (R30a) and sends that request there, once (#2107). A
+//! request this spyc ran is never answered so, nor is a notification. An
+//! `initialize` naming one is answered "not run" too, and never bound by its
+//! cwd instead: a proxy whose jar still names this spyc asks the jar again
+//! until it names the spyc that has the pane. A pane that comes back
+//! (`:attach project`) is answered here again.
 
 use std::io::{self, Write};
 
@@ -30,8 +31,9 @@ pub(super) const NOT_RUN_MARK: &str = "spyc/notRun";
 const NOT_RUN_SAYS: &str = "not run: this pane moved to another spyc";
 
 /// The panes whose projects moved to a session of their own (`:detach
-/// project`, `:detach tab`). A connection bound to one answers its next
-/// message as [`answer_not_run`] does and closes.
+/// project`, `:detach tab`), or whose jars went to another spyc. A
+/// connection bound to one answers its next message as [`answer_not_run`]
+/// does and closes.
 static MOVED_PANES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 /// Mark `panes` moved ([`MOVED_PANES`]).
