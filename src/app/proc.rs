@@ -436,9 +436,11 @@ fn run_child_in_foreground(
     // SIGTTOU is ignored globally (see `install_signal_handlers`) so the
     // restore call below doesn't suspend us.
     #[cfg(unix)]
+    let child_pid = rustix::process::Pid::from_raw(child.id() as i32);
+    #[cfg(unix)]
     let saved_pgid = {
         let our_pgid = rustix::process::getpgrp();
-        if let Some(child_pid) = rustix::process::Pid::from_raw(child.id() as i32) {
+        if let Some(child_pid) = child_pid {
             give_terminal_to(child_pid);
         }
         our_pgid
@@ -446,6 +448,16 @@ fn run_child_in_foreground(
 
     // Ignoring status on purpose: non-zero exits (e.g. less with `q`, or a
     // grep that found nothing) are normal and should not crash spyc.
+    // SPYC-TRAP(foreground-child-stop-continued): a child stopped from its
+    // terminal is continued, never waited on stopped.
+    #[cfg(unix)]
+    match child_pid {
+        Some(pid) => wait_continuing_terminal_stops(pid),
+        None => {
+            let _ = child.wait();
+        }
+    }
+    #[cfg(not(unix))]
     let _ = child.wait();
 
     // Restore tty foreground to spyc's group. Without this, the next
@@ -466,6 +478,34 @@ fn run_child_in_foreground(
 
     resume_tui(terminal)?;
     Ok(())
+}
+
+/// Wait for the foreground child `pid` to end, continuing it each time its
+/// terminal stops it: `^Z` (`SIGTSTP`, which vim also sends its own group on
+/// `^Z`), or a read or write from outside the foreground group (`SIGTTIN`,
+/// `SIGTTOU`). Its group gets the terminal first, then `SIGCONT`, as a
+/// shell's `fg` does. spyc keeps no stopped program, and one left stopped
+/// holds the terminal while spyc waits on it, so nothing on the screen answers
+/// (#2146). A `SIGSTOP` from outside is left to whoever sent it.
+#[cfg(unix)]
+fn wait_continuing_terminal_stops(pid: rustix::process::Pid) {
+    use rustix::process::{Signal, WaitOptions};
+    let from_terminal = [Signal::TSTP, Signal::TTIN, Signal::TTOU].map(Signal::as_raw);
+    loop {
+        match rustix::process::waitpid(Some(pid), WaitOptions::UNTRACED) {
+            Ok(Some((_, status))) if status.stopped() => {
+                if status
+                    .stopping_signal()
+                    .is_some_and(|s| from_terminal.contains(&s))
+                {
+                    give_terminal_to(pid);
+                    let _ = rustix::process::kill_process_group(pid, Signal::CONT);
+                }
+            }
+            Err(rustix::io::Errno::INTR) => {}
+            _ => return,
+        }
+    }
 }
 
 /// Make `pgid` the foreground group of spyc's terminal (its standard input).

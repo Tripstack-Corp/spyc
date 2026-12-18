@@ -631,6 +631,20 @@ and stop itself after the `SIGCONT`. A step before `exec` makes the start a
 fork, never a `posix_spawn`, so on macOS libnotify's setup is settled first
 (#1610).
 
+<!-- SPYC-TRAP: foreground-child-stop-continued -->
+**A foreground child stopped from its terminal is continued at once.** spyc
+has no list of stopped programs for its screen and no way back to one, so
+`run_child_in_foreground` waits with `WUNTRACED`
+(`wait_continuing_terminal_stops`, `src/app/proc.rs`) and, when the child
+stops on `SIGTSTP` (`^Z`, or vim's own `^Z`, which signals its group),
+`SIGTTIN` or `SIGTTOU`, gives its group the terminal and sends the group
+`SIGCONT`, as a shell's `fg` does. A plain `wait` never returns for a
+stopped child: the child holds the terminal, spyc waits, and nothing on the
+screen answers until something outside continues or kills it (#2146). A
+`SIGSTOP` is someone's deliberate stop and is left alone. A pane's `^z` is
+different: there the stopped program keeps its tab (💤) and `^z` continues
+it, and `$`'s subshell puts its own jobs aside itself.
+
 <!-- SPYC-TRAP: ghostty-terminal-send -->
 `GhosttyEngine` carries a raw `GhosttyTerminal` from `spyc-vt-sys`, which the C
 API makes neither `Send` nor `Sync`. `unsafe impl Send` is what lets `Pane`

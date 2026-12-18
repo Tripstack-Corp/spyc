@@ -446,6 +446,12 @@ fn no_number_is_signalled_outside_the_listed_sites() {
             "the helper itself",
         ),
         (
+            "src/app/proc.rs",
+            "let _ = rustix::process::kill_process_group(pid, Signal::CONT);",
+            "a foreground child spyc started on its own terminal, stopped and not yet reaped, so its \
+             group is still its own",
+        ),
+        (
             "src/pane/jar/attach.rs",
             "rustix::process::kill_process(target, rustix::process::Signal::TERM)",
             "`spyc attach` ends the attach client the session's jar names, never a jar's program",
