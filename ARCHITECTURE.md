@@ -1378,9 +1378,14 @@ holds: it is started with `--handed-over-by PID` and takes each jar back once
 the jar says that spyc has let it go (`pane::jar::take`, `Holder::Predecessor`),
 the rule a retake follows for this spyc's own old connection. It waits on the
 jar's word, never on a clock: if the old spyc dies first, the jar drops it at
-its owner deadline. The handover used to let the jars go before the jar had
-started, or whether or not the save had worked (D2, D6 and P3-9 of the 3.0
-review): a session whose jar couldn't start left every tab with no owner,
+its owner deadline. `:detach project` and `:detach tab` start the moved
+session's spyc with the same command line (#2133): the spyc a tab leaves runs
+on, but it has ended its connection to each moved jar before that spyc
+starts, so the jar lets it go as it would a `^d`'s. Started without the pid,
+the moved spyc read a jar that still named the spyc the tab left as another
+spyc's, and left the tab detached for good. The handover used to let the
+jars go before the jar had started, or whether or not the save had worked
+(D2, D6 and P3-9 of the 3.0 review): a session whose jar couldn't start left every tab with no owner,
 quitting with a message that its tabs ran on in their jars, and one whose
 save failed came back empty beside jars no spyc owned. `release_jars` takes a
 `SavedReleased`, which only a successful `save_released` makes, so letting
@@ -1399,7 +1404,9 @@ session from (`--handed-over-by`, `TOOK_OVER_FROM` in `pane::jar::take`) for
 its whole life: a jar whose owner has that pid is waited for, on the jar's
 word, rather than named as another spyc's. Once that spyc has gone, this
 matters only if its pid comes back as another spyc's that owns a jar, and
-then the tab waits instead of saying who owns it.
+then the tab waits instead of saying who owns it. The spyc a `:detach` leaves
+runs on, and owns a moved jar again only through an `:attach`, which has the
+moved spyc let its jars go first.
 
 Both orders are checked by crashing spyc, not by reading the code: a debug
 build ends itself with `SIGKILL` at a named point after each write and each

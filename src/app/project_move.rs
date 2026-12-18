@@ -7,7 +7,10 @@
 //! program, and starts the session's own jar with a spyc in it at once. That
 //! spyc restores the session by its name and takes the jars back
 //! (`detach::restore_own_session`), as after `^d`, and `spyc attach NAME`
-//! reaches it.
+//! reaches it. It is started as a `^d`'s is (`detach::handover_argv`), told
+//! this spyc's pid: a jar that still names this spyc, which has ended its
+//! connection but runs on, is waited for until it lets go, never taken for
+//! another spyc's and left detached (#2133).
 //!
 //! What a save doesn't keep goes with the project too: its tabs' scope claims,
 //! and each tab's last status report (`SavedTab::live`), since an agent
@@ -286,8 +289,7 @@ impl App {
             results,
             move || {
                 let _step = crate::handover_fault::step();
-                let mut argv = vec![exe.display().to_string()];
-                argv.extend(spyc_jar::knobs::spyc_args());
+                let argv = super::detach::handover_argv(&exe);
                 let started = crate::pane::jar::session::start(place, &named, argv, &cwd, size)
                     .map(drop)
                     .map_err(|e| format!("{e:#}"));

@@ -245,7 +245,7 @@ fn behind(socket: &Path) -> Option<(u32, PathBuf)> {
 
 /// Whether a session jar's `program`, its command line joined by spaces,
 /// runs the spyc at `here`: that binary alone, or with the arguments a `^d`
-/// gives it (`--handed-over-by`).
+/// or a `:detach` gives it (`--handed-over-by`).
 fn runs_from(program: &str, here: &Path) -> bool {
     let here = here.display().to_string();
     program == here

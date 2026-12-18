@@ -806,8 +806,9 @@ impl App {
     }
 }
 
-/// The flag that tells the spyc a `^d` starts in the session's own jar which
-/// spyc it takes the session from (`pane::jar::take::took_over_from`).
+/// The flag that tells the spyc a `^d` or a `:detach` starts in a session's
+/// own jar which spyc it takes the session from
+/// (`pane::jar::take::took_over_from`).
 pub const HANDED_OVER_BY: &str = "--handed-over-by";
 
 /// What a quit, `spyc shutdown` or an MCP call that changes the session is
@@ -815,10 +816,10 @@ pub const HANDED_OVER_BY: &str = "--handed-over-by";
 pub(super) const MID_HANDOVER: &str =
     "spyc is moving into its session's own jar: ask again once it has";
 
-/// The command line of the spyc a `^d` starts in the session's own jar: the
-/// binary installed, handed a debug build's knobs (`spyc_jar::knobs`), told
-/// this spyc's pid, whose jars it waits for.
-fn handover_argv(exe: &std::path::Path) -> Vec<String> {
+/// The command line of the spyc a `^d` or a `:detach` starts in a session's
+/// own jar: the binary installed, handed a debug build's knobs
+/// (`spyc_jar::knobs`), told this spyc's pid, whose jars it waits for.
+pub(super) fn handover_argv(exe: &std::path::Path) -> Vec<String> {
     let mut argv = vec![exe.display().to_string()];
     argv.extend(spyc_jar::knobs::spyc_args());
     argv.extend([HANDED_OVER_BY.to_string(), std::process::id().to_string()]);
