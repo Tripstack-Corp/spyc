@@ -194,15 +194,17 @@ mod tests {
     fn a_childs_directory_and_command_read_as_started() {
         use super::{command_of, cwd_of};
         let dir = std::env::temp_dir().canonicalize().expect("the temp dir");
-        let mut child = Command::new("sleep")
-            .args(["100", "a b"])
+        // `cat` reads its input, held open here, before it opens "a b", so
+        // it runs until it is ended.
+        let mut child = Command::new("cat")
+            .args(["-", "a b"])
             .current_dir(&dir)
-            .stdin(Stdio::null())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
             .spawn()
-            .expect("start sleep");
-        // `spawn` returns once the child's `exec` has let go of this
-        // process's memory, before the kernel has put the new command line
-        // in place: until then it reads as none.
+            .expect("start cat");
+        // `spawn` can return before the kernel has put the new program's
+        // command line in place, which reads as none until then.
         let mut patience = crate::patience::Patience::new("the child's command line");
         let command = loop {
             let command = command_of(child.id());
@@ -213,10 +215,10 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         };
         let cwd = cwd_of(child.id());
-        child.kill().expect("kill sleep");
-        child.wait().expect("reap sleep");
+        child.kill().expect("kill cat");
+        child.wait().expect("reap cat");
         assert_eq!(cwd, dir.display().to_string());
-        assert_eq!(command, "sleep 100 a b");
+        assert_eq!(command, "cat - a b");
         assert_eq!((cwd_of(0), command_of(0)), (String::new(), String::new()));
     }
 
