@@ -2546,6 +2546,237 @@ mod tests {
         assert!(answers_to(&read, &json!(1)).is_empty(), "{read:#?}");
     }
 
+    /// An agent over a [`Watched`] reader to a proxy on a thread of its own,
+    /// which starts at `first` and follows `jar`.
+    struct WatchedAgent {
+        writer: UnixStream,
+        said: usize,
+        asks: mpsc::Receiver<usize>,
+        reader: BufReader<UnixStream>,
+        read: Vec<Value>,
+        proxy: std::thread::JoinHandle<()>,
+        log: std::path::PathBuf,
+    }
+
+    impl WatchedAgent {
+        fn start(dir: &Path, jar: &LaterLookup, first: UnixStream) -> Self {
+            let (writer, stdin) = UnixStream::pair().unwrap();
+            let (agent_out, proxy_out) = UnixStream::pair().unwrap();
+            let _ = agent_out.set_read_timeout(Some(HANG_GUARD));
+            let (asks_tx, asks) = mpsc::channel();
+            let watched = Watched {
+                inner: BufReader::new(stdin),
+                taken: 0,
+                asks: asks_tx,
+            };
+            let (state, socket) = (dir.to_path_buf(), jar.socket.clone());
+            let proxy = std::thread::spawn(move || {
+                crate::state::with_state_root(&state, || {
+                    super::super::server::proxy_following(
+                        watched,
+                        proxy_out,
+                        first,
+                        (None, None, Some(&socket)),
+                        Duration::from_secs(5),
+                    )
+                })
+                .unwrap();
+            });
+            Self {
+                writer,
+                said: 0,
+                asks,
+                reader: BufReader::new(agent_out),
+                read: Vec::new(),
+                proxy,
+                log: dir.join("mcp.log"),
+            }
+        }
+
+        /// Says `msg`; how many bytes the agent has said in all.
+        fn say(&mut self, msg: &Value) -> usize {
+            let line = format!("{msg}\n");
+            self.writer
+                .write_all(line.as_bytes())
+                .expect("the agent's line");
+            self.said += line.len();
+            self.said
+        }
+
+        /// Cancels `id`, and returns once the proxy's reader has taken the
+        /// cancel: it has done with it once it comes back for more.
+        fn cancel(&mut self, id: &Value) {
+            let through = self.say(
+                &json!({"jsonrpc": "2.0", "method": "notifications/cancelled",
+                        "params": {"requestId": id}}),
+            );
+            let mut patience =
+                crate::patience::Patience::new("the proxy's reader to take the cancel");
+            while !self
+                .asks
+                .recv_timeout(LOOK_AGAIN)
+                .is_ok_and(|taken| taken >= through)
+            {
+                patience.tick(|| format!("the reader is short of byte {through}"));
+            }
+        }
+
+        fn logged(&self, what: &str, times: usize) {
+            let mut patience = crate::patience::Patience::new("the proxy's log");
+            while !std::fs::read_to_string(&self.log)
+                .is_ok_and(|l| l.matches(what).count() >= times)
+            {
+                patience.tick(|| format!("the proxy's log has {what:?} under {times} times"));
+                std::thread::sleep(LOOK_AGAIN);
+            }
+        }
+
+        /// Reads until the answer to `id`; false once the proxy has ended.
+        fn until_answer(&mut self, id: &Value) -> bool {
+            loop {
+                let mut line = String::new();
+                match std::io::BufRead::read_line(&mut self.reader, &mut line) {
+                    Ok(0) | Err(_) => return false,
+                    Ok(_) => {
+                        let msg: Value =
+                            serde_json::from_str(&line).expect("the proxy writes JSON");
+                        self.read.push(msg.clone());
+                        if &msg["id"] == id && msg.get("method").is_none() {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+
+        /// Everything the agent read, once its input is closed and the proxy
+        /// has ended.
+        fn done(mut self) -> Vec<Value> {
+            let _ = self.writer.shutdown(Shutdown::Write);
+            while self.until_answer(&json!("never")) {}
+            self.proxy.join().expect("the proxy ends");
+            self.read
+        }
+    }
+
+    /// A proxy whose first spyc went once the agent had initialized, with
+    /// nothing in flight; its jar names `mcp`, where nothing listens yet.
+    fn went_idle(
+        dir: &Path,
+        mcp: &Path,
+    ) -> (
+        LaterLookup,
+        WatchedAgent,
+        std::thread::JoinHandle<Vec<Value>>,
+    ) {
+        let jar = later_lookup(dir, Vec::new(), later_fields(mcp));
+        let (first, server_side) = UnixStream::pair().unwrap();
+        let first_spyc = std::thread::spawn(move || {
+            goes_once_heard(server_side, "notifications/initialized", 1)
+        });
+        let mut agent = WatchedAgent::start(dir, &jar, first);
+        agent.say(&json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}}));
+        assert!(
+            agent.until_answer(&json!(0)),
+            "premise: initialized: {:#?}",
+            agent.read
+        );
+        agent.say(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+        agent.logged("proxy: the spyc went", 1);
+        (jar, agent, first_spyc)
+    }
+
+    /// #2132: the spyc went with nothing in flight, so the agent's next call
+    /// waits in a follow for a spyc to take the pane, and the agent cancels it
+    /// there. The cancel is read before any spyc listens, and the call never
+    /// reaches the spyc that then takes the pane, nor is it answered. The
+    /// agent stays until its next call is answered there: that spyc reads in
+    /// order, so a cancelled call sent on has reached it by then.
+    #[test]
+    fn a_call_cancelled_as_the_proxy_follows_for_it_never_reaches_the_spyc_that_takes_the_pane() {
+        let dir = tempfile::Builder::new()
+            .prefix("pf")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let mcp = dir.path().join("spyc.sock");
+        let (_jar, mut agent, first_spyc) = went_idle(dir.path(), &mcp);
+        agent.say(&call(&json!(1), "create_worktree"));
+        agent.logged("proxy: stdin → socket", 3);
+        agent.cancel(&json!(1));
+        let listener = UnixListener::bind(&mcp).expect("bind the spyc that takes the pane");
+        let spyc = std::thread::spawn(move || {
+            let (conn, _) = listener.accept().expect("the proxy connects");
+            stand_in(conn, &["2024-11-05"], json!({}), Duration::ZERO, false)
+        });
+        agent.say(&call(&json!(2), "get_spyc_context"));
+        let two = agent.until_answer(&json!(2));
+        let read = agent.done();
+        let heard = spyc.join().expect("the spyc ends");
+        first_spyc.join().expect("the first spyc ends");
+        assert!(two, "premise: the later call was answered: {read:#?}");
+        assert_eq!(
+            initializes(&heard),
+            1,
+            "premise: the proxy bound there: {heard:#?}"
+        );
+        assert_eq!(
+            calls_with(&heard, &json!(1)),
+            0,
+            "the call the agent cancelled went on: {heard:#?}"
+        );
+        assert!(answers_to(&read, &json!(1)).is_empty(), "{read:#?}");
+    }
+
+    /// #2132: as above, but no spyc takes the pane within the call's wait.
+    /// The agent reads no answer to the call it cancelled: MCP asks none for
+    /// a cancelled request.
+    #[test]
+    fn a_call_cancelled_as_no_spyc_takes_the_pane_is_not_answered() {
+        let dir = tempfile::Builder::new()
+            .prefix("pf")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let mcp = dir.path().join("spyc.sock");
+        let (_jar, mut agent, first_spyc) = went_idle(dir.path(), &mcp);
+        agent.say(&call(&json!(1), "get_spyc_context"));
+        agent.logged("proxy: stdin → socket", 3);
+        agent.cancel(&json!(1));
+        let read = agent.done();
+        first_spyc.join().expect("the first spyc ends");
+        assert!(
+            answers_to(&read, &json!(1)).is_empty(),
+            "the agent read an answer to the call it cancelled: {read:#?}"
+        );
+    }
+
+    /// #2132: a call the spyc the pane left answered "not run" is held while
+    /// the proxy follows, no spyc takes the pane within its wait, and the
+    /// agent cancels it in that wait. The agent reads no answer to it, not
+    /// even the "not run".
+    #[test]
+    fn a_held_call_cancelled_as_no_spyc_takes_the_pane_is_not_answered() {
+        let dir = tempfile::Builder::new()
+            .prefix("pf")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let mcp = dir.path().join("spyc.sock");
+        let jar = later_lookup(dir.path(), Vec::new(), later_fields(&mcp));
+        let (first, server_side) = UnixStream::pair().unwrap();
+        let first_spyc = std::thread::spawn(move || errs_and_goes(server_side, &not_run(), true));
+        let mut agent = WatchedAgent::start(dir.path(), &jar, first);
+        agent.say(&json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}}));
+        agent.say(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+        agent.say(&call(&json!(1), "get_spyc_context"));
+        agent.logged("proxy: the spyc went", 1);
+        agent.cancel(&json!(1));
+        let read = agent.done();
+        first_spyc.join().expect("the first spyc ends");
+        assert!(
+            answers_to(&read, &json!(1)).is_empty(),
+            "the agent read an answer to the call it cancelled: {read:#?}"
+        );
+    }
+
     /// An agent over sockets to a proxy on a thread of its own, which starts
     /// at `first` and follows `jar`.
     struct SocketAgent {
