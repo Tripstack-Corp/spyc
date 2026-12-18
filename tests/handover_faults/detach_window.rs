@@ -933,6 +933,181 @@ fn a_detach_lets_nothing_go_until_its_sessions_jar_runs() {
     no_check_fired(&world, "after the detach");
 }
 
+/// #2037 with #1742's stop (owner ruling 55): `:detach project alpha`
+/// whose moved session's jar holds its lock and never answers (held at
+/// `lock-taken`). Keys are held while it starts, `^d` among them until the
+/// status line says the jar hasn't answered, with `^d` as how to stop;
+/// `^d` then stops the wait. The stop ends only that session's jar, by its
+/// pid, and lands as a failed start: alpha stays, every jar still the
+/// detaching spyc's with the program it held, and the moved session's file
+/// goes.
+#[test]
+fn a_slow_detach_is_stopped_by_ctrl_d_and_its_project_stays() {
+    let _turn = Turn::take();
+    let world = World::pausing_at("lock-taken");
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let (a, _) = plain(&world, spyc, ("ha", "alpha"), Runs::Tabs, None);
+    let beta = world.project("beta");
+    a.type_keys(b" n\x15");
+    a.type_keys(format!("{}\r", beta.display()).as_bytes());
+    a.wait_drawn("beta-files.txt");
+    let before = running(&world, &[(a.pid(), 2 * TABS)]);
+    let _held = world.pause_fifo();
+    // A `^d` typed as the start begins, before any note: dropped.
+    a.type_keys(b":detach project alpha\r\x04");
+    let mut name = String::new();
+    eventually(
+        "the moved session is saved",
+        || {
+            name = (world.saved().into_iter())
+                .find(|m| m.pid.is_none())
+                .map_or_default(|m| m.name);
+            !name.is_empty()
+        },
+        || format!("{:?}", world.saved()),
+    );
+    let socket = world
+        .runtime()
+        .join("spyc/sessions")
+        .join(format!("{name}.sock"));
+    let mut jar = None;
+    eventually(
+        "the moved session's jar holds its lock at lock-taken",
+        || {
+            if let spyc_jar::lock::Holder::Held(pid) = spyc_jar::lock::holder(&socket) {
+                jar = i32::try_from(pid).ok();
+            }
+            jar.is_some()
+        },
+        || a.tail(),
+    );
+    let jar = jar.unwrap();
+    eventually(
+        "the detaching spyc says the moved session's jar hasn't answered",
+        || shows(&a, "hasn't answered"),
+        || a.tail(),
+    );
+    assert!(
+        shows(&a, "^d stops waiting"),
+        "the detach didn't say ^d stops waiting, or a ^d before that stopped it; {}",
+        a.tail()
+    );
+    a.type_keys(b"\x04");
+    eventually(
+        "the stopped detach lands",
+        || shows(&a, "didn't start"),
+        || a.tail(),
+    );
+    assert!(
+        shows(&a, "stopped waiting for"),
+        "the detach didn't say it stopped waiting; {}",
+        a.tail()
+    );
+    eventually(
+        "the moved session's jar ends",
+        || !alive(jar),
+        || format!("the moved session's jar {jar} runs on after the stop"),
+    );
+    for (socket, program) in &before.jars {
+        if let Err(why) = program_held(socket, *program) {
+            panic!("after the stopped detach: {why}");
+        }
+        assert_eq!(
+            answered_owner(socket),
+            Some(a.pid()),
+            "the jar at {} isn't the detaching spyc's after the stop; {}",
+            socket.display(),
+            a.tail()
+        );
+    }
+    eventually(
+        "the moved session's file goes",
+        || world.saved().iter().all(|m| m.name != name),
+        || format!("{:?}", world.saved()),
+    );
+    no_check_fired(&world, "after the stopped detach");
+}
+
+/// Whether a row `spyc` shows says `words`, spaces aside: its draws since
+/// it last took the screen, replayed onto a grid. A draw writes only the
+/// cells that changed, so the stream of a line drawn over another lacks
+/// the letters the two share at the same columns.
+fn shows(spyc: &Spyc, words: &str) -> bool {
+    let text = spyc.text();
+    let Some(at) = text.rfind(ALT_SCREEN) else {
+        return false;
+    };
+    let mut rows: Vec<Vec<char>> = Vec::new();
+    let (mut row, mut col) = (0usize, 0usize);
+    let mut chars = text[at + ALT_SCREEN.len()..].chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\x1b' => match chars.next() {
+                Some('[') => {
+                    let mut params = String::new();
+                    let mut last = None;
+                    for c in chars.by_ref() {
+                        if ('@'..='~').contains(&c) {
+                            last = Some(c);
+                            break;
+                        }
+                        params.push(c);
+                    }
+                    let n: Vec<usize> = (params.split(';'))
+                        .map(|p| p.parse().unwrap_or(1).max(1))
+                        .collect();
+                    match last {
+                        Some('H' | 'f') => {
+                            row = n[0] - 1;
+                            col = n.get(1).copied().unwrap_or(1) - 1;
+                        }
+                        Some('J') if params == "2" => rows.clear(),
+                        Some('K') => {
+                            if let Some(r) = rows.get_mut(row) {
+                                r.truncate(col);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                Some(']') => {
+                    let mut esc = false;
+                    for c in chars.by_ref() {
+                        if c == '\x07' || (esc && c == '\\') {
+                            break;
+                        }
+                        esc = c == '\x1b';
+                    }
+                }
+                _ => {}
+            },
+            '\r' => col = 0,
+            '\n' => row += 1,
+            c if c.is_control() => {}
+            c => {
+                if rows.len() <= row {
+                    rows.resize(row + 1, Vec::new());
+                }
+                let cells = &mut rows[row];
+                if cells.len() <= col {
+                    cells.resize(col + 1, ' ');
+                }
+                cells[col] = c;
+                col += unicode_width::UnicodeWidthChar::width(c)
+                    .unwrap_or(1)
+                    .max(1);
+            }
+        }
+    }
+    let words: String = words.chars().filter(|c| !c.is_whitespace()).collect();
+    rows.iter().any(|cells| {
+        (cells.iter().filter(|c| !c.is_whitespace()))
+            .collect::<String>()
+            .contains(&words)
+    })
+}
+
 /// How many keys a spyc dropped as read before its pop-up was drawn, by its
 /// debug log.
 fn keys_dropped(world: &World) -> usize {
