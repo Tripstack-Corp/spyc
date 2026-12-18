@@ -74,7 +74,8 @@ type Cancels = Arc<Mutex<Vec<Value>>>;
 
 /// Read the agent's lines on a thread of its own, each an [`Event::Agent`].
 /// The id a `notifications/cancelled` names goes on `cancels` as it is read,
-/// so a follow that holds the loop up sees it ([`Proxy::gone`]).
+/// so a follow that holds the loop up sees it ([`Proxy::gone`],
+/// [`Proxy::on_agent`]).
 fn read_agent<R: BufRead + Send + 'static>(mut stdin: R, tx: Sender<Event>, cancels: Cancels) {
     std::thread::spawn(move || {
         loop {
@@ -213,7 +214,9 @@ struct Proxy<'a, W: Write> {
 }
 
 impl<W: Write> Proxy<'_, W> {
-    /// Pass `msg` from the agent to the spyc.
+    /// Pass `msg` from the agent to the spyc. A request that waits for a
+    /// follow, with no spyc there, and that the agent cancels in that wait is
+    /// never sent (#2132).
     fn on_agent(&mut self, msg: &str) -> io::Result<()> {
         if log_bodies() {
             mcp_log(&format!(
@@ -247,7 +250,11 @@ impl<W: Write> Proxy<'_, W> {
         let mut answered = None;
         let followed = if self.upstream.is_none() {
             let until = Instant::now() + self.wait_for(parsed.as_ref());
-            match self.follow(true, until, out.is_initialize().then_some(msg))? {
+            let reached = self.follow(true, until, out.is_initialize().then_some(msg))?;
+            if !matches!(reached, Reached::Answered(_)) && self.cancelled_in_follow(&id) {
+                return Ok(());
+            }
+            match reached {
                 Reached::Nothing => {
                     return self.unanswered(
                         &id,
@@ -366,7 +373,7 @@ impl<W: Write> Proxy<'_, W> {
     /// go to, that answer is the agent's. An `initialize` no spyc has
     /// answered goes on as the follow's bind, so a spyc that refuses it is
     /// passed by within its wait. One the agent cancelled is let go, and so
-    /// is one it cancels as the proxy follows, never sent on.
+    /// is one it cancels as the proxy follows, never sent on nor answered.
     fn gone(&mut self, error: &io::Error) -> io::Result<()> {
         mcp_log(&format!("proxy: the spyc went: {error}"));
         self.upstream = None;
@@ -400,6 +407,9 @@ impl<W: Write> Proxy<'_, W> {
                 }
             }
             if let Some(p) = chased.pop_front() {
+                if self.cancelled_in_follow(&p.id) {
+                    continue;
+                }
                 match p.not_run {
                     Some(answer) => to_agent(&mut self.out, &answer)?,
                     None => self.unanswered(&p.id, &outcome_unknown(NO_SPYC))?,
@@ -417,8 +427,7 @@ impl<W: Write> Proxy<'_, W> {
             self.on_spyc(&answer)?;
         }
         for mut p in chased {
-            if lock(&self.cancels).contains(&p.id) {
-                mcp_log("proxy: a request the agent cancelled as the proxy followed isn't sent on");
+            if self.cancelled_in_follow(&p.id) {
                 continue;
             }
             if p.not_run.take().is_some() {
@@ -437,6 +446,18 @@ impl<W: Write> Proxy<'_, W> {
             to_spyc(self.upstream.as_mut(), &p.text);
         }
         Ok(())
+    }
+
+    /// Whether the agent cancelled its request `id` in a line the loop hasn't
+    /// reached, as the proxy followed for it: the reader has put the id on
+    /// `cancels`. Such a request is never sent on and gets no answer, as MCP
+    /// asks none for a cancelled request.
+    fn cancelled_in_follow(&self, id: &Value) -> bool {
+        let cancelled = lock(&self.cancels).contains(id);
+        if cancelled {
+            mcp_log("proxy: a request the agent cancelled as the proxy followed isn't sent on");
+        }
+        cancelled
     }
 
     /// Connect to the spyc that owns the pane's jar now, asking until
