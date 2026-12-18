@@ -241,7 +241,7 @@ use find_picker::FindPicker;
 pub use matcher::Matcher;
 use pager_history::PagerHistory;
 use proc::{ForegroundExec, spawn_input_reader};
-pub use prompt::{Prompt, PromptKind};
+pub use prompt::{OrphanDiscard, Prompt, PromptKind};
 use scheduler::{Deadline, Scheduler, arm_resume_deadlines};
 use tasks::{BackgroundTasks, TASK_BUFFER_CAP, TaskStatus};
 use util::{

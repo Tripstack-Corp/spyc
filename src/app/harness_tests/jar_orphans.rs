@@ -72,7 +72,7 @@ fn offering(app: &App) -> bool {
 }
 
 fn asking_to_end(app: &App) -> bool {
-    matches!(&app.state.mode, Mode::Prompting(p) if matches!(p.kind, PromptKind::OrphanJarsDiscard))
+    matches!(&app.state.mode, Mode::Prompting(p) if matches!(p.kind, PromptKind::OrphanJarsDiscard { .. }))
 }
 
 /// A jar no spyc owns named `name`, as a look reports it, its program

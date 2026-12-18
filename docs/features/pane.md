@@ -398,7 +398,13 @@ to the background as a task (`:pane-to-task`) keeps its jar. A spyc that starts 
 that no `spyc -r` took back, names them in a pop-up (jars another spyc is
 taking over, as `:detach` or `^d` hands them on, are never among them): `r` takes them back as
 tabs and tasks, still running, `d` asks whether to end them, which only
-`Y` (shift-y) does, and `Esc` leaves them running. A jar that
+`Y` (shift-y) does, and `Esc` leaves them running. A jar whose program has
+ended since is named as ended: `r` brings it back as a tab showing what the
+program last showed and how it exited (`[exited N]`), where `^a R` starts it
+again (an ended `!` capture or task comes back as a background task, with its
+output and how it exited), and `d` asks to end only the programs still
+running, naming the ended ones apart; when none still runs, `d` asks whether
+to discard their jars, which again only `Y` does. A jar that
 another running spyc has saved in its session isn't offered, even when that
 spyc has stopped answering it (suspended, or held in a debugger): spyc names
 it as held by that spyc, by its pid, and leaves it to that spyc. One that
