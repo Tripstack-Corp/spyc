@@ -25,7 +25,7 @@
 //!   `answered` and the other helpers built on it.
 //!
 //! What it can't see, being a line scan: a wait or a clock inside a helper
-//! the test calls; a comparison spread over lines it doesn't join (a
+//! the test calls, but for the shared helpers it reads too (`helpers`); a comparison spread over lines it doesn't join (a
 //! `let` broken across lines, a condition in a helper); a fixed window
 //! that leaves early yet concludes from what it didn't see; `recv(d)`
 //! or `recv_timeout(d)` read as "nothing came"; a duration held in a struct
@@ -222,6 +222,15 @@ fn sources() -> Vec<Source> {
         ),
         whole("tests/jar_remote.rs", include_str!("../jar_remote.rs")),
     ]
+}
+
+/// Helpers the jar tests share, read as the tests are. They hold no
+/// `#[test]`: a function is what shows the guard read one.
+fn helpers() -> Vec<Source> {
+    vec![whole(
+        "tests/common/ssh_host.rs",
+        include_str!("../common/ssh_host.rs"),
+    )]
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -806,6 +815,15 @@ fn no_fixed_wait_concludes_a_jar_test() {
             src.path
         );
     }
+    let helpers = helpers();
+    for src in &helpers {
+        assert!(
+            src.text.contains("fn "),
+            "{}: no function read; the guard would check nothing",
+            src.path
+        );
+    }
+    let sources: Vec<Source> = sources.into_iter().chain(helpers).collect();
     let (offenders, stale, sleeps) = check(&sources, KEPT);
     // Fails closed: the files hold dozens of polling sleeps, so a guard that
     // counts few is reading the wrong thing.
