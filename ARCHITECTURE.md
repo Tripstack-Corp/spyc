@@ -355,6 +355,17 @@ terminal again, and can land between a frame's bytes: code that must write or
 read the terminal itself (a probe, a foreground program, the way out) first
 waits for the writer (`term_out::drain`).
 
+<!-- SPYC-TRAP: restore-write-never-waits -->
+The SIGTERM/SIGHUP teardown (`signal_terminate`, `src/terminal.rs`) writes its
+restore through a descriptor of its own on the terminal, opened non-blocking
+(`RESTORE_OUT`), never standard output. A terminal that has stopped reading
+takes what fits, and the handler goes on to its `_exit`. Written to standard
+output, the handler waited in the write with the process's end pending, so a
+takeover's SIGTERM never ended a `spyc attach` whose SSH client had stalled
+(#2189). The descriptor is opened again by the terminal's path rather than
+flagged in place: standard output's description is the login shell's too,
+and a shell handed a non-blocking terminal fails its reads.
+
 ## No live cursor reads (the SSH rule)
 
 <!-- SPYC-TRAP: cursor-read-ssh -->
@@ -1456,7 +1467,9 @@ wait for minutes, the client it listed can leave meanwhile, and its pid can
 then be any process of the user's (D3 of the 3.0 review). A pid names the
 jar's client only while the jar names it, so the jar is asked on each side of
 reading the pid's start time, and the start time is read again just before
-the signal; a process gone by then is not signalled.
+the signal; a process gone by then is not signalled. A client the jar still
+names `TERM_GRACE` after its SIGTERM is sent SIGKILL by the same check: the
+session is taken back from a client that doesn't let go (#2189).
 
 <!-- SPYC-TRAP: move-saved-before-release -->
 `:detach project` (`src/app/project_move.rs`) saves the project it moves as a

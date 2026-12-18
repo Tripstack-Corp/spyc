@@ -5,7 +5,9 @@
 //! names `spyc -r` when a saved session's programs still run in their jars
 //! (`or_restore`). A session attached elsewhere is taken over: its client, the
 //! `owner_pid` its jar describes, is sent SIGTERM, and a `spyc attach`
-//! restores its terminal on the way out, as spyc does when killed. A jar
+//! restores its terminal on the way out, as spyc does when killed, without
+//! waiting on a terminal that has stopped reading. One still attached a
+//! moment later is sent SIGKILL. A jar
 //! accepts only its user's processes, so that pid is the user's own. The jar
 //! is asked again once any question is answered, and the pid is signalled
 //! only while the jar still names it and it is the same process, by its start
@@ -55,6 +57,14 @@ const UPGRADE_WAIT: Duration = Duration::from_secs(20);
 
 /// How often a takeover looks at the jar while it waits.
 const TAKEOVER_POLL: Duration = Duration::from_millis(50);
+
+/// How long a takeover leaves the old client to end on its SIGTERM before it
+/// sends SIGKILL: a client ends on it at once, its terminal or not
+/// (SPYC-TRAP `restore-write-never-waits`), so one still attached by then
+/// isn't going to let go (#2189).
+const TERM_GRACE: Duration = Duration::from_secs(3);
+
+const _: () = assert!(TERM_GRACE.as_millis() < TAKEOVER_WAIT.as_millis());
 
 /// A session whose own jar runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -691,36 +701,33 @@ pub fn ask<'a>(
 }
 
 /// End the client attached to `session` now, if one is, and wait until its
-/// jar has let it go.
+/// jar has let it go. A client still attached [`TERM_GRACE`] after its
+/// SIGTERM gets SIGKILL: the session is taken back from a client that doesn't
+/// let go, never waited on (#2189).
 fn take_over(session: &Running) -> anyhow::Result<()> {
+    use rustix::process::Signal;
     let Some((pid, started)) = attached_now(session)? else {
         return Ok(());
     };
-    let target = rustix::process::Pid::from_raw(pid)
-        .with_context(|| format!("{} names no client pid", session.name))?;
     eprintln!(
         "spyc: {} is attached elsewhere (pid {pid}); taking it over",
         session.name
     );
-    // SPYC-TRAP(takeover-signals-the-client-now): the process the jar named,
-    // by its start time, just before the signal; one gone since needs none.
-    let signalled = if u32::try_from(pid).ok().and_then(identity) == Some(started) {
-        rustix::process::kill_process(target, rustix::process::Signal::TERM)
-    } else {
-        Ok(())
-    };
-    match signalled {
-        Ok(()) | Err(rustix::io::Errno::SRCH) => {}
-        Err(e) => {
-            return Err(e).with_context(|| {
-                format!("end the client attached to {} (pid {pid})", session.name)
-            });
-        }
-    }
+    signal_client(session, pid, started, Signal::TERM)?;
     let until = Instant::now() + TAKEOVER_WAIT;
+    let mut kill_at = Some(Instant::now() + TERM_GRACE);
     loop {
         match client_of(&session.socket) {
-            Ok(Some(still)) if still == pid => {}
+            Ok(Some(still)) if still == pid => {
+                if kill_at.is_some_and(|at| Instant::now() >= at) {
+                    kill_at = None;
+                    eprintln!(
+                        "spyc: the client attached to {} (pid {pid}) didn't end on SIGTERM; ending it",
+                        session.name
+                    );
+                    signal_client(session, pid, started, Signal::KILL)?;
+                }
+            }
             Ok(Some(other)) => anyhow::bail!(
                 "another terminal attached to {} meanwhile (pid {other}); `spyc attach` takes it over",
                 session.name
@@ -735,6 +742,30 @@ fn take_over(session: &Running) -> anyhow::Result<()> {
             session.name
         );
         std::thread::sleep(TAKEOVER_POLL);
+    }
+}
+
+/// Send `signal` to the client `pid` the jar of `session` named, started at
+/// `started`.
+fn signal_client(
+    session: &Running,
+    pid: i32,
+    started: Identity,
+    signal: rustix::process::Signal,
+) -> anyhow::Result<()> {
+    let target = rustix::process::Pid::from_raw(pid)
+        .with_context(|| format!("{} names no client pid", session.name))?;
+    // SPYC-TRAP(takeover-signals-the-client-now): the process the jar named,
+    // by its start time, just before the signal; one gone since needs none.
+    let signalled = if u32::try_from(pid).ok().and_then(identity) == Some(started) {
+        rustix::process::kill_process(target, signal)
+    } else {
+        Ok(())
+    };
+    match signalled {
+        Ok(()) | Err(rustix::io::Errno::SRCH) => Ok(()),
+        Err(e) => Err(e)
+            .with_context(|| format!("end the client attached to {} (pid {pid})", session.name)),
     }
 }
 

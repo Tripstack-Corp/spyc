@@ -274,6 +274,48 @@ static RESTORE_SEQ: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 /// takes an internal lock — not usable from a handler.
 static ORIGINAL_TERMIOS: std::sync::OnceLock<libc::termios> = std::sync::OnceLock::new();
 
+/// The terminal on standard output, opened again for the signal teardown's
+/// restore, non-blocking (`own_terminal`).
+///
+/// SPYC-TRAP(restore-write-never-waits): the teardown writes through this,
+/// never standard output. A terminal that stopped reading takes what fits and
+/// the handler goes on to its `_exit`; written to standard output, it waited
+/// in the write, and a takeover's SIGTERM never ended a client whose terminal
+/// had stalled (#2189).
+static RESTORE_OUT: std::sync::OnceLock<std::os::fd::OwnedFd> = std::sync::OnceLock::new();
+
+/// Standard output's terminal opened again, non-blocking: a description of its
+/// own, so the flag leaves standard output's, which the shell shares, as it
+/// was. `None` when standard output is no terminal or its path can't be read.
+fn own_terminal() -> Option<std::os::fd::OwnedFd> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let out = io::stdout();
+    if !rustix::termios::isatty(&out) {
+        return None;
+    }
+    std::fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY)
+        .open(terminal_path(&out)?)
+        .ok()
+        .map(Into::into)
+}
+
+/// Where the terminal `out` writes to is: its device's path.
+#[cfg(target_os = "macos")]
+fn terminal_path(out: &io::Stdout) -> Option<std::path::PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = rustix::fs::getpath(out).ok()?;
+    Some(std::ffi::OsStr::from_bytes(path.as_bytes()).into())
+}
+
+/// Where the terminal `_out`, standard output, writes to is: its device's
+/// path.
+#[cfg(not(target_os = "macos"))]
+fn terminal_path(_out: &io::Stdout) -> Option<std::path::PathBuf> {
+    std::fs::read_link("/proc/self/fd/1").ok()
+}
+
 /// The escape sequence that undoes every mode spyc sets: what quit, a panic,
 /// a signal and `^d` in spyc's own jar each write, so none can lack one. It
 /// ends the synchronized update a frame may have left open.
@@ -328,8 +370,8 @@ extern "C" fn signal_noop(_: libc::c_int) {}
 /// defaults on — with `?1000h` still armed, so every pointer move and click
 /// emits escape garbage into the shell for the rest of the session.
 ///
-/// Async-signal-safe by construction: an atomic read, one `write` of a string built at startup,
-/// one `tcsetattr`, then `_exit`. No allocation, no locks, no stdio (`exit`
+/// Async-signal-safe by construction: an atomic read, one `write` of a string built at startup
+/// to a descriptor that never waits (`RESTORE_OUT`), one `tcsetattr`, then `_exit`. No allocation, no locks, no stdio (`exit`
 /// would run atexit handlers and flush buffers — neither is safe here).
 extern "C" fn signal_terminate(sig: libc::c_int) {
     // A stop of spyc's wait for its own jar: signal-hook's handler calls this
@@ -338,17 +380,16 @@ extern "C" fn signal_terminate(sig: libc::c_int) {
         return;
     }
     // SAFETY: the only calls here are `write`, `tcsetattr` and `_exit`, all
-    // async-signal-safe per POSIX. Both statics are read-only by now; an
+    // async-signal-safe per POSIX. The statics are read-only by now; an
     // uninitialized one (signal before `setup_terminal`) just skips its step.
     unsafe {
         if let Some(seq) = RESTORE_SEQ.get() {
             // Best-effort: a partial or failed write can't be retried safely,
             // and we're about to exit regardless.
-            libc::write(
-                libc::STDOUT_FILENO,
-                seq.as_ptr().cast::<libc::c_void>(),
-                seq.len(),
-            );
+            let out = RESTORE_OUT
+                .get()
+                .map_or(libc::STDOUT_FILENO, std::os::fd::AsRawFd::as_raw_fd);
+            libc::write(out, seq.as_ptr().cast::<libc::c_void>(), seq.len());
         }
         if let Some(termios) = ORIGINAL_TERMIOS.get() {
             libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, termios);
@@ -518,6 +559,11 @@ fn stash_restore() {
         let _ = ORIGINAL_TERMIOS.set(unsafe { termios.assume_init() });
     }
     let _ = RESTORE_SEQ.set(terminal_restore_seq());
+    if RESTORE_OUT.get().is_none()
+        && let Some(fd) = own_terminal()
+    {
+        let _ = RESTORE_OUT.set(fd);
+    }
 }
 
 /// `^d` in spyc's own jar: leave the terminal as it was before spyc, the way
