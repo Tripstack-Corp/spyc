@@ -21,7 +21,9 @@
 #
 # color_depth (default "auto"): how many colours to emit. "auto" uses 256-colour
 # inside GNU screen (which can't render 24-bit SGR even when $COLORTERM claims
-# truecolor), else 24-bit truecolor when $COLORTERM advertises it, else 256.
+# truecolor), else 24-bit truecolor when $COLORTERM advertises it or, with no
+# $COLORTERM (an SSH login), when the terminal answers that it keeps 24-bit
+# colour; else 256.
 # "truecolor" / "256" force it — e.g. set "truecolor" if you've enabled
 # `truecolor on` in a modern screen. `--color` overrides this for one run.
 #

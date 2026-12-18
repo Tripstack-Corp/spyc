@@ -86,9 +86,7 @@ use crate::app::App;
 pub use crate::terminal::{
     Tui, force_full_repaint, mouse_capture_is_on, resume_tui, set_mouse_capture, suspend_tui,
 };
-use crate::terminal::{
-    detect_image_picker, install_signal_handlers, restore_terminal, setup_terminal,
-};
+use crate::terminal::{install_signal_handlers, restore_terminal, setup_terminal};
 #[cfg(test)]
 pub(crate) use crate::terminal::{mouse_test_lock, set_mouse_capture_for_test};
 
@@ -232,8 +230,9 @@ struct Cli {
     #[arg(long)]
     no_lua: bool,
 
-    /// Colour depth: `auto` (default — truecolor when $COLORTERM advertises it,
-    /// else 256-colour), `truecolor`, or `256`. Force `256` on terminals that
+    /// Colour depth: `auto` (default — truecolor when $COLORTERM advertises it
+    /// or the terminal answers that it draws 24-bit colour, else 256-colour),
+    /// `truecolor`, or `256`. Force `256` on terminals that
     /// can't parse 24-bit SGR (notably macOS's bundled GNU screen 4.00.03, which
     /// otherwise drops every colour). Overrides `[layout] color_depth`.
     #[arg(long, value_name = "MODE")]
@@ -603,22 +602,21 @@ pub fn run() -> Result<()> {
         jar.keep_name_in_state();
     }
     // Detect the terminal's graphics protocol (Kitty/iTerm2/Sixel/halfblocks +
-    // font cell size) for inline diagram rendering here, before the input
+    // font cell size) for inline diagram rendering, and for `--color auto` with
+    // no `$COLORTERM` whether it draws 24-bit colour (#2185), here, before the input
     // reader spawns, because the probe reads the terminal's replies from stdin
     // (the #444 no-live-cursor-read rule), and before `App::new`: the probe
     // drops what comes before its replies, and keys typed while the app is
     // built (a slow `-r` restore) are the input reader's. `terminal::reattach`
     // probes again on each attach, the reader parked. Best-effort.
-    let picker = probe.then(detect_image_picker);
+    let (picker, colour) = terminal::ask_at_start(probe, color_mode);
     let stderr_log = stderr_capture::start(stderr_capture::upgraded_in_place());
     crate::pause::at("app.new");
-    let mut app = App::new(cli.resume, own_jar.is_some(), color_mode);
+    let mut app = App::new(cli.resume, own_jar.is_some(), color_mode, &colour);
     app.set_cwd_file(cwd_file);
     app.set_stderr_log(stderr_log);
     app.queue_startup_commands(cli.cmd);
-    if let Some(picker) = picker {
-        app.set_picker(picker);
-    }
+    app.set_picker(picker);
     app.set_shift_esc(crate::terminal::keyboard_enhancement_supported());
     app.set_own_jar(own_jar);
     app.set_handed_save(cli.handed_over_session);

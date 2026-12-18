@@ -601,6 +601,17 @@ mod child_queries {
         );
     }
 
+    /// #2185: the pen's 24-bit colour, asked for, comes back whole, so a spyc
+    /// started over SSH from this pane (no `COLORTERM` forwarded) learns that
+    /// the pane draws truecolor.
+    #[test]
+    fn decrqss_reports_a_24_bit_colour() {
+        assert_eq!(
+            replies_to(b"\x1b[38;2;1;2;3m\x1bP$qm\x1b\\"),
+            b"\x1bP1$r0;38:2::1:2:3m\x1b\\"
+        );
+    }
+
     #[test]
     fn replies_are_taken_once() {
         let mut e = <GhosttyEngine as Engine>::new(24, 80, 100);
