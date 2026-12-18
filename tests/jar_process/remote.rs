@@ -115,7 +115,8 @@ fn line_after(text: &[u8], tag: &str) -> Option<String> {
 #[test]
 fn a_start_carries_its_programs_environment() {
     let env = b"3\0SPYC_PANE_ID=pane-2182\0TERM=xterm-2182\0SPYC_JAR_SOCKET=/elsewhere\0";
-    let script = "printf 'env:%s|%s|%s\\n' \"$SPYC_PANE_ID\" \"$TERM\" \"$SPYC_JAR_SOCKET\"; exec cat";
+    let script =
+        "printf 'env:%s|%s|%s\\n' \"$SPYC_PANE_ID\" \"$TERM\" \"$SPYC_JAR_SOCKET\"; exec cat";
     let mut jar = started_with(&["--env"], env, &sh(script));
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
