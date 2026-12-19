@@ -58,6 +58,9 @@ const TRUECOLOR_CAPS: [&[u8]; 2] = [b"524742", b"5463"];
 /// The longest DCS reply kept; a longer one is no answer to the query.
 const MAX_DCS: usize = 256;
 
+/// The most bytes read past the backstop to end a reply begun.
+const MAX_LATE: usize = 4096;
+
 /// Asks the terminal on `output` and reads its answers from `input`, which
 /// must be in raw mode, until the DA1 reply or `backstop`. Errs only when the
 /// queries can't be written.
@@ -72,9 +75,19 @@ pub fn probe(
     let deadline = Instant::now() + backstop;
     let mut replies = Replies::default();
     let mut byte = [0u8; 1];
+    let mut late = 0;
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() || !readable(&input, left) {
+        // Past the backstop, a reply begun is read on to its end while its
+        // bytes are there (a spyc stalled as it asked wakes to find them):
+        // left half read, its rest reaches the input reader as keys (#2208).
+        if left.is_zero() {
+            late += 1;
+            if !replies.open.begun() || late > MAX_LATE {
+                break;
+            }
+        }
+        if !readable(&input, left) {
             break;
         }
         match rustix::io::read(&input, &mut byte) {
@@ -156,11 +169,44 @@ struct Replies {
     /// An XTGETTCAP reply had `RGB` or `Tc`, or a DECRQSS reply kept the
     /// truecolor query's colour.
     truecolor: bool,
+    /// Where the reply being read stands.
+    open: Open,
+}
+
+/// Where a terminal's reply stands, a byte at a time: none begun, or in an
+/// escape, a CSI sequence, or a string (DCS, APC, OSC, PM, SOS) up to its
+/// `ESC \` or BEL.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum Open {
+    #[default]
+    None,
+    Esc,
+    Csi,
+    Str,
+    StrEsc,
+}
+
+impl Open {
+    const fn after(self, byte: u8) -> Self {
+        match (self, byte) {
+            (Self::Str, 0x1b) => Self::StrEsc,
+            (_, 0x1b) => Self::Esc,
+            (Self::Esc, b'[') | (Self::Csi, 0x20..=0x3f) => Self::Csi,
+            (Self::Esc | Self::StrEsc, b'P' | b'_' | b']' | b'^' | b'X')
+            | (Self::Str, 0x00..=0x06 | 0x08..=0xff) => Self::Str,
+            _ => Self::None,
+        }
+    }
+
+    const fn begun(self) -> bool {
+        !matches!(self, Self::None)
+    }
 }
 
 impl Replies {
     /// Takes one byte; true once it ends the DA1 reply.
     fn push(&mut self, byte: u8) -> bool {
+        self.open = self.open.after(byte);
         self.responses.extend(self.parser.push(char::from(byte)));
         self.take_dcs(byte);
         if byte == 0x1b {
@@ -296,6 +342,25 @@ mod tests {
 
     fn read_all(replies: &mut Replies, bytes: &[u8]) -> Option<usize> {
         bytes.iter().position(|&b| replies.push(b))
+    }
+
+    /// A reply is begun from its `ESC` to its last byte, and no longer:
+    /// what the probe reads on for past its backstop (#2208).
+    #[test]
+    fn a_reply_is_begun_until_its_last_byte() {
+        for reply in [
+            &b"\x1b_Gi=31;OK\x1b\\"[..],
+            b"\x1bP1$r0;38:2::1:2:3m\x1b\\",
+            b"\x1b[6;16;8t",
+            b"\x1b[?62;22c",
+            b"\x1b]11;rgb:0000/0000/0000\x07",
+        ] {
+            let mut open = Open::None;
+            for (i, &b) in reply.iter().enumerate() {
+                open = open.after(b);
+                assert_eq!(open.begun(), i + 1 < reply.len(), "{reply:?} at {i}");
+            }
+        }
     }
 
     /// A signal that interrupts the wait (`EINTR`), as the `SIGWINCH` of a

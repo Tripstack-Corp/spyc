@@ -4,6 +4,7 @@
 //! fd 2 with the screen (`crate::stderr_capture`).
 
 mod image_probe;
+pub mod reply_strings;
 
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};

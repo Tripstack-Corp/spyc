@@ -181,7 +181,6 @@ pub(super) fn spawn_input_reader(
 ) -> ReaderHandle {
     use std::sync::Arc;
     use std::sync::atomic::AtomicBool;
-    use std::sync::atomic::Ordering::{Acquire, Release};
 
     let stop = Arc::new(AtomicBool::new(false));
     let park = Arc::new(AtomicBool::new(false));
@@ -190,78 +189,18 @@ pub(super) fn spawn_input_reader(
     let (err_tx, read_err) = std::sync::mpsc::channel();
 
     let handle = {
-        let stop = stop.clone();
-        let park = park.clone();
-        let acked = acked.clone();
-        let reader_done = reader_done.clone();
+        let reader = Reader {
+            stop: stop.clone(),
+            park: park.clone(),
+            acked: acked.clone(),
+            done: reader_done.clone(),
+            err_tx,
+            tx,
+            sent,
+        };
         std::thread::Builder::new()
             .name(crate::terminal::INPUT_READER.to_string())
-            .spawn(move || {
-                let _death = ReaderDeath {
-                    reader_done: reader_done.clone(),
-                    err_tx: err_tx.clone(),
-                    tx: tx.clone(),
-                };
-                // Park-latency bound — NOT the loop cadence. 10ms <= the
-                // 16ms typing tier, so input still surfaces within one
-                // main-loop tick.
-                const READER_POLL: Duration = Duration::from_millis(10);
-                loop {
-                    if stop.load(Acquire) {
-                        reader_done.store(true, Release);
-                        return;
-                    }
-                    if park.load(Acquire) {
-                        // Reached only at loop top, i.e. AFTER any poll/read
-                        // returned: we hold no crossterm lock and issue no
-                        // tty read. Drain buffered events to empty (dropped)
-                        // so none is stranded across the child's tty
-                        // ownership, then ack and park. Spurious unparks are
-                        // safe — the loop top re-checks `park`.
-                        while matches!(event::poll(Duration::ZERO), Ok(true)) {
-                            if event::read().is_err() {
-                                break;
-                            }
-                        }
-                        acked.store(true, Release);
-                        std::thread::park();
-                        continue;
-                    }
-                    match event::poll(READER_POLL) {
-                        Ok(true) => match event::read() {
-                            Ok(ev) => {
-                                f12_panic_point(&ev);
-                                let forward = reader_forwards(&ev);
-                                // Counted before it's sent, so the loop never
-                                // takes an input the count doesn't hold.
-                                if forward {
-                                    sent.fetch_add(1, Release);
-                                }
-                                if forward && tx.send(Message::Input(ev)).is_err() {
-                                    reader_done.store(true, Release); // main loop gone
-                                    return;
-                                }
-                            }
-                            Err(e) => {
-                                let _ = err_tx.send(e);
-                                reader_done.store(true, Release);
-                                // MVU Phase 3d death-wake: error THEN flag, so
-                                // the loop-top Acquire-load sees the error. With
-                                // no poll floor, this kicks the blocking recv.
-                                let _ = tx.send(Message::Wake(Wake::ReaderExited));
-                                return;
-                            }
-                        },
-                        Ok(false) => {} // poll timeout — re-check stop/park
-                        Err(e) => {
-                            let _ = err_tx.send(e);
-                            reader_done.store(true, Release);
-                            let _ = tx.send(Message::Wake(Wake::ReaderExited)); // death-wake (see above)
-                            return;
-                        }
-                    }
-                }
-            })
+            .spawn(move || reader.read_until_stopped())
             .expect("spawn spyc-input-reader thread")
     };
 
@@ -272,6 +211,105 @@ pub(super) fn spawn_input_reader(
         reader_done,
         read_err,
         handle: Some(handle),
+    }
+}
+
+/// The input reader's thread: the flags its handle sets and reads, and where
+/// its events and its error go.
+struct Reader {
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    park: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    acked: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    done: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    err_tx: std::sync::mpsc::Sender<std::io::Error>,
+    tx: std::sync::mpsc::Sender<Message>,
+    sent: std::sync::Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl Reader {
+    fn read_until_stopped(self) {
+        use std::sync::atomic::Ordering::{Acquire, Release};
+        let _death = ReaderDeath {
+            reader_done: self.done.clone(),
+            err_tx: self.err_tx.clone(),
+            tx: self.tx.clone(),
+        };
+        // Park-latency bound — NOT the loop cadence. 10ms <= the 16ms typing
+        // tier, so input still surfaces within one main-loop tick.
+        const READER_POLL: Duration = Duration::from_millis(10);
+        // A terminal's late reply is no key (#2208); `last` is when the
+        // newest event came, which a held one's wait runs from.
+        let mut strings = crate::terminal::reply_strings::ReplyStrings::default();
+        let mut last = std::time::Instant::now();
+        loop {
+            if self.stop.load(Acquire) {
+                self.done.store(true, Release);
+                return;
+            }
+            if self.park.load(Acquire) {
+                // Reached only at loop top, i.e. AFTER any poll/read
+                // returned: we hold no crossterm lock and issue no tty read.
+                // Drain buffered events to empty (dropped), what is held
+                // with them, so none is stranded across the child's tty
+                // ownership, then ack and park. Spurious unparks are safe —
+                // the loop top re-checks `park`.
+                strings.forget_held();
+                while matches!(event::poll(Duration::ZERO), Ok(true)) {
+                    if event::read().is_err() {
+                        break;
+                    }
+                }
+                self.acked.store(true, Release);
+                std::thread::park();
+                continue;
+            }
+            let wait = strings.hold_for().map_or(READER_POLL, |w| {
+                w.saturating_sub(last.elapsed()).min(READER_POLL)
+            });
+            let taken = match event::poll(wait) {
+                Ok(true) => event::read().map(|ev| {
+                    f12_panic_point(&ev);
+                    last = std::time::Instant::now();
+                    strings.sift(ev)
+                }),
+                // Poll timeout: re-check stop/park, and let go of what is
+                // held once nothing has come for its wait.
+                Ok(false) if strings.hold_for().is_some_and(|w| last.elapsed() >= w) => {
+                    Ok(strings.quiet())
+                }
+                Ok(false) => Ok(Vec::new()),
+                Err(e) => Err(e),
+            };
+            match taken {
+                Ok(events) => {
+                    if !events.into_iter().all(|ev| self.forward(ev)) {
+                        self.done.store(true, Release); // main loop gone
+                        return;
+                    }
+                }
+                Err(e) => {
+                    let _ = self.err_tx.send(e);
+                    self.done.store(true, Release);
+                    // MVU Phase 3d death-wake: error THEN flag, so the
+                    // loop-top Acquire-load sees the error. With no poll
+                    // floor, this kicks the blocking recv.
+                    let _ = self.tx.send(Message::Wake(Wake::ReaderExited));
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Pass `ev` to the loop, unless [`reader_forwards`] drops it; false
+    /// once the loop is gone.
+    fn forward(&self, ev: Event) -> bool {
+        if !reader_forwards(&ev) {
+            return true;
+        }
+        // Counted before it's sent, so the loop never takes an input the
+        // count doesn't hold.
+        self.sent.fetch_add(1, std::sync::atomic::Ordering::Release);
+        self.tx.send(Message::Input(ev)).is_ok()
     }
 }
 

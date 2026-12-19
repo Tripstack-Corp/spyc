@@ -414,7 +414,7 @@ reply or the backstop is 256, never a guess from a timer.
 `pane::engine_ghostty::replies::answered` must keep admitting `ESC P 1 $ r`,
 or a spyc in an SSH login from a pane draws 256 again with no error. Three
 more things fail silently: the questions asked after DA1 (their answers reach
-the input reader as keys), asked through tmux's passthrough (the terminal
+the input reader, which drops them, `terminal::reply_strings`), asked through tmux's passthrough (the terminal
 outside tmux answers for a tmux that may not draw 24-bit), and asked inside
 GNU screen, which passes a DCS's text to its terminal as it stands and renders
 no 24-bit SGR; `$STY`, `$TMUX` or a `TERM` of `screen…` or `tmux…` skips
