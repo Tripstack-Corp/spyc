@@ -61,6 +61,8 @@ mod terminal;
 #[cfg(test)]
 mod test_jars;
 #[cfg(test)]
+mod test_jars_tests;
+#[cfg(test)]
 mod test_programs;
 mod ui;
 mod wiring;

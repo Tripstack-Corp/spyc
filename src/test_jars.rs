@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::OnceLock;
 
-use rustix::process::{Pid, Signal, kill_process_group};
+use rustix::process::{Pid, Signal, kill_process, kill_process_group};
 
 /// The process groups the children of `parent` lead: a jar's program leads
 /// its own, its terminal's session, and so does each helper an upgrade
@@ -83,26 +83,139 @@ fn ps_says(args: &[&str]) -> String {
     said
 }
 
-/// End `jar`, every process group its children lead, and `program`'s
-/// group when the test learned it. The jar goes first, so it starts nothing
-/// more; a stopped group is continued so it takes the kill. A jar already
-/// ended has no children left to find, so only `program` is ended then.
+/// End `jar`, every process group its children lead, and `program` when
+/// the test learned it. The jar goes first, with its own group, so it
+/// starts nothing more: a program its `pty-child` hasn't yet made lead a
+/// group of its own is in the jar's (#2201). A stopped group is continued
+/// so it takes the kill. A jar already ended has no children left to find,
+/// nor a group to trust its pid for, so only `program` is ended then.
 pub fn end_jar(jar: &mut Child, program: Option<u32>) {
-    let mut groups = match jar.try_wait() {
-        Ok(None) => groups_its_children_lead(jar.id()),
-        _ => Vec::new(),
+    let running = matches!(jar.try_wait(), Ok(None));
+    let groups = if running {
+        groups_its_children_lead(jar.id())
+    } else {
+        Vec::new()
     };
-    groups.extend(
-        program
-            .and_then(|p| i32::try_from(p).ok())
-            .and_then(Pid::from_raw),
-    );
+    if running {
+        let own = i32::try_from(jar.id())
+            .ok()
+            .and_then(Pid::from_raw)
+            .expect("a running child's pid");
+        ended_or_gone(
+            kill_process_group(own, Signal::KILL),
+            "the jar's group",
+            own,
+        );
+    }
     let _ = jar.kill();
     let _ = jar.wait();
-    for group in groups {
-        let _ = kill_process_group(group, Signal::CONT);
-        let _ = kill_process_group(group, Signal::KILL);
+    if let Some(program) = program
+        .and_then(|p| i32::try_from(p).ok())
+        .and_then(Pid::from_raw)
+    {
+        signal_program(program, Signal::CONT);
+        signal_program(program, Signal::KILL);
     }
+    for group in groups {
+        ended_or_gone(
+            kill_process_group(group, Signal::CONT),
+            "a child's group",
+            group,
+        );
+        ended_or_gone(
+            kill_process_group(group, Signal::KILL),
+            "a child's group",
+            group,
+        );
+    }
+}
+
+/// Send `signal` to a jar's program `pid` and to the group it leads, for a
+/// test ending it however far its start has come (or a jar, which leads its
+/// own group once it runs, and the program in it). Until the jar's
+/// `pty-child` calls `setsid` no group bears its number, so the group's
+/// signal alone reaches nothing and the program runs on (#2201); once it
+/// has, the group holds what the program started.
+pub fn signal_program(pid: Pid, signal: Signal) {
+    ended_or_gone(kill_process(pid, signal), "the program", pid);
+    ended_or_gone(kill_process_group(pid, signal), "the program's group", pid);
+}
+
+/// Check a signal a test sent to end `what` (`pid`): it reached it, or
+/// found it gone already, and either is what ending it asks for. Gone is no
+/// such process or group (`ESRCH`), or, on macOS, a refusal (`EPERM`) that
+/// [`refused_as_ending`] finds is for a group with no live member. Any
+/// other refusal fails the test, or, in a test already failing, is said on
+/// its standard error.
+pub fn ended_or_gone(sent: rustix::io::Result<()>, what: &str, pid: Pid) {
+    let Err(e) = sent else { return };
+    let why = match e {
+        rustix::io::Errno::SRCH => return,
+        #[cfg(target_os = "macos")]
+        rustix::io::Errno::PERM => match refused_as_ending(pid) {
+            Ok(()) => return,
+            Err(why) => format!(" ({why})"),
+        },
+        _ => String::new(),
+    };
+    let said = format!(
+        "ending {what} ({}) was refused: {e}{why}",
+        pid.as_raw_nonzero()
+    );
+    if std::thread::panicking() {
+        eprintln!("{said}");
+    } else {
+        panic!("{said}");
+    }
+}
+
+/// Whether macOS refused a signal to `pid`, or to the group it leads,
+/// because every member is ending. Its kernel refuses (`EPERM`) a group's
+/// signal when the group still exists but it counted no member: it skips a
+/// zombie, and a process whose exit has gone far enough that it can no
+/// longer be found by its pid, though `ps` still lists it, exiting (`E`
+/// among its flags, after its state). So the refusal is of a group already
+/// ending when every process `ps` lists as `pid` or in group `pid` is a
+/// zombie or exiting. A member `ps` lists as live fails, as does a `ps`
+/// that can't be asked.
+#[cfg(target_os = "macos")]
+fn refused_as_ending(pid: Pid) -> Result<(), String> {
+    let said = ps_says(&["-A", "-o", "pid=,pgid=,stat="]);
+    let pid = pid.as_raw_nonzero().get().unsigned_abs();
+    let live = live_in_group(&said, pid, std::process::id())?;
+    if live.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("`ps` lists live in it: {}", live.join("; ")))
+    }
+}
+
+/// The rows of `said`, a `ps -A -o pid=,pgid=,stat=` listing, for process
+/// `pid` and the members of group `pid` that are neither a zombie (`Z`, the
+/// state) nor exiting (`E`, a flag after the state). A listing that doesn't
+/// list `asker`, the process that asked for it, is no listing: `ps` failed
+/// or wasn't run, and that is an error, not an empty group.
+pub fn live_in_group(said: &str, pid: u32, asker: u32) -> Result<Vec<String>, String> {
+    let rows: Vec<(u32, u32, &str)> = said
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            let process = fields.next()?.parse().ok()?;
+            let group = fields.next()?.parse().ok()?;
+            Some((process, group, fields.next()?))
+        })
+        .collect();
+    if !rows.iter().any(|&(process, _, _)| process == asker) {
+        return Err("`ps` didn't list the processes, so none could be seen ending".to_string());
+    }
+    Ok(rows
+        .into_iter()
+        .filter(|&(process, group, stat)| {
+            let ending = stat.starts_with('Z') || stat.chars().skip(1).any(|c| c == 'E');
+            (process == pid || group == pid) && !ending
+        })
+        .map(|(process, group, stat)| format!("{process} in group {group}, {stat}"))
+        .collect())
 }
 
 /// A jar a test started itself, ended with [`end_jar`] when the test is,
