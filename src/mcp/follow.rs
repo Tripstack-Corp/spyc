@@ -287,7 +287,8 @@ pub(super) fn binds(msg: &Value) -> bool {
 /// to its `initialize` negotiated.
 #[derive(Default)]
 pub(super) struct Binding {
-    /// The session's answered `initialize`, asking for the negotiated version.
+    /// The session's answered `initialize`, asking for the negotiated version,
+    /// or one let go unanswered, as sent.
     initialize: Option<String>,
     /// What else binds it: `notifications/initialized`.
     after: Vec<String>,
@@ -320,8 +321,17 @@ impl Binding {
         self.initialize = Some(asking.unwrap_or_else(|| initialize.to_owned()));
     }
 
+    /// Keep `initialize`, as the agent sent it, when its wait ran out with
+    /// none answered before it: its spyc may answer it late and bind the
+    /// session, so a follow replays it as an answered one (#2235).
+    pub(super) fn let_go(&mut self, initialize: &str) {
+        if self.initialize.is_none() {
+            self.initialize = Some(initialize.to_owned());
+        }
+    }
+
     /// What a follow replays, in order: `initialize`, then what came after
-    /// it; nothing before an `initialize` was answered.
+    /// it; nothing before an `initialize` was answered or let go.
     fn replay(&self) -> impl Iterator<Item = &String> {
         let after = self.initialize.is_some().then_some(&self.after);
         self.initialize.iter().chain(after.into_iter().flatten())
@@ -492,6 +502,8 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+    mod late_initialize;
+
     /// A jar's kind version 1 doesn't know, in the range kept for kinds no
     /// release knows.
     const LATER_JAR_KIND: u8 = 251;
@@ -503,6 +515,11 @@ mod tests {
     const WAIT: Duration = Duration::from_secs(5);
     /// The pause between a test's looks at what it waits for.
     const LOOK_AGAIN: Duration = Duration::from_millis(20);
+    /// The proxy's `io_timeout` here: its wait on a spyc's answer to an
+    /// `initialize`, to a follow's replay and to a request with no budget. A
+    /// bound, never a verdict: a stand-in a loaded machine slows answers well
+    /// inside it, and a test whose wait must run out has no spyc that answers.
+    const IO_TIMEOUT: Duration = Duration::from_secs(5);
 
     fn frame(kind: u8, flags: u8, payload: &[u8]) -> Vec<u8> {
         let len = u32::try_from(payload.len() + 2).expect("a small frame");
@@ -817,7 +834,7 @@ mod tests {
                 &mut stdout,
                 first,
                 (None, None, Some(&jar.socket)),
-                Duration::from_millis(200),
+                IO_TIMEOUT,
             )
         })
         .unwrap();
@@ -867,7 +884,7 @@ mod tests {
                         proxy_end,
                         first,
                         (None, None, Some(&socket)),
-                        Duration::from_millis(200),
+                        IO_TIMEOUT,
                     )
                 })
                 .unwrap();
@@ -1071,7 +1088,7 @@ mod tests {
                 &mut stdout,
                 first,
                 (None, None, Some(&jar.socket)),
-                Duration::from_millis(200),
+                IO_TIMEOUT,
             )
         })
         .unwrap();
@@ -1138,7 +1155,7 @@ mod tests {
                 &mut stdout,
                 first,
                 (None, None, Some(&jar.socket)),
-                Duration::from_millis(200),
+                IO_TIMEOUT,
             )
         })
         .unwrap();
@@ -1227,7 +1244,7 @@ mod tests {
                 &mut stdout,
                 first,
                 (None, None, jar.map(|jar| jar.socket.as_path())),
-                Duration::from_millis(200),
+                IO_TIMEOUT,
             )
         })
         .unwrap();
@@ -1459,7 +1476,7 @@ mod tests {
                 &mut stdout,
                 first,
                 (None, None, None),
-                Duration::from_millis(200),
+                IO_TIMEOUT,
             )
         })
         .unwrap();
@@ -2160,7 +2177,7 @@ mod tests {
                         stdout,
                         first,
                         (None, None, Some(&socket)),
-                        Duration::from_secs(5),
+                        IO_TIMEOUT,
                     )
                 })
                 .unwrap();
@@ -2246,7 +2263,7 @@ mod tests {
                         &mut stdout,
                         first,
                         (None, None, Some(&socket)),
-                        Duration::from_secs(5),
+                        IO_TIMEOUT,
                     )
                 })
                 .unwrap();
@@ -2396,7 +2413,7 @@ mod tests {
         stop.store(true, Ordering::SeqCst);
         drop(UnixStream::connect(&mcp));
         let (asked, afters) = spyc.join().expect("the stand-in spyc ends");
-        let wait = super::super::deadline::proxy_wait(&request, Duration::from_millis(200), None);
+        let wait = super::super::deadline::proxy_wait(&request, IO_TIMEOUT, None);
         let answers = answers_to(&read, &json!(1));
         assert_eq!(answers.len(), 1, "{read:#?}");
         assert_eq!(answers[0]["error"], not_run(), "{}", answers[0]);
@@ -2502,7 +2519,7 @@ mod tests {
                         proxy_out,
                         first,
                         (None, None, Some(&socket)),
-                        Duration::from_secs(5),
+                        IO_TIMEOUT,
                     )
                 })
                 .unwrap();
@@ -2615,7 +2632,7 @@ mod tests {
                         proxy_out,
                         first,
                         (None, None, Some(&socket)),
-                        Duration::from_secs(5),
+                        IO_TIMEOUT,
                     )
                 })
                 .unwrap();
@@ -2837,7 +2854,7 @@ mod tests {
                         proxy_out,
                         first,
                         (None, None, Some(&socket)),
-                        Duration::from_secs(5),
+                        IO_TIMEOUT,
                     )
                 })
                 .unwrap();

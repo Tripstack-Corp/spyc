@@ -520,11 +520,16 @@ impl<W: Write> Proxy<'_, W> {
     /// cancelled it. The connection stays: a wait that runs out never says
     /// the spyc has gone, as one stopped or starved comes back (#2076). The
     /// request is never sent again (#1989). One whose id is null, or that
-    /// didn't parse, is owed a null-id reply, which then answers nothing.
+    /// didn't parse, is owed a null-id reply, which then answers nothing. An
+    /// `initialize` let go is still the session's bind, which a follow
+    /// replays as it does an answered one (#2235).
     fn timed_out(&mut self) -> io::Result<()> {
         let Some(p) = self.pending.pop_front() else {
             return Ok(());
         };
+        if p.is_initialize() {
+            self.binding.let_go(&p.text);
+        }
         if p.id.is_null()
             && let Some(up) = self.upstream.as_mut()
         {
