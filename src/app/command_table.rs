@@ -15,7 +15,8 @@
 //! Extracted from `app/state.rs` (MVU last-mile, Part A).
 
 use super::{
-    App, Effect, commands, events, lua, make_menu, menu_hints, project_move, projects, stderr_log,
+    App, Effect, activity_diagnostics, commands, events, lua, make_menu, menu_hints, project_move,
+    projects, stderr_log,
 };
 
 /// Which dispatch layer owns a named `:command`. An `App`-free routing
@@ -129,6 +130,7 @@ pub const COMMAND_TABLE: &[CommandSpec] = &[
     pure("name"),
     app("notify", commands::cmd_notify),
     app("order", projects::cmd_order),
+    app("pane-info", activity_diagnostics::pane_info::cmd_pane_info),
     app("pane-to-task", commands::cmd_pane_to_task),
     app("pause", commands::cmd_pause),
     pure("project"),

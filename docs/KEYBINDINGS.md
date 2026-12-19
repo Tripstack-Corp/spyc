@@ -153,7 +153,8 @@ file view.
 | `^s n` | Open a second file-commander (column b, at PROJECT_HOME; top-only, `^s f` for full-height) |
 | `^s x` | Close the second file-commander (quitting keeps `b` open for `-r`) |
 | `^a u` | Quick Select — labeled picker for URL/path/SHA/IP |
-| `^a .` | Menu for the active pane tab: restart, suspend, fork, rename, close and the rest, each with its key (keys as in `.`'s menu) |
+| `^a .` | Menu for the active pane tab: restart, suspend, fork, rename, close, info and the rest, each with its key (keys as in `.`'s menu) |
+| `:pane-info` | What the active pane tab runs, in the pager: the command spyc started, its jar, and the process in front of its terminal now (pid, command line, working directory) |
 | `^a v` | Pane scrollback in the in-app pager (search, jump, visual yank) |
 | `^a t` | Open the active `agy` tab's thinking history in the in-app pager (`r` reloads) |
 | `Ctrl+J` | Newline in pane (multi-line input) |

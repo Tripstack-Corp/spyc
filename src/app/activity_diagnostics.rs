@@ -2,12 +2,15 @@
 //! active tab) and `:activity dump` (every tab, in every project, each under
 //! its project's heading while several are open) print one shared per-tab
 //! report. `:dump-scrollback` writes the active tab's scrollback as text.
+//! `:pane-info` (`pane_info`) says what the active tab runs.
 
 use std::time::Instant;
 
 use super::{App, Effect};
 use crate::pane::{AgentActivity, PaneTabs, ReportedStatus, TabEntry, TabInfo};
 use crate::state::sessions::AgentKind;
+
+pub(super) mod pane_info;
 
 fn is_agent(info: &TabInfo) -> bool {
     info.agent().kind() != AgentKind::Other

@@ -316,6 +316,11 @@ pub enum Effect {
     /// `runtime.make_results` and wakes with `Message::Wake(Wake::Makefile)`.
     ReadMakefile(super::make_menu::MakefileRead),
 
+    /// Read what `:pane-info` asks of a tab on a detached worker: its jar's
+    /// describe, or a jarless tab's foreground process. It lands on its
+    /// project's `pane_info` flight and wakes with `Wake::PaneInfo`.
+    ReadPaneInfo(super::activity_diagnostics::pane_info::PaneInfoRead),
+
     /// Tier 5. Interactive `W n`: create a worktree for `branch` off `base`,
     /// discovering the repo from `dir`. The `gix` full-tree checkout runs on the
     /// shared worktree worker (running it inline froze the input thread — the
@@ -811,6 +816,7 @@ pub mod matchers {
             | Effect::OpenTranscriptImage(_)
             | Effect::Inventory(_)
             | Effect::ReadMakefile(_)
+            | Effect::ReadPaneInfo(_)
             | Effect::WorktreeCreateInteractive { .. } => false,
         }
     }

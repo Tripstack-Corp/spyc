@@ -484,6 +484,7 @@ impl App {
             Action::YankDir => self.yank_dir_to_clipboard(),
             Action::ContextMenu => self.open_entry_menu(),
             Action::PaneContextMenu => self.open_tab_menu(),
+            Action::PaneInfo => self.open_pane_info(),
             Action::PaneSendEsc => self.send_esc_to_pane(),
             Action::PaneSendCtrlW => self.send_prefix_to_pane(PanePrefix::CtrlW),
             Action::MakeMenu => self.open_make_menu(),
@@ -522,6 +523,7 @@ impl App {
                 | Action::PaneForkTab
                 | Action::PaneToggleSuspend
                 | Action::PaneToTask
+                | Action::PaneInfo
                 | Action::HarpoonJump(_)
                 | Action::HarpoonAppend
                 | Action::HarpoonRemove

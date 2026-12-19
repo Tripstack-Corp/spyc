@@ -155,6 +155,7 @@ pub enum Action {
     PaneForkTab,        // ^W F — fork the active tab's conversation into a new tab
     PaneToggleSuspend,  // ^z on a non-shell tab — suspend or resume it
     PaneToTask,         // :pane-to-task — the active tab becomes a background task
+    PaneInfo,           // :pane-info — what the active tab runs, in the pager
     PanePipeContent,    // ^W p — send file contents of selection to pane
     PanePipeInventory,  // ^W i — send file contents of inventory to pane
 
@@ -338,6 +339,7 @@ impl Action {
             | Self::PaneForkTab
             | Self::PaneToggleSuspend
             | Self::PaneToTask
+            | Self::PaneInfo
             | Self::PaneContextMenu
             | Self::PanePipeContent
             | Self::PanePipeInventory
@@ -446,7 +448,7 @@ impl Action {
             Self::PaneRenameTab => "rename pane tab",
             Self::PaneRestartTab => "restart pane tab command",
             Self::PaneForkTab => "fork pane tab's conversation",
-            Self::PaneToggleSuspend | Self::PaneToTask => self.describe_tab_parking(),
+            Self::PaneToggleSuspend | Self::PaneToTask | Self::PaneInfo => self.describe_aside(),
             Self::PanePipeContent => "pipe file contents to pane",
             Self::PanePipeInventory => "pipe inventory contents to pane",
             Self::VsplitToggle => "vertical split: open / close",
@@ -612,7 +614,7 @@ impl Action {
             Self::PaneRenameTab => "pane_rename_tab",
             Self::PaneRestartTab => "pane_restart_tab",
             Self::PaneForkTab => "pane_fork_tab",
-            Self::PaneToggleSuspend | Self::PaneToTask => self.tab_parking_name(),
+            Self::PaneToggleSuspend | Self::PaneToTask | Self::PaneInfo => self.tab_aside_name(),
             Self::PanePipeContent => "pane_pipe_content",
             Self::PanePipeInventory => "pane_pipe_inventory",
             // Vertical split.
@@ -715,11 +717,13 @@ impl Action {
         }
     }
 
-    /// The arm of [`Self::describe`] for parking a tab (suspending it, or moving
-    /// it to the background tasks), which is at its length pin.
-    const fn describe_tab_parking(&self) -> &'static str {
+    /// The arm of [`Self::describe`] for a tab's rarer actions (suspending it,
+    /// moving it to the background tasks, saying what it runs), which is at
+    /// its length pin.
+    const fn describe_aside(&self) -> &'static str {
         match self {
             Self::PaneToggleSuspend => "suspend / resume pane tab",
+            Self::PaneInfo => "info: what this tab runs",
             _ => "move pane tab to a background task",
         }
     }
@@ -807,10 +811,12 @@ impl Action {
         }
     }
 
-    /// The tab-parking arm of [`Self::canonical_name`], which is at its length pin.
-    const fn tab_parking_name(&self) -> &'static str {
+    /// The arm of [`Self::canonical_name`] for a tab's rarer actions, which is
+    /// at its length pin.
+    const fn tab_aside_name(&self) -> &'static str {
         match self {
             Self::PaneToggleSuspend => "pane_toggle_suspend",
+            Self::PaneInfo => "pane_info",
             _ => "pane_to_task",
         }
     }

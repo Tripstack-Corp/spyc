@@ -26,6 +26,8 @@ use crate::pane::{Pane, PaneTabs};
 pub(super) struct ProjectRuntime {
     /// Bottom pane tabs (each owns a `PtyHost`).
     pub(super) pane_tabs: Option<PaneTabs>,
+    /// `:pane-info`'s reads in this project.
+    pub(super) pane_info: super::activity_diagnostics::pane_info::Flight,
     /// Top-area overlay subprocess (`V`/`D`/`;`) — a `PtyHost`. The LEFT
     /// column's (or single / no-split / full-frame `;cmd`) editor / `$PAGER`.
     pub(super) top_overlay: Option<Pane>,

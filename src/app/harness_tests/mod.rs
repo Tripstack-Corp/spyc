@@ -556,6 +556,7 @@ mod pager_click_away;
 mod pager_tail;
 mod pane;
 mod pane_fork;
+mod pane_info;
 mod path_clicks;
 mod per_column;
 mod pick_jump;
