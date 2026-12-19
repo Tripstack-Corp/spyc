@@ -115,8 +115,8 @@ pub trait Far: Send + Sync + std::fmt::Debug {
 )]
 pub fn parse_ready(line: &str) -> anyhow::Result<Ready> {
     let line = line.trim_end_matches('\n');
-    if let Some(why) = line.strip_prefix("failed ") {
-        anyhow::bail!("{why}");
+    if let Some(reason) = line.strip_prefix("failed ") {
+        anyhow::bail!("{reason}");
     }
     let mut words = line
         .strip_prefix("ready ")
@@ -425,15 +425,13 @@ fn start(
         offsets: offsets::Offsets::new(base),
         gate: ReplayGate::open(),
     };
-    let jarred = super::connect(client, from, &forward, (rows, cols), place.repaint_hold)?;
-    Ok(Jarred {
-        remote: Some(RemoteJar {
-            host: at.host.clone(),
-            socket,
-            instance: ready.instance,
-        }),
-        ..jarred
-    })
+    let mut jarred = super::connect(client, from, &forward, (rows, cols), place.repaint_hold)?;
+    jarred.remote = Some(RemoteJar {
+        host: at.host.clone(),
+        socket,
+        instance: ready.instance,
+    });
+    Ok(jarred)
 }
 
 /// Take back the saved `jar` on `at`'s host for `spec`'s tab, by its token
@@ -448,9 +446,9 @@ pub(super) fn back(
     at.prepare()
         .context("no place here for the remote tab's forward")?;
     let forward = at.forward_of(&jar.socket);
-    let with_record = |jarred: Jarred| Jarred {
-        remote: Some(jar.clone()),
-        ..jarred
+    let with_record = |mut jarred: Jarred| {
+        jarred.remote = Some(jar.clone());
+        jarred
     };
     if let Err(e) = at.far.forward(&forward, &jar.socket) {
         let why = format!(

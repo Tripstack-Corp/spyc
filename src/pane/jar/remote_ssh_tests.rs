@@ -25,7 +25,7 @@ fn places(dir: &Path, host: &SshHost) -> (Place, RemotePlace) {
         dirs: vec![dir.join("spyc"), dir.join("spyc").join("jars")],
         tokens: dir.join("tokens"),
         hold: HOLD,
-        repaint_hold: Duration::from_secs(2),
+        repaint_hold: super::super::repaint::REPAINT_HOLD,
     };
     place.prepare().unwrap();
     let sockets = dir.join("far");
@@ -116,7 +116,7 @@ fn a_remote_jar_starts_through_the_master_and_is_taken_back_through_the_forward(
         .signals
         .as_ref()
         .expect("the start owns its jar")
-        .close_and_wait(std::time::Instant::now() + Duration::from_secs(5));
+        .close();
     drop(jarred);
     let mut patience = crate::patience::Patience::new("the jar to hear its owner go");
     while field(far, "owner").is_some_and(|o| o.starts_with("connected")) {
