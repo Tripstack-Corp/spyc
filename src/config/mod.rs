@@ -13,6 +13,7 @@
 pub mod dsl;
 mod load;
 pub mod project_file;
+pub mod remote;
 
 /// Embedded default config template — emitted by `spyc --print-config`.
 /// Every option commented out at its default value, with a one-liner
@@ -86,6 +87,9 @@ pub struct Config {
     /// Prompt templates (`[prompts]`), name → text, for `map KEY prompt
     /// <name>` and `:prompt <name>`. Only `$HOME` config may define them.
     pub prompts: std::collections::BTreeMap<String, String>,
+
+    /// `[remote]`: the remote hosts spyc may connect to.
+    pub remote: remote::RemoteConfig,
 
     /// File paths we actually loaded from (for the watcher to track).
     pub sources: Vec<PathBuf>,
@@ -912,43 +916,27 @@ pub struct IgnoreMask {
 /// On-disk shape of a single `.spycrc.toml`. We parse each file into one
 /// of these, then merge them into the final `Config`.
 #[derive(Debug, Deserialize, Default)]
+#[serde(default)]
 struct FileConfig {
-    #[serde(default)]
     keymap: Vec<String>,
-    #[serde(default)]
     colors: ColorOverrides,
-    #[serde(default)]
     layout: FileLayout,
-    #[serde(default)]
     pane: FilePane,
-    #[serde(default)]
     yank: FileYank,
-    #[serde(default)]
     pager: FilePager,
-    #[serde(default)]
     mouse: FileMouse,
-    #[serde(default)]
     ui: ui::FileUi,
-    #[serde(default)]
     markdown: FileMarkdown,
-    #[serde(default)]
     diff: FileDiff,
-    #[serde(default)]
     delete: FileDelete,
-    #[serde(default)]
     archive: FileArchive,
-    #[serde(default)]
     notify: FileNotify,
-    #[serde(default)]
     clipboard: FileClipboard,
-    #[serde(default)]
     ignore_masks: Vec<IgnoreMask>,
-    #[serde(default)]
     scan: ScanConfig,
-    #[serde(default)]
     prompts: std::collections::BTreeMap<String, String>,
+    remote: remote::FileRemote,
     /// The project a file under `projects/` configures; read from no other.
-    #[serde(default)]
     home: Option<String>,
 }
 

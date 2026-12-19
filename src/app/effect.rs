@@ -316,6 +316,11 @@ pub enum Effect {
     /// `runtime.make_results` and wakes with `Message::Wake(Wake::Makefile)`.
     ReadMakefile(super::make_menu::MakefileRead),
 
+    /// Connect to a remote host and ready it (`:remote connect`) on a
+    /// worker; it lands on the project's `remote_results` and wakes with
+    /// `Message::Wake(Wake::Remote)`.
+    RemoteConnect(super::remote_host::RemoteConnect),
+
     /// Tier 5. Interactive `W n`: create a worktree for `branch` off `base`,
     /// discovering the repo from `dir`. The `gix` full-tree checkout runs on the
     /// shared worktree worker (running it inline froze the input thread — the
@@ -811,6 +816,7 @@ pub mod matchers {
             | Effect::OpenTranscriptImage(_)
             | Effect::Inventory(_)
             | Effect::ReadMakefile(_)
+            | Effect::RemoteConnect(_)
             | Effect::WorktreeCreateInteractive { .. } => false,
         }
     }

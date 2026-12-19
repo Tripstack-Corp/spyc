@@ -76,9 +76,7 @@ status_flags = "auto"          # status-bar state: only what differs, short when
 default_command = "claude"     # pre-filled into the `^a c` new-tab prompt
 tabs = ["claude", "zsh"]       # open these tabs at launch (a repo's list asks first; see below)
 new_tab_cwd = "project_home"   # where `^a c` opens a tab: PROJECT_HOME (else the start dir); or "worktree_root" (focused column's worktree root, gw's target), "browse_dir" (the focused column's dir)
-claude_transcript_scrollback = false  # `^a v` reads Claude's JSONL transcript instead of terminal scrollback
-                                      # (only decides which comes up FIRST — `T` swaps in the view, and the
-                                      #  transcript is used regardless when there's no terminal capture)
+claude_transcript_scrollback = false  # `^a v` opens Claude's JSONL transcript first, not the scrollback (`T` swaps)
 codex_mcp = true               # register spyc's MCP server in codex's user config; only $HOME's rc decides
 codex_daemon = false           # false: codex panes run `--no-daemon`, so their hooks + MCP reach the spyc that launched them
 preview_pasted_images = true   # keep a copy of images you paste into an agent pane, for `^a g`
@@ -105,6 +103,9 @@ intraline = "char"             # intra-line highlight granularity: "char" | "wor
 
 [delete]
 confirm = true                 # y/N prompt before R / dd; false = yolo (still recoverable in the graveyard)
+
+[remote.hosts]
+buildbox = "buildbox"          # a host for `:remote connect`: its name, then its ssh alias (your own files only)
 
 [ui]
 menu_hints = "fade"            # a clicked menu row names its key: "fade" (until learned), "always", or "off"

@@ -3385,6 +3385,14 @@ reading the result back**, then renames atomically — so a failed write leaves
 the original byte-identical. The verification re-read of a compressed tar is
 bounded by the same extract budget the mount used.
 
+## Remote hosts: one ssh connection, owned off the loop
+
+A remote host (#2182) is reached through one `ssh` `ControlMaster` per host and spyc (`src/remote/ssh.rs`), its control socket under the runtime directory beside the jars' and named for the host and spyc's pid, so two spycs never share one and a master never outlives the spyc that owns it. Every helper runs through it with `-S` and `ProxyCommand=false`: with the master gone a helper fails, and spyc reports the link lost, rather than logging in again behind the user's back. `BatchMode` keeps ssh from prompting on the terminal spyc draws on, so a host takes a key or an agent. spyc never reads ssh's configuration: the alias goes to `ssh` as written.
+
+All of it blocks, so it runs on a worker (`app::remote_host`, the `Effect` → worker → landing → `Wake` template). The masters sit in a registry the loop and the workers share; each is ended through its unreaped `Child`, so by its own pid, never a name, when spyc ends or hands its session over. A stalled link is ended by ssh's own keepalive, not by a clock of spyc's.
+
+The far side gets the same store the local one keeps (`pane::jar::store`): the entry named for the target's `spyc-jar`'s hash, written under a temporary name, its size checked, `0555`, synced and renamed, then run once as `build-info`, so starter and jar stay one build across the hop. Its scripts are one line with no quote, backslash, `!` or newline, and the far paths in them hold no character a shell reads, so the far side's login shell, whichever it is, hands them to `/bin/sh` whole. Another target's binaries come from `<prefix>/lib/spyc/targets/<triple>/` beside `<prefix>/bin/spyc`, with that target's `build-info` written where it was built, since nothing here can run another target's binary.
+
 ## Documentation contract
 
 Each doc has one job, and a change lands in the doc whose job it is, in the

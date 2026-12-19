@@ -527,6 +527,37 @@ kitty) sends spyc its own `^\`, which toggles the pane as it does anywhere. On a
 without it (Terminal.app, for one) `^\` in an attached session detaches; `F10` toggles the
 pane there.
 
+### Remote hosts
+
+A remote host is a machine whose programs a tab will run, reached over ssh. Name it in
+`~/.spycrc.toml`, its name first and its ssh alias second:
+
+```toml
+[remote.hosts]
+buildbox = "buildbox"
+```
+
+`:remote connect buildbox` connects and readies it. spyc keeps one ssh connection to the
+host while it runs and ends it when it quits. It asks the host what system it runs, and puts
+its own `spyc-jar` and `spyc` for that system in spyc's state directory there
+(`~/.local/state/spyc/jar-bin`), unless this build is there already. The status line, and
+`:events` after it, says how it went:
+
+- `remote buildbox: ready, linux-x86_64, this build put in <directory>`, or `already in`;
+- `can't connect` and ssh's own words: the host is unreachable, or wants a password or a
+  passphrase. spyc never asks for one: use a key without one, or an agent, and run
+  `ssh buildbox` once yourself to accept its host key;
+- `the connection was lost while …`: try again;
+- `it runs <system>, and spyc has no build for it`, or `this spyc carries no build for …`:
+  spyc ships for Linux on x86_64 and ARM64 and for macOS on Apple silicon, and a build that
+  doesn't carry the host's system starts nothing there;
+- `can't write spyc's store` or `can't run there`: spyc's state directory on the host is
+  read-only, or mounted `noexec`.
+
+spyc reads no ssh configuration or key itself: the alias goes to `ssh` as written, so
+`~/.ssh/config` decides the user, port and jump hosts. Only your own config files may name a
+host; a repository's `.spycrc.toml` that does is ignored with a warning.
+
 ## Quick Select — labelled overlay picker
 
 Borrowed from [WezTerm's Quick Select][wezterm-qs]. Press **`^a u`**

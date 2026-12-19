@@ -230,6 +230,10 @@ pub enum Wake {
     /// `runtime.make_results`. Payloadless, same shape as `ClosedRows`;
     /// `apply_makefile_reads` drains it in the pre-recv scan.
     Makefile,
+    /// A remote host's connect (`Effect::RemoteConnect`) landed on
+    /// the asking project's `remote_results`. Payloadless, as `Makefile`;
+    /// `apply_remote_outcomes` drains it in the pre-recv scan.
+    Remote,
     /// An off-thread inventory op (`Effect::Inventory`) finished.
     Inventory,
     /// An off-thread MCP worktree op (create/remove/clean) finished and landed

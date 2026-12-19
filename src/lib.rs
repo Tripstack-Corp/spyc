@@ -636,6 +636,8 @@ fn finish(app: &mut App, terminal: &mut Tui, result: Result<()>) -> Result<()> {
     // restore error is deferred so teardown still runs unconditionally (the
     // PR8b guarantee that pane children are always SIGTERM-graced on exit).
     let restore = restore_terminal(terminal);
+    // The remote hosts' connections end with this spyc, a handover's too.
+    app.end_remote_hosts();
     if let Some(handover) = app.take_handover() {
         mcp::stop_status_trace();
         let _ = stderr_capture::finish();

@@ -467,6 +467,14 @@
 #   "unmap q",                     # silence the reserved macro key
 # ]
 
+# ── remote hosts ──────────────────────────────────────────────────────
+# A host `:remote connect <name>` connects to: its name, then its ssh
+# alias, handed to ssh as written. spyc never asks for a password, so the
+# host takes a key or an agent. Only your own files may name one.
+#
+# [remote.hosts]
+# buildbox = "buildbox"
+
 # ── prompts ───────────────────────────────────────────────────────────
 # Prompt templates: a message typed into the active pane tab by
 # `map KEY prompt <name>` or `:prompt <name>`, with tokens filled in:

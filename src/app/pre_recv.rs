@@ -145,6 +145,10 @@ impl App {
         if self.apply_makefile_reads(terminal, foreground_exec) {
             ctx.draw.mark(3);
         }
+        // A remote host's connect landed (woke via `Wake::Remote`).
+        if self.apply_remote_outcomes() {
+            ctx.draw.mark(3);
+        }
 
         // Drain finished Lua runs (woke via `Message::Wake(Wake::Lua)`): apply the
         // requests the script produced, running any effects they translate to.

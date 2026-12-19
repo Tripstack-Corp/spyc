@@ -26,6 +26,11 @@ use crate::pane::{Pane, PaneTabs};
 pub(super) struct ProjectRuntime {
     /// Bottom pane tabs (each owns a `PtyHost`).
     pub(super) pane_tabs: Option<PaneTabs>,
+    /// Where this project's `:remote connect` lands (`Effect::RemoteConnect`).
+    pub(super) remote_results: Landing<super::remote_host::RemoteLanded>,
+    /// The hosts this project is connecting now, by name: one connect a
+    /// host at a time.
+    pub(super) remote_connecting: std::collections::HashSet<String>,
     /// Top-area overlay subprocess (`V`/`D`/`;`) — a `PtyHost`. The LEFT
     /// column's (or single / no-split / full-frame `;cmd`) editor / `$PAGER`.
     pub(super) top_overlay: Option<Pane>,
@@ -633,6 +638,23 @@ impl Runtime {
         self.projects
             .iter_mut()
             .filter_map(|(id, project)| Some((*id, project.pane_tabs.as_mut()?)))
+    }
+
+    /// Every open project's landed `:remote connect`s, taken, by project.
+    pub(super) fn take_remote_landings(
+        &mut self,
+    ) -> Vec<(super::state::ProjectId, super::remote_host::RemoteLanded)> {
+        self.projects
+            .iter_mut()
+            .flat_map(|(id, project)| {
+                let id = *id;
+                project
+                    .remote_results
+                    .drain()
+                    .into_iter()
+                    .map(move |landed| (id, landed))
+            })
+            .collect()
     }
 
     /// The project holding the live tab `pane_id`, whichever one that is.
