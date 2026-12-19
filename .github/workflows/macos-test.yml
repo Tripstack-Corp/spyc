@@ -28,6 +28,7 @@ on:
       - "tests/jar_*.rs"
       - "tests/jar_*/**"
       - "tests/session_jar.rs"
+      - "tests/session_jar/**"
       - "tests/handover_faults.rs"
       - "tests/handover_faults/**"
       - .github/workflows/macos-test.yml

@@ -36,7 +36,8 @@ fn flooding(dirs: &Dirs) -> (Jar, Attached) {
     term.wait_for("the new tab's prompt", "pane command:");
     // The prompt offers `claude`: rubbed out first.
     term.type_keys(b"\x7f\x7f\x7f\x7f\x7f\x7f");
-    term.type_keys(b"sh -c 'F=FLOOD; while :; do seq 100 | sed s/^/SPYC_$F-/; sleep 0.02; done'\r");
+    let flood = test_programs::sh_c(&test_programs::floods_marked_lines());
+    term.type_keys(format!("{flood}\r").as_bytes());
     term.wait_for("the tab's flood in view", FLOOD);
     (jar, term)
 }

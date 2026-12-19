@@ -38,7 +38,12 @@ mod checks {
     ];
 
     /// The rest, by file and name, with what running out costs.
-    const SHORTER: [(&str, &str, &str); 39] = [
+    const SHORTER: [(&str, &str, &str); 40] = [
+        (
+            "src/pane/jar/attach.rs",
+            "TERM_GRACE",
+            "how long a takeover lets a client it sent SIGTERM end before SIGKILL: a client's end, not a jar's answer",
+        ),
         (
             "src/pane/jar/attach.rs",
             "UPGRADE_WAIT",

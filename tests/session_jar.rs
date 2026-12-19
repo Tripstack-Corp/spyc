@@ -20,6 +20,8 @@ use spyc_jar::proto::{Msg, Role};
 mod patience;
 #[path = "../src/test_jars.rs"]
 mod test_jars;
+#[path = "../src/test_programs.rs"]
+mod test_programs;
 
 #[path = "common/saved_sessions.rs"]
 mod saved_sessions;
