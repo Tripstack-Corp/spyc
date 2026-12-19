@@ -643,8 +643,11 @@ impl Spyc {
         let mut cmd = if closable {
             // Not `exec`: the shell stays its session's leader, the one a
             // closed terminal sends `SIGHUP`, and spyc its foreground child.
+            // The `exit` after spyc keeps it so: bash and busybox's ash run
+            // a `-c` string's last command in their own process, a trap set
+            // or not, which makes spyc the leader.
             let mut sh = CommandBuilder::new("/bin/sh");
-            sh.args(["-c", "trap '' HUP; \"$0\" \"$@\""]);
+            sh.args(["-c", "trap '' HUP; \"$0\" \"$@\"; exit $?"]);
             sh.arg(exe);
             sh
         } else {
