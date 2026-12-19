@@ -218,6 +218,7 @@ pub(super) fn saved_tab(
         program_state: t.pane.program_state(),
         copy_of: t.info.copy_of.clone(),
         built_by_spyc: t.info.built_by_spyc,
+        remote: None,
     }
 }
 
@@ -1259,6 +1260,7 @@ mod tests {
                     program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
                     copy_of: None,
                     built_by_spyc: false,
+                    remote: None,
                 });
             crate::state::sessions::save_session(&saved).expect("seed the restore point");
 
@@ -1857,6 +1859,7 @@ mod tests {
             program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
             copy_of: None,
             built_by_spyc: false,
+            remote: None,
         };
         let tmp = tempfile::tempdir().expect("tempdir");
         crate::state::with_state_root(tmp.path(), || {
@@ -1936,6 +1939,7 @@ mod tests {
             program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
             copy_of: None,
             built_by_spyc: false,
+            remote: None,
         };
         let one = Manifest::one_project(1, 0, "ONE", "/w/spyc", vec![tab("vim"), tab("zsh")]);
         let row = crate::app::session_picker::picker_row(0, &one, "", false);

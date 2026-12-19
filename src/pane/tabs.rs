@@ -1069,6 +1069,7 @@ mod tests {
             program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
             copy_of: None,
             built_by_spyc: false,
+            remote: None,
         })
         .expect("SavedTab serializes");
         assert!(
