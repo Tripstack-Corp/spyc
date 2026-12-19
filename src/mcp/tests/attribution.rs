@@ -1,5 +1,6 @@
 //! Pane attribution: a connection whose `initialize` names a live pane answers
-//! for that pane, and every other connection is served exactly as before.
+//! for that pane, one naming a pane the loop didn't confirm still names it in
+//! the calls for its own tab, and a connection naming none is served as before.
 
 use std::sync::mpsc::{self, Receiver, Sender};
 
