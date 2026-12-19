@@ -171,6 +171,8 @@ pub struct PtyHost {
     snapshots: Option<super::jar::SnapshotSink>,
     /// The jar's socket, which a saved session records.
     jar_socket: Option<std::path::PathBuf>,
+    /// A remote tab's jar (#2182), which a saved session records in its place.
+    remote_jar: Option<super::jar::remote::RemoteJar>,
     /// That jar as a process, whether it couldn't be reached (R4-1), and the
     /// program it runs, which only a welcome or a spawn's pid names (#1792):
     /// read through `jar_facts()`, never written outside this module.
@@ -361,6 +363,7 @@ impl PtyHost {
             jar: None,
             snapshots: None,
             jar_socket: None,
+            remote_jar: None,
             jar_facts: super::jar::JarFacts::NONE,
             forget: super::earlier::Forget::default(),
             adoption: None,
@@ -872,6 +875,7 @@ struct JarFields {
     signals: Option<super::jar::Signals>,
     snapshots: Option<super::jar::SnapshotSink>,
     socket: Option<std::path::PathBuf>,
+    remote: Option<super::jar::remote::RemoteJar>,
     adoption: Option<super::jar::Adoption>,
     facts: super::jar::JarFacts,
 }
@@ -892,6 +896,7 @@ fn jar_parts(j: super::jar::Jarred) -> anyhow::Result<(Option<JarFields>, Spawne
         signals: j.signals,
         snapshots: j.snapshots,
         socket: j.socket,
+        remote: j.remote,
         adoption: j.adoption,
         facts,
     };

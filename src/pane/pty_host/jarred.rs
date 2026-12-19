@@ -31,6 +31,12 @@ impl PtyHost {
         self.jar_socket.as_deref()
     }
 
+    /// A remote tab's jar (#2182): its host, its socket there and its
+    /// instance.
+    pub const fn remote_jar(&self) -> Option<&crate::pane::jar::remote::RemoteJar> {
+        self.remote_jar.as_ref()
+    }
+
     /// The guard on the jar this start started (`PtySpec::keep_unfinished`),
     /// for the pane to finish once it is made; disarmed otherwise.
     pub const fn take_unfinished(&mut self) -> crate::pane::jar::start_mark::Unfinished {
