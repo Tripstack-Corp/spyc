@@ -375,11 +375,16 @@ fn creates_in(src: &str) -> Vec<(usize, String)> {
 #[test]
 fn every_create_goes_through_the_state_helper_or_is_listed() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let common = crate::guard_support::TESTS_COMMON;
     let sources: Vec<(String, String)> = rust_sources(repo)
         .into_iter()
-        .filter(|(path, _)| path.starts_with("src/") || path.starts_with(JAR_SRC))
+        .filter(|(path, _)| {
+            path.starts_with("src/") || path.starts_with(JAR_SRC) || path.starts_with(common)
+        })
         .collect();
-    let tests = test_module_files(&sources, |p| is_test_module(p) || p.ends_with("_guard.rs"));
+    let tests = test_module_files(&sources, |p| {
+        (is_test_module(p) && !p.starts_with(common)) || p.ends_with("_guard.rs")
+    });
     let mut used = vec![false; EXCEPTIONS.len()];
     let (mut scanned, mut seen) = (0, 0);
     let (mut jar_scanned, mut jar_seen) = (0, 0);
