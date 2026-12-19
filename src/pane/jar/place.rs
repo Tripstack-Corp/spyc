@@ -175,6 +175,7 @@ impl std::fmt::Debug for RemotePlace {
 
 /// The directory of the forwards to remote jars for a place whose socket
 /// directories are `dirs`: `remote/` in the outermost, beside `jars/`.
+#[cfg_attr(not(test), expect(dead_code, reason = "a host's ssh master builds the `Link` and its `RemotePlace`: slice 1 of #2182"))]
 pub fn forwards_dir(dirs: &[PathBuf]) -> PathBuf {
     dirs.first().map_or_else(|| PathBuf::from("/"), |base| base.join("remote"))
 }
@@ -183,7 +184,9 @@ impl RemotePlace {
     /// The socket there of the jar named `name`, named as a local one is.
     pub fn socket(&self, name: &str) -> String {
         let local = socket_in(Path::new("/"), name);
-        let file = local.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let file = local
+            .file_name()
+            .map_or_default(|n| n.to_string_lossy().into_owned());
         format!("{}/{file}", self.sockets.trim_end_matches('/'))
     }
 

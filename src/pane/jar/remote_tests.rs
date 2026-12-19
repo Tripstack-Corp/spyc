@@ -45,12 +45,14 @@ impl Far for FarHere {
     }
 
     fn forward(&self, local: &Path, socket: &str) -> anyhow::Result<()> {
-        let mut forwarded = self.forwarded.lock().unwrap_or_else(PoisonError::into_inner);
-        if forwarded.iter().any(|f| f == local) {
-            return Ok(());
+        {
+            let mut forwarded = self.forwarded.lock().unwrap_or_else(PoisonError::into_inner);
+            if forwarded.iter().any(|f| f == local) {
+                return Ok(());
+            }
+            forwarded.push(local.to_path_buf());
         }
         relay(local, PathBuf::from(socket));
-        forwarded.push(local.to_path_buf());
         Ok(())
     }
 
@@ -192,7 +194,7 @@ fn a_remote_jar_is_taken_back_by_its_token_and_instance_and_names_no_process() {
     let far = Arc::new(FarHere::default());
     let (place, at) = places(dir.path(), Arc::clone(&far));
     let jar = a_far_jar(&place, &at, "echo FAR-RUNS; exec cat");
-    let spec = spec(place.clone(), Some(at.clone()), Some(jar.saved()));
+    let spec = spec(place.clone(), Some(at), Some(jar.saved()));
     let jarred = started(&spec, "echo STARTED-HERE", dir.path()).unwrap();
     assert!(jarred.adoption.is_some(), "the tab wasn't taken back");
     assert!(jarred.signals.is_some(), "the tab was left detached");
@@ -241,7 +243,7 @@ fn a_jar_that_doesnt_answer_is_judged_by_the_hosts_lock() {
         instance: "00000000000000aa".into(),
     };
     tokens::save(&place, &at.forward_of(&gone.socket), b"0123456789abcdef0123").unwrap();
-    let spec = spec(place.clone(), Some(at.clone()), Some(gone.saved()));
+    let spec = spec(place.clone(), Some(at), Some(gone.saved()));
     let jarred = started(&spec, "exec cat", dir.path()).unwrap();
     assert_eq!(far.probed.load(SeqCst), 3, "held wasn't asked again, or free was");
     assert_eq!(far.starts.load(SeqCst), 1, "the gone jar's tab didn't start afresh there");
@@ -366,7 +368,7 @@ fn a_forwards_name_is_a_pane_jars_and_differs_by_host() {
     assert!(stem.len() == 16 && stem.bytes().all(|b| b.is_ascii_hexdigit()), "{stem}");
     let other = RemotePlace {
         host: "otherbox".into(),
-        ..at.clone()
+        ..at
     };
     assert_ne!(forward, other.forward_of("/far/a.sock"));
 }
