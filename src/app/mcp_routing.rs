@@ -419,7 +419,8 @@ pub(in crate::app) enum PaneInfoScope {
 /// `caller` is the connection's project and `open` whether it still is;
 /// `holding` finds the project a live tab is in. A call names its tab or has
 /// one of its own: one with neither is refused, never answered for the tab
-/// the user has focused (#2190). A named tab must be in the caller's project.
+/// the user has focused (#2190). A named tab must be in the caller's project,
+/// so a connection bound to no project reads none.
 pub(super) fn pane_info_scope(
     caller: Option<ProjectId>,
     open: bool,
@@ -433,6 +434,13 @@ pub(super) fn pane_info_scope(
         return Err("the project this agent belongs to has closed".into());
     }
     if let Some(named) = asked.named {
+        if caller.is_none() {
+            return Err(
+                "this connection belongs to no project, so it reads no tab: \
+                 get_pane_info reads only your own project's tabs"
+                    .into(),
+            );
+        }
         let project = holding(named).ok_or_else(|| format!("no pane with id {named} (closed?)"))?;
         if caller.is_some_and(|caller| caller != project) {
             return Err(format!(
