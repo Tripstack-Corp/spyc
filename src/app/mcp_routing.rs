@@ -644,14 +644,19 @@ mod tests {
         assert!(both.contains("not both"), "{both}");
     }
 
-    /// A connection bound to no project (an older proxy) that names a tab
-    /// reads it wherever it is: it named it, so nothing is guessed.
+    /// A connection bound to no project (an older proxy, or anything else on
+    /// the socket) reads no tab, even one it names: it has no project for the
+    /// tab to be in, and is told so.
     #[test]
-    fn an_unbound_connection_reads_the_tab_it_names() {
+    fn an_unbound_connection_is_refused_the_tab_it_names() {
         let w = World::new();
-        assert_eq!(
-            w.scope(None, None, Some(ELSEWHERE), false),
-            Ok((w.other, tab(ELSEWHERE)))
-        );
+        for named in [ELSEWHERE, MINE] {
+            let refused = w.scope(None, None, Some(named), false).unwrap_err();
+            assert!(refused.contains("belongs to no project"), "{refused}");
+            assert!(
+                !refused.contains(named),
+                "nothing said of the tab: {refused}"
+            );
+        }
     }
 }
