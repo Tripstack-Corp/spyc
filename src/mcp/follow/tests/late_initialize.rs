@@ -98,7 +98,7 @@ fn a_held_call_after_an_initialize_whose_wait_ran_out_passes_a_spyc_that_refuses
                     stdout,
                     first,
                     (None, None, Some(&socket)),
-                    Duration::from_secs(5),
+                    super::IO_TIMEOUT,
                 )
             })
             .unwrap();
@@ -150,8 +150,8 @@ fn a_held_call_after_an_initialize_whose_wait_ran_out_passes_a_spyc_that_refuses
 }
 
 /// How late the spyc a proxy follows to answers the follow's replay: a
-/// loaded machine's pace, which the follow tests' wait on a spyc's answer
-/// outlasts.
+/// loaded machine's pace, well inside the follow tests' wait on a spyc's
+/// answer, [`super::IO_TIMEOUT`].
 const LOADED_PACE: Duration = Duration::from_secs(1);
 
 /// A spyc at `mcp` that answers the follow's replayed `initialize` at
