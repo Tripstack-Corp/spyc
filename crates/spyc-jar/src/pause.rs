@@ -5,9 +5,13 @@
 //! (comma-separated), once per process, when the test has made a FIFO named
 //! after it in `SPYC_JAR_PAUSE_DIR`. The jar opens the FIFO to read, which
 //! waits until the test opens it to write: the test's open returning says the
-//! jar is at the point. The jar then reads it to its end, which comes when
-//! the test, having looked, closes its end. No clock ends the pause. A
-//! release build reads no environment for it.
+//! jar is at the point. The jar then reads one byte, which the test, having
+//! looked, writes as it closes its end; or the end, which comes once every
+//! copy of that end has closed. Only the byte doesn't wait on a copy: a
+//! process the test started while its end was open holds one until it
+//! execs, which on macOS waits on the system's scan of a binary just copied,
+//! minutes on a loaded machine (#2246). No clock ends the pause. A release
+//! build reads no environment for it.
 //!
 //! A point the jar may reach with no descriptor to spare (`accept-full`)
 //! can't open a FIFO there: for it the test makes two, `<name>.at` and
@@ -153,7 +157,9 @@ pub fn at_in(vars: &Vars, name: &'static str) {
         return;
     }
     if let Ok(mut test) = std::fs::File::open(&fifo) {
-        let _ = std::io::copy(&mut test, &mut std::io::sink());
+        use std::io::Read;
+        // The test's byte, or the end once every write end has closed.
+        let _ = test.read_exact(&mut [0u8; 1]);
     }
 }
 
