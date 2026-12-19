@@ -492,6 +492,8 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+    mod late_initialize;
+
     /// A jar's kind version 1 doesn't know, in the range kept for kinds no
     /// release knows.
     const LATER_JAR_KIND: u8 = 251;
