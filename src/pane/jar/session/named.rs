@@ -70,7 +70,7 @@ fn read_lock_named(
 
 /// Every session jar in `sessions` going by `name` whose lock can be read,
 /// in the order the directory lists them, with what each lock says.
-fn locks_named(
+pub(super) fn locks_named(
     sessions: &Path,
     name: &str,
     own: Option<&Path>,
