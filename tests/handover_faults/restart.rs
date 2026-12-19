@@ -340,7 +340,7 @@ enum Seen {
 /// What `spyc attach` `at` does first, of attaching to the session at
 /// `socket`, ending, or saying one of `says`: waited for under the hang
 /// guard ([`eventually`]), never decided by a clock, and judged by the
-/// caller.
+/// caller. Ended, what it showed is read to its end first (#1493).
 fn watch(socket: &Path, at: &mut Spyc, says: &[&'static str]) -> Seen {
     watch_keeping(socket, at, says, None)
 }
@@ -382,7 +382,11 @@ fn watch_keeping(
         },
         || squeezed(&String::from_utf8_lossy(&shown.lock().unwrap())),
     );
-    seen.expect("the wait ends once something is seen")
+    let seen = seen.expect("the wait ends once something is seen");
+    if seen == Seen::Ended {
+        at.read_to_end();
+    }
+    seen
 }
 
 /// The last of what `at` showed, words run together.

@@ -112,7 +112,8 @@ enum Seen {
 }
 
 /// What `at` does first: attach to the session at `socket`, or end. Under
-/// the hang guard only.
+/// the hang guard only. Ended, what it showed is read to its end first
+/// (#1493).
 fn watch(socket: &Path, at: &mut Spyc) -> Seen {
     let client = at.pid();
     let shown = Arc::clone(&at.seen);
@@ -131,7 +132,11 @@ fn watch(socket: &Path, at: &mut Spyc) -> Seen {
         },
         || squeezed(&String::from_utf8_lossy(&shown.lock().unwrap())),
     );
-    seen.expect("the wait ends once something is seen")
+    let seen = seen.expect("the wait ends once something is seen");
+    if seen == Seen::Ended {
+        at.read_to_end();
+    }
+    seen
 }
 
 /// The end of what `at` showed, words run together.
