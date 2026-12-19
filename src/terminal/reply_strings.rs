@@ -367,4 +367,33 @@ mod tests {
         assert_eq!(f.hold_for(), None);
         assert_eq!(f.quiet(), Vec::<Event>::new());
     }
+
+    /// With no reply due (none is owed), a lone `Esc` goes the moment it
+    /// comes: held for what may follow, `Esc` and the key typed after it
+    /// left spyc in one write, which a program in the pane reads as Alt+key.
+    #[test]
+    fn with_no_reply_due_esc_goes_at_once() {
+        let mut f = ReplyStrings::default();
+        let esc = key(KeyCode::Esc, KeyModifiers::NONE);
+        assert_eq!(f.sift(esc.clone()), vec![esc]);
+        assert_eq!(f.hold_for(), None);
+        let j = key(KeyCode::Char('j'), KeyModifiers::NONE);
+        assert_eq!(f.sift(j.clone()), vec![j]);
+    }
+
+    /// With no reply due, Alt+Shift+P, Alt+_, and `Esc` then `P` or `_`, each
+    /// a read of its own, go the moment they come: held, vi's `Esc P` waited
+    /// a quarter of a second.
+    #[test]
+    fn with_no_reply_due_a_string_start_goes_at_once() {
+        let mut f = ReplyStrings::default();
+        for typed in [
+            "\x1bP", "j", "\x1b_", "j", "\x1b", "P", "j", "\x1b", "_", "j",
+        ] {
+            for ev in read(typed) {
+                assert_eq!(f.sift(ev.clone()), vec![ev], "{typed:?}");
+            }
+            assert_eq!(f.hold_for(), None, "{typed:?}");
+        }
+    }
 }
