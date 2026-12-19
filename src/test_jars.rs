@@ -143,28 +143,79 @@ pub fn signal_program(pid: Pid, signal: Signal) {
 
 /// Check a signal a test sent to end `what` (`pid`): it reached it, or
 /// found it gone already, and either is what ending it asks for. Gone is no
-/// such process or group (`ESRCH`), or, on macOS, a refusal (`EPERM`) for a
-/// process or group of this user's whose every member is exiting or a
-/// zombie, as one is just after it took a kill: `pid` is then no live
-/// process. Any other refusal fails the test, or, in a test already
-/// failing, is said on its standard error.
+/// such process or group (`ESRCH`), or, on macOS, a refusal (`EPERM`) that
+/// [`refused_as_ending`] finds is for a group with no live member. Any
+/// other refusal fails the test, or, in a test already failing, is said on
+/// its standard error.
 pub fn ended_or_gone(sent: rustix::io::Result<()>, what: &str, pid: Pid) {
-    match sent {
-        Ok(()) | Err(rustix::io::Errno::SRCH) => {}
-        Err(rustix::io::Errno::PERM) if !live(pid) => {}
-        Err(e) if std::thread::panicking() => {
-            eprintln!("ending {what} ({}) was refused: {e}", pid.as_raw_nonzero());
-        }
-        Err(e) => panic!("ending {what} ({}) was refused: {e}", pid.as_raw_nonzero()),
+    let Err(e) = sent else { return };
+    let why = match e {
+        rustix::io::Errno::SRCH => return,
+        #[cfg(target_os = "macos")]
+        rustix::io::Errno::PERM => match refused_as_ending(pid) {
+            Ok(()) => return,
+            Err(why) => format!(" ({why})"),
+        },
+        _ => String::new(),
+    };
+    let said = format!(
+        "ending {what} ({}) was refused: {e}{why}",
+        pid.as_raw_nonzero()
+    );
+    if std::thread::panicking() {
+        eprintln!("{said}");
+    } else {
+        panic!("{said}");
     }
 }
 
-/// Whether process `pid` runs and isn't ending, as `ps` says: neither a
-/// zombie (`Z`) nor exiting (`E`, macOS's), nor gone.
-fn live(pid: Pid) -> bool {
-    let said = ps_says(&["-o", "stat=", "-p", &pid.as_raw_nonzero().to_string()]);
-    let stat = said.trim();
-    !stat.is_empty() && !stat.starts_with(['Z', 'E'])
+/// Whether macOS refused a signal to `pid`, or to the group it leads,
+/// because every member is ending. Its kernel refuses (`EPERM`) a group's
+/// signal when the group still exists but it counted no member: it skips a
+/// zombie, and a process whose exit has gone far enough that it can no
+/// longer be found by its pid, though `ps` still lists it, exiting (`E`
+/// among its flags, after its state). So the refusal is of a group already
+/// ending when every process `ps` lists as `pid` or in group `pid` is a
+/// zombie or exiting. A member `ps` lists as live fails, as does a `ps`
+/// that can't be asked.
+#[cfg(target_os = "macos")]
+fn refused_as_ending(pid: Pid) -> Result<(), String> {
+    let said = ps_says(&["-A", "-o", "pid=,pgid=,stat="]);
+    let pid = pid.as_raw_nonzero().get().unsigned_abs();
+    let live = live_in_group(&said, pid, std::process::id())?;
+    if live.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("`ps` lists live in it: {}", live.join("; ")))
+    }
+}
+
+/// The rows of `said`, a `ps -A -o pid=,pgid=,stat=` listing, for process
+/// `pid` and the members of group `pid` that are neither a zombie (`Z`, the
+/// state) nor exiting (`E`, a flag after the state). A listing that doesn't
+/// list `asker`, the process that asked for it, is no listing: `ps` failed
+/// or wasn't run, and that is an error, not an empty group.
+pub fn live_in_group(said: &str, pid: u32, asker: u32) -> Result<Vec<String>, String> {
+    let rows: Vec<(u32, u32, &str)> = said
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            let process = fields.next()?.parse().ok()?;
+            let group = fields.next()?.parse().ok()?;
+            Some((process, group, fields.next()?))
+        })
+        .collect();
+    if !rows.iter().any(|&(process, _, _)| process == asker) {
+        return Err("`ps` didn't list the processes, so none could be seen ending".to_string());
+    }
+    Ok(rows
+        .into_iter()
+        .filter(|&(process, group, stat)| {
+            let ending = stat.starts_with('Z') || stat.chars().skip(1).any(|c| c == 'E');
+            (process == pid || group == pid) && !ending
+        })
+        .map(|(process, group, stat)| format!("{process} in group {group}, {stat}"))
+        .collect())
 }
 
 /// A jar a test started itself, ended with [`end_jar`] when the test is,
