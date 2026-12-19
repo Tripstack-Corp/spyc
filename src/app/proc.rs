@@ -228,6 +228,7 @@ struct Reader {
 
 impl Reader {
     fn read_until_stopped(self) {
+        use crate::terminal::reply_strings;
         use std::sync::atomic::Ordering::{Acquire, Release};
         let _death = ReaderDeath {
             reader_done: self.done.clone(),
@@ -238,9 +239,13 @@ impl Reader {
         // tier, so input still surfaces within one main-loop tick.
         const READER_POLL: Duration = Duration::from_millis(10);
         // A terminal's late reply is no key (#2208); `last` is when the
-        // newest event came, which a held one's wait runs from.
-        let mut strings = crate::terminal::reply_strings::ReplyStrings::default();
+        // newest event came, which a held one's wait runs from, `posted`
+        // counts the probes' posts of the replies still owed, and
+        // `owed_until` is when those stop being due.
+        let mut strings = reply_strings::ReplyStrings::default();
         let mut last = std::time::Instant::now();
+        let mut posted = 0;
+        let mut owed_until = None;
         loop {
             if self.stop.load(Acquire) {
                 self.done.store(true, Release);
@@ -263,6 +268,13 @@ impl Reader {
                 std::thread::park();
                 continue;
             }
+            if let Some(owed) = reply_strings::newly_owed(&mut posted) {
+                strings.owe_replies(owed);
+                owed_until = Some(std::time::Instant::now() + reply_strings::LATE_WAIT);
+            } else if owed_until.is_some_and(|t| std::time::Instant::now() >= t) {
+                strings.owe_replies(0);
+                owed_until = None;
+            }
             let wait = strings.hold_for().map_or(READER_POLL, |w| {
                 w.saturating_sub(last.elapsed()).min(READER_POLL)
             });
@@ -270,7 +282,10 @@ impl Reader {
                 Ok(true) => event::read().map(|ev| {
                     f12_panic_point(&ev);
                     last = std::time::Instant::now();
-                    strings.sift(ev)
+                    // Whether the next event has come already: a reply's
+                    // string came with its start, or a key was typed later.
+                    let more = matches!(event::poll(Duration::ZERO), Ok(true));
+                    strings.sift(ev, more)
                 }),
                 // Poll timeout: re-check stop/park, and let go of what is
                 // held once nothing has come for its wait.

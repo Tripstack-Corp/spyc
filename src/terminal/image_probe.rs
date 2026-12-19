@@ -40,6 +40,10 @@ pub struct Probed {
     pub picker: Picker,
     /// It has `RGB` or `Tc`, or kept the 24-bit colour it was asked about.
     pub truecolor: bool,
+    /// The DCS and APC questions whose answers may still come, after the
+    /// probe stopped reading: none once DA1 was answered, since a terminal
+    /// answers in order (#2208).
+    pub owed: usize,
 }
 
 /// The colour the truecolor query sets, as a terminal that keeps it reports it.
@@ -76,6 +80,7 @@ pub fn probe(
     let mut replies = Replies::default();
     let mut byte = [0u8; 1];
     let mut late = 0;
+    let mut answered = false;
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
         // Past the backstop, a reply begun is read on to its end while its
@@ -93,6 +98,7 @@ pub fn probe(
         match rustix::io::read(&input, &mut byte) {
             Ok(1) => {
                 if replies.push(byte[0]) {
+                    answered = true;
                     break;
                 }
             }
@@ -103,7 +109,21 @@ pub fn probe(
     Ok(Probed {
         picker: picker(&replies.responses, steer, window_cell(&*output)),
         truecolor: replies.truecolor,
+        owed: if answered {
+            0
+        } else {
+            strings_asked(steer).saturating_sub(replies.strings)
+        },
     })
+}
+
+/// How many of the queries are answered with a string (DCS or APC): the
+/// kitty graphics query, and the truecolor query's three.
+// SPYC-TRAP(probe-owes-its-strings): count every string question `query`
+// asks; one left out is never due, and its late answer, split, types keys.
+fn strings_asked(steer: Steer) -> usize {
+    let truecolor = if steer.truecolor && !steer.tmux { 3 } else { 0 };
+    usize::from(!steer.no_kitty_or_sixel) + truecolor
 }
 
 /// The queries, DA1 last.
@@ -171,6 +191,8 @@ struct Replies {
     truecolor: bool,
     /// Where the reply being read stands.
     open: Open,
+    /// How many strings (DCS, APC, OSC, PM, SOS) have ended.
+    strings: usize,
 }
 
 /// Where a terminal's reply stands, a byte at a time: none begun, or in an
@@ -206,7 +228,11 @@ impl Open {
 impl Replies {
     /// Takes one byte; true once it ends the DA1 reply.
     fn push(&mut self, byte: u8) -> bool {
-        self.open = self.open.after(byte);
+        let before = self.open;
+        self.open = before.after(byte);
+        if matches!((before, byte), (Open::StrEsc, b'\\') | (Open::Str, 0x07)) {
+            self.strings += 1;
+        }
         self.responses.extend(self.parser.push(char::from(byte)));
         self.take_dcs(byte);
         if byte == 0x1b {
@@ -361,6 +387,43 @@ mod tests {
                 assert_eq!(open.begun(), i + 1 < reply.len(), "{reply:?} at {i}");
             }
         }
+    }
+
+    /// Each string reply that ends is counted, a CSI one or one cut short
+    /// never: from it, what the probe is still owed once it stops (#2208).
+    #[test]
+    fn each_string_reply_that_ends_is_counted() {
+        let mut replies = Replies::default();
+        let answers =
+            b"\x1b_Gi=31;OK\x1b\\\x1b[6;15;7t\x1bP1+r5463\x1b\\\x1b]11;rgb:0/0/0\x07\x1bP1$r0m";
+        assert_eq!(read_all(&mut replies, answers), None);
+        assert_eq!(replies.strings, 3);
+    }
+
+    /// The kitty graphics query is answered with a string, and so are the
+    /// truecolor query's three, asked only outside tmux.
+    #[test]
+    fn the_strings_asked_are_kittys_and_the_truecolor_three() {
+        assert_eq!(strings_asked(Steer::default()), 1);
+        let truecolor = Steer {
+            truecolor: true,
+            ..Steer::default()
+        };
+        assert_eq!(strings_asked(truecolor), 4);
+        assert_eq!(
+            strings_asked(Steer {
+                tmux: true,
+                ..truecolor
+            }),
+            1
+        );
+        assert_eq!(
+            strings_asked(Steer {
+                no_kitty_or_sixel: true,
+                ..Steer::default()
+            }),
+            0
+        );
     }
 
     /// A signal that interrupts the wait (`EINTR`), as the `SIGWINCH` of a

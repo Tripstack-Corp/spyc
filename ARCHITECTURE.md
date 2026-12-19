@@ -397,6 +397,23 @@ of the terminal that attached later to that thread. A probe that reads past
 its last reply, or on a thread that outlives it, takes keys from spyc's input
 reader without any error.
 
+<!-- SPYC-TRAP: probe-owes-its-strings -->
+**A late reply is due only while the probe is owed one (#2208).** A DCS or
+APC answer that reaches the input reader comes through crossterm as keys
+(`ESC P` is Alt+Shift+P), so `terminal::reply_strings` drops each string
+whole. To drop one split anywhere it must hold a lone `Esc` and a string's
+start until the rest comes, which a user would feel on every `Esc`: `Esc`
+then `j` leaving spyc in one write that a program reads as Alt+j, `Esc` then
+vi's `P` waiting 250 ms. So it holds them only while a reply is due: the
+probe stopped at its backstop, before DA1, with `Probed::owed` of its string
+questions unanswered, until the reader has dropped that many or
+`LATE_WAIT` has passed. The rest of the time it holds nothing a hand types,
+and drops a string only when its start came in the same read as a reply's
+opening (`1$r`, `0$r`, `1+r`, `0+r`, `>|` after `ESC P`; `G` after
+`ESC _`). `image_probe::strings_asked` must count every string question
+`query` sends, or a late split answer to the one left out is typed as keys
+with no error.
+
 <!-- SPYC-TRAP: truecolor-asked-before-da1 -->
 **Truecolor is asked, never guessed (#2185).** OpenSSH forwards `TERM` and
 not `COLORTERM`, so a spyc started over SSH, from spyc's own pane or from any
@@ -414,7 +431,9 @@ reply or the backstop is 256, never a guess from a timer.
 `pane::engine_ghostty::replies::answered` must keep admitting `ESC P 1 $ r`,
 or a spyc in an SSH login from a pane draws 256 again with no error. Three
 more things fail silently: the questions asked after DA1 (their answers reach
-the input reader, which drops them, `terminal::reply_strings`), asked through tmux's passthrough (the terminal
+the input reader with no reply due, which drops one only when it comes whole
+with its opening, `terminal::reply_strings`), asked through tmux's
+passthrough (the terminal
 outside tmux answers for a tmux that may not draw 24-bit), and asked inside
 GNU screen, which passes a DCS's text to its terminal as it stands and renders
 no 24-bit SGR; `$STY`, `$TMUX` or a `TERM` of `screen…` or `tmux…` skips

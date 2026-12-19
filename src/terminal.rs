@@ -526,6 +526,8 @@ fn ask(truecolor: bool) -> (Option<ratatui_image::picker::Picker>, bool) {
     else {
         return (None, false);
     };
+    // Answers it stopped before may still come, to the input reader (#2208).
+    reply_strings::post_owed(probed.owed);
     let mut picker = probed.picker;
     // SPYC-TRAP(iterm-osc1337): do not drop the iTerm2 override below — iTerm2
     // answers the Kitty probe but only its native OSC 1337 actually paints, so

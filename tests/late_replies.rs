@@ -6,6 +6,9 @@
 //! every directory the test's, with the test playing a terminal that answers
 //! every query of the probe late, then types one key; spyc's key trace must
 //! show that key and nothing before it.
+//!
+//! With every answer in on time, no reply is due: keys that start like a
+//! reply's string go as typed.
 // Helpers outside `#[test]` fns, where `.config/clippy.toml`'s test allowance stops.
 #![allow(clippy::unwrap_used)]
 
@@ -301,6 +304,72 @@ fn scratch() -> (tempfile::TempDir, PathBuf) {
         .unwrap();
     let root = std::fs::canonicalize(dir.path()).unwrap();
     (dir, root)
+}
+
+impl Spyc {
+    fn type_bytes(&self, bytes: &[u8]) {
+        let mut w = self.keys.lock().unwrap();
+        w.write_all(bytes).unwrap();
+        w.flush().unwrap();
+    }
+
+    /// Once the terminal has answered, type Down and wait for spyc to take it
+    /// in: its input reader is reading.
+    fn reading(&self) {
+        patience::until("the terminal's answers", Duration::from_millis(50), || {
+            self.answered.load(Ordering::SeqCst)
+        });
+        self.type_bytes(b"\x1b[B");
+        patience::until("spyc to take Down in", Duration::from_millis(5), || {
+            !self.traced_keys().is_empty()
+        });
+    }
+
+    /// Once spyc has taken `n` keys in, every key it took.
+    fn keys_once_it_took(&self, n: usize) -> Vec<String> {
+        patience::until("spyc to take the keys in", Duration::from_millis(5), || {
+            self.traced_keys().len() >= n
+        });
+        self.traced_keys()
+    }
+}
+
+/// A terminal that answers every question of the probe on time: no reply is
+/// due once spyc reads its keys.
+const ON_TIME: Terminal = Terminal {
+    kitty: true,
+    dcs: true,
+    late: Duration::ZERO,
+    split: false,
+    stall: false,
+};
+
+/// With no reply due, a string's start that came in one write with keys that
+/// aren't a reply's opening goes as typed, with them, in order.
+#[test]
+fn a_string_start_in_one_write_with_keys_goes_as_typed() {
+    let (_dir, root) = scratch();
+    let spyc = Spyc::start(&root, ON_TIME);
+    spyc.reading();
+    spyc.type_bytes(b"\x1bP1+x\x1b_ab");
+    let keys = spyc.keys_once_it_took(8);
+    let codes: Vec<&str> = keys[1..]
+        .iter()
+        .filter_map(|l| l.split(" code=").nth(1)?.split(" pane_focused").next())
+        .collect();
+    assert_eq!(
+        codes,
+        [
+            "Char('P') mods=KeyModifiers(SHIFT | ALT)",
+            "Char('1') mods=KeyModifiers(0x0)",
+            "Char('+') mods=KeyModifiers(0x0)",
+            "Char('x') mods=KeyModifiers(0x0)",
+            "Char('_') mods=KeyModifiers(ALT)",
+            "Char('a') mods=KeyModifiers(0x0)",
+            "Char('b') mods=KeyModifiers(0x0)",
+        ],
+        "{keys:#?}"
+    );
 }
 
 /// The key typed after the late answers, and nothing else, reached spyc.

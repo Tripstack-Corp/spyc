@@ -14,27 +14,80 @@
 //! Alt+`P` or Alt+`_` (`ESC` and the next byte in one read), or `Esc` then
 //! `P` or `_` (a read ending between them); its body is plain characters;
 //! it ends with Alt+`\` or `Esc` then `\`. Only a string that ends is
-//! dropped. Whatever is held goes out as the keys it was, in order, as soon as
-//! what follows can't be part of a string (any other event), or when nothing
-//! follows within [`ESC_WAIT`] of a lone `Esc` or [`STRING_WAIT`] of a
-//! string's last character. So a user's `Esc` reaches spyc [`ESC_WAIT`]
-//! late, and an Alt+Shift+P or Alt+_ typed by hand, with plain characters
-//! after it, once the typing pauses.
+//! dropped.
+//!
+//! How long a key may be held depends on whether a reply is due:
+//!
+//! - **Due**: the probe stopped before its last answer (DA1) with strings it
+//!   asked for unanswered ([`post_owed`]). Until the reader has dropped that
+//!   many strings, or ended the wait after [`LATE_WAIT`], a lone `Esc` is
+//!   held for [`ESC_WAIT`] and a string's start for its body, so a reply
+//!   split anywhere is dropped whole.
+//! - **Not due**: nothing is held for a key still to come, so a typed `Esc`,
+//!   Alt+Shift+P or Alt+_ goes at once, in its own write, as it would with no
+//!   filter. Only a string that has already come with its start (in the same
+//!   read, or in reads already waiting) is read on: `ESC P` followed by a
+//!   reply's own opening (`1$r`, `0$r`, `1+r`, `0+r`, `>|`), or `ESC _` by
+//!   `G`. No hand types those within one read. A reply split across reads
+//!   before its opening is whole goes through as keys, as it did before.
+//!
+//! Whatever is held goes out as the keys it was, in order, as soon as what
+//! follows can't be part of a string, or when nothing follows within
+//! [`ESC_WAIT`] of a lone `Esc` or [`STRING_WAIT`] of a string's last
+//! character.
 
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
-/// How long a lone `Esc` is held for a `P` or `_` that makes it a string's
-/// start: a read can end between the two bytes. neovim's `ttimeoutlen`.
+/// How long a lone `Esc` is held, while a reply is due, for a `P` or `_`
+/// that makes it a string's start: a read can end between the two bytes.
+/// neovim's `ttimeoutlen`.
 pub const ESC_WAIT: Duration = Duration::from_millis(50);
 
 /// How long a string's body is held for its next character: a reply split
 /// across reads arrives in pieces close together.
 pub const STRING_WAIT: Duration = Duration::from_millis(250);
 
+/// How long replies the probe is owed stay due once the input reader hears of
+/// them ([`ReplyStrings::owe_replies`] with none then): it ends the wait for
+/// them, never decides what a string was.
+pub const LATE_WAIT: Duration = Duration::from_secs(10);
+
 /// The most events one string holds; past it, it isn't a reply.
 const MAX_HELD: usize = 4096;
+
+/// What a DCS reply opens with after `ESC P`: DECRQSS (`1$r`, and `0$r` for
+/// a request it doesn't know), XTGETTCAP (`1+r`, `0+r`), XTVERSION (`>|`).
+const DCS_OPENINGS: [&str; 5] = ["1$r", "0$r", "1+r", "0+r", ">|"];
+
+/// What a kitty graphics reply opens with after `ESC _`.
+const APC_OPENINGS: [&str; 1] = ["G"];
+
+/// The strings the latest probe asked for and didn't get.
+static OWED: AtomicUsize = AtomicUsize::new(0);
+
+/// How many times [`OWED`] was set: the reader takes each setting once.
+static POSTED: AtomicU64 = AtomicU64::new(0);
+
+/// The probe stopped reading with `strings` of its DCS and APC questions
+/// unanswered and its DA1 unanswered, so their replies may still come to the
+/// input reader. Zero: nothing is due.
+pub fn post_owed(strings: usize) {
+    OWED.store(strings, Ordering::Release);
+    POSTED.fetch_add(1, Ordering::AcqRel);
+}
+
+/// What the probe posted since `seen` (the reader's count of posts), once.
+pub fn newly_owed(seen: &mut u64) -> Option<usize> {
+    let posted = POSTED.load(Ordering::Acquire);
+    if posted == *seen {
+        return None;
+    }
+    *seen = posted;
+    Some(OWED.load(Ordering::Acquire))
+}
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 enum State {
@@ -43,6 +96,10 @@ enum State {
     Plain,
     /// A lone `Esc`, held.
     Esc,
+    /// With no reply due, a string's start (`P` or `_`) and the characters
+    /// after it that a reply's opening begins with, held only while more has
+    /// come.
+    Opening(char),
     /// In a string's body.
     Body,
     /// In a string's body, after an `Esc`.
@@ -53,15 +110,15 @@ enum State {
 enum Class {
     Esc,
     /// `P` or `_` with Alt: `ESC P` or `ESC _` in one read.
-    AltIntro,
+    AltIntro(char),
     /// `P` or `_` alone, after a lone `Esc`.
-    Intro,
+    Intro(char),
     /// `\` with Alt: `ESC \` in one read.
     AltEnd,
     /// `\` alone, after an `Esc` in a body.
     End,
     /// Any other plain character.
-    Char,
+    Char(char),
     Other,
 }
 
@@ -81,12 +138,31 @@ fn class(ev: &Event) -> Class {
     }
     match (code, alt) {
         (KeyCode::Esc, false) => Class::Esc,
-        (KeyCode::Char('P' | '_'), true) => Class::AltIntro,
-        (KeyCode::Char('P' | '_'), false) => Class::Intro,
+        (KeyCode::Char(c @ ('P' | '_')), true) => Class::AltIntro(*c),
+        (KeyCode::Char(c @ ('P' | '_')), false) => Class::Intro(*c),
         (KeyCode::Char('\\'), true) => Class::AltEnd,
         (KeyCode::Char('\\'), false) => Class::End,
-        (KeyCode::Char(c), false) if !c.is_control() => Class::Char,
+        (KeyCode::Char(c), false) if !c.is_control() => Class::Char(*c),
         _ => Class::Other,
+    }
+}
+
+/// Where `after`, the characters after a string's `intro`, stands against
+/// the openings of a reply: `Some(true)` once it is one, `Some(false)` while
+/// it begins one.
+fn opening(intro: char, after: &str) -> Option<bool> {
+    let openings: &[&str] = if intro == 'P' {
+        &DCS_OPENINGS
+    } else {
+        &APC_OPENINGS
+    };
+    if openings.contains(&after) {
+        Some(true)
+    } else {
+        openings
+            .iter()
+            .any(|o| o.starts_with(after))
+            .then_some(false)
     }
 }
 
@@ -95,23 +171,35 @@ fn class(ev: &Event) -> Class {
 pub struct ReplyStrings {
     state: State,
     held: Vec<Event>,
+    /// In [`State::Opening`], the characters after the string's start.
+    after: String,
+    /// The strings still owed: while any are, a reply is due.
+    owed: usize,
 }
 
 impl ReplyStrings {
+    /// `strings` replies are owed ([`post_owed`]); none ends the wait for
+    /// them, as the reader does after [`LATE_WAIT`].
+    pub const fn owe_replies(&mut self, strings: usize) {
+        self.owed = strings;
+    }
+
     /// How long to wait for the next event before what is held goes out as
     /// keys ([`Self::quiet`]); `None` with nothing held.
     pub const fn hold_for(&self) -> Option<Duration> {
         match self.state {
             State::Plain => None,
-            State::Esc => Some(ESC_WAIT),
+            State::Esc | State::Opening(_) => Some(ESC_WAIT),
             State::Body | State::BodyEsc => Some(STRING_WAIT),
         }
     }
 
-    /// Take one event: the events to pass on now, in the order they came.
-    pub fn sift(&mut self, ev: Event) -> Vec<Event> {
+    /// Take one event, `more` when another has come already: the events to
+    /// pass on now, in the order they came.
+    pub fn sift(&mut self, ev: Event, more: bool) -> Vec<Event> {
+        let due = self.owed > 0;
         let mut out = Vec::new();
-        self.step(ev, &mut out);
+        self.step(ev, more, due, &mut out);
         out
     }
 
@@ -129,12 +217,26 @@ impl ReplyStrings {
         self.state = State::Plain;
     }
 
-    fn step(&mut self, ev: Event, out: &mut Vec<Event>) {
+    fn step(&mut self, ev: Event, more: bool, due: bool, out: &mut Vec<Event>) {
         let next = match (self.state, class(&ev)) {
-            (State::Plain, Class::Esc) => Some(State::Esc),
-            (State::Plain, Class::AltIntro) | (State::Esc, Class::Intro) => Some(State::Body),
+            (State::Plain, Class::Esc) if due || more => Some(State::Esc),
+            (State::Plain, Class::AltIntro(_)) | (State::Esc, Class::Intro(_)) if due => {
+                Some(State::Body)
+            }
+            (State::Plain, Class::AltIntro(intro)) | (State::Esc, Class::Intro(intro)) if more => {
+                self.after = String::new();
+                Some(State::Opening(intro))
+            }
+            (State::Opening(intro), Class::Char(c)) => {
+                self.after.push(c);
+                match opening(intro, &self.after) {
+                    Some(true) => Some(State::Body),
+                    Some(false) if more => Some(State::Opening(intro)),
+                    _ => None,
+                }
+            }
             (State::Body, Class::Esc) => Some(State::BodyEsc),
-            (State::Body, Class::Char | Class::Intro | Class::End)
+            (State::Body, Class::Char(_) | Class::Intro(_) | Class::End)
                 if self.held.len() < MAX_HELD =>
             {
                 Some(State::Body)
@@ -142,6 +244,7 @@ impl ReplyStrings {
             (State::Body, Class::AltEnd) | (State::BodyEsc, Class::End) => {
                 // The string's end: it, and all it held, go.
                 self.forget_held();
+                self.paid_one();
                 return;
             }
             (State::Plain, _) => {
@@ -155,8 +258,13 @@ impl ReplyStrings {
             self.state = state;
         } else {
             self.release(out);
-            self.step(ev, out);
+            self.step(ev, more, due, out);
         }
+    }
+
+    /// A string was dropped: one fewer is owed.
+    const fn paid_one(&mut self) {
+        self.owed = self.owed.saturating_sub(1);
     }
 
     fn release(&mut self, out: &mut Vec<Event>) {
@@ -173,6 +281,10 @@ mod tests {
         Event::Key(KeyEvent::new(code, modifiers))
     }
 
+    fn esc() -> Event {
+        key(KeyCode::Esc, KeyModifiers::NONE)
+    }
+
     /// What crossterm makes of `bytes` read in one go: `ESC x` is Alt+x,
     /// a lone `ESC` is `Esc`, an upper-case letter carries Shift.
     fn read(bytes: &str) -> Vec<Event> {
@@ -184,7 +296,7 @@ mod tests {
             } else if let Some(n) = chars.next() {
                 (n, true)
             } else {
-                out.push(key(KeyCode::Esc, KeyModifiers::NONE));
+                out.push(esc());
                 continue;
             };
             let mut mods = if c.is_uppercase() {
@@ -204,18 +316,43 @@ mod tests {
         out
     }
 
-    /// Each read's events through one filter, and what it passed on, with
-    /// anything still held let go as a quiet spell would.
-    fn through(reads: &[&str]) -> Vec<Event> {
+    /// A filter, with replies due when `due`.
+    fn filter(due: bool) -> ReplyStrings {
         let mut f = ReplyStrings::default();
+        if due {
+            f.owe_replies(usize::MAX);
+        }
+        f
+    }
+
+    /// One read's events through `f`: within a read, the next event has
+    /// always come already.
+    fn sift_read(f: &mut ReplyStrings, bytes: &str) -> Vec<Event> {
+        let events = read(bytes);
+        let n = events.len();
+        let mut out = Vec::new();
+        for (i, ev) in events.into_iter().enumerate() {
+            out.extend(f.sift(ev, i + 1 < n));
+        }
+        out
+    }
+
+    /// Each read's events through one filter, with replies due or not, and
+    /// what it passed on, with anything still held let go as a quiet spell
+    /// would.
+    fn through_with(due: bool, reads: &[&str]) -> Vec<Event> {
+        let mut f = filter(due);
         let mut out = Vec::new();
         for r in reads {
-            for ev in read(r) {
-                out.extend(f.sift(ev));
-            }
+            out.extend(sift_read(&mut f, r));
         }
         out.extend(f.quiet());
         out
+    }
+
+    /// [`through_with`], replies due.
+    fn through(reads: &[&str]) -> Vec<Event> {
+        through_with(true, reads)
     }
 
     const DECRQSS: &str = "\x1bP1$r0;38:2::1:2:3m\x1b\\";
@@ -224,16 +361,29 @@ mod tests {
 
     #[test]
     fn a_whole_reply_types_nothing() {
-        for reply in [DECRQSS, XTGETTCAP, KITTY, "\x1bP0$r\x1b\\"] {
-            assert_eq!(through(&[reply]), Vec::<Event>::new(), "{reply:?}");
+        for due in [true, false] {
+            for reply in [
+                DECRQSS,
+                XTGETTCAP,
+                KITTY,
+                "\x1bP0$r\x1b\\",
+                "\x1bP0+r5463\x1b\\",
+                "\x1bP>|xterm(390)\x1b\\",
+            ] {
+                assert_eq!(
+                    through_with(due, &[reply]),
+                    Vec::<Event>::new(),
+                    "{reply:?} due {due}"
+                );
+            }
+            let all = format!("{KITTY}{XTGETTCAP}{DECRQSS}");
+            assert_eq!(through_with(due, &[&all]), Vec::<Event>::new(), "due {due}");
         }
-        let all = format!("{KITTY}{XTGETTCAP}{DECRQSS}");
-        assert_eq!(through(&[&all]), Vec::<Event>::new());
     }
 
     /// However the reply is split across reads, a byte a read included.
     #[test]
-    fn a_reply_split_across_reads_types_nothing() {
+    fn a_reply_split_across_reads_types_nothing_while_one_is_due() {
         for reply in [DECRQSS, XTGETTCAP, KITTY] {
             let bytes: Vec<String> = reply.chars().map(String::from).collect();
             let each: Vec<&str> = bytes.iter().map(String::as_str).collect();
@@ -249,123 +399,52 @@ mod tests {
         }
     }
 
+    /// With no reply due, a reply split after its opening is dropped: the
+    /// opening came whole with its start.
+    #[test]
+    fn a_reply_split_after_its_opening_types_nothing_when_none_is_due() {
+        for (reply, opening) in [(DECRQSS, 5), (XTGETTCAP, 5), (KITTY, 3)] {
+            for at in opening..reply.len() {
+                let (a, b) = reply.split_at(at);
+                assert_eq!(
+                    through_with(false, &[a, b]),
+                    Vec::<Event>::new(),
+                    "{a:?} | {b:?}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn keys_after_a_reply_still_go() {
-        let typed = through(&[DECRQSS, "j"]);
-        assert_eq!(typed, read("j"));
-        let typed = through(&[&format!("{KITTY}j{DECRQSS}k")]);
-        assert_eq!(typed, read("jk"));
+        for due in [true, false] {
+            let typed = through_with(due, &[DECRQSS, "j"]);
+            assert_eq!(typed, read("j"), "due {due}");
+            let typed = through_with(due, &[&format!("{KITTY}j{DECRQSS}k")]);
+            assert_eq!(typed, read("jk"), "due {due}");
+        }
     }
 
     #[test]
-    fn esc_typed_alone_goes_once_nothing_follows() {
-        let mut f = ReplyStrings::default();
-        assert_eq!(
-            f.sift(key(KeyCode::Esc, KeyModifiers::NONE)),
-            Vec::<Event>::new()
-        );
+    fn esc_typed_alone_while_a_reply_is_due_goes_once_nothing_follows() {
+        let mut f = filter(true);
+        assert_eq!(f.sift(esc(), false), Vec::<Event>::new());
         assert_eq!(f.hold_for(), Some(ESC_WAIT));
-        assert_eq!(f.quiet(), vec![key(KeyCode::Esc, KeyModifiers::NONE)]);
+        assert_eq!(f.quiet(), vec![esc()]);
         assert_eq!(f.hold_for(), None);
     }
 
     #[test]
-    fn esc_then_a_key_goes_at_once_in_order() {
-        let mut f = ReplyStrings::default();
-        assert_eq!(
-            f.sift(key(KeyCode::Esc, KeyModifiers::NONE)),
-            Vec::<Event>::new()
-        );
-        assert_eq!(
-            f.sift(key(KeyCode::Char('j'), KeyModifiers::NONE)),
-            vec![
-                key(KeyCode::Esc, KeyModifiers::NONE),
-                key(KeyCode::Char('j'), KeyModifiers::NONE)
-            ]
-        );
+    fn esc_then_a_key_while_a_reply_is_due_goes_at_once_in_order() {
+        let mut f = filter(true);
+        let j = key(KeyCode::Char('j'), KeyModifiers::NONE);
+        assert_eq!(f.sift(esc(), false), Vec::<Event>::new());
+        assert_eq!(f.sift(j.clone(), false), vec![esc(), j]);
         assert_eq!(f.hold_for(), None);
         // Two in a row: the first goes as the second comes.
-        assert_eq!(
-            f.sift(key(KeyCode::Esc, KeyModifiers::NONE)),
-            Vec::<Event>::new()
-        );
-        assert_eq!(
-            f.sift(key(KeyCode::Esc, KeyModifiers::NONE)),
-            vec![key(KeyCode::Esc, KeyModifiers::NONE)]
-        );
-        assert_eq!(f.quiet(), vec![key(KeyCode::Esc, KeyModifiers::NONE)]);
-    }
-
-    #[test]
-    fn alt_keys_go_at_once() {
-        let mut f = ReplyStrings::default();
-        for ev in read("\x1bj\x1b.\x1bb") {
-            assert_eq!(f.sift(ev.clone()), vec![ev]);
-        }
-        assert_eq!(f.hold_for(), None);
-    }
-
-    /// Alt+Shift+P or Alt+_ typed by hand is no string that ends: it, and
-    /// what followed it, go as typed.
-    #[test]
-    fn a_typed_string_start_goes_as_typed() {
-        assert_eq!(through(&["\x1bP"]), read("\x1bP"));
-        assert_eq!(through(&["\x1b_", "ab"]), read("\x1b_ab"));
-        assert_eq!(through(&["\x1bPab\r"]), read("\x1bPab\r"));
-        // An Esc in the body that ends nothing goes too.
-        let mut want = read("\x1bPa\x1b");
-        want.extend(read("x"));
-        assert_eq!(through(&["\x1bPa\x1b", "x"]), want);
-        let mut f = ReplyStrings::default();
-        let mut out = Vec::new();
-        for ev in read("\x1bPab") {
-            out.extend(f.sift(ev));
-        }
-        assert_eq!(out, Vec::<Event>::new());
-        assert_eq!(f.hold_for(), Some(STRING_WAIT));
-        let enter = key(KeyCode::Enter, KeyModifiers::NONE);
-        let mut want = read("\x1bPab");
-        want.push(enter.clone());
-        assert_eq!(f.sift(enter), want);
-    }
-
-    #[test]
-    fn a_paste_mouse_or_resize_goes_at_once_and_lets_go_of_what_was_held() {
-        let paste = Event::Paste("\x1bP1$r".into());
-        let mut f = ReplyStrings::default();
-        assert_eq!(f.sift(paste.clone()), vec![paste.clone()]);
-        assert_eq!(
-            f.sift(key(KeyCode::Esc, KeyModifiers::NONE)),
-            Vec::<Event>::new()
-        );
-        assert_eq!(
-            f.sift(paste.clone()),
-            vec![key(KeyCode::Esc, KeyModifiers::NONE), paste]
-        );
-        let resize = Event::Resize(80, 24);
-        for ev in read("\x1bP1") {
-            assert_eq!(f.sift(ev), Vec::<Event>::new());
-        }
-        let mut want = read("\x1bP1");
-        want.push(resize.clone());
-        assert_eq!(f.sift(resize), want);
-    }
-
-    #[test]
-    fn a_body_past_the_cap_goes_as_typed() {
-        let long = format!("\x1bP{}", "a".repeat(MAX_HELD + 10));
-        assert_eq!(through(&[&long]), read(&long));
-    }
-
-    #[test]
-    fn clear_forgets_what_is_held() {
-        let mut f = ReplyStrings::default();
-        for ev in read("\x1bP1$") {
-            assert_eq!(f.sift(ev), Vec::<Event>::new());
-        }
-        f.forget_held();
-        assert_eq!(f.hold_for(), None);
-        assert_eq!(f.quiet(), Vec::<Event>::new());
+        assert_eq!(f.sift(esc(), false), Vec::<Event>::new());
+        assert_eq!(f.sift(esc(), false), vec![esc()]);
+        assert_eq!(f.quiet(), vec![esc()]);
     }
 
     /// With no reply due (none is owed), a lone `Esc` goes the moment it
@@ -375,10 +454,10 @@ mod tests {
     fn with_no_reply_due_esc_goes_at_once() {
         let mut f = ReplyStrings::default();
         let esc = key(KeyCode::Esc, KeyModifiers::NONE);
-        assert_eq!(f.sift(esc.clone()), vec![esc]);
+        assert_eq!(f.sift(esc.clone(), false), vec![esc]);
         assert_eq!(f.hold_for(), None);
         let j = key(KeyCode::Char('j'), KeyModifiers::NONE);
-        assert_eq!(f.sift(j.clone()), vec![j]);
+        assert_eq!(f.sift(j.clone(), false), vec![j]);
     }
 
     /// With no reply due, Alt+Shift+P, Alt+_, and `Esc` then `P` or `_`, each
@@ -391,9 +470,119 @@ mod tests {
             "\x1bP", "j", "\x1b_", "j", "\x1b", "P", "j", "\x1b", "_", "j",
         ] {
             for ev in read(typed) {
-                assert_eq!(f.sift(ev.clone()), vec![ev], "{typed:?}");
+                assert_eq!(f.sift(ev.clone(), false), vec![ev], "{typed:?}");
             }
             assert_eq!(f.hold_for(), None, "{typed:?}");
         }
+    }
+
+    /// With no reply due, a string's start and what came with it go as typed
+    /// once they aren't a reply's opening, and at the read's end at the
+    /// latest.
+    #[test]
+    fn with_no_reply_due_a_string_start_and_what_came_with_it_go_as_typed() {
+        for typed in [
+            "\x1bPab",
+            "\x1bP1",
+            "\x1bP1$",
+            "\x1bP1$x",
+            "\x1b_ab",
+            "\x1b_H",
+            "\x1bPP",
+            "\x1bP\x1b\\",
+        ] {
+            let mut f = filter(false);
+            assert_eq!(sift_read(&mut f, typed), read(typed), "{typed:?}");
+            assert_eq!(f.hold_for(), None, "{typed:?}");
+        }
+    }
+
+    #[test]
+    fn alt_keys_go_at_once() {
+        for due in [true, false] {
+            let mut f = filter(due);
+            for ev in read("\x1bj\x1b.\x1bb") {
+                assert_eq!(f.sift(ev.clone(), false), vec![ev]);
+            }
+            assert_eq!(f.hold_for(), None);
+        }
+    }
+
+    /// While a reply is due, Alt+Shift+P or Alt+_ typed by hand is no string
+    /// that ends: it, and what followed it, go as typed.
+    #[test]
+    fn a_typed_string_start_while_a_reply_is_due_goes_as_typed() {
+        assert_eq!(through(&["\x1bP"]), read("\x1bP"));
+        assert_eq!(through(&["\x1b_", "ab"]), read("\x1b_ab"));
+        assert_eq!(through(&["\x1bPab\r"]), read("\x1bPab\r"));
+        // An Esc in the body that ends nothing goes too.
+        let mut want = read("\x1bPa\x1b");
+        want.extend(read("x"));
+        assert_eq!(through(&["\x1bPa\x1b", "x"]), want);
+        let mut f = filter(true);
+        assert_eq!(sift_read(&mut f, "\x1bPab"), Vec::<Event>::new());
+        assert_eq!(f.hold_for(), Some(STRING_WAIT));
+        let enter = key(KeyCode::Enter, KeyModifiers::NONE);
+        let mut want = read("\x1bPab");
+        want.push(enter.clone());
+        assert_eq!(f.sift(enter, false), want);
+    }
+
+    #[test]
+    fn a_paste_mouse_or_resize_goes_at_once_and_lets_go_of_what_was_held() {
+        let paste = Event::Paste("\x1bP1$r".into());
+        let mut f = filter(true);
+        assert_eq!(f.sift(paste.clone(), false), vec![paste.clone()]);
+        assert_eq!(f.sift(esc(), false), Vec::<Event>::new());
+        assert_eq!(f.sift(paste.clone(), false), vec![esc(), paste]);
+        let resize = Event::Resize(80, 24);
+        assert_eq!(sift_read(&mut f, "\x1bP1"), Vec::<Event>::new());
+        let mut want = read("\x1bP1");
+        want.push(resize.clone());
+        assert_eq!(f.sift(resize, false), want);
+    }
+
+    #[test]
+    fn a_body_past_the_cap_goes_as_typed() {
+        for due in [true, false] {
+            let long = format!("\x1bP1$r{}", "a".repeat(MAX_HELD + 10));
+            assert_eq!(through_with(due, &[&long]), read(&long), "due {due}");
+        }
+    }
+
+    #[test]
+    fn forget_held_forgets_what_is_held() {
+        let mut f = filter(true);
+        assert_eq!(sift_read(&mut f, "\x1bP1$"), Vec::<Event>::new());
+        f.forget_held();
+        assert_eq!(f.hold_for(), None);
+        assert_eq!(f.quiet(), Vec::<Event>::new());
+    }
+
+    /// Replies are due until as many strings as were owed have come.
+    #[test]
+    fn replies_stop_being_due_once_each_owed_string_came() {
+        let mut f = ReplyStrings::default();
+        f.owe_replies(2);
+        assert_eq!(f.sift(esc(), false), Vec::<Event>::new());
+        assert_eq!(f.quiet(), vec![esc()]);
+        assert_eq!(sift_read(&mut f, KITTY), Vec::<Event>::new());
+        assert_eq!(f.sift(esc(), false), Vec::<Event>::new());
+        assert_eq!(f.quiet(), vec![esc()]);
+        assert_eq!(sift_read(&mut f, DECRQSS), Vec::<Event>::new());
+        assert_eq!(f.sift(esc(), false), vec![esc()]);
+        assert_eq!(f.hold_for(), None);
+    }
+
+    /// Owing none, as the reader does once [`LATE_WAIT`] has passed, ends
+    /// the wait.
+    #[test]
+    fn owing_none_ends_the_wait() {
+        let mut f = ReplyStrings::default();
+        f.owe_replies(3);
+        assert_eq!(f.sift(esc(), false), Vec::<Event>::new());
+        assert_eq!(f.quiet(), vec![esc()]);
+        f.owe_replies(0);
+        assert_eq!(f.sift(esc(), false), vec![esc()]);
     }
 }
