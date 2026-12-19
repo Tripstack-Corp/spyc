@@ -402,6 +402,7 @@ impl App {
         let _step = crate::handover_fault::step();
         self.runtime.released = false;
         self.state.should_quit = false;
+        crate::mcp::leaving_for_upgrade(false);
         let saved = self.autosave_session();
         if saved {
             self.runtime.autosave_last_saved_fp = Some(self.session_fingerprint());
@@ -476,6 +477,9 @@ impl App {
                         return;
                     }
                 };
+                // Before the loop leaves: from here `spyc/behind` gets no
+                // answer, so `spyc attach` waits for the new image (#1991).
+                crate::mcp::leaving_for_upgrade(true);
                 self.runtime.released = true;
                 self.runtime.handover_state.handover = Some(Handover {
                     name,
@@ -546,6 +550,8 @@ impl App {
         };
         self.release_jars(saved.clone(), released);
         if *in_place {
+            // Between spycs: this image's MCP socket gone, the next's not yet bound.
+            crate::pause::at("upgrade.exec");
             let err = std::process::Command::new(exe)
                 .args(upgrade_args(spyc_jar::knobs::args_os().into_iter().skip(1)))
                 .env(
@@ -866,9 +872,9 @@ impl App {
         effects
     }
 
-    /// What another spyc asks of this session's on its MCP socket:
-    /// `spyc/behind`, `spyc/holds`, and whether a control request may be
-    /// acted on.
+    /// What another spyc asks of this session's on its MCP socket through the
+    /// loop: `spyc/holds`, and whether a control request may be acted on.
+    /// The socket thread answers `spyc/behind` itself (`mcp::publish_behind`).
     pub(super) fn answer_attach(
         &mut self,
         cmd: crate::mcp_cmd::McpCommand,
@@ -883,9 +889,7 @@ impl App {
             McpCommand::HoldsJars { sockets } => McpResponse::Ok {
                 message: serde_json::json!({ "holds": self.holds_jars(&sockets) }).to_string(),
             },
-            _ => McpResponse::Ok {
-                message: serde_json::json!({ "behind": self.newer_install().0 }).to_string(),
-            },
+            _ => unreachable!("answer_attach is given only spyc/holds and authorizations"),
         }
     }
 

@@ -50,6 +50,12 @@ mod failed_start;
 #[path = "handover_faults/stopped_child.rs"]
 mod stopped_child;
 
+#[path = "handover_faults/restart.rs"]
+mod restart;
+
+#[path = "handover_faults/foreground.rs"]
+mod foreground;
+
 /// How long one look for an event waits before the wait's patience is told.
 const READ_POLL: Duration = Duration::from_millis(200);
 
@@ -694,14 +700,18 @@ impl Spyc {
                 format!("the terminal last showed:\n{:?}", &text[at..])
             },
         );
-        // A process can exit with what it wrote still in its PTY, unread
-        // (#1493): what it showed is read once its terminal's reader has read
-        // the PTY to its end (EOF, or EIO on Linux).
+        self.read_to_end();
+        status.unwrap()
+    }
+
+    /// Wait for its terminal's reader to read the PTY to its end (EOF, or EIO
+    /// on Linux): a process can exit with what it wrote still in its PTY,
+    /// unread (#1493), so what it showed is all there only then.
+    fn read_to_end(&self) {
         let mut patience = patience::Patience::new("spyc's terminal's reader to reach its end");
         while self.read_out.recv_timeout(READ_POLL) == Err(mpsc::RecvTimeoutError::Timeout) {
             patience.tick(|| holding(self.tty.as_deref()));
         }
-        status.unwrap()
     }
 
     /// Wait for it to die at `point`: killed, as a crash would end it, and

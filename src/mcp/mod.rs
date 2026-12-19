@@ -168,17 +168,26 @@ pub fn ask_shutdown(pid: i32, token: &[u8]) -> anyhow::Result<()> {
 }
 
 /// How long `spyc shutdown` and `spyc attach` wait for a spyc's answer: the
-/// socket thread answers a shutdown before the loop acts on it, and the loop
-/// answers `spyc/behind` from what it holds.
+/// socket thread answers a shutdown before the loop acts on it, and
+/// `spyc/behind` from what the loop publishes (`behind`).
 const SHUTDOWN_ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Whether the spyc of `pid` finds a newer spyc installed where it runs from,
-/// as `:upgrade` would. `None` when it can't say: a spyc that predates the
-/// question, or none that answers.
-pub fn ask_behind(pid: u32) -> Option<bool> {
-    let sock = socket_path_for(pid)?;
-    request(&sock, protocol::BEHIND_METHOD, &serde_json::Value::Null).ok()?["result"]["behind"]
-        .as_bool()
+/// as `:upgrade` would. `Ok(None)` when it can't say, a spyc that predates
+/// the question; an error when none answers, saying why: its socket not
+/// reached, or [`NoAnswer`], which its socket thread's word that the loop
+/// didn't answer is too, never a spyc that predates the question (#1991).
+pub fn ask_behind(pid: u32) -> anyhow::Result<Option<bool>> {
+    use anyhow::Context as _;
+    let sock = socket_path_for(pid).context("no state directory for spyc's socket")?;
+    let reply = request(&sock, protocol::BEHIND_METHOD, &serde_json::Value::Null)?;
+    if reply["error"]["code"] == -32000 {
+        let why = reply["error"]["message"]
+            .as_str()
+            .unwrap_or("its loop didn't answer");
+        return Err(anyhow::anyhow!("{why}")).context(NoAnswer(protocol::BEHIND_METHOD.to_owned()));
+    }
+    Ok(reply["result"]["behind"].as_bool())
 }
 
 /// Whether the running spyc of `pid` holds each of the jars at `sockets`,
@@ -290,6 +299,7 @@ fn request_within(
     let mut stream =
         reach(sock).with_context(|| format!("reach the spyc at {}", sock.display()))?;
     stream.set_read_timeout(Some(wait))?;
+    connected(method);
     let mut msg = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": method });
     if !params.is_null() {
         msg["params"] = params.clone();
@@ -300,6 +310,27 @@ fn request_within(
         .with_context(|| NoAnswer(method.to_owned()))?;
     serde_json::from_str(&answer).with_context(|| NoAnswer(method.to_owned()))
 }
+
+/// A debug build's pause point for a request to `method`, connected and
+/// not yet sent (`crate::pause`): `look.<n>` for this process's `n`th
+/// `spyc/behind`, `spyc attach`'s looks in their order, and
+/// `upgrade.connected` for its `spyc/upgrade` (#1991).
+#[cfg(debug_assertions)]
+fn connected(method: &str) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static LOOKS: AtomicUsize = AtomicUsize::new(0);
+    const LOOK: [&str; 4] = ["look.1", "look.2", "look.3", "look.4"];
+    if method == protocol::BEHIND_METHOD
+        && let Some(point) = LOOK.get(LOOKS.fetch_add(1, Ordering::SeqCst)).copied()
+    {
+        crate::pause::at(point);
+    } else if method == protocol::UPGRADE_METHOD {
+        crate::pause::at("upgrade.connected");
+    }
+}
+
+#[cfg(not(debug_assertions))]
+const fn connected(_: &str) {}
 
 /// A request sent whose answer never came, came in a form that can't be
 /// read, or came as its socket thread's word that the loop didn't answer in
@@ -337,6 +368,7 @@ pub fn socket_path() -> Option<PathBuf> {
 }
 
 mod answer;
+mod behind;
 mod config;
 mod deadline;
 mod follow;
@@ -357,6 +389,7 @@ mod server;
 pub mod statusline;
 pub mod tool_schemas;
 
+pub use behind::{leaving_for_upgrade, publish_behind};
 pub use config::{
     MANAGED_MCP_PATHS, MANAGED_SETTINGS_PATHS, PANE_ENV, Removal, enterprise_allows_spyc_in,
     enterprise_defines_spyc_in, mcp_json_with_spyc, mcp_json_without_spyc,

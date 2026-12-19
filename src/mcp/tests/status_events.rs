@@ -352,7 +352,7 @@ fn a_shutdown_is_answered_and_an_old_spyc_says_it_cannot() {
     let heard_until_now = || {
         sender
             .send(McpRequest {
-                command: McpCommand::Behind,
+                command: McpCommand::ClearPicks,
                 reply: mpsc::channel().0,
                 project: None,
                 pane_id: None,
@@ -362,7 +362,7 @@ fn a_shutdown_is_answered_and_an_old_spyc_says_it_cannot() {
         let mut got = Vec::new();
         loop {
             let one = heard.recv_timeout(Duration::from_secs(5)).unwrap();
-            if one == "Behind" {
+            if one == "ClearPicks" {
                 return got;
             }
             got.push(one);

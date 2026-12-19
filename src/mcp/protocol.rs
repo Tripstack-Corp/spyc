@@ -7,12 +7,15 @@ use serde_json::{Value, json};
 
 use crate::mcp_cmd::{McpCommand, McpRequest, McpResponse};
 
+mod commands;
 mod control;
+use commands::{
+    create_worktree_command, register_scope_command, report_status_command,
+    wait_for_scope_clear_command,
+};
 pub(super) use control::{LOOP_DIDNT_ANSWER, RELEASE_METHOD, SHUTDOWN_METHOD, UPGRADE_METHOD};
 
-use super::deadline::{
-    READ_TOOL_TIMEOUT, REPLY_BUDGETS_META, published_budgets, reply_budget, scope_wait_ms,
-};
+use super::deadline::{READ_TOOL_TIMEOUT, REPLY_BUDGETS_META, published_budgets, reply_budget};
 use super::framing::{send_error, send_file_bytes, send_result, send_tool_error, send_tool_result};
 use super::readers::{
     claim_worktree_result, effective_root, git_diff_reply, git_log_json, git_status_json,
@@ -255,161 +258,6 @@ fn tell_bound(tx: &std::sync::mpsc::Sender<McpRequest>, caller: &Caller) {
     }
 }
 
-/// `create_worktree`'s arguments, carrying the connection's own pane and cwd,
-/// where the loop finds the agent's repo for a project outside any repo.
-fn create_worktree_command(args: &Value, caller: &Caller) -> Result<McpCommand, &'static str> {
-    let branch = args["branch"].as_str().unwrap_or("").to_string();
-    if branch.trim().is_empty() {
-        return Err("missing required parameter: branch");
-    }
-    Ok(McpCommand::CreateWorktree {
-        branch,
-        base: args["base"]
-            .as_str()
-            .filter(|s| !s.trim().is_empty())
-            .map(String::from),
-        open: args["open"].as_bool().unwrap_or(false),
-        pane_id: caller.pane_id.clone(),
-        cwd: caller.cwd.clone(),
-    })
-}
-
-/// `report_status`'s arguments. A status hook adds the agent's `session_id`,
-/// the Claude home it ran in and its event's metadata; a direct agent call
-/// carries none of them.
-fn report_status_command(
-    args: &Value,
-    caller: &Caller,
-    tx: &std::sync::mpsc::Sender<McpRequest>,
-) -> Result<McpCommand, String> {
-    // A state this spyc doesn't know, from a later install's hook, goes on
-    // as `working` (#1449 H11).
-    let Some(status) =
-        crate::mcp_cmd::applied_status(args["status"].as_str().unwrap_or("")).map(String::from)
-    else {
-        return Err("status must be one of: working, blocked, idle, done, waiting".into());
-    };
-    let (pane_id, pane) = call_target("report_status", args, caller, tx)?;
-    // The hook-only fields, which a connection naming its tab never carries:
-    // the status hook reports over a one-shot that never initializes.
-    let hook = if caller.own_tab().is_some() {
-        &Value::Null
-    } else {
-        args
-    };
-    Ok(McpCommand::ReportStatus {
-        pane_id,
-        pane,
-        status,
-        ttl_ms: args["ttl_ms"].as_u64(),
-        note: args["note"].as_str().and_then(crate::mcp_cmd::report_note),
-        session_id: hook["session_id"].as_str().map(String::from),
-        claude_home: hook["claude_home"]
-            .as_str()
-            .and_then(|dir| crate::agent::claude_home::from_config_dir(dir.as_ref())),
-        claude_credential: serde_json::from_value(hook["claude_credential"].clone()).ok(),
-        hook_event: crate::agent::status_hook::StatusHookEvent::from_value(&hook["hook_event"]),
-    })
-}
-
-/// `register_scope`'s arguments; its claim is the target tab's.
-fn register_scope_command(
-    args: &Value,
-    caller: &Caller,
-    tx: &std::sync::mpsc::Sender<McpRequest>,
-) -> Result<McpCommand, String> {
-    let paths = strings(&args["paths"]);
-    if paths.is_empty() {
-        return Err("missing required parameter: paths".into());
-    }
-    let intent = args["intent"].as_str().unwrap_or("").to_string();
-    if !matches!(intent.as_str(), "editing" | "merging") {
-        return Err("intent must be 'editing' or 'merging'".into());
-    }
-    let (pane_id, pane) = call_target("register_scope", args, caller, tx)?;
-    Ok(McpCommand::RegisterScope {
-        pane_id,
-        pane,
-        paths,
-        intent,
-        pr: args["pr"].as_str().map(String::from),
-        note: args["note"].as_str().map(String::from),
-    })
-}
-
-/// `wait_for_scope_clear`'s arguments; the target tab's own claims never
-/// block it.
-fn wait_for_scope_clear_command(
-    args: &Value,
-    caller: &Caller,
-    tx: &std::sync::mpsc::Sender<McpRequest>,
-) -> Result<McpCommand, String> {
-    let paths = strings(&args["paths"]);
-    if paths.is_empty() {
-        return Err("missing required parameter: paths".into());
-    }
-    let (pane_id, pane) = call_target("wait_for_scope_clear", args, caller, tx)?;
-    Ok(McpCommand::WaitForScopeClear {
-        pane_id,
-        pane,
-        paths,
-        timeout_ms: scope_wait_ms(args),
-    })
-}
-
-/// The strings in `value`, a JSON array; none when it isn't one.
-fn strings(value: &Value) -> Vec<String> {
-    value.as_array().map_or_default(|a| {
-        a.iter()
-            .filter_map(|v| v.as_str().map(String::from))
-            .collect()
-    })
-}
-
-/// The tab a targeting call (`report_status`, the scope tools) acts for, as
-/// the `pane_id` and `pane` number the loop resolves. A connection whose
-/// `initialize` named a tab acts for that tab alone (#916), bound to it or not
-/// (#2190): naming another, by id or by number, is refused, and naming its own
-/// is served as its own. Any other connection keeps what it names, and one
-/// naming nothing is refused by the loop.
-fn call_target(
-    tool: &str,
-    args: &Value,
-    caller: &Caller,
-    tx: &std::sync::mpsc::Sender<McpRequest>,
-) -> Result<(Option<String>, Option<usize>), String> {
-    let pane = args["pane"].as_u64().and_then(|n| usize::try_from(n).ok());
-    let Some(own) = caller.own_tab() else {
-        return Ok((args["pane_id"].as_str().map(String::from), pane));
-    };
-    let refuse = |why: String| {
-        format!("{tool} acts only for your own tab: {why}. Omit `pane_id` and `pane`.")
-    };
-    if let Some(named) = args["pane_id"].as_str().filter(|p| *p != own) {
-        return Err(refuse(format!("pane_id {named} is another tab")));
-    }
-    if let Some(n) = pane {
-        match own_tab_number(tx, caller) {
-            Some(tab) if tab == n => {}
-            Some(tab) => return Err(refuse(format!("yours is [{tab}], not [{n}]"))),
-            None => return Err(refuse(format!("spyc couldn't confirm [{n}] is yours"))),
-        }
-    }
-    Ok((Some(own.to_string()), None))
-}
-
-/// The number (`[N]`) `caller`'s own tab has now, as the loop reads it.
-fn own_tab_number(tx: &std::sync::mpsc::Sender<McpRequest>, caller: &Caller) -> Option<usize> {
-    let command = McpCommand::CallerContext {
-        pane_id: caller.own_tab().map(String::from),
-        project: caller.project?,
-    };
-    let about = ask(tx, command)?;
-    about["pane"]["tab"]
-        .as_u64()
-        .and_then(|n| usize::try_from(n).ok())
-}
-
 /// [`dispatch_for`] an unattributed caller.
 pub(super) fn dispatch(
     w: &mut impl Write,
@@ -493,9 +341,11 @@ pub(super) fn dispatch_for(
         "tools/call" => handle_tools_call(w, &id, &parsed["params"], ctx_path, cmd_tx, caller),
         "ping" => send_result(w, &id, json!({})),
         super::statusline::METHOD => super::statusline::handle(w, &id, &parsed["params"], cmd_tx),
-        BEHIND_METHOD => match cmd_tx.and_then(|tx| ask(tx, McpCommand::Behind)) {
-            Some(answer) => send_result(w, &id, answer),
-            None => send_error(w, id, -32000, "spyc didn't answer"),
+        // Never asked of the loop, which may be waiting on a foreground child
+        // (#1991, B5).
+        BEHIND_METHOD => match super::behind::answer() {
+            Ok(answer) => send_result(w, &id, answer),
+            Err(why) => send_error(w, id, -32000, why),
         },
         HOLDS_METHOD => match super::asked_jars(&parsed["params"])
             .and_then(|sockets| ask(cmd_tx?, McpCommand::HoldsJars { sockets }))

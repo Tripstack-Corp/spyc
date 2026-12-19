@@ -313,6 +313,14 @@ is answered, a refusal with why: `spyc attach` says why the session won't
 upgrade (no newer spyc where it runs from, a tab outside a jar) and attaches
 to it as it is. An answer that doesn't come in time is no refusal: the
 session may be upgrading, so `spyc attach` says so and doesn't attach.
+Nor is the silence of a session whose spyc can't be reached at its MCP
+socket, or doesn't answer there, while its jar still runs it, which may be
+restarting:
+`spyc attach`, from any install, waits for it, and doesn't attach if it
+still can't be reached; nor once that spyc has accepted the upgrade and
+its new image hasn't come up within the wait. It looks again just before
+it attaches, since a takeover and the question each wait, and the session
+may have gone between its images meanwhile.
 
 `spyc shutdown` and `spyc attach` refuse to run inside spyc, in a tab or
 in anything a spyc or a tab's program started, which they tell by the
@@ -320,7 +328,9 @@ environment spyc gives its tabs. That is a speed bump, not a boundary: a
 program can clear its environment and run either anyway.
 
 Three other requests need no token: `spyc/behind` says whether a newer
-spyc is installed, `spyc/statusline` lets any process of yours set the
+spyc is installed (its socket thread answers it from what spyc read at its
+start, so a spyc waiting on a subshell or an editor answers too, and
+answers nothing once it is leaving to upgrade), `spyc/statusline` lets any process of yours set the
 figures a tab's status line shows, and `spyc/disconnected` makes spyc show
 a message naming a process id.
 
