@@ -69,6 +69,7 @@ pub struct Remote {
 }
 
 /// What a host says of a far jar's lock (`spyc-jar probe`).
+#[cfg_attr(not(test), expect(dead_code, reason = "a host's ssh master builds the `Link` and its `RemotePlace`: slice 1 of #2182"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Probe {
     /// A jar holds it: it runs, however busy.
@@ -99,6 +100,7 @@ pub trait Far: Send + Sync + std::fmt::Debug {
 }
 
 /// A `ready` or `failed` line, as a detached start prints it.
+#[cfg_attr(not(test), expect(dead_code, reason = "a host's ssh master builds the `Link` and its `RemotePlace`: slice 1 of #2182"))]
 pub fn parse_ready(line: &str) -> anyhow::Result<Ready> {
     let line = line.trim_end_matches('\n');
     if let Some(why) = line.strip_prefix("failed ") {
@@ -115,6 +117,7 @@ pub fn parse_ready(line: &str) -> anyhow::Result<Ready> {
 }
 
 /// What `spyc-jar probe` printed.
+#[cfg_attr(not(test), expect(dead_code, reason = "a host's ssh master builds the `Link` and its `RemotePlace`: slice 1 of #2182"))]
 pub fn parse_probe(out: &str) -> anyhow::Result<Probe> {
     match out.trim() {
         "held" => Ok(Probe::Held),
@@ -129,6 +132,7 @@ pub fn parse_probe(out: &str) -> anyhow::Result<Probe> {
 /// with no value taken out), the master's control socket (the
 /// configuration's when `None`) and the host's alias. Every call goes through the master with `ProxyCommand=false`, so
 /// with the master gone it fails rather than logging in again.
+#[cfg_attr(not(test), expect(dead_code, reason = "a host's ssh master builds the `Link` and its `RemotePlace`: slice 1 of #2182"))]
 #[derive(Debug, Clone)]
 pub struct Link {
     pub program: PathBuf,
@@ -138,6 +142,7 @@ pub struct Link {
     pub alias: String,
 }
 
+#[cfg_attr(not(test), expect(dead_code, reason = "a host's ssh master builds the `Link` and its `RemotePlace`: slice 1 of #2182"))]
 impl Link {
     fn ssh(&self) -> std::process::Command {
         let mut command = std::process::Command::new(&self.program);
@@ -203,6 +208,7 @@ impl Link {
 /// A far path as one word of a script: only paths that need no quoting
 /// (slice 1 refuses a far directory with a quote, `$`, a backquote, a
 /// backslash or white space).
+#[cfg_attr(not(test), expect(dead_code, reason = "a host's ssh master builds the `Link` and its `RemotePlace`: slice 1 of #2182"))]
 fn word(path: &str) -> anyhow::Result<&str> {
     anyhow::ensure!(
         !path.is_empty()
