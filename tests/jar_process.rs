@@ -2136,6 +2136,8 @@ mod program_start;
 mod record;
 #[path = "jar_process/release.rs"]
 mod release;
+#[path = "jar_process/remote.rs"]
+mod remote;
 #[cfg(target_os = "macos")]
 #[path = "jar_process/rewritten.rs"]
 mod rewritten;

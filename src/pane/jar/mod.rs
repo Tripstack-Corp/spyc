@@ -946,6 +946,11 @@ fn connect(
             value: mcp.display().to_string(),
         })?;
     }
+    // #2182: which spyc owns the jar, in its own word; the jar forgets it too.
+    out.send(&Msg::SetInfo {
+        key: take::OWNER_SPYC.into(),
+        value: take::own_spyc().into(),
+    })?;
     let link = Arc::new(Link {
         out,
         pid: from.pid,

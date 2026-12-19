@@ -85,7 +85,11 @@ stages measured, once they had all reported:
 - **A jar is local and same-user, forever.** It holds a PTY, and writing to a
   PTY is running commands as its user, so it is the last thing that should
   face another user or a network. Sharing with anyone else goes through a
-  separate gateway that is a client of the jars ([Sharing](#sharing)).
+  separate gateway that is a client of the jars ([Sharing](#sharing)). A jar
+  on another host (#2182) is still that host's user's and local to it: spyc
+  reaches it over an ssh forward, and starts one there only from a binary
+  spyc put in that host's store of jar binaries, never a `spyc-jar` found
+  on its path.
 - **The jar ships inside spyc, not as a tool of its own** (decision C). Its
   protocol is private: versioned, with no stability promise to anything but
   spyc.
@@ -978,8 +982,18 @@ its exit code or the signal that ended it and whether that dumped core; a
 jar that ends well removes it), `owner`,
 `owner_pid` (the owner's process, when there is one), `log`, `snapshots`, and
 `exit` once its program has ended, then every pair its owner set (spyc's `is`,
-`command`, `pane_id`, `label`, `agent`, `project`, `project_home` and
-`owner_mcp`). What each gives a process without the token, and what spyc does
+`command`, `pane_id`, `label`, `agent`, `project`, `project_home`,
+`owner_mcp` and `owner_spyc`). A jar of #2182's build or later also gives,
+after `size`, where its program is now and what runs in front of it:
+`program_cwd`, `foreground_pid` (the process group in front),
+`foreground_command` and `foreground_cwd` (that group's leader's command line
+and directory), each empty when unknown, as it is everywhere but Linux and
+macOS.
+`owner_spyc` is which spyc owns the jar in that spyc's own word, `PID@HOST`:
+over an ssh forward the jar's peer is sshd, so `owner_pid` names no spyc, and a
+spyc goes by `owner_spyc` when the owner gave one and the jar gives #2182's
+keys (an older jar keeps the word after its owner goes). The jar forgets
+`owner_mcp` and `owner_spyc` when its owner goes. What each gives a process without the token, and what spyc does
 with it, is in `SECURITY.md`, "What a jar tells anyone who asks". Among them the
 jar sets `owner_left` as its owner leaves, before it closes the connection:
 `detached` when the program asked (`detach`), `silent` past the deadline
@@ -996,6 +1010,23 @@ it until the program next changes its flags.
 it names (and the token of 16 bytes or more on standard input, which then
 closes); where spyc keeps tokens; and the wording of a description's values
 and of a refusal's text, which are for people to read.
+
+Version 1's start flags from #2182, for a jar started on another host through
+`ssh host spyc-jar …`:
+
+- `--env`: the program's environment follows the start's arguments, as a
+  count, NUL-ended, then that many `KEY=VALUE` fields, each NUL-ended, set on
+  the program over the jar's own (sshd's, through ssh). `SPYC_JAR_SOCKET` is
+  the jar's to set. Without the flag the fields after the arguments are read
+  past, as before.
+- `--detach`: the jar starts in a session of its own and the command exits
+  once the jar holds its lock and listens, having printed one line,
+  `ready PID INSTANCE` (the jar's pid, and its instance as `describe` gives
+  it) or `failed WHY`. It exits 0 when ready, else 1.
+
+`spyc-jar probe SOCKET` prints `held` while a jar holds the socket's lock
+(R32b), `free` once its jar has gone, and `none` where no jar ever ran. It
+asks the lock, never a clock or the socket, so a busy jar reads as one.
 
 ### A jar's time limits
 

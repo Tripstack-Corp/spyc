@@ -11,6 +11,12 @@ use super::Shared;
 /// B8).
 pub(super) fn describe(shared: &Shared) -> Vec<(String, String)> {
     let (jar, build) = from_the_file_system(shared);
+    let [
+        program_cwd,
+        foreground_pid,
+        foreground_command,
+        foreground_cwd,
+    ] = live(shared);
     let st = shared.lock();
     let id = shared
         .cfg
@@ -36,6 +42,10 @@ pub(super) fn describe(shared: &Shared) -> Vec<(String, String)> {
                 .map_or_else(String::new, |p| p.display().to_string()),
         ),
         ("size", format!("{}x{}", st.rows, st.cols)),
+        program_cwd,
+        foreground_pid,
+        foreground_command,
+        foreground_cwd,
         (
             "overflow",
             if shared.cfg.blocks_when_full() {
@@ -100,6 +110,36 @@ pub(super) fn describe(shared: &Shared) -> Vec<(String, String)> {
     let mut f: Vec<(String, String)> = f.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
     f.extend(st.info.iter().cloned());
     f
+}
+
+/// What spyc reads from its own process table for a local jar, read here on
+/// the jar's host for one spyc reaches through ssh (#2182): the program's
+/// directory now (`program_cwd`), and the group in front of its terminal
+/// (`foreground_pid`), its command and its directory. Each is empty when it
+/// can't be read. The group in front is read now: with no owner connected,
+/// nothing else has the jar read it since the program's last output. The
+/// rest is read with the state's lock let go: reading another process's
+/// command line can wait on that process (review finding B8).
+fn live(shared: &Shared) -> [(&'static str, String); 4] {
+    use crate::process::{command_of, cwd_of};
+    let fg = {
+        let mut st = shared.lock();
+        super::life::read_foreground(shared, &mut st);
+        st.fg
+    };
+    [
+        ("program_cwd", cwd_of(shared.child_pid())),
+        (
+            "foreground_pid",
+            if fg == 0 {
+                String::new()
+            } else {
+                fg.to_string()
+            },
+        ),
+        ("foreground_command", command_of(fg)),
+        ("foreground_cwd", cwd_of(fg)),
+    ]
 }
 
 /// The `jar` and `build` fields: this image's version and path, and its

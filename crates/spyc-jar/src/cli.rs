@@ -10,7 +10,16 @@
 //!
 //! Options, which spyc leaves at their defaults: `--ring BYTES`,
 //! `--window BYTES`, `--deadline-ms N`, `--linger-ms N`,
-//! `--linger-ownerless-ms N`.
+//! `--linger-ownerless-ms N`. `--env`: the start carries the program's
+//! environment after its arguments ([`Start::env_bytes`]), for a jar started
+//! through ssh, whose own environment is sshd's. `--detach`: start the jar
+//! in a session of its own and exit once it listens, having printed one
+//! line, `ready PID INSTANCE` or `failed WHY`, for a starter that can't
+//! watch for the socket: `ssh host spyc-jar --wire 1 --detach`.
+//!
+//! `spyc-jar probe SOCKET` prints `held`, `free` or `none`, what the lock
+//! of the jar at `SOCKET` says (R32b), for a client that can't read it: one
+//! on another host.
 //!
 //! `--wire N` names the protocol version its starter speaks. A jar that
 //! doesn't speak it exits with [`WIRE_NOT_SERVED`] before it reads anything
@@ -97,6 +106,11 @@ pub fn main() -> anyhow::Result<()> {
             )?;
             upgrade(Path::new(socket), &token, binary)
         }
+        Some("probe") => {
+            let socket = arg(2).context("usage: spyc-jar probe SOCKET")?;
+            println!("{}", probed(crate::lock::state(Path::new(socket))));
+            Ok(())
+        }
         Some("attach") => {
             let (Some(socket), Some(token)) = (arg(2), arg(3)) else {
                 bail!("usage: spyc-jar attach SOCKET TOKEN_FILE");
@@ -105,6 +119,20 @@ pub fn main() -> anyhow::Result<()> {
             crate::attach::run(Path::new(socket), &token)
         }
         _ => run_jar(&args),
+    }
+}
+
+/// What `spyc-jar probe SOCKET` prints for a jar's lock (R32b): `held` while
+/// a jar lives, however busy, `free` once it has gone, and `none` where no
+/// lock can be read, which concludes nothing. Run on the jar's host, it
+/// tells a busy jar from a gone one where spyc can't read the lock itself:
+/// through an ssh forward, which accepts a connection whether or not the
+/// jar behind it lives (#2182).
+const fn probed(state: crate::lock::LockState) -> &'static str {
+    match state {
+        crate::lock::LockState::Held => "held",
+        crate::lock::LockState::Free => "free",
+        crate::lock::LockState::Unknown => "none",
     }
 }
 
@@ -132,6 +160,10 @@ fn run_jar(all: &[OsString]) -> anyhow::Result<()> {
         );
         std::process::exit(WIRE_NOT_SERVED);
     }
+    // `--detach`: this process only starts the jar, and says how that went.
+    if all.iter().any(|a| a == DETACH_FLAG) {
+        detach(all);
+    }
     crate::pause::prepare();
     keep_children();
     let flags = all
@@ -139,8 +171,16 @@ fn run_jar(all: &[OsString]) -> anyhow::Result<()> {
         .skip(1)
         .map(|a| text(a, "a flag"))
         .collect::<anyhow::Result<Vec<String>>>()?;
-    let cfg = parse(flags.into_iter())?;
-    let start = read_start()?;
+    // `--env`: the program's environment follows the start's arguments.
+    let with_env = flags.iter().any(|f| f == ENV_FLAG);
+    // `--ready`: a detached start waits on this jar's ready line.
+    let ready = flags.iter().any(|f| f == READY_FLAG);
+    let cfg = parse(
+        flags
+            .into_iter()
+            .filter(|f| f != ENV_FLAG && f != READY_FLAG),
+    )?;
+    let (start, env) = read_start(with_env)?;
     let socket =
         std::env::current_dir().map_or_else(|_| start.socket.clone(), |d| d.join(&start.socket));
     // A start that fails once this process holds its socket's lock is
@@ -148,7 +188,7 @@ fn run_jar(all: &[OsString]) -> anyhow::Result<()> {
     // Only the lock's holder writes that record: a start that failed before,
     // as at a live jar's socket, would write into that jar's. A start that
     // found another jar answering there writes nothing either (`Answered`).
-    start_jar(cfg, start).inspect_err(|e| {
+    start_jar(cfg, start, env, ready).inspect_err(|e| {
         if crate::lock::taken()
             && !e.is::<Answered>()
             && socket.parent().is_some_and(|d| socket_dir(d).is_ok())
@@ -189,8 +229,13 @@ fn keep_children() {
 }
 
 /// Run a jar from its `start`, its flags in `cfg`.
-fn start_jar(mut cfg: crate::state::Config, start: Start) -> anyhow::Result<()> {
-    (cfg.socket, cfg.cwd, cfg.argv) = (start.socket, start.cwd, start.argv);
+fn start_jar(
+    mut cfg: crate::state::Config,
+    start: Start,
+    env: Environment,
+    ready: bool,
+) -> anyhow::Result<()> {
+    (cfg.socket, cfg.cwd, cfg.argv, cfg.env) = (start.socket, start.cwd, start.argv, env);
     // The jar works in `/` (review finding B6): the directory its starter
     // was in, a volume open in one of spyc's columns, can then be ejected
     // while it runs. Its program still starts where it was started, and the
@@ -252,7 +297,154 @@ fn start_jar(mut cfg: crate::state::Config, start: Start) -> anyhow::Result<()> 
     let listener = UnixListener::bind(&cfg.socket)
         .with_context(|| format!("bind {}", cfg.socket.display()))?;
     std::fs::set_permissions(&cfg.socket, std::fs::Permissions::from_mode(0o600))?;
+    if ready {
+        say_ready(cfg.instance)?;
+    }
     jar::run(cfg, listener, start.token)
+}
+
+/// The flag of a start that only starts the jar, through ssh (#2182).
+const DETACH_FLAG: &str = "--detach";
+/// The flag a detached start gives the jar it starts: say when it's ready.
+const READY_FLAG: &str = "--ready";
+
+/// `--detach`: start the jar as a child, which leaves this session, and say
+/// how that went in one line on standard output: `ready PID INSTANCE` once
+/// the jar holds its lock and listens (its pid, and its instance as
+/// `describe` gives it), or `failed WHY`; then exit, 0 when the jar is
+/// ready, else 1.
+///
+/// `ssh host spyc-jar …` returns only once every descriptor of its session
+/// is closed, and a jar started as its child would keep them, so the jar
+/// closes its output and errors once it has said it's ready. A session
+/// leader, as sshd makes a command it runs, can't leave its session; the
+/// jar, this process's child, can.
+///
+/// A reader gone before the line, as when the ssh link drops, makes it
+/// exit 1 with the jar running on: spyc chose the jar's socket and token,
+/// so `probe` and a connect find it.
+fn detach(all: &[OsString]) -> ! {
+    use std::io::Write;
+    let (line, ready) = match start_detached(all) {
+        Ok(ready) => (format!("ready {ready}"), true),
+        Err(why) => (
+            format!(
+                "failed {}",
+                crate::clean::shown(&why, crate::client::SHOWN_AT_MOST)
+            ),
+            false,
+        ),
+    };
+    let mut out = std::io::stdout().lock();
+    let said = writeln!(out, "{line}").and_then(|()| out.flush()).is_ok();
+    if ready && said {
+        std::process::exit(0)
+    }
+    std::process::exit(1)
+}
+
+/// Start the jar a detached start names: what its ready line says after
+/// `ready `, or why it didn't start.
+fn start_detached(all: &[OsString]) -> Result<String, String> {
+    use std::io::{Read, Write};
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+    let mut start = Vec::new();
+    std::io::stdin()
+        .take(START_MAX + 1)
+        .read_to_end(&mut start)
+        .map_err(|e| format!("reading its start from stdin: {e}"))?;
+    let exe = std::env::current_exe().map_err(|e| format!("the jar's own binary: {e}"))?;
+    let mut cmd = Command::new(exe);
+    if let Some(name) = all.first() {
+        cmd.arg0(name);
+    }
+    let mut jar = cmd
+        .args(all.iter().skip(1).filter(|a| *a != DETACH_FLAG))
+        .arg(READY_FLAG)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("start the jar: {e}"))?;
+    // A jar that refused its flags has gone without reading it.
+    if let Some(mut input) = jar.stdin.take() {
+        let _ = input.write_all(&start);
+    }
+    let mut said = Vec::new();
+    if let Some(output) = jar.stdout.take() {
+        let _ = output.take(READY_MAX).read_to_end(&mut said);
+    }
+    let said = String::from_utf8_lossy(&said);
+    if let Some(ready) = said
+        .strip_prefix("ready ")
+        .and_then(|line| line.strip_suffix('\n'))
+        .filter(|line| !line.contains('\n'))
+    {
+        return Ok(ready.to_string());
+    }
+    let mut errors = Vec::new();
+    if let Some(stderr) = jar.stderr.take() {
+        let _ = stderr.take(START_MAX).read_to_end(&mut errors);
+    }
+    let status = jar.wait().map_err(|e| format!("wait for the jar: {e}"))?;
+    let why = why_it_failed(&String::from_utf8_lossy(&errors));
+    Err(match status.code() {
+        Some(0) => format!("the jar ended before it was ready: {why}"),
+        Some(code) => format!("{why} (exit {code})"),
+        None => {
+            use std::os::unix::process::ExitStatusExt;
+            let signal = status.signal().unwrap_or(0);
+            format!("the jar was ended by signal {signal}: {why}")
+        }
+    })
+}
+
+/// The most a detached start reads of its jar's ready line.
+const READY_MAX: u64 = 256;
+
+/// What a jar that didn't start wrote to its standard error, as one line:
+/// its error and each cause, a backtrace left out.
+fn why_it_failed(errors: &str) -> String {
+    let lines: Vec<&str> = errors
+        .lines()
+        .map(str::trim)
+        .take_while(|l| !l.to_ascii_lowercase().starts_with("stack backtrace"))
+        .filter(|l| !l.is_empty() && *l != "Caused by:")
+        .map(|l| l.strip_prefix("Error: ").unwrap_or(l))
+        .map(|l| {
+            l.split_once(": ")
+                .filter(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+                .map_or(l, |(_, cause)| cause)
+        })
+        .collect();
+    if lines.is_empty() {
+        "it said nothing".into()
+    } else {
+        lines.join(": ")
+    }
+}
+
+/// `--ready`: say on standard output that this jar holds its lock and
+/// listens, `ready PID INSTANCE`, its output and errors first put on
+/// `/dev/null`, so the line's end is the end of both for the detached
+/// start reading them.
+fn say_ready(instance: u64) -> anyhow::Result<()> {
+    use std::io::Write;
+    let ready = rustix::io::fcntl_dupfd_cloexec(std::io::stdout(), 0).context("keep stdout")?;
+    let null = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/null")
+        .context("open /dev/null")?;
+    rustix::stdio::dup2_stdout(&null).context("stdout to /dev/null")?;
+    rustix::stdio::dup2_stderr(&null).context("stderr to /dev/null")?;
+    writeln!(
+        std::fs::File::from(ready),
+        "ready {} {instance:016x}",
+        std::process::id()
+    )
+    .context("say the jar is ready")
 }
 
 /// Make way for this jar's socket at `socket`, in the directory
@@ -323,6 +515,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> anyhow::Result<Config> {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs()),
         start_on_owner: None,
+        env: Vec::new(),
     };
     while let Some(a) = args.next() {
         let mut value = |name: &str| args.next().with_context(|| format!("{name} needs a value"));
@@ -435,6 +628,36 @@ impl Start {
     /// after the last argument, each ended by a NUL, are a later build's, and
     /// read past.
     pub fn parse(input: &[u8]) -> anyhow::Result<Self> {
+        Self::parse_fields(input).map(|(start, _)| start)
+    }
+
+    /// [`Start::parse`] for a start that carries its program's environment
+    /// after its arguments (`--env`): the start and the pairs. The pairs are
+    /// [`Start::env_bytes`]'s, and must be there; fields after them are a
+    /// later build's, and read past.
+    pub fn parse_with_env(input: &[u8]) -> anyhow::Result<(Self, Environment)> {
+        let (start, after) = Self::parse_fields(input)?;
+        Ok((start, environment(&after)?))
+    }
+
+    /// What a start that carries its program's environment has after its
+    /// arguments: how many pairs, then each `KEY=VALUE`, each ended by a
+    /// NUL, the count in decimal. A key is never empty and holds no `=`.
+    pub fn env_bytes(env: &[(OsString, OsString)]) -> Vec<u8> {
+        use std::os::unix::ffi::OsStrExt;
+        let mut out = env.len().to_string().into_bytes();
+        out.push(0);
+        for (k, v) in env {
+            out.extend_from_slice(k.as_bytes());
+            out.push(b'=');
+            out.extend_from_slice(v.as_bytes());
+            out.push(0);
+        }
+        out
+    }
+
+    /// The start, and the fields after its arguments.
+    fn parse_fields(input: &[u8]) -> anyhow::Result<(Self, Vec<&[u8]>)> {
         use std::os::unix::ffi::OsStringExt;
         let number = |field: &[u8], what: &str| -> anyhow::Result<u64> {
             std::str::from_utf8(field)
@@ -469,13 +692,17 @@ impl Start {
             bail!("its socket, {}, isn't an absolute path", socket.display());
         }
         let count = number(count, "count")?;
-        let Some(argv) = usize::try_from(count).ok().and_then(|n| rest.get(..n)) else {
+        let Some((argv, after)) = usize::try_from(count)
+            .ok()
+            .filter(|n| *n <= rest.len())
+            .map(|n| rest.split_at(n))
+        else {
             bail!("{} arguments, not the {count} its count says", rest.len());
         };
         if argv.is_empty() {
             bail!("no program");
         }
-        Ok(Self {
+        let start = Self {
             token,
             socket,
             cwd: (!cwd.is_empty()).then(|| std::ffi::OsString::from_vec(cwd.to_vec()).into()),
@@ -495,7 +722,8 @@ impl Start {
                 .iter()
                 .map(|a| String::from_utf8(a.to_vec()).context("an argument isn't UTF-8"))
                 .collect::<anyhow::Result<_>>()?,
-        })
+        };
+        Ok((start, after.to_vec()))
     }
 }
 
@@ -503,7 +731,7 @@ impl Start {
 /// environment, which other processes can read, and the program with it. A
 /// jar without them refuses to run: every client but a lookup would be
 /// refused.
-fn read_start() -> anyhow::Result<Start> {
+fn read_start(with_env: bool) -> anyhow::Result<(Start, Environment)> {
     use std::io::Read;
     // SPYC-TRAP(jar-token-stdin): never from argv or the environment, which
     // other processes, the jar's own program among them, can read.
@@ -515,7 +743,51 @@ fn read_start() -> anyhow::Result<Start> {
     if buf.len() as u64 > START_MAX {
         bail!("spyc-jar: more than {START_MAX} bytes on stdin; refusing to run");
     }
-    Start::parse(&buf).context("spyc-jar: no start on stdin; refusing to run")
+    if with_env {
+        Start::parse_with_env(&buf)
+    } else {
+        Start::parse(&buf).map(|start| (start, Vec::new()))
+    }
+    .context("spyc-jar: no start on stdin; refusing to run")
+}
+
+/// The flag that says a start carries its program's environment after its
+/// arguments (#2182).
+const ENV_FLAG: &str = "--env";
+
+/// A program's environment as a start carries it: each key and its value.
+pub type Environment = Vec<(OsString, OsString)>;
+
+/// The pairs [`Start::env_bytes`] wrote, from the fields after a start's
+/// arguments: a count, then that many `KEY=VALUE`; later fields are read
+/// past.
+fn environment(fields: &[&[u8]]) -> anyhow::Result<Environment> {
+    use std::os::unix::ffi::OsStrExt;
+    let [count, rest @ ..] = fields else {
+        bail!("no environment after its arguments");
+    };
+    let count = std::str::from_utf8(count)
+        .ok()
+        .and_then(|c| c.parse::<usize>().ok())
+        .context("its environment's count isn't a number")?;
+    let Some(pairs) = rest.get(..count) else {
+        bail!(
+            "{} environment pairs, not the {count} its count says",
+            rest.len()
+        );
+    };
+    pairs
+        .iter()
+        .map(|pair| {
+            let Some(eq) = pair.iter().position(|&b| b == b'=').filter(|&at| at > 0) else {
+                bail!("an environment pair isn't KEY=VALUE");
+            };
+            Ok((
+                OsStr::from_bytes(&pair[..eq]).to_owned(),
+                OsStr::from_bytes(&pair[eq + 1..]).to_owned(),
+            ))
+        })
+        .collect()
 }
 
 /// How long a jar keeps its program's output and exit, once the program has
@@ -690,6 +962,64 @@ mod tests {
             parse(flags.into_iter()).is_err(),
             "a flag version 1 doesn't name"
         );
+    }
+
+    /// #2182: a start with `--env` carries its program's environment after
+    /// its arguments, bytes as written, `=` in a value and all; fields after
+    /// the pairs are a later build's and read past; and a jar without
+    /// `--env` reads past the pairs, as a version-1 jar does.
+    #[test]
+    fn a_start_carries_an_environment_after_its_arguments() {
+        use std::os::unix::ffi::OsStrExt;
+        let sent = start(&["/bin/sh", "-c", "env"]);
+        let env: Environment = vec![
+            ("SPYC_PANE_ID".into(), "p-1".into()),
+            ("A".into(), "b=c d".into()),
+            ("EMPTY".into(), OsString::new()),
+            ("RAW".into(), OsStr::from_bytes(b"caf\xe9").to_owned()),
+        ];
+        let bytes = [&sent.encode()[..], &Start::env_bytes(&env)].concat();
+        assert_eq!(
+            Start::parse_with_env(&bytes).unwrap(),
+            (sent.clone(), env.clone())
+        );
+        assert_eq!(
+            Start::parse(&bytes).unwrap(),
+            sent,
+            "read past without --env"
+        );
+        let later = [&bytes[..], b"later\0"].concat();
+        assert_eq!(Start::parse_with_env(&later).unwrap(), (sent.clone(), env));
+        let none = [&sent.encode()[..], &Start::env_bytes(&[])].concat();
+        assert_eq!(Start::parse_with_env(&none).unwrap(), (sent, Vec::new()));
+    }
+
+    /// An environment a start says it carries and doesn't, cut short, or
+    /// with a pair that isn't `KEY=VALUE`, starts nothing.
+    #[test]
+    fn a_start_without_the_environment_it_says_it_carries_is_refused() {
+        let head = start(&["/bin/cat"]).encode();
+        let with = |tail: &[u8]| Start::parse_with_env(&[&head[..], tail].concat());
+        let whole = Start::env_bytes(&[("K".into(), "v".into()), ("L".into(), "w".into())]);
+        assert!(with(&whole).is_ok(), "premise: the whole environment reads");
+        for cut in 0..whole.len() {
+            assert!(with(&whole[..cut]).is_err(), "{:?}", &whole[..cut]);
+        }
+        for bad in [&b"1\0NOEQUALS\0"[..], b"1\0=v\0", b"x\0K=v\0", b"2\0K=v\0"] {
+            assert!(with(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    /// What a detached start says of a jar that didn't start is its error
+    /// and its causes on one line, without a backtrace.
+    #[test]
+    fn a_failed_start_says_its_error_and_causes_on_one_line() {
+        let said = "Error: spyc-jar: no start on stdin; refusing to run\n\nCaused by:\n    0: its socket isn't absolute\n    1: why\n\nStack backtrace:\n   0: x\n";
+        assert_eq!(
+            why_it_failed(said),
+            "spyc-jar: no start on stdin; refusing to run: its socket isn't absolute: why"
+        );
+        assert_eq!(why_it_failed(""), "it said nothing");
     }
 
     /// A start cut short, run on, or missing its token or program, starts

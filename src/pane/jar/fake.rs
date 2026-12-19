@@ -43,6 +43,9 @@ pub struct FakeJar {
     /// The refusal of another request the jar sends among an `Input`
     /// frame's answers, if any.
     stray: Stray,
+    /// What the owner named itself as (`owner_spyc`), kept apart from
+    /// `frames` (#2182).
+    named: mpsc::Receiver<String>,
     /// Listening, so the jar counts as running. Dropped before the
     /// directory, whose sweep then finds no jar to end.
     _listener: UnixListener,
@@ -130,6 +133,21 @@ impl FakeJar {
                 Err(mpsc::RecvTimeoutError::Disconnected) => return Heard::Closed,
             }
             patience.tick(|| "only pings, or nothing, the connection open".to_string());
+        }
+    }
+
+    /// What the owner named itself as (`owner_spyc`, #2182), waited for
+    /// through [`crate::patience`], whose hang guard is no verdict; empty
+    /// when the connection closed before it did.
+    pub fn named(&self) -> String {
+        let mut patience = crate::patience::Patience::new("the owner to name itself");
+        loop {
+            match self.named.recv_timeout(HEARD_POLL) {
+                Ok(name) => return name,
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => return String::new(),
+            }
+            patience.tick(|| "no owner_spyc, the connection open".to_string());
         }
     }
 
@@ -257,6 +275,7 @@ pub fn host_in_fake_jar_at(pid: u32, head: u64) -> (FakeJar, PtyHost) {
     let listener = UnixListener::bind(&socket).expect("bind the fake jar's socket");
     let accepting = listener.try_clone().expect("clone the listener");
     let (tx, frames) = mpsc::channel();
+    let (named_tx, named) = mpsc::channel();
     let (conn_tx, conn_rx) = mpsc::channel();
     let reading = Reading::default();
     let held = reading.clone();
@@ -319,6 +338,14 @@ pub fn host_in_fake_jar_at(pid: u32, head: u64) -> (FakeJar, PtyHost) {
             if let Some(refusal) = strays.after(&m) {
                 let _ = proto::write_msg(&mut answer, &refusal);
             }
+            // A spyc names itself as it takes a jar (#2182): kept apart, so a
+            // test reading frames reads what it sent after.
+            if let Msg::SetInfo { key, value } = &m
+                && key == "owner_spyc"
+            {
+                let _ = named_tx.send(value.clone());
+                continue;
+            }
             if tx.send(m).is_err() {
                 break;
             }
@@ -334,6 +361,7 @@ pub fn host_in_fake_jar_at(pid: u32, head: u64) -> (FakeJar, PtyHost) {
         reading,
         refusing,
         stray,
+        named,
         _listener: listener,
         _dir: dir,
     };

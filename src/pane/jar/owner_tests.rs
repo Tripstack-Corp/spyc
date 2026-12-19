@@ -231,4 +231,212 @@ mod checks {
             "an owner the jar can't name was taken for another spyc's"
         );
     }
+
+    /// A jar that answers each lookup's `describe` with `fields`, and
+    /// refuses every other role.
+    struct DescribingJar {
+        socket: PathBuf,
+        stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        thread: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl DescribingJar {
+        fn at(socket: &Path, fields: &[(&str, &str)]) -> Self {
+            use std::sync::atomic::Ordering::SeqCst;
+            let fields: Vec<(String, String)> = fields
+                .iter()
+                .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+                .collect();
+            let listener = UnixListener::bind(socket).unwrap();
+            let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let stopped = stop.clone();
+            let thread = std::thread::spawn(move || {
+                for conn in listener.incoming() {
+                    if stopped.load(SeqCst) {
+                        break;
+                    }
+                    let Ok(mut conn) = conn else { continue };
+                    let _ = conn.set_read_timeout(Some(WAIT));
+                    let Ok(Some(Msg::Hello { role, .. })) = proto::read_msg(&mut conn) else {
+                        continue;
+                    };
+                    if role != Role::Lookup {
+                        let refused = Msg::Refused {
+                            reason: proto::reason::ROLE_NOT_PERMITTED,
+                            why: "a lookup only".into(),
+                        };
+                        let _ = proto::write_msg(&mut conn, &refused);
+                        continue;
+                    }
+                    let welcome = Msg::Welcome {
+                        version: proto::VERSION,
+                        child_pid: 0,
+                        head: 0,
+                        base: 0,
+                        rows: 24,
+                        cols: 80,
+                    };
+                    if proto::write_msg(&mut conn, &welcome).is_err()
+                        || !matches!(proto::read_msg(&mut conn), Ok(Some(Msg::Describe)))
+                    {
+                        continue;
+                    }
+                    let described = Msg::Description {
+                        fields: fields.clone(),
+                    };
+                    let _ = proto::write_msg(&mut conn, &described);
+                }
+            });
+            Self {
+                socket: socket.to_path_buf(),
+                stop,
+                thread: Some(thread),
+            }
+        }
+    }
+
+    impl Drop for DescribingJar {
+        fn drop(&mut self) {
+            self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            let _ = UnixStream::connect(&self.socket);
+            if let Some(thread) = self.thread.take() {
+                let _ = thread.join();
+            }
+        }
+    }
+
+    /// This spyc as it names itself to a jar: its pid and its host.
+    fn this_spyc() -> String {
+        let host = rustix::system::uname();
+        format!(
+            "{}@{}",
+            std::process::id(),
+            host.nodename().to_string_lossy().trim()
+        )
+    }
+
+    /// `fields` and the keys a jar describes itself by since #2182, empty.
+    fn since_2182<'a>(fields: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
+        let keys = [
+            "program_cwd",
+            "foreground_pid",
+            "foreground_command",
+            "foreground_cwd",
+        ];
+        fields
+            .iter()
+            .copied()
+            .chain(keys.into_iter().map(|k| (k, "")))
+            .collect()
+    }
+
+    /// Who owns a jar that describes its owner by `fields`.
+    fn held_by(name: &str, fields: &[(&str, &str)]) -> Option<super::super::take::Holder> {
+        let dir = TestDir::new(name);
+        let place = place_in(dir.path());
+        place.prepare().unwrap();
+        let socket = place.socket(name);
+        let _jar = DescribingJar::at(&socket, fields);
+        super::super::take::holder(&socket)
+    }
+
+    /// #2182: over an ssh forward a jar's peer is sshd, so the pid the jar
+    /// gives for its owner (`owner_pid`) names no spyc. The owner's own
+    /// word (`owner_spyc`, `PID@HOST`) says which spyc owns the jar: this
+    /// one, whatever pid the jar gives, and another one, even when the jar
+    /// gives this spyc's pid.
+    #[test]
+    fn a_jar_is_held_by_the_spyc_its_owner_names_whatever_its_pid() {
+        use super::super::take::Holder;
+        let mine = std::process::id().to_string();
+        let this = this_spyc();
+        let elsewhere = format!("{mine}@another-host");
+        let held = held_by(
+            "jm",
+            &since_2182(&[
+                ("owner", "connected"),
+                ("owner_pid", "1"),
+                ("owner_spyc", this.as_str()),
+            ]),
+        );
+        assert_eq!(held, Some(Holder::This), "this spyc, by its own word");
+        let held = held_by(
+            "jn",
+            &since_2182(&[
+                ("owner", "connected"),
+                ("owner_pid", mine.as_str()),
+                ("owner_spyc", elsewhere.as_str()),
+            ]),
+        );
+        assert!(
+            matches!(held, Some(Holder::Other(_))),
+            "a spyc on another host, whatever pid the jar gives: {held:?}"
+        );
+        let held = held_by(
+            "jo",
+            &[("owner", "connected"), ("owner_pid", mine.as_str())],
+        );
+        assert_eq!(
+            held,
+            Some(Holder::This),
+            "an owner that named no spyc is known by its pid, as before"
+        );
+    }
+
+    /// #2182: a spyc names itself to each jar it takes (`owner_spyc`),
+    /// right after it asks for the log.
+    #[test]
+    fn a_spyc_names_itself_to_each_jar_it_takes() {
+        let (jar, _host) = super::super::fake::host_in_fake_jar(std::process::id());
+        assert_eq!(jar.named(), this_spyc());
+    }
+
+    /// #2182: a spyc names itself to its jars as it is when it first does,
+    /// `PID@HOST`, and knows that word for its own after its host is
+    /// renamed (macOS renames a host with no `HostName` set when it joins
+    /// another network), so its own jar is never taken for another host's.
+    #[test]
+    fn a_spyc_knows_its_own_word_after_its_host_is_renamed() {
+        use super::super::take::{Holder, RENAMED, own_spyc};
+        let word = own_spyc().to_string();
+        RENAMED.with(|r| *r.borrow_mut() = Some("a-renamed-host".into()));
+        let held = held_by(
+            "jr",
+            &since_2182(&[
+                ("owner", "connected"),
+                ("owner_pid", "1"),
+                ("owner_spyc", word.as_str()),
+            ]),
+        );
+        RENAMED.with(|r| *r.borrow_mut() = None);
+        assert_eq!(
+            held,
+            Some(Holder::This),
+            "its own word, {word}, after a rename"
+        );
+    }
+
+    /// #2182: a jar from before #2182 keeps `owner_spyc` once its owner
+    /// has gone, so a word this spyc left there can outlive its connection
+    /// while an owner that names no spyc (an older spyc, `spyc-jar attach`)
+    /// holds the jar. A jar that doesn't describe itself by #2182's keys is
+    /// known by its owner's pid alone.
+    #[test]
+    fn an_older_jars_owner_is_known_by_its_pid_alone() {
+        use super::super::take::Holder;
+        let this = this_spyc();
+        let held = held_by(
+            "jp",
+            &[
+                ("owner", "connected"),
+                ("owner_pid", "4242"),
+                ("owner_spyc", this.as_str()),
+            ],
+        );
+        assert_eq!(
+            held,
+            Some(Holder::Other(Some(4242))),
+            "an older jar's word of a gone owner, under another"
+        );
+    }
 }

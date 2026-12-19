@@ -230,11 +230,13 @@ Any process of yours that can reach a jar's socket can ask it to describe
 itself, with no token. The answer holds the jar's id, version, build and
 start time; the jar's pid and the program's (`pid`, `program_pid`); the
 program's command line, working directory and terminal size; whether an
-owner is connected and its pid (`owner_pid`); how much output it holds;
+owner is connected and its pid (`owner_pid`); where the program is now and
+what runs in front of it, with its command line and directory; how much
+output it holds;
 and what spyc told it about the tab: whether it holds a tab, a task or a
 capture (`is`), the tab's command, label, agent, project and project home,
-the tab's pane id (`pane_id`), and the MCP socket of the spyc that owns it
-(`owner_mcp`). The tab's command is the line you gave it, `NAME=value`
+the tab's pane id (`pane_id`), and the MCP socket and the pid and host of
+the spyc that owns it (`owner_mcp`, `owner_spyc`). The tab's command is the line you gave it, `NAME=value`
 assignments included.
 
 Almost all of it is what `ps` and spyc's state and runtime directories

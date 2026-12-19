@@ -43,6 +43,11 @@ pub struct Config {
     /// within this. Not carried by an upgrade, which can't come before the
     /// program has started.
     pub start_on_owner: Option<Duration>,
+    /// The program's environment over the jar's own, as its start carried it
+    /// (`--env`, #2182): a jar started through ssh has sshd's login
+    /// environment, not its starter's. Not carried by an upgrade, which
+    /// can't come before the program has started.
+    pub env: Vec<(std::ffi::OsString, std::ffi::OsString)>,
 }
 
 impl Config {

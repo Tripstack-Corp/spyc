@@ -180,6 +180,48 @@ pub(super) enum Holder {
     Met(UnknownKind),
 }
 
+/// The jar's key for which spyc owns it, in that spyc's own word (#2182).
+pub(super) const OWNER_SPYC: &str = "owner_spyc";
+
+/// This spyc as it names itself to each jar it takes (`owner_spyc`):
+/// `PID@HOST`. Over an ssh forward the jar's peer is sshd, so the pid the
+/// jar gives for its owner names no spyc. The pid stays across an
+/// `:upgrade` in place, an `exec`, as a jar's lease on a connection that
+/// `exec` closed does until the jar sees it gone.
+pub(super) fn own_spyc() -> &'static str {
+    static OWN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    OWN.get_or_init(|| format!("{}@{}", std::process::id(), own_host()))
+}
+
+/// This host's name as this spyc first read it, the host of its word: a
+/// rename after it (macOS renames a host with no `HostName` set when it
+/// joins another network) never makes that word another host's.
+fn own_host() -> &'static str {
+    static HOST: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    HOST.get_or_init(host_name)
+}
+
+/// This machine's name, as `uname` gives it.
+fn host_name() -> String {
+    #[cfg(test)]
+    if let Some(renamed) = RENAMED.with(|r| r.borrow().clone()) {
+        return renamed;
+    }
+    rustix::system::uname()
+        .nodename()
+        .to_string_lossy()
+        .trim()
+        .to_owned()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The host's name a test gives this thread, as after a rename: macOS
+    /// renames a host with no `HostName` set when it joins another network.
+    pub(super) static RENAMED: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// Who owns the jar at `socket`; `None` when it doesn't answer.
 pub(super) fn holder(socket: &Path) -> Option<Holder> {
     let fields = match super::place::describe(socket) {
@@ -195,14 +237,40 @@ pub(super) fn holder(socket: &Path) -> Option<Holder> {
     if !field("owner").is_some_and(|o| o.starts_with("connected")) {
         return Some(Holder::Nobody);
     }
-    let Some(pid) = field("owner_pid").and_then(|p| p.parse::<u32>().ok()) else {
-        return Some(Holder::Unnamed);
+    // A jar from before #2182 keeps `owner_spyc` once its owner has gone,
+    // so only a jar that describes itself by #2182's keys is taken at it.
+    let forgets = SINCE_OWNER_SPYC.iter().all(|key| field(key).is_some());
+    Some(holder_by(
+        field(OWNER_SPYC).filter(|s| forgets && !s.is_empty()),
+        field("owner_pid").and_then(|p| p.parse::<u32>().ok()),
+    ))
+}
+
+/// The keys a jar describes itself by since it forgets `owner_spyc` with
+/// its owner (#2182).
+const SINCE_OWNER_SPYC: [&str; 4] = [
+    "program_cwd",
+    "foreground_pid",
+    "foreground_command",
+    "foreground_cwd",
+];
+
+/// Who owns a jar whose owner is connected: by that owner's own word,
+/// `owner_spyc`, when it gave one (#2182), else by the pid the jar gives
+/// for it. A spyc on another host is never this one, nor one this spyc took
+/// a session from.
+fn holder_by(owner_spyc: Option<&str>, owner_pid: Option<u32>) -> Holder {
+    let pid = match owner_spyc.map(|s| s.split_once('@')) {
+        Some(Some((pid, host))) if host == own_host() => pid.parse::<u32>().ok(),
+        Some(_) => return Holder::Other(None),
+        None => owner_pid,
     };
-    Some(match pid {
-        p if p == std::process::id() => Holder::This,
-        p if took_over_from_pid(p) => Holder::Predecessor(p),
-        _ => Holder::Other(Some(pid)),
-    })
+    match pid {
+        None => Holder::Unnamed,
+        Some(p) if p == std::process::id() => Holder::This,
+        Some(p) if took_over_from_pid(p) => Holder::Predecessor(p),
+        Some(p) => Holder::Other(Some(p)),
+    }
 }
 
 /// What a jar says of its owner to a judge of a saved session (#2037).

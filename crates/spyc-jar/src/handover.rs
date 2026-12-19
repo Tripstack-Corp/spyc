@@ -248,6 +248,7 @@ impl Reader<'_> {
             instance: self.u64()?,
             created: self.u64()?,
             start_on_owner: None,
+            env: Vec::new(),
         })
     }
 
@@ -526,6 +527,7 @@ pub fn sample_blob() -> Vec<u8> {
         instance: 0x1234_5678_9abc_def0,
         created: 1_794_000_000,
         start_on_owner: None,
+        env: Vec::new(),
     };
     let mut events = VecDeque::new();
     events.push_back((3, Event::Out(100, b"hello ".to_vec())));

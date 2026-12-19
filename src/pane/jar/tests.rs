@@ -152,6 +152,11 @@ fn fake_jar_host(
         conn_tx.send(conn.try_clone().unwrap()).unwrap();
         let mut answer = conn.try_clone().unwrap();
         while let Ok(Some(m)) = proto::read_msg(&mut conn) {
+            // A spyc names itself as it takes a jar (#2182), which no test
+            // here reads.
+            if matches!(&m, Msg::SetInfo { key, .. } if key == "owner_spyc") {
+                continue;
+            }
             // A jar answers each ping, in the order of the frames.
             if answers && let Msg::Ping { n } = m {
                 let _ = proto::write_msg(&mut answer, &Msg::Pong { n });
