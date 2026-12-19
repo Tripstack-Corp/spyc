@@ -62,7 +62,7 @@ fn flashed_no_shell_since(at: &Spyc, from: usize) -> bool {
 // `_master` is named for keeping the PTY open; this reads it too.
 #[allow(clippy::used_underscore_binding)]
 fn foreground_group(at: &Spyc) -> Option<i32> {
-    at._master.lock().unwrap().process_group_leader()
+    at._master.lock().unwrap().as_ref()?.process_group_leader()
 }
 
 /// spyc's group holds its terminal, spyc isn't stopped, and nothing under it
