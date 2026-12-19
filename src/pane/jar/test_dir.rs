@@ -258,6 +258,7 @@ mod tests {
                 replay_from: None,
                 exit_linger: None,
                 watch: None,
+                remote: None,
             }),
             record: None,
             record_process: None,

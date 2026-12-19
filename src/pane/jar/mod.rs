@@ -51,6 +51,7 @@ pub mod orphans;
 pub mod place;
 mod ps_name;
 mod refused;
+pub mod remote;
 mod repaint;
 mod said;
 pub mod session;
@@ -308,6 +309,7 @@ fn spec_in(place: Place, tab: &str, restoring: Option<&crate::state::sessions::S
         replay_from: None,
         exit_linger: None,
         watch: None,
+        remote: None,
     };
     match restoring {
         Some(saved) => spec.restoring(saved),
@@ -340,6 +342,8 @@ pub struct Spec {
     /// The starting tab's stand-in: a jar taken back is waited for only
     /// while the tab wants it, and says on its screen what it waits for.
     pub watch: Option<Watch>,
+    /// A remote tab's host and saved jar (#2182); its tokens stay in `place`.
+    pub remote: Option<Box<remote::Remote>>,
 }
 
 impl Spec {
@@ -412,6 +416,8 @@ pub struct Jarred {
     /// (#1582). Named only by the jar's welcome (`connect`), and carried to
     /// the tab by [`JarFacts::welcomed`] (#1792).
     program: Option<JarProcess>,
+    /// A remote tab's jar (#2182), saved in place of `socket` and `process`.
+    pub remote: Option<remote::RemoteJar>,
 }
 
 impl Jarred {
@@ -935,7 +941,7 @@ fn connect(
 ) -> anyhow::Result<Jarred> {
     // Read before the replay starts: a repaint's sizes go out as it arrives,
     // and a pane that lands late leaves the jar to read them together.
-    let program = process_of(from.pid);
+    let program = Some(from.pid).filter(|p| *p != 0).and_then(process_of); // 0: a far jar's
     let (rx, out) = client
         .split_queued(PING_EVERY, WRITE_STALL)
         .map_err(|unsplit| unsplit.error)?;
@@ -1011,6 +1017,7 @@ fn connect(
         process: None,
         unreached: false,
         program,
+        remote: None,
     })
 }
 

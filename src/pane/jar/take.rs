@@ -377,7 +377,7 @@ fn let_go_verdict(answer: Option<&Holder>, held: Duration, verdict: bool) -> Opt
 }
 
 /// One try at the jar at `socket`, as its owner.
-enum Try {
+pub(super) enum Try {
     Taken(Box<Jarred>),
     /// Another connection holds the jar's lease.
     Owned,
@@ -396,13 +396,14 @@ enum Try {
 
 /// One ask of the jar at `socket` to be taken, from `from` when given;
 /// `known`, the jar as a process, is read from the owner connection's peer
-/// if not known yet.
-fn try_once(
+/// if not known yet. A remote jar's (#2182) has none to know: its peer is
+/// ssh, and its pids are another host's.
+pub(super) fn try_once(
     place: &Place,
     socket: &Path,
     size: (u16, u16),
     from: Option<u64>,
-    known: &mut Option<JarProcess>,
+    known: Option<&mut Option<JarProcess>>,
 ) -> Try {
     // A socket file gone a moment (its jar binds it again) is a silence; a
     // directory or a socket the ownership check refuses is evidence.
@@ -428,17 +429,21 @@ fn try_once(
     let marked = super::start_mark::mark(place, socket);
     // The jar's pid from the connection itself: a lookup could go unanswered
     // under load, and would hold the adoption's replay back meanwhile.
-    if known.is_none() {
-        *known = client
-            .peer_pid()
-            .ok()
-            .filter(|pid| *pid != 0)
-            .and_then(super::process_of);
-    }
-    match take(client, welcome, place, socket, size, from) {
+    let far = known.is_none();
+    let known = known.map(|known| {
+        if known.is_none() {
+            *known = client
+                .peer_pid()
+                .ok()
+                .filter(|pid| *pid != 0)
+                .and_then(super::process_of);
+        }
+        *known
+    });
+    match take(client, welcome, place, socket, (size, far), from) {
         Ok(jarred) => {
             marked.keep();
-            Try::Taken(Box::new(jarred.or_process(*known)))
+            Try::Taken(Box::new(jarred.or_process(known.flatten())))
         }
         Err(e) => silent_or_met(&e),
     }
@@ -500,7 +505,7 @@ fn back_or_left(spec: &Spec, socket: &Path, size: (u16, u16)) -> anyhow::Result<
             }
             SocketState::Live => {}
         }
-        match try_once(&spec.place, socket, size, spec.replay_from, &mut known) {
+        match try_once(&spec.place, socket, size, spec.replay_from, Some(&mut known)) {
             Try::Taken(jarred) => return Ok(Some(*jarred)),
             Try::NoToken => return Ok(Some(no_token(socket, spec, size))),
             Try::Untrusted(why) => return Ok(Some(untrusted_tab(socket, &why, size))),
@@ -568,7 +573,7 @@ fn back_or_left(spec: &Spec, socket: &Path, size: (u16, u16)) -> anyhow::Result<
 }
 
 /// A detached tab whose jar at `socket` the ownership check refused.
-fn untrusted_tab(socket: &Path, why: &str, size: (u16, u16)) -> Jarred {
+pub(super) fn untrusted_tab(socket: &Path, why: &str, size: (u16, u16)) -> Jarred {
     let why = format!(
         "This tab's jar at {} isn't trusted ({why}). Nothing was taken back or started \
          here.\n^a x closes this tab.",
@@ -578,7 +583,7 @@ fn untrusted_tab(socket: &Path, why: &str, size: (u16, u16)) -> Jarred {
 }
 
 /// A detached tab whose jar at `socket` refused this spyc.
-fn refused_tab(socket: &Path, why: &str, size: (u16, u16)) -> Jarred {
+pub(super) fn refused_tab(socket: &Path, why: &str, size: (u16, u16)) -> Jarred {
     let why = format!(
         "This tab's jar at {} refused this spyc ({why}). Its program runs on, and nothing was \
          started here.\n^a x closes this tab.",
@@ -591,7 +596,7 @@ fn refused_tab(socket: &Path, why: &str, size: (u16, u16)) -> Jarred {
 /// know, so the client rule closed the connection (SPYC-TRAP
 /// `jar-client-rule`): its program runs on in the jar, and nothing takes it
 /// back on spyc's own.
-fn met_tab(socket: &Path, met: UnknownKind, size: (u16, u16)) -> Jarred {
+pub(super) fn met_tab(socket: &Path, met: UnknownKind, size: (u16, u16)) -> Jarred {
     link::detached(socket, &link::met_screen(met), size)
 }
 
@@ -614,7 +619,7 @@ fn unreached_tab(socket: &Path, jar: JarProcess, size: (u16, u16)) -> Jarred {
 }
 
 /// A detached tab's screen when another spyc owns its jar.
-fn owned_elsewhere(pid: Option<u32>) -> String {
+pub(super) fn owned_elsewhere(pid: Option<u32>) -> String {
     format!(
         "This tab's program runs in its jar for another spyc{}, so nothing runs here.\n^a R \
          won't start it here while that spyc has it; ^a x closes this tab and leaves the \
@@ -625,7 +630,7 @@ fn owned_elsewhere(pid: Option<u32>) -> String {
 
 /// A detached tab whose jar this spyc has no token for, as the start `spec`
 /// asks for it: its screen says whether a kill went to its program.
-fn no_token(socket: &Path, spec: &Spec, size: (u16, u16)) -> Jarred {
+pub(super) fn no_token(socket: &Path, spec: &Spec, size: (u16, u16)) -> Jarred {
     let told = spec.watch.as_ref().is_some_and(Watch::told);
     link::detached(socket, &no_token_told(socket, told), size)
 }
@@ -718,7 +723,7 @@ fn take(
     welcome: Msg,
     place: &Place,
     socket: &Path,
-    (rows, cols): (u16, u16),
+    ((rows, cols), far): ((u16, u16), bool),
     replay_from: Option<u64>,
 ) -> anyhow::Result<Jarred> {
     let Msg::Welcome {
@@ -762,7 +767,8 @@ fn take(
     };
     let replay = from.max(base);
     let resume = Resume {
-        pid: child_pid,
+        // A far jar's program's pid is another host's: 0 names none here.
+        pid: if far { 0 } else { child_pid },
         replay,
         offsets,
         gate: ReplayGate::until(head),

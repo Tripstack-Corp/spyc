@@ -146,6 +146,70 @@ impl Place {
     }
 }
 
+/// Where one remote host's jars are started and found from here (#2182):
+/// the host, as `[remote.hosts]` names it; how spyc asks it things through
+/// its one connection; the `spyc-jar` spyc put in its store and the
+/// directory of its jars' sockets, both paths there; and the directory here
+/// that holds the forwards to them, beside `jars/`. The tokens stay in the
+/// local [`Place`]'s, by each forward's name.
+#[derive(Clone)]
+pub struct RemotePlace {
+    pub host: String,
+    pub far: std::sync::Arc<dyn super::remote::Far>,
+    pub binary: String,
+    pub sockets: String,
+    pub forwards: PathBuf,
+}
+
+impl std::fmt::Debug for RemotePlace {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RemotePlace")
+            .field("host", &self.host)
+            .field("far", &self.far)
+            .field("binary", &self.binary)
+            .field("sockets", &self.sockets)
+            .field("forwards", &self.forwards)
+            .finish()
+    }
+}
+
+/// The directory of the forwards to remote jars for a place whose socket
+/// directories are `dirs`: `remote/` in the outermost, beside `jars/`.
+pub fn forwards_dir(dirs: &[PathBuf]) -> PathBuf {
+    dirs.first().map_or_else(|| PathBuf::from("/"), |base| base.join("remote"))
+}
+
+impl RemotePlace {
+    /// The socket there of the jar named `name`, named as a local one is.
+    pub fn socket(&self, name: &str) -> String {
+        let local = socket_in(Path::new("/"), name);
+        let file = local.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        format!("{}/{file}", self.sockets.trim_end_matches('/'))
+    }
+
+    /// The forward here to the jar at `socket` there: 16 hex digits of the
+    /// SHA-256 of the host and the socket, as a local jar's socket is named,
+    /// so the forward's token is swept as a pane jar's, by its socket, and
+    /// never as a session's.
+    pub fn forward_of(&self, socket: &str) -> PathBuf {
+        socket_in(&self.forwards, &format!("{}\0{socket}", self.host))
+    }
+
+    /// Make the forwards' directory this user's alone, or say why it can't
+    /// be trusted.
+    pub fn prepare(&self) -> anyhow::Result<()> {
+        use std::os::unix::fs::DirBuilderExt;
+        match std::fs::DirBuilder::new().mode(0o700).create(&self.forwards) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => {
+                return Err(e).with_context(|| format!("create {}", self.forwards.display()));
+            }
+        }
+        trusted_dir(&self.forwards)
+    }
+}
+
 /// Where this user's jars' tokens are kept, by their sockets' names.
 pub(super) fn tokens_dir() -> anyhow::Result<PathBuf> {
     Ok(crate::state::state_root()

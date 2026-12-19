@@ -86,6 +86,7 @@ mod checks {
                 replay_from: None,
                 exit_linger: Some(Duration::from_secs(3600)),
                 watch: None,
+                remote: None,
             }),
             record: None,
             record_process: None,

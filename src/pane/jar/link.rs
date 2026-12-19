@@ -774,7 +774,9 @@ impl Child for JarChild {
         status.ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "the jar reported no exit"))
     }
     fn process_id(&self) -> Option<u32> {
-        Some(self.0.pid)
+        // A remote jar's program has no pid of this host's: 0, never read
+        // here as one.
+        (self.0.pid != 0).then_some(self.0.pid)
     }
 }
 
@@ -851,6 +853,7 @@ pub(super) fn stand_in(
         process: None,
         unreached: false,
         program: None,
+        remote: None,
     };
     (jarred, watch)
 }
