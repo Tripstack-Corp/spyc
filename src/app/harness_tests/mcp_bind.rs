@@ -57,7 +57,7 @@ fn a_report_from_a_connection_bound_to_no_tab_lands_on_none() {
         let McpResponse::Error { message } = answer else {
             panic!("served on the focused tab: {answer:?}");
         };
-        assert!(message.contains("no tab"), "{message}");
+        assert!(message.contains("names no tab"), "{message}");
         assert!(
             focused(&app).last_reported.is_none(),
             "the focused tab kept it"
