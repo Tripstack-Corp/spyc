@@ -143,7 +143,7 @@ fn run(app: &mut App, fx: Vec<Effect>) {
     use ratatui::layout::Rect;
     use ratatui::{Terminal, TerminalOptions, Viewport};
     let mut terminal = Terminal::with_options(
-        CrosstermBackend::new(std::io::stdout()),
+        CrosstermBackend::new(crate::term_out::TermOut::default()),
         TerminalOptions {
             viewport: Viewport::Fixed(Rect::new(0, 0, 100, 32)),
         },
@@ -453,7 +453,7 @@ fn no_number_is_signalled_outside_the_listed_sites() {
         ),
         (
             "src/pane/jar/attach.rs",
-            "rustix::process::kill_process(target, rustix::process::Signal::TERM)",
+            "rustix::process::kill_process(target, signal)",
             "`spyc attach` ends the attach client the session's jar names, never a jar's program",
         ),
         (

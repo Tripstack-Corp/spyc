@@ -356,6 +356,12 @@ pub struct ViewState {
     pub(super) theme: Theme,
     /// One-shot full buffer clear/redraw request.
     pub(super) needs_full_repaint: bool,
+    /// A frame held while the terminal took the last one (#2188), drawn once
+    /// it has (`App::settle_terminal`).
+    pub(super) frame_owed: bool,
+    /// The full repaint the owed frame holds (`App::frame_waits`), asked
+    /// for again when it is drawn.
+    pub(super) clear_owed: bool,
     /// Last terminal-window title emitted (OSC 2 dedup). `None` forces
     /// a re-emit on next draw.
     pub(super) last_term_title: Option<String>,
@@ -607,6 +613,8 @@ impl ViewState {
             pager_positions: crate::state::pager_positions::PagerPositions::load(),
             theme,
             needs_full_repaint: false,
+            frame_owed: false,
+            clear_owed: false,
             last_term_title: None,
             config_watch_gen: 0,
             harpoon_menu: None,

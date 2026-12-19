@@ -134,6 +134,12 @@ pub fn prints_lines_held_halfway(n: u32, go: &Path) -> String {
     ))
 }
 
+/// Prints a hundred lines marked `SPYC_FLOOD-` every few milliseconds, the
+/// mark spelled apart so its command line doesn't show it.
+pub fn floods_marked_lines() -> String {
+    capped("F=FLOOD; while :; do seq 100 | sed s/^/SPYC_$F-/ || exit 1; sleep 0.02; done")
+}
+
 /// Prints `1,2,…,n,` and `end`.
 pub fn counts_to(n: u32) -> String {
     capped(&format!(
@@ -555,6 +561,7 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
         ),
         p("says_which_it_holds", says_which_it_holds([3, 4]), Term),
         p("floods_until", floods_until(&stop, &file), Term),
+        p("floods_marked_lines", floods_marked_lines(), Term),
         p("ignores_hangup", ignores_hangup(), Term),
         p(
             "ignores_terminate_until",

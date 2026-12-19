@@ -154,6 +154,12 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
 /// isn't, does, and so does each function that calls it.
 pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
     (
+        "src/term_out.rs",
+        "writer",
+        false,
+        "writes spyc's output to its terminal, standard output: no file",
+    ),
+    (
         "src/agent/tail/native.rs",
         "start",
         false,
@@ -675,6 +681,11 @@ pub(super) const DATA_TRAITS: &[&str] = &[
 /// run-time check, and why what it changes is no handover's: a session,
 /// a token, a session jar's socket and name, or a jar's connection.
 pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
+    (
+        "src/terminal.rs",
+        "own_terminal",
+        "opens spyc's terminal again for the signal teardown's restore: a terminal, no file a handover writes",
+    ),
     (
         "src/state/sessions/claim.rs",
         "claim_shown_in",

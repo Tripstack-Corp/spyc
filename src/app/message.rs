@@ -218,6 +218,10 @@ pub enum Wake {
     /// `fg`). Payloadless: `settle_continued` reads the count at the loop's
     /// top.
     Continued,
+    /// The terminal has taken everything spyc wrote to it, with a frame
+    /// waiting for it (#2188, `crate::term_out`). Payloadless:
+    /// `settle_terminal` draws it at the loop's top.
+    Terminal,
     /// `W l`'s worktrees were read and dated (`worktree_list`) and landed on
     /// `runtime.worktree_rows_results`. Payloadless, same shape as
     /// `ClosedRows`; `apply_worktree_rows` drains it in the pre-recv scan.

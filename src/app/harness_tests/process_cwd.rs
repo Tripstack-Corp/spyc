@@ -66,7 +66,7 @@ fn enter(app: &mut App, dir: &Path) {
 pub(super) fn run(app: &mut App, effects: Vec<Effect>) {
     use ratatui::{Terminal, TerminalOptions, Viewport, backend::CrosstermBackend, layout::Rect};
     let mut terminal = Terminal::with_options(
-        CrosstermBackend::new(std::io::stdout()),
+        CrosstermBackend::new(crate::term_out::TermOut::default()),
         TerminalOptions {
             viewport: Viewport::Fixed(Rect::new(0, 0, 100, 32)),
         },

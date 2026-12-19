@@ -53,7 +53,7 @@ pub(super) fn app_over(dir: &Path, files: &[(&str, &str)]) -> App {
 
 pub(super) fn terminal_and_foreground() -> (crate::Tui, ForegroundExec) {
     let terminal = Terminal::with_options(
-        CrosstermBackend::new(std::io::stdout()),
+        CrosstermBackend::new(crate::term_out::TermOut::default()),
         TerminalOptions {
             viewport: Viewport::Fixed(FRAME),
         },

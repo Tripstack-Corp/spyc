@@ -338,6 +338,34 @@ Goal: 0 draws-per-second at idle. Implementation:
 The activity overlay (`A` toggle) reports dps and bytes/sec for
 ongoing tuning.
 
+## A terminal that stops reading
+
+<!-- SPYC-TRAP: terminal-writes-through-term-out -->
+spyc's loop never writes to its terminal itself (#2188). Every write while the
+TUI is up, each frame, mode, title, OSC 9 and OSC 52, goes through
+`src/term_out.rs`: a `flush` hands the bytes to one writer thread and returns.
+A terminal that stops reading (an SSH client stopped, a laptop asleep, or
+spyc's own jar holding back while its client is a window behind) holds the
+writer alone, and the loop goes on answering every agent's MCP call. While the
+writer has bytes the loop draws no frame; the writer wakes it once the terminal
+has taken them all, and it draws the screen as it is then. Frames coalesce and
+none is dropped or reordered, so ratatui's last frame stays what the terminal
+was sent. A write straight to standard output from the loop waits on such a
+terminal again, and can land between a frame's bytes: code that must write or
+read the terminal itself (a probe, a foreground program, the way out) first
+waits for the writer (`term_out::drain`).
+
+<!-- SPYC-TRAP: restore-write-never-waits -->
+The SIGTERM/SIGHUP teardown (`signal_terminate`, `src/terminal.rs`) writes its
+restore through a descriptor of its own on the terminal, opened non-blocking
+(`RESTORE_OUT`), never standard output. A terminal that has stopped reading
+takes what fits, and the handler goes on to its `_exit`. Written to standard
+output, the handler waited in the write with the process's end pending, so a
+takeover's SIGTERM never ended a `spyc attach` whose SSH client had stalled
+(#2189). The descriptor is opened again by the terminal's path rather than
+flagged in place: standard output's description is the login shell's too,
+and a shell handed a non-blocking terminal fails its reads.
+
 ## No live cursor reads (the SSH rule)
 
 <!-- SPYC-TRAP: cursor-read-ssh -->
@@ -1439,7 +1467,9 @@ wait for minutes, the client it listed can leave meanwhile, and its pid can
 then be any process of the user's (D3 of the 3.0 review). A pid names the
 jar's client only while the jar names it, so the jar is asked on each side of
 reading the pid's start time, and the start time is read again just before
-the signal; a process gone by then is not signalled.
+the signal; a process gone by then is not signalled. A client the jar still
+names `TERM_GRACE` after its SIGTERM is sent SIGKILL by the same check: the
+session is taken back from a client that doesn't let go (#2189).
 
 <!-- SPYC-TRAP: move-saved-before-release -->
 `:detach project` (`src/app/project_move.rs`) saves the project it moves as a

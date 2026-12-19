@@ -34,7 +34,7 @@ fn wrap(inner: &str, in_tmux: bool) -> String {
 }
 
 fn emit(bytes: &str) -> io::Result<()> {
-    let mut out = io::stdout();
+    let mut out = crate::term_out::TermOut::default();
     out.write_all(bytes.as_bytes())?;
     out.flush()
 }

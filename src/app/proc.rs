@@ -532,6 +532,8 @@ fn paint_subshell_banner(terminal: &Tui) {
         let _ = stdout.flush();
     }
     let _ = crate::term_title::set(subshell_banner::MARKER);
+    // In the terminal before the shell writes there.
+    crate::term_out::drain();
 }
 
 /// Whether the input reader passes `ev` to the loop: everything but a
@@ -678,7 +680,50 @@ impl super::App {
         foreground_exec: &ForegroundExec,
     ) -> bool {
         let attached = self.settle_own_jar(terminal, foreground_exec);
-        self.settle_continued(terminal) || attached
+        let continued = self.settle_continued(terminal);
+        self.settle_frame_owed() || continued || attached
+    }
+
+    /// Whether this frame waits for the terminal to take the last one
+    /// (#2188): the loop draws nothing more while it is still writing, so a
+    /// terminal that stops reading holds the writer and never the loop.
+    /// The writer wakes the loop once it has written everything, and
+    /// [`Self::settle_frame_owed`] draws the screen as it is then. A full
+    /// repaint asked for waits with it, kept apart from `needs_full_repaint`:
+    /// there the loop's next top would take it as a new one and go round
+    /// without waiting, for as long as the terminal doesn't read.
+    pub(super) fn frame_waits(&mut self, pending_clear: bool) -> bool {
+        let waits = self.wake_when_written();
+        if waits {
+            self.view.frame_owed = true;
+            self.view.clear_owed |= pending_clear;
+        }
+        waits
+    }
+
+    /// Whether the terminal's writer still has bytes; if so, it wakes the
+    /// loop once it has written them all.
+    fn wake_when_written(&self) -> bool {
+        let wake = self.runtime.pane_wake_tx.clone();
+        crate::term_out::frame_waits(move || {
+            if let Some(wake) = wake {
+                let _ = wake.send(Message::Wake(Wake::Terminal));
+            }
+        })
+    }
+
+    /// A frame held for the terminal, now that it has taken everything
+    /// before it: whether there is one to draw, its full repaint with it.
+    /// While the writer still has bytes it is asked again to wake the loop:
+    /// its last wake may have gone before them (a mode, OSC 9, the bell or
+    /// OSC 52 handed over since), and nothing else would come for the frame.
+    fn settle_frame_owed(&mut self) -> bool {
+        if !self.view.frame_owed || self.wake_when_written() {
+            return false;
+        }
+        self.view.frame_owed = false;
+        self.view.needs_full_repaint |= std::mem::take(&mut self.view.clear_owed);
+        true
     }
 
     /// spyc was continued since the last pass, after a stop from outside it:

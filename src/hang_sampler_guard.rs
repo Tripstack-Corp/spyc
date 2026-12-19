@@ -47,7 +47,7 @@ const PARTS: [&str; 2] = ["hang guard", "not a verdict"];
 const INSTALL: &str = "install_hang_sampler();";
 
 /// How many hang guards there are, outside [`EXEMPT`].
-const SITES: usize = 24;
+const SITES: usize = 25;
 
 /// Files that name a hang guard's words without being one: the sampler looks
 /// for them, `deadline_guard` says them in its advice and checks
