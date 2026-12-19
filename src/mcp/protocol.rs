@@ -9,6 +9,7 @@ use crate::mcp_cmd::{McpCommand, McpRequest, McpResponse};
 
 mod commands;
 mod control;
+mod pane_info;
 use commands::{
     create_worktree_command, register_scope_command, report_status_command,
     wait_for_scope_clear_command,
@@ -652,6 +653,7 @@ fn handle_tools_call(
                 Err(msg) => send_tool_error(w, id, &format!("list_worktrees timed out: {msg}")),
             }
         }
+        "get_pane_info" => pane_info::get_pane_info(w, id, args, cmd_tx, caller),
         "git_status" => {
             let root = match effective_root(args, ctx_path) {
                 Ok(r) => r,
