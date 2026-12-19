@@ -117,11 +117,7 @@ impl Conn {
     /// lease is read on: only its reader ends it, at the end of what the
     /// owner sent (R21). Any other is shut both ways, so its reader ends too.
     pub(crate) fn close(&self) {
-        self.closed.store(true, Ordering::SeqCst);
-        let mut out = self.outbox.lock().unwrap_or_else(PoisonError::into_inner);
-        out.frames.clear();
-        out.bytes = 0;
-        drop(out);
+        self.stop_writing();
         // SPYC-TRAP(owner-read-to-its-end): the jar never shuts the reading
         // half of an owner's connection; on macOS that discards what the
         // owner sent and the jar hasn't read.
@@ -132,6 +128,53 @@ impl Conn {
         };
         let _ = self.sock.shutdown(how);
     }
+
+    /// [`Conn::close`] for an owner's connection a detach has let go
+    /// (`conn::release`): shut both ways, but only once its reader has read
+    /// what the owner sent before, so an ack of the exit waiting there is
+    /// still taken (#2082). With nothing unread it is shut both ways at once.
+    /// Otherwise its writing half goes first, so the owner sees the end, and
+    /// the reading half once the reader has read what waits, or at the jar's
+    /// deadline, which bounds an owner that goes on sending.
+    pub(crate) fn close_once_read(&self, shared: &Shared) {
+        // SPYC-TRAP(owner-read-to-its-end): on macOS a shutdown of the
+        // reading half discards what the jar hasn't read.
+        if unread(&self.sock) {
+            self.stop_writing();
+            let _ = self.sock.shutdown(std::net::Shutdown::Write);
+            let until = Instant::now() + shared.cfg.deadline;
+            // Looked at under the state's lock, which the reader takes to
+            // wake this wait after each frame it reads from a connection let
+            // go, so no read falls between the look and the wait.
+            let mut st = shared.lock();
+            while unread(&self.sock) {
+                let left = until.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    break;
+                }
+                st = shared
+                    .cv
+                    .wait_timeout(st, left)
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .0;
+            }
+            drop(st);
+        }
+        self.close();
+    }
+
+    /// The writer stops and what waits in the outbox is dropped.
+    fn stop_writing(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+        let mut out = self.outbox.lock().unwrap_or_else(PoisonError::into_inner);
+        out.frames.clear();
+        out.bytes = 0;
+    }
+}
+
+/// Whether bytes the peer sent wait unread in `sock`.
+fn unread(sock: &std::os::unix::net::UnixStream) -> bool {
+    rustix::io::ioctl_fionread(sock).is_ok_and(|n| n > 0)
 }
 
 #[cfg(test)]
