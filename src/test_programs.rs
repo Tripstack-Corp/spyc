@@ -121,9 +121,12 @@ pub fn numbered_lines(n: u32) -> String {
 /// Prints `LINE-1` to `LINE-{n/2}`, waits for `go` as [`held_until`]
 /// does, prints the rest to `LINE-{n}` 5 ms apart, so a test acts while
 /// they come, then `DONE-LOOP`, and copies its input nowhere until it ends.
+/// Its terminal passes each line on as written, ending in a bare newline
+/// (`stty -opost`): a macOS terminal read slowly sometimes sends twice the
+/// carriage return it adds before a newline.
 pub fn prints_lines_held_halfway(n: u32, go: &Path) -> String {
     capped(&format!(
-        "i=0; while [ $i -lt {half} ]; do i=$((i+1)); echo LINE-$i || exit 1; done; {wait}; \
+        "stty -opost; i=0; while [ $i -lt {half} ]; do i=$((i+1)); echo LINE-$i || exit 1; done; {wait}; \
          while [ $i -lt {n} ]; do i=$((i+1)); echo LINE-$i || exit 1; sleep 0.005; done; \
          echo DONE-LOOP || exit 1; exec cat >/dev/null",
         half = n / 2,

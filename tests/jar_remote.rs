@@ -252,10 +252,13 @@ impl Drop for Attached {
     }
 }
 
-/// What an owner or a reader has read: the output's bytes, and every gap.
+/// What an owner or a reader has read: the output's bytes, each frame's at
+/// its offset; each `Output` frame's offset and length, in the order they
+/// came; and every gap.
 #[derive(Default)]
 struct Seen {
     text: Vec<u8>,
+    frames: Vec<(u64, usize)>,
     gaps: Vec<(u64, u64)>,
 }
 
@@ -263,6 +266,94 @@ impl Seen {
     fn shows(&self, needle: &str) -> bool {
         String::from_utf8_lossy(&self.text).contains(needle)
     }
+
+    /// Whether `needle` shows, or a frame came out of place, which the
+    /// caller reports: a skipped byte could keep `needle` from ever showing.
+    fn shows_or_misplaced(&self, needle: &str) -> bool {
+        self.shows(needle) || !self.out_of_place(0).is_empty()
+    }
+
+    /// Put `bytes` at `offset`, where the jar says they go, whatever came
+    /// before them.
+    fn place(&mut self, offset: u64, bytes: &[u8]) {
+        let at = usize::try_from(offset).unwrap();
+        let end = at + bytes.len();
+        if self.text.len() < end {
+            self.text.resize(end, 0);
+        }
+        self.text[at..end].copy_from_slice(bytes);
+        self.frames.push((offset, bytes.len()));
+    }
+
+    /// Each frame that doesn't begin where the one before it ended (the
+    /// first: at `from`), with its number in arrival order, its offset and
+    /// length, and where it should have begun. A repeat begins before that,
+    /// a skip after it.
+    fn out_of_place(&self, from: u64) -> Vec<(usize, u64, usize, u64)> {
+        let mut due = from;
+        let mut out = Vec::new();
+        for (i, &(offset, len)) in self.frames.iter().enumerate() {
+            if offset != due {
+                out.push((i, offset, len, due));
+            }
+            due = offset + u64::try_from(len).unwrap();
+        }
+        out
+    }
+
+    /// The frames that came around the one holding byte `at` (number in
+    /// arrival order, offset, length).
+    fn frames_around(&self, at: usize) -> Vec<(usize, u64, usize)> {
+        let at = u64::try_from(at).unwrap();
+        let hit = self
+            .frames
+            .iter()
+            .position(|&(o, n)| o <= at && at < o + u64::try_from(n).unwrap())
+            .unwrap_or(self.frames.len());
+        self.frames
+            .iter()
+            .enumerate()
+            .skip(hit.saturating_sub(3))
+            .take(7)
+            .map(|(i, &(o, n))| (i, o, n))
+            .collect()
+    }
+}
+
+/// Where `got` first differs from `want`, or ends before it: `None` when
+/// it starts with all of it.
+fn first_difference(got: &[u8], want: &[u8]) -> Option<usize> {
+    got.iter()
+        .zip(want)
+        .position(|(g, w)| g != w)
+        .or_else(|| (got.len() < want.len()).then_some(got.len()))
+}
+
+/// What a replay that differs from `want` at byte `at` shows there: its
+/// bytes and the wanted ones around it, the frames around it, and what the
+/// owner read at that offset from the same log.
+fn replay_differs(replayed: &Seen, owner: &Seen, want: &[u8], at: usize) -> String {
+    let around = |bytes: &[u8]| {
+        let from = at.saturating_sub(120).min(bytes.len());
+        String::from_utf8_lossy(&bytes[from..(at + 200).min(bytes.len())]).into_owned()
+    };
+    let owner_read = match (owner.text.get(at), replayed.text.get(at)) {
+        (Some(o), Some(r)) if o == r => "the same byte".to_string(),
+        (Some(o), _) => format!("{:?}", char::from(*o)),
+        (None, _) => "nothing that far".to_string(),
+    };
+    format!(
+        "the replay lost or broke lines: {} bytes, LINE-1..2000 {}; first differs at byte {at}, \
+         frames around it (number, offset, length) {:?} of {}; the owner read {owner_read} there.\n\
+         replay from byte {}: {:?}\nwanted:            {:?}",
+        replayed.text.len(),
+        want.len(),
+        replayed.frames_around(at),
+        replayed.frames.len(),
+        at.saturating_sub(120),
+        around(&replayed.text),
+        around(want),
+    )
 }
 
 /// Read output on `client`, acknowledging it, until `done` holds.
@@ -279,7 +370,7 @@ fn read_until(client: &mut Client, read: &mut Seen, done: impl Fn(&Seen) -> bool
         });
         match client.recv(Duration::from_millis(200)).expect("recv") {
             Some(Msg::Output { offset, bytes }) => {
-                read.text.extend_from_slice(&bytes);
+                read.place(offset, &bytes);
                 let next = offset + u64::try_from(bytes.len()).unwrap();
                 client.send(&Msg::Ack { offset: next }).expect("ack");
             }
@@ -411,10 +502,19 @@ fn the_link_killed_mid_output_loses_nothing() {
     let (mut owner, _) = connect(&near, Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     let mut read = Seen::default();
-    read_until(&mut owner, &mut read, |r| r.shows("LINE-1000\r\n"));
+    read_until(&mut owner, &mut read, |r| {
+        r.shows_or_misplaced("LINE-1000\n")
+    });
 
     std::fs::write(&half, "").unwrap();
-    read_until(&mut owner, &mut read, |r| r.shows("LINE-1001\r\n"));
+    read_until(&mut owner, &mut read, |r| {
+        r.shows_or_misplaced("LINE-1001\n")
+    });
+    assert_eq!(
+        read.out_of_place(0),
+        [],
+        "the jar skipped, repeated or reordered bytes to its owner"
+    );
     host.kill_link();
     let mut patience = Patience::new("the owner's connection to end with the link");
     while owner.recv(Duration::from_millis(200)).is_ok() {
@@ -436,21 +536,29 @@ fn the_link_killed_mid_output_loses_nothing() {
     let (mut reader, welcome) = connect(&near, Role::Reader);
     reader.send(&Msg::Replay { from: 0 }).expect("replay");
     let mut replayed = Seen::default();
-    read_until(&mut reader, &mut replayed, |r| r.shows("DONE-LOOP"));
+    read_until(&mut reader, &mut replayed, |r| {
+        r.shows_or_misplaced("DONE-LOOP")
+    });
     assert!(
         matches!(welcome, Msg::Welcome { base: 0, .. }),
         "the jar dropped history: {welcome:?}"
     );
     assert_eq!(replayed.gaps, [], "the replay had gaps");
-    let text = String::from_utf8_lossy(&replayed.text);
+    assert_eq!(
+        replayed.out_of_place(0),
+        [],
+        "the jar's replay skipped, repeated or reordered bytes: each frame out of place \
+         (number in arrival order, offset, length, where it should have begun)"
+    );
     let want = (1..=2000).fold(String::new(), |mut want, i| {
-        let _ = write!(want, "LINE-{i}\r\n");
+        let _ = writeln!(want, "LINE-{i}");
         want
     });
+    let differs = first_difference(&replayed.text, want.as_bytes());
     assert!(
-        text.starts_with(&want),
-        "the replay lost or broke lines: {:?}",
-        String::from_utf8_lossy(&replayed.text[..replayed.text.len().min(300)])
+        differs.is_none(),
+        "{}",
+        replay_differs(&replayed, &read, want.as_bytes(), differs.unwrap_or(0))
     );
 }
 
