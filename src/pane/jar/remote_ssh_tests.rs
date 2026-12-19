@@ -110,6 +110,13 @@ fn a_remote_jar_starts_through_the_master_and_is_taken_back_through_the_forward(
     assert!(field(far, "owner").is_some_and(|o| o.starts_with("connected")));
     let program = field(far, "program_pid").expect("the program runs");
     assert_eq!(at.far.probe(&at.binary, &jar.socket).unwrap(), Probe::Held);
+    // Let go as a detach does: a dropped `Jarred` keeps its connection
+    // while its reader runs.
+    jarred
+        .signals
+        .as_ref()
+        .expect("the start owns its jar")
+        .close_and_wait(std::time::Instant::now() + Duration::from_secs(5));
     drop(jarred);
     let mut patience = crate::patience::Patience::new("the jar to hear its owner go");
     while field(far, "owner").is_some_and(|o| o.starts_with("connected")) {
