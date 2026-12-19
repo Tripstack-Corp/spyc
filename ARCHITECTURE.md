@@ -1764,7 +1764,15 @@ setting alike: nothing decides what a build does by its version
   The picker's worker asks again while any jar doesn't answer
   (`Manifest::judge_asking_again`), for `ASK_AGAIN_FOR`, past the longest
   a live jar is silent: under load a jar misses one describe's wait and
-  answers the next. That clock bounds the asking and concludes nothing.
+  answers the next. That clock bounds the asking and concludes nothing,
+  and bounds all of it: another check starts only when one as long as the
+  last would end in time, and a session jar is asked once per check
+  however many of its files are there (#2245). Only a jar that may answer
+  later is waited for (`pane::jar::may_answer_later`): its lock is held,
+  or a connection to it isn't refused at once. A socket that refuses with
+  no lock held has no slow answer to wait for, so the picker doesn't wait
+  on it; refusal still isn't evidence that the jar is gone
+  (`jar-gone-on-evidence`), so it stays unanswered.
   A dead jar whose lock file a cleaner removed answers no differently, so the restore doesn't adopt the file either: like a
   project it couldn't open, the tab stays saved there for a later `-r`
   (the refuter's round 6). A jar any other live process owns that no
