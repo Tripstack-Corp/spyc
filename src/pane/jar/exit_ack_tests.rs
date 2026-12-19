@@ -86,6 +86,7 @@ mod checks {
                 replay_from: None,
                 exit_linger: Some(Duration::from_secs(3600)),
                 watch: None,
+                info: Vec::new(),
             }),
             record: None,
             record_process: None,

@@ -32,13 +32,15 @@ pub(super) struct CaptureStart {
 const END_WAIT: std::time::Duration = std::time::Duration::from_millis(250);
 
 impl App {
-    /// The host a capture of `cmd` in `dir` starts on, and the id of its
+    /// The host a capture of `cmd` in `dir` starts on, its jar `told` what it
+    /// holds ([`super::jar_info::capture_info`]), and the id of its
     /// jar's start when one is under way: with jars on, a stand-in while a
     /// worker starts its jar; otherwise its program on a PTY of spyc's.
     pub(super) fn capture_host(
         &mut self,
         cmd: &str,
         dir: &Path,
+        told: [(&str, &str); 3],
     ) -> anyhow::Result<(PtyHost, Option<u64>)> {
         let jars = self.state.active_project().config.pane.jars && !self.runtime.jarless.chosen;
         let env = self.state.active_project().env.pairs();
@@ -46,9 +48,10 @@ impl App {
             return Ok((spawn_capture(cmd, dir, None, &env)?, None));
         }
         let (cmd, dir) = (cmd.to_string(), dir.to_path_buf());
+        let told = told.map(|(k, v)| (k.to_string(), v.to_string())).to_vec();
         let place = self.runtime.jar_place.clone();
         let (host, id) =
-            self.start_on_worker(None, move || start_in_jar(&cmd, &dir, place, &env))?;
+            self.start_on_worker(None, move || start_in_jar(&cmd, &dir, place, (&env, told)))?;
         Ok((host, Some(id)))
     }
 
@@ -252,13 +255,14 @@ fn start_in_jar(
     cmd: &str,
     dir: &Path,
     place: Option<jar::Place>,
-    env: &[(String, String)],
+    (env, told): (&[(String, String)], spyc_jar::cli::Info),
 ) -> anyhow::Result<PtyHost> {
     // SPYC-TRAP(jar-off-the-loop): a capture's jar is asked for only on this
     // worker.
     let name = uuid::Uuid::now_v7().to_string();
     let mut spec = jar::spec_for(place, &name, None)?;
     spec.exit_linger = Some(spyc_jar::cli::UNTIL_READ);
+    spec.info = told;
     let host = spawn_capture(cmd, dir, Some(spec), env);
     // A test holds the start here, its jar owned and its program running,
     // the host not yet landed on the loop.

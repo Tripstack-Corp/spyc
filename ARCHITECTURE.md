@@ -1666,9 +1666,12 @@ setting alike: nothing decides what a build does by its version
   that connection last told it, so a rename reaches the jar however made. A
   tab demoted to a task keeps its jar, its connection moving with its
   `PtyHost`, and the jar hears `is` = `task`; promoted back, `pane`. A
-  running `!` capture's jar hears `capture`. The jar keeps them when its
-  owner goes: after a crash, `spyc --jars` (`jar::listing`, which only
-  reads) names an orphaned tab by them.
+  running `!` capture's jar hears `capture`; its start says `is`, `command`
+  and `label` already (#2230), since the capture's program runs from that
+  start's welcome, on a worker, and a spyc that ended before the start
+  landed would leave the jar told nothing, named by a directory. The jar
+  keeps them when its owner goes: after a crash, `spyc --jars`
+  (`jar::listing`, which only reads) names an orphaned tab by them.
 - **A `!` capture runs in a jar too** (S2c, `src/app/capture_starts.rs`),
   started off the loop as a tab's is: the capture opens on a stand-in host
   that prints nothing, and the jar's host takes its place when it lands, in

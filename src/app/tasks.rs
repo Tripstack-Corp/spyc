@@ -208,7 +208,11 @@ impl App {
         dir: &std::path::Path,
     ) {
         let title = format!("! {title_cmd}");
-        match self.capture_host(expanded, dir) {
+        match self.capture_host(
+            expanded,
+            dir,
+            super::jar_info::capture_info(cmd_display, &title),
+        ) {
             Ok((host, jar_start)) => {
                 // MVU Phase 3c: install the capture's channel wake (a generic
                 // SinkOutput edge — the loop re-scans on it). Survives the
