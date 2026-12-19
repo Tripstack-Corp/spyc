@@ -287,7 +287,8 @@ pub(super) fn binds(msg: &Value) -> bool {
 /// to its `initialize` negotiated.
 #[derive(Default)]
 pub(super) struct Binding {
-    /// The session's answered `initialize`, asking for the negotiated version.
+    /// The session's answered `initialize`, asking for the negotiated version,
+    /// or one let go unanswered, as sent.
     initialize: Option<String>,
     /// What else binds it: `notifications/initialized`.
     after: Vec<String>,
@@ -320,8 +321,17 @@ impl Binding {
         self.initialize = Some(asking.unwrap_or_else(|| initialize.to_owned()));
     }
 
+    /// Keep `initialize`, as the agent sent it, when its wait ran out with
+    /// none answered before it: its spyc may answer it late and bind the
+    /// session, so a follow replays it as an answered one (#2235).
+    pub(super) fn let_go(&mut self, initialize: &str) {
+        if self.initialize.is_none() {
+            self.initialize = Some(initialize.to_owned());
+        }
+    }
+
     /// What a follow replays, in order: `initialize`, then what came after
-    /// it; nothing before an `initialize` was answered.
+    /// it; nothing before an `initialize` was answered or let go.
     fn replay(&self) -> impl Iterator<Item = &String> {
         let after = self.initialize.is_some().then_some(&self.after);
         self.initialize.iter().chain(after.into_iter().flatten())
