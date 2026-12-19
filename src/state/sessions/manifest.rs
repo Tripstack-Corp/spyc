@@ -353,16 +353,22 @@ fn handover_held(dir: &std::path::Path, id: u64) -> bool {
 
 /// What `judge` says, asked again as [`Manifest::judge_asking_again`] asks:
 /// `elapsed` reads the time since the asking began, `sleep` waits between
-/// checks.
+/// checks. Another check starts only when one as long as the last would end
+/// within `ASK_AGAIN_FOR`, so that clock bounds the whole wait (#2245).
 fn asking_again(
     mut judge: impl FnMut() -> Judged,
     elapsed: impl Fn() -> std::time::Duration,
     mut sleep: impl FnMut(std::time::Duration),
 ) -> Judged {
-    use crate::pane::jar::{ASK_AGAIN_EVERY, ASK_AGAIN_FOR};
+    use crate::pane::jar::{ASK_AGAIN_EVERY, ASK_AGAIN_FOR, may_answer_later};
     loop {
+        let began = elapsed();
         let judged = judge();
-        if judged.taken.is_some() || judged.unanswered.is_empty() || elapsed() >= ASK_AGAIN_FOR {
+        let took = elapsed().saturating_sub(began);
+        let again = judged.taken.is_none()
+            && judged.unanswered.iter().any(|s| may_answer_later(s))
+            && elapsed() + ASK_AGAIN_EVERY + took <= ASK_AGAIN_FOR;
+        if !again {
             return judged;
         }
         sleep(ASK_AGAIN_EVERY);
@@ -567,9 +573,10 @@ impl Manifest {
     /// answer, for as long as a live jar can be silent
     /// (`pane::jar::ASK_AGAIN_FOR`): a jar starved under load misses one
     /// describe's wait and answers a later one (#2225). That clock bounds
-    /// the asking and concludes nothing: what still hasn't answered is
-    /// left unanswered. A session another spyc has isn't asked again. Off
-    /// spyc's loop only.
+    /// the whole asking and concludes nothing: what still hasn't answered is
+    /// left unanswered. A session another spyc has isn't asked again, nor
+    /// one whose silent jars all refuse at once with no lock held
+    /// (`pane::jar::may_answer_later`, #2245). Off spyc's loop only.
     pub fn judge_asking_again(&self, around: Around<'_>) -> Judged {
         let began = std::time::Instant::now();
         asking_again(

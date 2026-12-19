@@ -239,7 +239,9 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   opens, and a row says `checking` until they answer; picking it then waits
   for them, saying so, while the picker stays drawn. A jar slow to answer,
   as on a busy machine, is asked again for up to 20 seconds while the row
-  still says `checking`. One that still doesn't answer is left alone: its
+  still says `checking`. A jar whose socket turns the picker away at once,
+  with nothing there to hold its lock, isn't waited for. One that still
+  doesn't answer is left alone: its
   row says `no answer`, and restoring the session leaves that tab out
   rather than take its jar or start it again. The restore is then a copy,
   and the session keeps that tab saved, so a later `spyc -r` can try it

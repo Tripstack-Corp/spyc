@@ -136,7 +136,7 @@ use session::LINK_WAIT;
 pub use snapshots::{SnapshotSink, Snapshotter};
 pub use take::{
     ASK_AGAIN_EVERY, ASK_AGAIN_FOR, NoJarToTake, NoToken, OtherSpyc, Owned, OwnedElsewhere,
-    held_says, owned, owned_elsewhere_now, take_back_found_ended, took_over_from,
+    held_says, may_answer_later, owned, owned_elsewhere_now, take_back_found_ended, took_over_from,
 };
 pub use tokens::{
     give_back_all as give_back_tokens, known as token_known, take_notes as take_token_notes,
