@@ -487,9 +487,15 @@ impl Read for By<'_> {
     }
 }
 
-/// Spawn the program and serve the socket until the jar ends. Never returns
-/// on success: the reaper ends the process.
-pub fn run(cfg: Config, listener: UnixListener, token: Vec<u8>) -> anyhow::Result<()> {
+/// Spawn the program and serve the socket until the jar ends, holding
+/// `told`, what its start says it holds. Never returns on success: the
+/// reaper ends the process.
+pub fn run(
+    cfg: Config,
+    listener: UnixListener,
+    token: Vec<u8>,
+    told: crate::cli::Info,
+) -> anyhow::Result<()> {
     let (master, child_pid, pending) = if cfg.start_on_owner.is_some() {
         let (master, slave) = crate::pty::open(&cfg)?;
         (master, 0, Some(slave))
@@ -497,7 +503,7 @@ pub fn run(cfg: Config, listener: UnixListener, token: Vec<u8>) -> anyhow::Resul
         let (master, pid) = crate::pty::spawn(&cfg)?;
         (master, pid, None)
     };
-    let state = State {
+    let mut state = State {
         log: Log {
             events: VecDeque::new(),
             next_seq: 0,
@@ -522,6 +528,13 @@ pub fn run(cfg: Config, listener: UnixListener, token: Vec<u8>) -> anyhow::Resul
         token,
         info: Vec::new(),
     };
+    // What its start says it holds, as an owner's `SetInfo` would set it:
+    // known before any owner comes, so before its program can run (#2230).
+    for (key, value) in told {
+        if crate::state::pair_fits(&state.info, &key, &value).is_ok() {
+            conn::set_info(&mut state, &key, &value);
+        }
+    }
     let ready = prepare(
         cfg,
         state,

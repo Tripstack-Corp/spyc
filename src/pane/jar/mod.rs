@@ -306,6 +306,7 @@ fn spec_in(place: Place, tab: &str, restoring: Option<&crate::state::sessions::S
         replay_from: None,
         exit_linger: None,
         watch: None,
+        info: Vec::new(),
     };
     match restoring {
         Some(saved) => spec.restoring(saved),
@@ -338,6 +339,10 @@ pub struct Spec {
     /// The starting tab's stand-in: a jar taken back is waited for only
     /// while the tab wants it, and says on its screen what it waits for.
     pub watch: Option<Watch>,
+    /// What the jar holds, as [`Signals::tell`] would tell it, said in its
+    /// start: the jar knows it before its program can run, so a spyc that
+    /// ends before telling it leaves it named (#2230).
+    pub info: spyc_jar::cli::Info,
 }
 
 impl Spec {
@@ -683,6 +688,18 @@ fn no_jar_to_take(spec: &Spec) -> anyhow::Error {
     }
 }
 
+/// What a jar's start writes on its standard input: `start`, then what the
+/// jar holds, `told`, when there is any, so the jar knows it before its
+/// program runs (#2230). A jar of an older build reads past it.
+fn start_bytes(start: &spyc_jar::cli::Start, told: &spyc_jar::cli::Info) -> Vec<u8> {
+    let bytes = start.encode();
+    if told.is_empty() {
+        bytes
+    } else {
+        [bytes, spyc_jar::cli::Start::info_bytes(told)].concat()
+    }
+}
+
 /// Start a jar running `argv` in `cwd` at `rows` x `cols`, with `env` added
 /// to spyc's own, and take it as its owner.
 ///
@@ -733,9 +750,8 @@ pub fn spawn(
         hold: Some(place.hold),
         exit_linger: spec.exit_linger,
         argv: argv.to_vec(),
-    }
-    .encode();
-    let input = match crate::child_io::input(&input) {
+    };
+    let input = match crate::child_io::input(&start_bytes(&input, &spec.info)) {
         Ok(input) => input,
         Err(e) => {
             tokens::forget(place, &socket);
