@@ -72,7 +72,7 @@ pub(super) fn detach_owner(shared: &Arc<Shared>) -> std::io::Result<()> {
         }
         owner_leaves(&shared, owner, OwnerLeft::Detached);
         release(&shared, owner);
-        conn.close();
+        conn.close_once_read(&shared);
     })
     .map(drop)
 }
@@ -150,6 +150,11 @@ pub(super) fn run_conn(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>) {
         // has begun arrives whole by its deadline (`frame_reads`).
         let mut frame = frame_reads(shared, conn);
         let read = proto::read_msg(&mut frame);
+        // A detach waiting to shut a connection it let go looks again at what
+        // is unread (`Conn::close_once_read`).
+        if owner && conn.released.load(Ordering::SeqCst) {
+            shared.wake();
+        }
         // Any whole frame is word from the owner, one of a kind the jar
         // doesn't know included (#1789), and keeps its lease. A lookup's
         // deadline is for its one question, which no frame moves. A read
@@ -196,6 +201,10 @@ pub(super) fn run_conn(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>) {
         if matches!(act(shared, id, conn, msg), Next::End) {
             break;
         }
+    }
+    // An owner's reader has stopped reading: every frame it read is acted on.
+    if owner {
+        crate::pause::at("owner-read-ended");
     }
     // SPYC-TRAP(jar-owner-gone-before-its-end): an owner's lease goes before its
     // client can see its connection end; a successor or a lookup that comes

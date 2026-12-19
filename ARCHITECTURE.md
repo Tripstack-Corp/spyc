@@ -2133,7 +2133,11 @@ setting alike: nothing decides what a build does by its version
   connection (`Conn::close`), which drops what waits in it and shuts only
   its writing half, so the owner sees the end. The jar never shuts the
   reading half of a connection holding the lease: on macOS that discards
-  what the owner sent and the jar hasn't read. When the lease goes, the
+  what the owner sent and the jar hasn't read. A connection a detach has
+  let go is shut both ways, so the jar reads no more of it, but only once
+  its reader has read what waits unread (`Conn::close_once_read`): until
+  then only its writing half is shut, so an ack of the exit the owner sent
+  ahead of the close is still taken (#2082). When the lease goes, the
   program is handed what it takes at once of the input that owner sent, and
   what it isn't taking goes with the owner, the chunk the input's writer
   holds included (`Shared::drop_input`). A connection whose writer has
