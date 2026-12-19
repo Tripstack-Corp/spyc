@@ -183,11 +183,14 @@ fn reader_panicked(a: &mut Spyc) {
 /// running in the foreground: its jar is left running too. A saved session
 /// names no capture, so `spyc -r` takes back the tabs, and the capture's jar
 /// is among the jars no spyc owns it then offers, named by its command, and
-/// taken back as a background task.
+/// taken back as a background task. #2230: the panic comes while the
+/// capture's start, its jar owned and its program running, stands on its
+/// worker before it lands on the loop (`capture.jar-started`): the jar knows
+/// what it holds from its start, never only once the loop tells it.
 #[test]
 fn an_input_reader_panic_leaves_a_captures_jar_running() {
     let _turn = Turn::take();
-    let world = World::new();
+    let (world, landing) = World::pausing_spyc_at("capture.jar-started");
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
     let (mut a, tabs) = plain_with(&world, false, &[("SPYC_PANIC_AT", "tui.input")]);
     let pid = a.pid();
@@ -225,6 +228,15 @@ fn an_input_reader_panic_leaves_a_captures_jar_running() {
         owners: Vec::new(),
     };
     every.jars.insert(capture.clone(), program);
+    let mut held = None;
+    eventually(
+        "the capture's start stands on its worker, not yet landed",
+        || {
+            held = held.take().or_else(|| opened_to_write(&landing));
+            held.is_some()
+        },
+        || a.tail(),
+    );
     a.type_keys(F12);
     reader_panicked(&mut a);
     eventually(
@@ -244,11 +256,28 @@ fn an_input_reader_panic_leaves_a_captures_jar_running() {
     };
     let back = bring_back(&world, &tabs, Back::Restore);
     let r = &back[0];
-    let offer = || squeezed(&r.text()).replace('\u{2502}', "");
+    // The offer, words run together, from its count to its question, which
+    // follows the names: once drawn so far, it names every jar it offers.
+    let offer = || {
+        let shown = squeezed(&r.text()).replace('\u{2502}', "");
+        let from = shown.find("jar(s)nospycowns")?;
+        let to = from + shown[from..].find("Restorethemhere")?;
+        Some(shown[from..to].to_string())
+    };
+    let mut offered = None;
     eventually(
-        "the -r spyc offers the capture's jar, named by its command",
-        || offer().contains("jar(s)nospycowns") && offer().contains("!echo$$$(pwd-P)"),
+        "the -r spyc offers the jars no spyc owns",
+        || {
+            offered = offer();
+            offered.is_some()
+        },
         || r.tail(),
+    );
+    let offered = offered.unwrap();
+    assert!(
+        offered.contains("!echo$$$(pwd-P)"),
+        "the -r spyc's offer doesn't name the capture's jar by its command, words run together: \
+         {offered:?}"
     );
     r.type_keys(b"r");
     wait_owned(&world, &[capture], r.pid());
