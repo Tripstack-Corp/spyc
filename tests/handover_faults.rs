@@ -574,8 +574,11 @@ fn terminal_reader(
     };
     let fd = master.as_raw_fd().expect("the PTY master's descriptor");
     // SAFETY: `fd` is the master's, open for as long as `master` is borrowed
-    // here; `dup` makes a descriptor this reader owns.
-    let own = rustix::io::dup(unsafe { std::os::fd::BorrowedFd::borrow_raw(fd) }).unwrap();
+    // here; the copy is this reader's own, closed on exec so that no process
+    // the test starts holds the master open.
+    let own =
+        rustix::io::fcntl_dupfd_cloexec(unsafe { std::os::fd::BorrowedFd::borrow_raw(fd) }, 0)
+            .unwrap();
     let timeout = rustix::event::Timespec::try_from(READ_POLL).unwrap();
     Box::new(move |buf| {
         loop {
