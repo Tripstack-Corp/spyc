@@ -1260,6 +1260,31 @@ Every child whose input or output a reader waits on the end of gets a file
 the same way (`claude mcp`, a store jar's `build-info`); `no_reader_waits_for_the_end_of_a_pipe_another_spawn_can_hold`
 guards it and names the exceptions.
 
+## A remote tab's jar is known by its token and instance
+
+A remote tab's jar (#2182, `pane::jar::remote`) runs on another host, and
+spyc reaches it through that host's one ssh connection. Its start goes through
+the connection to the far `spyc-jar --wire 1 --detach --env`, with the start
+on ssh's standard input, and the jar's `ready` line names its instance. A
+Unix-socket forward (`-O forward -L`) brings the jar's socket here, under
+`remote/` beside `jars/`, and spyc owns it through that forward as it owns a
+local jar. A saved session keeps the host, the far socket and the instance
+(`SavedTab::remote`). It keeps no pid: a pid of another host means nothing
+here, so a remote jar's welcome is read with pid 0. Nothing reads its process
+or signals it locally, and a save writes no `jar_socket` for it.
+
+A restore takes the jar back by the two things only it and this spyc hold. The
+jar checks the token, and `describe` through the forward repeats the instance.
+A jar that gives another instance is another jar: the tab is left detached,
+and nothing is taken or started. A forward to a socket with no jar behind it
+accepts and closes, as does one whose link is down, so a silence is no fact.
+The host's word on the jar's lock (`spyc-jar probe`) decides: `held` is
+asked again, `free` lets the tab start afresh on that host, and anything else
+leaves it detached. A record whose host this spyc has no connection to starts
+nothing anywhere. Each forward is named by 16 hex digits, as a local jar's
+socket is, so its token is swept, like a pane jar's, only by its socket, never
+as a gone session's.
+
 ## A jar's start is marked before the jar runs
 
 <!-- SPYC-TRAP: jar-start-marked-first -->
