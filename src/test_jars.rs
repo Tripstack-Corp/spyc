@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::OnceLock;
 
-use rustix::process::{Pid, Signal, kill_process_group};
+use rustix::process::{Pid, Signal, kill_process, kill_process_group};
 
 /// The process groups the children of `parent` lead: a jar's program leads
 /// its own, its terminal's session, and so does each helper an upgrade
@@ -83,25 +83,74 @@ fn ps_says(args: &[&str]) -> String {
     said
 }
 
-/// End `jar`, every process group its children lead, and `program`'s
-/// group when the test learned it. The jar goes first, so it starts nothing
-/// more; a stopped group is continued so it takes the kill. A jar already
-/// ended has no children left to find, so only `program` is ended then.
+/// End `jar`, every process group its children lead, and `program` when
+/// the test learned it. The jar goes first, with its own group, so it
+/// starts nothing more: a program its `pty-child` hasn't yet made lead a
+/// group of its own is in the jar's (#2201). A stopped group is continued
+/// so it takes the kill. A jar already ended has no children left to find,
+/// nor a group to trust its pid for, so only `program` is ended then.
 pub fn end_jar(jar: &mut Child, program: Option<u32>) {
-    let mut groups = match jar.try_wait() {
-        Ok(None) => groups_its_children_lead(jar.id()),
-        _ => Vec::new(),
+    let running = matches!(jar.try_wait(), Ok(None));
+    let groups = if running {
+        groups_its_children_lead(jar.id())
+    } else {
+        Vec::new()
     };
-    groups.extend(
-        program
-            .and_then(|p| i32::try_from(p).ok())
-            .and_then(Pid::from_raw),
-    );
+    if running {
+        let own = i32::try_from(jar.id())
+            .ok()
+            .and_then(Pid::from_raw)
+            .expect("a running child's pid");
+        ended_or_gone(
+            kill_process_group(own, Signal::KILL),
+            "the jar's group",
+            own,
+        );
+    }
     let _ = jar.kill();
     let _ = jar.wait();
+    if let Some(program) = program
+        .and_then(|p| i32::try_from(p).ok())
+        .and_then(Pid::from_raw)
+    {
+        signal_program(program, Signal::CONT);
+        signal_program(program, Signal::KILL);
+    }
     for group in groups {
-        let _ = kill_process_group(group, Signal::CONT);
-        let _ = kill_process_group(group, Signal::KILL);
+        ended_or_gone(
+            kill_process_group(group, Signal::CONT),
+            "a child's group",
+            group,
+        );
+        ended_or_gone(
+            kill_process_group(group, Signal::KILL),
+            "a child's group",
+            group,
+        );
+    }
+}
+
+/// Send `signal` to a jar's program `pid` and to the group it leads, for a
+/// test ending it however far its start has come. Until the jar's
+/// `pty-child` calls `setsid` no group bears its number, so the group's
+/// signal alone reaches nothing and the program runs on (#2201); once it
+/// has, the group holds what the program started.
+pub fn signal_program(pid: Pid, signal: Signal) {
+    ended_or_gone(kill_process(pid, signal), "the program", pid);
+    ended_or_gone(kill_process_group(pid, signal), "the program's group", pid);
+}
+
+/// Check a signal a test sent to end `what` (`pid`): it reached it, or
+/// found it gone already (`ESRCH`, no such process or group), and either is
+/// what ending it asks for. Any other refusal fails the test, or, in a test
+/// already failing, is said on its standard error.
+pub fn ended_or_gone(sent: rustix::io::Result<()>, what: &str, pid: Pid) {
+    match sent {
+        Ok(()) | Err(rustix::io::Errno::SRCH) => {}
+        Err(e) if std::thread::panicking() => {
+            eprintln!("ending {what} ({}) was refused: {e}", pid.as_raw_nonzero());
+        }
+        Err(e) => panic!("ending {what} ({}) was refused: {e}", pid.as_raw_nonzero()),
     }
 }
 
