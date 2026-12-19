@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use rustix::fs::{FileType, Mode, OFlags};
 use spyc_jar::store::Untrusted;
 
+mod creating;
 mod held_folder;
 mod linked;
 mod listed_times;
@@ -414,7 +415,7 @@ pub fn open_executable(path: &Path, more: OFlags) -> io::Result<std::fs::File> {
 
 fn open_as(path: &Path, more: OFlags, mode: Mode) -> io::Result<std::fs::File> {
     let (dir, name) = split(path, true)?;
-    let fd = match rustix::fs::openat(
+    let fd = match creating::openat(
         &dir,
         name,
         OFlags::CREATE
@@ -529,7 +530,7 @@ fn start_anew(
     more: OFlags,
     mode: Mode,
 ) -> io::Result<OwnedFd> {
-    let fd = rustix::fs::openat(
+    let fd = creating::openat(
         dir,
         name,
         OFlags::CREATE

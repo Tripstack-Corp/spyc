@@ -304,3 +304,43 @@ fn a_link_through_a_linked_folder_is_refused() {
         "a claimant's file that is a link was linked"
     );
 }
+
+/// #2186: creates of one new file at once each open it, as two spycs
+/// starting session jars at once each open the sessions' `starting.lock`.
+/// macOS tells an `openat` with `O_CREAT` that meets another create of the
+/// same new name `ENOENT`; Linux never does, so only macOS fails this
+/// without the fix.
+#[test]
+fn creates_of_one_new_file_at_once_each_open_it() {
+    use std::sync::{Arc, Barrier};
+    const AT_ONCE: usize = 4;
+    const ROUNDS: usize = 300;
+    let (_tmp, dir, _fd) = private_folder();
+    let barrier = Arc::new(Barrier::new(AT_ONCE));
+    let mut creates = Vec::with_capacity(AT_ONCE);
+    for _ in 0..AT_ONCE {
+        let (barrier, dir) = (Arc::clone(&barrier), dir.clone());
+        creates.push(std::thread::spawn(move || {
+            (0..ROUNDS)
+                .filter_map(|round| {
+                    barrier.wait();
+                    let path = dir.join(format!("starting-{round}.lock"));
+                    open_file(&path, OFlags::empty())
+                        .err()
+                        .map(|e| format!("round {round}: {e}"))
+                })
+                .collect::<Vec<_>>()
+        }));
+    }
+    let failed: Vec<String> = creates
+        .into_iter()
+        .flat_map(|create| create.join().unwrap())
+        .collect();
+    assert!(
+        failed.is_empty(),
+        "{} of {} creates of a new file failed, the first: {:?}",
+        failed.len(),
+        AT_ONCE * ROUNDS,
+        failed.iter().take(3).collect::<Vec<_>>()
+    );
+}
