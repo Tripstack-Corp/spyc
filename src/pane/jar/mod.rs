@@ -692,15 +692,15 @@ fn no_jar_to_take(spec: &Spec) -> anyhow::Error {
 }
 
 /// What a jar's start writes on its standard input: `start`, then what the
-/// jar holds, `told`, when there is any, so the jar knows it before its
-/// program runs (#2230). A jar of an older build reads past it.
+/// jar holds, `told`, so the jar knows it before its program runs (#2230); an
+/// older jar reads past it. Without `told` where it would pass the jar's
+/// `START_MAX`, as a long command said thrice can: `SetInfo` tells it later.
 fn start_bytes(start: &spyc_jar::cli::Start, told: &spyc_jar::cli::Info) -> Vec<u8> {
-    let bytes = start.encode();
-    if told.is_empty() {
-        bytes
-    } else {
-        [bytes, spyc_jar::cli::Start::info_bytes(told)].concat()
+    let (bytes, info) = (start.encode(), spyc_jar::cli::Start::info_bytes(told));
+    if told.is_empty() || (bytes.len() + info.len()) as u64 > spyc_jar::cli::START_MAX {
+        return bytes;
     }
+    [bytes, info].concat()
 }
 
 /// Start a jar running `argv` in `cwd` at `rows` x `cols`, with `env` added

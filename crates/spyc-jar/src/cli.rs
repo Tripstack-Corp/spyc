@@ -560,7 +560,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> anyhow::Result<Config> {
 
 /// The most a jar reads from its standard input: as much as `exec` takes on
 /// macOS.
-const START_MAX: u64 = 1 << 20;
+pub const START_MAX: u64 = 1 << 20;
 
 /// What a jar's starter writes to its standard input before closing it.
 #[derive(Debug, Clone, PartialEq, Eq)]
