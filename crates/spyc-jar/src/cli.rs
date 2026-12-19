@@ -6,7 +6,9 @@
 //! ([`Start`]), on standard input, not the command line, which `ps` shows
 //! everyone for the jar's whole life: a tab's command may carry a prompt. A
 //! starter may name the jar's first argument (`argv[0]`) as it likes, as spyc
-//! does with the program's name.
+//! does with the program's name. After its arguments, and the environment
+//! with `--env`, a start may say what the jar holds ([`Start::info_bytes`]),
+//! which a jar of an older build reads past.
 //!
 //! Options, which spyc leaves at their defaults: `--ring BYTES`,
 //! `--window BYTES`, `--deadline-ms N`, `--linger-ms N`,
@@ -180,7 +182,7 @@ fn run_jar(all: &[OsString]) -> anyhow::Result<()> {
             .into_iter()
             .filter(|f| f != ENV_FLAG && f != READY_FLAG),
     )?;
-    let (start, env) = read_start(with_env)?;
+    let (start, env, info) = read_start(with_env)?;
     let socket =
         std::env::current_dir().map_or_else(|_| start.socket.clone(), |d| d.join(&start.socket));
     // A start that fails once this process holds its socket's lock is
@@ -188,7 +190,7 @@ fn run_jar(all: &[OsString]) -> anyhow::Result<()> {
     // Only the lock's holder writes that record: a start that failed before,
     // as at a live jar's socket, would write into that jar's. A start that
     // found another jar answering there writes nothing either (`Answered`).
-    start_jar(cfg, start, env, ready).inspect_err(|e| {
+    start_jar(cfg, start, (env, info), ready).inspect_err(|e| {
         if crate::lock::taken()
             && !e.is::<Answered>()
             && socket.parent().is_some_and(|d| socket_dir(d).is_ok())
@@ -232,7 +234,7 @@ fn keep_children() {
 fn start_jar(
     mut cfg: crate::state::Config,
     start: Start,
-    env: Environment,
+    (env, info): (Environment, Info),
     ready: bool,
 ) -> anyhow::Result<()> {
     (cfg.socket, cfg.cwd, cfg.argv, cfg.env) = (start.socket, start.cwd, start.argv, env);
@@ -300,7 +302,7 @@ fn start_jar(
     if ready {
         say_ready(cfg.instance)?;
     }
-    jar::run(cfg, listener, start.token)
+    jar::run(cfg, listener, start.token, info)
 }
 
 /// The flag of a start that only starts the jar, through ssh (#2182).
@@ -558,7 +560,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> anyhow::Result<Config> {
 
 /// The most a jar reads from its standard input: as much as `exec` takes on
 /// macOS.
-const START_MAX: u64 = 1 << 20;
+pub const START_MAX: u64 = 1 << 20;
 
 /// What a jar's starter writes to its standard input before closing it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -637,7 +639,42 @@ impl Start {
     /// later build's, and read past.
     pub fn parse_with_env(input: &[u8]) -> anyhow::Result<(Self, Environment)> {
         let (start, after) = Self::parse_fields(input)?;
-        Ok((start, environment(&after)?))
+        Ok((start, environment(&after)?.0))
+    }
+
+    /// The start, its program's environment when `with_env` says it carries
+    /// one ([`Start::parse_with_env`]), and what the jar holds
+    /// ([`Start::info_bytes`]), which follows the arguments, or the
+    /// environment when there is one. A start without that is an older
+    /// build's, and holds nothing told; one whose pairs don't read is read
+    /// as one without them, since they only name what the jar holds.
+    pub fn parse_with_info(
+        input: &[u8],
+        with_env: bool,
+    ) -> anyhow::Result<(Self, Environment, Info)> {
+        let (start, after) = Self::parse_fields(input)?;
+        let (env, rest) = if with_env {
+            environment(&after)?
+        } else {
+            (Vec::new(), &after[..])
+        };
+        Ok((start, env, info(rest).unwrap_or_default()))
+    }
+
+    /// What a jar holds (`is`, `command`, `label`, …), as its owner would
+    /// tell it with `SetInfo`, for a start to carry so the jar knows it
+    /// before its program can run (#2230): how many pairs, then each key and
+    /// its value, each ended by a NUL, the count in decimal.
+    pub fn info_bytes(info: &[(String, String)]) -> Vec<u8> {
+        let mut out = info.len().to_string().into_bytes();
+        out.push(0);
+        for (k, v) in info {
+            for field in [k, v] {
+                out.extend_from_slice(field.as_bytes());
+                out.push(0);
+            }
+        }
+        out
     }
 
     /// What a start that carries its program's environment has after its
@@ -731,7 +768,7 @@ impl Start {
 /// environment, which other processes can read, and the program with it. A
 /// jar without them refuses to run: every client but a lookup would be
 /// refused.
-fn read_start(with_env: bool) -> anyhow::Result<(Start, Environment)> {
+fn read_start(with_env: bool) -> anyhow::Result<(Start, Environment, Info)> {
     use std::io::Read;
     // SPYC-TRAP(jar-token-stdin): never from argv or the environment, which
     // other processes, the jar's own program among them, can read.
@@ -743,12 +780,7 @@ fn read_start(with_env: bool) -> anyhow::Result<(Start, Environment)> {
     if buf.len() as u64 > START_MAX {
         bail!("spyc-jar: more than {START_MAX} bytes on stdin; refusing to run");
     }
-    if with_env {
-        Start::parse_with_env(&buf)
-    } else {
-        Start::parse(&buf).map(|start| (start, Vec::new()))
-    }
-    .context("spyc-jar: no start on stdin; refusing to run")
+    Start::parse_with_info(&buf, with_env).context("spyc-jar: no start on stdin; refusing to run")
 }
 
 /// The flag that says a start carries its program's environment after its
@@ -758,10 +790,13 @@ const ENV_FLAG: &str = "--env";
 /// A program's environment as a start carries it: each key and its value.
 pub type Environment = Vec<(OsString, OsString)>;
 
+/// What a jar holds as a start carries it: each key and its value.
+pub type Info = Vec<(String, String)>;
+
 /// The pairs [`Start::env_bytes`] wrote, from the fields after a start's
-/// arguments: a count, then that many `KEY=VALUE`; later fields are read
-/// past.
-fn environment(fields: &[&[u8]]) -> anyhow::Result<Environment> {
+/// arguments: a count, then that many `KEY=VALUE`; and the fields after
+/// them.
+fn environment<'a>(fields: &'a [&'a [u8]]) -> anyhow::Result<(Environment, &'a [&'a [u8]])> {
     use std::os::unix::ffi::OsStrExt;
     let [count, rest @ ..] = fields else {
         bail!("no environment after its arguments");
@@ -770,13 +805,13 @@ fn environment(fields: &[&[u8]]) -> anyhow::Result<Environment> {
         .ok()
         .and_then(|c| c.parse::<usize>().ok())
         .context("its environment's count isn't a number")?;
-    let Some(pairs) = rest.get(..count) else {
+    let Some((pairs, after)) = (count <= rest.len()).then(|| rest.split_at(count)) else {
         bail!(
             "{} environment pairs, not the {count} its count says",
             rest.len()
         );
     };
-    pairs
+    let env = pairs
         .iter()
         .map(|pair| {
             let Some(eq) = pair.iter().position(|&b| b == b'=').filter(|&at| at > 0) else {
@@ -786,6 +821,26 @@ fn environment(fields: &[&[u8]]) -> anyhow::Result<Environment> {
                 OsStr::from_bytes(&pair[..eq]).to_owned(),
                 OsStr::from_bytes(&pair[eq + 1..]).to_owned(),
             ))
+        })
+        .collect::<anyhow::Result<_>>()?;
+    Ok((env, after))
+}
+
+/// The pairs [`Start::info_bytes`] wrote, from the fields that hold them: a
+/// count, then that many keys and values, each text. `None` when there are
+/// none there, or they don't read; later fields are read past.
+fn info(fields: &[&[u8]]) -> Option<Info> {
+    let [count, rest @ ..] = fields else {
+        return None;
+    };
+    let count: usize = std::str::from_utf8(count).ok()?.parse().ok()?;
+    rest.get(..count.checked_mul(2)?)?
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|[k, v]| {
+            let text = |b: &[u8]| String::from_utf8(b.to_vec()).ok();
+            Some((text(k)?, text(v)?))
         })
         .collect()
 }
@@ -992,6 +1047,49 @@ mod tests {
         assert_eq!(Start::parse_with_env(&later).unwrap(), (sent.clone(), env));
         let none = [&sent.encode()[..], &Start::env_bytes(&[])].concat();
         assert_eq!(Start::parse_with_env(&none).unwrap(), (sent, Vec::new()));
+    }
+
+    /// #2230: a start says what its jar holds after its arguments, or after
+    /// the environment with `--env`, values as written; a jar of version 1
+    /// that reads no such pairs reads past them; a start with none, or with
+    /// pairs that don't read, holds nothing told; and fields after the pairs
+    /// are a later build's.
+    #[test]
+    fn a_start_says_what_its_jar_holds_after_its_arguments() {
+        let sent = start(&["/bin/sh", "-c", "exec cat"]);
+        let told: Info = vec![
+            ("is".into(), "capture".into()),
+            ("command".into(), "echo $$; exec cat".into()),
+            ("label".into(), String::new()),
+        ];
+        let pairs = Start::info_bytes(&told);
+        let bare = [&sent.encode()[..], &pairs].concat();
+        assert_eq!(
+            Start::parse_with_info(&bare, false).unwrap(),
+            (sent.clone(), Vec::new(), told.clone())
+        );
+        assert_eq!(Start::parse(&bare).unwrap(), sent, "read past");
+        let env: Environment = vec![("A".into(), "b".into())];
+        let with_env = [&sent.encode()[..], &Start::env_bytes(&env), &pairs].concat();
+        assert_eq!(
+            Start::parse_with_info(&with_env, true).unwrap(),
+            (sent.clone(), env.clone(), told.clone())
+        );
+        assert_eq!(
+            Start::parse_with_env(&with_env).unwrap(),
+            (sent.clone(), env),
+            "read past"
+        );
+        let later = [&bare[..], b"later\0"].concat();
+        assert_eq!(Start::parse_with_info(&later, false).unwrap().2, told);
+        for unread in [&b""[..], b"x\0", b"2\0is\0capture\0", b"1\0is\0\xff\0"] {
+            let grown = [&sent.encode()[..], unread].concat();
+            assert_eq!(
+                Start::parse_with_info(&grown, false).unwrap(),
+                (sent.clone(), Vec::new(), Vec::new()),
+                "{unread:?}"
+            );
+        }
     }
 
     /// An environment a start says it carries and doesn't, cut short, or

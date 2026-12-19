@@ -120,6 +120,7 @@ mod checks {
                     replay_from: None,
                     exit_linger: None,
                     watch: None,
+                    info: Vec::new(),
                 }),
                 record: None,
                 record_process: None,

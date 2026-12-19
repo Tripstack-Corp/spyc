@@ -1024,6 +1024,14 @@ Version 1's start flags from #2182, for a jar started on another host through
   `ready PID INSTANCE` (the jar's pid, and its instance as `describe` gives
   it) or `failed WHY`. It exits 0 when ready, else 1.
 
+After the arguments, or the environment with `--env`, a start may say what
+the jar holds (#2230): a count, NUL-ended, then that many keys and values,
+each NUL-ended, set as an owner's `set_info` would set them, before any owner
+comes. A `!` capture's start says `is`, `command` and `label`, so a spyc that
+ends before its loop tells the jar still leaves the jar named. A start that
+carries none, or pairs that don't read, holds nothing told; a jar of an
+older build reads past them.
+
 `spyc-jar probe SOCKET` prints `held` while a jar holds the socket's lock
 (R32b), `free` once its jar has gone, and `none` where no jar ever ran. It
 asks the lock, never a clock or the socket, so a busy jar reads as one.
