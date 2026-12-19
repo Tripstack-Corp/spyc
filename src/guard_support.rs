@@ -349,6 +349,12 @@ fn item_end(lines: &[&str], first: usize) -> Option<usize> {
     Some(lines.len())
 }
 
+/// Where the library's tests may include a file from outside `src/` by
+/// `#[path]` (`pane/jar/remote_ssh_tests.rs` takes the OpenSSH harness). A
+/// guard that reads `src/` gives [`test_module_files`] these too, so the
+/// declaration resolves; they are checked with `tests/`.
+pub const TESTS_COMMON: &str = "tests/common/";
+
 /// Every file of `sources` (repo-relative path, contents) that is compiled
 /// only under test because of where it is declared or how it opens: a `mod
 /// name;` under a test cfg ([`cfg_is_test`]), a file opening with

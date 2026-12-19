@@ -422,7 +422,13 @@ fn check_all(root: &str) -> (Vec<String>, usize, usize, usize) {
     let test_files = if root == "tests" {
         std::collections::BTreeSet::new()
     } else {
-        crate::guard_support::test_module_files(&sources, crate::size_guard::is_test_module)
+        let common = crate::size_guard::rust_sources(repo)
+            .into_iter()
+            .filter(|(p, _)| p.starts_with(crate::guard_support::TESTS_COMMON));
+        let resolvable: Vec<(String, String)> = sources.iter().cloned().chain(common).collect();
+        crate::guard_support::test_module_files(&resolvable, |p| {
+            !p.starts_with("tests/") && crate::size_guard::is_test_module(p)
+        })
     };
     let sources: Vec<&(String, String)> = sources
         .iter()
