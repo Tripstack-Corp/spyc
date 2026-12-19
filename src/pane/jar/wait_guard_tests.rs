@@ -27,7 +27,7 @@ mod checks {
     ];
 
     /// Waits asserted to outlast a parked jar, in `src/pane/jar/mod.rs`.
-    const OUTWAITS: [(&str, &str); 7] = [
+    const OUTWAITS: [(&str, &str); 8] = [
         ("src/pane/jar/mod.rs", "ADOPT_WAIT"),
         ("src/pane/jar/mod.rs", "ENDED_LOCK_WAIT"),
         ("src/pane/jar/mod.rs", "END_HELD_WAIT"),
@@ -35,10 +35,11 @@ mod checks {
         ("src/pane/jar/session.rs", "LINK_WAIT"),
         ("src/pane/jar/attach.rs", "TAKEOVER_WAIT"),
         ("src/pane/jar/mod.rs", "WRITE_STALL"),
+        ("src/pane/jar/take.rs", "ASK_AGAIN_FOR"),
     ];
 
     /// The rest, by file and name, with what running out costs.
-    const SHORTER: [(&str, &str, &str); 40] = [
+    const SHORTER: [(&str, &str, &str); 41] = [
         (
             "src/pane/jar/attach.rs",
             "TERM_GRACE",
@@ -189,6 +190,11 @@ mod checks {
             "src/pane/jar/take.rs",
             "LET_GO_RESTORING",
             "a restore's wait for a connection of this spyc's to go, past the jar's deadline for a silent owner: only the jar still saying so concludes, and a parked jar, silent, is asked again",
+        ),
+        (
+            "src/pane/jar/take.rs",
+            "ASK_AGAIN_EVERY",
+            "how often a judge of a saved session asks its jars again, not a wait: the wait is `ASK_AGAIN_FOR`",
         ),
         (
             "src/pane/jar/orphans.rs",

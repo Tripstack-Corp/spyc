@@ -287,6 +287,15 @@ pub enum Owned {
     Unanswered,
 }
 
+/// How long a judge of a saved session, off spyc's loop, asks its jars again
+/// while one that may be live doesn't answer (#2225): past the longest a live
+/// jar is silent, parked for an upgrade, so one starved under load answers
+/// within it. Running out concludes nothing: what still hasn't answered is
+/// left alone, and the restore says so.
+pub const ASK_AGAIN_FOR: Duration = Duration::from_secs(20);
+/// How often that judge asks them again.
+pub const ASK_AGAIN_EVERY: Duration = Duration::from_millis(500);
+
 /// What the jar at `socket` says of its owner ([`Owned`]).
 pub fn owned(socket: &Path) -> Owned {
     match holder(socket) {

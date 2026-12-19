@@ -108,7 +108,9 @@ pub struct Judged {
     pub held: HashSet<PathBuf>,
     /// The jars it names that may be live and didn't answer in time: nothing
     /// is concluded of them, so a restore neither takes nor starts them, and
-    /// keeps the file whole for a later restore to ask again.
+    /// keeps the file whole for a later restore to ask again. A session jar
+    /// by its name that didn't answer is here with every jar it names: its
+    /// spyc may be taking them (#2225).
     pub unanswered: HashSet<PathBuf>,
 }
 
@@ -481,13 +483,26 @@ impl Manifest {
         if self.running_in(sessions, own) {
             return Judged::running();
         }
-        if taken_on(false, self.pid, || {
-            crate::pane::jar::session::runs_spyc_named(sessions, &self.name, own)
-        }) {
-            return Judged {
-                taken: Some(Taken::SessionJar),
-                ..Judged::default()
-            };
+        if self.pid.is_none() {
+            use crate::pane::jar::session::{SpycNamed, runs_spyc_named};
+            match runs_spyc_named(sessions, &self.name, own) {
+                SpycNamed::Runs => {
+                    return Judged {
+                        taken: Some(Taken::SessionJar),
+                        ..Judged::default()
+                    };
+                }
+                // Whether its spyc runs isn't known, so neither is whether
+                // that spyc is taking the jars: each is left alone (#2225).
+                SpycNamed::Unanswered(socket) => {
+                    let jars = self.jar_sockets().map(Path::to_path_buf);
+                    return Judged {
+                        unanswered: std::iter::once(socket).chain(jars).collect(),
+                        ..Judged::default()
+                    };
+                }
+                SpycNamed::RunsNone => {}
+            }
         }
         let mut judged = Judged::default();
         if self.is_own(own) {
@@ -528,6 +543,27 @@ impl Manifest {
             judged.taken = Some(Taken::JarsHeld);
         }
         judged
+    }
+
+    /// [`Self::judge_in`], asked again while a jar that may be live doesn't
+    /// answer, for as long as a live jar can be silent
+    /// (`pane::jar::ASK_AGAIN_FOR`): a jar starved under load misses one
+    /// describe's wait and answers a later one (#2225). That clock bounds
+    /// the asking and concludes nothing: what still hasn't answered is
+    /// left unanswered. A session another spyc has isn't asked again. Off
+    /// spyc's loop only.
+    pub fn judge_asking_again(&self, around: Around<'_>) -> Judged {
+        let until = std::time::Instant::now() + crate::pane::jar::ASK_AGAIN_FOR;
+        loop {
+            let judged = self.judge_in(around);
+            if judged.taken.is_some()
+                || judged.unanswered.is_empty()
+                || std::time::Instant::now() >= until
+            {
+                return judged;
+            }
+            std::thread::sleep(crate::pane::jar::ASK_AGAIN_EVERY);
+        }
     }
 
     /// [`Self::judge_in`] when no jar needs asking: the session's spyc runs,
@@ -1356,6 +1392,30 @@ mod tests {
         assert!(
             !m.taken_in(&sessions, None),
             "a session jar holding only its program's exit runs no spyc to take the session"
+        );
+        // #2225: one that doesn't answer in time, as a jar starved under load
+        // misses a describe's wait, says nothing: the session isn't taken, and
+        // every jar it names is left alone with it.
+        let jar = said("pid")
+            .and_then(|p| p.parse::<i32>().ok())
+            .and_then(rustix::process::Pid::from_raw)
+            .unwrap();
+        rustix::process::kill_process(jar, rustix::process::Signal::STOP).unwrap();
+        let judged = m.judge_in(Around {
+            sessions: &sessions,
+            own: None,
+            saved: None,
+            all: &[],
+        });
+        rustix::process::kill_process(jar, rustix::process::Signal::CONT).unwrap();
+        assert_eq!(
+            judged.taken, None,
+            "a session jar that didn't answer was taken to run its spyc: {judged:?}"
+        );
+        assert!(
+            judged.unanswered.contains(&socket)
+                && m.jar_sockets().all(|s| judged.unanswered.contains(s)),
+            "a session jar that didn't answer left a jar of the session to be taken: {judged:?}"
         );
     }
 

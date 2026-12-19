@@ -135,8 +135,8 @@ pub use place::Place;
 use session::LINK_WAIT;
 pub use snapshots::{SnapshotSink, Snapshotter};
 pub use take::{
-    NoJarToTake, NoToken, OtherSpyc, Owned, OwnedElsewhere, held_says, owned, owned_elsewhere_now,
-    take_back_found_ended, took_over_from,
+    ASK_AGAIN_EVERY, ASK_AGAIN_FOR, NoJarToTake, NoToken, OtherSpyc, Owned, OwnedElsewhere,
+    held_says, owned, owned_elsewhere_now, take_back_found_ended, took_over_from,
 };
 pub use tokens::{
     give_back_all as give_back_tokens, known as token_known, take_notes as take_token_notes,
@@ -673,6 +673,7 @@ const _: () = {
     assert!(outwaits_a_parked_jar(WRITE_STALL));
     assert!(outwaits_a_parked_jar(LINK_WAIT));
     assert!(outwaits_a_parked_jar(TAKEOVER_WAIT));
+    assert!(outwaits_a_parked_jar(ASK_AGAIN_FOR));
     assert!(PING_EVERY.as_millis() < spyc_jar::limits::OWNER_DEADLINE.as_millis());
 };
 
