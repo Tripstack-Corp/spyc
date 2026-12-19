@@ -11,11 +11,14 @@
 //! one its tests make, so no fork holds a program open for writing. Outside
 //! tests nothing is held.
 //!
+//! The write side also covers a test's accept of a connection, so no process
+//! started meanwhile keeps the new end open ([`accept_unforked`], #2187).
+//!
 //! Nothing but the write or the start runs while the lock is held, so no
 //! lock order can invert: a holder waits on nothing in this process. A test
 //! hands its path, bytes or built command to [`write_file`],
 //! [`append_file`], [`write_program`], [`copy_program`], [`close_unforked`],
-//! [`spawn_on`] or a
+//! [`accept_unforked`], [`spawn_on`] or a
 //! [`Fork`] method, each argument made before the lock is taken; never a
 //! closure. [`writing`] and [`forking`] take one for spyc's own code alone, a
 //! closure that does the write or the start and nothing more (#1891: a
@@ -152,6 +155,35 @@ pub fn write_program(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> io::
 #[cfg(test)]
 pub fn close_unforked<T>(held: T) {
     writing(|| drop(held));
+}
+
+/// The next connection to `listener`, accepted while no process is started.
+/// macOS has no `accept4`: std's `accept` makes the new end close-on-exec a
+/// moment after the accept, and a process another thread starts in that
+/// moment keeps the end open for as long as it lives, so the connection
+/// never closes at every end (#2187). The wait for a connection takes no
+/// lock; only an accept that doesn't wait does.
+#[cfg(test)]
+pub fn accept_unforked(
+    listener: &std::os::unix::net::UnixListener,
+) -> io::Result<std::os::unix::net::UnixStream> {
+    use rustix::event::{PollFd, PollFlags, poll};
+    listener.set_nonblocking(true)?;
+    loop {
+        match poll(&mut [PollFd::new(listener, PollFlags::IN)], None) {
+            Ok(_) | Err(rustix::io::Errno::INTR) => {}
+            Err(e) => return Err(e.into()),
+        }
+        match writing(|| listener.accept()) {
+            Ok((conn, _)) => {
+                // macOS hands the listener's `O_NONBLOCK` on to the new end.
+                conn.set_nonblocking(false)?;
+                return Ok(conn);
+            }
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+            Err(e) => return Err(e),
+        }
+    }
 }
 
 /// portable-pty's start of `command` on the PTY whose slave is `slave`,
