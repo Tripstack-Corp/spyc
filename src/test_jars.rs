@@ -142,17 +142,29 @@ pub fn signal_program(pid: Pid, signal: Signal) {
 }
 
 /// Check a signal a test sent to end `what` (`pid`): it reached it, or
-/// found it gone already (`ESRCH`, no such process or group), and either is
-/// what ending it asks for. Any other refusal fails the test, or, in a test
-/// already failing, is said on its standard error.
+/// found it gone already, and either is what ending it asks for. Gone is no
+/// such process or group (`ESRCH`), or, on macOS, a refusal (`EPERM`) for a
+/// process or group of this user's whose every member is exiting or a
+/// zombie, as one is just after it took a kill: `pid` is then no live
+/// process. Any other refusal fails the test, or, in a test already
+/// failing, is said on its standard error.
 pub fn ended_or_gone(sent: rustix::io::Result<()>, what: &str, pid: Pid) {
     match sent {
         Ok(()) | Err(rustix::io::Errno::SRCH) => {}
+        Err(rustix::io::Errno::PERM) if !live(pid) => {}
         Err(e) if std::thread::panicking() => {
             eprintln!("ending {what} ({}) was refused: {e}", pid.as_raw_nonzero());
         }
         Err(e) => panic!("ending {what} ({}) was refused: {e}", pid.as_raw_nonzero()),
     }
+}
+
+/// Whether process `pid` runs and isn't ending, as `ps` says: neither a
+/// zombie (`Z`) nor exiting (`E`, macOS's), nor gone.
+fn live(pid: Pid) -> bool {
+    let said = ps_says(&["-o", "stat=", "-p", &pid.as_raw_nonzero().to_string()]);
+    let stat = said.trim();
+    !stat.is_empty() && !stat.starts_with(['Z', 'E'])
 }
 
 /// A jar a test started itself, ended with [`end_jar`] when the test is,
