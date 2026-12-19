@@ -430,9 +430,12 @@ impl App {
             // `wait_for_scope_clear` is intercepted + parked in
             // `drain_mcp_pending` (it can't reply inline), so it never reaches
             // here — answer defensively rather than panic if that ever changes.
-            McpCommand::WaitForScopeClear { .. } => McpResponse::Error {
-                message: "wait_for_scope_clear is handled by the loop's park path".into(),
-            },
+            // `get_pane_info` is answered off the loop by `route_mcp_request`.
+            McpCommand::WaitForScopeClear { .. } | McpCommand::GetPaneInfo { .. } => {
+                McpResponse::Error {
+                    message: "this call is answered before execute_mcp_command".into(),
+                }
+            }
             c @ (McpCommand::Bind { .. } | McpCommand::CallerContext { .. }) => {
                 self.answer_binding(c)
             }

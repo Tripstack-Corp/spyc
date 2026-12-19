@@ -14,6 +14,10 @@ pub const MAX_REPORT_TTL_MS: u64 = 300_000;
 pub const MAX_WAITING_TTL_MS: u64 = 3_600_000;
 /// Cap on a report's note, in columns.
 pub const REPORT_NOTE_CHARS: usize = 80;
+/// How long `get_pane_info` waits for its tabs' jars and processes to answer
+/// before it says a foreground isn't known yet. Under the socket's wait for the
+/// loop's reply, so the answer always arrives.
+pub const PANE_INFO_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// The state a `report_status` of `status` applies as (#1449 H11): `status`
 /// itself when this spyc knows it, Codex's question signals included, and
@@ -345,6 +349,12 @@ pub enum McpCommand {
     /// agent or the user may clean up a stale claim on someone else's behalf).
     /// No-op (not an error) if `id` doesn't match any live claim.
     ReleaseScope { id: u64 },
+    /// `get_pane_info` (#2244): what a tab of the caller's project runs, as
+    /// `:pane-info` shows it. The caller's own tab (the request's `pane_id`)
+    /// when this names none and `all` is false; the tab `pane_id` names; or
+    /// every tab of the project with `all`. Answered off the loop, once the
+    /// jars have answered or a bound has passed.
+    GetPaneInfo { pane_id: Option<String>, all: bool },
     /// P2: block until no *other* owner's `Merging` claim overlaps `paths`, or
     /// `timeout_ms` elapses. Same targeting as `RegisterScope` (`pane_id` →
     /// `pane` → focused) resolves the caller's owner key so its own claims never

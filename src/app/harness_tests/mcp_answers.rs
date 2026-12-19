@@ -221,6 +221,7 @@ fn every_answer_carries_text_spyc_did_not_write_cleaned() {
                     "create_worktree",
                     json!({"branch": format!("{HOSTILE_NAME}2")}),
                 ),
+                ("get_pane_info", json!({"all": true})),
             ],
         ));
         let pane = h.panes[0].clone();
@@ -253,6 +254,7 @@ fn every_answer_carries_text_spyc_did_not_write_cleaned() {
                 "list_scopes",
                 "navigate_to",
                 "create_worktree",
+                "get_pane_info",
                 "resources/read",
             ];
             if json.contains(&tool.as_str()) && !(answer.is_array() || answer.is_object()) {
