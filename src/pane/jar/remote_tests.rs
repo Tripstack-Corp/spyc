@@ -336,6 +336,25 @@ fn a_remote_start_records_its_jar_and_no_process() {
     nothing_started_here(&place);
 }
 
+/// A remote tab's host keeps its jar's record for a save, and names no
+/// process of its own for it: the save writes the record in place of a
+/// local socket and pid.
+#[test]
+fn a_remote_tabs_host_keeps_its_jars_record_and_no_process() {
+    let dir = TestDir::new("rk");
+    let far = Arc::new(FarHere::default());
+    let (place, at) = places(dir.path(), Arc::clone(&far));
+    let spec = spec(place, Some(at), None);
+    let jarred = started(&spec, "exec cat", dir.path()).unwrap();
+    let jar = jarred.remote.clone();
+    let host = crate::pane::pty_host::PtyHost::around_jar(jarred, (24, 80)).unwrap();
+    assert!(jar.is_some(), "the start made no record");
+    assert_eq!(host.remote_jar(), jar.as_ref(), "the host lost the record");
+    assert_eq!(host.jar_facts().process, None);
+    assert_eq!(host.jar_facts().program(), None);
+    assert_eq!(host.process_id(), None, "a far pid read as one of this host's");
+}
+
 /// A forward's name is 16 hex digits, as a pane jar's socket is, so the
 /// sweep of session tokens never takes its token; and it differs by host.
 #[test]
