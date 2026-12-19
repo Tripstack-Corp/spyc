@@ -43,6 +43,8 @@ use super::proc::ForegroundExec;
 use super::tasks::TaskStatus;
 use crate::Tui;
 use crate::handover_fault::{self, Point};
+use crate::pane::jar::session::Program;
+use crate::ui::color_depth::handed_on_env;
 use start_notes::HandoverNotes;
 
 /// A handover, left for `lib.rs` once the loop ends: the session is saved
@@ -216,7 +218,7 @@ impl App {
             .handover_starts
             .sender_waking(self.loop_waker(super::Wake::PaneStart));
         let (named, at, kept) = (name.clone(), exe.clone(), saved.clone());
-        let place = self.runtime.jar_place.clone();
+        let (place, depth) = (self.runtime.jar_place.clone(), self.view.color_depth);
         self.runtime.handover_state.stop = std::sync::Arc::default();
         self.runtime.handover_state.slow = false;
         let notes = HandoverNotes {
@@ -231,7 +233,7 @@ impl App {
                 let started = crate::pane::jar::session::start_noting(
                     place,
                     &named,
-                    handover_argv(&at, Some(kept.id())),
+                    Program(handover_argv(&at, Some(kept.id())), handed_on_env(depth)),
                     &cwd,
                     size,
                     notes,

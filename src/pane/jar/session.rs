@@ -572,7 +572,7 @@ pub fn start(
     cwd: &Path,
     size: (u16, u16),
 ) -> anyhow::Result<PathBuf> {
-    start_noting(place, name, argv, cwd, size, || {})
+    start_noting(place, name, Program(argv, Vec::new()), cwd, size, || {})
 }
 
 /// What a session jar's start tells, and asks, the one who asked for it
@@ -597,12 +597,16 @@ impl<F: FnMut()> StartNotes for F {
     }
 }
 
+/// What a session's own jar runs: its command line, and the variables set
+/// for the jar, and so for its program, over what it inherits from spyc.
+pub struct Program(pub Vec<String>, pub Vec<(&'static str, &'static str)>);
+
 /// [`start`], telling `notes` what the start waits for, so the user can be
 /// told, and asking it whether the user still waits.
 pub fn start_noting(
     place: Option<super::place::Place>,
     name: &str,
-    argv: Vec<String>,
+    program: Program,
     cwd: &Path,
     size: (u16, u16),
     notes: impl StartNotes,
@@ -611,14 +615,14 @@ pub fn start_noting(
         Some(place) => place,
         None => super::place::Place::for_this_user()?,
     };
-    start_in(&place, name, (argv, cwd), size, notes)
+    start_in(&place, name, (program, cwd), size, notes)
 }
 
 /// [`start`], with the jar and its directories `place` names.
 pub(super) fn start_in(
     place: &super::place::Place,
     name: &str,
-    (argv, cwd): (Vec<String>, &Path),
+    (Program(argv, env), cwd): (Program, &Path),
     (rows, cols): (u16, u16),
     mut notes: impl StartNotes,
 ) -> anyhow::Result<PathBuf> {
@@ -662,11 +666,14 @@ pub(super) fn start_in(
     let errors = crate::state::private::nameless_file().context("make the jar's error file")?;
     // Only its start and that file, of spyc's descriptors (#1614).
     let command = tied(
-        spyc_jar::spawn::Spawn::new(&binary)
-            .arg0(format!("spyc-jar {name}"))
-            .args(["--wire", &spyc_jar::proto::VERSION.to_string()])
-            .stdin(input)
-            .stderr(errors.try_clone().context("hand the jar its error file")?),
+        env.into_iter().fold(
+            spyc_jar::spawn::Spawn::new(&binary)
+                .arg0(format!("spyc-jar {name}"))
+                .args(["--wire", &spyc_jar::proto::VERSION.to_string()])
+                .stdin(input)
+                .stderr(errors.try_clone().context("hand the jar its error file")?),
+            |jar, (key, value)| jar.env(key, value),
+        ),
     );
     let mut jar = crate::fork_lock::forking(|| command.spawn())
         .with_context(|| format!("start {}", place.binary.display()))?;
@@ -1207,7 +1214,10 @@ mod tests {
             let started = start_in(
                 &place,
                 "CORIANDER_CLOVE",
-                (vec!["/bin/true".into()], runtime.path()),
+                (
+                    Program(vec!["/bin/true".into()], Vec::new()),
+                    runtime.path(),
+                ),
                 (24, 80),
                 || {},
             );
@@ -1245,7 +1255,10 @@ mod tests {
             let started = start_in(
                 &place,
                 "CORIANDER_CLOVE",
-                (vec!["/bin/true".into()], runtime.path()),
+                (
+                    Program(vec!["/bin/true".into()], Vec::new()),
+                    runtime.path(),
+                ),
                 (24, 80),
                 || {},
             );
@@ -1405,7 +1418,7 @@ mod tests {
             let started = start_in(
                 &place,
                 "CORIANDER_CLOVE",
-                (vec!["/bin/sh".into()], dir.path()),
+                (Program(vec!["/bin/sh".into()], Vec::new()), dir.path()),
                 (24, 80),
                 StopAfterLockedLooks(socket, 0),
             );

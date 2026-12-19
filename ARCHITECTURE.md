@@ -418,8 +418,12 @@ the input reader as keys), asked through tmux's passthrough (the terminal
 outside tmux answers for a tmux that may not draw 24-bit), and asked inside
 GNU screen, which passes a DCS's text to its terminal as it stands and renders
 no 24-bit SGR; `$STY`, `$TMUX` or a `TERM` of `screen…` or `tmux…` skips
-them. The answer is read once, at startup: a terminal that attaches later
-(`spyc attach`) keeps the depth the first one gave.
+them. The answer is read once, at startup, and `spyc attach` asks nothing:
+a terminal that attaches later keeps the depth the first one gave. The spyc
+a `^d` or `:detach project` starts in a session's own jar has no terminal
+to ask, so the spyc handing over passes its depth on as `COLORTERM=truecolor`
+in that jar's environment (`ui::color_depth::handed_on_env`); without it,
+an SSH login's session draws 256 from its first `^d` on.
 
 Distinct from that: `setup_terminal` / `resume_tui` emit a one-shot
 `Clear(ClearType::All)` (`\x1b[2J`) right after `EnterAlternateScreen`.
