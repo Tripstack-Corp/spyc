@@ -103,6 +103,8 @@ no flags and no per-project setup. The agent can then ask spyc:
   can't see.
 - **Git and worktrees** — status, log and diff in-process, plus worktree
   create/open/remove without ever shelling out to `git worktree`.
+- **What a tab runs** — `get_pane_info`: its command, its jar and the process
+  in front of its terminal, as `:pane-info` shows it.
 
 The handshake has to stay short, so the depth ships as an installable skill:
 

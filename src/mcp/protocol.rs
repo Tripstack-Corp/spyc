@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use crate::mcp_cmd::{McpCommand, McpRequest, McpResponse};
 
 mod control;
+mod pane_info;
 pub(super) use control::{LOOP_DIDNT_ANSWER, RELEASE_METHOD, SHUTDOWN_METHOD, UPGRADE_METHOD};
 
 use super::deadline::{
@@ -791,6 +792,7 @@ fn handle_tools_call(
                 Err(msg) => send_tool_error(w, id, &format!("list_worktrees timed out: {msg}")),
             }
         }
+        "get_pane_info" => pane_info::get_pane_info(w, id, args, cmd_tx, caller),
         "git_status" => {
             let root = match effective_root(args, ctx_path) {
                 Ok(r) => r,

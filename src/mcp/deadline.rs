@@ -325,4 +325,17 @@ mod tests {
     fn read_tool_timeout_stays_below_proxy_timeout() {
         assert!(READ_TOOL_TIMEOUT < PROXY_IO_TIMEOUT);
     }
+
+    /// `get_pane_info`'s wait for its jars ends, with a "not known yet", well
+    /// before the socket stops waiting for the loop's answer, so the agent
+    /// gets the tab's facts rather than a timeout.
+    #[test]
+    fn a_pane_info_answer_arrives_before_the_socket_gives_up() {
+        let budget = reply_budget("get_pane_info", &json!({}));
+        assert!(
+            crate::mcp_cmd::PANE_INFO_WAIT + Duration::from_secs(1) < budget,
+            "wait {:?}, budget {budget:?}",
+            crate::mcp_cmd::PANE_INFO_WAIT
+        );
+    }
 }
