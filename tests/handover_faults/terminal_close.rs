@@ -74,3 +74,55 @@ fn exit_drawing(a: &mut Spyc, pid: i32, dir: &Path) -> portable_pty::ExitStatus 
     );
     a.exit()
 }
+
+/// A terminal these tests close, kept beside them.
+impl Spyc {
+    /// A spyc whose terminal [`Self::close_terminal`] closes, as a user closes
+    /// its window: its session's leader is a shell that holds back the
+    /// `SIGHUP` a closed terminal sends it, as a login shell does until it
+    /// passes it on, so spyc learns of the close only from its terminal.
+    fn start_closable(world: &World, exe: &Path, (home, cwd): (&Path, &Path)) -> Self {
+        Self::spawn(world, exe, (home, cwd), &[], &[], true)
+    }
+
+    /// Close its terminal as a user closes the window: every descriptor of
+    /// the PTY's master is closed, once what spyc wrote so far is read.
+    // `_master` is named for keeping the PTY open; this closes it.
+    #[allow(clippy::used_underscore_binding)]
+    fn close_terminal(&mut self) {
+        let (stop, reader) = self
+            .closing
+            .take()
+            .expect("a spyc started with `start_closable`");
+        stop.store(true, std::sync::atomic::Ordering::Release);
+        reader.join().unwrap();
+        *self.keys.lock().unwrap() = Box::new(std::io::sink());
+        self._master.lock().unwrap().take();
+    }
+
+    /// The pid of spyc itself: the child its session's leader started, for
+    /// one started with [`Self::start_closable`].
+    fn spyc_pid(&self) -> i32 {
+        if !self.led_by_shell {
+            return self.pid();
+        }
+        let leader = self.pid();
+        let mut child = None;
+        eventually(
+            "the shell starts spyc",
+            || {
+                let out = std::process::Command::new("pgrep")
+                    .args(["-P", &leader.to_string()])
+                    .fork_output()
+                    .unwrap();
+                child = String::from_utf8_lossy(&out.stdout)
+                    .split_whitespace()
+                    .next()
+                    .and_then(|p| p.parse().ok());
+                child.is_some()
+            },
+            || format!("no child of {leader} yet"),
+        );
+        child.unwrap()
+    }
+}
