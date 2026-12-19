@@ -750,13 +750,11 @@ pub fn spawn(
         argv: argv.to_vec(),
     }
     .encode();
-    let input = match crate::child_io::input(&input) {
-        Ok(input) => input,
-        Err(e) => {
+    let input = crate::child_io::input(&input)
+        .inspect_err(|_| {
             tokens::forget(place, &socket);
-            return Err(e).context("hand the tab's jar its start");
-        }
-    };
+        })
+        .context("hand the tab's jar its start")?;
     // What `ps` shows: the program's name and the wire version. Everything
     // else goes on its standard input. Only that, of spyc's descriptors
     // (#1614).

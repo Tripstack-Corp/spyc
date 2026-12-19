@@ -40,6 +40,13 @@ impl Signals {
             .close_and_wait(until.saturating_duration_since(Instant::now()))
     }
 
+    /// End the connection once what spyc queued for the jar is written,
+    /// waiting for none of it: a test's owner letting its jar go.
+    #[cfg(test)]
+    pub fn close(&self) {
+        self.0.out.close();
+    }
+
     /// The deadline [`Self::close_and_wait`] was last handed.
     #[cfg(test)]
     pub fn closed_until(&self) -> Option<Instant> {
