@@ -180,7 +180,8 @@ pub fn frame_waits(then: impl FnOnce() + Send + 'static) -> bool {
 }
 
 /// Whether the writer has written everything handed to it.
-pub fn written() -> bool {
+#[cfg(test)]
+fn written() -> bool {
     writer().lock().idle()
 }
 
