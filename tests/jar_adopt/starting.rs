@@ -897,8 +897,8 @@ struct BetweenTries {
     program: i32,
     logs: PathBuf,
     /// The holds at `first`'s points.
-    held: Vec<std::fs::File>,
-    between: std::fs::File,
+    held: Vec<spyc_jar::pause::Gate>,
+    between: spyc_jar::pause::Gate,
 }
 
 fn held_between_tries(dirs: &Dirs, left: &mut Leftovers, first: &[&str]) -> BetweenTries {
@@ -1011,7 +1011,7 @@ fn held_past_its_jars_spawn(
     dirs: &Dirs,
     pauses: &Path,
     left: &mut Leftovers,
-) -> (Spyc, PathBuf, std::fs::File) {
+) -> (Spyc, PathBuf, spyc_jar::pause::Gate) {
     let env = [
         ("SPYC_PAUSE", "jar-spawned".as_ref()),
         ("SPYC_PAUSE_DIR", pauses.as_os_str()),
@@ -1052,11 +1052,11 @@ fn pause_dir(dirs: &Dirs, names: &[&str]) -> PathBuf {
 /// Wait until `spyc` stops at the pause point `name`: the test's open of its
 /// FIFO to write returns once spyc has opened it to read. Dropping the file
 /// lets spyc go on.
-fn held_at(spyc: &Spyc, pauses: &Path, name: &str) -> std::fs::File {
+fn held_at(spyc: &Spyc, pauses: &Path, name: &str) -> spyc_jar::pause::Gate {
     let fifo = pauses.join(name);
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let _ = tx.send(std::fs::OpenOptions::new().write(true).open(&fifo));
+        let _ = tx.send(spyc_jar::pause::Gate::open(&fifo));
     });
     let mut held = None;
     spyc.eventually(&format!("spyc held at {name}"), || {

@@ -528,7 +528,7 @@ const JAR_STARTING: &str = "move.jar-starting";
 
 /// The test's end of the FIFO that holds a spyc at a pause point, opened
 /// once the spyc stands there; dropped, it lets the spyc on.
-type Pausing = mpsc::Receiver<std::io::Result<std::fs::File>>;
+type Pausing = mpsc::Receiver<std::io::Result<spyc_jar::pause::Gate>>;
 
 /// Make the FIFO that holds the spyc the tab leaves at its pause point
 /// `point`.
@@ -541,7 +541,7 @@ fn spyc_held_at(pause: &Path, point: &str) -> Pausing {
     assert!(made.success(), "mkfifo");
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let end = std::fs::OpenOptions::new().write(true).open(&fifo);
+        let end = spyc_jar::pause::Gate::open(&fifo);
         let _ = std::fs::remove_file(&fifo);
         let _ = tx.send(end);
     });
@@ -550,7 +550,7 @@ fn spyc_held_at(pause: &Path, point: &str) -> Pausing {
 
 /// Wait until the spyc the tab leaves stands at the pause point `point`,
 /// held by `pausing` ([`spyc_held_at`]): the end that lets it on.
-fn standing_at(held: &Held, pausing: &Pausing, point: &str) -> std::fs::File {
+fn standing_at(held: &Held, pausing: &Pausing, point: &str) -> spyc_jar::pause::Gate {
     let mut end = None;
     held.first
         .eventually(&format!("the spyc the tab leaves held at {point}"), || {
@@ -839,14 +839,14 @@ fn a_call_after_an_unconfirmed_attach_is_answered_where_the_tab_stayed() {
 /// Wait until the spyc that opens `fifo` to read stands at its pause point:
 /// the test's open of it to write returns then. Dropping the file lets that
 /// spyc go on.
-fn held_at(waiting: &Spyc, fifo: PathBuf) -> std::fs::File {
+fn held_at(waiting: &Spyc, fifo: PathBuf) -> spyc_jar::pause::Gate {
     let what = format!(
         "a spyc stands at {}",
         fifo.file_name().unwrap().to_string_lossy()
     );
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let _ = tx.send(std::fs::OpenOptions::new().write(true).open(&fifo));
+        let _ = tx.send(spyc_jar::pause::Gate::open(&fifo));
     });
     let mut opened = None;
     waiting.eventually(&what, || {

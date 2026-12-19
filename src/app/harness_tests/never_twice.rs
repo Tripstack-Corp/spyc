@@ -808,7 +808,7 @@ fn a_restart_that_looks_as_its_jar_ends_starts_once_the_jar_has_gone() {
         let (tx, rx) = std::sync::mpsc::channel();
         let opening = fifo.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(std::fs::OpenOptions::new().write(true).open(&opening));
+            let _ = tx.send(spyc_jar::pause::Gate::open(&opening));
         });
         spyc_jar::patience::install_hang_sampler();
         let holding = rx
@@ -1111,11 +1111,11 @@ fn jars_started(dir: &Path) -> usize {
 /// Wait for a jar to reach the pause point the FIFO at `fifo` names: it
 /// stays there until the returned file is dropped. Only that jar stops
 /// there: the FIFO goes, so a jar started after it finds none.
-fn reached(fifo: &Path) -> std::fs::File {
+fn reached(fifo: &Path) -> spyc_jar::pause::Gate {
     let (tx, rx) = std::sync::mpsc::channel();
     let opening = fifo.to_path_buf();
     std::thread::spawn(move || {
-        let _ = tx.send(std::fs::OpenOptions::new().write(true).open(&opening));
+        let _ = tx.send(spyc_jar::pause::Gate::open(&opening));
     });
     let mut got = None;
     crate::patience::until(

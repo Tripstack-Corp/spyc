@@ -98,7 +98,7 @@ fn output_until(s: &mut UnixStream, seen: &mut Vec<u8>, needle: &str) -> bool {
 /// spawns holds a copy of every descriptor until it runs its program, so a
 /// write the jar makes to a client that has closed can still land; a later
 /// one fails once the copy has gone.
-fn said_until_the_writer_stops(pause: &Pause, say: &impl Fn(&str)) -> std::fs::File {
+fn said_until_the_writer_stops(pause: &Pause, say: &impl Fn(&str)) -> Gate {
     let mut patience = Patience::new("the jar's pause at writer-stops");
     loop {
         say("ONE");
@@ -209,7 +209,7 @@ fn an_owners_last_frames_are_acted_on(end: End) {
     // there while the test looks.
     pause.make("owner-leaving");
     drop(reader);
-    let mut leaving = pause.reached("owner-leaving");
+    let leaving = pause.reached("owner-leaving");
     eventually("the owner's last line to reach the program", || {
         std::fs::read_to_string(&out).is_ok_and(|s| s.contains("LAST"))
     });
@@ -225,7 +225,7 @@ fn an_owners_last_frames_are_acted_on(end: End) {
         value,
         "the owner's last pair is kept"
     );
-    leaving.write_all(b"!").expect("let the lease go");
+    drop(leaving);
     eventually("the owner's lease to go at the end of what it sent", || {
         described(&jar, "owner").starts_with("none")
     });

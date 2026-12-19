@@ -2210,10 +2210,10 @@ fn printed_by(socket: &Path, token: &[u8]) -> String {
 /// The jar at the pause point whose FIFO is `fifo`, held there: the FIFO
 /// opened to write, which returns once the jar has opened it to read.
 /// Dropping the file lets the jar go on.
-fn held_at(fifo: PathBuf) -> std::fs::File {
+fn held_at(fifo: PathBuf) -> spyc_jar::pause::Gate {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let _ = tx.send(std::fs::OpenOptions::new().write(true).open(fifo));
+        let _ = tx.send(spyc_jar::pause::Gate::open(&fifo));
     });
     let mut patience = patience::Patience::new("the jar at its pause point");
     loop {
@@ -2296,7 +2296,7 @@ fn ctrl_c_from_an_attached_terminal_ends_a_spyc_waiting_on_its_wedged_session_ja
 /// plain spyc running that tab hands its session to with `^d`, held at its
 /// first description, which the spyc in it asks as it links: the tab's jar,
 /// the hold, that record, and the session jar's socket.
-fn detached_and_held(dirs: &Dirs) -> (EndTabJar, std::fs::File, PathBuf, PathBuf) {
+fn detached_and_held(dirs: &Dirs) -> (EndTabJar, spyc_jar::pause::Gate, PathBuf, PathBuf) {
     let starts = dirs.root.path().join("starts");
     std::fs::write(
         dirs.home.join(".spycrc.toml"),
