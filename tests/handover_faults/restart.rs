@@ -302,6 +302,25 @@ fn signal(pid: i32, sig: rustix::process::Signal) {
     rustix::process::kill_process(pid, sig).expect("signal a test process");
 }
 
+/// Stop the process `pid`, one of the test's own, and on Linux wait until
+/// `/proc` shows it stopped. While its STOP is still pending, a signal sent
+/// after it can act first: Linux takes a pending TERM (15) before a pending
+/// STOP (19). On macOS, which has no `/proc`, it only sends the STOP.
+fn stop(pid: i32) {
+    signal(pid, rustix::process::Signal::STOP);
+    #[cfg(target_os = "linux")]
+    eventually(
+        &format!("process {pid} is stopped"),
+        || {
+            std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+                stat.rsplit_once(')')
+                    .is_some_and(|(_, rest)| rest.trim_start().starts_with(['T', 't']))
+            })
+        },
+        String::new,
+    );
+}
+
 /// Make the FIFO `fifo`.
 fn mkfifo(fifo: &Path) {
     let made = std::process::Command::new("mkfifo")
@@ -641,7 +660,7 @@ fn an_attach_that_took_a_client_over_as_the_session_went_between_spycs_waits_for
         || pid_of(&u.socket, "owner_pid") == Some(xp),
         String::new,
     );
-    signal(xp, Signal::STOP);
+    stop(xp);
     let mut at = u.attach_from(&other);
     let client = at.pid();
     eventually(
@@ -649,7 +668,7 @@ fn an_attach_that_took_a_client_over_as_the_session_went_between_spycs_waits_for
         || squeezed(&at.text()).contains("takingitover") && term_pending(xp),
         || said(&at),
     );
-    signal(client, Signal::STOP);
+    stop(client);
     upgrade(&u.world, &u.name, u.own);
     u.hold();
     signal(xp, Signal::CONT);
@@ -845,7 +864,7 @@ fn a_client_attached_during_the_last_wait_is_taken_over() {
     at.type_keys(b"n\r");
     let waiting = watch(&u.socket, &mut at, &[WAITING]);
     assert_eq!(waiting, Seen::Said(WAITING), "{}", said(&at));
-    signal(client, Signal::STOP);
+    stop(client);
     drop(u.gate.take());
     let x = u.attach_from(&other);
     x.wait_drawn("alpha-files.txt");
@@ -966,7 +985,7 @@ fn a_takeover_after_the_last_wait_looks_again() {
     at.type_keys(b"n\r");
     let waiting = watch(&u.socket, &mut at, &[WAITING]);
     assert_eq!(waiting, Seen::Said(WAITING), "{}", said(&at));
-    signal(client, Signal::STOP);
+    stop(client);
     drop(u.gate.take());
     let x = u.attach_from(&other);
     x.wait_drawn("alpha-files.txt");
@@ -976,7 +995,7 @@ fn a_takeover_after_the_last_wait_looks_again() {
         || pid_of(&u.socket, "owner_pid") == Some(xp),
         String::new,
     );
-    signal(xp, Signal::STOP);
+    stop(xp);
     signal(client, Signal::CONT);
     eventually(
         "spyc attach has told the other terminal to go",
