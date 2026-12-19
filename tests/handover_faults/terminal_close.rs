@@ -55,10 +55,10 @@ fn a_closed_terminal_is_a_crash_not_a_quit_and_leaves_every_jar_running() {
 
 /// Wait for `a`, its terminal closed, to exit, spyc (`pid`) and its shell
 /// both, adding a file to `dir`, the folder it shows, at each look, so that
-/// it draws: on macOS a closed terminal reads as an end of file crossterm
-/// never reports, and spyc learns of the close from the frame its terminal
-/// refuses. On Linux its read fails first. The files only bring frames; the
-/// exit is the wait's answer.
+/// it draws: a closed terminal reads as an end of file, on Linux as on
+/// macOS, which crossterm never reports, and spyc learns of the close from
+/// the frame its terminal refuses. The files only bring frames; the exit is
+/// the wait's answer.
 fn exit_drawing(a: &mut Spyc, pid: i32, dir: &Path) -> portable_pty::ExitStatus {
     let drawn = std::cell::Cell::new(0);
     let mut shell_gone = false;
@@ -111,8 +111,10 @@ impl Spyc {
         eventually(
             "the shell starts spyc",
             || {
+                // By name: a shell that ran spyc in its own process has no
+                // spyc child, only spyc's own children.
                 let out = std::process::Command::new("pgrep")
-                    .args(["-P", &leader.to_string()])
+                    .args(["-x", "-P", &leader.to_string(), "spyc"])
                     .fork_output()
                     .unwrap();
                 child = String::from_utf8_lossy(&out.stdout)
@@ -121,7 +123,7 @@ impl Spyc {
                     .and_then(|p| p.parse().ok());
                 child.is_some()
             },
-            || format!("no child of {leader} yet"),
+            || format!("no spyc child of {leader} yet"),
         );
         child.unwrap()
     }
