@@ -585,13 +585,18 @@ fn saves_that_reuse_the_listed_inodes_never_hide_a_moved_name() {
 }
 
 /// A saved session naming a socket by bytes that don't decode, a number
-/// past 255 among them beside its lossy text, names a socket the read can't
-/// know: the sweep keeps every gone jar while it is there (#1934).
+/// past 255 among them beside its text, names a socket the read can't know:
+/// the sweep keeps every gone jar while it is there (#1934). On Linux the
+/// socket's path isn't UTF-8, so its text is lossy, as a save writes it.
 #[test]
 fn socket_bytes_that_do_not_decode_keep_every_gone_jar() {
     use std::os::unix::ffi::OsStrExt;
     let dir = super::super::test_dir::TestDir::new("pw");
+    #[cfg(target_os = "linux")]
     let odd = dir.path().join(std::ffi::OsStr::from_bytes(b"r\xe9"));
+    // APFS refuses a name that isn't UTF-8 (EILSEQ); the bytes still don't decode.
+    #[cfg(not(target_os = "linux"))]
+    let odd = dir.path().join("r\u{e9}");
     std::fs::create_dir(&odd).unwrap();
     crate::state::with_state_root(&odd, || {
         let (place, named, unnamed) = two_gone_jars_in(&odd);
@@ -626,6 +631,8 @@ fn socket_bytes_that_do_not_decode_keep_every_gone_jar() {
 /// A session a spyc saved before #1821 names a socket whose path isn't UTF-8
 /// by its text alone, each byte that isn't UTF-8 read as U+FFFD: the sweep
 /// leaves the gone jar whose socket's path reads as that text (#1934).
+// Linux only: APFS refuses a name that isn't UTF-8, so a path's text is its bytes there.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_session_naming_a_socket_by_its_lossy_text_alone_keeps_its_gone_jar() {
     use std::os::unix::ffi::OsStrExt;
@@ -655,7 +662,10 @@ fn a_session_naming_a_socket_by_its_lossy_text_alone_keeps_its_gone_jar() {
 
 /// A session naming a socket through a link to its directory whose name
 /// isn't UTF-8 names it by its saved bytes, which resolve, and not by its
-/// text, which doesn't (#1934).
+/// text, which doesn't (#1934). The link spelled in UTF-8 is
+/// `a_session_naming_a_socket_through_a_linked_directory_keeps_its_gone_jar`.
+// Linux only: APFS refuses a name that isn't UTF-8, so a path's text is its bytes there.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_session_naming_a_socket_through_a_non_utf8_link_names_it_by_its_bytes() {
     use std::os::unix::ffi::OsStrExt;
