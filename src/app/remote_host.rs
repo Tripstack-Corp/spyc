@@ -239,6 +239,8 @@ mod tests {
                     runtime: "/run/user/1000/spyc".into(),
                     state: "/home/me/.local/state/spyc".into(),
                     entry: "/home/me/.local/state/spyc/jar-bin/3.0.0-0123456789ab".into(),
+                    jar: "/home/me/.local/state/spyc/jar-bin/3.0.0-0123456789ab/spyc-jar".into(),
+                    sockets: "/run/user/1000/spyc/jars".into(),
                     pushed: true,
                 }),
             });

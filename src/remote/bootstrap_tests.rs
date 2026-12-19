@@ -30,6 +30,7 @@ fn a_far_side_says_its_target_and_directories() {
         Ok(Far {
             uname: "Linux x86_64".into(),
             runtime: "/run/user/1000/spyc".into(),
+            sockets: "/run/user/1000/spyc/jars".into(),
             state: "/home/me/.local/state/spyc".into(),
         })
     );
@@ -65,7 +66,7 @@ fn an_odd_answer_is_refused() {
 /// an ordinary one isn't.
 #[test]
 fn a_far_path_a_shell_would_read_is_refused() {
-    assert_eq!(plain("/home/me/.local/state/spyc/jar-bin/3.0.0-ab"), Ok(()));
+    assert_eq!(word("/home/me/.local/state/spyc/jar-bin/3.0.0-ab"), Ok(()));
     for path in [
         "/home/a b",
         "/home/a'b",
@@ -75,7 +76,7 @@ fn a_far_path_a_shell_would_read_is_refused() {
         "/h/`x`",
         "/h/a!",
     ] {
-        assert!(plain(path).is_err(), "{path:?}");
+        assert!(word(path).is_err(), "{path:?}");
     }
 }
 

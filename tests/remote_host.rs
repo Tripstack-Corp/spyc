@@ -185,6 +185,14 @@ fn a_fresh_far_side_gets_this_build_in_its_store() {
         "the far entry runs as this build"
     );
     assert_eq!(Some(ready.target), Target::own());
+    assert_eq!(ready.jar, format!("{}/spyc-jar", ready.entry));
+    assert!(
+        ready.sockets.starts_with(&ready.runtime) && ready.sockets.ends_with("/jars"),
+        "the far jars' sockets beside the far runtime directory: {ready:?}"
+    );
+    for path in [&ready.entry, &ready.jar, &ready.sockets] {
+        assert_eq!(spyc::remote::word(path), Ok(()), "{path}");
+    }
     assert!(
         names_in(&entry).iter().all(|n| !n.starts_with(".incoming")),
         "no temporary file left: {:?}",
@@ -213,6 +221,46 @@ fn a_second_connect_reuses_the_connection_and_pushes_nothing() {
         1,
         "one control socket: {:?}",
         far.sockets()
+    );
+}
+
+/// A readied host hands out how to reach it: a link through its one master
+/// that answers, with the far paths it was readied with; a host whose master
+/// has gone hands out none.
+#[test]
+fn a_readied_host_hands_out_its_link_while_its_master_runs() {
+    let Some(far) = Far::start() else { return };
+    assert_eq!(far.hosts.connected(NAME), None, "premise: nothing readied");
+    let ready = far.connect().unwrap_or_else(|f| panic!("connect: {f}"));
+    let (link, readied) = far.hosts.connected(NAME).expect("the host readied");
+    assert_eq!(readied, ready);
+    assert_eq!(link.alias, far.host.client().host);
+    let control = link.control.clone().expect("the master's socket");
+    let mut check = Command::new(&link.program);
+    check.args(&link.args);
+    for (key, value) in &link.env {
+        match value {
+            Some(v) => check.env(key, v),
+            None => check.env_remove(key),
+        };
+    }
+    let checked = check
+        .arg("-S")
+        .arg(&control)
+        .args(["-O", "check"])
+        .arg(&link.alias)
+        .fork_output()
+        .expect("run ssh -O check");
+    assert!(
+        checked.status.success(),
+        "the link's master answers: {}",
+        String::from_utf8_lossy(&checked.stderr)
+    );
+    far.hosts.end_all();
+    assert_eq!(
+        far.hosts.connected(NAME),
+        None,
+        "no link once the master has gone"
     );
 }
 

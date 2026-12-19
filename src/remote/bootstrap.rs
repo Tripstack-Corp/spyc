@@ -19,7 +19,7 @@
 //! Each script is one line holding no `'`, `\\`, `!` or newline, so the far
 //! side's login shell, whichever it is, hands it to `/bin/sh` whole; a far
 //! path it puts in one holds none of the characters a shell would read
-//! ([`plain`]).
+//! ([`word`]).
 
 use std::path::{Path, PathBuf};
 
@@ -35,14 +35,19 @@ pub struct Sources {
     pub build: (String, String),
 }
 
-/// A host readied: its target, its directories, the store entry this build
-/// runs from there, and whether spyc put it there just now.
+/// A host readied.
+///
+/// Its target, its directories, the store entry this build runs from there
+/// and its `spyc-jar`, the far jars' sockets directory, and whether spyc put
+/// the build there just now. Every path is a [`word`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ready {
     pub target: Target,
     pub runtime: String,
     pub state: String,
     pub entry: String,
+    pub jar: String,
+    pub sockets: String,
     pub pushed: bool,
 }
 
@@ -62,6 +67,9 @@ pub fn connect(
     let readied = ready(&master, ssh, sources);
     if matches!(readied, Err(Failure::Lost { .. })) && !master.alive() {
         hosts.forget(name, &master);
+    }
+    if let Ok(ready) = &readied {
+        hosts.note_ready(name, master.link(ssh), ready.clone());
     }
     readied
 }
@@ -87,12 +95,17 @@ fn ready(
         .map_err(|e| Failure::Other(format!("{e:#}")))?;
     let store = format!("{}/jar-bin", far.state);
     let entry = format!("{store}/{}", crate::pane::jar::store::entry_name(&hash));
-    plain(&entry)?;
+    let jar = format!("{entry}/spyc-jar");
+    for path in [&entry, &far.runtime, &far.sockets] {
+        word(path)?;
+    }
     let readied = |pushed| Ready {
         target,
         runtime: far.runtime.clone(),
         state: far.state.clone(),
         entry: entry.clone(),
+        jar: jar.clone(),
+        sockets: far.sockets.clone(),
         pushed,
     };
     if found(master, ssh, &entry, "looking for spyc's build")?
@@ -126,6 +139,7 @@ const PROBE: &str = "u=$(uname -sm) || exit 3; i=$(id -u) || exit 3; \
 struct Far {
     uname: String,
     runtime: String,
+    sockets: String,
     state: String,
 }
 
@@ -157,10 +171,10 @@ impl Far {
         };
         let uid: u32 = uid.trim().parse().map_err(|_| odd(said))?;
         let set = |v: &str| (!v.is_empty()).then(|| std::ffi::OsString::from(v));
-        let runtime = crate::pane::jar::place::socket_dirs(set(runtime), set(tmpdir), uid)
-            .first()
-            .map(|p| p.display().to_string())
-            .ok_or_else(|| odd(said))?;
+        let dirs = crate::pane::jar::place::socket_dirs(set(runtime), set(tmpdir), uid);
+        let shown =
+            |p: Option<&PathBuf>| p.map(|p| p.display().to_string()).ok_or_else(|| odd(said));
+        let (runtime, sockets) = (shown(dirs.first())?, shown(dirs.last())?);
         let state = if !state.is_empty() {
             format!("{state}/spyc")
         } else if !home.is_empty() {
@@ -180,6 +194,7 @@ impl Far {
         Ok(Self {
             uname: uname.trim().to_string(),
             runtime,
+            sockets,
             state,
         })
     }
@@ -189,9 +204,10 @@ fn odd(said: &str) -> Failure {
     Failure::Other(format!("the far side said what spyc didn't ask: {said:?}"))
 }
 
-/// A far path spyc puts in a script: refused when it holds a character a
-/// shell would read, white space or a control character.
-fn plain(path: &str) -> Result<(), Failure> {
+/// A far path spyc puts in a script unquoted: refused when it holds a
+/// character a shell would read (a quote, `$`, a backquote, a backslash,
+/// `!`), white space or a control character.
+pub fn word(path: &str) -> Result<(), Failure> {
     match path
         .chars()
         .find(|c| c.is_whitespace() || c.is_control() || "'\"\\$`!".contains(*c))

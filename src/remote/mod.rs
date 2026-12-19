@@ -21,8 +21,8 @@ pub mod target;
 use std::fmt;
 use std::path::PathBuf;
 
-pub use bootstrap::{Ready, Sources, connect};
-pub use ssh::{Alive, Hosts, Ssh};
+pub use bootstrap::{Ready, Sources, connect, word};
+pub use ssh::{Alive, Hosts, Link, Ssh};
 pub use target::Target;
 
 /// Why a host couldn't be readied, as the user is told.

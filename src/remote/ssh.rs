@@ -131,6 +131,23 @@ pub struct Ran {
     pub err: String,
 }
 
+/// How to run `ssh` through a host's master, for what later runs on the
+/// far side (a jar's start, a forward, a probe).
+///
+/// `ssh` as spyc runs it (program, leading arguments, environment), the
+/// master's control socket (`None`: the ssh configuration's `ControlPath`)
+/// and the host's alias. A call through it goes as
+/// `ssh -S <control> -o ControlMaster=no -o ProxyCommand=false -o BatchMode=yes <alias> …`,
+/// so with the master gone it fails rather than logging in again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Link {
+    pub program: PathBuf,
+    pub args: Vec<OsString>,
+    pub env: Vec<(OsString, Option<OsString>)>,
+    pub control: Option<PathBuf>,
+    pub alias: String,
+}
+
 /// One host's master: its alias, its control socket, its process and what
 /// that process said.
 pub struct Master {
@@ -165,6 +182,7 @@ impl Master {
             .arg("-o")
             .arg(format!("ConnectTimeout={CONNECT_TIMEOUT_SECS}"))
             .args(["-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes"])
+            .args(["-o", "StreamLocalBindUnlink=yes"])
             .arg(alias)
             .stdout(Stdio::null())
             .stderr(theirs);
@@ -212,6 +230,17 @@ impl Master {
         crate::fork_lock::forking(|| command.spawn())
             .and_then(|mut c| c.wait())
             .is_ok_and(|s| s.success())
+    }
+
+    /// How to run `ssh` through this master.
+    pub fn link(&self, ssh: &Ssh) -> Link {
+        Link {
+            program: ssh.program.clone(),
+            args: ssh.args.clone(),
+            env: ssh.env.clone(),
+            control: Some(self.control.clone()),
+            alias: self.alias.clone(),
+        }
     }
 
     /// Whether the master's process still runs.
@@ -324,10 +353,12 @@ pub fn last_line(text: &str) -> String {
         .to_string()
 }
 
-/// Every host's master this spyc has made, by the host's name.
+/// Every host's master this spyc has made, by the host's name, and each
+/// host readied, with how to reach it.
 #[derive(Default)]
 pub struct Hosts {
     masters: Mutex<HashMap<String, Arc<Master>>>,
+    readied: Mutex<HashMap<String, (Link, super::Ready)>>,
 }
 
 impl Hosts {
@@ -359,12 +390,44 @@ impl Hosts {
         Ok(master)
     }
 
+    /// Note host `name` readied through `link`.
+    pub fn note_ready(&self, name: &str, link: Link, ready: super::Ready) {
+        self.readied
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(name.to_string(), (link, ready));
+    }
+
+    /// Host `name` as last readied, with how to reach it, while its master
+    /// runs; `None` for a host not readied or whose master has gone.
+    pub fn connected(&self, name: &str) -> Option<(Link, super::Ready)> {
+        let alive = self
+            .masters
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(name)
+            .is_some_and(|m| m.alive());
+        if !alive {
+            return None;
+        }
+        self.readied
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(name)
+            .cloned()
+    }
+
     /// End `master`, and forget it when it is still `name`'s.
     pub fn forget(&self, name: &str, master: &Arc<Master>) {
         master.end();
         let mut masters = self.masters.lock().unwrap_or_else(PoisonError::into_inner);
         if masters.get(name).is_some_and(|m| Arc::ptr_eq(m, master)) {
             masters.remove(name);
+            drop(masters);
+            self.readied
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(name);
         }
     }
 
