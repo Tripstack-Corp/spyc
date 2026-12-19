@@ -398,7 +398,8 @@ without one. Running without jars is deprecated in 3.0 and goes in 3.1, and
 spyc says so when your config turns jars off and when it offers. A tab sent
 to the background as a task (`:pane-to-task`) keeps its jar. A spyc that starts and finds jars no spyc owns, left by a crash
 that no `spyc -r` took back, names them in a pop-up (jars another spyc is
-taking over, as `:detach` or `^d` hands them on, are never among them): `r` takes them back as
+taking over, as `:detach` or `^d` hands them on, are never among them, nor
+are those of a session `spyc -r` asks whether to take over): `r` takes them back as
 tabs and tasks, still running, `d` asks whether to end them, which only
 `Y` (shift-y) does, and `Esc` leaves them running. A jar whose program has
 ended since is named as ended: `r` brings it back as a tab showing what the

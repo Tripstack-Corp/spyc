@@ -1,5 +1,6 @@
 //! Jars no spyc owns, offered back at a spyc's start (S2c). Once startup has
-//! settled and every restored tab, capture and task has taken its jar back,
+//! settled (no `-r` picker, nor its question whether to take a session over,
+//! #2215) and every restored tab, capture and task has taken its jar back,
 //! a worker looks, once, for live jars with no owner whose token this spyc
 //! keeps (`jar::orphans`): what a crash left that no `spyc -r` took back.
 //! spyc names them in a pop-up (`PromptKind::OrphanJars`) and offers to
@@ -90,14 +91,26 @@ impl App {
     }
 
     /// Whether this session runs programs in jars, and startup has settled:
-    /// no session waits to be restored, no startup command or Lua startup is
-    /// pending, and no jar of this spyc's is still being started or taken back.
+    /// no session waits to be restored, or on the question whether to take
+    /// it over, no startup command or Lua startup is pending, and no jar of
+    /// this spyc's is still being started or taken back.
     pub(super) fn startup_settled_for_jars(&self) -> bool {
         self.jars_wanted()
             && self.state.pending_sessions.is_none()
+            && !self.asking_to_take_over()
             && self.state.startup_commands.is_empty()
             && !self.runtime.lua_events.startup_pending
             && !self.jar_start_pending()
+    }
+
+    /// Whether `-r` asks whether to take over a session saved elsewhere: the
+    /// jars of that session have no owner until the take-over takes them,
+    /// and are not offered meanwhile (#2215).
+    const fn asking_to_take_over(&self) -> bool {
+        matches!(
+            &self.state.mode,
+            Mode::Prompting(p) if matches!(p.kind, PromptKind::RestoreElsewhere(..))
+        )
     }
 
     /// Whether this session runs programs in jars.
