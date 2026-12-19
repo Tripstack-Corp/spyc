@@ -79,6 +79,11 @@ pub(super) struct Caller {
     /// This socket connection's number; `None` in the read-only fallback.
     conn: Option<u64>,
     pane_id: Option<String>,
+    /// The pane its `initialize` named, whether or not the loop found that
+    /// tab live then, or answered at all: a call for the caller's own tab
+    /// names it, so the loop acts on that tab or refuses, and never takes the
+    /// call for whichever tab is focused (#2190).
+    named: Option<String>,
     /// The project its driving tools act on.
     project: Option<crate::project_id::ProjectId>,
     /// That project's context file, which its reads answer from; `None` reads
@@ -102,6 +107,12 @@ impl Caller {
     /// Whether its pane moved to another spyc.
     pub(super) fn moved(&self) -> bool {
         self.pane_id.as_deref().is_some_and(super::moved::is_moved)
+    }
+
+    /// The tab a call for the caller's own tab acts for: the one it is bound
+    /// to, else the one its `initialize` named.
+    fn own_tab(&self) -> Option<&str> {
+        self.pane_id.as_deref().or(self.named.as_deref())
     }
 
     /// Whether its `initialize` was answered "not run", which closes it.
@@ -191,6 +202,7 @@ fn bind(tx: &std::sync::mpsc::Sender<McpRequest>, meta: &Value, caller: &mut Cal
     if pane_id.is_none() && cwd.is_none() {
         return;
     }
+    caller.named = pane_id.map(String::from);
     bind_to(tx, pane_id, cwd.map(PathBuf::from), caller, "initialize");
 }
 
@@ -278,9 +290,9 @@ fn report_status_command(
         return Err("status must be one of: working, blocked, idle, done, waiting".into());
     };
     let (pane_id, pane) = call_target("report_status", args, caller, tx)?;
-    // The hook-only fields, which a connection bound to a tab never carries:
+    // The hook-only fields, which a connection naming its tab never carries:
     // the status hook reports over a one-shot that never initializes.
-    let hook = if caller.pane_id.is_some() {
+    let hook = if caller.own_tab().is_some() {
         &Value::Null
     } else {
         args
@@ -355,11 +367,11 @@ fn strings(value: &Value) -> Vec<String> {
 }
 
 /// The tab a targeting call (`report_status`, the scope tools) acts for, as
-/// the `pane_id` and `pane` number the loop resolves. A connection bound to a
-/// tab acts for that tab alone (#916): naming another, by id or by number, is
-/// refused, and naming its own is served as its own. Any other connection
-/// keeps what it names, and naming nothing leaves the loop's fallback, the
-/// focused tab.
+/// the `pane_id` and `pane` number the loop resolves. A connection whose
+/// `initialize` named a tab acts for that tab alone (#916), bound to it or not
+/// (#2190): naming another, by id or by number, is refused, and naming its own
+/// is served as its own. Any other connection keeps what it names, and one
+/// naming nothing is refused by the loop.
 fn call_target(
     tool: &str,
     args: &Value,
@@ -367,7 +379,7 @@ fn call_target(
     tx: &std::sync::mpsc::Sender<McpRequest>,
 ) -> Result<(Option<String>, Option<usize>), String> {
     let pane = args["pane"].as_u64().and_then(|n| usize::try_from(n).ok());
-    let Some(own) = caller.pane_id.as_deref() else {
+    let Some(own) = caller.own_tab() else {
         return Ok((args["pane_id"].as_str().map(String::from), pane));
     };
     let refuse = |why: String| {
@@ -386,11 +398,10 @@ fn call_target(
     Ok((Some(own.to_string()), None))
 }
 
-/// The number (`[N]`) the tab `caller` is bound to has now, as the loop
-/// reads it.
+/// The number (`[N]`) `caller`'s own tab has now, as the loop reads it.
 fn own_tab_number(tx: &std::sync::mpsc::Sender<McpRequest>, caller: &Caller) -> Option<usize> {
     let command = McpCommand::CallerContext {
-        pane_id: caller.pane_id.clone(),
+        pane_id: caller.own_tab().map(String::from),
         project: caller.project?,
     };
     let about = ask(tx, command)?;

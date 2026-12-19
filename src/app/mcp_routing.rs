@@ -127,7 +127,8 @@ impl App {
 
     /// Serve one MCP request in the project it acts on ([`Self::mcp_target`]).
     /// A request from a project that has since closed gets an error and is
-    /// never served in the user's.
+    /// never served in the user's, and a call for the caller's own tab that
+    /// names no tab is refused ([`names_no_tab`]).
     pub(super) fn route_mcp_request(&mut self, req: McpRequest) {
         let McpRequest {
             command,
@@ -136,6 +137,12 @@ impl App {
             pane_id,
             conn,
         } = req;
+        if names_no_tab(&command) {
+            let _ = reply.send(McpResponse::Error {
+                message: NAMES_NO_TAB.into(),
+            });
+            return;
+        }
         match self.mcp_target(&command, project) {
             Some(target) => self.in_project(target, |app| {
                 let origin = app.asker_origin(pane_id.as_deref(), conn);
@@ -153,8 +160,8 @@ impl App {
     /// - a driving tool acts on the caller's project, else the active one, and
     ///   on none once the caller's has closed;
     /// - a report about a tab acts on the project holding that tab, else the
-    ///   caller's, else the active one, whose focused tab is the last resort
-    ///   (a tab number, too, counts in that project);
+    ///   caller's, else the active one (a tab number, too, counts in that
+    ///   project);
     /// - anything else is global, and is served from the active project.
     fn mcp_target(&self, command: &McpCommand, caller: Option<ProjectId>) -> Option<ProjectId> {
         let active = self.state.active;
@@ -337,5 +344,86 @@ impl App {
             "worktree_root": worktree_root,
             "git_branch": git_branch,
         }))
+    }
+}
+
+/// What a call [`names_no_tab`] is answered.
+const NAMES_NO_TAB: &str = "this call acts on your own tab, and your connection names no tab: \
+     spyc acts on no other tab in its place";
+
+/// Whether `command` acts on its caller's own tab yet names no tab, by id or
+/// by number: from a connection, that is one bound to no tab, whose tab is
+/// unknown. The focused tab is someone else's, so the call is refused rather
+/// than served there (#2190). spyc's own callers, a Lua script's
+/// `spyc.report_status`, act on the focused tab, and never come through here.
+const fn names_no_tab(command: &McpCommand) -> bool {
+    match command {
+        McpCommand::ReportStatus { pane_id, pane, .. }
+        | McpCommand::RegisterScope { pane_id, pane, .. }
+        | McpCommand::WaitForScopeClear { pane_id, pane, .. } => {
+            pane_id.is_none() && pane.is_none()
+        }
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::names_no_tab;
+    use crate::mcp_cmd::McpCommand;
+
+    fn report(pane_id: Option<&str>, pane: Option<usize>) -> McpCommand {
+        McpCommand::ReportStatus {
+            pane_id: pane_id.map(String::from),
+            pane,
+            status: "done".into(),
+            ttl_ms: None,
+            note: None,
+            session_id: None,
+            claude_home: None,
+            claude_credential: None,
+            hook_event: None,
+        }
+    }
+
+    fn claim(pane_id: Option<&str>, pane: Option<usize>) -> McpCommand {
+        McpCommand::RegisterScope {
+            pane_id: pane_id.map(String::from),
+            pane,
+            paths: vec!["src/a.rs".into()],
+            intent: "editing".into(),
+            pr: None,
+            note: None,
+        }
+    }
+
+    fn wait(pane_id: Option<&str>, pane: Option<usize>) -> McpCommand {
+        McpCommand::WaitForScopeClear {
+            pane_id: pane_id.map(String::from),
+            pane,
+            paths: vec!["src/a.rs".into()],
+            timeout_ms: 10,
+        }
+    }
+
+    #[test]
+    fn a_call_for_its_own_tab_naming_none_is_refused() {
+        for make in [report, claim, wait] {
+            assert!(names_no_tab(&make(None, None)), "{:?}", make(None, None));
+        }
+    }
+
+    #[test]
+    fn a_call_naming_its_tab_by_id_or_number_is_served() {
+        for make in [report, claim, wait] {
+            assert!(!names_no_tab(&make(Some("pane-2"), None)));
+            assert!(!names_no_tab(&make(None, Some(2))));
+        }
+    }
+
+    #[test]
+    fn a_call_about_no_tab_is_served() {
+        assert!(!names_no_tab(&McpCommand::ListScopes));
+        assert!(!names_no_tab(&McpCommand::ClearPicks));
     }
 }

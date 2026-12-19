@@ -50,7 +50,7 @@ pub fn tools() -> Value {
             },
             {
                 "name": "report_status",
-                "description": "Report YOUR current activity so spyc shows it as a live dot on your pane tab — the 'which agent needs me' signal. Call it as your turn changes: 'working' when you start a non-trivial task, 'blocked' when you stop to ask the user a question or for permission (this is the one that earns attention), 'done' when you finish, 'waiting' when you end your turn while background work you started (a CI run, a build, a monitor) will wake you — with a short `note` saying what you wait on — and 'idle' when waiting with nothing pending. Overrides spyc's output-timing guess and keeps your dot accurate through silent thinking. Reports for your own tab and no other (the focused tab if your connection named none). Cheap and idempotent — call it freely.",
+                "description": "Report YOUR current activity so spyc shows it as a live dot on your pane tab — the 'which agent needs me' signal. Call it as your turn changes: 'working' when you start a non-trivial task, 'blocked' when you stop to ask the user a question or for permission (this is the one that earns attention), 'done' when you finish, 'waiting' when you end your turn while background work you started (a CI run, a build, a monitor) will wake you — with a short `note` saying what you wait on — and 'idle' when waiting with nothing pending. Overrides spyc's output-timing guess and keeps your dot accurate through silent thinking. Reports for your own tab and no other; a connection that named no tab is refused. Cheap and idempotent — call it freely.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
