@@ -1838,6 +1838,10 @@ fn crash_attach(world: &World, case: &Case) -> (Before, Vec<Spyc>) {
         (before, vec![a])
     } else {
         case.ends(world, &mut a);
+        // The giving spyc lets its jars go once its answer is written, then
+        // quits: until it has, they are its own, and a restore leaves them to
+        // it.
+        eventually("the giving spyc quits", || !alive(own), String::new);
         (before, Vec::new())
     }
 }
