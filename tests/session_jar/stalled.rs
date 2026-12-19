@@ -270,3 +270,61 @@ fn a_client_that_ignores_the_takeovers_sigterm_is_ended_and_the_session_taken() 
     );
     second.quit_spyc();
 }
+
+/// How long spyc's CPU time is watched while it has nothing to do.
+#[cfg(target_os = "linux")]
+const WATCHED: Duration = Duration::from_secs(4);
+
+/// The most CPU an idle spyc uses over [`WATCHED`], in clock ticks (a
+/// hundredth of a second each): a tenth of it. A loop going round without a
+/// wait uses nearly all of it, or under load whatever share it is given.
+#[cfg(target_os = "linux")]
+const IDLE_TICKS: u64 = 40;
+
+/// #2188: with its terminal not reading, a full repaint asked for meanwhile
+/// (an agent's `open_worktree` opens column b, which asks one) leaves the
+/// session's spyc idle: its loop waits for the terminal and never goes round
+/// without a wait. The owed frame, the repaint with it, is drawn once the
+/// terminal reads.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_repaint_asked_while_the_terminal_stalls_leaves_spyc_idle() {
+    let dirs = Dirs::new();
+    let (two, last) = listings(&dirs);
+    let jar = Jar::start_with(&dirs, session_socket(&dirs, NAME), &["--window", "65536"]);
+    keep_token(&dirs, NAME);
+    jar.wait_for_spyc();
+    let term = Attached::start(&dirs, &["attach", NAME]);
+    term.wait_drawn(NAME);
+    let mut mcp = Mcp::connect(&dirs, &jar);
+    let stalled = term.stop_reading();
+    mcp.navigate_rounds(&two);
+    let reply = mcp.request(
+        "tools/call",
+        serde_json::json!({ "name": "open_worktree", "arguments": { "path": last } }),
+    );
+    assert!(
+        reply.get("error").is_none() && reply["result"]["isError"] != true,
+        "open_worktree, the terminal not reading: {reply}"
+    );
+    let spyc = spyc_of(&jar);
+    // utime and stime, in clock ticks: fields 14 and 15 of /proc/PID/stat,
+    // counted after the command's closing parenthesis.
+    let cpu = || -> u64 {
+        let stat = std::fs::read_to_string(format!("/proc/{spyc}/stat")).unwrap();
+        let rest = &stat[stat.rfind(')').unwrap() + 2..];
+        let fields: Vec<&str> = rest.split_whitespace().collect();
+        fields[11].parse::<u64>().unwrap() + fields[12].parse::<u64>().unwrap()
+    };
+    std::thread::sleep(Duration::from_secs(1));
+    let before = cpu();
+    std::thread::sleep(WATCHED);
+    let ticks = cpu() - before;
+    eprintln!("spyc used {ticks} ticks of CPU over {WATCHED:?}, its terminal not reading");
+    drop(stalled);
+    term.wait_for("column b's listing, drawn once the terminal reads", LAST);
+    assert!(
+        ticks < IDLE_TICKS,
+        "spyc used {ticks} ticks of CPU over {WATCHED:?} with its terminal not reading and nothing to do"
+    );
+}
