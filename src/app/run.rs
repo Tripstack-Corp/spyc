@@ -599,6 +599,11 @@ impl App {
         Some(Ok(()))
     }
 
+    /// Whether the loop that ended with `result` lost its terminal.
+    pub fn lost_its_terminal(result: &Result<()>) -> bool {
+        super::proc::ending(result) == Ending::TerminalLost
+    }
+
     /// Send each jar what spyc queued for it, then end its connection: at a
     /// quit and a handover, before the process goes and its outboxes with
     /// it. One wait of a write's stall

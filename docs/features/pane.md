@@ -356,7 +356,8 @@ Each tab's program runs in a `spyc-jar`: a small process that holds its
 terminal, so the program outlives spyc. After a crash, a panic of spyc's
 or a closed terminal window included, `spyc -r` takes each tab's program
 back, still running, with what it printed meanwhile; a `!` capture that was running is offered back with
-the jars no spyc owns. A tab
+the jars no spyc owns. A closed window or a dropped SSH link ends spyc
+quietly, with no crash report. A tab
 whose jar can't start says why and ends `[not started]`, and `^a R` starts
 it again; a jar that started and then failed before spyc reached it leaves a
 tab that can't be restarted, which `^a x` closes. So does a tab whose jar

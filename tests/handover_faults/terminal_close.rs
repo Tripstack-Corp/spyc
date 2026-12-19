@@ -7,7 +7,8 @@ use super::*;
 /// A plain spyc running [`TABS`] tabs and a task, its terminal closed while
 /// its session's leader holds back the `SIGHUP`, as a login shell does until
 /// it passes it on: spyc sees the close only as its terminal's error. No jar
-/// is told to end its program, and `spyc -r` takes each back.
+/// is told to end its program, and `spyc -r` takes each back. spyc itself
+/// ends quietly: no panic, no abort, no crash report (#2243).
 #[test]
 fn a_closed_terminal_is_a_crash_not_a_quit_and_leaves_every_jar_running() {
     let _turn = Turn::take();
@@ -27,12 +28,24 @@ fn a_closed_terminal_is_a_crash_not_a_quit_and_leaves_every_jar_running() {
     let before = running(&world, &[(pid, TABS + 1)]);
     a.close_terminal();
     let status = exit_drawing(&mut a, pid, &dir);
-    // Its exit status is the shell's, spyc's own unless spyc outlived it.
-    assert_ne!(
-        status.exit_code(),
-        101,
-        "spyc panicked as its terminal closed; {}",
+    // Its exit status is the shell's, spyc's own unless spyc outlived it:
+    // a lost terminal is a normal end over SSH (#2243), neither a panic's
+    // 101 nor a signal's 128 and over (an abort's 134), and no crash to
+    // report.
+    assert!(
+        status.exit_code() != 101 && status.exit_code() < 128,
+        "spyc crashed as its terminal closed: {status:?}; {}",
         a.tail()
+    );
+    let reports: Vec<_> = std::fs::read_dir(world.state().join("spyc/crash"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name())
+        .collect();
+    assert!(
+        reports.is_empty(),
+        "a closed terminal left a crash report: {reports:?}"
     );
     eventually(
         "every jar hears its spyc go",
