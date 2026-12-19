@@ -154,6 +154,18 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
 /// isn't, does, and so does each function that calls it.
 pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
     (
+        "src/app/activity_diagnostics/pane_info.rs",
+        "read_within",
+        false,
+        "asks one jar what its tab runs and sends the answer on a channel: no file",
+    ),
+    (
+        "src/app/activity_diagnostics/pane_info.rs",
+        "answer_pane_info",
+        false,
+        "reads the tabs' jars within a bound and answers the MCP call: no file",
+    ),
+    (
         "src/term_out.rs",
         "writer",
         false,
