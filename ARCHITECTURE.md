@@ -2477,6 +2477,19 @@ than report it, as it does a failed read, so the reader never stops: spyc
 learns of the close from a refused frame, and lets the reader go unjoined
 (`ReaderHandle::let_go`) rather than wait on it until a `SIGHUP`. `tests/handover_faults/terminal_close.rs` closes
 a plain spyc's terminal while its session's leader holds the `SIGHUP` back.
+
+<!-- SPYC-TRAP: lost-terminal-writes-nowhere -->
+A lost terminal is a normal end over SSH (#2243), so spyc ends it quietly:
+exit status 1, every jar kept, no crash report. A closed terminal fails every
+write with `EIO`, and Rust's `eprintln!` and `println!` panic on a failed
+write: ratatui's `Terminal` drop prints "Failed to show the cursor", and
+`finish` printed its own lines, so spyc panicked after the loop, and the
+panic hook's crash report printed too, a panic inside the hook, which aborts
+(134 and a core on Linux). So once the loop ends on `TerminalLost`,
+`stderr_capture::without_terminal` points fd 1 at `/dev/null` and fd 2 at
+the run's log (`/dev/null` with none) before anything else prints, and
+`crash_report::report` drops its writes' errors. A print added to that end
+before the redirect brings the abort back.
 A saved session names no capture, so `spyc -r` takes back
 the tabs and tasks, and the capture's jar is among the jars no spyc owns that
 the next spyc offers back. In a session's own jar (`spyc attach`) the

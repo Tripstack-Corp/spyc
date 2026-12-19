@@ -342,15 +342,24 @@ pub fn report(info: &std::panic::PanicHookInfo<'_>) {
     .into_iter()
     .flatten()
     .collect();
-    match write_report(&snapshot) {
-        Some(path) => eprintln!(
+    // This runs in the panic hook, where a print that fails (a closed
+    // terminal's) panics again and aborts: each write's error is dropped.
+    use std::io::Write as _;
+    let mut err = std::io::stderr();
+    let _ = match write_report(&snapshot) {
+        Some(path) => writeln!(
+            err,
             "\nspyc crashed. A report is in {}\n\
              The link names none of your files; the report may, so read it before you share it.",
             path.display()
         ),
-        None => eprintln!("\nspyc crashed, and couldn't write a report to its state directory."),
-    }
-    eprintln!(
+        None => writeln!(
+            err,
+            "\nspyc crashed, and couldn't write a report to its state directory."
+        ),
+    };
+    let _ = writeln!(
+        err,
         "To report the crash, open this link. It fills in a new GitHub issue, and \
          nothing is sent until you submit it:\n{}",
         snapshot.issue_url(&private)
