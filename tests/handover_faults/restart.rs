@@ -93,7 +93,7 @@ enum Gap {
 struct Unreached {
     /// The FIFO's write end, holding the old image at `upgrade.exec` until
     /// it is dropped.
-    gate: Option<std::fs::File>,
+    gate: Option<Gate>,
     world: World,
     installed: PathBuf,
     socket: PathBuf,
@@ -181,7 +181,7 @@ impl Unreached {
     /// Hold the session's spyc at `upgrade.left-loop` (its FIFO made by
     /// [`Self::left_loop`]): the gate's write end, which lets it go once
     /// dropped.
-    fn hold_left_loop(&self, fifo: &Path) -> std::fs::File {
+    fn hold_left_loop(&self, fifo: &Path) -> Gate {
         let mut held = None;
         eventually(
             "the upgrading spyc has left its loop, its socket not yet removed",
@@ -212,7 +212,7 @@ impl Unreached {
     /// before it binds by a wrapper put where it runs from: the wrapper's
     /// FIFO's write end, which lets it go once dropped.
     #[cfg(target_os = "linux")]
-    fn exec_unbound(&mut self) -> std::fs::File {
+    fn exec_unbound(&mut self) -> Gate {
         let real = self.installed.with_file_name("spyc.real");
         std::fs::rename(&self.installed, &real).unwrap();
         let bind = self.world.root.join("sp/new.bind");
@@ -1094,7 +1094,7 @@ fn an_attach_to_a_spyc_that_never_answers_leaves_the_attached_client_be() {
 /// `fifo`, and hold it there: the FIFO's write end, which lets it go once
 /// dropped.
 #[cfg(target_os = "linux")]
-fn hold_at(fifo: &Path, at: &Spyc) -> std::fs::File {
+fn hold_at(fifo: &Path, at: &Spyc) -> Gate {
     let mut held = None;
     eventually(
         "spyc attach stands at its pause point",
