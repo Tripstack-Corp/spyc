@@ -1482,10 +1482,21 @@ mod tests {
     #[test]
     fn a_refusing_jar_socket_without_its_lock_is_asked_once() {
         use std::cell::Cell;
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
         use std::time::Duration;
         let dir = crate::pane::jar::test_dir::TestDir::new("jmd");
-        let socket = dir.path().join("dead.sock");
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let jars = dir.path().join("jars");
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&jars)
+            .unwrap();
+        let socket = jars.join("dead.sock");
         drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
+        assert!(
+            crate::pane::jar::place::trusted(&socket).is_ok(),
+            "premise: the socket is one spyc would reach, in a private directory"
+        );
         assert_eq!(
             spyc_jar::lock::state(&socket),
             spyc_jar::lock::LockState::Unknown,

@@ -299,18 +299,20 @@ pub const ASK_AGAIN_EVERY: Duration = Duration::from_millis(500);
 /// Whether the jar at `socket`, which didn't answer, may answer if asked
 /// again (#2245): its lock is held, so a jar lives there however slow, or
 /// something takes a connection there or can't be told not to. A socket
-/// that refuses at once with no lock held has no slow answer to wait for.
-/// That decides only whether to ask again: whether its jar is gone still
-/// can't be told (`jar-gone-on-evidence`), so it stays unanswered.
+/// that isn't there, or refuses at once with no lock held, has no slow
+/// answer to wait for. It is reached only through the ownership check
+/// ([`super::place::reach`]). That decides only whether to ask again:
+/// whether its jar is gone still can't be told (`jar-gone-on-evidence`), so
+/// it stays unanswered.
 pub fn may_answer_later(socket: &Path) -> bool {
-    use std::io::ErrorKind;
+    use super::place::{Reach, reach};
     if spyc_jar::lock::state(socket) == spyc_jar::lock::LockState::Held {
         return true;
     }
-    match spyc_jar::client::reach_now(socket) {
-        Ok(()) => true,
-        Err(e) => !matches!(e.kind(), ErrorKind::ConnectionRefused | ErrorKind::NotFound),
+    if matches!(socket.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+        return false;
     }
+    !matches!(reach(socket), Reach::Refused)
 }
 
 /// What the jar at `socket` says of its owner ([`Owned`]).
