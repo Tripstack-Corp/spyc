@@ -69,7 +69,13 @@ pub struct Remote {
 }
 
 /// What a host says of a far jar's lock (`spyc-jar probe`).
-#[cfg_attr(not(test), expect(dead_code, reason = "a host's ssh master builds the `Link` and its `RemotePlace`: slice 1 of #2182"))]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "a host's ssh master builds the `Link` and its `RemotePlace`: slice 1 of #2182"
+    )
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Probe {
     /// A jar holds it: it runs, however busy.
@@ -100,24 +106,42 @@ pub trait Far: Send + Sync + std::fmt::Debug {
 }
 
 /// A `ready` or `failed` line, as a detached start prints it.
-#[cfg_attr(not(test), expect(dead_code, reason = "a host's ssh master builds the `Link` and its `RemotePlace`: slice 1 of #2182"))]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "a host's ssh master builds the `Link` and its `RemotePlace`: slice 1 of #2182"
+    )
+)]
 pub fn parse_ready(line: &str) -> anyhow::Result<Ready> {
     let line = line.trim_end_matches('\n');
     if let Some(why) = line.strip_prefix("failed ") {
         anyhow::bail!("{why}");
     }
-    let mut words = line.strip_prefix("ready ").map(str::split_whitespace).into_iter().flatten();
+    let mut words = line
+        .strip_prefix("ready ")
+        .map(str::split_whitespace)
+        .into_iter()
+        .flatten();
     let (Some(pid), Some(instance), None) = (words.next(), words.next(), words.next()) else {
         anyhow::bail!("the start said {line:?}, not a ready line");
     };
     Ok(Ready {
-        pid: pid.parse().with_context(|| format!("a ready line's pid: {line:?}"))?,
+        pid: pid
+            .parse()
+            .with_context(|| format!("a ready line's pid: {line:?}"))?,
         instance: instance.to_string(),
     })
 }
 
 /// What `spyc-jar probe` printed.
-#[cfg_attr(not(test), expect(dead_code, reason = "a host's ssh master builds the `Link` and its `RemotePlace`: slice 1 of #2182"))]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "a host's ssh master builds the `Link` and its `RemotePlace`: slice 1 of #2182"
+    )
+)]
 pub fn parse_probe(out: &str) -> anyhow::Result<Probe> {
     match out.trim() {
         "held" => Ok(Probe::Held),
@@ -132,7 +156,13 @@ pub fn parse_probe(out: &str) -> anyhow::Result<Probe> {
 /// with no value taken out), the master's control socket (the
 /// configuration's when `None`) and the host's alias. Every call goes through the master with `ProxyCommand=false`, so
 /// with the master gone it fails rather than logging in again.
-#[cfg_attr(not(test), expect(dead_code, reason = "a host's ssh master builds the `Link` and its `RemotePlace`: slice 1 of #2182"))]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "a host's ssh master builds the `Link` and its `RemotePlace`: slice 1 of #2182"
+    )
+)]
 #[derive(Debug, Clone)]
 pub struct Link {
     pub program: PathBuf,
@@ -142,7 +172,13 @@ pub struct Link {
     pub alias: String,
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "a host's ssh master builds the `Link` and its `RemotePlace`: slice 1 of #2182"))]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "a host's ssh master builds the `Link` and its `RemotePlace`: slice 1 of #2182"
+    )
+)]
 impl Link {
     fn ssh(&self) -> std::process::Command {
         let mut command = std::process::Command::new(&self.program);
@@ -162,7 +198,10 @@ impl Link {
     /// Run `script` on the far side, `input` on its standard input, and
     /// give back what it printed.
     fn run(&self, script: &str, input: &[u8]) -> anyhow::Result<String> {
-        anyhow::ensure!(!script.contains('\''), "a far command with a quote: {script}");
+        anyhow::ensure!(
+            !script.contains('\''),
+            "a far command with a quote: {script}"
+        );
         let mut command = self.ssh();
         command
             .args(["-o", "ControlMaster=no", "-o", "ProxyCommand=false"])
@@ -208,7 +247,13 @@ impl Link {
 /// A far path as one word of a script: only paths that need no quoting
 /// (slice 1 refuses a far directory with a quote, `$`, a backquote, a
 /// backslash or white space).
-#[cfg_attr(not(test), expect(dead_code, reason = "a host's ssh master builds the `Link` and its `RemotePlace`: slice 1 of #2182"))]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "a host's ssh master builds the `Link` and its `RemotePlace`: slice 1 of #2182"
+    )
+)]
 fn word(path: &str) -> anyhow::Result<&str> {
     anyhow::ensure!(
         !path.is_empty()
@@ -239,7 +284,10 @@ impl Far for Link {
     }
 
     fn probe(&self, binary: &str, socket: &str) -> anyhow::Result<Probe> {
-        let out = self.run(&format!("exec {} probe {}", word(binary)?, word(socket)?), b"")?;
+        let out = self.run(
+            &format!("exec {} probe {}", word(binary)?, word(socket)?),
+            b"",
+        )?;
         parse_probe(&out)
     }
 }
@@ -321,7 +369,8 @@ fn start(
     env: &[(String, String)],
 ) -> anyhow::Result<Jarred> {
     let place = &spec.place;
-    at.prepare().context("no place here for the remote tab's forward")?;
+    at.prepare()
+        .context("no place here for the remote tab's forward")?;
     let socket = at.socket(&spec.name);
     let forward = at.forward_of(&socket);
     let token = tokens::new()?;
@@ -366,7 +415,9 @@ fn start(
         .with_context(|| format!("the tab's jar on {} didn't answer", at.host))
         .map_err(failed)?;
     let Msg::Welcome { base, .. } = welcome else {
-        return Err(failed(anyhow::anyhow!("expected a welcome, got {welcome:?}")));
+        return Err(failed(anyhow::anyhow!(
+            "expected a welcome, got {welcome:?}"
+        )));
     };
     let from = Resume {
         pid: 0,
@@ -394,7 +445,8 @@ pub(super) fn back(
     jar: &RemoteJar,
     size: (u16, u16),
 ) -> anyhow::Result<Option<Jarred>> {
-    at.prepare().context("no place here for the remote tab's forward")?;
+    at.prepare()
+        .context("no place here for the remote tab's forward")?;
     let forward = at.forward_of(&jar.socket);
     let with_record = |jarred: Jarred| Jarred {
         remote: Some(jar.clone()),
@@ -430,7 +482,13 @@ pub(super) fn back(
                 }
                 match at.far.probe(&at.binary, &jar.socket) {
                     Ok(Probe::Held) => {
-                        say(watch, &format!("Its jar on {} hasn't answered ({e:#}). It still runs, and this tab is taken back once it does.", at.host));
+                        say(
+                            watch,
+                            &format!(
+                                "Its jar on {} hasn't answered ({e:#}). It still runs, and this tab is taken back once it does.",
+                                at.host
+                            ),
+                        );
                         continue;
                     }
                     Ok(Probe::Free) => return Ok(None),
@@ -476,7 +534,10 @@ pub(super) fn back(
             }
             Try::Silent(why) => say(
                 watch,
-                &format!("Its jar on {} hasn't answered ({why}). It still runs, and this tab is taken back once it does.", at.host),
+                &format!(
+                    "Its jar on {} hasn't answered ({why}). It still runs, and this tab is taken back once it does.",
+                    at.host
+                ),
             ),
         }
     }

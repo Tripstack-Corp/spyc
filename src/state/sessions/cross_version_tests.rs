@@ -458,7 +458,10 @@ const NOT_SOCKETS: &[(&str, &str)] = &[
         "SavedProject.start_dir",
         "the directory the project opened in",
     ),
-    ("SavedRemote.host", "the host's name, as `[remote.hosts]` names it"),
+    (
+        "SavedRemote.host",
+        "the host's name, as `[remote.hosts]` names it",
+    ),
     ("SavedRemote.instance", "the far jar's instance id"),
     ("SavedTab.agent_session_id", "the agent's resume token"),
     ("SavedTab.agent_session_name", "the agent's session name"),

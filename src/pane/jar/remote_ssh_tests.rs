@@ -120,7 +120,11 @@ fn a_remote_jar_starts_through_the_master_and_is_taken_back_through_the_forward(
         .unwrap_or_else(|e| panic!("the take-back: {e:#}\n{}", host.said()));
     assert!(back.adoption.is_some(), "the jar wasn't taken back");
     assert_eq!(back.remote.as_ref(), Some(&jar));
-    assert_eq!(field(far, "program_pid"), Some(program), "the program started again");
+    assert_eq!(
+        field(far, "program_pid"),
+        Some(program),
+        "the program started again"
+    );
 }
 
 /// The host's word on a socket no jar ever made: no lock to read.
@@ -148,6 +152,12 @@ fn a_start_with_the_master_gone_starts_nothing_and_keeps_no_token() {
     let failed = started(&spec(place.clone(), at.clone(), None), dir.path());
     assert!(failed.is_err(), "a start went through without its master");
     let socket = at.socket("0123456789abcdef");
-    assert!(Path::new(&socket).symlink_metadata().is_err(), "a jar started there");
-    assert!(tokens::load(&place, &at.forward_of(&socket)).is_none(), "the token stayed");
+    assert!(
+        Path::new(&socket).symlink_metadata().is_err(),
+        "a jar started there"
+    );
+    assert!(
+        tokens::load(&place, &at.forward_of(&socket)).is_none(),
+        "the token stayed"
+    );
 }

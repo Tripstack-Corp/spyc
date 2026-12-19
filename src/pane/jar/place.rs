@@ -175,9 +175,16 @@ impl std::fmt::Debug for RemotePlace {
 
 /// The directory of the forwards to remote jars for a place whose socket
 /// directories are `dirs`: `remote/` in the outermost, beside `jars/`.
-#[cfg_attr(not(test), expect(dead_code, reason = "a host's ssh master builds the `Link` and its `RemotePlace`: slice 1 of #2182"))]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "a host's ssh master builds the `Link` and its `RemotePlace`: slice 1 of #2182"
+    )
+)]
 pub fn forwards_dir(dirs: &[PathBuf]) -> PathBuf {
-    dirs.first().map_or_else(|| PathBuf::from("/"), |base| base.join("remote"))
+    dirs.first()
+        .map_or_else(|| PathBuf::from("/"), |base| base.join("remote"))
 }
 
 impl RemotePlace {
@@ -202,7 +209,10 @@ impl RemotePlace {
     /// be trusted.
     pub fn prepare(&self) -> anyhow::Result<()> {
         use std::os::unix::fs::DirBuilderExt;
-        match std::fs::DirBuilder::new().mode(0o700).create(&self.forwards) {
+        match std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&self.forwards)
+        {
             Ok(()) => {}
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
             Err(e) => {
