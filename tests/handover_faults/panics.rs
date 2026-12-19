@@ -293,6 +293,14 @@ fn a_panic_in_the_sessions_own_jar_is_a_crash_not_a_quit() {
         || jars.iter().all(|s| answered_owner(s).is_none()),
         || format!("{:?}", squeezed(&terminal.text())),
     );
+    // `spyc -r` comes once the crashed spyc has ended, as it does for a user
+    // whose terminal the crash gives back: the session of a spyc not yet
+    // ended is one a spyc runs, and its restore a copy (#2225).
+    eventually(
+        "the session's crashed spyc ends",
+        || !alive(spyc),
+        || format!("{:?}", squeezed(&terminal.text())),
+    );
     nothing_lost(
         &world,
         &before,
@@ -304,11 +312,13 @@ fn a_panic_in_the_sessions_own_jar_is_a_crash_not_a_quit() {
 
 /// #2225: `spyc -r` after the spyc in a session's own jar panicked, on a
 /// machine so loaded that the session's jars miss a describe's wait as the
-/// `-r` picker asks them. Each, the session's own jar lingering with its
-/// spyc's exit included, is stopped past that wait, as a starved jar is, and
-/// let on while the picker may still be asking. The restore takes back every
-/// tab's jar and starts nothing fresh: a jar slow to answer is asked again,
-/// never taken for one whose spyc runs, nor left out while it may answer.
+/// `-r` picker asks them. Each tab's jar is stopped past that wait, as a
+/// starved jar is, and let on while the picker may still be asking. The
+/// restore takes back every tab's jar and starts nothing fresh: a jar slow to
+/// answer is asked again, never left out while it may answer. A session jar
+/// slow to answer is the unit test's
+/// (`a_session_jar_holding_only_its_programs_exit_has_taken_nothing`): this
+/// one's has ended with its spyc's exit read.
 #[test]
 fn a_restore_on_a_loaded_machine_takes_back_jars_slow_to_answer() {
     use rustix::process::{Pid, Signal, kill_process};
@@ -339,6 +349,14 @@ fn a_restore_on_a_loaded_machine_takes_back_jars_slow_to_answer() {
         || jars.iter().all(|s| answered_owner(s).is_none()),
         || format!("{:?}", squeezed(&terminal.text())),
     );
+    // `spyc -r` comes once the crashed spyc has ended, as it does for a user
+    // whose terminal the crash gives back: the session of a spyc not yet
+    // ended is one a spyc runs, and its restore a copy (#2225).
+    eventually(
+        "the session's crashed spyc ends",
+        || !alive(spyc),
+        || format!("{:?}", squeezed(&terminal.text())),
+    );
     nothing_lost(&world, &before, "the session's spyc panicked");
     let saved = world.saved();
     let pick = saved
@@ -346,11 +364,7 @@ fn a_restore_on_a_loaded_machine_takes_back_jars_slow_to_answer() {
         .filter(|m| !m.running() && jars.iter().all(|j| m.jars.contains(j)))
         .max_by_key(|m| m.epoch)
         .unwrap_or_else(|| panic!("no saved session names {jars:?}: {saved:?}"));
-    let slow: Vec<i32> = jars
-        .iter()
-        .chain([&socket])
-        .map(|j| answered_pid(j, "pid"))
-        .collect();
+    let slow: Vec<i32> = jars.iter().map(|j| answered_pid(j, "pid")).collect();
     for &p in &slow {
         kill_process(Pid::from_raw(p).unwrap(), Signal::STOP).unwrap();
     }
