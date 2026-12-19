@@ -91,7 +91,13 @@ mod checks {
                 return super::super::session::start_in(
                     &place,
                     "leak",
-                    (vec!["/bin/sh".into(), "-c".into(), command], &cwd),
+                    (
+                        super::super::session::Program(
+                            vec!["/bin/sh".into(), "-c".into(), command],
+                            Vec::new(),
+                        ),
+                        &cwd,
+                    ),
                     (24, 80),
                     || {},
                 )

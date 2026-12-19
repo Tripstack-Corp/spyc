@@ -116,7 +116,8 @@ pub enum StatusPosition {
 
 /// Desired colour depth (the on-disk / `--color` preference). Resolved into a
 /// concrete `crate::ui::color_depth::ColorDepth` at startup: `Auto` consults
-/// `$COLORTERM` (truecolor when it advertises `truecolor`/`24bit`, else 256),
+/// `$COLORTERM` (truecolor when it advertises `truecolor`/`24bit`) and, with no
+/// claim there, the terminal's own answer (else 256),
 /// the explicit variants force it. `Ansi256` exists for terminals that can't
 /// parse 24-bit SGR — notably macOS's bundled GNU screen 4.00.03, which drops
 /// every `38;2;…m` and so renders spyc's RGB theme colourless.

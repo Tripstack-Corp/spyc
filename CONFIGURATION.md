@@ -7,9 +7,9 @@ Everything spyc reads at runtime, with examples. Two surfaces:
 - **`~/.config/spyc/`** — Lua: `map KEY lua <name>` scripts and an optional
   `init.lua` for keybinds, `:` commands, and event hooks.
 
-Six sections have their own page under `docs/config/`: the keymap DSL, Lua,
-the mouse, notifications, the agent HUD and per-project files. Each keeps a
-summary here.
+Seven sections have their own page under `docs/config/`: the keymap DSL, Lua,
+the mouse, notifications, the agent HUD, colour depth and per-project files.
+Each keeps a summary here.
 
 The fastest start: `spyc --print-config` prints a fully-commented template with
 every option at its default — pipe it to a file and uncomment what you want:
@@ -68,7 +68,7 @@ editor, making it first when there's none. Matching, layering and examples:
 [layout]
 status_position = "top"        # or "bottom" (vim/tmux convention; prompt sits above)
 chord_hint_delay_ms = 300      # ms holding a chord (g, ^a, H) before the which-key popup; 0 disables
-color_depth = "auto"           # "auto" (truecolor if $COLORTERM says so, else 256), "truecolor", or "256"
+color_depth = "auto"           # "auto" (truecolor if $COLORTERM or the terminal says so, else 256), "truecolor", or "256"
 vsplit_mode = "full_height"    # shape `^s |` opens a vertical split in; or "top_only" (pane stays full-width below)
 status_flags = "auto"          # status-bar state: only what differs, short when tight; or "short", "full"
 
@@ -134,32 +134,12 @@ The native agent strip below a Codex, Claude Code or Antigravity tab is **off by
 
 ### Colour depth — `[layout] color_depth`
 
-spyc's theme is 24-bit truecolor. Terminals that can't parse `\x1b[38;2;r;g;bm`
-drop it wholesale — you get no colour and no highlight. The worst offender is
-macOS's **bundled GNU screen 4.00.03** (frozen at pre-GPLv3, from 2006), which
-also mangles the powerline/emoji glyphs.
-
-| value | behavior |
-|-------|----------|
-| `auto` (default) | 256 inside GNU screen; else truecolor when `$COLORTERM` advertises `truecolor`/`24bit`, else 256 |
-| `truecolor` | always emit 24-bit RGB |
-| `256` | quantize every color to the nearest xterm-256 index |
-
-When not truecolor, the finished frame is remapped once before it's written, so
-**all** colours degrade — theme, syntax highlighting, diffs, and ANSI passthrough.
-`--color auto|truecolor|256` overrides the config for a single run.
-
-**GNU screen:** `auto` drops to 256 whenever it's running inside screen (`$STY`
-set), *even if `$COLORTERM=truecolor`* — screen inherits that claim from the outer
-terminal but doesn't render 24-bit SGR (macOS's bundled 4.00.03 can't at all; 5.x
-needs `truecolor on`, off by default), so trusting it leaves you colourless. If
-you've turned `truecolor on` in a modern screen, force it back with
-`color_depth = "truecolor"`. tmux is unaffected — it renders RGB and keeps
-truecolor.
-
-In any non-truecolor mode spyc also swaps the 🌶️ header glyph for a spice-red
-block — old screen mangles the 2-cell emoji, so the block keeps the header
-looking intentional rather than broken.
+spyc draws in 24-bit truecolor, and remaps every colour to the nearest of 256
+where that can't be drawn. `auto` (the default) picks 256 inside GNU screen, and
+otherwise truecolor when `$COLORTERM` says so or, with no `$COLORTERM` (as in an
+SSH login), when the terminal answers that it draws 24-bit colour; `truecolor`
+and `256` force it, and `--color` overrides it for one run. Which terminals
+answer, screen, and forcing it over SSH: [`docs/config/colour-depth.md`](docs/config/colour-depth.md).
 
 ### Vertical-split height — `[layout] vsplit_mode`
 

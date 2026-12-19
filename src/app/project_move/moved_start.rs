@@ -109,7 +109,7 @@ impl App {
         crate::mcp::panes_moved(panes.iter().cloned());
         let (marked, unmarked) = (panes.clone(), panes);
         let (moved, kept) = (moving.clone(), moving);
-        let place = self.runtime.jar_place.clone();
+        let (place, depth) = (self.runtime.jar_place.clone(), self.view.color_depth);
         let (stop, slow) = (Arc::default(), Arc::default());
         self.runtime.moved_waits.push(MovedWait {
             name: name.clone(),
@@ -124,11 +124,14 @@ impl App {
             move || {
                 let _step = crate::handover_fault::step();
                 let argv = super::super::detach::handover_argv(&exe, None);
+                let env = crate::ui::color_depth::handed_on_env(depth);
+                let program = crate::pane::jar::session::Program(argv, env);
                 crate::pause::at("move.jar-starting");
-                let started =
-                    crate::pane::jar::session::start_noting(place, &named, argv, &cwd, size, notes)
-                        .map(drop)
-                        .map_err(|e| format!("{e:#}"));
+                let started = crate::pane::jar::session::start_noting(
+                    place, &named, program, &cwd, size, notes,
+                )
+                .map(drop)
+                .map_err(|e| format!("{e:#}"));
                 if started.is_ok() {
                     handover_fault::reached(Point::MoveJarStarted);
                     crate::pause::at("move.jar-started");
