@@ -117,10 +117,16 @@ fn next_query(kind: Kind, bytes: &[u8], from: usize) -> Option<(usize, Option<Ve
 struct Spyc {
     child: Box<dyn portable_pty::Child + Send + Sync>,
     seen: Arc<Mutex<Vec<u8>>>,
+    keys: Arc<Mutex<Box<dyn Write + Send>>>,
 }
 
 impl Spyc {
     fn start(root: &Path, kind: Kind, vars: &[(&str, &str)]) -> Self {
+        Self::start_args(root, kind, vars, &[])
+    }
+
+    /// [`Self::start`], spyc given `args`.
+    fn start_args(root: &Path, kind: Kind, vars: &[(&str, &str)], args: &[&str]) -> Self {
         let pair = native_pty_system()
             .openpty(PtySize {
                 rows: 30,
@@ -130,6 +136,7 @@ impl Spyc {
             })
             .unwrap();
         let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_spyc"));
+        cmd.args(args);
         cmd.cwd(root);
         cmd.env_clear();
         cmd.env(test_jars::LIFELINE, test_jars::lifeline());
@@ -156,11 +163,12 @@ impl Spyc {
         }
         let child = spawn_on(&*pair.slave, cmd).unwrap();
         drop(pair.slave);
-        let mut keys = pair.master.take_writer().unwrap();
+        let keys: Arc<Mutex<Box<dyn Write + Send>>> =
+            Arc::new(Mutex::new(pair.master.take_writer().unwrap()));
         let seen = Arc::new(Mutex::new(Vec::new()));
         let mut reader = pair.master.try_clone_reader().unwrap();
         {
-            let seen = Arc::clone(&seen);
+            let (seen, keys) = (Arc::clone(&seen), Arc::clone(&keys));
             std::thread::spawn(move || {
                 let _master = pair.master;
                 let mut buf = [0u8; 8192];
@@ -180,13 +188,24 @@ impl Spyc {
                         drop(seen);
                         answers
                     };
+                    let mut keys = keys.lock().unwrap();
                     for answer in answers {
                         let _ = keys.write_all(&answer).and_then(|()| keys.flush());
                     }
                 }
             });
         }
-        Self { child, seen }
+        Self { child, seen, keys }
+    }
+
+    fn type_keys(&self, keys: &[u8]) {
+        let mut w = self.keys.lock().unwrap();
+        w.write_all(keys).unwrap();
+        w.flush().unwrap();
+    }
+
+    fn exited(&mut self) -> bool {
+        self.child.try_wait().unwrap().is_some()
     }
 
     fn text(&self) -> String {
@@ -222,6 +241,43 @@ impl Drop for Spyc {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+    }
+}
+
+/// Ends every jar still answering under its directory, with its program,
+/// however the test ended: a session's own jar runs on with no terminal.
+struct Jars(PathBuf);
+
+impl Drop for Jars {
+    fn drop(&mut self) {
+        let mut dirs = vec![self.0.clone()];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+                use std::os::unix::fs::FileTypeExt;
+                let Ok(kind) = entry.file_type() else {
+                    continue;
+                };
+                if kind.is_dir() {
+                    dirs.push(entry.path());
+                } else if kind.is_socket() {
+                    let described = spyc_jar::client::describe(&entry.path()).unwrap_or_default();
+                    let pid = |key: &str| {
+                        described
+                            .iter()
+                            .find(|(k, _)| k == key)
+                            .and_then(|(_, v)| v.parse().ok())
+                            .and_then(rustix::process::Pid::from_raw)
+                    };
+                    if let Some(p) = pid("program_pid") {
+                        let _ =
+                            rustix::process::kill_process_group(p, rustix::process::Signal::KILL);
+                    }
+                    if let Some(p) = pid("pid") {
+                        let _ = rustix::process::kill_process(p, rustix::process::Signal::KILL);
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -304,4 +360,34 @@ fn colorterm_still_gives_truecolor() {
     let (_dir, root) = scratch();
     let spyc = Spyc::start(&root, Kind::NoDcs, &[("COLORTERM", "truecolor")]);
     assert!(spyc.first_frame_in_truecolor(), "{:?}", spyc.text());
+}
+
+/// #2185 after `^d`: the spyc `^d` hands the session to runs in its own
+/// jar with no terminal to ask, and `spyc attach` asks nothing. A session
+/// whose terminal answered that it draws 24-bit colour is drawn in truecolor
+/// again once that terminal attaches, as an SSH login's `^d` and `spyc
+/// attach` have it.
+#[test]
+fn a_session_handed_over_by_ctrl_d_keeps_the_truecolor_its_terminal_answered() {
+    let (_dir, root) = scratch();
+    let _jars = Jars(root.clone());
+    let mut first = Spyc::start(&root, Kind::KeepsRgb, &[]);
+    assert!(first.first_frame_in_truecolor(), "{:?}", first.text());
+    first.type_keys(b"\x04");
+    patience::until(
+        "the first spyc to hand its session over and end",
+        Duration::from_millis(50),
+        || first.exited(),
+    );
+    assert!(
+        first.text().contains("spyc attach"),
+        "the first spyc ended without handing its session over: {:?}",
+        first.text()
+    );
+    let back = Spyc::start_args(&root, Kind::KeepsRgb, &[], &["attach"]);
+    assert!(
+        back.first_frame_in_truecolor(),
+        "after `^d` and `spyc attach` the session drew in 256 colours; the terminal saw {:?}",
+        back.text()
+    );
 }
