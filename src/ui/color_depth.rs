@@ -107,6 +107,18 @@ impl Hints {
     }
 }
 
+/// What the spyc a `^d` or `:detach project` starts in a session's own jar is
+/// told of the depth this one draws in. It starts with no terminal to ask,
+/// and `spyc attach` asks nothing (#2185), so a session drawn in truecolor
+/// hands on `COLORTERM=truecolor`, which [`resolve`] reads as the user's
+/// own claim: a config or `--color` there still wins.
+pub fn handed_on_env(depth: ColorDepth) -> Vec<(&'static str, &'static str)> {
+    match depth {
+        ColorDepth::TrueColor => vec![("COLORTERM", "truecolor")],
+        ColorDepth::Ansi256 => Vec::new(),
+    }
+}
+
 /// Rewrite every truecolor cell in `buf` to the resolved depth in place.
 /// No-op for `TrueColor`. Runs once per frame on the diffed buffer (only changed
 /// cells are present), after the pure `&self` render pass.
@@ -317,6 +329,41 @@ mod tests {
             ..Hints::default()
         };
         assert!(!multiplexed.asks_terminal(ColorMode::Auto));
+    }
+
+    /// #2185 after `^d`: the spyc a handover starts has no terminal to ask,
+    /// so it draws in the depth the session drew in, told it as `COLORTERM`.
+    #[test]
+    fn a_handed_on_depth_resolves_as_it_was() {
+        let answered = Hints {
+            answered_24bit: true,
+            ..Hints::default()
+        };
+        for (first, want) in [
+            (answered, ColorDepth::TrueColor),
+            (Hints::default(), ColorDepth::Ansi256),
+        ] {
+            let depth = first.resolve(ColorMode::Auto, ColorMode::Auto);
+            assert_eq!(depth, want);
+            let env = handed_on_env(depth);
+            let handed = Hints {
+                colorterm: env
+                    .iter()
+                    .find(|(k, _)| *k == "COLORTERM")
+                    .map(|(_, v)| (*v).to_string()),
+                ..Hints::default()
+            };
+            assert_eq!(handed.resolve(ColorMode::Auto, ColorMode::Auto), want);
+        }
+        // The config the handed spyc reads still wins.
+        let handed = Hints {
+            colorterm: Some("truecolor".into()),
+            ..Hints::default()
+        };
+        assert_eq!(
+            handed.resolve(ColorMode::Auto, ColorMode::Ansi256),
+            ColorDepth::Ansi256
+        );
     }
 
     #[test]

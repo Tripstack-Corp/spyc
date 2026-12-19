@@ -116,7 +116,7 @@ mod checks {
                 start_noting(
                     Some(place),
                     NAME,
-                    vec!["/bin/sh".into()],
+                    crate::pane::jar::session::Program(vec!["/bin/sh".into()], Vec::new()),
                     &cwd,
                     (24, 80),
                     notes,
