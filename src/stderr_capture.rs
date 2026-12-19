@@ -138,6 +138,30 @@ pub fn finish() -> Option<PathBuf> {
     kept(&redirect.path, &redirect.log)
 }
 
+/// Once the terminal is lost (#2243), for the rest of the run: fd 2 to this
+/// run's log for good and fd 1 to `/dev/null`, fd 2 too with no log. A
+/// closed terminal fails every write, and a print that fails panics, so
+/// nothing spyc writes as it ends may reach it. The log is kept when
+/// anything lands in it, and pruned as a crashed run's is.
+pub fn without_terminal() {
+    let null = rustix::fs::open(
+        "/dev/null",
+        OFlags::WRONLY | OFlags::CLOEXEC,
+        rustix::fs::Mode::empty(),
+    )
+    .ok();
+    // Best-effort, as `release`: a failed dup2 leaves the descriptor as it was.
+    if let Some(null) = &null {
+        let _ = rustix::stdio::dup2_stdout(null);
+    }
+    let logged = REDIRECT
+        .get()
+        .is_some_and(|redirect| rustix::stdio::dup2_stderr(&redirect.log).is_ok());
+    if !logged && let Some(null) = &null {
+        let _ = rustix::stdio::dup2_stderr(null);
+    }
+}
+
 /// `path`, unless the log open at `log` is empty, in which case it is
 /// deleted, through its folder's handle (`crate::state::private::remove`).
 fn kept(path: &Path, log: &OwnedFd) -> Option<PathBuf> {

@@ -629,12 +629,18 @@ pub fn run() -> Result<()> {
 /// After the loop: restore the terminal, then either hand the session over
 /// (`^d` in a plain spyc, `app::detach`) or end every tab, and report.
 fn finish(app: &mut App, terminal: &mut Tui, result: Result<()>) -> Result<()> {
+    use std::io::Write as _;
     mcp::cleanup_socket();
     // Restore the terminal BEFORE teardown so `run_teardown`'s "waiting for …"
     // lines land on the normal screen instead of behind the alt-screen. A
     // restore error is deferred so teardown still runs unconditionally (the
     // PR8b guarantee that pane children are always SIGTERM-graced on exit).
     let restore = restore_terminal(terminal);
+    if App::lost_its_terminal(&result) {
+        // The restore's error is the lost terminal's own.
+        end_without_terminal(app, &result);
+        return result;
+    }
     if let Some(handover) = app.take_handover() {
         mcp::stop_status_trace();
         let _ = stderr_capture::finish();
@@ -642,18 +648,44 @@ fn finish(app: &mut App, terminal: &mut Tui, result: Result<()>) -> Result<()> {
         return app.hand_over(&handover);
     }
     app.end_loop(&result);
-    for note in take_worker_panics() {
-        eprintln!("spyc: {note}");
-    }
+    say_worker_panics();
     mcp::stop_status_trace();
+    // A print that fails panics: a terminal gone since the restore must not
+    // turn a quit into a crash.
     if let Some(path) = stderr_capture::finish() {
-        eprintln!("spyc: stderr from this run \u{2192} {}", path.display());
+        let _ = writeln!(
+            std::io::stderr(),
+            "spyc: stderr from this run \u{2192} {}",
+            path.display()
+        );
     }
     if let Some(summary) = &app.exit_summary {
-        println!("\u{1f336}\u{fe0f} {summary}");
+        let _ = writeln!(std::io::stdout(), "\u{1f336}\u{fe0f} {summary}");
     }
     restore?;
     result
+}
+
+/// The end of a run whose terminal was lost, a closed window or a dropped SSH
+/// link: a normal end over SSH (#2243), never a crash's status or report.
+/// Every jar is left running ([`App::end_loop`]), and what spyc has left to
+/// say goes to the run's log.
+fn end_without_terminal(app: &mut App, result: &Result<()>) {
+    // SPYC-TRAP(lost-terminal-writes-nowhere): before anything prints. A
+    // print to the closed terminal panics, the panic hook's own then aborts,
+    // and the `Tui`'s drop prints after `finish` returns.
+    stderr_capture::without_terminal();
+    app.end_loop(result);
+    say_worker_panics();
+    mcp::stop_status_trace();
+}
+
+/// Print the panics noted off the UI thread, each on standard error.
+fn say_worker_panics() {
+    use std::io::Write as _;
+    for note in take_worker_panics() {
+        let _ = writeln!(std::io::stderr(), "spyc: {note}");
+    }
 }
 
 #[cfg(test)]
