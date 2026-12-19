@@ -96,7 +96,7 @@ characters drawn as `·`. `get_file_content` gives the line as it is.
   by `pane_id`, or every tab with `all`. A jar that doesn't answer within
   a few seconds leaves the foreground "not known yet". A connection with
   no tab of its own must name one: it is never answered for the tab the
-  user has focused
+  user has focused, and one bound to no project reads no tab
 
 **Write tools (Claude can mutate the TUI):**
 - **`report_status(status, [pane], [ttl_ms], [note])`** -- self-report activity
