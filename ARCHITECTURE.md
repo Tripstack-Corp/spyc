@@ -1686,10 +1686,11 @@ setting alike: nothing decides what a build does by its version
   task saying so and nothing starts afresh; the output replays from the
   oldest byte the jar holds.
 - **Jars no spyc owns are offered back** (S2c, `src/app/orphan_jars.rs`,
-  `jar::orphans`). Once startup has settled (no `-r` picker, no `spyc -c`
-  queued) and none of this spyc's jars is still starting or being taken
-  back, a worker looks once for live jars with no owner whose token this
-  spyc keeps: a crash's that no `spyc -r` took back. A pop-up names them;
+  `jar::orphans`). Once startup has settled (no `-r` picker, nor its
+  question whether to take over a session saved elsewhere, #2215; no
+  `spyc -c` queued) and none of this spyc's jars is still starting or
+  being taken back, a worker looks once for live jars with no owner whose
+  token this spyc keeps: a crash's that no `spyc -r` took back. A pop-up names them;
   `r` takes each pane back as a tab in the open project its `project_home`
   names (else the one in view), and each task or capture as a background
   task, through the same adoption a restore uses; `d` ends each, a hangup
