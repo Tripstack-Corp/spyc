@@ -42,6 +42,9 @@ mod subshell;
 #[path = "handover_faults/upgrade.rs"]
 mod upgrade;
 
+#[path = "handover_faults/terminal_close.rs"]
+mod terminal_close;
+
 #[cfg(target_os = "linux")]
 #[path = "handover_faults/failed_start.rs"]
 mod failed_start;
@@ -538,13 +541,58 @@ struct Spyc {
     child: Box<dyn portable_pty::Child + Send + Sync>,
     /// Its PTY's master, open until it drops, so the PTY's modes can be read
     /// once spyc has gone.
-    _master: Arc<Mutex<Box<dyn portable_pty::MasterPty + Send>>>,
+    _master: Arc<Mutex<Option<Box<dyn portable_pty::MasterPty + Send>>>>,
     seen: Arc<Mutex<Vec<u8>>>,
     keys: Arc<Mutex<Box<dyn Write + Send>>>,
     /// Ends when its terminal's reader has read the PTY to its end.
     read_out: mpsc::Receiver<()>,
     /// Its PTY's name, to say who has it open.
     tty: Option<PathBuf>,
+    /// For a terminal [`Spyc::close_terminal`] closes: what stops its reader,
+    /// and the reader.
+    closing: Option<(
+        Arc<std::sync::atomic::AtomicBool>,
+        std::thread::JoinHandle<()>,
+    )>,
+    /// Whether a shell leads its session, spyc the shell's child.
+    led_by_shell: bool,
+}
+
+/// A read of what spyc wrote to its terminal.
+type TerminalRead = Box<dyn FnMut(&mut [u8]) -> std::io::Result<usize> + Send>;
+
+/// How spyc's terminal reads what spyc wrote: blocking on the master, or,
+/// given `stop`, a look each [`READ_POLL`] at most, so that the reader ends
+/// once `stop` is set and lets the master close.
+fn terminal_reader(
+    master: &dyn portable_pty::MasterPty,
+    stop: Option<Arc<std::sync::atomic::AtomicBool>>,
+) -> TerminalRead {
+    let Some(stop) = stop else {
+        let mut reader = master.try_clone_reader().unwrap();
+        return Box::new(move |buf| reader.read(buf));
+    };
+    let fd = master.as_raw_fd().expect("the PTY master's descriptor");
+    // SAFETY: `fd` is the master's, open for as long as `master` is borrowed
+    // here; `dup` makes a descriptor this reader owns.
+    let own = rustix::io::dup(unsafe { std::os::fd::BorrowedFd::borrow_raw(fd) }).unwrap();
+    let timeout = rustix::event::Timespec::try_from(READ_POLL).unwrap();
+    Box::new(move |buf| {
+        loop {
+            if stop.load(std::sync::atomic::Ordering::Acquire) {
+                return Ok(0);
+            }
+            let mut fds = [rustix::event::PollFd::new(
+                &own,
+                rustix::event::PollFlags::IN,
+            )];
+            match rustix::event::poll(&mut fds, Some(&timeout)) {
+                Ok(0) | Err(rustix::io::Errno::INTR) => {}
+                Ok(_) => return rustix::io::read(&own, buf).map_err(Into::into),
+                Err(e) => return Err(e.into()),
+            }
+        }
+    })
 }
 
 impl Spyc {
@@ -570,6 +618,25 @@ impl Spyc {
         args: &[&str],
         vars: &[(&str, &str)],
     ) -> Self {
+        Self::spawn(world, exe, (home, cwd), args, vars, false)
+    }
+
+    /// A spyc whose terminal [`Self::close_terminal`] closes, as a user closes
+    /// its window: its session's leader is a shell that holds back the
+    /// `SIGHUP` a closed terminal sends it, as a login shell does until it
+    /// passes it on, so spyc learns of the close only from its terminal.
+    fn start_closable(world: &World, exe: &Path, (home, cwd): (&Path, &Path)) -> Self {
+        Self::spawn(world, exe, (home, cwd), &[], &[], true)
+    }
+
+    fn spawn(
+        world: &World,
+        exe: &Path,
+        (home, cwd): (&Path, &Path),
+        args: &[&str],
+        vars: &[(&str, &str)],
+        closable: bool,
+    ) -> Self {
         let pair = native_pty_system()
             .openpty(PtySize {
                 rows: 30,
@@ -578,7 +645,16 @@ impl Spyc {
                 pixel_height: 0,
             })
             .unwrap_or_else(|e| panic!("no PTY for spyc: {e:#}"));
-        let mut cmd = CommandBuilder::new(exe);
+        let mut cmd = if closable {
+            // Not `exec`: the shell stays its session's leader, the one a
+            // closed terminal sends `SIGHUP`, and spyc its foreground child.
+            let mut sh = CommandBuilder::new("/bin/sh");
+            sh.args(["-c", "trap '' HUP; \"$0\" \"$@\""]);
+            sh.arg(exe);
+            sh
+        } else {
+            CommandBuilder::new(exe)
+        };
         cmd.args(args);
         cmd.cwd(cwd);
         cmd.env_clear();
@@ -596,16 +672,19 @@ impl Spyc {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let (reading, read_out) = mpsc::channel::<()>();
         let tty = pair.master.tty_name();
-        let mut reader = pair.master.try_clone_reader().unwrap();
-        let master = Arc::new(Mutex::new(pair.master));
-        {
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut read = terminal_reader(&*pair.master, closable.then(|| Arc::clone(&stop)));
+        let master = Arc::new(Mutex::new(Some(pair.master)));
+        let reader = {
             let (seen, keys) = (Arc::clone(&seen), Arc::clone(&keys));
-            let kept = Arc::clone(&master);
+            // A closable terminal's master is held only by `Spyc`, which
+            // closes it.
+            let kept = (!closable).then(|| Arc::clone(&master));
             std::thread::spawn(move || {
                 let _master = kept;
                 let _reading = reading;
                 let mut buf = [0u8; 8192];
-                while let Ok(n) = reader.read(&mut buf) {
+                while let Ok(n) = read(&mut buf) {
                     if n == 0 {
                         break;
                     }
@@ -618,8 +697,8 @@ impl Spyc {
                     }
                     seen.lock().unwrap().extend_from_slice(chunk);
                 }
-            });
-        }
+            })
+        };
         Self {
             child,
             _master: master,
@@ -627,7 +706,50 @@ impl Spyc {
             keys,
             read_out,
             tty,
+            closing: closable.then_some((stop, reader)),
+            led_by_shell: closable,
         }
+    }
+
+    /// Close its terminal as a user closes the window: every descriptor of
+    /// the PTY's master is closed, once what spyc wrote so far is read.
+    // `_master` is named for keeping the PTY open; this closes it.
+    #[allow(clippy::used_underscore_binding)]
+    fn close_terminal(&mut self) {
+        let (stop, reader) = self
+            .closing
+            .take()
+            .expect("a spyc started with `start_closable`");
+        stop.store(true, std::sync::atomic::Ordering::Release);
+        reader.join().unwrap();
+        *self.keys.lock().unwrap() = Box::new(std::io::sink());
+        self._master.lock().unwrap().take();
+    }
+
+    /// The pid of spyc itself: the child its session's leader started, for
+    /// one started with [`Self::start_closable`].
+    fn spyc_pid(&self) -> i32 {
+        if !self.led_by_shell {
+            return self.pid();
+        }
+        let leader = self.pid();
+        let mut child = None;
+        eventually(
+            "the shell starts spyc",
+            || {
+                let out = std::process::Command::new("pgrep")
+                    .args(["-P", &leader.to_string()])
+                    .fork_output()
+                    .unwrap();
+                child = String::from_utf8_lossy(&out.stdout)
+                    .split_whitespace()
+                    .next()
+                    .and_then(|p| p.parse().ok());
+                child.is_some()
+            },
+            || format!("no child of {leader} yet"),
+        );
+        child.unwrap()
     }
 
     /// Whether its terminal is in raw mode: no line editing, no echo.
