@@ -585,6 +585,7 @@ fn a_take_back_stops_at_the_first_lookup_that_meets_an_unknown_critical_kind() {
         replay_from: None,
         exit_linger: None,
         watch: Some(watch),
+        remote: None,
     };
     let (tx, rx) = std::sync::mpsc::channel();
     let asked = socket;
@@ -657,6 +658,7 @@ fn a_take_back_that_meets_an_unknown_kind_leaves_its_jar_unmarked() {
         replay_from: None,
         exit_linger: None,
         watch: None,
+        remote: None,
     };
     let (tx, rx) = std::sync::mpsc::channel();
     let asked = socket;

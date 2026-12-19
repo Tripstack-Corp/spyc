@@ -1246,6 +1246,7 @@ fn jarred(place: &Place, cwd: &Path) -> crate::pane::pty_host::PtyHost {
             replay_from: None,
             exit_linger: None,
             watch: None,
+            remote: None,
         }),
         keep_unfinished: false,
     })
@@ -1318,6 +1319,7 @@ fn a_retake_under_a_directory_open_to_others_is_detached_at_once() {
         replay_from: None,
         exit_linger: None,
         watch: None,
+        remote: None,
     };
     set_mode(place.sockets(), 0o777);
     let (tx, rx) = std::sync::mpsc::channel();

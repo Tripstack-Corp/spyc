@@ -150,6 +150,7 @@ mod checks {
             replay_from: None,
             exit_linger: None,
             watch: None,
+            remote: None,
         };
         let ended = super::super::take::back(&spec, &socket, (24, 80)).unwrap();
         assert!(ended.is_some(), "premise: the jar runs");
@@ -186,6 +187,7 @@ mod checks {
                 replay_from: None,
                 exit_linger: None,
                 watch: Some(watch),
+                remote: None,
             };
             // These two readings measure a rate: the bound below comes from the
             // time that really passed, and load only lowers the asks per time
