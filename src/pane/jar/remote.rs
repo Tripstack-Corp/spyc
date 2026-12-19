@@ -126,22 +126,25 @@ pub fn parse_probe(out: &str) -> anyhow::Result<Probe> {
 
 /// How spyc reaches a host through its master: ssh as spyc runs it (its
 /// program, the arguments before spyc's own, its environment, a variable
-/// with no value taken out), the master's control socket and the host's
-/// alias. Every call goes through the master with `ProxyCommand=false`, so
+/// with no value taken out), the master's control socket (the
+/// configuration's when `None`) and the host's alias. Every call goes through the master with `ProxyCommand=false`, so
 /// with the master gone it fails rather than logging in again.
 #[derive(Debug, Clone)]
 pub struct Link {
     pub program: PathBuf,
     pub args: Vec<OsString>,
     pub env: Vec<(OsString, Option<OsString>)>,
-    pub control: PathBuf,
+    pub control: Option<PathBuf>,
     pub alias: String,
 }
 
 impl Link {
     fn ssh(&self) -> std::process::Command {
         let mut command = std::process::Command::new(&self.program);
-        command.args(&self.args).arg("-S").arg(&self.control);
+        command.args(&self.args);
+        if let Some(control) = &self.control {
+            command.arg("-S").arg(control);
+        }
         for (key, value) in &self.env {
             match value {
                 Some(v) => command.env(key, v),
@@ -152,22 +155,32 @@ impl Link {
     }
 
     /// Run `script` on the far side, `input` on its standard input, and
-    /// give back what it printed; an ssh that failed itself, or a script
-    /// that failed, says so with what it said.
+    /// give back what it printed.
     fn run(&self, script: &str, input: &[u8]) -> anyhow::Result<String> {
         anyhow::ensure!(!script.contains('\''), "a far command with a quote: {script}");
-        let stdin = crate::child_io::input(input).context("ssh's input")?;
-        let (mut out, out_theirs) = crate::child_io::output().context("ssh's output")?;
-        let (mut err, err_theirs) = crate::child_io::output().context("ssh's errors")?;
         let mut command = self.ssh();
         command
             .args(["-o", "ControlMaster=no", "-o", "ProxyCommand=false"])
             .args(["-o", "BatchMode=yes"])
             .arg(&self.alias)
-            .arg(format!("exec /bin/sh -c '{script}'"))
-            .stdin(stdin)
-            .stdout(out_theirs)
-            .stderr(err_theirs);
+            .arg(format!("exec /bin/sh -c '{script}'"));
+        let what = script.split_whitespace().nth(1).unwrap_or(script);
+        self.ran(command, input, what)
+    }
+
+    /// Run `command`, `input` on its standard input, its output and errors
+    /// to files (`crate::child_io`), and give back what it printed; one
+    /// that fails says so with what it said.
+    fn ran(
+        &self,
+        mut command: std::process::Command,
+        input: &[u8],
+        what: &str,
+    ) -> anyhow::Result<String> {
+        let stdin = crate::child_io::input(input).context("ssh's input")?;
+        let (mut out, out_theirs) = crate::child_io::output().context("ssh's output")?;
+        let (mut err, err_theirs) = crate::child_io::output().context("ssh's errors")?;
+        command.stdin(stdin).stdout(out_theirs).stderr(err_theirs);
         let status = crate::fork_lock::forking(|| command.spawn())
             .and_then(|mut c| c.wait())
             .with_context(|| format!("run {}", self.program.display()))?;
@@ -179,8 +192,7 @@ impl Link {
         let (out, err) = (read(&mut out), read(&mut err));
         anyhow::ensure!(
             status.success(),
-            "{} on {} ({status}): {}",
-            script.split_whitespace().nth(1).unwrap_or(script),
+            "{what} on {} ({status}): {}",
             self.alias,
             err.trim()
         );
@@ -216,18 +228,8 @@ impl Far for Link {
         command
             .args(["-O", "forward", "-L"])
             .arg(format!("{}:{}", local.display(), word(socket)?))
-            .arg(&self.alias)
-            .stdin(std::process::Stdio::null());
-        let done = crate::fork_lock::forking(|| command.output())
-            .with_context(|| format!("run {}", self.program.display()))?;
-        anyhow::ensure!(
-            done.status.success(),
-            "forward {} to {}:{socket}: {}",
-            local.display(),
-            self.alias,
-            String::from_utf8_lossy(&done.stderr).trim()
-        );
-        Ok(())
+            .arg(&self.alias);
+        self.ran(command, b"", "a forward").map(drop)
     }
 
     fn probe(&self, binary: &str, socket: &str) -> anyhow::Result<Probe> {
@@ -484,3 +486,7 @@ fn say(watch: Option<&Watch>, line: &str) {
 #[cfg(test)]
 #[path = "remote_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "remote_ssh_tests.rs"]
+mod ssh_tests;
