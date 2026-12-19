@@ -40,10 +40,11 @@ pub(super) struct ReaderHandle {
 
 impl ReaderHandle {
     /// Stop the reader without waiting for it, when the terminal is lost.
-    /// A closed terminal reads as its end of file on macOS, which crossterm's
-    /// read reads again for ever rather than report: that reader never comes
-    /// back to its stop flag, and a join would hold spyc, its jars kept but
-    /// itself never gone, until a `SIGHUP`. spyc ends straight after.
+    /// A closed terminal reads as its end of file, on Linux as on macOS, and
+    /// crossterm 0.29 reads again for ever rather than report it, as it does
+    /// a failed read: that reader never comes back to its stop flag, and a
+    /// join would hold spyc, its jars kept but itself never gone, until a
+    /// `SIGHUP`. spyc ends straight after.
     pub(super) fn let_go(mut self) {
         self.stop.store(true, std::sync::atomic::Ordering::Release);
         drop(self.handle.take());
@@ -1089,7 +1090,7 @@ mod foreground_exec_tests {
 
     /// #2075, the owner's ruling: a closed terminal is a crash, not a quit,
     /// however the loss is seen first. A read of the terminal that failed
-    /// (`EIO` on Linux, the end of its file) and a frame it refused each leave
+    /// (`EIO`, or the end of its file) and a frame it refused each leave
     /// every jar running, as the reader's panic does; only a quit, or an error
     /// of spyc's own, ends the tabs' programs. The terminal's error reads as it
     /// did.
