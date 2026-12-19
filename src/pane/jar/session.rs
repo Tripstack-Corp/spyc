@@ -2281,4 +2281,34 @@ mod tests {
             "the exit the jar held when asked again was missed"
         );
     }
+
+    /// #2245: a session jar keeps its socket, its lock and its name side by
+    /// side, and is one jar: found once, and so asked once, not once for
+    /// each of its files.
+    #[test]
+    fn a_session_jar_is_found_once_for_all_its_files() {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        let state = tempfile::tempdir().unwrap();
+        let dir = super::super::test_dir::TestDir::new("so");
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let sessions = dir.path().join("s");
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&sessions)
+            .unwrap();
+        let socket = sessions.join("a1b2.sock");
+        let _jar = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        std::fs::write(spyc_jar::lock::path(&socket), "").unwrap();
+        std::fs::write(name_file(&socket), "BASIL\n").unwrap();
+        let found =
+            crate::state::with_state_root(state.path(), || locks_named(&sessions, "BASIL", None));
+        assert_eq!(
+            found
+                .iter()
+                .map(|(_, socket)| socket.as_path())
+                .collect::<Vec<_>>(),
+            vec![socket.as_path()],
+            "one session jar was found once for each of its files"
+        );
+    }
 }
