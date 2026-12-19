@@ -206,11 +206,13 @@ pub(super) fn saved_tab(
         pane_id: t.info.id.clone(),
         agent_hint: t.info.agent_hint,
         unopened: false,
-        // A start that made the tab forget its program keeps its jar.
+        // A start that made the tab forget its program keeps its jar. A remote
+        // tab's is its record, never the forward here (#2182).
         jar_socket: t
             .pane
             .jar_socket()
             .or_else(|| t.pane.host.forget.kept_jar())
+            .filter(|_| t.pane.host.remote_jar().is_none())
             .map(std::path::Path::to_path_buf),
         live: None,
         jar_process: t.pane.host.jar_facts().process,
@@ -218,7 +220,7 @@ pub(super) fn saved_tab(
         program_state: t.pane.program_state(),
         copy_of: t.info.copy_of.clone(),
         built_by_spyc: t.info.built_by_spyc,
-        remote: None,
+        remote: t.pane.host.remote_jar().map(crate::pane::jar::remote::RemoteJar::saved),
     }
 }
 
