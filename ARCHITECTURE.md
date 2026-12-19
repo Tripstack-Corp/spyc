@@ -2441,11 +2441,12 @@ A closed terminal is a crash too (the owner's ruling on #2075), however spyc
 sees it first. `SIGHUP` restores the terminal and `_exit`s, leaving every jar;
 a failed read of the terminal, or a frame it refused, ends the loop with a
 `TerminalLost` error (`app::proc::ending`), and `end_loop` severs every jar as
-for the reader's panic, whichever comes first. On macOS a closed terminal
-reads as an end of file that crossterm reads again for ever rather than
-report, so the reader never stops: spyc learns of the close from a refused
-frame, and lets the reader go unjoined (`ReaderHandle::let_go`) rather than
-wait on it until a `SIGHUP`. `tests/handover_faults/terminal_close.rs` closes
+for the reader's panic, whichever comes first. A closed terminal reads as an
+end of file, on Linux as on macOS (Linux's hung-up terminal returns 0 from a
+read and `EIO` from a write), and crossterm 0.29 reads again for ever rather
+than report it, as it does a failed read, so the reader never stops: spyc
+learns of the close from a refused frame, and lets the reader go unjoined
+(`ReaderHandle::let_go`) rather than wait on it until a `SIGHUP`. `tests/handover_faults/terminal_close.rs` closes
 a plain spyc's terminal while its session's leader holds the `SIGHUP` back.
 A saved session names no capture, so `spyc -r` takes back
 the tabs and tasks, and the capture's jar is among the jars no spyc owns that
