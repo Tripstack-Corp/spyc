@@ -2008,10 +2008,14 @@ fn a_killed_session_jar_holds_no_session() {
     let socket = world.sessions().remove(0);
     let jar = answered_pid(&socket, "pid");
     let program = answered_pid(&socket, "program_pid");
+    // The first spyc takes the jar for started only once its welcome lands,
+    // which can come after the session's spyc reaches its pause: a jar
+    // killed before that is a start that failed, and the first spyc stays
+    // (#2246). It has handed the session over once it exits.
+    let _ = a.exit();
     signal(jar, rustix::process::Signal::KILL);
     signal(program, rustix::process::Signal::KILL);
     drop(gate);
-    let _ = a.exit();
     eventually(
         "premise: the killed session jar's lock is free, its socket left",
         || spyc_jar::lock::state(&socket) == spyc_jar::lock::LockState::Free && socket.exists(),
