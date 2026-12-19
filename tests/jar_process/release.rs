@@ -320,7 +320,7 @@ fn an_exit_acknowledged_as_a_detach_lets_the_lease_go_ends_the_jar() {
     pause.make("owner-leaving");
     ask.write_all(b"detach\n")
         .expect("ask the program to detach its owner");
-    let mut leaving = pause.reached("owner-leaving");
+    let leaving = pause.reached("owner-leaving");
     owner
         .send(&Msg::Signal {
             signal: spyc_jar::proto::JarSignal::Hangup as i32,
@@ -336,9 +336,7 @@ fn an_exit_acknowledged_as_a_detach_lets_the_lease_go_ends_the_jar() {
     }
     owner.send(&Msg::AckExit).expect("acknowledge the exit");
     let deciding = pause.reached("ack-decides");
-    leaving
-        .write_all(b"!")
-        .expect("let the detach's release go");
+    drop(leaving);
     let released = pause.reached("owner-released");
     assert!(
         described(&jar, "owner").starts_with("none"),
@@ -528,16 +526,14 @@ fn an_exit_taken_before_a_detach_lets_the_lease_go_has_its_ack_taken() {
     pause.make("owner-leaving");
     ask.write_all(b"detach\n")
         .expect("ask the program to detach its owner");
-    let mut leaving = pause.reached("owner-leaving");
+    let leaving = pause.reached("owner-leaving");
     owner
         .send(&Msg::Signal {
             signal: spyc_jar::proto::JarSignal::Hangup as i32,
         })
         .expect("end the program");
     let taken = pause.reached("exit-taken");
-    leaving
-        .write_all(b"!")
-        .expect("let the detach's release go");
+    drop(leaving);
     // Only this detach is held there.
     let _ = std::fs::remove_file(pause.dir.path().join("owner-leaving"));
     let released = pause.reached("owner-released");
@@ -643,7 +639,7 @@ fn an_exit_ack_unread_when_a_detach_closes_the_connection_is_taken() {
     pause.make("owner-leaving");
     ask.write_all(b"detach\n")
         .expect("ask the program to detach its owner");
-    let mut leaving = pause.reached("owner-leaving");
+    let leaving = pause.reached("owner-leaving");
     // Only this detach is held there.
     let _ = std::fs::remove_file(pause.dir.path().join("owner-leaving"));
     // Ended from outside, so no frame of the owner's reaches its reader yet.
@@ -665,9 +661,6 @@ fn an_exit_ack_unread_when_a_detach_closes_the_connection_is_taken() {
         .expect("a frame to hold the reader on");
     let acting = pause.reached("owner-acts");
     owner.send(&Msg::AckExit).expect("acknowledge the exit");
-    leaving
-        .write_all(b"!")
-        .expect("let the detach's release go");
     drop(leaving);
     // To the end of what the jar sends: the detach has let the lease go,
     // then closed the connection, the ack still unread.

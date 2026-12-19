@@ -1062,7 +1062,7 @@ struct MidBlob {
     /// The holder, killed if the test ends before the new image reaps it.
     holder: Holder,
     /// The pause's end, which holds the holder there until dropped.
-    held: std::fs::File,
+    held: Gate,
     answer: std::sync::mpsc::Receiver<Option<Msg>>,
     asking: std::thread::JoinHandle<Client>,
     _pause: Pause,

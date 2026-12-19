@@ -17,6 +17,7 @@ use std::time::Duration;
 
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use spyc_jar::client::{Client, Sender};
+use spyc_jar::pause::Gate;
 use spyc_jar::proto::{Msg, Role};
 
 #[path = "../src/patience.rs"]
@@ -2089,28 +2090,7 @@ fn log_of(world: &World, pid: i32) -> String {
 /// Open `fifo` to write without waiting: `Some` once a spyc stands at its
 /// pause point, reading it.
 fn opened_to_write(fifo: &Path) -> Option<Gate> {
-    use std::os::unix::fs::OpenOptionsExt as _;
-    std::fs::OpenOptions::new()
-        .write(true)
-        .custom_flags(rustix::fs::OFlags::NONBLOCK.bits().cast_signed())
-        .open(fifo)
-        .ok()
-        .map(Gate)
-}
-
-/// A pause point's FIFO open to write, which holds the spyc there until it
-/// is dropped. Dropped, it writes the spyc a byte before it closes: the
-/// close alone lets the spyc go only once every copy of this end has
-/// closed, and a process another test's thread started while it was open
-/// holds a copy until it execs, which for a binary just copied can be
-/// minutes on macOS (#2246).
-struct Gate(std::fs::File);
-
-impl Drop for Gate {
-    fn drop(&mut self) {
-        // A spyc killed at the point reads nothing: no one to tell.
-        let _ = self.0.write_all(b"!");
-    }
+    Gate::open_now(fifo).ok()
 }
 
 /// #1943: a spyc giving its session up (`spyc/release`) lets no jar go

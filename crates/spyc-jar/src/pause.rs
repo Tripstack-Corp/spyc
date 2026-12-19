@@ -10,8 +10,9 @@
 //! copy of that end has closed. Only the byte doesn't wait on a copy: a
 //! process the test started while its end was open holds one until it
 //! execs, which on macOS waits on the system's scan of a binary just copied,
-//! minutes on a loaded machine (#2246). No clock ends the pause. A release
-//! build reads no environment for it.
+//! minutes on a loaded machine (#2246): a test holds a point with a `Gate`
+//! (`test-support`), which writes the byte as it drops. No clock ends the
+//! pause. A release build reads no environment for it.
 //!
 //! A point the jar may reach with no descriptor to spare (`accept-full`)
 //! can't open a FIFO there: for it the test makes two, `<name>.at` and
@@ -165,6 +166,60 @@ pub fn at_in(vars: &Vars, name: &'static str) {
 
 #[cfg(not(debug_assertions))]
 pub(crate) const fn at(_: &'static str) {}
+
+/// A test's end of a pause point's FIFO, open to write, which holds the
+/// spyc or jar reading it at the point while it lives.
+///
+/// Every test crate's one copy, behind the `test-support` feature. Dropped,
+/// it writes the byte [`at_in`] goes on at before it closes, so the point
+/// never waits on a copy of this end that a process started while it was
+/// open still holds (#2246).
+#[cfg(any(test, feature = "test-support"))]
+pub struct Gate(std::fs::File);
+
+#[cfg(any(test, feature = "test-support"))]
+impl Gate {
+    /// Open `fifo` to write: returns once a process stands at its point,
+    /// with the FIFO open to read.
+    ///
+    /// # Errors
+    ///
+    /// The open's error.
+    pub fn open(fifo: &std::path::Path) -> std::io::Result<Self> {
+        std::fs::OpenOptions::new().write(true).open(fifo).map(Self)
+    }
+
+    /// Open `fifo` to write without waiting: `ENXIO` while no process
+    /// stands at its point.
+    ///
+    /// # Errors
+    ///
+    /// The open's error, `ENXIO` while no process has the FIFO open to
+    /// read.
+    pub fn open_now(fifo: &std::path::Path) -> std::io::Result<Self> {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(rustix::fs::OFlags::NONBLOCK.bits().cast_signed())
+            .open(fifo)
+            .map(Self)
+    }
+
+    /// The end itself, for a test that hands a process a copy of it.
+    #[must_use]
+    pub const fn file(&self) -> &std::fs::File {
+        &self.0
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl Drop for Gate {
+    fn drop(&mut self) {
+        use std::io::Write as _;
+        // A process killed at the point reads nothing: no one to tell.
+        let _ = self.0.write_all(b"!");
+    }
+}
 
 /// Stop at the pause point `name` while the test has its FIFO made: a
 /// point the jar passes before the test wants it (an owner leaving at a

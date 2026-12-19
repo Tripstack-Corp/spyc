@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use spyc_jar::client::Client;
 use spyc_jar::limits::UPGRADE_AT_MOST;
+use spyc_jar::pause::Gate;
 use spyc_jar::proto::{Msg, Role, SNAPSHOT_VT, Snapshot};
 
 #[path = "../src/fork_lock.rs"]

@@ -151,7 +151,7 @@ fn a_spyc_let_go_at_its_pause_goes_on_while_a_started_process_holds_the_gate_too
     let alpha = world.project("alpha");
     let a = Spyc::start(&world, spyc, (&home, &alpha), &[], None);
     let gate = hold(&go, "the spyc stands at app.new");
-    let copy = gate.0.try_clone().unwrap();
+    let copy = gate.file().try_clone().unwrap();
     let _holder = Ended(
         std::process::Command::new("/bin/sleep")
             .arg("600")
