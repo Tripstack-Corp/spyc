@@ -1,5 +1,5 @@
-//! #2235: an agent's `initialize` whose wait ran out, which its spyc answers
-//! late.
+//! #2235: an `initialize` a spyc answers late: the agent's, whose wait ran
+//! out, and a follow's replay.
 
 // The guards that tell test files from production read this, not the
 // inline `mod tests` that declares the module.
@@ -13,8 +13,8 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::{
-    answers_to, call, calls_with, ended_at, initialized, later_fields, later_lookup, not_run,
-    read_to_answer, refuses_the_replay, stand_in,
+    LATER_TOOL, Staged, answers_to, call, calls_with, ended_at, going, initialized, later_fields,
+    later_lookup, not_run, read_to_answer, refuses_the_replay, stand_in,
 };
 use crate::mcp::framing::{read_lsp_message, send_message};
 
@@ -146,5 +146,78 @@ fn a_held_call_after_an_initialize_whose_wait_ran_out_passes_a_spyc_that_refuses
         answers[0].get("result").is_some(),
         "the agent's answer isn't the spyc's that took the replay: {}",
         answers[0]
+    );
+}
+
+/// How late the spyc a proxy follows to answers the follow's replay: a
+/// loaded machine's pace, which the follow tests' wait on a spyc's answer
+/// outlasts.
+const LOADED_PACE: Duration = Duration::from_secs(1);
+
+/// A spyc at `mcp` that answers the follow's replayed `initialize` at
+/// [`LOADED_PACE`], then serves the connection as [`stand_in`] does: what it
+/// heard. A connection that ends before the replay, the test's wake when the
+/// proxy never came, is heard as nothing.
+fn answers_the_replay_late(mcp: &std::path::Path) -> std::thread::JoinHandle<Vec<Value>> {
+    let listener = UnixListener::bind(mcp).expect("bind the later spyc's socket");
+    std::thread::spawn(move || {
+        let (conn, _) = listener.accept().expect("the proxy connects");
+        let reading = conn.try_clone().expect("the later spyc's reader");
+        let Ok(replay) = read_lsp_message(&mut BufReader::new(reading)) else {
+            return Vec::new();
+        };
+        let replay: Value = serde_json::from_str(&replay).expect("the proxy sends JSON");
+        std::thread::sleep(LOADED_PACE);
+        let answer = initialized(&replay, &["2024-11-05"], &json!({}));
+        let mut writer = conn.try_clone().expect("the later spyc's writer");
+        let _ = send_message(&mut writer, &answer.to_string());
+        let mut heard = vec![replay];
+        heard.extend(stand_in(
+            conn,
+            &["2024-11-05"],
+            json!({}),
+            Duration::ZERO,
+            false,
+        ));
+        heard
+    })
+}
+
+/// The spyc a proxy follows to answers the replay at a loaded machine's
+/// pace. It is followed, not passed by as a spyc that refuses the replay:
+/// the call after the follow goes there and the agent reads its answer.
+#[test]
+fn a_spyc_that_answers_the_replay_at_a_loaded_pace_takes_the_call_after_the_follow() {
+    let dir = tempfile::Builder::new()
+        .prefix("pf")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let mcp = dir.path().join("later-spyc.sock");
+    let later = answers_the_replay_late(&mcp);
+    let jar = later_lookup(dir.path(), Vec::new(), later_fields(&mcp));
+    let mut agent = Staged::start(dir.path(), &jar, json!({}));
+    agent.say(&[
+        json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}}),
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        going(),
+    ]);
+    // Answered once the proxy has followed the jar, or found no spyc that
+    // takes the replay.
+    agent.answer_to(9);
+    agent.say(&[json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+               "params": {"name": LATER_TOOL, "arguments": {}}})]);
+    let (read, _) = agent.done();
+    // Wakes the later spyc's accept, at once ended, when the proxy never came.
+    drop(UnixStream::connect(&mcp));
+    let heard = later.join().expect("the later spyc ends");
+    assert!(
+        heard.first().is_some_and(|m| m["method"] == "initialize"),
+        "premise: the proxy replayed initialize to the later spyc: {heard:#?}"
+    );
+    let answer = read.iter().find(|r| r["id"] == 1);
+    assert_eq!(
+        answer.map(|a| &a["result"]["content"][0]["text"]),
+        Some(&json!("later")),
+        "the call wasn't answered by the spyc that answered the replay late: {read:#?}"
     );
 }
