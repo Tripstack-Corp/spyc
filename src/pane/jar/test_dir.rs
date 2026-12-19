@@ -137,6 +137,7 @@ impl TestDir {
 
 impl Drop for TestDir {
     fn drop(&mut self) {
+        use crate::test_jars::{ended_or_gone, signal_program};
         use rustix::process::{Pid, Signal, kill_process, kill_process_group};
         for socket in sockets(self.path()) {
             let Ok(said) = spyc_jar::client::describe(&socket) else {
@@ -148,15 +149,22 @@ impl Drop for TestDir {
                     .and_then(|(_, v)| v.parse().ok())
                     .and_then(Pid::from_raw)
             };
-            // The program's group first: a jar ended first would leave it
-            // a moment to outlive its terminal.
+            // The program first: a jar ended first would leave it a moment
+            // to outlive its terminal. By its pid as well as its group, and
+            // the jar's group with the jar: a program its `pty-child` hasn't
+            // yet made lead a group is in the jar's (#2201).
             if let Some(program) = pid("program_pid") {
-                let _ = kill_process(program, Signal::CONT);
-                let _ = kill_process_group(program, Signal::KILL);
+                signal_program(program, Signal::CONT);
+                signal_program(program, Signal::KILL);
             }
             if let Some(jar) = pid("pid") {
-                let _ = kill_process(jar, Signal::CONT);
-                let _ = kill_process(jar, Signal::KILL);
+                ended_or_gone(kill_process(jar, Signal::CONT), "the jar", jar);
+                ended_or_gone(
+                    kill_process_group(jar, Signal::KILL),
+                    "the jar's group",
+                    jar,
+                );
+                ended_or_gone(kill_process(jar, Signal::KILL), "the jar", jar);
             }
         }
     }

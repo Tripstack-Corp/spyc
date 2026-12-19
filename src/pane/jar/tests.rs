@@ -1580,9 +1580,10 @@ fn a_restored_tab_whose_jar_wont_take_it_is_detached_and_starts_nothing() {
     }
     let status = held.exit_status().map(portable_pty::ExitStatus::signal);
     assert_eq!(status, Some(Some(Lost::Held.label())));
-    // Nothing here owns the jar: end it and its program by hand.
+    // Nothing here owns the jar: end it and its program by hand, the
+    // program by its pid as well as its group (#2201).
     for key in ["program_pid", "pid"] {
-        let _ = rustix::process::kill_process_group(
+        crate::test_jars::signal_program(
             rustix::process::Pid::from_raw(describe_field(&socket, key)).unwrap(),
             rustix::process::Signal::KILL,
         );
@@ -2101,9 +2102,8 @@ impl Drop for Ends {
     fn drop(&mut self) {
         for &p in &self.0 {
             if let Some(pid) = rustix::process::Pid::from_raw(p) {
-                let _ = rustix::process::kill_process(pid, rustix::process::Signal::CONT);
-                let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
-                let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+                crate::test_jars::signal_program(pid, rustix::process::Signal::CONT);
+                crate::test_jars::signal_program(pid, rustix::process::Signal::KILL);
             }
         }
     }

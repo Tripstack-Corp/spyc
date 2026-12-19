@@ -401,11 +401,15 @@ mod checks {
         });
         let ended = started.join().unwrap();
         let decoy_alive = decoy.try_wait().unwrap().is_none();
-        let _ = rustix::process::kill_process_group(
-            rustix::process::Pid::from_raw(i32::try_from(decoy.id()).unwrap()).unwrap(),
-            rustix::process::Signal::KILL,
+        // Its group is its own from its spawn (`process_group(0)`), so this
+        // reaches it; gone already only if the start ended it too.
+        let decoy_pid = rustix::process::Pid::from_raw(i32::try_from(decoy.id()).unwrap()).unwrap();
+        crate::test_jars::ended_or_gone(
+            rustix::process::kill_process_group(decoy_pid, rustix::process::Signal::KILL),
+            "the decoy's group",
+            decoy_pid,
         );
-        let _ = decoy.wait();
+        decoy.wait().expect("the decoy, our child, is reaped");
         assert!(
             said,
             "the start never said its jar hadn't answered: {ended:?}"
