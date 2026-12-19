@@ -7,6 +7,7 @@
 //! A [`MetJar`] is a later jar, for the client rule (SPYC-TRAP
 //! `jar-client-rule`).
 
+use std::io::Write as _;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
@@ -46,6 +47,11 @@ pub struct FakeJar {
     /// What the owner named itself as (`owner_spyc`), kept apart from
     /// `frames` (#2182).
     named: mpsc::Receiver<String>,
+    /// The thread reading the connection, which holds two of its ends.
+    reader: std::thread::JoinHandle<()>,
+    /// Written once the jar has gone, so the reading thread, waiting for
+    /// the owner to send, stops.
+    wake: UnixStream,
     /// Listening, so the jar counts as running. Dropped before the
     /// directory, whose sweep then finds no jar to end.
     _listener: UnixListener,
@@ -76,10 +82,19 @@ impl FakeJar {
         proto::write_msg(&mut self.to_owner, msg).expect("the owner is connected");
     }
 
-    /// The jar goes, its connection shut under the owner, as when the jar
-    /// is killed with what the owner sent unread.
-    pub fn vanish(&self) {
-        let _ = self.to_owner.shutdown(std::net::Shutdown::Both);
+    /// The jar goes, as when it is killed with what the owner sent unread:
+    /// the owner hears its end, it reads nothing more, and once its reading
+    /// thread has let go, every end of the connection is closed, so a write
+    /// the owner makes then fails: no process another test started holds an
+    /// end, since the jar accepted it through
+    /// [`crate::fork_lock::accept_unforked`]. Never a shutdown of the reading
+    /// half, which macOS answers by taking every later write without a word
+    /// (#2187).
+    pub fn vanish(mut self) {
+        let _ = self.to_owner.shutdown(std::net::Shutdown::Write);
+        self.reading.end();
+        let _ = self.wake.write_all(&[1]);
+        let _ = self.reader.join();
     }
 
     /// Refuse the next `n` `Input` frames that carry bytes, with `reason`,
@@ -236,9 +251,16 @@ impl Stray {
     }
 }
 
-/// Whether a [`FakeJar`] reads: held, it reads nothing more.
+/// Whether a [`FakeJar`] reads: held, it reads nothing more; gone, its
+/// reading thread lets go of the connection.
 #[derive(Clone, Default)]
-pub struct Reading(Arc<(Mutex<bool>, Condvar)>);
+pub struct Reading(Arc<(Mutex<Hold>, Condvar)>);
+
+#[derive(Default)]
+struct Hold {
+    held: bool,
+    gone: bool,
+}
 
 impl Reading {
     /// Read again, and go on reading.
@@ -247,18 +269,46 @@ impl Reading {
     }
 
     pub(super) fn set(&self, held: bool) {
-        *self.0.0.lock().unwrap_or_else(PoisonError::into_inner) = held;
+        self.0.0.lock().unwrap_or_else(PoisonError::into_inner).held = held;
         self.0.1.notify_all();
     }
 
-    pub(super) fn wait_while_held(&self) {
-        let held = self.0.0.lock().unwrap_or_else(PoisonError::into_inner);
-        drop(
-            self.0
-                .1
-                .wait_while(held, |h| *h)
-                .unwrap_or_else(PoisonError::into_inner),
-        );
+    /// The jar has gone: its reading thread stops at its next step.
+    fn end(&self) {
+        self.0.0.lock().unwrap_or_else(PoisonError::into_inner).gone = true;
+        self.0.1.notify_all();
+    }
+
+    fn gone(&self) -> bool {
+        self.0.0.lock().unwrap_or_else(PoisonError::into_inner).gone
+    }
+
+    /// Wait while held: whether the jar reads on, `false` once it has gone.
+    pub(super) fn wait_while_held(&self) -> bool {
+        let hold = self.0.0.lock().unwrap_or_else(PoisonError::into_inner);
+        !self
+            .0
+            .1
+            .wait_while(hold, |h| h.held && !h.gone)
+            .unwrap_or_else(PoisonError::into_inner)
+            .gone
+    }
+}
+
+/// Wait for the owner to send on `conn`, or to close it: `false` once
+/// `woken` is written, the jar gone ([`FakeJar::vanish`]).
+fn owner_sends(conn: &UnixStream, woken: &UnixStream) -> bool {
+    use rustix::event::{PollFd, PollFlags};
+    loop {
+        let mut fds = [
+            PollFd::new(conn, PollFlags::IN),
+            PollFd::new(woken, PollFlags::IN),
+        ];
+        match rustix::event::poll(&mut fds, None) {
+            Ok(_) => return fds[1].revents().is_empty(),
+            Err(rustix::io::Errno::INTR) => {}
+            Err(_) => return false,
+        }
     }
 }
 
@@ -270,6 +320,14 @@ pub fn host_in_fake_jar(pid: u32) -> (FakeJar, PtyHost) {
 /// [`host_in_fake_jar`], taken back from a jar whose head is `head`: the
 /// bytes the test sends before it are the replay.
 pub fn host_in_fake_jar_at(pid: u32, head: u64) -> (FakeJar, PtyHost) {
+    fake_jar_with(pid, head, |socket| host_at(socket, head))
+}
+
+/// A [`FakeJar`] that names `pid` as its program and whose head is `head`,
+/// and its one owner, what `owner` makes of the jar's socket: a host, or a
+/// bare client a test drives itself. The owner asks for the jar's log from
+/// the start.
+pub fn fake_jar_with<T>(pid: u32, head: u64, owner: impl FnOnce(&Path) -> T) -> (FakeJar, T) {
     let dir = test_dir::TestDir::new("jf");
     let socket = dir.path().join("fake.sock");
     let listener = UnixListener::bind(&socket).expect("bind the fake jar's socket");
@@ -279,12 +337,17 @@ pub fn host_in_fake_jar_at(pid: u32, head: u64) -> (FakeJar, PtyHost) {
     let (conn_tx, conn_rx) = mpsc::channel();
     let reading = Reading::default();
     let held = reading.clone();
+    let (wake, woken) = UnixStream::pair().expect("the fake jar's wake");
+    // Held by the reading thread too, so a test dropping the jar wakes
+    // nothing: only a vanish does.
+    let kept = wake.try_clone().expect("clone the wake");
     let refusing = Refusing::default();
     let refuses = refusing.clone();
     let stray = Stray::default();
     let strays = stray.clone();
-    std::thread::spawn(move || {
-        let Ok((mut conn, _)) = accepting.accept() else {
+    let reader = std::thread::spawn(move || {
+        let _kept = kept;
+        let Ok(mut conn) = crate::fork_lock::accept_unforked(&accepting) else {
             return;
         };
         drop(accepting);
@@ -312,31 +375,17 @@ pub fn host_in_fake_jar_at(pid: u32, head: u64) -> (FakeJar, PtyHost) {
             return;
         }
         loop {
-            held.wait_while_held();
+            if !held.wait_while_held() || !owner_sends(&conn, &woken) {
+                break;
+            }
             let Ok(Some(m)) = proto::read_msg(&mut conn) else {
                 break;
             };
-            if let Msg::Signal { signal } = m
-                && let Some(JarSignal::Kill | JarSignal::Terminate) = JarSignal::from_wire(signal)
-            {
-                let _ = proto::write_msg(
-                    &mut answer,
-                    &Msg::Exited {
-                        code: 9,
-                        signaled: true,
-                    },
-                );
+            if held.gone() {
+                break;
             }
-            // A jar answers each ping, in the order of the frames.
-            if let Msg::Ping { n } = m {
-                let _ = proto::write_msg(&mut answer, &Msg::Pong { n });
-            }
-            if let Some(refusal) = refuses.of(&m) {
-                let _ = proto::write_msg(&mut answer, &refusal);
+            if !answered(&m, &mut answer, &refuses, &strays) {
                 continue;
-            }
-            if let Some(refusal) = strays.after(&m) {
-                let _ = proto::write_msg(&mut answer, &refusal);
             }
             // A spyc names itself as it takes a jar (#2182): kept apart, so a
             // test reading frames reads what it sent after.
@@ -351,7 +400,7 @@ pub fn host_in_fake_jar_at(pid: u32, head: u64) -> (FakeJar, PtyHost) {
             }
         }
     });
-    let host = host_at(&socket, head);
+    let owner = owner(&socket);
     let to_owner = conn_rx
         .recv_timeout(WAIT)
         .expect("the fake jar's connection");
@@ -362,6 +411,8 @@ pub fn host_in_fake_jar_at(pid: u32, head: u64) -> (FakeJar, PtyHost) {
         refusing,
         stray,
         named,
+        reader,
+        wake,
         _listener: listener,
         _dir: dir,
     };
@@ -370,7 +421,36 @@ pub fn host_in_fake_jar_at(pid: u32, head: u64) -> (FakeJar, PtyHost) {
         Msg::Replay { from: 0 },
         "premise: the owner asks for its log"
     );
-    (jar, host)
+    (jar, owner)
+}
+
+/// What the fake jar sends back for `m`, as a jar would: the program's exit
+/// for a kill, a pong for each ping in the order of the frames, and a
+/// refusal or a stray one when the test asked for them. `false` when `m`
+/// was refused, so it goes no further.
+fn answered(m: &Msg, answer: &mut UnixStream, refuses: &Refusing, strays: &Stray) -> bool {
+    if let Msg::Signal { signal } = m
+        && let Some(JarSignal::Kill | JarSignal::Terminate) = JarSignal::from_wire(*signal)
+    {
+        let _ = proto::write_msg(
+            answer,
+            &Msg::Exited {
+                code: 9,
+                signaled: true,
+            },
+        );
+    }
+    if let Msg::Ping { n } = m {
+        let _ = proto::write_msg(answer, &Msg::Pong { n: *n });
+    }
+    if let Some(refusal) = refuses.of(m) {
+        let _ = proto::write_msg(answer, &refusal);
+        return false;
+    }
+    if let Some(refusal) = strays.after(m) {
+        let _ = proto::write_msg(answer, &refusal);
+    }
+    true
 }
 
 /// A host whose program runs in the jar at `socket`, taken as its owner

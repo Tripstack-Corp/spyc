@@ -76,6 +76,8 @@ mod exit_tests;
 #[cfg(test)]
 pub mod fake;
 #[cfg(test)]
+mod fake_tests;
+#[cfg(test)]
 mod guard_tests;
 #[cfg(test)]
 mod input_tests;
