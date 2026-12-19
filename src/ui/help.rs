@@ -517,6 +517,10 @@ const SECTIONS: &[Section] = &[
                 "demote a pane tab (active or numbered) to a background task",
             ),
             (
+                ":pane-info",
+                "what the active tab runs: its command, jar and foreground process",
+            ),
+            (
                 "S / C",
                 "(in task viewer) pause / continue the underlying task",
             ),

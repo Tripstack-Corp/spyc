@@ -230,6 +230,10 @@ pub enum Wake {
     /// `runtime.make_results`. Payloadless, same shape as `ClosedRows`;
     /// `apply_makefile_reads` drains it in the pre-recv scan.
     Makefile,
+    /// A `:pane-info` read (`Effect::ReadPaneInfo`) landed on its project's
+    /// `pane_info` flight. Payloadless, same shape as `Makefile`;
+    /// `apply_pane_info_reads` drains it in the pre-recv scan.
+    PaneInfo,
     /// An off-thread inventory op (`Effect::Inventory`) finished.
     Inventory,
     /// An off-thread MCP worktree op (create/remove/clean) finished and landed

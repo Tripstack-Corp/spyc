@@ -238,6 +238,8 @@ pub struct PagerView {
     /// An `:events` pager: the log's generation it shows, to be rebuilt
     /// when the log moves on.
     pub events_log: Option<u64>,
+    /// A `:pane-info` pager: the request whose answer fills it in.
+    pub pane_info: Option<u64>,
     /// When set, this pager view is backed by a [`crate::app`] *pager stream*
     /// (the unified worker→pager abstraction: grep / git-view diff·show·blame /
     /// agent transcript). The main tick loop drains the active stream into this

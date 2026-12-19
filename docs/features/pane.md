@@ -311,6 +311,14 @@ Multiple tabs, each running an independent pty:
   refused rather than forked with different settings. A tab running anything else forks
   into a copy of its command, opened at the tab's current directory. `docs/HARNESS.md` §4
   has the per-agent detail
+- **`:pane-info`**, or the **info** row of the tab's menu (`^a .`), shows what
+  the active tab runs, in the pager: its label and id, its project and agent;
+  the command spyc started, its pid and how long ago; its jar's socket and
+  pid when it runs in one; and the process in front of its terminal now, with
+  its pid, whole command line and working directory. A shell tab running
+  `vim` shows the shell as started and `vim` in front. What spyc knows shows
+  at once, and the rest fills in when it has been read; a jar that doesn't
+  answer leaves it `unknown` and says why
 - Activity indicator (**+**) on background tabs that have new output
 - **Startup tabs**: `[pane] tabs = ["claude", "zsh"]` (or `[[pane.tab]]`
   tables with a per-tab `cwd`, `label`, and `agent` for a command that wraps
