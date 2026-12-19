@@ -329,6 +329,7 @@ impl PtyHost {
         self.jar = jar.signals;
         self.snapshots = jar.snapshots;
         self.jar_socket = jar.socket;
+        self.remote_jar = jar.remote;
         self.jar_facts = jar.facts;
         self.adopted = jar.adoption.is_some();
         self.adoption = jar.adoption;

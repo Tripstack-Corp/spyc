@@ -354,6 +354,9 @@ impl Spec {
     #[must_use]
     pub fn restoring(mut self, saved: &crate::state::sessions::SavedTab) -> Self {
         use crate::state::sessions::SavedProgramState as State;
+        if saved.remote.is_some() {
+            return remote::restoring(self, saved);
+        }
         let own = self.place.socket(&self.name);
         if matches!(saved.program_state, State::Starting | State::StartingTold)
             && held(Some(&own), None).is_some()
@@ -709,6 +712,9 @@ pub fn spawn(
 ) -> anyhow::Result<Jarred> {
     let place = &spec.place;
     place.prepare().context("no place for the tab's jar")?;
+    if let Some(remote) = spec.remote.as_deref() {
+        return remote::spawn(spec, remote, argv, cwd, (rows, cols), env);
+    }
     sweep_once(place);
     if let Some(at) = held(spec.adopt.as_deref(), spec.adopt_process)
         && let Some(jarred) = take::back(spec, at, (rows, cols))?
