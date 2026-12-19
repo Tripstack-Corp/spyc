@@ -145,6 +145,10 @@ impl App {
         if self.apply_makefile_reads(terminal, foreground_exec) {
             ctx.draw.mark(3);
         }
+        // A `:pane-info` read landed (woke via `Wake::PaneInfo`).
+        if self.apply_pane_info_reads() {
+            ctx.draw.mark(3);
+        }
 
         // Drain finished Lua runs (woke via `Message::Wake(Wake::Lua)`): apply the
         // requests the script produced, running any effects they translate to.

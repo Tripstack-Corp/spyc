@@ -260,6 +260,7 @@ impl App {
                 ),
                 Effect::Inventory(op) => self.spawn_inventory_op(op),
                 Effect::ReadMakefile(read) => self.spawn_makefile_read(read),
+                Effect::ReadPaneInfo(read) => self.spawn_pane_info_read(read),
             }
         }
     }

@@ -202,6 +202,7 @@ fn tab_rows(t: TabFacts) -> Vec<ChordEntry> {
         (true, "^a c", A::PaneNewTab),
         (true, "^a C", A::PaneNewTabAskCwd),
         (!t.exited, ":pane-to-task", A::PaneToTask),
+        (true, ":pane-info", A::PaneInfo),
         (true, "yp (list)", A::YankPrompt),
         (true, "ya (list)", A::YankScrollback),
         (true, "^a k", A::PaneFocusUp),

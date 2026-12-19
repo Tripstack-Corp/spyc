@@ -815,6 +815,7 @@ mod guard_tests {
         ];
         /// Described as a whole; individual files are deliberately not listed.
         const AS_GROUP: &[&str] = &[
+            "activity_diagnostics",
             "detach",
             "project_move",
             "render",
