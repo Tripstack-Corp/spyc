@@ -1520,3 +1520,53 @@ fn a_dropped_take_over_says_spyc_r_restores_it() {
         );
     });
 }
+
+/// #2215: while `spyc -r` asks whether to take over a session saved
+/// elsewhere, the look for jars no spyc owns waits, as it waits on the
+/// picker. Made then, it finds that session's jars with no owner and offers
+/// them over the take-over that takes them.
+#[test]
+fn the_look_for_jars_no_spyc_owns_waits_on_the_take_over_question() {
+    let dir = super::jar_start::short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let (_first, jars) = crashed_jars(dir.path(), 1);
+        let mut app = super::jar_start::jar_app(
+            dir.path(),
+            super::jar_start::built_jar(),
+            crate::pane::jar::place::HOLD,
+        );
+        let saved: Vec<_> = jars
+            .iter()
+            .map(|(id, s, _)| elsewhere::tab("cat", crate_root(), id, s))
+            .collect();
+        elsewhere::save_with(1, "ELSEWHERE_TEST", crate_root(), saved);
+        app.show_session_picker();
+        press(&mut app, KeyCode::Enter);
+        assert!(
+            matches!(
+                &app.state.mode,
+                crate::app::Mode::Prompting(p)
+                    if matches!(p.kind, crate::app::PromptKind::RestoreElsewhere(..))
+            ),
+            "premise: spyc asks whether to take the session over"
+        );
+        assert!(
+            !app.settle_orphan_jars(),
+            "the look for jars no spyc owns started while spyc asks whether to take over \
+             the session whose jars it would offer"
+        );
+        press(&mut app, KeyCode::Char('t'));
+        settle_pick(&mut app);
+        settle_tabs(&mut app);
+        assert!(
+            restored(&app),
+            "premise: the take-over restored the session"
+        );
+        super::jar_orphans::look(&mut app);
+        assert!(
+            !super::jar_orphans::offering(&app),
+            "the look offered a jar the take-over took: {:?}",
+            app.flash_text()
+        );
+    });
+}

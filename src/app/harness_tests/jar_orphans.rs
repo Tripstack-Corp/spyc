@@ -54,7 +54,7 @@ fn crash(mut first: App) -> std::path::PathBuf {
 
 /// Look for jars no spyc owns, as the loop does once startup settles, and
 /// land what it finds, through [`crate::patience`].
-fn look(app: &mut App) {
+pub(super) fn look(app: &mut App) {
     assert!(app.settle_orphan_jars(), "the look starts");
     let mut patience = crate::patience::Patience::new("the look to land");
     while !app
@@ -67,7 +67,7 @@ fn look(app: &mut App) {
     app.apply_orphan_jars();
 }
 
-fn offering(app: &App) -> bool {
+pub(super) fn offering(app: &App) -> bool {
     matches!(&app.state.mode, Mode::Prompting(p) if matches!(p.kind, PromptKind::OrphanJars))
 }
 
