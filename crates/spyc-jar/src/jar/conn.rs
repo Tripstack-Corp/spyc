@@ -197,6 +197,10 @@ pub(super) fn run_conn(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>) {
             break;
         }
     }
+    // An owner's reader has stopped reading: every frame it read is acted on.
+    if owner {
+        crate::pause::at("owner-read-ended");
+    }
     // SPYC-TRAP(jar-owner-gone-before-its-end): an owner's lease goes before its
     // client can see its connection end; a successor or a lookup that comes
     // on the end must find no owner (#1474).

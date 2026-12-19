@@ -595,6 +595,108 @@ fn an_exit_taken_before_a_detach_lets_the_lease_go_has_its_ack_taken() {
     assert!(jar.ended(), "the jar ends on the owner's ack");
 }
 
+/// An ack of the exit the owner sent before a detach ended its connection is
+/// read and taken, though the jar hadn't read it when the detach let the
+/// lease go and closed the connection (#2082). The program has the jar detach
+/// its owner, held as it lets the lease go (`owner-leaving`); the program is
+/// ended and its exit goes to the owner. The owner sends a frame its reader
+/// is held on (`owner-acts`), then the ack, which waits unread in the
+/// socket. The detach lets the lease go and closes the connection, which the
+/// owner sees end; then the reader goes on. It must hear the ack
+/// (`exit-ack-heard`) before it stops reading (`owner-read-ended`), and the
+/// jar, lingering an hour for an ack, ends.
+#[test]
+fn an_exit_ack_unread_when_a_detach_closes_the_connection_is_taken() {
+    let files = socket_dir();
+    let asks = files.path().join("asks");
+    let made = Command::new("mkfifo")
+        .arg(&asks)
+        .fork_status()
+        .expect("mkfifo");
+    assert!(made.success(), "mkfifo asks");
+    // Read and written here, so neither end waits for the other to open.
+    let mut ask = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&asks)
+        .expect("the program's FIFO");
+    let program = format!(
+        "exec '{}' program-events < '{}'",
+        env!("CARGO_BIN_EXE_spyc-jar"),
+        asks.display()
+    );
+    let pause = Pause::with_later(
+        &["owner-acts", "exit-ack-heard", "owner-read-ended"],
+        &["owner-leaving"],
+    );
+    let mut jar = Jar::spawn_with(
+        None,
+        &pause.env(),
+        None,
+        &[],
+        &sh(&program),
+        Some(Duration::from_secs(3600)),
+    );
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    read_until(&mut owner, false, |s| s.contains("program: attached"));
+    pause.make("owner-leaving");
+    ask.write_all(b"detach\n")
+        .expect("ask the program to detach its owner");
+    let mut leaving = pause.reached("owner-leaving");
+    // Only this detach is held there.
+    let _ = std::fs::remove_file(pause.dir.path().join("owner-leaving"));
+    // Ended from outside, so no frame of the owner's reaches its reader yet.
+    let pid = described(&jar, "program_pid");
+    let hung_up = Command::new("kill")
+        .args(["-HUP", pid.as_str()])
+        .fork_status()
+        .expect("kill");
+    assert!(hung_up.success(), "end the program");
+    loop {
+        match next_msg(&mut owner) {
+            Ok(Some(Msg::Exited { .. })) => break,
+            Ok(Some(_)) => {}
+            other => panic!("the owner wasn't sent the exit: {other:?}"),
+        }
+    }
+    owner
+        .send(&Msg::Ack { offset: 0 })
+        .expect("a frame to hold the reader on");
+    let acting = pause.reached("owner-acts");
+    owner.send(&Msg::AckExit).expect("acknowledge the exit");
+    leaving
+        .write_all(b"!")
+        .expect("let the detach's release go");
+    drop(leaving);
+    // To the end of what the jar sends: the detach has let the lease go,
+    // then closed the connection, the ack still unread.
+    while let Ok(Some(_)) = next_msg(&mut owner) {}
+    assert!(
+        described(&jar, "owner").starts_with("none"),
+        "premise: the detached owner's lease has gone"
+    );
+    drop(acting);
+    // The reader stops at the first of the two it comes to.
+    let mut patience = Patience::new("the reader to hear the ack or reach the end");
+    let heard = loop {
+        if let Some(at) = pause.at_now("exit-ack-heard") {
+            break at;
+        }
+        assert!(
+            pause.at_now("owner-read-ended").is_none(),
+            "the jar stopped reading the owner's connection without its ack"
+        );
+        patience.tick(String::new);
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    drop(heard);
+    if let Some(closed) = pause.reached_or_ended("owner-read-ended", &mut jar) {
+        drop(closed);
+    }
+    assert!(jar.ended(), "the jar ends on the owner's ack");
+}
+
 /// A detached owner's connection is let go (`conn::release`), so the jar
 /// shuts it both ways (`Conn::close`) and reads nothing more from it: only
 /// a connection that holds the lease is left open to read. The program has
