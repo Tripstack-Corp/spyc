@@ -16,6 +16,8 @@ mod manifest;
 pub mod mid_read;
 mod named_sockets;
 mod program_state;
+#[cfg(test)]
+mod remote_tests;
 mod resume_token;
 mod saved_path;
 mod spared;
