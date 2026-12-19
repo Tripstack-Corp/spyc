@@ -27,7 +27,8 @@
 //! (#2230). They are the jar's mechanism (`spyc_jar::pause`),
 //! asked for by spyc's own variables: spyc stops at a point named in
 //! `SPYC_PAUSE` (comma-separated), once per process, when the test has made
-//! a FIFO named after it in `SPYC_PAUSE_DIR`, until the test closes its end.
+//! a FIFO named after it in `SPYC_PAUSE_DIR`, until the test writes it a
+//! byte, or every copy of the test's end has closed.
 //! No clock ends the pause. spyc passes neither variable on to anything it
 //! starts but the spyc it runs in a session's jar, which it hands every knob
 //! (`spyc_jar::knobs::spyc_args`). A release build holds no pause point.
