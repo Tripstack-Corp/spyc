@@ -56,6 +56,57 @@ fn a_jar_dropped_by_a_panic_leaves_no_program_behind() {
     });
 }
 
+/// #2201: a jar dropped while its program has started but leads no group
+/// of its own yet (held before its `setsid`, at `program-start`) takes the
+/// program with it. A kill of the group the program's pid names reaches
+/// nothing then.
+#[test]
+fn a_jar_dropped_before_its_program_leads_a_group_leaves_no_program_behind() {
+    dropped_before_the_programs_setsid(true);
+}
+
+/// #2201, a test that never learned the program's pid: the same.
+#[test]
+fn a_jar_dropped_before_its_unlearned_program_leads_a_group_leaves_no_program_behind() {
+    dropped_before_the_programs_setsid(false);
+}
+
+/// Drop a jar while its program is held before its `setsid`, the test
+/// having learned the program's pid from its welcome when `learned`, and
+/// wait for the program's end.
+fn dropped_before_the_programs_setsid(learned: bool) {
+    let marks = tempfile::tempdir().expect("tempdir");
+    // A program that outlives its terminal, and ends once `marks` goes.
+    let script =
+        test_programs::outlives_its_terminal_noting_pid(&marks.path().join("pid"), marks.path());
+    let pause = Pause::new(&["program-start"]);
+    let mut jar = Jar::start_env(&pause.env(), &[], &sh(&format!("exec {script}")));
+    if learned {
+        jar.connect(Role::Owner);
+    }
+    let at = pause.reached("program-start");
+    let program = if learned {
+        jar.program.expect("premise: the welcome named the program")
+    } else {
+        assert!(jar.program.is_none(), "premise: the test never learned it");
+        let children = test_jars::children_of(jar.process.id());
+        assert_eq!(
+            children.len(),
+            1,
+            "premise: the jar's one child: {children:?}"
+        );
+        children[0]
+    };
+    drop(jar);
+    // Still held before its `setsid`: a program the drop missed waits there,
+    // alive, until the test lets it go.
+    eventually(
+        &format!("the program's end, its jar dropped (pid learned: {learned})"),
+        || !running(program),
+    );
+    drop(at);
+}
+
 /// The variable that makes [`a_killed_tests_helper`] do its part: the
 /// directory it notes the pids in.
 const HELPER_DIR: &str = "SPYC_TEST_HELPER_DIR";
