@@ -111,7 +111,11 @@ fn a_session_saved_before_the_fields_loads_every_tab_as_local() {
         .remove("remote");
     let saved = saved_again(&old.to_string());
     for at in 0..2 {
-        assert!(tab(&saved, at).get("remote").is_none(), "{}", tab(&saved, at));
+        assert!(
+            tab(&saved, at).get("remote").is_none(),
+            "{}",
+            tab(&saved, at)
+        );
     }
 }
 

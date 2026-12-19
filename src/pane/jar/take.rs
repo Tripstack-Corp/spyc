@@ -505,7 +505,13 @@ fn back_or_left(spec: &Spec, socket: &Path, size: (u16, u16)) -> anyhow::Result<
             }
             SocketState::Live => {}
         }
-        match try_once(&spec.place, socket, size, spec.replay_from, Some(&mut known)) {
+        match try_once(
+            &spec.place,
+            socket,
+            size,
+            spec.replay_from,
+            Some(&mut known),
+        ) {
             Try::Taken(jarred) => return Ok(Some(*jarred)),
             Try::NoToken => return Ok(Some(no_token(socket, spec, size))),
             Try::Untrusted(why) => return Ok(Some(untrusted_tab(socket, &why, size))),

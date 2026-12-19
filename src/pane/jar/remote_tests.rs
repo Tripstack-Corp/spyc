@@ -41,12 +41,20 @@ impl Far for FarHere {
             .stderr(std::process::Stdio::null())
             .fork_status()?;
         let said = crate::child_io::written(&mut out, 4096)?;
-        parse_ready(String::from_utf8_lossy(&said).lines().next().unwrap_or_default())
+        parse_ready(
+            String::from_utf8_lossy(&said)
+                .lines()
+                .next()
+                .unwrap_or_default(),
+        )
     }
 
     fn forward(&self, local: &Path, socket: &str) -> anyhow::Result<()> {
         {
-            let mut forwarded = self.forwarded.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut forwarded = self
+                .forwarded
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
             if forwarded.iter().any(|f| f == local) {
                 return Ok(());
             }
@@ -59,7 +67,10 @@ impl Far for FarHere {
     fn probe(&self, _binary: &str, _socket: &str) -> anyhow::Result<Probe> {
         self.probed.fetch_add(1, SeqCst);
         let mut probes = self.probes.lock().unwrap_or_else(PoisonError::into_inner);
-        anyhow::ensure!(!probes.is_empty(), "the probe ran past the answers the test gave");
+        anyhow::ensure!(
+            !probes.is_empty(),
+            "the probe ran past the answers the test gave"
+        );
         Ok(probes.remove(0))
     }
 }
@@ -200,8 +211,15 @@ fn a_remote_jar_is_taken_back_by_its_token_and_instance_and_names_no_process() {
     assert!(jarred.signals.is_some(), "the tab was left detached");
     assert_eq!(jarred.remote.as_ref(), Some(&jar), "the tab's record");
     assert_eq!(jarred.process, None, "a remote jar named as a process here");
-    assert_eq!(jarred.program, None, "a remote program named as a process here");
-    assert_eq!(far.starts.load(SeqCst), 1, "a jar was started beside the one taken back");
+    assert_eq!(
+        jarred.program, None,
+        "a remote program named as a process here"
+    );
+    assert_eq!(
+        far.starts.load(SeqCst),
+        1,
+        "a jar was started beside the one taken back"
+    );
     nothing_started_here(&place);
 }
 
@@ -215,7 +233,10 @@ fn a_jar_of_another_instance_is_left_and_nothing_starts() {
     let (place, at) = places(dir.path(), Arc::clone(&far));
     let mut jar = a_far_jar(&place, &at, "exec cat");
     let real = std::mem::replace(&mut jar.instance, "00000000000000ff".into());
-    assert_ne!(real, jar.instance, "premise: the saved instance isn't the jar's");
+    assert_ne!(
+        real, jar.instance,
+        "premise: the saved instance isn't the jar's"
+    );
     let spec = spec(place.clone(), Some(at.clone()), Some(jar.saved()));
     let jarred = started(&spec, "true", dir.path()).unwrap();
     assert!(jarred.signals.is_none(), "another instance's jar was taken");
@@ -242,11 +263,24 @@ fn a_jar_that_doesnt_answer_is_judged_by_the_hosts_lock() {
         socket: at.socket("0123456789abcdef"),
         instance: "00000000000000aa".into(),
     };
-    tokens::save(&place, &at.forward_of(&gone.socket), b"0123456789abcdef0123").unwrap();
+    tokens::save(
+        &place,
+        &at.forward_of(&gone.socket),
+        b"0123456789abcdef0123",
+    )
+    .unwrap();
     let spec = spec(place.clone(), Some(at), Some(gone.saved()));
     let jarred = started(&spec, "exec cat", dir.path()).unwrap();
-    assert_eq!(far.probed.load(SeqCst), 3, "held wasn't asked again, or free was");
-    assert_eq!(far.starts.load(SeqCst), 1, "the gone jar's tab didn't start afresh there");
+    assert_eq!(
+        far.probed.load(SeqCst),
+        3,
+        "held wasn't asked again, or free was"
+    );
+    assert_eq!(
+        far.starts.load(SeqCst),
+        1,
+        "the gone jar's tab didn't start afresh there"
+    );
     let fresh = jarred.remote.expect("the fresh jar's record");
     assert_ne!(fresh.instance, gone.instance);
     assert!(jarred.signals.is_some());
@@ -329,12 +363,19 @@ fn a_remote_start_records_its_jar_and_no_process() {
     assert_eq!(jar.host, HOST);
     assert_eq!(jar.socket, at.socket("0123456789abcdef"));
     let said = spyc_jar::client::describe(Path::new(&jar.socket)).unwrap();
-    let field = |k: &str| said.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone());
+    let field = |k: &str| {
+        said.iter()
+            .find(|(key, _)| key == k)
+            .map(|(_, v)| v.clone())
+    };
     assert_eq!(field("instance"), Some(jar.instance.clone()));
     assert!(field("owner").is_some_and(|o| o.starts_with("connected")));
     assert_eq!(jarred.process, None);
     assert_eq!(jarred.program, None);
-    assert_eq!(jarred.socket.as_deref(), Some(at.forward_of(&jar.socket).as_path()));
+    assert_eq!(
+        jarred.socket.as_deref(),
+        Some(at.forward_of(&jar.socket).as_path())
+    );
     nothing_started_here(&place);
 }
 
@@ -354,7 +395,11 @@ fn a_remote_tabs_host_keeps_its_jars_record_and_no_process() {
     assert_eq!(host.remote_jar(), jar.as_ref(), "the host lost the record");
     assert_eq!(host.jar_facts().process, None);
     assert_eq!(host.jar_facts().program(), None);
-    assert_eq!(host.process_id(), None, "a far pid read as one of this host's");
+    assert_eq!(
+        host.process_id(),
+        None,
+        "a far pid read as one of this host's"
+    );
 }
 
 /// A forward's name is 16 hex digits, as a pane jar's socket is, so the
@@ -365,7 +410,10 @@ fn a_forwards_name_is_a_pane_jars_and_differs_by_host() {
     let (_, at) = places(dir.path(), Arc::new(FarHere::default()));
     let forward = at.forward_of("/far/a.sock");
     let stem = forward.file_stem().unwrap().to_str().unwrap();
-    assert!(stem.len() == 16 && stem.bytes().all(|b| b.is_ascii_hexdigit()), "{stem}");
+    assert!(
+        stem.len() == 16 && stem.bytes().all(|b| b.is_ascii_hexdigit()),
+        "{stem}"
+    );
     let other = RemotePlace {
         host: "otherbox".into(),
         ..at

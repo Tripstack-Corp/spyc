@@ -220,7 +220,11 @@ pub(super) fn saved_tab(
         program_state: t.pane.program_state(),
         copy_of: t.info.copy_of.clone(),
         built_by_spyc: t.info.built_by_spyc,
-        remote: t.pane.host.remote_jar().map(crate::pane::jar::remote::RemoteJar::saved),
+        remote: t
+            .pane
+            .host
+            .remote_jar()
+            .map(crate::pane::jar::remote::RemoteJar::saved),
     }
 }
 
