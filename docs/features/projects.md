@@ -237,11 +237,16 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   has.
 - **Checking a session's jars** — the picker asks each session's jars as it
   opens, and a row says `checking` until they answer; picking it then waits
-  for them, saying so, while the picker stays drawn. A jar that doesn't
-  answer in time is left alone: its row says `no answer`, and restoring
-  the session leaves that tab out rather than take its jar or start it
-  again. The restore is then a copy, and the session keeps that tab saved,
-  so a later `spyc -r` can try it again.
+  for them, saying so, while the picker stays drawn. A jar slow to answer,
+  as on a busy machine, is asked again for up to 20 seconds while the row
+  still says `checking`. One that still doesn't answer is left alone: its
+  row says `no answer`, and restoring the session leaves that tab out
+  rather than take its jar or start it again. The restore is then a copy,
+  and the session keeps that tab saved, so a later `spyc -r` can try it
+  again. When the session's own jar is the one that doesn't answer, spyc
+  can't tell whether a spyc still runs there, so the restore leaves every
+  tab of the session out in the same way, rather than start any of them
+  fresh.
 - **Conversations another spyc is in** — whichever session you restore,
   a tab that would resume a conversation another running spyc's agent is
   in starts its agent fresh instead, leaving that spyc its scope claims,

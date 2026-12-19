@@ -6,6 +6,8 @@
 //! doesn't answer holds for the describe's wait: so each session is asked on
 //! a worker of its own, the row says `checking` until its answers land, and
 //! a pick made meanwhile waits for them, the picker drawn throughout (#2037).
+//! A jar that doesn't answer is asked again for as long as a live jar can be
+//! silent (#2225), the row still `checking`.
 
 use super::landing::spawn_worker;
 use super::{App, Effect, Wake};
@@ -200,7 +202,7 @@ impl App {
                         saved: saved.as_deref(),
                         all: &all,
                     };
-                    (generation, row, manifest.judge_in(around))
+                    (generation, row, manifest.judge_asking_again(around))
                 },
                 move |_| (generation, row, stopped),
             );

@@ -1757,8 +1757,15 @@ setting alike: nothing decides what a build does by its version
   waits for them. A jar whose socket may be live and that doesn't answer in
   time (`pane::jar::Owned::Unanswered`) says nothing: the restore leaves
   it out, never taking it as no one's or starting it again, and the row
-  says `no answer`. A dead jar whose lock file a cleaner removed answers
-  no differently, so the restore doesn't adopt the file either: like a
+  says `no answer`. Nor does a session jar holding its lock that doesn't
+  answer (`SpycNamed::Unanswered`) say its spyc runs: whether that spyc is
+  taking the session isn't known, so the restore leaves every jar the
+  session names out with it, never a copy that starts them fresh (#2225).
+  The picker's worker asks again while any jar doesn't answer
+  (`Manifest::judge_asking_again`), for `ASK_AGAIN_FOR`, past the longest
+  a live jar is silent: under load a jar misses one describe's wait and
+  answers the next. That clock bounds the asking and concludes nothing.
+  A dead jar whose lock file a cleaner removed answers no differently, so the restore doesn't adopt the file either: like a
   project it couldn't open, the tab stays saved there for a later `-r`
   (the refuter's round 6). A jar any other live process owns that no
   running spyc's saved session names isn't left out, by any restore (a

@@ -239,19 +239,44 @@ pub fn lock_named(
     read_lock_named(sessions, name, own).map(|(state, _)| state)
 }
 
+/// What the session jars going by a name say of a spyc running in one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SpycNamed {
+    /// One holds its lock for a program that still runs.
+    Runs,
+    /// None does.
+    RunsNone,
+    /// None was found to, and the one at this socket holds its lock and
+    /// didn't answer in time: whether its spyc runs isn't known.
+    Unanswered(PathBuf),
+}
+
 /// Whether the session jar in `sessions` going by `name`, other than this
 /// spyc's own at `own`, holds its lock for a program that still runs: the
 /// spyc a handover gives its session to (#2037). A session jar lingers once
 /// its spyc has died, holding its exit and its lock (`exit_linger`): a jar
 /// holding its program's exit, or naming a program no process runs as (a
-/// zombie included, by its start's read), runs no spyc. A jar that can't be
-/// asked, or a program whose start can't be read, is taken to run one.
-/// Every session jar by that name is asked: one that runs its spyc is
-/// found among others lingering by the same name, whichever is listed first.
-pub fn runs_spyc_named(sessions: &Path, name: &str, own: Option<&Path>) -> bool {
-    locks_named(sessions, name, own)
-        .into_iter()
-        .any(|(state, socket)| state == spyc_jar::lock::LockState::Held && !program_ended(&socket))
+/// zombie included, by its start's read), runs no spyc. A program whose
+/// start can't be read is taken to run one. A jar that doesn't answer in
+/// time says neither (#2225): under load a lingering jar misses a
+/// describe's wait. Every session jar by that name is asked: one that runs
+/// its spyc is found among others lingering by the same name, whichever is
+/// listed first.
+pub fn runs_spyc_named(sessions: &Path, name: &str, own: Option<&Path>) -> SpycNamed {
+    let mut unanswered = None;
+    for (state, socket) in locks_named(sessions, name, own) {
+        if state != spyc_jar::lock::LockState::Held {
+            continue;
+        }
+        match program_ended(&socket) {
+            Some(false) => return SpycNamed::Runs,
+            Some(true) => {}
+            None => {
+                unanswered.get_or_insert(socket);
+            }
+        }
+    }
+    unanswered.map_or(SpycNamed::RunsNone, SpycNamed::Unanswered)
 }
 
 /// Whether a session jar in `sessions` going by `name`, other than this
@@ -316,8 +341,8 @@ pub fn goes_by(socket: &Path, name: &str) -> bool {
 /// jar holds its exit, or no process runs as the pid it names. The jar is
 /// asked on each side of the read of that pid's start: it keeps the exit
 /// only once it has reaped the program, and only then can the pid be
-/// another process's.
-fn program_ended(socket: &Path) -> bool {
+/// another process's. `None` when the jar doesn't answer the first time.
+fn program_ended(socket: &Path) -> Option<bool> {
     ended_by(
         || super::place::describe(socket).ok(),
         crate::proc_group::start_of,
@@ -329,13 +354,11 @@ fn program_ended(socket: &Path) -> bool {
 fn ended_by(
     describe: impl Fn() -> Option<Vec<(String, String)>>,
     start_of: impl Fn(u32) -> crate::proc_group::Start,
-) -> bool {
+) -> Option<bool> {
     let exit = |fields: &[(String, String)]| fields.iter().any(|(k, _)| k == "exit");
-    let Some(before) = describe() else {
-        return false;
-    };
+    let before = describe()?;
     if exit(&before) {
-        return true;
+        return Some(true);
     }
     let gone = before
         .iter()
@@ -343,7 +366,7 @@ fn ended_by(
         .and_then(|(_, v)| v.parse::<u32>().ok())
         .filter(|pid| *pid != 0)
         .is_some_and(|pid| start_of(pid) == crate::proc_group::Start::Gone);
-    gone || describe().is_some_and(|after| exit(&after))
+    Some(gone || describe().is_some_and(|after| exit(&after)))
 }
 
 mod own_link;
@@ -2226,21 +2249,26 @@ mod tests {
     fn a_session_jar_naming_a_gone_program_runs_no_spyc() {
         use crate::proc_group::Start;
         let running = says(&[("program_pid", "4242")]);
-        assert!(
+        assert_eq!(
             ended_by(|| Some(running.clone()), |_| Start::Gone),
+            Some(true),
             "a jar naming a pid no process runs as was read as running its spyc"
         );
-        assert!(
-            !ended_by(|| Some(running.clone()), |_| Start::At(1)),
+        assert_eq!(
+            ended_by(|| Some(running.clone()), |_| Start::At(1)),
+            Some(false),
             "a jar whose program runs was read as ended"
         );
-        assert!(
-            !ended_by(|| Some(says(&[("program_pid", "0")])), |_| Start::Gone),
+        assert_eq!(
+            ended_by(|| Some(says(&[("program_pid", "0")])), |_| Start::Gone),
+            Some(false),
             "a jar naming no program was read as ended"
         );
-        assert!(
-            !ended_by(|| None, |_| Start::Gone),
-            "a jar that doesn't answer was read as ended"
+        // #2225: a jar that doesn't answer says neither.
+        assert_eq!(
+            ended_by(|| None, |_| Start::Gone),
+            None,
+            "a jar that doesn't answer was read as ended, or as running its spyc"
         );
     }
 
@@ -2258,8 +2286,9 @@ mod tests {
             ]
             .into_iter(),
         );
-        assert!(
+        assert_eq!(
             ended_by(|| answers.borrow_mut().next(), |_| Start::At(1)),
+            Some(true),
             "the exit the jar held when asked again was missed"
         );
     }
