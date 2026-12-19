@@ -1,0 +1,451 @@
+#![cfg(unix)]
+// Helpers outside `#[test]` fns, where `.config/clippy.toml`'s test allowance stops.
+#![allow(clippy::unwrap_used)]
+
+//! spyc's connection to a remote host and the bootstrap through it (#2182,
+//! slice 1), against real OpenSSH (`common/ssh_host.rs`): one master per
+//! host, every helper through it, the far side's target and directories, the
+//! store entry spyc expects there, and the push of this build when it isn't
+//! there. The fault points: the master killed or stalled while the bootstrap
+//! asks the far side, and while a push is half sent; a store that can't be
+//! written; a far side of a target with no build. Each skips, saying why,
+//! where OpenSSH can't run; on CI's Linux jobs it fails instead.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+use spyc::remote::{Alive, Failure, Hosts, Ready, Sources, Ssh, Target, connect};
+
+#[path = "../src/patience.rs"]
+mod patience;
+#[path = "../src/test_programs.rs"]
+mod test_programs;
+
+#[path = "../src/fork_lock.rs"]
+mod fork_lock;
+use fork_lock::Fork;
+
+#[path = "common/ssh_host.rs"]
+mod ssh_host;
+use ssh_host::SshHost;
+
+use patience::Patience;
+
+/// The name the tests give the host, as `[remote.hosts]` would.
+const NAME: &str = "far";
+
+/// A remote host, spyc's registry of masters, and how spyc's `ssh` reaches
+/// the host: the harness's configuration, its control sockets in a directory
+/// of the test's, and a keepalive that gives up on a stalled link in about
+/// two seconds.
+struct Far {
+    host: SshHost,
+    hosts: Hosts,
+    ssh: Ssh,
+}
+
+impl Far {
+    fn start() -> Option<Self> {
+        let host = SshHost::start()?;
+        let control = host.local_dir().join("ctl");
+        std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
+            .create(&control)
+            .expect("the control sockets' directory");
+        let client = host.client();
+        let ssh = Ssh {
+            program: client.program,
+            args: client.args,
+            env: client.env,
+            control_dir: control,
+            alive: Alive {
+                interval_secs: 1,
+                count: 2,
+            },
+        };
+        Some(Self {
+            host,
+            hosts: Hosts::default(),
+            ssh,
+        })
+    }
+
+    /// Connect and bootstrap, as `:remote connect` does.
+    fn connect(&self) -> Result<Ready, Failure> {
+        connect(
+            &self.hosts,
+            &self.ssh,
+            NAME,
+            self.host.client().host,
+            &this_build,
+        )
+    }
+
+    /// The far side's store, where spyc's state directory puts it.
+    fn store(&self) -> PathBuf {
+        self.host.remote_dir().join(".local/state/spyc/jar-bin")
+    }
+
+    /// The control sockets in the test's directory for them.
+    fn sockets(&self) -> Vec<PathBuf> {
+        std::fs::read_dir(&self.ssh.control_dir)
+            .expect("read the control directory")
+            .map(|e| e.expect("an entry").path())
+            .collect()
+    }
+}
+
+/// This test build's binaries, for this machine's own target; no other.
+fn this_build(target: Target) -> Result<Sources, Failure> {
+    let own = Target::own().expect("premise: the tests run on a target spyc ships for");
+    if target != own {
+        return Err(Failure::NotCarried {
+            target,
+            looked: PathBuf::from("/nowhere"),
+        });
+    }
+    let jar = PathBuf::from(env!("CARGO_BIN_EXE_spyc-jar"));
+    let build = build_info(&jar).expect("the test's spyc-jar says its build");
+    Ok(Sources {
+        jar,
+        spyc: PathBuf::from(env!("CARGO_BIN_EXE_spyc")),
+        build,
+    })
+}
+
+/// What `binary build-info` says, or why it said nothing.
+fn build_info(binary: &Path) -> Result<(String, String), String> {
+    let out = Command::new(binary)
+        .arg("build-info")
+        .fork_output()
+        .map_err(|e| format!("run {}: {e}", binary.display()))?;
+    if !out.status.success() {
+        return Err(format!("{} build-info: {}", binary.display(), out.status));
+    }
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let mut lines = text.lines();
+    Ok((
+        lines.next().unwrap_or_default().to_string(),
+        lines.next().unwrap_or_default().to_string(),
+    ))
+}
+
+/// The entries of `dir`, by name; none when it isn't there.
+fn names_in(dir: &Path) -> Vec<String> {
+    std::fs::read_dir(dir).map_or_else(
+        |_| Vec::new(),
+        |entries| {
+            entries
+                .map(|e| {
+                    e.expect("an entry")
+                        .file_name()
+                        .to_string_lossy()
+                        .into_owned()
+                })
+                .collect()
+        },
+    )
+}
+
+/// A `uname -sm` of a target this machine isn't.
+fn another_target() -> &'static str {
+    match Target::own() {
+        Some(Target::LinuxX86_64) => "Linux aarch64",
+        _ => "Linux x86_64",
+    }
+}
+
+/// A fresh far side: spyc puts both its binaries in the far side's store,
+/// `0555`, in the entry this build's `spyc-jar` names, and that entry runs
+/// as this build.
+#[test]
+fn a_fresh_far_side_gets_this_build_in_its_store() {
+    let Some(far) = Far::start() else { return };
+    let ready = far
+        .connect()
+        .unwrap_or_else(|f| panic!("connect: {f}\n{}", far.host.said()));
+    assert!(
+        ready.pushed,
+        "premise: an empty far side needs the build: {ready:?}"
+    );
+    let entry = PathBuf::from(&ready.entry);
+    assert_eq!(entry.parent(), Some(far.store().as_path()), "{ready:?}");
+    for name in ["spyc-jar", "spyc"] {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(entry.join(name))
+            .unwrap_or_else(|e| panic!("{name} in {}: {e}", entry.display()))
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o7777, 0o555, "{name}'s mode");
+    }
+    let jar = PathBuf::from(env!("CARGO_BIN_EXE_spyc-jar"));
+    assert_eq!(
+        build_info(&entry.join("spyc-jar")),
+        build_info(&jar),
+        "the far entry runs as this build"
+    );
+    assert_eq!(Some(ready.target), Target::own());
+    assert!(
+        names_in(&entry).iter().all(|n| !n.starts_with(".incoming")),
+        "no temporary file left: {:?}",
+        names_in(&entry)
+    );
+}
+
+/// Connected again, spyc finds its build there and pushes nothing, through
+/// the one connection it made the first time.
+#[test]
+fn a_second_connect_reuses_the_connection_and_pushes_nothing() {
+    let Some(far) = Far::start() else { return };
+    let first = far.connect().unwrap_or_else(|f| panic!("first: {f}"));
+    assert!(first.pushed, "premise: {first:?}");
+    let again = far.connect().unwrap_or_else(|f| panic!("again: {f}"));
+    assert!(!again.pushed, "the build was there: {again:?}");
+    assert_eq!(again.entry, first.entry);
+    assert_eq!(
+        far.host.connections(),
+        2,
+        "the harness's connection and spyc's one master: {}",
+        far.host.said()
+    );
+    assert_eq!(
+        far.sockets().len(),
+        1,
+        "one control socket: {:?}",
+        far.sockets()
+    );
+}
+
+/// An entry that holds another build is replaced by this one.
+#[test]
+fn an_entry_of_another_build_is_replaced() {
+    let Some(far) = Far::start() else { return };
+    let first = far.connect().unwrap_or_else(|f| panic!("first: {f}"));
+    let jar = PathBuf::from(&first.entry).join("spyc-jar");
+    std::fs::remove_file(&jar).expect("take the far entry's spyc-jar away");
+    fork_lock::write_program(&jar, "#!/bin/sh\necho another\necho build\n")
+        .expect("put another build in its place");
+    let again = far.connect().unwrap_or_else(|f| panic!("again: {f}"));
+    assert!(again.pushed, "another build is replaced: {again:?}");
+    assert_eq!(
+        build_info(&jar),
+        build_info(Path::new(env!("CARGO_BIN_EXE_spyc-jar"))),
+    );
+}
+
+/// Ending the hosts ends the master: its socket goes and the far side
+/// serves the harness's connection alone.
+#[test]
+fn ending_the_hosts_ends_the_master() {
+    let Some(far) = Far::start() else { return };
+    far.connect().unwrap_or_else(|f| panic!("connect: {f}"));
+    assert_eq!(far.sockets().len(), 1, "premise: a master's socket");
+    far.hosts.end_all();
+    assert_eq!(
+        far.sockets(),
+        Vec::<PathBuf>::new(),
+        "the master's socket goes with it"
+    );
+    let mut patience = Patience::new("the far side to drop spyc's connection");
+    while far.host.connections() != 1 {
+        patience.tick(|| far.host.said());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Run `far.connect()` on a thread of the test's, `fault` meanwhile once
+/// the far side has run `held` as far as its hold, and say what the
+/// connect came to.
+fn connect_through(
+    far: &mut Far,
+    held: &ssh_host::Held,
+    fault: impl FnOnce(&mut SshHost),
+) -> Result<Ready, Failure> {
+    let Far { host, hosts, ssh } = far;
+    let (hosts, ssh, alias) = (&*hosts, &*ssh, host.client().host);
+    std::thread::scope(|s| {
+        let connecting = s.spawn(|| connect(hosts, ssh, NAME, alias, &this_build));
+        held.wait_began(|| host.said());
+        fault(host);
+        connecting.join().expect("the connect's thread")
+    })
+}
+
+/// The link killed while the bootstrap asks the far side its target: the
+/// connect says the connection was lost and writes nothing, and the next
+/// connect makes a new one and finishes.
+#[test]
+fn a_link_killed_during_the_bootstrap_is_lost_and_the_next_connect_finishes() {
+    let Some(mut far) = Far::start() else { return };
+    let held = far.host.hold_far("uname", ":");
+    let got = connect_through(&mut far, &held, SshHost::kill_link);
+    assert!(
+        matches!(got, Err(Failure::Lost { .. })),
+        "the connection was lost: {got:?}\n{}",
+        far.host.said()
+    );
+    assert_eq!(
+        names_in(&far.store()),
+        Vec::<String>::new(),
+        "nothing written"
+    );
+    held.go();
+    drop(held);
+    far.host.reconnect();
+    let ready = far
+        .connect()
+        .unwrap_or_else(|f| panic!("the next connect: {f}\n{}", far.host.said()));
+    assert!(ready.pushed, "{ready:?}");
+}
+
+/// The link stalled while the bootstrap asks the far side its target: the
+/// master's keepalive gives up, and the connect says the connection was lost.
+#[test]
+fn a_link_stalled_during_the_bootstrap_is_lost() {
+    let Some(mut far) = Far::start() else { return };
+    let held = far.host.hold_far("uname", ":");
+    let mut stall = None;
+    let got = connect_through(&mut far, &held, |host| stall = Some(host.stall_link()));
+    drop(stall);
+    held.go();
+    assert!(
+        matches!(got, Err(Failure::Lost { .. })),
+        "the connection was lost: {got:?}\n{}",
+        far.host.said()
+    );
+    assert_eq!(
+        names_in(&far.store()),
+        Vec::<String>::new(),
+        "nothing written"
+    );
+}
+
+/// Wait until no entry of the far store holds a temporary file, and say
+/// what the entries hold then.
+fn settled_entry(far: &Far) -> Vec<String> {
+    let mut patience = Patience::new("the far side to take its temporary file away");
+    loop {
+        let entries: Vec<String> = names_in(&far.store())
+            .into_iter()
+            .flat_map(|e| names_in(&far.store().join(e)))
+            .collect();
+        if entries.iter().all(|n| !n.starts_with(".incoming")) {
+            return entries;
+        }
+        patience.tick(|| format!("{entries:?}\n{}", far.host.said()));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The link killed with a push half sent: the connect says the connection
+/// was lost, the far side keeps neither the binary nor its temporary file,
+/// and the next connect pushes it whole.
+#[test]
+fn a_link_killed_during_a_push_leaves_nothing_half_written() {
+    let Some(mut far) = Far::start() else { return };
+    let held = far.host.hold_far("cat", "head -c 65536 || exit 1");
+    let got = connect_through(&mut far, &held, SshHost::kill_link);
+    assert!(
+        matches!(got, Err(Failure::Lost { .. })),
+        "the connection was lost: {got:?}\n{}",
+        far.host.said()
+    );
+    held.go();
+    let left = settled_entry(&far);
+    assert!(
+        !left.iter().any(|n| n == "spyc-jar" || n == "spyc"),
+        "no binary placed: {left:?}"
+    );
+    drop(held);
+    far.host.reconnect();
+    let ready = far
+        .connect()
+        .unwrap_or_else(|f| panic!("the next connect: {f}\n{}", far.host.said()));
+    assert!(ready.pushed, "{ready:?}");
+    assert_eq!(
+        build_info(&PathBuf::from(&ready.entry).join("spyc-jar")),
+        build_info(Path::new(env!("CARGO_BIN_EXE_spyc-jar"))),
+    );
+}
+
+/// The link stalled with a push half sent: the keepalive gives up, the
+/// connect says the connection was lost, and nothing is placed.
+#[test]
+fn a_link_stalled_during_a_push_leaves_nothing_half_written() {
+    let Some(mut far) = Far::start() else { return };
+    let held = far.host.hold_far("cat", "head -c 65536 || exit 1");
+    let mut stall = None;
+    let got = connect_through(&mut far, &held, |host| stall = Some(host.stall_link()));
+    drop(stall);
+    held.go();
+    assert!(
+        matches!(got, Err(Failure::Lost { .. })),
+        "the connection was lost: {got:?}\n{}",
+        far.host.said()
+    );
+    let left = settled_entry(&far);
+    assert!(
+        !left.iter().any(|n| n == "spyc-jar" || n == "spyc"),
+        "no binary placed: {left:?}"
+    );
+}
+
+/// A far state directory spyc can't write: the connect says so, naming it.
+#[test]
+fn a_store_that_cant_be_written_says_so() {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(far) = Far::start() else { return };
+    let state = far.host.remote_dir().join(".local/state");
+    std::fs::create_dir_all(&state).expect("the far state directory");
+    std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o500)).expect("chmod");
+    if rustix::process::geteuid().is_root() {
+        std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o700)).expect("chmod");
+        eprintln!("skipped: root writes a 0500 directory");
+        return;
+    }
+    let got = far.connect();
+    std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o700)).expect("chmod back");
+    match &got {
+        Err(Failure::CantWrite { dir, .. }) => assert!(
+            dir.contains(".local/state/spyc"),
+            "names the store: {got:?}"
+        ),
+        other => panic!("can't write: {other:?}\n{}", far.host.said()),
+    }
+    assert_eq!(names_in(&state), Vec::<String>::new(), "nothing made");
+}
+
+/// A far side whose `uname` names no target spyc ships for: the connect
+/// says what it runs, and writes nothing.
+#[test]
+fn a_far_side_of_no_shipped_target_says_so_and_writes_nothing() {
+    let Some(far) = Far::start() else { return };
+    far.host.put_far("uname", "Linux riscv64");
+    let got = far.connect();
+    match &got {
+        Err(Failure::NoBuild { uname }) => assert_eq!(uname, "Linux riscv64"),
+        other => panic!("no build for riscv64: {other:?}\n{}", far.host.said()),
+    }
+    assert!(
+        !far.host.remote_dir().join(".local").exists(),
+        "nothing written"
+    );
+}
+
+/// A far side of a shipped target this spyc carries no build for: the
+/// connect says so, and writes nothing.
+#[test]
+fn a_target_this_spyc_doesnt_carry_says_so_and_writes_nothing() {
+    let Some(far) = Far::start() else { return };
+    far.host.put_far("uname", another_target());
+    let got = far.connect();
+    assert!(
+        matches!(got, Err(Failure::NotCarried { .. })),
+        "not carried: {got:?}\n{}",
+        far.host.said()
+    );
+    assert!(
+        !far.host.remote_dir().join(".local").exists(),
+        "nothing written"
+    );
+}

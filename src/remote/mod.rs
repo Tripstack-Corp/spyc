@@ -1,0 +1,78 @@
+//! spyc's side of a remote host (#2182): the one ssh connection it keeps to
+//! each host, a `ControlMaster` every helper command runs through
+//! ([`ssh`]), and the bootstrap through it ([`bootstrap`]): the far side's
+//! target and directories, the store entry this build needs there, and the
+//! push of this build's `spyc-jar` and `spyc` when it isn't there. Where
+//! this build keeps the binaries of the other targets is [`binaries`]'s.
+//!
+//! spyc never reads ssh's configuration or keys: a host is an alias handed
+//! to `ssh` as given, and the connection never asks for anything
+//! (`BatchMode`), so a host is reached with keys or an agent alone.
+//!
+//! All of it blocks, so all of it runs on a worker off the loop
+//! (`app::remote_host`); nothing here touches the Model.
+
+pub mod bootstrap;
+pub mod ssh;
+pub mod target;
+
+use std::fmt;
+use std::path::PathBuf;
+
+pub use bootstrap::{Ready, Sources, connect};
+pub use ssh::{Alive, Hosts, Ssh};
+pub use target::Target;
+
+/// Why a host couldn't be readied, as the user is told.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Failure {
+    /// The connection couldn't be made: what `ssh` said last.
+    CantConnect(String),
+    /// The connection went while spyc was doing `step`.
+    Lost { step: &'static str, said: String },
+    /// The far side runs `uname`, a target spyc ships no build for.
+    NoBuild { uname: String },
+    /// This spyc carries no build for the far side's target.
+    NotCarried { target: Target, looked: PathBuf },
+    /// The far side's store at `dir` can't be written.
+    CantWrite { dir: String, said: String },
+    /// The build spyc put in `entry` doesn't run there.
+    CantRun { entry: String, said: String },
+    /// The far side's `entry` says it is another build after the push.
+    NotThisBuild { entry: String, said: String },
+    /// The far side said something spyc can't use, or this side failed.
+    Other(String),
+}
+
+impl fmt::Display for Failure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::CantConnect(said) => write!(f, "can't connect: {said}"),
+            Self::Lost { step, said } if said.is_empty() => {
+                write!(f, "the connection was lost while {step}")
+            }
+            Self::Lost { step, said } => {
+                write!(f, "the connection was lost while {step}: {said}")
+            }
+            Self::NoBuild { uname } => {
+                write!(f, "it runs {uname}, and spyc has no build for it")
+            }
+            Self::NotCarried { target, looked } => write!(
+                f,
+                "this spyc carries no build for {target} (looked in {})",
+                looked.display()
+            ),
+            Self::CantWrite { dir, said } => {
+                write!(f, "can't write spyc's store ({dir}): {said}")
+            }
+            Self::CantRun { entry, said } => write!(
+                f,
+                "spyc's build in {entry} can't run there ({said}): is it mounted noexec?"
+            ),
+            Self::NotThisBuild { entry, said } => {
+                write!(f, "{entry} says it is another build ({said})")
+            }
+            Self::Other(said) => f.write_str(said),
+        }
+    }
+}

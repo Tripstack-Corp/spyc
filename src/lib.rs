@@ -50,6 +50,7 @@ mod pause;
 mod proc_cwd;
 mod proc_group;
 mod project_id;
+pub mod remote;
 mod shell;
 mod skill;
 mod state;
