@@ -2942,3 +2942,55 @@ mod exit_ack;
 pub(super) fn waited_for(what: &str, done: impl FnMut() -> bool) {
     crate::patience::until(what, Duration::from_millis(20), done);
 }
+
+/// A capture's start that fits a jar's standard input without what the jar
+/// holds still fits with it (#2230): a long command, said again as the jar's
+/// `command` and `label`, must not make a jar refuse a start it took before.
+/// The loop's `SetInfo` names such a jar instead.
+#[test]
+fn a_start_that_fits_without_what_its_jar_holds_still_fits() {
+    let command = format!("echo {}", "x".repeat(400 * 1024));
+    let start = spyc_jar::cli::Start {
+        token: vec![b't'; 16],
+        socket: PathBuf::from("/tmp/a-jar.sock"),
+        cwd: Some(PathBuf::from("/tmp")),
+        rows: 24,
+        cols: 80,
+        hold: None,
+        exit_linger: Some(spyc_jar::cli::UNTIL_READ),
+        argv: vec!["/bin/sh".into(), "-c".into(), command.clone()],
+    };
+    assert!(start.encode().len() as u64 <= spyc_jar::cli::START_MAX);
+    let told: spyc_jar::cli::Info = vec![
+        ("is".into(), "capture".into()),
+        ("command".into(), command.clone()),
+        ("label".into(), format!("! {command}")),
+    ];
+    let bytes = start_bytes(&start, &told);
+    assert!(
+        bytes.len() as u64 <= spyc_jar::cli::START_MAX,
+        "a start of {} bytes, over the jar's {}",
+        bytes.len(),
+        spyc_jar::cli::START_MAX
+    );
+    assert_eq!(spyc_jar::cli::Start::parse(&bytes).unwrap(), start);
+}
+
+/// A start well under the cap still carries what its jar holds.
+#[test]
+fn a_short_start_carries_what_its_jar_holds() {
+    let start = spyc_jar::cli::Start {
+        token: vec![b't'; 16],
+        socket: PathBuf::from("/tmp/a-jar.sock"),
+        cwd: None,
+        rows: 24,
+        cols: 80,
+        hold: None,
+        exit_linger: None,
+        argv: vec!["/bin/sh".into(), "-c".into(), "make".into()],
+    };
+    let told: spyc_jar::cli::Info = vec![("command".into(), "make".into())];
+    let (_, _, info) =
+        spyc_jar::cli::Start::parse_with_info(&start_bytes(&start, &told), false).unwrap();
+    assert_eq!(info, told);
+}
