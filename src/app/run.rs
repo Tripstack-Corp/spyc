@@ -7,6 +7,7 @@
 
 use crate::spyc_debug;
 
+use super::proc::Ending;
 use super::sources::{coalesce_recv, take_reader_result};
 use super::watch::{WatchCommand, spawn_watch_worker};
 use super::{
@@ -634,22 +635,55 @@ impl App {
     }
 
     /// After the loop: [`Self::run_teardown`], or, when the input reader's
-    /// panic ended it, a crash's end. A panic is a crash, not a quit: every
-    /// tab's, task's and capture's jar is left running, its connection
-    /// severed as a crash's is (SPYC-TRAP `panic-severs-jars`). `spyc -r`
-    /// takes back the tabs and tasks the saved session names. A saved session
-    /// names no capture: the next spyc offers the capture's jar among the jars
-    /// no spyc owns, to take back as a background task.
+    /// panic or the terminal's loss ended it, a crash's end. A panic is a
+    /// crash, not a quit, and so is a closed terminal however spyc learns of
+    /// it first (#2075), as a `SIGHUP` already is: every tab's, task's and
+    /// capture's jar is left running, its connection severed as a crash's is
+    /// (SPYC-TRAP `panic-severs-jars`). `spyc -r` takes back the tabs and
+    /// tasks the saved session names. A saved session names no capture: the
+    /// next spyc offers the capture's jar among the jars no spyc owns, to take
+    /// back as a background task.
     pub fn end_loop(&mut self, result: &Result<()>) {
-        if !super::proc::reader_panicked(result) {
-            return self.run_teardown();
-        }
+        let crash = match super::proc::ending(result) {
+            Ending::Quit => return self.run_teardown(),
+            Ending::ReaderPanicked => "the input reader panicked",
+            Ending::TerminalLost => "the terminal closed",
+        };
         for (_, host) in self.jar_hosts() {
             host.sever_jar();
         }
         self.state
-            .note_event("the input reader panicked: every tab runs on in its jar");
+            .note_event(&format!("{crash}: every tab runs on in its jar"));
         self.close_event_log();
+    }
+
+    /// What starts once the loop's channel and its input reader are up,
+    /// before the loop's first pass: the graveyard's cap, the agents' wiring,
+    /// spyc's own jar and the watch on its files.
+    fn start_background_work(&mut self, terminal: &mut Tui, foreground_exec: &ForegroundExec) {
+        // Enforce the graveyard cap OFF the startup path. The single directory
+        // walk plus each eviction's decompress + system-trash call is disk IO
+        // proportional to the graveyard's size, and running it inside
+        // `App::new` meant a full graveyard reached the user as a launch that
+        // appeared to hang — no TUI yet, so nothing on screen explained it.
+        //
+        // Emitted from `run` rather than in `bootstrap` for the same reason as
+        // `load_init_lua`: the worker wakes the loop through the channel
+        // `run_setup` installs, and `run_effects` needs the `foreground_exec`
+        // `run` builds. The op decides for itself whether there is anything
+        // to evict, so the main thread never touches the directory.
+        self.run_effects(
+            vec![Effect::Graveyard(
+                super::graveyard_ops::GraveyardOp::CascadeToCap {
+                    cap: crate::state::graveyard::GRAVEYARD_CAP_BYTES,
+                },
+            )],
+            terminal,
+            foreground_exec,
+        );
+        self.wire_at_startup();
+        self.start_own_jar(terminal, foreground_exec);
+        self.watch_continues();
     }
 
     pub fn run(&mut self, terminal: &mut Tui) -> Result<()> {
@@ -705,29 +739,7 @@ impl App {
                 .clone(),
         };
 
-        // Enforce the graveyard cap OFF the startup path. The single directory
-        // walk plus each eviction's decompress + system-trash call is disk IO
-        // proportional to the graveyard's size, and running it inside
-        // `App::new` meant a full graveyard reached the user as a launch that
-        // appeared to hang — no TUI yet, so nothing on screen explained it.
-        //
-        // Emitted here rather than in `bootstrap` for the same reason as
-        // `load_init_lua` above: the worker wakes the loop through the channel
-        // `run_setup` installs, and `run_effects` needs the `foreground_exec`
-        // built just above. The op decides for itself whether there is anything
-        // to evict, so the main thread never touches the directory.
-        self.run_effects(
-            vec![Effect::Graveyard(
-                super::graveyard_ops::GraveyardOp::CascadeToCap {
-                    cap: crate::state::graveyard::GRAVEYARD_CAP_BYTES,
-                },
-            )],
-            terminal,
-            &foreground_exec,
-        );
-        self.wire_at_startup();
-        self.start_own_jar(terminal, &foreground_exec);
-        self.watch_continues();
+        self.start_background_work(terminal, &foreground_exec);
 
         // (Pre-v1.50.84 the loop carried `last_pane_render` and
         // `last_active_drain` timestamps to throttle pane renders /
@@ -885,7 +897,7 @@ impl App {
                 activity_only_draw,
                 &mut ctx,
             ) {
-                break Err(e);
+                break Err(super::proc::lost_on_write(e));
             }
 
             self.sync_watch(&mut ctx);
@@ -898,6 +910,9 @@ impl App {
         // `run_teardown` is intentionally NOT called here — `main` runs it
         // after `restore_terminal`, so its "waiting for …" lines land on the
         // normal screen instead of behind the alt-screen.
+        if super::proc::ending(&exit_result) == Ending::TerminalLost {
+            reader_handle.let_go();
+        }
         exit_result
     }
 

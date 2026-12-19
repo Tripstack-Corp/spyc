@@ -38,6 +38,19 @@ pub(super) struct ReaderHandle {
     pub(super) handle: Option<std::thread::JoinHandle<()>>,
 }
 
+impl ReaderHandle {
+    /// Stop the reader without waiting for it, when the terminal is lost.
+    /// A closed terminal reads as its end of file, on Linux as on macOS, and
+    /// crossterm 0.29 reads again for ever rather than report it, as it does
+    /// a failed read: that reader never comes back to its stop flag, and a
+    /// join would hold spyc, its jars kept but itself never gone, until a
+    /// `SIGHUP`. spyc ends straight after.
+    pub(super) fn let_go(mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Release);
+        drop(self.handle.take());
+    }
+}
+
 impl Drop for ReaderHandle {
     fn drop(&mut self) {
         self.stop.store(true, std::sync::atomic::Ordering::Release);
@@ -50,9 +63,71 @@ impl Drop for ReaderHandle {
 
 /// The error a panic of the input reader ends the loop with. A panic is a
 /// crash, not a quit, so spyc then leaves every tab's jar running
-/// ([`App::end_loop`]) where a read error ends every tab.
+/// ([`App::end_loop`]).
 #[derive(Debug)]
 struct ReaderPanicked;
+
+/// An error of the terminal itself, which ends the loop: a read of it failed,
+/// or it refused a frame. Its text is the error's own. A closed terminal is a
+/// crash, not a quit (#2075), so spyc then leaves every tab's jar running.
+#[derive(Debug)]
+pub(super) struct TerminalLost(anyhow::Error);
+
+impl std::fmt::Display for TerminalLost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.0, f)
+    }
+}
+
+impl std::error::Error for TerminalLost {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.0.source()
+    }
+}
+
+/// `e`, a failed write of a frame, as the terminal's loss.
+pub(super) fn lost_on_write(e: anyhow::Error) -> anyhow::Error {
+    TerminalLost(e).into()
+}
+
+/// What the input reader ended on, as the loop's error: its panic, or else
+/// a read of the terminal that failed, the terminal's loss.
+pub(super) fn reader_error(e: std::io::Error) -> anyhow::Error {
+    let panicked = e
+        .get_ref()
+        .is_some_and(<dyn std::error::Error + Send + Sync>::is::<ReaderPanicked>);
+    if panicked {
+        e.into()
+    } else {
+        TerminalLost(e.into()).into()
+    }
+}
+
+/// How the loop ended, for what becomes of the tabs' programs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Ending {
+    /// A quit, or an error of spyc's own: every tab's program is ended.
+    Quit,
+    /// The input reader panicked: a crash, every jar left running.
+    ReaderPanicked,
+    /// The terminal was lost, closed or hung up: a crash, every jar left
+    /// running.
+    TerminalLost,
+}
+
+/// How the loop that ended with `result` ended.
+pub(super) fn ending(result: &anyhow::Result<()>) -> Ending {
+    let Err(e) = result else {
+        return Ending::Quit;
+    };
+    if reader_panicked(result) {
+        Ending::ReaderPanicked
+    } else if e.downcast_ref::<TerminalLost>().is_some() {
+        Ending::TerminalLost
+    } else {
+        Ending::Quit
+    }
+}
 
 impl std::fmt::Display for ReaderPanicked {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -980,9 +1055,8 @@ mod foreground_exec_tests {
         }
     }
 
-    /// #1875: the loop's end tells a reader's panic from a read error, which
-    /// still ends every tab as a quit does: the terminal gone (`EIO`), or any
-    /// other error, and a clean stop.
+    /// #1875: the loop's end tells a reader's panic from a read error: the
+    /// terminal gone (`EIO`), or any other error, and a clean stop.
     #[test]
     fn a_reader_panic_is_told_from_a_read_error() {
         let (err_tx, read_err) = std::sync::mpsc::channel();
@@ -1012,6 +1086,62 @@ mod foreground_exec_tests {
             assert!(!super::reader_panicked(&ended), "{ended:?}");
         }
         assert!(!super::reader_panicked(&Ok(())));
+    }
+
+    /// #2075, the owner's ruling: a closed terminal is a crash, not a quit,
+    /// however the loss is seen first. A read of the terminal that failed
+    /// (`EIO`, or the end of its file) and a frame it refused each leave
+    /// every jar running, as the reader's panic does; only a quit, or an error
+    /// of spyc's own, ends the tabs' programs. The terminal's error reads as it
+    /// did.
+    #[test]
+    fn a_lost_terminal_is_a_crash_however_it_is_seen() {
+        use super::Ending;
+        let (err_tx, read_err) = std::sync::mpsc::channel();
+        let read = |e: std::io::Error| {
+            err_tx.send(e).unwrap();
+            crate::app::sources::take_reader_result(&read_err)
+        };
+        for e in [
+            std::io::Error::from_raw_os_error(libc::EIO),
+            std::io::ErrorKind::UnexpectedEof.into(),
+        ] {
+            let text = e.to_string();
+            let ended = read(e);
+            assert_eq!(super::ending(&ended), Ending::TerminalLost, "{ended:?}");
+            assert_eq!(ended.map_err(|e| e.to_string()), Err(text));
+        }
+        let refused = std::io::Error::new(
+            std::io::ErrorKind::BrokenPipe,
+            "the terminal refused a write",
+        );
+        let drawn = super::lost_on_write(refused.into());
+        assert_eq!(format!("{drawn:#}"), "the terminal refused a write");
+        assert_eq!(super::ending(&Err(drawn)), Ending::TerminalLost);
+        assert_eq!(super::ending(&Ok(())), Ending::Quit);
+        assert_eq!(
+            super::ending(&Err(anyhow::anyhow!("a handler failed"))),
+            Ending::Quit
+        );
+    }
+
+    /// The reader's panic is its own ending, not the terminal's loss.
+    #[test]
+    fn a_reader_panic_is_not_a_lost_terminal() {
+        let (err_tx, read_err) = std::sync::mpsc::channel();
+        let (tx, _wake) = std::sync::mpsc::channel();
+        let death = super::ReaderDeath {
+            reader_done: Arc::new(AtomicBool::new(false)),
+            err_tx,
+            tx,
+        };
+        let _ = std::thread::spawn(move || {
+            let _death = death;
+            panic!("a parse went wrong");
+        })
+        .join();
+        let ended = crate::app::sources::take_reader_result(&read_err);
+        assert_eq!(super::ending(&ended), super::Ending::ReaderPanicked);
     }
 
     use super::ForegroundExec;
