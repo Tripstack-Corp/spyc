@@ -395,7 +395,11 @@ fn a_restore_on_a_loaded_machine_takes_back_jars_slow_to_answer() {
     let_on.join().unwrap();
     wait_owned(&world, &jars, r.pid());
     settled(&world, r.pid(), &jars, &before);
-    nothing_lost(&world, &before, "back after a restore whose jars were slow to answer");
+    nothing_lost(
+        &world,
+        &before,
+        "back after a restore whose jars were slow to answer",
+    );
 }
 
 /// Every program a jar under `world` holds, with whether spyc `owner` owns
