@@ -239,41 +239,30 @@ pub fn lock_named(
     read_lock_named(sessions, name, own).map(|(state, _)| state)
 }
 
-/// What the session jars going by a name say of a spyc running in one.
+/// What the session jars going by a name say of a spyc running in one: one
+/// does, none does, or none was found to and the one named didn't answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SpycNamed {
-    /// One holds its lock for a program that still runs.
     Runs,
-    /// None does.
     RunsNone,
-    /// None was found to, and the one at this socket holds its lock and
-    /// didn't answer in time: whether its spyc runs isn't known.
     Unanswered(PathBuf),
 }
 
-/// Whether the session jar in `sessions` going by `name`, other than this
-/// spyc's own at `own`, holds its lock for a program that still runs: the
-/// spyc a handover gives its session to (#2037). A session jar lingers once
-/// its spyc has died, holding its exit and its lock (`exit_linger`): a jar
-/// holding its program's exit, or naming a program no process runs as (a
-/// zombie included, by its start's read), runs no spyc. A program whose
-/// start can't be read is taken to run one. A jar that doesn't answer in
-/// time says neither (#2225): under load a lingering jar misses a
-/// describe's wait. Every session jar by that name is asked: one that runs
-/// its spyc is found among others lingering by the same name, whichever is
-/// listed first.
+/// Whether a session jar in `sessions` going by `name`, other than this
+/// spyc's own at `own`, holds its lock for a spyc that runs: the one a
+/// handover gives its session to (#2037). One holding its program's exit,
+/// or naming a pid no process runs as, runs none; one whose program's start
+/// can't be read is taken to run one; one not answering says neither (#2225).
 pub fn runs_spyc_named(sessions: &Path, name: &str, own: Option<&Path>) -> SpycNamed {
     let mut unanswered = None;
-    for (state, socket) in locks_named(sessions, name, own) {
-        if state != spyc_jar::lock::LockState::Held {
-            continue;
-        }
+    let held = locks_named(sessions, name, own)
+        .into_iter()
+        .filter(|(state, _)| *state == spyc_jar::lock::LockState::Held);
+    for (_, socket) in held {
         match program_ended(&socket) {
             Some(false) => return SpycNamed::Runs,
             Some(true) => {}
-            None => {
-                unanswered.get_or_insert(socket);
-            }
+            None => unanswered = unanswered.or(Some(socket)),
         }
     }
     unanswered.map_or(SpycNamed::RunsNone, SpycNamed::Unanswered)
