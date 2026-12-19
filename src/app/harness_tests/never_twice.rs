@@ -735,7 +735,7 @@ fn a_tab_whose_jar_has_no_token_here_says_so_and_restart_refuses() {
         // Nothing here owns the jar: end it and its program by hand.
         for key in ["program_pid", "pid"] {
             if let Some(pid) = jar_says(&socket, key).and_then(|p| p.parse().ok()) {
-                let _ = rustix::process::kill_process_group(
+                crate::test_jars::signal_program(
                     rustix::process::Pid::from_raw(pid).unwrap(),
                     rustix::process::Signal::KILL,
                 );
@@ -2051,15 +2051,12 @@ struct Relogin {
 
 impl Drop for Relogin {
     fn drop(&mut self) {
-        use rustix::process::{Pid, Signal, kill_process, kill_process_group};
-        for (pid, group) in [(self.first, true), (self.jar, false)] {
-            if let Some(p) = Pid::from_raw(pid) {
-                let _ = if group {
-                    kill_process_group(p, Signal::KILL)
-                } else {
-                    kill_process(p, Signal::KILL)
-                };
-            }
+        use rustix::process::{Pid, Signal, kill_process};
+        if let Some(p) = Pid::from_raw(self.first) {
+            crate::test_jars::signal_program(p, Signal::KILL);
+        }
+        if let Some(p) = Pid::from_raw(self.jar) {
+            crate::test_jars::ended_or_gone(kill_process(p, Signal::KILL), "the jar", p);
         }
     }
 }

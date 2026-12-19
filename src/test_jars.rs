@@ -131,7 +131,8 @@ pub fn end_jar(jar: &mut Child, program: Option<u32>) {
 }
 
 /// Send `signal` to a jar's program `pid` and to the group it leads, for a
-/// test ending it however far its start has come. Until the jar's
+/// test ending it however far its start has come (or a jar, which leads its
+/// own group once it runs, and the program in it). Until the jar's
 /// `pty-child` calls `setsid` no group bears its number, so the group's
 /// signal alone reaches nothing and the program runs on (#2201); once it
 /// has, the group holds what the program started.

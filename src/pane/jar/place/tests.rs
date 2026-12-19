@@ -1329,7 +1329,7 @@ fn a_retake_under_a_directory_open_to_others_is_detached_at_once() {
                 .and_then(|(_, v)| v.parse::<i32>().ok())
                 .and_then(rustix::process::Pid::from_raw);
             if let Some(pid) = pid {
-                let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+                crate::test_jars::signal_program(pid, rustix::process::Signal::KILL);
             }
         }
     }

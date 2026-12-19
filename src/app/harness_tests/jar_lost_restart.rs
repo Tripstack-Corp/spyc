@@ -27,8 +27,7 @@ impl Drop for Starts<'_> {
     fn drop(&mut self) {
         for pid in starts(self.0) {
             if let Some(p) = rustix::process::Pid::from_raw(pid) {
-                let _ = rustix::process::kill_process_group(p, rustix::process::Signal::KILL);
-                let _ = rustix::process::kill_process(p, rustix::process::Signal::KILL);
+                crate::test_jars::signal_program(p, rustix::process::Signal::KILL);
             }
         }
     }

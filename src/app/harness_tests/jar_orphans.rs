@@ -491,11 +491,10 @@ fn a_discard_that_fails_says_why() {
             "a live jar's failed discard: {said}"
         );
         let _ = crate::pane::jar::orphans::discard(app.runtime.jar_place.clone(), &socket);
-        rustix::process::kill_process_group(
+        crate::test_jars::signal_program(
             rustix::process::Pid::from_raw(program).unwrap(),
             rustix::process::Signal::KILL,
-        )
-        .ok();
+        );
     });
 }
 
