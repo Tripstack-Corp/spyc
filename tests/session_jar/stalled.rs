@@ -170,6 +170,7 @@ impl Mcp {
 
 /// A read of spyc's reply that the hang guard ended: no verdict.
 fn hang_guard(e: &std::io::Error) -> ! {
+    spyc_jar::patience::install_hang_sampler();
     panic!(
         "hang guard, not a verdict: spyc's reply, read under it ({:?}): {e}",
         patience::HANG_GUARD
