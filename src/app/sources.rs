@@ -135,7 +135,7 @@ pub fn coalesce_recv(
 /// error consumes it, so it isn't propagated twice.
 pub fn take_reader_result(read_err: &Receiver<std::io::Error>) -> Result<()> {
     match read_err.try_recv() {
-        Ok(e) => Err(e.into()),
+        Ok(e) => Err(super::proc::reader_error(e)),
         Err(_) => Ok(()),
     }
 }

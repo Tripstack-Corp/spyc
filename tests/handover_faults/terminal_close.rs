@@ -23,9 +23,17 @@ fn a_closed_terminal_is_a_crash_not_a_quit_and_leaves_every_jar_running() {
     let mut a = Spyc::start_closable(&world, spyc, (&home, &dir));
     a.wait_drawn("alpha-files.txt");
     start_task(&world, &a);
-    let before = running(&world, &[(a.spyc_pid(), TABS + 1)]);
+    let pid = a.spyc_pid();
+    let before = running(&world, &[(pid, TABS + 1)]);
     a.close_terminal();
-    let status = exit_drawing(&mut a, &dir);
+    let status = exit_drawing(&mut a, pid, &dir);
+    // Its exit status is the shell's, spyc's own unless spyc outlived it.
+    assert_ne!(
+        status.exit_code(),
+        101,
+        "spyc panicked as its terminal closed; {}",
+        a.tail()
+    );
     eventually(
         "every jar hears its spyc go",
         || before.jars.keys().all(|s| answered_owner(s).is_none()),
@@ -45,19 +53,22 @@ fn a_closed_terminal_is_a_crash_not_a_quit_and_leaves_every_jar_running() {
     nothing_lost(&world, &before, "back after the terminal closed");
 }
 
-/// Wait for `a`, its terminal closed, to exit, adding a file to `dir`, the
-/// folder it shows, at each look, so that it draws: on macOS a closed
-/// terminal reads as an end of file crossterm never reports, and spyc learns
-/// of the close from the frame its terminal refuses. On Linux its read fails
-/// first. The files only bring frames; the exit is the wait's answer.
-fn exit_drawing(a: &mut Spyc, dir: &Path) -> portable_pty::ExitStatus {
+/// Wait for `a`, its terminal closed, to exit, spyc (`pid`) and its shell
+/// both, adding a file to `dir`, the folder it shows, at each look, so that
+/// it draws: on macOS a closed terminal reads as an end of file crossterm
+/// never reports, and spyc learns of the close from the frame its terminal
+/// refuses. On Linux its read fails first. The files only bring frames; the
+/// exit is the wait's answer.
+fn exit_drawing(a: &mut Spyc, pid: i32, dir: &Path) -> portable_pty::ExitStatus {
     let drawn = std::cell::Cell::new(0);
+    let mut shell_gone = false;
     eventually(
         "spyc exits, its terminal closed",
         || {
             drawn.set(drawn.get() + 1);
             std::fs::write(dir.join(format!("drawn-{}.txt", drawn.get())), "x").unwrap();
-            a.child.try_wait().unwrap().is_some()
+            shell_gone = shell_gone || a.child.try_wait().unwrap().is_some();
+            shell_gone && !alive(pid)
         },
         || format!("{} files added", drawn.get()),
     );
