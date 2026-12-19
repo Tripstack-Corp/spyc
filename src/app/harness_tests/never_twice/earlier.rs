@@ -385,6 +385,7 @@ fn a_tab_saved_before_jars_restores_and_restarts() {
             program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
             copy_of: None,
             built_by_spyc: false,
+            remote: None,
         };
         assert!(app.spawn_pane_tab(
             &saved.command,

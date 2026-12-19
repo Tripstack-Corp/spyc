@@ -458,6 +458,8 @@ const NOT_SOCKETS: &[(&str, &str)] = &[
         "SavedProject.start_dir",
         "the directory the project opened in",
     ),
+    ("SavedRemote.host", "the host's name, as `[remote.hosts]` names it"),
+    ("SavedRemote.instance", "the far jar's instance id"),
     ("SavedTab.agent_session_id", "the agent's resume token"),
     ("SavedTab.agent_session_name", "the agent's session name"),
     (
@@ -491,6 +493,15 @@ const NOT_SOCKETS: &[(&str, &str)] = &[
     ("Table.place", "the machine's id"),
 ];
 
+/// The fields that hold a jar's socket on another host, each with why no
+/// sweep here reads it: the jars there are that host's, and this machine's
+/// sweep reads its own directories alone. A field named here that the walk
+/// doesn't find fails [`jar_socket_places`].
+const FAR_SOCKETS: &[(&str, &str)] = &[(
+    "SavedRemote.socket",
+    "a remote tab's jar's socket on its host (#2182), reached through a forward",
+)];
+
 /// A walked field as `Type.field`, or `Enum::Variant.field` for a field of
 /// an enum's variant, so one name names one field.
 fn place_of(walked: &Walked) -> String {
@@ -513,14 +524,17 @@ fn names_a_socket(walked: &Walked) -> bool {
     walked.name.to_lowercase().contains("socket") || walked.serde.to_lowercase().contains("socket")
 }
 
-/// Whether a walked field holds a jar's socket itself: its name or serde
-/// attribute names a socket, or it may hold a path and [`NOT_SOCKETS`]
-/// doesn't name it.
+/// Whether a walked field holds a jar's socket on this machine: its name or
+/// serde attribute names a socket, or it may hold a path and [`NOT_SOCKETS`]
+/// doesn't name it; never one [`FAR_SOCKETS`] names.
 fn is_a_socket(walked: &Walked) -> bool {
     let listed = NOT_SOCKETS
         .iter()
         .any(|(field, _)| *field == place_of(walked));
-    names_a_socket(walked) || (holds_a_path(walked) && !listed)
+    let far = FAR_SOCKETS
+        .iter()
+        .any(|(field, _)| *field == place_of(walked));
+    !far && (names_a_socket(walked) || (holds_a_path(walked) && !listed))
 }
 
 /// Where a saved session of any version this build reads may hold a jar's
@@ -573,6 +587,14 @@ pub fn jar_socket_places() -> BTreeSet<String> {
     assert!(
         gone.is_empty(),
         "NOT_SOCKETS names fields that hold nothing that may hold a path: {gone:?}"
+    );
+    let far_gone: Vec<&str> = (FAR_SOCKETS.iter())
+        .map(|(field, _)| *field)
+        .filter(|field| !paths.contains(*field))
+        .collect();
+    assert!(
+        far_gone.is_empty(),
+        "FAR_SOCKETS names fields that hold nothing that may hold a path: {far_gone:?}"
     );
     let sockets: Vec<&Walked> = (walk.fields.iter())
         .filter(|walked| is_a_socket(walked))
@@ -819,7 +841,18 @@ const AT_3: &[(&str, &[(&str, Loss)])] = &[
             // would hold. It came after version 3 reached main, before any
             // release read version 3.
             ("built_by_spyc", Same),
+            // A tab whose program runs on another host (#2182, ruling 63): a
+            // reader without it reads the tab as a local one with no jar, and
+            // starts its program here. It came after version 3 reached main,
+            // before any release read version 3.
+            ("remote", Runs),
         ],
+    ),
+    // Which host, which jar there and where: without any of them the jar
+    // can't be taken back, and a restore starts nothing (#2182).
+    (
+        "SavedRemote",
+        &[("host", Runs), ("instance", Runs), ("socket", Runs)],
     ),
     (
         "SavedProject",

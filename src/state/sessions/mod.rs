@@ -178,6 +178,49 @@ pub struct SavedTab {
     #[serde(default, skip_serializing_if = "is_false")]
     #[serde(deserialize_with = "manifest::only_true")]
     pub built_by_spyc: bool,
+    /// A tab whose program runs in a jar on another host (#2182, ruling 63):
+    /// the host, the jar's instance and its socket there, which a restore
+    /// takes back through that host's connection. Absent on a local tab and
+    /// on every file saved before it. A remote tab saves no `jar_socket`,
+    /// `jar_process` or `jar_program`: no path or pid of another host is
+    /// ever read here as this one's.
+    #[serde(
+        default,
+        deserialize_with = "remote_record",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub remote: Option<SavedRemote>,
+}
+
+/// Where a remote tab's jar runs (`SavedTab::remote`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct SavedRemote {
+    /// The host, as `[remote.hosts]` names it.
+    pub host: String,
+    /// The jar's instance, as its `ready` line and `describe` give it.
+    pub instance: String,
+    /// The jar's socket on that host.
+    pub socket: String,
+}
+
+impl SavedRemote {
+    /// Whether the record names a host, an instance and a socket: only then
+    /// can a restore take its jar back.
+    pub const fn is_whole(&self) -> bool {
+        !self.host.is_empty() && !self.instance.is_empty() && !self.socket.is_empty()
+    }
+}
+
+/// A tab's `remote` record: `null` is none, a local tab, as absent is; a
+/// whole record is read as written; anything else present still reads as a
+/// remote tab, one naming nothing ([`SavedRemote::is_whole`] false), whose
+/// restore starts nothing. Read as a local tab, it would start the program
+/// here, and failing the parse would lose the session (#1438).
+fn remote_record<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<SavedRemote>, D::Error> {
+    Ok(match serde_json::Value::deserialize(d)? {
+        serde_json::Value::Null => None,
+        value => Some(serde_json::from_value(value).unwrap_or_default()),
+    })
 }
 
 /// A jar as a process: its pid, and when it started, in seconds since the
