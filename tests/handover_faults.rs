@@ -230,7 +230,8 @@ impl World {
 
     /// A world whose spycs stop at their pause point `point` (`SPYC_PAUSE`,
     /// `SPYC_PAUSE_DIR`), and the FIFO that lets one go on: one stands there
-    /// once the FIFO can be opened to write, and goes on as it closes.
+    /// once the FIFO can be opened to write, and goes on once its [`Gate`]
+    /// drops.
     fn pausing_spyc_at(point: &str) -> (Self, PathBuf) {
         let mut world = Self::new();
         let dir = world.root.join("sp");
