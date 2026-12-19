@@ -2420,8 +2420,18 @@ run, so its tab names no program (#1792): `^a R` refuses on it, saying so,
 and `^a x` closes it.
 The input reader's panic doesn't unwind the loop: its thread's death ends
 the loop with a `ReaderPanicked` error, and `App::end_loop` then severs every
-tab's, task's and capture's jar where a quit or a read error runs
-`run_teardown`. A saved session names no capture, so `spyc -r` takes back
+tab's, task's and capture's jar where a quit runs `run_teardown`.
+A closed terminal is a crash too (the owner's ruling on #2075), however spyc
+sees it first. `SIGHUP` restores the terminal and `_exit`s, leaving every jar;
+a failed read of the terminal, or a frame it refused, ends the loop with a
+`TerminalLost` error (`app::proc::ending`), and `end_loop` severs every jar as
+for the reader's panic, whichever comes first. On macOS a closed terminal
+reads as an end of file that crossterm reads again for ever rather than
+report, so the reader never stops: spyc learns of the close from a refused
+frame, and lets the reader go unjoined (`ReaderHandle::let_go`) rather than
+wait on it until a `SIGHUP`. `tests/handover_faults/terminal_close.rs` closes
+a plain spyc's terminal while its session's leader holds the `SIGHUP` back.
+A saved session names no capture, so `spyc -r` takes back
 the tabs and tasks, and the capture's jar is among the jars no spyc owns that
 the next spyc offers back. In a session's own jar (`spyc attach`) the
 owner's ruling for 3.0: the session's jar ends with its spyc's panic, and
