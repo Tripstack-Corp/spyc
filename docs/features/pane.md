@@ -354,8 +354,8 @@ environment or in a file the program reads, not on its command line.
 
 Each tab's program runs in a `spyc-jar`: a small process that holds its
 terminal, so the program outlives spyc. After a crash, a panic of spyc's
-included, `spyc -r` takes each tab's program back, still running, with what
-it printed meanwhile; a `!` capture that was running is offered back with
+or a closed terminal window included, `spyc -r` takes each tab's program
+back, still running, with what it printed meanwhile; a `!` capture that was running is offered back with
 the jars no spyc owns. A tab
 whose jar can't start says why and ends `[not started]`, and `^a R` starts
 it again; a jar that started and then failed before spyc reached it leaves a
