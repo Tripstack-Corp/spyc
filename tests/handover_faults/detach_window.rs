@@ -120,7 +120,7 @@ fn found_fifo(world: &World) -> PathBuf {
 }
 
 /// The FIFO opened to write once a spyc stands at its pause: the spyc stays
-/// there until the file is dropped.
+/// there until the [`Gate`] drops.
 pub fn hold(fifo: &Path, what: &str) -> Gate {
     let mut gate = None;
     eventually(
@@ -152,15 +152,28 @@ fn a_spyc_let_go_at_its_pause_goes_on_while_a_started_process_holds_the_gate_too
     let a = Spyc::start(&world, spyc, (&home, &alpha), &[], None);
     let gate = hold(&go, "the spyc stands at app.new");
     let copy = gate.0.try_clone().unwrap();
-    let mut holder = std::process::Command::new("/bin/sleep")
-        .arg("600")
-        .stdout(copy)
-        .fork_spawn()
-        .unwrap();
+    let _holder = Ended(
+        std::process::Command::new("/bin/sleep")
+            .arg("600")
+            .stdin(std::process::Stdio::null())
+            .stdout(copy)
+            .stderr(std::process::Stdio::null())
+            .fork_spawn()
+            .unwrap(),
+    );
     drop(gate);
     a.wait_drawn("alpha-files.txt");
-    let _ = holder.kill();
-    let _ = holder.wait();
+}
+
+/// A process a test started, killed and reaped when it drops, however the
+/// test ends.
+struct Ended(std::process::Child);
+
+impl Drop for Ended {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
 }
 
 /// `jars` are named by a session saved as no running spyc's, and each says
