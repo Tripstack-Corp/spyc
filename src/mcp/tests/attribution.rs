@@ -1,5 +1,6 @@
 //! Pane attribution: a connection whose `initialize` names a live pane answers
-//! for that pane, and every other connection is served exactly as before.
+//! for that pane, one naming a pane the loop didn't confirm still names it in
+//! the calls for its own tab, and a connection naming none is served as before.
 
 use std::sync::mpsc::{self, Receiver, Sender};
 
@@ -131,10 +132,12 @@ fn an_initialize_without_a_pane_id_is_served_as_before() {
     );
 }
 
-/// An id no live tab carries — a closed tab, a stale env — degrades to
-/// unattributed. Keeping it would aim `report_status` at a tab that's gone.
+/// An id no live tab carries at `initialize` — a tab closed, or not back yet
+/// from a reattach — answers for no pane, and its reports still name it
+/// (#2190): the loop then finds that tab or refuses, and never takes the
+/// report for the focused one.
 #[test]
-fn a_pane_id_no_live_tab_has_is_dropped() {
+fn a_pane_id_no_live_tab_has_still_names_its_reports() {
     let (tx, seen) = fake_loop(&["abc"]);
     let (mut conn, _tmp) = open(tx);
     conn.initialize(Some("gone"));
@@ -142,7 +145,40 @@ fn a_pane_id_no_live_tab_has_is_dropped() {
     let ctx = conn.tool("get_spyc_context", json!({}));
     assert!(ctx.get("pane").is_none(), "{ctx}");
     conn.tool("report_status", json!({"status": "working"}));
-    assert_eq!(reports(&seen).0, [(None, None)]);
+    let args = json!({"paths": ["src/a.rs"], "intent": "editing"});
+    conn.tool("register_scope", args);
+    let targets: Vec<_> = seen
+        .try_iter()
+        .filter_map(|c| match c {
+            McpCommand::ReportStatus { pane_id, pane, .. }
+            | McpCommand::RegisterScope { pane_id, pane, .. } => Some((pane_id, pane)),
+            _ => None,
+        })
+        .collect();
+    let gone = (Some("gone".to_string()), None);
+    assert_eq!(targets, [gone.clone(), gone]);
+}
+
+/// A loop that stalls through a connection's `initialize` (#2190) leaves it
+/// bound to nothing, and its reports still name the pane its proxy named.
+#[test]
+fn a_bind_the_loop_never_answers_still_names_its_reports() {
+    let (tx, rx) = mpsc::channel::<McpRequest>();
+    let (seen_tx, seen) = mpsc::channel();
+    std::thread::spawn(move || {
+        for McpRequest { command, reply, .. } in rx {
+            if !matches!(command, McpCommand::Bind { .. }) {
+                let _ = reply.send(McpResponse::Ok {
+                    message: "ok".into(),
+                });
+            }
+            let _ = seen_tx.send(command);
+        }
+    });
+    let (mut conn, _tmp) = open(tx);
+    conn.initialize(Some("abc"));
+    conn.tool("report_status", json!({"status": "working"}));
+    assert_eq!(reports(&seen).0, [(Some("abc".into()), None)]);
 }
 
 /// Each `report_status` the loop received: its target, and whether it carried

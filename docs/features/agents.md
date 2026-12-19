@@ -95,7 +95,9 @@ characters drawn as `·`. `get_file_content` gives the line as it is.
   `done` / `waiting` (turn over, background work will wake you; `note` says on
   what) / `idle`. Overrides spyc's output-timing guess and reports for the
   caller's own tab alone: an agent's call naming another tab, by `pane_id` or
-  `pane`, is refused, as is a scope claim or wait naming one. A report lapses
+  `pane`, is refused, as is a scope claim or wait naming one. A report, claim
+  or wait for a tab that has closed, or from a connection that names no tab,
+  is refused too, and never lands on the tab you have focused. A report lapses
   after a while unless renewed, except
   `blocked`, which stays until the user answers or a newer report replaces it.
   How reports, hooks and interrupts combine:
