@@ -1,5 +1,6 @@
-//! The targets spyc ships for, as a far side's `uname -sm` names them: a
-//! remote host gets the build of its own target, and one of no shipped
+//! The targets spyc ships for, as a far side's `uname -sm` names them.
+//!
+//! A remote host gets the build of its own target, and one of no shipped
 //! target gets none. Linux takes the static (musl) build, which runs on any
 //! Linux of its architecture; a spyc built for glibc, as CI's test host is,
 //! counts as its architecture's Linux target for a far side of its own.
@@ -38,23 +39,20 @@ impl Target {
     }
 
     /// The target this spyc was built for, when it is a shipped one.
-    pub fn own() -> Option<Self> {
-        Self::of(std::env::consts::OS, std::env::consts::ARCH)
-    }
-
-    /// The target of an OS and an architecture as `std::env::consts` names
-    /// them.
-    fn of(os: &str, arch: &str) -> Option<Self> {
-        match (os, arch) {
-            ("linux", "x86_64") => Some(Self::LinuxX86_64),
-            ("linux", "aarch64") => Some(Self::LinuxAarch64),
-            ("macos", "aarch64") => Some(Self::MacosAarch64),
-            _ => None,
+    pub const fn own() -> Option<Self> {
+        if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            Some(Self::LinuxX86_64)
+        } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+            Some(Self::LinuxAarch64)
+        } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            Some(Self::MacosAarch64)
+        } else {
+            None
         }
     }
 
     /// The Rust target triple of the shipped build.
-    pub fn triple(self) -> &'static str {
+    pub const fn triple(self) -> &'static str {
         match self {
             Self::LinuxX86_64 => "x86_64-unknown-linux-musl",
             Self::LinuxAarch64 => "aarch64-unknown-linux-musl",
@@ -117,17 +115,19 @@ mod tests {
         }
     }
 
-    /// The build's own target is the one its OS and architecture name.
+    /// The build's own target is the one its OS and architecture name, and
+    /// its triple names that architecture.
     #[test]
     fn own_target_follows_the_build() {
-        assert_eq!(Target::of("linux", "x86_64"), Some(Target::LinuxX86_64));
-        assert_eq!(Target::of("macos", "aarch64"), Some(Target::MacosAarch64));
-        assert_eq!(Target::of("macos", "x86_64"), None);
-        assert_eq!(
-            Target::own()
-                .map(Target::triple)
-                .map(|t| t.split('-').next()),
-            Target::own().map(|_| Some(std::env::consts::ARCH)),
-        );
+        let own = Target::own();
+        match (std::env::consts::OS, std::env::consts::ARCH) {
+            ("linux", "x86_64") => assert_eq!(own, Some(Target::LinuxX86_64)),
+            ("linux", "aarch64") => assert_eq!(own, Some(Target::LinuxAarch64)),
+            ("macos", "aarch64") => assert_eq!(own, Some(Target::MacosAarch64)),
+            _ => assert_eq!(own, None),
+        }
+        if let Some(own) = own {
+            assert!(own.triple().starts_with(std::env::consts::ARCH));
+        }
     }
 }

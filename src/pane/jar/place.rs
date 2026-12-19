@@ -188,7 +188,7 @@ pub fn start_store() -> anyhow::Result<()> {
 
 /// The socket directories for these values of `XDG_RUNTIME_DIR` and
 /// `TMPDIR`, outermost first.
-pub(super) fn socket_dirs(
+pub fn socket_dirs(
     runtime: Option<std::ffi::OsString>,
     tmpdir: Option<std::ffi::OsString>,
     uid: u32,

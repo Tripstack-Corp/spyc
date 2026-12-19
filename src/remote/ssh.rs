@@ -1,17 +1,54 @@
-//! The one ssh connection spyc keeps to each remote host. This build makes
-//! none.
+//! The one ssh connection spyc keeps to each remote host, and the commands
+//! it runs through it.
+//!
+//! A host's connection is a master, `ssh -N -o ControlMaster=yes`, whose
+//! control socket is `<runtime>/spyc/ssh/<hash>`, the hash of the host's
+//! name and this spyc's pid, so two spycs never share one. Every helper
+//! command runs through it (`ssh -S <socket>`) with `ProxyCommand=false`:
+//! with the master gone, a helper fails rather than logging in again. Its
+//! keepalive (`ServerAliveInterval`) ends a master whose link stalled, and
+//! a helper through it with it.
+//!
+//! [`Hosts`] holds the masters, spyc's in one for the process ([`hosts`]).
+//! Each is ended through its own unreaped
+//! `Child`, so by its pid and never by a name, by [`Hosts::end_all`] when
+//! spyc ends or hands its session over, and when the registry drops.
+//! Every process starts through `crate::fork_lock`, its output to a nameless
+//! file (`crate::child_io`), never a pipe.
 
+use std::collections::HashMap;
 use std::ffi::OsString;
+use std::fs::File;
 use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
-/// How the master notices a dead link.
+use super::Failure;
+
+/// How the master notices a dead link: a keepalive every `interval_secs`,
+/// given up after `count` unanswered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Alive {
     pub interval_secs: u32,
     pub count: u32,
 }
 
+impl Default for Alive {
+    fn default() -> Self {
+        Self {
+            interval_secs: 15,
+            count: 3,
+        }
+    }
+}
+
 /// How spyc runs `ssh`.
+///
+/// The program, any arguments before spyc's own, its environment (a
+/// variable with no value taken out), where the control sockets go, and the
+/// keepalive. [`Ssh::system`] is spyc's own: `ssh` on
+/// `PATH` as the user has it; a test hands its harness's configuration.
 #[derive(Debug, Clone)]
 pub struct Ssh {
     pub program: PathBuf,
@@ -21,11 +58,363 @@ pub struct Ssh {
     pub alive: Alive,
 }
 
-/// Every host's master this spyc has made: none.
+impl Ssh {
+    /// `ssh` as the user runs it, its control sockets in `control_dir`.
+    pub fn system(control_dir: PathBuf) -> Self {
+        Self {
+            program: PathBuf::from("ssh"),
+            args: Vec::new(),
+            env: Vec::new(),
+            control_dir,
+            alive: Alive::default(),
+        }
+    }
+
+    /// The control sockets' directory for this user:
+    /// `<runtime>/spyc/ssh`, beside the jars' (`pane::jar::place`).
+    pub fn this_users_control_dir() -> PathBuf {
+        let dirs = crate::pane::jar::place::socket_dirs(
+            std::env::var_os("XDG_RUNTIME_DIR"),
+            std::env::var_os("TMPDIR"),
+            rustix::process::getuid().as_raw(),
+        );
+        dirs.first()
+            .map_or_else(|| PathBuf::from("/"), |base| base.join("ssh"))
+    }
+
+    fn command(&self) -> Command {
+        let mut command = Command::new(&self.program);
+        command.args(&self.args).stdin(Stdio::null());
+        for (key, value) in &self.env {
+            match value {
+                Some(v) => command.env(key, v),
+                None => command.env_remove(key),
+            };
+        }
+        command
+    }
+
+    /// The control socket of host `name` for this spyc.
+    fn control_path(&self, name: &str) -> PathBuf {
+        use sha2::{Digest, Sha256};
+        let mut hasher = Sha256::new();
+        hasher.update(name.as_bytes());
+        hasher.update(std::process::id().to_le_bytes());
+        let hash = hasher.finalize();
+        let hex = hash.iter().take(8).fold(String::new(), |mut s, b| {
+            use std::fmt::Write as _;
+            let _ = write!(s, "{b:02x}");
+            s
+        });
+        self.control_dir.join(hex)
+    }
+}
+
+/// How long a new master has to answer: past ssh's own `ConnectTimeout`,
+/// for a login that connects and then waits.
+const MASTER_WAIT: Duration = Duration::from_secs(60);
+/// ssh's own bound on making the connection, in seconds.
+const CONNECT_TIMEOUT_SECS: u32 = 30;
+/// How often a new master is looked at while it logs in.
+const MASTER_POLL: Duration = Duration::from_millis(50);
+/// How long a master sent `SIGTERM` has before it is killed.
+const END_WAIT: Duration = Duration::from_secs(2);
+/// The most of a command's output read back.
+const OUTPUT_MAX: u64 = 64 * 1024;
+
+/// What a command run on the far side came to.
+#[derive(Debug)]
+pub struct Ran {
+    /// Its exit code; `None` when a signal ended the local `ssh`.
+    pub code: Option<i32>,
+    pub out: String,
+    pub err: String,
+}
+
+/// One host's master: its alias, its control socket, its process and what
+/// that process said.
+pub struct Master {
+    alias: String,
+    control: PathBuf,
+    child: Mutex<Option<Child>>,
+    said: Mutex<File>,
+}
+
+impl Master {
+    /// Start the master for `alias` at `control`, not yet waited for.
+    fn spawn(ssh: &Ssh, alias: &str, control: PathBuf) -> Result<Self, Failure> {
+        crate::state::private::make_dir(&ssh.control_dir)
+            .map_err(|e| Failure::Other(format!("create {}: {e}", ssh.control_dir.display())))?;
+        crate::state::private::private_dir(&ssh.control_dir)
+            .map_err(|e| Failure::Other(format!("{e:#}")))?;
+        // A socket left by an earlier spyc of this pid: the directory is
+        // this user's alone, so nothing in it is anyone else's.
+        let _ = crate::state::private::remove(&control);
+        let (said, theirs) = crate::child_io::output()
+            .map_err(|e| Failure::Other(format!("a file for ssh: {e}")))?;
+        let mut command = ssh.command();
+        command
+            .arg("-N")
+            .args(["-o", "ControlMaster=yes", "-o", "ControlPersist=no"])
+            .arg("-o")
+            .arg(format!("ControlPath={}", control.display()))
+            .arg("-o")
+            .arg(format!("ServerAliveInterval={}", ssh.alive.interval_secs))
+            .arg("-o")
+            .arg(format!("ServerAliveCountMax={}", ssh.alive.count))
+            .arg("-o")
+            .arg(format!("ConnectTimeout={CONNECT_TIMEOUT_SECS}"))
+            .args(["-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes"])
+            .arg(alias)
+            .stdout(Stdio::null())
+            .stderr(theirs);
+        let child = crate::fork_lock::forking(|| command.spawn())
+            .map_err(|e| Failure::CantConnect(format!("run {}: {e}", ssh.program.display())))?;
+        Ok(Self {
+            alias: alias.to_string(),
+            control,
+            child: Mutex::new(Some(child)),
+            said: Mutex::new(said),
+        })
+    }
+
+    /// Wait until the master answers on its socket, or say why it won't.
+    fn ready(&self, ssh: &Ssh) -> Result<(), Failure> {
+        let until = Instant::now() + MASTER_WAIT;
+        loop {
+            if !self.alive() {
+                return Err(Failure::CantConnect(self.last_said()));
+            }
+            if crate::state::private::look(&self.control).is_ok() && self.check(ssh) {
+                return Ok(());
+            }
+            if Instant::now() >= until {
+                self.end();
+                return Err(Failure::CantConnect(format!(
+                    "no answer within {} s",
+                    MASTER_WAIT.as_secs()
+                )));
+            }
+            std::thread::sleep(MASTER_POLL);
+        }
+    }
+
+    /// Whether the master answers `-O check`.
+    fn check(&self, ssh: &Ssh) -> bool {
+        let mut command = ssh.command();
+        command
+            .arg("-S")
+            .arg(&self.control)
+            .args(["-O", "check"])
+            .arg(&self.alias)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        crate::fork_lock::forking(|| command.spawn())
+            .and_then(|mut c| c.wait())
+            .is_ok_and(|s| s.success())
+    }
+
+    /// Whether the master's process still runs.
+    pub fn alive(&self) -> bool {
+        let mut child = self.child.lock().unwrap_or_else(PoisonError::into_inner);
+        child
+            .as_mut()
+            .is_some_and(|c| matches!(c.try_wait(), Ok(None)))
+    }
+
+    /// The last line the master's `ssh` said, or that it said nothing.
+    fn last_said(&self) -> String {
+        let text = crate::child_io::written(
+            &mut self.said.lock().unwrap_or_else(PoisonError::into_inner),
+            OUTPUT_MAX,
+        )
+        .unwrap_or_default();
+        last_line(&String::from_utf8_lossy(&text))
+    }
+
+    /// End the master by its own pid: `SIGTERM`, which lets ssh take its
+    /// socket away, then `SIGKILL` if it hasn't gone within [`END_WAIT`].
+    pub fn end(&self) {
+        let mut child = self.child.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(mut c) = child.take() {
+            if matches!(c.try_wait(), Ok(None)) {
+                // Unreaped, so its pid is still this process's own child.
+                if let Some(pid) = i32::try_from(c.id())
+                    .ok()
+                    .and_then(rustix::process::Pid::from_raw)
+                {
+                    let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
+                }
+                let until = Instant::now() + END_WAIT;
+                while matches!(c.try_wait(), Ok(None)) && Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                let _ = c.kill();
+            }
+            let _ = c.wait();
+        }
+        drop(child);
+        let _ = crate::state::private::remove(&self.control);
+    }
+
+    /// Run `script` in `/bin/sh` on the far side through the master, with
+    /// `input` as its standard input. A script holds no single quote: it
+    /// goes to the far side's login shell inside one, whichever shell that is.
+    /// An `ssh` that fails itself (255) means the connection went, while
+    /// doing `step`.
+    pub fn run(
+        &self,
+        ssh: &Ssh,
+        script: &str,
+        input: Option<File>,
+        step: &'static str,
+    ) -> Result<Ran, Failure> {
+        if script.contains('\'') {
+            return Err(Failure::Other(format!("a script with a quote: {script}")));
+        }
+        let io = || -> std::io::Result<_> {
+            let (out, out_theirs) = crate::child_io::output()?;
+            let (err, err_theirs) = crate::child_io::output()?;
+            Ok((out, out_theirs, err, err_theirs))
+        };
+        let (mut out, out_theirs, mut err, err_theirs) =
+            io().map_err(|e| Failure::Other(format!("files for ssh: {e}")))?;
+        let mut command = ssh.command();
+        command
+            .arg("-S")
+            .arg(&self.control)
+            .args(["-o", "ControlMaster=no", "-o", "ProxyCommand=false"])
+            .args(["-o", "BatchMode=yes"])
+            .arg(&self.alias)
+            .arg(format!("exec /bin/sh -c '{script}'"))
+            .stdout(out_theirs)
+            .stderr(err_theirs);
+        if let Some(input) = input {
+            command.stdin(input);
+        }
+        let status = crate::fork_lock::forking(|| command.spawn())
+            .and_then(|mut c| c.wait())
+            .map_err(|e| Failure::Other(format!("run {}: {e}", ssh.program.display())))?;
+        drop(command);
+        let read = |f: &mut File| {
+            String::from_utf8_lossy(&crate::child_io::written(f, OUTPUT_MAX).unwrap_or_default())
+                .into_owned()
+        };
+        let ran = Ran {
+            code: status.code(),
+            out: read(&mut out),
+            err: read(&mut err),
+        };
+        if ran.code == Some(255) || ran.code.is_none() {
+            return Err(Failure::Lost {
+                step,
+                said: last_line(&ran.err),
+            });
+        }
+        Ok(ran)
+    }
+}
+
+/// The last line of `text` that says something.
+pub fn last_line(text: &str) -> String {
+    text.lines()
+        .map(str::trim)
+        .rfind(|l| !l.is_empty())
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// Every host's master this spyc has made, by the host's name.
 #[derive(Default)]
-pub struct Hosts;
+pub struct Hosts {
+    masters: Mutex<HashMap<String, Arc<Master>>>,
+}
 
 impl Hosts {
-    /// End every master: there are none.
-    pub fn end_all(&self) {}
+    /// The master for host `name` at `alias`, answering: the one there is
+    /// when it still runs, else a new one. A master that has gone is ended
+    /// and forgotten.
+    pub fn master(&self, ssh: &Ssh, name: &str, alias: &str) -> Result<Arc<Master>, Failure> {
+        let master = {
+            let mut masters = self.masters.lock().unwrap_or_else(PoisonError::into_inner);
+            let running = masters
+                .get(name)
+                .filter(|m| m.alias == alias && m.alive())
+                .cloned();
+            if let Some(master) = running {
+                return Ok(master);
+            }
+            if let Some(old) = masters.remove(name) {
+                old.end();
+            }
+            // Registered before it answers, so an end meanwhile ends it.
+            let master = Arc::new(Master::spawn(ssh, alias, ssh.control_path(name))?);
+            masters.insert(name.to_string(), Arc::clone(&master));
+            master
+        };
+        if let Err(e) = master.ready(ssh) {
+            self.forget(name, &master);
+            return Err(e);
+        }
+        Ok(master)
+    }
+
+    /// End `master`, and forget it when it is still `name`'s.
+    pub fn forget(&self, name: &str, master: &Arc<Master>) {
+        master.end();
+        let mut masters = self.masters.lock().unwrap_or_else(PoisonError::into_inner);
+        if masters.get(name).is_some_and(|m| Arc::ptr_eq(m, master)) {
+            masters.remove(name);
+        }
+    }
+
+    /// End every master, each by its own pid.
+    pub fn end_all(&self) {
+        let masters: Vec<Arc<Master>> = self
+            .masters
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .drain()
+            .map(|(_, m)| m)
+            .collect();
+        for master in masters {
+            master.end();
+        }
+    }
+}
+
+/// This spyc's masters: one registry for the process, as each master is
+/// this process's child and ends with it ([`Hosts::end_all`] at its end).
+pub fn hosts() -> &'static Hosts {
+    static HOSTS: std::sync::LazyLock<Hosts> = std::sync::LazyLock::new(Hosts::default);
+    &HOSTS
+}
+
+impl Drop for Hosts {
+    fn drop(&mut self) {
+        self.end_all();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A host's control socket is the same for one spyc and differs by
+    /// host, and its name is short enough for a socket's path.
+    #[test]
+    fn control_paths_differ_by_host() {
+        let ssh = Ssh::system(PathBuf::from("/run/user/1/spyc/ssh"));
+        assert_eq!(ssh.control_path("a"), ssh.control_path("a"));
+        assert_ne!(ssh.control_path("a"), ssh.control_path("b"));
+        let name = ssh.control_path("a");
+        assert_eq!(name.file_name().map(std::ffi::OsStr::len), Some(16));
+    }
+
+    /// The last line that says something is what a failure shows.
+    #[test]
+    fn last_line_skips_blank_ones() {
+        assert_eq!(last_line("one\ntwo\n\n  \n"), "two");
+        assert_eq!(last_line(""), "");
+    }
 }

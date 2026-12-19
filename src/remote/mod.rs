@@ -1,5 +1,6 @@
-//! spyc's side of a remote host (#2182): the one ssh connection it keeps to
-//! each host, a `ControlMaster` every helper command runs through
+//! spyc's side of a remote host (#2182).
+//!
+//! It keeps one ssh connection to each host, a `ControlMaster` every helper command runs through
 //! ([`ssh`]), and the bootstrap through it ([`bootstrap`]): the far side's
 //! target and directories, the store entry this build needs there, and the
 //! push of this build's `spyc-jar` and `spyc` when it isn't there. Where
@@ -12,6 +13,7 @@
 //! All of it blocks, so all of it runs on a worker off the loop
 //! (`app::remote_host`); nothing here touches the Model.
 
+pub mod binaries;
 pub mod bootstrap;
 pub mod ssh;
 pub mod target;
