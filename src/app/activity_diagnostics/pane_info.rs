@@ -221,7 +221,17 @@ fn read(probe: &Probe) -> Answer {
     match probe {
         Probe::Jar(socket) => match crate::pane::jar::place::describe(socket) {
             Ok(fields) => Answer::Found(found_in_describe(&fields)),
-            Err(e) => Answer::Failed(format!("the jar didn't answer: {e:#}")),
+            Err(e) => {
+                use crate::pane::jar::place::{SocketState, socket_state};
+                match socket_state(socket) {
+                    SocketState::Missing | SocketState::Stale => {
+                        Answer::Failed("the jar has gone".into())
+                    }
+                    SocketState::Live | SocketState::Unknown => {
+                        Answer::Failed(format!("the jar didn't answer: {e:#}"))
+                    }
+                }
+            }
         },
         Probe::Local(pid) => Answer::Found(Found {
             fg_pid: pid.to_string(),
@@ -584,6 +594,15 @@ mod tests {
         assert!(blank.contains("command:  unknown"), "{blank}");
         let none = text(&facts(None), &Answer::Unknown);
         assert!(none.contains("foreground: unknown"), "{none}");
+    }
+
+    /// A jar whose socket has gone is said to have gone, not to have failed
+    /// to answer.
+    #[test]
+    fn a_jar_whose_socket_has_gone_reads_as_gone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let read = read(&Probe::Jar(tmp.path().join("gone.sock")));
+        assert_eq!(read, Answer::Failed("the jar has gone".into()));
     }
 
     /// An MCP answer that stopped waiting says the foreground isn't known
