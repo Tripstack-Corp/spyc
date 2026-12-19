@@ -407,9 +407,12 @@ again (an ended `!` capture or task comes back as a background task, with its
 output and how it exited), and `d` asks to end only the programs still
 running, naming the ended ones apart; when none still runs, `d` asks whether
 to discard their jars, which again only `Y` does. A jar that
-another running spyc has saved in its session isn't offered, even when that
-spyc has stopped answering it (suspended, or held in a debugger): spyc names
-it as held by that spyc, by its pid, and leaves it to that spyc. One that
+another running spyc has saved in its session is offered only once spyc has
+asked that spyc and it says it doesn't hold the jar, as when the spyc that
+took the jar from that session has ended. One that spyc says it holds, or
+that it doesn't answer for (suspended, or held in a debugger), isn't offered:
+spyc names it as held by that spyc, by its pid, adds "not answering" when that spyc
+didn't answer, and leaves it to that spyc. One that
 spyc is still starting, or hasn't saved yet, is left out of the offer. Keys spyc had read
 before it drew the pop-up don't answer it, and no word typed by accident
 ends a program: that takes a lowercase `d`, then a capital `Y`. A letter

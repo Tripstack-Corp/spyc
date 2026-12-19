@@ -61,6 +61,77 @@ const fn running_on(
     )
 }
 
+/// Whether a spyc has a session saved by `pid`: one that runs (`running`),
+/// or, for a session saved as no running spyc's, the spyc `handed_over`
+/// says it is on its way to.
+fn taken_on(running: bool, pid: Option<u32>, handed_over: impl FnOnce() -> bool) -> bool {
+    running || (pid.is_none() && handed_over())
+}
+
+/// Why a session is another spyc's, so a restore of it here is a copy that
+/// takes none of its jars (#2037).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Taken {
+    /// The spyc that saved it runs ([`Manifest::running`]).
+    Running,
+    /// Saved as no running spyc's, the session jar going by its name runs
+    /// its spyc.
+    SessionJar,
+    /// Saved as no running spyc's, the spyc that saved it holds its handover
+    /// lock: a `:detach` whose moved session's jar hasn't run yet.
+    HandingOver,
+    /// Saved as no running spyc's, a live process other than this spyc owns
+    /// a jar it names, and no running spyc's saved session names that jar.
+    JarsHeld,
+}
+
+/// What a judge of a saved session reads besides its jars (#2037).
+#[derive(Debug, Clone, Copy)]
+pub struct Around<'a> {
+    /// The session jars' directory.
+    pub sessions: &'a Path,
+    /// This spyc's own session jar, when it runs in one.
+    pub own: Option<&'a Path>,
+    /// The saved sessions' directory, where a handover's lock is.
+    pub saved: Option<&'a Path>,
+    /// Every saved session.
+    pub all: &'a [Manifest],
+}
+
+/// What a saved session's jars said when they were asked, once, for the
+/// `-r` picker's row and the restore of it, off spyc's loop (#2037).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Judged {
+    pub taken: Option<Taken>,
+    /// The jars it names that a running spyc owns and its saved session
+    /// names: that spyc's, so a restore leaves them to it.
+    pub held: HashSet<PathBuf>,
+    /// The jars it names that may be live and didn't answer in time: nothing
+    /// is concluded of them, so a restore neither takes nor starts them, and
+    /// keeps the file whole for a later restore to ask again.
+    pub unanswered: HashSet<PathBuf>,
+}
+
+impl Judged {
+    /// A session whose spyc runs.
+    pub fn running() -> Self {
+        Self {
+            taken: Some(Taken::Running),
+            ..Self::default()
+        }
+    }
+
+    /// What a restore leaves out: what a running spyc's session holds and
+    /// what didn't answer. A copy, of a session another spyc has, takes no
+    /// jar and starts every tab fresh, so it leaves out nothing.
+    pub fn left_out(&self) -> HashSet<PathBuf> {
+        if self.taken.is_some() {
+            return HashSet::new();
+        }
+        self.held.union(&self.unanswered).cloned().collect()
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Manifest {
     pub version: u32,
@@ -265,6 +336,19 @@ pub(super) fn judged(
     )
 }
 
+/// Whether a live spyc holds the handover lock of the session saved in
+/// `dir` under `id` ([`crate::state::handover_lock::hold`]). No file, or one that can't be
+/// read, says no.
+fn handover_held(dir: &std::path::Path, id: u64) -> bool {
+    let Ok(file) = std::fs::File::open(crate::state::handover_lock::path(dir, id)) else {
+        return false;
+    };
+    matches!(
+        rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockShared),
+        Err(rustix::io::Errno::AGAIN)
+    )
+}
+
 impl Manifest {
     /// Every jar this session lists: its projects' tabs', its closed
     /// projects' and its captures' and tasks'.
@@ -356,6 +440,166 @@ impl Manifest {
                 Some(host) => format!("saved on {host}, another machine"),
                 None => "saved on another machine".to_owned(),
             })
+    }
+
+    /// Whether a spyc has this session ([`Judged::taken`]), so a restore of
+    /// it from elsewhere is a copy that takes none of its jars: its spyc runs ([`Self::running`]),
+    /// or it was saved as no running spyc's and is on its way to another
+    /// (#2037). It is while the session jar going by its name holds its lock
+    /// and still runs its program, that jar's spyc taking it, and while a
+    /// live spyc owns a jar it names: a handover (`^d`, `:upgrade`,
+    /// `:detach`, `:attach`) saves it so before it lets any jar go, and
+    /// before its session jar runs. A crash leaves its jars with no owner and
+    /// the lock free, or the jar holding only its spyc's exit: `spyc -r` takes
+    /// the session whole. This spyc's own session, by its own session jar's
+    /// name, is its to take whoever holds the jars meanwhile. A jar that may
+    /// be live and doesn't answer in time says nothing: it is left alone.
+    ///
+    /// Every jar it names is asked, so this runs off spyc's loop: a jar
+    /// that doesn't answer holds its asker for the describe's wait.
+    pub fn judge(&self) -> Judged {
+        let own = crate::pane::jar::session::own_session();
+        let saved = super::sessions_dir();
+        let all = super::load_manifests();
+        self.judge_in(Around {
+            sessions: &crate::pane::jar::place::this_users_sessions(),
+            own: own.as_deref(),
+            saved: saved.as_deref(),
+            all: &all,
+        })
+    }
+
+    /// [`Self::judge`], with what is `around` it.
+    pub fn judge_in(&self, around: Around<'_>) -> Judged {
+        use crate::pane::jar::Owned;
+        let Around {
+            sessions,
+            own,
+            saved,
+            all,
+        } = around;
+        if self.running_in(sessions, own) {
+            return Judged::running();
+        }
+        if taken_on(false, self.pid, || {
+            crate::pane::jar::session::runs_spyc_named(sessions, &self.name, own)
+        }) {
+            return Judged {
+                taken: Some(Taken::SessionJar),
+                ..Judged::default()
+            };
+        }
+        let mut judged = Judged::default();
+        if self.is_own(own) {
+            return judged;
+        }
+        // A jar another live process owns holds the session only while no
+        // running spyc's saved session names it: one that does has taken
+        // it, as a restore of a dead giver's file does, and the restore
+        // leaves it to that spyc. One no such session names stays in this
+        // record, its tab `[detached]`, so a record names it while it may
+        // run.
+        let mut on_its_way = false;
+        for socket in self.jar_sockets() {
+            match crate::pane::jar::owned(socket) {
+                Owned::ByAnother(pid) => {
+                    let taken = all.iter().any(|m| {
+                        m.id != self.id
+                            && pid.is_some()
+                            && m.pid == pid
+                            && m.jar_sockets().any(|s| s == socket)
+                            && m.running_in(sessions, own)
+                    });
+                    on_its_way |= !taken;
+                    if taken {
+                        judged.held.insert(socket.to_path_buf());
+                    }
+                }
+                Owned::Unanswered => {
+                    judged.unanswered.insert(socket.to_path_buf());
+                }
+                Owned::NotByAnother => {}
+            }
+        }
+        let handing = || saved.is_some_and(|dir| handover_held(dir, self.id));
+        if taken_on(false, self.pid, handing) {
+            judged.taken = Some(Taken::HandingOver);
+        } else if taken_on(false, self.pid, || on_its_way) {
+            judged.taken = Some(Taken::JarsHeld);
+        }
+        judged
+    }
+
+    /// [`Self::judge_in`] when no jar needs asking: the session's spyc runs,
+    /// or no socket it names is there and no session jar by its name holds
+    /// its lock. `None` when a jar must be asked, off spyc's loop.
+    pub fn judged_without_asking(&self, sessions: &Path, own: Option<&Path>) -> Option<Judged> {
+        if self.running_in(sessions, own) {
+            return Some(Judged::running());
+        }
+        let no_jar = !self.jar_sockets().any(|s| s.symlink_metadata().is_ok());
+        let no_session_jar =
+            self.pid.is_some() || !crate::pane::jar::session::held_named(sessions, &self.name, own);
+        (no_jar && no_session_jar).then(Judged::default)
+    }
+
+    /// Whether [`Self::judge_in`] finds the session taken.
+    #[cfg(test)]
+    pub fn taken_in(&self, sessions: &Path, own: Option<&Path>) -> bool {
+        self.judge_in(Around {
+            sessions,
+            own,
+            saved: None,
+            all: &[],
+        })
+        .taken
+        .is_some()
+    }
+
+    /// Whether this is the session of the session jar at `own`, this spyc's.
+    fn is_own(&self, own: Option<&Path>) -> bool {
+        own.is_some_and(|own| crate::pane::jar::session::goes_by(own, &self.name))
+    }
+
+    /// This session without the tabs and tasks whose jars are `gone`, and
+    /// the scope claims those tabs held, and without a project that had tabs
+    /// and is left with none, unless that would leave no project: what
+    /// another spyc took from it (#2037). The project the user was in, gone,
+    /// gives way to the first one left.
+    pub fn without_jars(&self, gone: &HashSet<PathBuf>) -> Self {
+        let mut kept = self.clone();
+        if gone.is_empty() {
+            return kept;
+        }
+        let named = |s: Option<&Path>| s.is_some_and(|s| gone.contains(s));
+        kept.tasks.retain(|t| !named(Some(t.jar_socket.as_path())));
+        let mut owners = HashSet::new();
+        let mut emptied = HashSet::new();
+        for project in &mut kept.projects {
+            let had = project.tabs.len();
+            project.tabs.retain(|t| {
+                let goes = named(t.jar_socket.as_deref());
+                if goes && !t.claim_owner.is_empty() {
+                    owners.insert(t.claim_owner.clone());
+                }
+                !goes
+            });
+            if had > 0 && project.tabs.is_empty() {
+                emptied.insert(project.id);
+            }
+        }
+        if kept.projects.len() > emptied.len() {
+            kept.projects.retain(|p| !emptied.contains(&p.id));
+        }
+        kept.scope_claims.retain(|c| !owners.contains(&c.owner));
+        if !kept
+            .projects
+            .iter()
+            .any(|p| Some(p.id) == kept.active_project)
+        {
+            kept.active_project = kept.projects.first().map(|p| p.id);
+        }
+        kept
     }
 
     fn from_v1(v1: ManifestV1) -> Self {
@@ -1008,6 +1252,113 @@ mod tests {
         assert!(running_on(others, Some(LockState::Held)));
     }
 
+    /// #2037: a session saved as no running spyc's is taken while the
+    /// session jar going by its name holds its lock, a handover's spyc on its
+    /// way, and isn't once nothing holds it, a crash's. A running spyc's is
+    /// taken whatever a lock says, and a gone spyc's isn't made taken by one:
+    /// `running_in` has read that lock already.
+    #[test]
+    fn a_handed_over_session_is_taken_while_its_session_jar_runs() {
+        assert!(taken_on(false, None, || true));
+        assert!(!taken_on(false, None, || false));
+        assert!(taken_on(true, Some(7), || false));
+        assert!(!taken_on(false, Some(7), || true));
+    }
+
+    /// #2037, end to end: a session saved as no running spyc's is taken while
+    /// the session jar going by its name runs its program, and isn't once
+    /// that program has ended, though the jar lingers holding its exit and
+    /// its lock, as a session jar does once its spyc has died.
+    #[test]
+    fn a_session_jar_holding_only_its_programs_exit_has_taken_nothing() {
+        use crate::pane::pty_host::{PtyHost, PtySpec};
+        use spyc_jar::lock::LockState;
+        use std::time::Duration;
+        let dir = crate::pane::jar::test_dir::TestDir::new("jmx");
+        let binary = std::env::current_exe()
+            .unwrap()
+            .ancestors()
+            .skip(1)
+            .map(|d| d.join("spyc-jar"))
+            .find(|j| j.is_file())
+            .expect("a built spyc-jar: make test builds it");
+        let place = crate::pane::jar::Place {
+            binary: crate::pane::jar::warmed(binary),
+            dirs: vec![dir.path().join("spyc"), dir.path().join("spyc").join("s")],
+            tokens: dir.path().join("tokens"),
+            hold: crate::pane::jar::place::HOLD,
+            repaint_hold: Duration::from_secs(2),
+        };
+        let host = PtyHost::spawn(PtySpec {
+            project_env: &[],
+            shell: None,
+            command: "exec cat",
+            rows: 24,
+            cols: 80,
+            cwd: dir.path(),
+            env: &[],
+            term: "dumb",
+            nudge_winch: false,
+            debug_dump: false,
+            exec_replace: false,
+            capture_launch_env: false,
+            jar: Some(crate::pane::jar::Spec {
+                place,
+                name: "session".into(),
+                adopt: None,
+                adopt_process: None,
+                retake: false,
+                replay_from: None,
+                exit_linger: Some(Duration::from_secs(3600)),
+                watch: None,
+            }),
+            record: None,
+            record_process: None,
+            earlier: crate::pane::earlier::Earlier::None,
+            forget: crate::pane::earlier::Forget::default(),
+            keep_unfinished: false,
+        })
+        .unwrap();
+        let socket = host.jar_socket().unwrap().to_path_buf();
+        std::fs::write(socket.with_extension("name"), "CLOVE\n").unwrap();
+        let sessions = socket.parent().unwrap().to_path_buf();
+        let mut m = parse_manifest(v1()).unwrap();
+        m.name = "CLOVE".into();
+        m.pid = None;
+        assert!(
+            m.taken_in(&sessions, None),
+            "the session jar going by its name runs its program"
+        );
+        let said = |key: &str| {
+            spyc_jar::client::describe(&socket)
+                .ok()?
+                .into_iter()
+                .find(|(k, _)| k == key)
+                .map(|(_, v)| v)
+        };
+        let program = said("program_pid")
+            .and_then(|p| p.parse::<i32>().ok())
+            .and_then(rustix::process::Pid::from_raw)
+            .unwrap();
+        host.sever_jar();
+        std::mem::forget(host);
+        let _ = rustix::process::kill_process_group(program, rustix::process::Signal::KILL);
+        crate::patience::until(
+            "premise: the session jar holds its program's exit",
+            Duration::from_millis(50),
+            || said("exit").is_some(),
+        );
+        assert_eq!(
+            spyc_jar::lock::state(&socket),
+            LockState::Held,
+            "premise: the jar lingers, holding its lock"
+        );
+        assert!(
+            !m.taken_in(&sessions, None),
+            "a session jar holding only its program's exit runs no spyc to take the session"
+        );
+    }
+
     /// #1352's done-when, end to end on macOS, where launchd's start (pid 1)
     /// can't be read: a session saved as launchd's pid runs while a session
     /// jar going by its name holds its lock, unless that jar is this spyc's
@@ -1246,6 +1597,189 @@ mod tests {
         assert!(
             wrong.is_empty(),
             "a manifest written at another version: {wrong:#?}"
+        );
+    }
+
+    /// #2037: what another spyc took from a session, left out of its
+    /// restore: the tabs and tasks whose jars are gone, the claims those tabs
+    /// held, and a project left with no tab, the project in view giving way
+    /// to the first left; a project that is all that's left stays, empty.
+    #[test]
+    fn a_session_without_the_jars_another_spyc_took_keeps_the_rest() {
+        let mut m = parse_manifest(v1()).unwrap();
+        let (mut alpha, mut beta) = (project("alpha", 2), project("beta", 2));
+        for (p, name) in [(&mut alpha, "a"), (&mut beta, "b")] {
+            for (i, t) in p.tabs.iter_mut().enumerate() {
+                t.jar_socket = Some(PathBuf::from(format!("/j/{name}{i}.sock")));
+            }
+        }
+        alpha.tabs[0].claim_owner = "o".into();
+        m.active_project = Some(alpha.id);
+        m.projects = vec![alpha, beta];
+        m.tasks = vec![SavedTask {
+            title: "t".into(),
+            cmd_display: "make".into(),
+            jar_socket: PathBuf::from("/j/t.sock"),
+        }];
+        let labels = |m: &Manifest| {
+            m.projects
+                .iter()
+                .map(|p| p.label.clone())
+                .collect::<Vec<_>>()
+        };
+        let moved = HashSet::from(["/j/a0.sock", "/j/a1.sock", "/j/t.sock"].map(PathBuf::from));
+        let kept = m.without_jars(&moved);
+        assert_eq!(labels(&kept), ["beta"], "alpha, all its tabs gone, stayed");
+        assert_eq!(kept.projects[0].tabs.len(), 2);
+        assert_eq!(
+            kept.active_project,
+            Some(kept.projects[0].id),
+            "the project in view, gone, gave way to beta"
+        );
+        assert!(kept.tasks.is_empty(), "the task whose jar went stayed");
+        assert!(
+            kept.scope_claims.is_empty(),
+            "the claim of a tab that went stayed"
+        );
+        let tab = HashSet::from([PathBuf::from("/j/b1.sock")]);
+        let kept = m.without_jars(&tab);
+        assert_eq!(labels(&kept), ["alpha", "beta"]);
+        assert_eq!(kept.projects[1].tabs.len(), 1, "one tab of beta's went");
+        assert_eq!(
+            kept.scope_claims.len(),
+            1,
+            "a claim of a tab that stays went"
+        );
+        let mut solo = m.clone();
+        solo.projects.truncate(1);
+        let kept = solo.without_jars(&moved);
+        assert_eq!(labels(&kept), ["alpha"], "the only project went");
+        assert!(kept.projects[0].tabs.is_empty());
+        assert_eq!(m.without_jars(&HashSet::new()).projects.len(), 2);
+    }
+
+    /// #2037, the refuter's F3: several session jars go by one name, one
+    /// running its program and the rest lingering over their dead programs,
+    /// holding their exit and their lock. The session is taken whichever the
+    /// directory lists first.
+    #[test]
+    fn a_dead_session_jar_by_the_same_name_hides_no_running_one() {
+        by_one_name(false, "jmy");
+        by_one_name(true, "jmz");
+    }
+
+    fn by_one_name(dead_first: bool, tag: &str) {
+        use crate::pane::pty_host::{PtyHost, PtySpec};
+        use std::time::Duration;
+        fn said(socket: &std::path::Path, key: &str) -> Option<String> {
+            spyc_jar::client::describe(socket)
+                .ok()?
+                .into_iter()
+                .find(|(k, _)| k == key)
+                .map(|(_, v)| v)
+        }
+        let dir = crate::pane::jar::test_dir::TestDir::new(tag);
+        let binary = std::env::current_exe()
+            .unwrap()
+            .ancestors()
+            .skip(1)
+            .map(|d| d.join("spyc-jar"))
+            .find(|j| j.is_file())
+            .expect("a built spyc-jar: make test builds it");
+        let spawn = |name: &str| {
+            let place = crate::pane::jar::Place {
+                binary: crate::pane::jar::warmed(binary.clone()),
+                dirs: vec![dir.path().join("spyc"), dir.path().join("spyc").join("s")],
+                tokens: dir.path().join("tokens"),
+                hold: crate::pane::jar::place::HOLD,
+                repaint_hold: Duration::from_secs(2),
+            };
+            PtyHost::spawn(PtySpec {
+                project_env: &[],
+                shell: None,
+                command: "exec cat",
+                rows: 24,
+                cols: 80,
+                cwd: dir.path(),
+                env: &[],
+                term: "dumb",
+                nudge_winch: false,
+                debug_dump: false,
+                exec_replace: false,
+                capture_launch_env: false,
+                jar: Some(crate::pane::jar::Spec {
+                    place,
+                    name: name.into(),
+                    adopt: None,
+                    adopt_process: None,
+                    retake: false,
+                    replay_from: None,
+                    exit_linger: Some(Duration::from_secs(300)),
+                    watch: None,
+                }),
+                record: None,
+                record_process: None,
+                earlier: crate::pane::earlier::Earlier::None,
+                forget: crate::pane::earlier::Forget::default(),
+                keep_unfinished: false,
+            })
+            .unwrap()
+        };
+        // The program by its pid, not its group: until the jar's `pty-child`
+        // has called `setsid`, no group bears its number, so a group kill in
+        // that instant reaches nothing and the program runs on.
+        let kill = |socket: &std::path::Path| {
+            let program = said(socket, "program_pid")
+                .and_then(|p| p.parse::<i32>().ok())
+                .and_then(rustix::process::Pid::from_raw)
+                .unwrap();
+            rustix::process::kill_process(program, rustix::process::Signal::KILL)
+                .expect("the program, alive, takes the kill");
+        };
+        let mut live = (!dead_first).then(|| spawn("live"));
+        let mut dead = Vec::new();
+        let mut sessions = None;
+        for i in 0..3 {
+            let host = spawn(&format!("dead{i}"));
+            let socket = host.jar_socket().unwrap().to_path_buf();
+            sessions.get_or_insert_with(|| socket.parent().unwrap().to_path_buf());
+            std::fs::write(socket.with_extension("name"), "CLOVE\n").unwrap();
+            host.sever_jar();
+            std::mem::forget(host);
+            kill(&socket);
+            crate::patience::until(
+                "premise: the dead session jar holds its program's exit",
+                Duration::from_millis(50),
+                || said(&socket, "exit").is_some(),
+            );
+            dead.push(socket);
+        }
+        let live = live.take().unwrap_or_else(|| spawn("live"));
+        let live_socket = live.jar_socket().unwrap().to_path_buf();
+        std::fs::write(live_socket.with_extension("name"), "CLOVE\n").unwrap();
+        let sessions = sessions.unwrap();
+        assert_eq!(
+            live_socket.parent(),
+            Some(sessions.as_path()),
+            "premise: one directory"
+        );
+        let listed: Vec<String> = std::fs::read_dir(&sessions)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        let mut m = parse_manifest(v1()).unwrap();
+        m.name = "CLOVE".into();
+        m.pid = None;
+        let taken = m.taken_in(&sessions, None);
+        live.sever_jar();
+        kill(&live_socket);
+        std::mem::forget(live);
+        assert!(
+            taken,
+            "a session jar by the session's name runs its program, but {} lingering dead ones \
+             by the same name hide it (dead_first {dead_first}): {listed:?}",
+            dead.len()
         );
     }
 }

@@ -401,6 +401,15 @@ pub struct AppState {
     /// The project switcher's rows (`Space j`), in the order they are numbered.
     pub pending_projects: Option<Vec<SwitcherRow>>,
     pub pending_sessions: Option<Vec<crate::state::sessions::Manifest>>,
+    /// What each `pending_sessions` row's jars said, `None` while they're
+    /// asked (#2037).
+    pub session_verdicts: Vec<Option<crate::state::sessions::Judged>>,
+    /// The `-r` picker's row picked before its jars answered: restored once
+    /// they do.
+    pub session_pick: Option<usize>,
+    /// The name of a session taken over from another process table that
+    /// waits in the picker for its jars (#1848, #2037).
+    pub taking_over: Option<String>,
     /// `spyc -c` commands not yet run: they wait for startup to settle
     /// (`App::settle_startup_commands`).
     pub startup_commands: Vec<String>,
@@ -963,6 +972,9 @@ impl AppState {
             pending_worktrees: None,
             pending_projects: None,
             pending_sessions: None,
+            session_verdicts: Vec::new(),
+            session_pick: None,
+            taking_over: None,
             startup_commands: Vec::new(),
             frecency: Frecency::default(),
             learned: crate::state::Learned::load(),

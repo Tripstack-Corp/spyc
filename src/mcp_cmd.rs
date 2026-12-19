@@ -391,6 +391,11 @@ pub enum McpCommand {
     /// where it runs from (`spyc/behind`), as `:upgrade` would find. Its
     /// start time can't say: an upgrade in place keeps the pid.
     Behind,
+    /// Another spyc's look for jars no spyc owns asks whether this spyc holds
+    /// the jars at `sockets` (`spyc/holds`, #2037): its saved session lists
+    /// each, and each says it has no owner. Answered `{"holds": [bool, …]}`,
+    /// one for each, in order.
+    HoldsJars { sockets: Vec<std::path::PathBuf> },
     /// `:attach project` in another spyc asks this one to let its session
     /// go (`spyc/release`): saved as no running spyc's, its jars let go, and
     /// spyc gone. The answer names the session's file. `answer` carries the

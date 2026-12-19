@@ -167,7 +167,7 @@ impl App {
         let Some(mut name) = self.state.session_name.clone() else {
             return;
         };
-        if self.runtime.handover_state.starting {
+        if self.runtime.handover_state.held() {
             self.state
                 .flash_info(format!("detach: {name}'s jar is starting"));
             return;
@@ -227,6 +227,7 @@ impl App {
             results,
             move || {
                 let _step = crate::handover_fault::step();
+                crate::pause::at("detach.jar-starting");
                 let started = crate::pane::jar::session::start_noting(
                     place,
                     &named,
@@ -348,14 +349,15 @@ impl App {
         drawn
     }
 
-    /// An MCP call refused while `^d`'s session jar starts: one that changes
-    /// what the session keeps, which the spyc there restores as saved, or
-    /// ends it. The agent asks again once spyc is in its jar.
+    /// An MCP call refused while a `^d`'s or a `:detach`'s session jar
+    /// starts: one that changes what the session keeps, which the spyc there
+    /// restores as saved, or ends it. The agent asks again once that jar
+    /// runs.
     pub(super) fn mcp_refused_mid_handover(
         &self,
         command: &crate::mcp_cmd::McpCommand,
     ) -> Option<crate::mcp_cmd::McpResponse> {
-        (self.runtime.handover_state.starting && command.changes_the_session()).then(|| {
+        (self.runtime.handover_state.held() && command.changes_the_session()).then(|| {
             crate::mcp_cmd::McpResponse::Error {
                 message: MID_HANDOVER.into(),
             }
@@ -865,7 +867,8 @@ impl App {
     }
 
     /// What another spyc asks of this session's on its MCP socket:
-    /// `spyc/behind`, and whether a control request may be acted on.
+    /// `spyc/behind`, `spyc/holds`, and whether a control request may be
+    /// acted on.
     pub(super) fn answer_attach(
         &mut self,
         cmd: crate::mcp_cmd::McpCommand,
@@ -877,6 +880,9 @@ impl App {
                 token,
                 refused,
             } => self.authorize_control(&method, token.as_deref(), refused.as_deref()),
+            McpCommand::HoldsJars { sockets } => McpResponse::Ok {
+                message: serde_json::json!({ "holds": self.holds_jars(&sockets) }).to_string(),
+            },
             _ => McpResponse::Ok {
                 message: serde_json::json!({ "behind": self.newer_install().0 }).to_string(),
             },
@@ -926,9 +932,8 @@ pub const HANDED_OVER_BY: &str = "--handed-over-by";
 pub const HANDED_OVER_SESSION: &str = "--handed-over-session";
 
 /// What a quit, `spyc shutdown` or an MCP call that changes the session is
-/// told while `^d`'s session jar starts.
-pub(super) const MID_HANDOVER: &str =
-    "spyc is moving into its session's own jar: ask again once it has";
+/// told while the jar a `^d` or a `:detach` hands a session to starts.
+pub(super) const MID_HANDOVER: &str = "a session is moving into its own jar: ask again once it has";
 
 /// The save a spyc in its own jar, named `name` at `address`, restores: the
 /// one `handed` names, from the `^d` that started it, else the newest one

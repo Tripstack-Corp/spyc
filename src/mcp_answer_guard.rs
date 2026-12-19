@@ -102,6 +102,13 @@ const WRITES: &[(&str, &str, &str, usize, &str)] = &[
     (
         "send_result(",
         "src/mcp/protocol.rs",
+        "dispatch_for/HOLDS_METHOD",
+        1,
+        "`spyc/holds`'s bools, which another spyc's look for jars no spyc owns reads",
+    ),
+    (
+        "send_result(",
+        "src/mcp/protocol.rs",
         "handle_initialize",
         1,
         "spyc's name, version and `SERVER_INSTRUCTIONS`",

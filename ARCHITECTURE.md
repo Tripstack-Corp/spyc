@@ -1369,7 +1369,10 @@ project` or `:detach tab`, or that let its jar go for `^d`, `:upgrade` or
 another spyc's `:attach` (#2155), answers that pane's next request "not run"
 (`src/mcp/moved.rs`) before it closes, never a request it ran and never a
 notification, and the proxy sends exactly that request on, once, to the spyc
-it follows to, so the agent reads that spyc's answer and no error. The jar can
+it follows to, so the agent reads that spyc's answer and no error. It answers
+so from the moment the move starts, while the moved session's jar starts and
+before it lets the pane's jar go, so no call reaches it as the pane's own
+then; when that jar doesn't start, it answers the pane again (#2037). The jar can
 still name the spyc the pane left as the proxy follows, while that spyc lets
 the jar go, so that spyc answers an `initialize` naming the pane "not run"
 too, rather than binding it by its cwd, and the proxy asks the jar again until
@@ -1496,7 +1499,17 @@ jars go before the jar had started, or whether or not the save had worked
 quitting with a message that its tabs ran on in their jars, and one whose
 save failed came back empty beside jars no spyc owned. `release_jars` takes a
 `SavedReleased`, which only a successful `save_released` makes, so letting
-the jars go before that save doesn't compile.
+the jars go before that save doesn't compile. `:detach project` and `:detach
+tab` (`src/app/project_move.rs`) keep the same order (#2037): the moved
+session saved, its own jar started with its spyc told `--handed-over-by PID`,
+keys and the rest held meanwhile as for `^d`, and only once that jar runs is
+each moved jar let go and this session saved without what moved. A jar that
+doesn't start lets nothing go, and the moved session's file is removed, so
+`spyc -r` offers no copy of it beside the spyc that kept its jars
+(`move.kept`). They used to let the jars go first and start the jar after:
+in between, nothing on disk told the moved session from a crash's, and a
+`spyc -r` then took it whole, the moved jars with it, as its jar's spyc came
+up to take them too.
 
 Three edges of that window are decisions, not defects (#1395). The session's
 jar counts as started once it has bound its socket, not once the spyc in it
@@ -1657,12 +1670,76 @@ setting alike: nothing decides what a build does by its version
   holds (#1965): one a session saved as no running spyc's names, which a
   handover (`^d`, `:upgrade`, `:detach`, `:attach`) lets go before the spyc
   that takes the session takes it back, and one a running spyc's session
-  names, which the look names as that spyc's (#1793). The look reads the
+  names, which the look names as that spyc's (#1793) unless that spyc says it
+  doesn't hold it (#2037). The look asks each such spyc on its MCP socket
+  (`spyc/holds`), and the spyc answers from its tabs, capture and tasks, a
+  tab detached from the jar, which runs on for another spyc, holding nothing.
+  Only that answer gives the jar up, as when the spyc that took it from the
+  session has ended: an error, a spyc that predates the question, or no
+  answer within the wait (one stopped past its lease) keeps it held. The
+  wait bounds the ask and decides nothing. The look reads the
   jars before the sessions, and a handover saves the session it gives before
   it lets any jar go, so a jar seen with no owner mid-handover is named by a
-  session the look then reads; no clock decides it. The pop-up says the
-  programs still run only when no jar it names says its program has ended,
-  and names each such one as ended (#2050).
+  session the look then reads; no clock decides it. Then it asks each jar
+  again, and one a spyc has taken since (a taker that has saved the session
+  as its own) is owned, not offered. The pop-up says the programs still run
+  only when no jar it names says its program has ended, and names each such
+  one as ended (#2050).
+- **A session a handover gives is its taker's at once** (#2037). `^d` and
+  `:upgrade` start, or keep, the session jar going by the session's name
+  before they let any jar go, and its lock is held while its spyc runs. So
+  a session saved as no running spyc's, whose session jar holds its lock and
+  still runs its program, is that jar's spyc's (`Manifest::taken`): the
+  `-r` picker marks it `running` and a restore of it is a copy, taking no
+  jar and leaving the file to its spyc. The lock alone doesn't say so: a
+  session jar lingers once its spyc has died, holding its exit and its lock
+  (`exit_linger`), as when an `:attach project` giver dies having saved its
+  session. A jar holding its program's exit, or naming a program no process
+  runs as (read by its pid and start, a zombie gone), runs no spyc, and
+  `spyc -r` takes that session whole; no clock decides it. `:detach
+  project` and `:detach tab` start the moved session's jar before they let
+  any jar go too, so their session is its jar's spyc's from then on. Before
+  that jar runs, the session is taken on one of two facts. A `:detach` holds
+  the moved session's handover lock (`state::handover_lock::hold`, a
+  `flock` beside its file) from before it saves it until it lets its jars
+  go, since its own file names those jars meanwhile. And a live process
+  other than this spyc owns a jar it names (`pane::jar::owned`) that no
+  running spyc's saved session names: the giver of `^d` or `:attach`,
+  until it lets go. A jar a running spyc's session names is that spyc's, as
+  when `spyc -r` of a dead giver's file took it: it doesn't hold the moved
+  session, and a restore of that session leaves it out, so no program
+  starts twice. A giver that dies lets go of the lock and leaves its jars
+  with no owner, and `spyc -r` takes the session whole. Its own jar's
+  spyc, by the session's name, takes it whoever holds the jars meanwhile.
+  And a restore leaves out what a running spyc owns and its saved session
+  names (`Judged::held`, `Manifest::without_jars`):
+  a giver that dies after the moved session's jar runs and before it saves
+  its session without what moved leaves a file naming jars that jar's spyc
+  takes, and `spyc -r` of that file restores the rest, never a second copy
+  of the moved project or tab. No clock decides either.
+  Every jar is asked off spyc's loop (`Manifest::judge`, one worker per
+  session in the `-r` picker, `session_picker.rs`, whose pick the take-over
+  of a session saved on another machine restores through too): a jar that
+  is stopped or slow holds its describe for seconds, and would hold every
+  frame. The
+  row says `checking` until its answers land, and a pick made meanwhile
+  waits for them. A jar whose socket may be live and that doesn't answer in
+  time (`pane::jar::Owned::Unanswered`) says nothing: the restore leaves
+  it out, never taking it as no one's or starting it again, and the row
+  says `no answer`. A dead jar whose lock file a cleaner removed answers
+  no differently, so the restore doesn't adopt the file either: like a
+  project it couldn't open, the tab stays saved there for a later `-r`
+  (the refuter's round 6). A jar any other live process owns that no
+  running spyc's saved session names isn't left out, by any restore (a
+  take-over's, and every later `spyc -r` of that record): its tab comes back
+  `[detached]` and stays in the file, so a record names every tab whose jar
+  may still run (the refuter's round 9). A take-over waits for its jars in
+  the picker, its one row, as a pick does: a modal pager, so no tab is
+  opened meanwhile that the restore, which replaces the project's tabs,
+  would end. Closing it drops the take-over and says so; the record is this
+  spyc's already, so `spyc -r` restores it once this spyc has quit. The
+  restore's message names only what was found: a running pid, a session jar
+  running its spyc, or a jar another process owns.
 - **Nothing spyc sends waits on the jar** (finding 4). Frames queue for one
   writer thread per connection, which pings whenever it's idle, so a jar that
   stops reading holds up neither the event loop nor the parser.

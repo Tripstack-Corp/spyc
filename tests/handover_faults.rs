@@ -39,6 +39,9 @@ mod detach_window;
 #[path = "handover_faults/subshell.rs"]
 mod subshell;
 
+#[path = "handover_faults/upgrade.rs"]
+mod upgrade;
+
 #[cfg(target_os = "linux")]
 #[path = "handover_faults/failed_start.rs"]
 mod failed_start;
@@ -1065,6 +1068,20 @@ fn settled(world: &World, pid: i32, took: &[PathBuf], before: &Before) {
         own.held,
         own.jars
     );
+    // Each jar its session names is its own: one another spyc owns, named
+    // here too, is a project or tab two running spycs both hold (#2037).
+    let elsewhere: Vec<(&PathBuf, Option<i32>)> = own
+        .jars
+        .iter()
+        .map(|j| (j, pid_of(j, "owner_pid")))
+        .filter(|(_, owner)| *owner != Some(pid))
+        .collect();
+    assert!(
+        elsewhere.is_empty(),
+        "spyc {pid}'s session names jars it doesn't own, with their owners: {elsewhere:?}; \
+         saved {:?}",
+        world.saved()
+    );
 }
 
 /// What spyc `pid` has noted in its session's event log since its start:
@@ -1261,6 +1278,9 @@ enum Handover {
     Upgrade,
     /// `:detach project`, its project one of two, each with its tabs.
     DetachProject,
+    /// `:detach project` whose moved session's jar can't start: where the
+    /// session jars go is a file.
+    DetachProjectRefused,
     /// `:detach tab 1`.
     DetachTab,
     /// `:attach project`, the fault in the spyc that gives its session up.
@@ -1383,7 +1403,9 @@ fn run(case: &Case) {
         | Handover::DetachBindFails
         | Handover::DetachRenamed => crash_detach(&world, case),
         Handover::Upgrade => crash_upgrade(&world, case),
-        Handover::DetachProject | Handover::DetachTab => crash_move(&world, case),
+        Handover::DetachProject | Handover::DetachProjectRefused | Handover::DetachTab => {
+            crash_move(&world, case)
+        }
         Handover::AttachProjectGiver
         | Handover::AttachProjectUnconfirmed
         | Handover::AttachProjectTaker
@@ -1679,7 +1701,8 @@ fn crash_upgrade(world: &World, case: &Case) -> (Before, Vec<Spyc>) {
 fn crash_move(world: &World, case: &Case) -> (Before, Vec<Spyc>) {
     let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
     let (mut a, mut jars) = plain(world, spyc, ("ha", "alpha"), case.runs, case.fault());
-    if matches!(case.handover, Handover::DetachProject) {
+    let tab = matches!(case.handover, Handover::DetachTab);
+    if !tab {
         let beta = world.project("beta");
         // `Space n`, its offer cleared, and the second project's path: each
         // key taken in turn, the prompt open before the next. Its startup
@@ -1690,10 +1713,46 @@ fn crash_move(world: &World, case: &Case) -> (Before, Vec<Spyc>) {
         jars += TABS;
     }
     let before = running(world, &[(a.pid(), jars)]);
-    if matches!(case.handover, Handover::DetachProject) {
-        a.type_keys(b":detach project alpha\r");
-    } else {
+    let refused = matches!(case.handover, Handover::DetachProjectRefused);
+    if refused {
+        let sessions = world.runtime().join("spyc/sessions");
+        if sessions.is_dir() {
+            std::fs::remove_dir(&sessions).unwrap();
+        }
+        std::fs::write(&sessions, "").unwrap();
+    }
+    if tab {
         a.type_keys(b":detach tab 1\r");
+    } else {
+        a.type_keys(b":detach project alpha\r");
+    }
+    if refused && case.fault().is_none() {
+        // Refused, spyc stays with both projects, every jar still its own,
+        // and the moved session's file gone, so `spyc -r` offers no copy of
+        // it (`move.kept`'s step run to its end).
+        a.wait_drawn("didn't start");
+        assert!(
+            alive(a.pid()),
+            "spyc left after a refused detach; {}",
+            a.tail()
+        );
+        for socket in before.jars.keys() {
+            assert_eq!(
+                answered_owner(socket),
+                Some(a.pid()),
+                "the jar at {} was let go, though the moved session's jar didn't start; {}",
+                socket.display(),
+                a.tail()
+            );
+        }
+        let saved = world.saved();
+        assert!(
+            !saved.iter().any(|m| m.pid.is_none()),
+            "the moved session's file stays, naming jars the spyc that kept them owns: {saved:?}"
+        );
+        let mut before = before;
+        before.owners.push(a.pid());
+        return (before, vec![a]);
     }
     if case.fault().is_none() {
         // The spyc runs on, owning what stays.
@@ -2628,12 +2687,14 @@ fn a_stale_jar_swept_at_a_takes_first_jar_fires_no_check() {
     no_check_fired(&world, "after the take");
 }
 
-/// The refuter's sixth round on #1423: `:detach project alpha` and at once a
-/// new tab in the project that stays. The tab's jar starts on its own worker,
-/// no step of the handover's, while the moved session's jar starts: its token
-/// is no handover's write, and no run-time check fires.
+/// The refuter's sixth round on #1423: `:detach project alpha`, then a new
+/// tab in the project that stays. The tab's jar starts on its own worker, no
+/// step of the handover's: its token is no handover's write, and no run-time
+/// check fires. Keys are dropped while the moved session's jar starts
+/// (#2037), so the tab is opened once the move is done: one typed sooner is
+/// dropped.
 #[test]
-fn a_tab_opened_while_a_moved_session_starts_fires_no_check() {
+fn a_tab_opened_after_a_move_fires_no_check() {
     let _turn = Turn::take();
     let world = World::new();
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
@@ -2649,6 +2710,7 @@ fn a_tab_opened_while_a_moved_session_starts_fires_no_check() {
     let _before = running(&world, &[(a.pid(), jars + TABS)]);
     // The project in view is beta, which stays; alpha moves.
     a.type_keys(b":detach project alpha\r");
+    a.wait_drawn("runs on as session");
     // A tab running `cat`, which stays: an agent the test's PATH lacks
     // would exit, and its jar with it, before the count is read.
     a.type_keys(b"\x01c\x15cat\r");
@@ -2704,17 +2766,18 @@ cases! {
     upgrade_task_released: Upgrade, "upgrade.released:3", Restore, Task;
     upgrade_capture_released: Upgrade, "upgrade.released:3", Restore, Capture;
     move_saved: DetachProject, "move.saved", Restore, Tabs;
-    move_first_released: DetachProject, "move.released:1", Restore, Tabs;
-    move_last_released: DetachProject, "move.released:2", Restore, Tabs;
-    move_resaved: DetachProject, "move.resaved", Restore, Tabs;
     move_token_saved: DetachProject, "session.token-saved", Restore, Tabs;
     move_jar_started: DetachProject, "move.jar-started", Attach, Tabs;
-    move_task_resaved: DetachProject, "move.resaved", Restore, Task;
+    move_first_released: DetachProject, "move.released:1", Attach, Tabs;
+    move_last_released: DetachProject, "move.released:2", Attach, Tabs;
+    move_resaved: DetachProject, "move.resaved", Attach, Tabs;
     move_task_jar_started: DetachProject, "move.jar-started", Attach, Task;
+    move_task_resaved: DetachProject, "move.resaved", Attach, Task;
+    move_kept: DetachProjectRefused, "move.kept", Restore, Tabs;
     move_tab_saved: DetachTab, "move-tab.saved", Restore, Tabs;
-    move_tab_released: DetachTab, "move-tab.released", Restore, Tabs;
-    move_tab_resaved: DetachTab, "move-tab.resaved", Restore, Tabs;
     move_tab_jar_started: DetachTab, "move.jar-started", Attach, Tabs;
+    move_tab_released: DetachTab, "move-tab.released", Attach, Tabs;
+    move_tab_resaved: DetachTab, "move-tab.resaved", Attach, Tabs;
     release_saved: AttachProjectGiver, "release.saved", Restore, Tabs;
     release_token_forgotten: AttachProjectGiver, "release.token-forgotten", Restore, Tabs;
     release_first_released: AttachProjectGiver, "release.released:1", Restore, Tabs;
@@ -2732,174 +2795,9 @@ cases! {
     upgrade_done: Upgrade, "", Restore, Tabs;
     move_done: DetachProject, "", Attach, Task;
     move_tab_done: DetachTab, "", Attach, Tabs;
+    move_refused_done: DetachProjectRefused, "", Restore, Tabs;
     attach_done: AttachProjectTaker, "", Restore, Tabs;
     attach_tab_done: AttachTabTaker, "", Restore, Tabs;
-}
-
-/// A spyc moved into its session's own jar by `^d`, the binary installed
-/// then replaced by the stand-in `stand_in` writes (given the path to write
-/// it at and the file it is to say how it ran in), and `:upgrade` typed on
-/// an attached terminal: what the stand-in said, the pid of the spyc in the
-/// session's jar, and on Linux that spyc's arguments before the upgrade.
-/// It returns once the stand-in and the session's jar have both ended.
-fn upgraded_to(
-    world: &World,
-    stand_in: impl FnOnce(&Path, &Path),
-) -> (String, i32, Option<Vec<String>>) {
-    let bin = world.root.join("bin");
-    std::fs::create_dir(&bin).unwrap();
-    let installed = bin.join("spyc");
-    copy_program(env!("CARGO_BIN_EXE_spyc"), &installed).unwrap();
-    copy_program(env!("CARGO_BIN_EXE_spyc-jar"), bin.join("spyc-jar")).unwrap();
-    let _ = std::process::Command::new(&installed)
-        .arg("--version")
-        .fork_output();
-    let (mut a, jars) = plain(world, &installed, ("ha", "alpha"), Runs::Tabs, None);
-    let before = running(world, &[(a.pid(), jars)]);
-    a.type_keys(b"\x04");
-    assert!(a.exit().success(), "the ^d failed: {}", a.tail());
-    eventually(
-        "the session's jar runs",
-        || world.sessions().len() == 1,
-        String::new,
-    );
-    let socket = world.sessions().remove(0);
-    let own = pid_of(&socket, "program_pid").expect("a spyc in the session's jar");
-    let jar = pid_of(&socket, "pid").expect("the session's jar");
-    let jars: Vec<PathBuf> = before.jars.keys().cloned().collect();
-    wait_owned(world, &jars, own);
-    let argv = arguments_of(own);
-    let said = world.root.join("stand-in.said");
-    let new = bin.join("spyc.new");
-    stand_in(&new, &said);
-    std::fs::rename(&new, &installed).unwrap();
-    let terminal = Terminal::attach(world, &socket);
-    eventually(
-        "spyc draws on the attached terminal",
-        || terminal.text().contains("alpha-files.txt"),
-        || terminal.text(),
-    );
-    terminal.type_keys(b":upgrade\r");
-    eventually("the stand-in runs", || said.exists(), || terminal.text());
-    eventually(
-        "the stand-in says how it ran",
-        || std::fs::read_to_string(&said).is_ok_and(|s| s.ends_with('\n')),
-        String::new,
-    );
-    let ran = std::fs::read_to_string(&said).unwrap();
-    // The stand-in ends once it has said, and the session's jar ends with
-    // it, but a debug jar's end gap (`SPYC_JAR_END_GAP`, one of
-    // `World::with_every_knob`'s) holds that end, its socket already gone,
-    // until its next socket check a minute on: `World`'s drop finds no
-    // socket to end it by. So the jar is ended here as that drop ends one,
-    // and the test goes on only once neither process is left.
-    drop(terminal);
-    let gone = |pid: i32| test_jars::started_at(pid.unsigned_abs()).is_none();
-    eventually("the stand-in ends", || gone(own), || format!("pid {own}"));
-    if let Some(p) = rustix::process::Pid::from_raw(jar) {
-        let _ = rustix::process::kill_process(p, rustix::process::Signal::KILL);
-    }
-    eventually(
-        "the session's jar ends",
-        || gone(jar),
-        || format!("pid {jar}"),
-    );
-    (ran, own, argv)
-}
-
-/// Process `pid`'s arguments, read from `/proc`: `None` where there is none.
-fn arguments_of(pid: i32) -> Option<Vec<String>> {
-    let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
-    let mut words = Vec::new();
-    for w in cmdline.split(|c| *c == 0) {
-        words.push(String::from_utf8_lossy(w).into_owned());
-    }
-    Some(words)
-}
-
-/// `:upgrade` in place runs the newer spyc with no argument an older one
-/// would refuse: the binary installed may be any build, and a build that
-/// exits on an argument it doesn't know ends the session it was to take on.
-/// The stand-in installed here takes `-r` and nothing else, as a build that
-/// knows none of this one's own flags would, and says what it was run with
-/// and whether it was told it is the upgrade's image.
-#[test]
-fn an_upgrade_runs_a_spyc_that_knows_none_of_this_ones_flags() {
-    let _turn = Turn::take();
-    let world = World::new();
-    let (ran, own, _) = upgraded_to(&world, |path, said| {
-        write_program(path, test_programs::spyc_refusing_all_but_restore(said)).unwrap();
-    });
-    assert!(
-        ran.starts_with("ran "),
-        "the upgrade ran the stand-in with an argument an older spyc refuses: {ran:?}"
-    );
-    assert_eq!(
-        ran,
-        format!("ran {own} told {own}\n"),
-        "the stand-in wasn't told it is the upgrade's image"
-    );
-}
-
-/// `:upgrade` in place hands the new binary no knob, in its environment or
-/// as an argument (the owner's ruling on #1793). The binary installed may
-/// be a build that doesn't take knobs, a release build or a debug build from
-/// before #1793, which keeps every knob it is handed in its environment and
-/// passes it on to everything it starts: a release spyc handed four knobs
-/// passed all four on to `claude mcp` (rref45's finding 4.1). Every spyc
-/// here is started with every knob, which the spyc in the session's jar
-/// holds as hidden arguments; the stand-in writes each argument it was run
-/// with, then its environment.
-#[cfg(debug_assertions)]
-#[test]
-fn an_upgrade_hands_the_new_binary_no_knob() {
-    let _turn = Turn::take();
-    let world = World::with_every_knob();
-    let (said, _, argv) = upgraded_to(&world, |path, said| {
-        write_program(
-            path,
-            format!(
-                "#!/bin/sh\n\
-                 printf 'arg %s\\n' \"$@\" > {said}.new\n\
-                 env >> {said}.new\n\
-                 mv {said}.new {said}\n",
-                said = said.display()
-            ),
-        )
-        .unwrap();
-    });
-    if let Some(argv) = argv {
-        let missing: Vec<&str> = (spyc_jar::knobs::NAMES.iter().copied())
-            .filter(|k| {
-                let hidden = format!("--spyc-debug-knob={k}=");
-                !argv.iter().any(|a| a.starts_with(&hidden))
-            })
-            .collect();
-        assert!(
-            missing.is_empty(),
-            "premise: the spyc in the session's jar holds every knob, but not {missing:?}: {argv:?}"
-        );
-    }
-    assert!(
-        said.lines().any(|l| l.starts_with("HOME=")),
-        "premise: the stand-in's environment is read: {said}"
-    );
-    let hidden: Vec<&str> = said
-        .lines()
-        .filter(|l| l.starts_with("arg --spyc-debug-knob"))
-        .collect();
-    assert!(
-        hidden.is_empty(),
-        "the upgrade handed the new binary knobs as arguments: {hidden:?}"
-    );
-    let knobs: Vec<&str> = said
-        .lines()
-        .filter(|l| (spyc_jar::knobs::NAMES.iter()).any(|k| l.starts_with(&format!("{k}="))))
-        .collect();
-    assert!(
-        knobs.is_empty(),
-        "the upgrade handed the new binary knobs in its environment: {knobs:?}"
-    );
 }
 
 #[test]

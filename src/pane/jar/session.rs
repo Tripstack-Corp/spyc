@@ -236,11 +236,58 @@ pub fn lock_named(
     name: &str,
     own: Option<&Path>,
 ) -> Option<spyc_jar::lock::LockState> {
+    read_lock_named(sessions, name, own).map(|(state, _)| state)
+}
+
+/// Whether the session jar in `sessions` going by `name`, other than this
+/// spyc's own at `own`, holds its lock for a program that still runs: the
+/// spyc a handover gives its session to (#2037). A session jar lingers once
+/// its spyc has died, holding its exit and its lock (`exit_linger`): a jar
+/// holding its program's exit, or naming a program no process runs as (a
+/// zombie included, by its start's read), runs no spyc. A jar that can't be
+/// asked, or a program whose start can't be read, is taken to run one.
+/// Every session jar by that name is asked: one that runs its spyc is
+/// found among others lingering by the same name, whichever is listed first.
+pub fn runs_spyc_named(sessions: &Path, name: &str, own: Option<&Path>) -> bool {
+    locks_named(sessions, name, own)
+        .into_iter()
+        .any(|(state, socket)| state == spyc_jar::lock::LockState::Held && !program_ended(&socket))
+}
+
+/// Whether a session jar in `sessions` going by `name`, other than this
+/// spyc's own at `own`, holds its lock: read without asking any jar.
+pub fn held_named(sessions: &Path, name: &str, own: Option<&Path>) -> bool {
+    locks_named(sessions, name, own)
+        .iter()
+        .any(|(state, _)| *state == spyc_jar::lock::LockState::Held)
+}
+
+/// The first session jar in `sessions` going by `name` whose lock can be
+/// read, with what it says ([`lock_named`]).
+fn read_lock_named(
+    sessions: &Path,
+    name: &str,
+    own: Option<&Path>,
+) -> Option<(spyc_jar::lock::LockState, PathBuf)> {
+    locks_named(sessions, name, own).into_iter().next()
+}
+
+/// Every session jar in `sessions` going by `name` whose lock can be read,
+/// in the order the directory lists them, with what each lock says.
+fn locks_named(
+    sessions: &Path,
+    name: &str,
+    own: Option<&Path>,
+) -> Vec<(spyc_jar::lock::LockState, PathBuf)> {
     use spyc_jar::lock::LockState;
-    super::place::trusted_dir(sessions).ok()?;
+    if super::place::trusted_dir(sessions).is_err() {
+        return Vec::new();
+    }
     let own = own.and_then(Path::file_name);
-    std::fs::read_dir(sessions)
-        .ok()?
+    let Ok(entries) = std::fs::read_dir(sessions) else {
+        return Vec::new();
+    };
+    entries
         .filter_map(Result::ok)
         .filter_map(|e| {
             let file = e.file_name().into_string().ok()?;
@@ -251,8 +298,52 @@ pub fn lock_named(
         })
         .filter(|socket| socket.file_name() != own)
         .filter(|socket| shown_name(socket).as_deref() == Some(name))
-        .map(|socket| spyc_jar::lock::state(&socket))
-        .find(|state| *state != LockState::Unknown)
+        .map(|socket| (spyc_jar::lock::state(&socket), socket))
+        .filter(|(state, _)| *state != LockState::Unknown)
+        .collect()
+}
+
+/// Whether the session jar at `socket` goes by `name`: its shown name or
+/// its address.
+pub fn goes_by(socket: &Path, name: &str) -> bool {
+    shown_name(socket).as_deref() == Some(name)
+        || socket
+            .file_stem()
+            .is_some_and(|stem| stem == OsStr::new(name))
+}
+
+/// Whether the program of the jar at `socket` has ended, on evidence: the
+/// jar holds its exit, or no process runs as the pid it names. The jar is
+/// asked on each side of the read of that pid's start: it keeps the exit
+/// only once it has reaped the program, and only then can the pid be
+/// another process's.
+fn program_ended(socket: &Path) -> bool {
+    ended_by(
+        || super::place::describe(socket).ok(),
+        crate::proc_group::start_of,
+    )
+}
+
+/// [`program_ended`], the jar's answer read by `describe` (`None` when it
+/// doesn't answer) and a process's start by `start_of`.
+fn ended_by(
+    describe: impl Fn() -> Option<Vec<(String, String)>>,
+    start_of: impl Fn(u32) -> crate::proc_group::Start,
+) -> bool {
+    let exit = |fields: &[(String, String)]| fields.iter().any(|(k, _)| k == "exit");
+    let Some(before) = describe() else {
+        return false;
+    };
+    if exit(&before) {
+        return true;
+    }
+    let gone = before
+        .iter()
+        .find(|(k, _)| k == "program_pid")
+        .and_then(|(_, v)| v.parse::<u32>().ok())
+        .filter(|pid| *pid != 0)
+        .is_some_and(|pid| start_of(pid) == crate::proc_group::Start::Gone);
+    gone || describe().is_some_and(|after| exit(&after))
 }
 
 mod own_link;
@@ -2118,6 +2209,58 @@ mod tests {
             own_with(&errors).said(),
             None,
             "a start shows a line too long for any read, cut"
+        );
+    }
+
+    fn says(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+        pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+            .collect()
+    }
+
+    /// #2037: a session jar naming a program no process runs as (a zombie
+    /// too, by its start's read) runs no spyc, though it holds no exit yet:
+    /// it reaps the program before it keeps the exit.
+    #[test]
+    fn a_session_jar_naming_a_gone_program_runs_no_spyc() {
+        use crate::proc_group::Start;
+        let running = says(&[("program_pid", "4242")]);
+        assert!(
+            ended_by(|| Some(running.clone()), |_| Start::Gone),
+            "a jar naming a pid no process runs as was read as running its spyc"
+        );
+        assert!(
+            !ended_by(|| Some(running.clone()), |_| Start::At(1)),
+            "a jar whose program runs was read as ended"
+        );
+        assert!(
+            !ended_by(|| Some(says(&[("program_pid", "0")])), |_| Start::Gone),
+            "a jar naming no program was read as ended"
+        );
+        assert!(
+            !ended_by(|| None, |_| Start::Gone),
+            "a jar that doesn't answer was read as ended"
+        );
+    }
+
+    /// #2037: the jar is asked again after its program's start is read, and
+    /// an exit it holds by then ends the program: it keeps the exit only
+    /// once it has reaped the program, so the pid read may be another
+    /// process's.
+    #[test]
+    fn a_session_jar_holding_its_programs_exit_when_asked_again_runs_no_spyc() {
+        use crate::proc_group::Start;
+        let answers = std::cell::RefCell::new(
+            vec![
+                says(&[("program_pid", "4242")]),
+                says(&[("program_pid", "4242"), ("exit", "signal 9")]),
+            ]
+            .into_iter(),
+        );
+        assert!(
+            ended_by(|| answers.borrow_mut().next(), |_| Start::At(1)),
+            "the exit the jar held when asked again was missed"
         );
     }
 }

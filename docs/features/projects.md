@@ -175,7 +175,9 @@ projects are open, their chips take the project's place) and persist across
   hasn't answered after a few seconds says so on the status line and keeps
   waiting; `^d` again stops waiting, ends that jar, and spyc stays. A
   `:detach project` or `:detach tab` whose session's jar hasn't answered
-  says so too, and `:detach` again stops waiting and ends that jar.
+  says so too, and `^d` then stops waiting and ends that jar; the project
+  or tab stays, its tabs with it. Until that note, `^d` is dropped with
+  every other key.
 
 ## Session management
 
@@ -225,10 +227,21 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   the unopened tabs and why. If every saved tab is refused, the current
   session stays as it was.
 - **Running sessions** — a session another spyc is still writing is
-  marked `running` in the picker. Restoring it makes a copy with its own
+  marked `running` in the picker, and so is one `^d` or `:upgrade` is
+  handing to the spyc in its own jar, from the moment it is saved for that
+  spyc, as is one `:detach project` or `:detach tab` moves out. Restoring it makes a copy with its own
   file and name, whose agents start fresh rather than resuming the
   conversations that spyc still has open, and which leaves that spyc's
-  scope claims alone.
+  scope claims alone. A session whose spyc died while it moved a project
+  or tab out comes back without what moved, which the new session's spyc
+  has.
+- **Checking a session's jars** — the picker asks each session's jars as it
+  opens, and a row says `checking` until they answer; picking it then waits
+  for them, saying so, while the picker stays drawn. A jar that doesn't
+  answer in time is left alone: its row says `no answer`, and restoring
+  the session leaves that tab out rather than take its jar or start it
+  again. The restore is then a copy, and the session keeps that tab saved,
+  so a later `spyc -r` can try it again.
 - **Conversations another spyc is in** — whichever session you restore,
   a tab that would resume a conversation another running spyc's agent is
   in starts its agent fresh instead, leaving that spyc its scope claims,
@@ -252,6 +265,13 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   Choosing one asks what to do with it:
   - `t` takes it over, when it no longer runs there: it comes back as it
     was, its conversations resumed, and from then on it is this machine's.
+    Its jars are checked first, as a pick's are, saying so: a jar that
+    doesn't answer is left out and kept saved, as above, and a tab whose
+    jar a program on this machine holds comes back `[detached]` and stays
+    saved, so a later `spyc -r` takes it back once that program lets go.
+    While its jars are checked the list stays up, showing that session
+    alone; closing it drops the take-over, and `spyc -r` restores the
+    session once this spyc has quit.
     A container restarted without a machine id reads its earlier run as
     another machine's, so this is how it gets its session back. Only one
     spyc can take a session: another that tries, or that was asked before
@@ -375,8 +395,11 @@ own, under a new name that spyc shows: the project in view, or `:detach project 
 another open one. Its tabs keep running, its agents keep spyc's tools and their scope claims,
 and an agent that was waiting on you still shows it. An agent's first spyc call after the
 move is answered by the new session's spyc, with no error. `spyc attach NAME` reaches the new
-session. The only project open stays (`^d` detaches all of spyc), and so does one with a
-tab outside a jar, a tab still starting, or an editor open.
+session. While the new session's spyc starts, keys are dropped, as they are for `^d`; when
+it can't start, spyc says why and the project stays, its tabs with it, and its agents' spyc
+calls are answered here again. The only project open
+stays (`^d` detaches all of spyc), and so does one with a tab outside a jar, a tab still
+starting, or an editor open.
 
 `:attach` lists the other sessions running, each with its projects and whether a terminal is
 attached to it. `:attach project NAME` brings that session's projects into this spyc, beside

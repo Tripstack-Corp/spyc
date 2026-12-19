@@ -2,22 +2,29 @@
 //! its own, its tabs running on in their jars. spyc saves the project as a
 //! session under a new name, synced to disk before any jar is let go, so a
 //! crash at any point leaves the project's tabs running and a file that says
-//! where they are (finding 6). Then it ends its connection to each of the
-//! project's jars as a crash would, drops the project without signalling a
-//! program, and starts the session's own jar with a spyc in it at once. That
-//! spyc restores the session by its name and takes the jars back
-//! (`detach::restore_own_session`), as after `^d`, and `spyc attach NAME`
-//! reaches it. It is started as a `^d`'s is (`detach::handover_argv`), told
-//! this spyc's pid: a jar that still names this spyc, which has ended its
+//! where they are (finding 6). Then, as `^d` does (SPYC-TRAP
+//! `handover-ready-before-release`), it starts the session's own jar with a
+//! spyc in it at once, keys dropped meanwhile; only once that jar runs does it
+//! end its connection to each of the project's jars as a crash would and drop
+//! the project without signalling a program. That spyc restores the session
+//! by its name and takes each jar back as this spyc lets it go
+//! (`detach::restore_own_session`, `pane::jar::take`), and `spyc attach
+//! NAME` reaches it. It is started as a `^d`'s is (`detach::handover_argv`),
+//! told this spyc's pid: a jar that still names this spyc, which has ended its
 //! connection but runs on, is waited for until it lets go, never taken for
-//! another spyc's and left detached (#2133).
+//! another spyc's and left detached (#2133). When the jar doesn't start, the
+//! project stays, every jar still this spyc's, and the moved session's file
+//! goes (#2037).
 //!
 //! What a save doesn't keep goes with the project too: its tabs' scope claims,
 //! and each tab's last status report (`SavedTab::live`), since an agent
 //! blocked on a prompt reports nothing until it's answered. An agent's MCP
 //! proxy follows its jar to the new spyc (R30a): this spyc answers the moved
 //! panes' next request "not run" and closes their connections
-//! (`mcp::panes_moved`), and the proxy sends that request on (#2107).
+//! (`mcp::panes_moved`), and the proxy sends that request on (#2107). It
+//! does so from the moment the move starts, so no call is answered here as
+//! a moving tab's own while the new session's jar starts; when that jar
+//! doesn't start, it answers them again (#2037).
 //!
 //! `:attach project NAME` is the way back: another running session's projects
 //! come into this spyc. `:attach` lists the sessions there are. This spyc asks
@@ -53,20 +60,17 @@ use crate::handover_fault::{self, Point};
 use crate::pane::{AgentActivity, ReportedStatus, TabInfo};
 use crate::state::scope_registry::ScopeClaim;
 use crate::state::sessions::{Held, MANIFEST_VERSION, Manifest, SavedLive};
-pub(super) use moved_start::{MovedStart, MovedWait};
+pub(super) use moved_start::{MovedStart, MovedWait, Moving};
 
 /// `:detach`, `:detach project [name]` and `:detach tab [N]`.
 pub(super) fn cmd_detach(app: &mut App, args: &str) -> Vec<Effect> {
-    if app.runtime.handover_state.starting {
+    if app.runtime.handover_state.held() {
         app.state
             .flash_info("detach: the session's own jar is starting");
         return Vec::new();
     }
     match super::command_table::split_name_args(args.trim()) {
         ("", _) => app.detach(),
-        // A detached session's jar that hasn't answered: `:detach` again stops
-        // waiting for it.
-        _ if app.stop_slow_moves() => {}
         ("project", name) => app.detach_project(name),
         ("tab", n) => app.detach_tab(n),
         _ => app.state.flash_error(format!(
@@ -99,9 +103,11 @@ impl App {
             }
         };
         let manifest = self.moved_manifest(id, &name);
+        self.hold_handover(manifest.id);
         // SPYC-TRAP(move-saved-before-release): the session is on disk before
         // any jar is let go; a spyc that dies in between strands nothing.
         if let Err(e) = crate::state::sessions::save_session_durably(&manifest) {
+            self.let_go_handover();
             self.state.flash_error(format!(
                 "detach {label}: it wasn't saved, so it stays: {e:#}"
             ));
@@ -114,8 +120,7 @@ impl App {
             .map_or_default(|p| p.anchor().to_path_buf());
         self.state
             .note_event(&format!("detaching project {label} into session {name}"));
-        self.let_project_go(id, &name);
-        self.start_moved_session(label, name, cwd);
+        self.start_moved_session(Moving::Project(id), label, name, manifest.id, cwd);
     }
 
     /// The project `named` names, the one in view for none, unless it is the
@@ -266,7 +271,7 @@ impl App {
 
 /// `:attach`, `:attach project NAME` and `:attach tab NAME`.
 pub(super) fn cmd_attach(app: &mut App, args: &str) -> Vec<Effect> {
-    if app.runtime.handover_state.starting {
+    if app.runtime.handover_state.held() {
         app.state
             .flash_info("attach: the session's own jar is starting");
         return Vec::new();
@@ -779,12 +784,14 @@ pub(super) fn land_carried_status(info: &mut TabInfo, adopted: bool) {
 mod tests {
     use super::*;
 
-    /// #1742, the owner's ruling: a detached session's jar that hasn't
-    /// answered is said so, with how to stop waiting; `:detach` again stops
-    /// it, its worker ends that jar by its pid, and the detach says it
-    /// stopped. The jar here is held at `lock-taken`, so it never answers.
+    /// #1742, the owner's ruling, with #2037's held keys (owner ruling 55): a
+    /// detached session's jar that hasn't answered is said so, with how to
+    /// stop waiting; `^d`, typed while keys are held, stops it, its worker
+    /// ends that jar by its pid, and the detach says it stopped. A `^d`
+    /// before that note is dropped like any key. The jar here is held at
+    /// `lock-taken`, so it never answers.
     #[test]
-    fn a_detached_sessions_jar_that_hasnt_answered_is_stopped_by_detach_again() {
+    fn a_detached_sessions_jar_that_hasnt_answered_is_stopped_by_ctrl_d() {
         let tmp = tempfile::Builder::new()
             .prefix("ms")
             .tempdir_in("/tmp")
@@ -793,19 +800,32 @@ mod tests {
         crate::state::with_state_root(&dir.join("state"), || {
             let mut app = App::test_app(dir.to_path_buf());
             app.runtime.jar_place = Some(held_jar_place(dir));
-            app.start_moved_session("ANISE".into(), "MOVE_NAME".into(), dir.to_path_buf());
+            let moving = Moving::Tab {
+                project: app.state.active,
+                pane_id: "MOVED_PANE".into(),
+                owner: String::new(),
+            };
+            app.start_moved_session(
+                moving,
+                "ANISE".into(),
+                "MOVE_NAME".into(),
+                0,
+                dir.to_path_buf(),
+            );
+            ctrl_d(&mut app);
             let shown = shown_once(&mut app, &["hasn't answered", "didn't start", "runs on as"]);
             assert!(
                 shown.contains("MOVE_NAME's jar hasn't answered")
-                    && shown.contains(":detach again stops waiting"),
-                "the status line didn't say how to stop waiting: {shown:?}"
+                    && shown.contains("^d stops waiting"),
+                "the status line didn't say how to stop waiting, or the ^d before it stopped it: \
+                 {shown:?}"
             );
             let jar: u32 = std::fs::read_to_string(dir.join("jar-pid"))
                 .unwrap()
                 .trim()
                 .parse()
                 .unwrap();
-            super::cmd_detach(&mut app, "project");
+            ctrl_d(&mut app);
             let shown = shown_once(&mut app, &["didn't start", "runs on as"]);
             assert!(
                 shown.contains("stopped waiting for MOVE_NAME's jar"),
@@ -853,8 +873,7 @@ mod tests {
     /// The owner's ruling of 2026-12-10, at `:detach project`: the detached
     /// session's name holds a crash's leftovers, a socket nothing listens at,
     /// with a lock file nothing holds or with none. Its jar starts there;
-    /// held at `lock-taken`, it then hasn't answered, and `:detach` again
-    /// stops it.
+    /// held at `lock-taken`, it then hasn't answered, and `^d` stops it.
     fn detach_project_at_a_dead_socket(lock_file: bool) {
         let tmp = tempfile::Builder::new()
             .prefix("md")
@@ -870,10 +889,21 @@ mod tests {
                 std::fs::write(spyc_jar::lock::path(&socket), b"").unwrap();
             }
             app.runtime.jar_place = Some(place);
-            app.start_moved_session("ANISE".into(), "MOVE_NAME".into(), dir.to_path_buf());
+            let moving = Moving::Tab {
+                project: app.state.active,
+                pane_id: "MOVED_PANE".into(),
+                owner: String::new(),
+            };
+            app.start_moved_session(
+                moving,
+                "ANISE".into(),
+                "MOVE_NAME".into(),
+                0,
+                dir.to_path_buf(),
+            );
             let shown = shown_once(&mut app, &["hasn't answered", "didn't start", "runs on as"]);
             if shown.contains("hasn't answered") {
-                super::cmd_detach(&mut app, "project");
+                ctrl_d(&mut app);
                 let _ = shown_once(&mut app, &["didn't start", "runs on as"]);
             }
             assert!(
@@ -891,6 +921,17 @@ mod tests {
     #[test]
     fn a_detached_project_at_a_dead_socket_whose_lock_is_free_starts_its_jar() {
         detach_project_at_a_dead_socket(true);
+    }
+
+    /// `^d` typed while a detached session's jar starts: held, as every key
+    /// is then.
+    fn ctrl_d(app: &mut App) {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let ctrl_d = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL);
+        assert!(
+            app.input_held_for_handover(Some(&ctrl_d)),
+            "a ^d reached spyc while a detached session's jar started"
+        );
     }
 
     /// The status line once it shows any of `said`, as the detached

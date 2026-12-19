@@ -13,17 +13,19 @@
 //! a live tab's, and the jar ends; the question whether to end them counts
 //! only programs still running, and with none running asks whether to
 //! discard their jars. A jar a running spyc's saved session lists is that
-//! spyc's, stopped past its lease (#1793): it is named as held by that spyc,
-//! not answering, and is neither restored nor discarded here.
+//! spyc's (#1793) unless that spyc, asked, answers that it doesn't hold it
+//! (#2037), as when the spyc that took it from that session has ended:
+//! kept, it is named as held by that spyc and is neither restored nor
+//! discarded here; given up, it is offered as any other. A spyc that answers
+//! nothing, stopped past its lease, keeps it.
 //!
-//! A jar a saved session still holds is never offered (#1965): one a session
-//! saved as no running spyc's names, handed to the spyc that takes that
-//! session (`:detach`, `^d`, `:upgrade`, `:attach`), and one a running
-//! spyc's session names, named as held as above. Each says it has no owner
-//! for a while, as a handover lets it go before its taker takes it back. The
-//! look reads the jars before the sessions: a handover saves the session it
-//! gives before it lets any jar go, and the spyc that takes it saves it again
-//! as its own, a running spyc's.
+//! A jar a handover gives is never offered (#1965): one a session saved as no
+//! running spyc's names, handed to the spyc that takes that session
+//! (`:detach`, `^d`, `:upgrade`, `:attach`). It says it has no owner for a
+//! while, as a handover lets it go before its taker takes it back. The look
+//! reads the jars before the sessions: a handover saves the session it gives
+//! before it lets any jar go. Then it asks each jar it found again, and one a
+//! spyc has taken since, as a taker takes a session's, isn't offered either.
 //!
 //! The pop-ups come up while the user may be typing into what they take for
 //! their session (D1 of the 3.0 review), so typing must not answer them. A
@@ -50,8 +52,8 @@ pub(super) struct OrphanJars {
     looked: bool,
     /// What it found that this spyc doesn't hold, waiting on the answer.
     found: Vec<Orphan>,
-    /// What it found that a running spyc, not answering, holds: named, and
-    /// left to that spyc.
+    /// What it found that a running spyc holds, by its answer or its
+    /// silence: named, and left to that spyc.
     held: Vec<Orphan>,
     /// How many inputs the reader had sent when the pop-up up now was first
     /// drawn; `None` until it has been.
@@ -77,22 +79,10 @@ impl App {
             results,
             move || {
                 let found = crate::pane::jar::orphans::find(place);
-                let saved: Vec<(Manifest, bool)> = sessions
+                let saved = sessions
                     .as_deref()
-                    .map_or_default(crate::state::sessions::load_manifests_in)
-                    .into_iter()
-                    .map(|manifest| {
-                        let running = manifest.running();
-                        (manifest, running)
-                    })
-                    .collect();
-                let held = held_by_sessions(&saved);
-                // A jar `find` found in a running spyc's session stays, to be
-                // named as that spyc's.
-                found
-                    .into_iter()
-                    .filter(|o| o.held_by.is_some() || !held.contains(&o.socket))
-                    .collect()
+                    .map_or_default(crate::state::sessions::load_manifests_in);
+                offered(found, &saved, crate::pane::jar::orphans::still_ownerless)
             },
             |_| Vec::new(),
         );
@@ -160,23 +150,25 @@ impl App {
         named || said
     }
 
-    /// Name the jars a running spyc that isn't answering holds, when there
-    /// is no offer to name them in: each is that spyc's, left to it.
+    /// Name the jars a running spyc holds, when there is no offer to name
+    /// them in: each is that spyc's, left to it.
     fn say_held_jars(&mut self) {
         let held = std::mem::take(&mut self.runtime.orphan_jars.held);
         if held.is_empty() {
             return;
         }
-        let mut by_spyc: BTreeMap<u32, Vec<String>> = BTreeMap::new();
+        let mut by_spyc: BTreeMap<(u32, bool), Vec<String>> = BTreeMap::new();
         for o in held {
             let pid = o.held_by.unwrap_or_default();
-            by_spyc.entry(pid).or_default().push(named(&o));
+            let names = by_spyc.entry((pid, o.holder_answered)).or_default();
+            names.push(named(&o));
         }
         let said: Vec<String> = by_spyc
             .into_iter()
-            .map(|(pid, names)| {
+            .map(|((pid, answered), names)| {
                 format!(
-                    "held by spyc {pid}, not answering, left to it: {}",
+                    "{}, left to it: {}",
+                    holder(pid, answered),
                     names.join(", ")
                 )
             })
@@ -191,6 +183,30 @@ impl App {
             self.runtime.jar_place.as_ref(),
             manifest.jar_sockets(),
         );
+    }
+
+    /// Whether this spyc holds each of the jars at `asked`, as another
+    /// spyc's look asks (`spyc/holds`, #2037): one of its tabs, its capture
+    /// or a task has it, running or being started or taken back, by the same
+    /// name or the same file. A tab detached from it, its jar running on for
+    /// another spyc, doesn't hold it.
+    pub(super) fn holds_jars(&self, asked: &[PathBuf]) -> Vec<bool> {
+        let detached: Vec<&Path> = self
+            .runtime
+            .every_tab_set()
+            .flat_map(|(_, tabs)| tabs.tabs().iter())
+            .filter(|e| e.pane.detached())
+            .filter_map(|e| e.pane.jar_socket())
+            .collect();
+        let held: Vec<PathBuf> = self
+            .held_jar_sockets()
+            .into_iter()
+            .filter(|s| !detached.contains(&s.as_path()))
+            .collect();
+        asked
+            .iter()
+            .map(|a| held.iter().any(|h| same_jar(a, h)))
+            .collect()
     }
 
     /// The jar sockets this spyc's tabs, capture and tasks hold.
@@ -395,21 +411,48 @@ impl App {
     }
 }
 
-/// The jars a saved session in `saved` still holds, each session with
-/// whether its spyc runs: one saved as no running spyc's, which a handover
-/// gives to the spyc that takes it, and one whose spyc runs. A jar named only
-/// by a session whose spyc has gone is a crash's, and is offered.
-fn held_by_sessions(saved: &[(Manifest, bool)]) -> HashSet<PathBuf> {
+/// Of `found`, read with no owner before the sessions `saved` were, the
+/// jars to offer or name: each `find` found held by a running spyc, to be
+/// named as that spyc's, and of the rest none a handover gives
+/// (`held_by_sessions`), and only those `ownerless` says still have no
+/// owner, asked after that read.
+fn offered(
+    found: Vec<Orphan>,
+    saved: &[Manifest],
+    ownerless: impl Fn(&Path) -> bool,
+) -> Vec<Orphan> {
+    let held = held_by_sessions(saved);
+    found
+        .into_iter()
+        .filter(|o| o.held_by.is_some() || (!held.contains(&o.socket) && ownerless(&o.socket)))
+        .collect()
+}
+
+/// The jars a session in `saved` saved as no running spyc's names, which a
+/// handover gives to the spyc that takes it. A jar named only by a session
+/// whose spyc has gone is a crash's; one a running spyc's session names is
+/// found held by that spyc (`Orphan::held_by`).
+fn held_by_sessions(saved: &[Manifest]) -> HashSet<PathBuf> {
     saved
         .iter()
-        .filter(|(manifest, running)| manifest.pid.is_none() || *running)
-        .flat_map(|(manifest, _)| {
+        .filter(|manifest| manifest.pid.is_none())
+        .flat_map(|manifest| {
             let tabs = (manifest.projects.iter())
                 .flat_map(|p| &p.tabs)
                 .filter_map(|t| t.jar_socket.clone());
             tabs.chain(manifest.tasks.iter().map(|t| t.jar_socket.clone()))
         })
         .collect()
+}
+
+/// Whether `a` and `b` name one jar: by its name, which is the jar's in any
+/// spelling of its directory, or as one file.
+fn same_jar(a: &Path, b: &Path) -> bool {
+    a.file_name().is_some_and(|n| Some(n) == b.file_name())
+        || matches!(
+            (std::fs::canonicalize(a), std::fs::canonicalize(b)),
+            (Ok(a), Ok(b)) if a == b
+        )
 }
 
 /// The offer of `found`, naming those `held` by a running spyc: it says
@@ -520,8 +563,18 @@ fn described(o: &Orphan) -> String {
         what
     };
     match o.held_by {
-        Some(pid) => format!("{what}, held by spyc {pid}, not answering"),
+        Some(pid) => format!("{what}, {}", holder(pid, o.holder_answered)),
         None => what,
+    }
+}
+
+/// The running spyc `pid` that holds a jar, as the look names it: not
+/// answering unless it answered that it holds the jar (#2037).
+fn holder(pid: u32, answered: bool) -> String {
+    if answered {
+        format!("held by spyc {pid}")
+    } else {
+        format!("held by spyc {pid}, not answering")
     }
 }
 
@@ -645,32 +698,49 @@ mod tests {
         manifest
     }
 
+    /// The jars the look found at `sockets`, each with no owner.
+    fn found_at(sockets: &[&str]) -> Vec<Orphan> {
+        sockets
+            .iter()
+            .map(|s| Orphan {
+                socket: PathBuf::from(s),
+                ..orphan("", "", "", "")
+            })
+            .collect()
+    }
+
     /// #1965: a session saved as no running spyc's is being handed to the
     /// spyc that takes it: its tabs' and tasks' jars are that spyc's, though
     /// each says it has no owner until then.
     #[test]
     fn a_handed_over_sessions_jars_are_held() {
-        let saved = saved_by(None, "/j/tab.sock", "/j/task.sock");
-        let held = held_by_sessions(&[(saved, false)]);
+        let saved = [saved_by(None, "/j/tab.sock", "/j/task.sock")];
+        let held = held_by_sessions(&saved);
         assert!(held.contains(Path::new("/j/tab.sock")), "{held:?}");
         assert!(held.contains(Path::new("/j/task.sock")), "{held:?}");
+        let found = found_at(&["/j/tab.sock", "/j/task.sock"]);
+        assert!(
+            offered(found, &saved, |_| true).is_empty(),
+            "still with no owner"
+        );
     }
 
-    /// A running spyc's session holds its jars, one it is taking back
-    /// included: a taker saves the session it took as its own.
+    /// #2037: a session saved by a spyc, running or gone, holds a jar only
+    /// while a spyc owns it, as asked after the sessions are read: one its
+    /// taker took meanwhile isn't offered, and one no spyc owns, as when the
+    /// spyc that took it from the session's own ended, is.
     #[test]
-    fn a_running_spycs_sessions_jars_are_held() {
-        let saved = saved_by(Some(4242), "/j/tab.sock", "/j/task.sock");
-        let held = held_by_sessions(&[(saved, true)]);
-        assert_eq!(held.len(), 2, "{held:?}");
-    }
-
-    /// The jars of a session whose spyc has gone are a crash's: offered.
-    #[test]
-    fn a_gone_spycs_sessions_jars_are_offered() {
-        let saved = saved_by(Some(4242), "/j/tab.sock", "/j/task.sock");
-        let held = held_by_sessions(&[(saved, false)]);
-        assert!(held.is_empty(), "{held:?}");
+    fn a_spycs_sessions_jars_are_offered_only_while_no_spyc_owns_them() {
+        let saved = [saved_by(Some(4242), "/j/tab.sock", "/j/task.sock")];
+        assert!(held_by_sessions(&saved).is_empty());
+        let found = || found_at(&["/j/tab.sock", "/j/task.sock"]);
+        assert!(
+            offered(found(), &saved, |_| false).is_empty(),
+            "taken since"
+        );
+        assert_eq!(offered(found(), &saved, |_| true), found(), "no owner");
+        let one = offered(found(), &saved, |s| s == Path::new("/j/task.sock"));
+        assert_eq!(one, found_at(&["/j/task.sock"]));
     }
 
     /// #1720: a jar's `describe` gives its program's directory as text, any
@@ -694,6 +764,7 @@ mod tests {
             cwd_gone: true,
             ended: false,
             held_by: None,
+            holder_answered: false,
         };
         assert_eq!(saved_tab(orphan).cwd, home.path());
     }
@@ -715,6 +786,7 @@ mod tests {
             cwd_gone: false,
             ended: false,
             held_by: None,
+            holder_answered: false,
         }
     }
 
@@ -767,6 +839,22 @@ mod tests {
         assert!(
             offer.contains("Restore them here, or discard them, ending any program still running?"),
             "{offer}"
+        );
+    }
+
+    /// #2037: a held jar is named by the spyc that holds it, as not answering
+    /// only when that spyc said nothing of it.
+    #[test]
+    fn a_held_jar_is_named_not_answering_only_when_its_spyc_said_nothing() {
+        let held = |answered| Orphan {
+            held_by: Some(42),
+            holder_answered: answered,
+            ..orphan("build", "make", "", "")
+        };
+        assert_eq!(described(&held(true)), "build, held by spyc 42");
+        assert_eq!(
+            described(&held(false)),
+            "build, held by spyc 42, not answering"
         );
     }
 
