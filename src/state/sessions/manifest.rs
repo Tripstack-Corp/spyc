@@ -1357,6 +1357,30 @@ mod tests {
             !m.taken_in(&sessions, None),
             "a session jar holding only its program's exit runs no spyc to take the session"
         );
+        // #2225: one that doesn't answer in time, as a jar starved under load
+        // misses a describe's wait, says nothing: the session isn't taken, and
+        // every jar it names is left alone with it.
+        let jar = said("pid")
+            .and_then(|p| p.parse::<i32>().ok())
+            .and_then(rustix::process::Pid::from_raw)
+            .unwrap();
+        rustix::process::kill_process(jar, rustix::process::Signal::STOP).unwrap();
+        let judged = m.judge_in(Around {
+            sessions: &sessions,
+            own: None,
+            saved: None,
+            all: &[],
+        });
+        rustix::process::kill_process(jar, rustix::process::Signal::CONT).unwrap();
+        assert_eq!(
+            judged.taken, None,
+            "a session jar that didn't answer was taken to run its spyc: {judged:?}"
+        );
+        assert!(
+            judged.unanswered.contains(&socket)
+                && m.jar_sockets().all(|s| judged.unanswered.contains(s)),
+            "a session jar that didn't answer left a jar of the session to be taken: {judged:?}"
+        );
     }
 
     /// #1352's done-when, end to end on macOS, where launchd's start (pid 1)

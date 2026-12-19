@@ -302,6 +302,88 @@ fn a_panic_in_the_sessions_own_jar_is_a_crash_not_a_quit() {
     nothing_lost(&world, &before, "back after the session's spyc panicked");
 }
 
+/// #2225: `spyc -r` after the spyc in a session's own jar panicked, on a
+/// machine so loaded that the session's jars miss a describe's wait as the
+/// `-r` picker asks them. Each, the session's own jar lingering with its
+/// spyc's exit included, is stopped past that wait, as a starved jar is, and
+/// let on while the picker may still be asking. The restore takes back every
+/// tab's jar and starts nothing fresh: a jar slow to answer is asked again,
+/// never taken for one whose spyc runs, nor left out while it may answer.
+#[test]
+fn a_restore_on_a_loaded_machine_takes_back_jars_slow_to_answer() {
+    use rustix::process::{Pid, Signal, kill_process};
+    let _turn = Turn::take();
+    let world = World::new();
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let (mut a, before) = plain_with(&world, false, &[("SPYC_PANIC_AT", "tui.command")]);
+    a.type_keys(b"\x04");
+    assert!(a.exit().success(), "the ^d failed: {}", a.tail());
+    eventually(
+        "the session's jar runs its spyc",
+        || world.sessions().len() == 1 && pid_of(&world.sessions()[0], "program_pid").is_some(),
+        || format!("{:?}", world.sessions()),
+    );
+    let socket = world.sessions().remove(0);
+    let spyc = answered_pid(&socket, "program_pid");
+    let jars: Vec<PathBuf> = before.jars.keys().cloned().collect();
+    wait_owned(&world, &jars, spyc);
+    let terminal = Terminal::attach(&world, &socket);
+    eventually(
+        "the session's spyc draws on the attached terminal",
+        || terminal.text().contains("alpha-files.txt"),
+        || format!("{:?}", squeezed(&terminal.text())),
+    );
+    terminal.type_keys(b":panic-here\r");
+    eventually(
+        "every jar hears the session's crashed spyc go",
+        || jars.iter().all(|s| answered_owner(s).is_none()),
+        || format!("{:?}", squeezed(&terminal.text())),
+    );
+    nothing_lost(&world, &before, "the session's spyc panicked");
+    let saved = world.saved();
+    let pick = saved
+        .iter()
+        .filter(|m| !m.running() && jars.iter().all(|j| m.jars.contains(j)))
+        .max_by_key(|m| m.epoch)
+        .unwrap_or_else(|| panic!("no saved session names {jars:?}: {saved:?}"));
+    let slow: Vec<i32> = jars
+        .iter()
+        .chain([&socket])
+        .map(|j| answered_pid(j, "pid"))
+        .collect();
+    for &p in &slow {
+        kill_process(Pid::from_raw(p).unwrap(), Signal::STOP).unwrap();
+    }
+    let let_on = std::thread::spawn(move || {
+        std::thread::sleep(SLOW_JAR);
+        for p in slow {
+            let _ = kill_process(Pid::from_raw(p).unwrap(), Signal::CONT);
+        }
+    });
+    let home = world.home("restore-slow", TABS);
+    let r = Spyc::start(
+        &world,
+        Path::new(env!("CARGO_BIN_EXE_spyc")),
+        (&home, &world.root),
+        &["-r"],
+        None,
+    );
+    let mut number = None;
+    eventually(
+        &format!("the -r picker lists {}", pick.name),
+        || {
+            number = picker_number(&r.text(), &pick.name);
+            number.is_some()
+        },
+        || r.tail(),
+    );
+    r.type_keys(&[number.unwrap()]);
+    let_on.join().unwrap();
+    wait_owned(&world, &jars, r.pid());
+    settled(&world, r.pid(), &jars, &before);
+    nothing_lost(&world, &before, "back after a restore whose jars were slow to answer");
+}
+
 /// Every program a jar under `world` holds, with whether spyc `owner` owns
 /// that jar.
 fn held_programs(world: &World, owner: i32) -> Vec<(i32, bool)> {
