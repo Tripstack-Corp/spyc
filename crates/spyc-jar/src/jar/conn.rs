@@ -88,7 +88,7 @@ fn owner_leaves(shared: &Shared, id: u64, why: OwnerLeft) {
 }
 
 /// Set the pair `key` among the owner's, replacing any it had.
-fn set_info(st: &mut State, key: &str, value: &str) {
+pub(super) fn set_info(st: &mut State, key: &str, value: &str) {
     st.info.retain(|(k, _)| k != key);
     st.info.push((key.to_string(), value.to_string()));
 }

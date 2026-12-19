@@ -47,13 +47,20 @@ impl App {
             ]);
         }
         if let Some(capture) = &self.runtime.pending_capture {
-            capture.host.tell_jar(&[
-                ("is", "capture"),
-                ("command", &capture.cmd_display),
-                ("label", &capture.title),
-            ]);
+            capture
+                .host
+                .tell_jar(&capture_info(&capture.cmd_display, &capture.title));
         }
     }
+}
+
+/// What a `!` capture's jar holds: its start says so (#2230), and the loop
+/// tells it the same again.
+pub(super) const fn capture_info<'a>(
+    command: &'a str,
+    label: &'a str,
+) -> [(&'static str, &'a str); 3] {
+    [("is", "capture"), ("command", command), ("label", label)]
 }
 
 /// An agent's name as a saved session spells it.
