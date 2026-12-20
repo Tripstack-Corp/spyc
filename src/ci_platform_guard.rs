@@ -2,7 +2,8 @@
 //! macOS-only paths (the upgrade's holder, `getpeereid` and `LOCAL_PEERPID`,
 //! `SO_NOSIGPIPE`, sockets under `$TMPDIR`) are tested nowhere else in CI, so
 //! a workflow runs `make test` on a macOS runner on every version tag, by hand,
-//! and on each PR that changes the jar's code or its tests. Read as text: no
+//! and on each PR that changes the jar's code or its tests (until 3.0.0, every
+//! PR that changes Rust code or a Cargo file). Read as text: no
 //! YAML parser is a dependency, and the reading fails closed.
 
 use std::path::{Path, PathBuf};
