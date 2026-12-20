@@ -148,6 +148,8 @@ pub(super) struct Runtime {
     /// The SSH agent this spyc's tabs reach through their links: its
     /// terminal's (`pane::ssh_agent`).
     pub(super) ssh_agent: Option<std::path::PathBuf>,
+    /// The directory the tabs' agent links are in (`pane::ssh_agent::links_dir`).
+    pub(super) ssh_agent_links: Option<std::path::PathBuf>,
     /// The session's event log has a terminal attached that hasn't left.
     pub(super) terminal_noted: bool,
     /// A `^d` in spyc's own jar, for the loop to carry out with the terminal.
@@ -476,6 +478,16 @@ fn ssh_agent_here() -> Option<std::path::PathBuf> {
     }
 }
 
+/// The directory this spyc's tabs' agent links are in. Not a unit test's,
+/// for the reason [`ssh_agent_here`] gives.
+fn ssh_agent_links_here() -> Option<std::path::PathBuf> {
+    if cfg!(test) {
+        None
+    } else {
+        crate::pane::ssh_agent::links_dir()
+    }
+}
+
 impl Runtime {
     /// Build a fresh `Runtime` around `active`'s (empty) `ProjectRuntime`.
     /// `git_result_rx` / `git_worker_tx` / `mcp_cmd_rx` are the one real
@@ -499,6 +511,7 @@ impl Runtime {
             continues: std::sync::Arc::default(),
             continues_seen: 0,
             ssh_agent: ssh_agent_here(),
+            ssh_agent_links: ssh_agent_links_here(),
             terminal_noted: false,
             detach_pending: false,
             inputs_read: std::sync::Arc::default(),
