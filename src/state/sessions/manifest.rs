@@ -1453,7 +1453,7 @@ mod tests {
         host.sever_jar();
         std::mem::forget(host);
         let held = held_at(&start);
-        let _ = rustix::process::kill_process_group(program, rustix::process::Signal::KILL);
+        crate::test_jars::signal_program(program, rustix::process::Signal::KILL);
         crate::patience::until(
             "premise: the session jar holds its program's exit",
             Duration::from_millis(50),
@@ -1681,7 +1681,7 @@ mod tests {
         let (jar, program) = (pid("pid").unwrap(), pid("program_pid").unwrap());
         host.sever_jar();
         std::mem::forget(host);
-        let _ = rustix::process::kill_process_group(program, rustix::process::Signal::KILL);
+        crate::test_jars::signal_program(program, rustix::process::Signal::KILL);
         let _ = rustix::process::kill_process(jar, rustix::process::Signal::KILL);
         crate::patience::until(
             "premise: the session jar to go",
