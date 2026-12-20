@@ -120,10 +120,13 @@ fn a_remote_tab_runs_on_its_host_is_taken_back_and_its_agent_reaches_spyc() {
         );
         land(&mut app);
         let jar = tabs(&mut app).active().remote_jar().cloned();
+        let screen = tabs(&mut app)
+            .active()
+            .with_screen(crate::pane::engine::TerminalScreen::contents);
         assert_eq!(
             jar.as_ref().map(|j| j.host.as_str()),
             Some(HOST),
-            "the tab runs here: {:?}\n{}",
+            "the tab runs here: {:?}\n{screen}\n{}",
             app.flash_text(),
             ssh.said()
         );
@@ -135,7 +138,7 @@ fn a_remote_tab_runs_on_its_host_is_taken_back_and_its_agent_reaches_spyc() {
         });
         let line = std::fs::read_to_string(&said).unwrap();
         let (far_sock, pane) = line.trim().split_once(' ').expect("a socket and a tab");
-        assert_ne!(Some(PathBuf::from(far_sock)), Some(local.clone()), "a local socket there");
+        assert_ne!(Some(PathBuf::from(far_sock)), Some(local), "a local socket there");
         let (far_sock, pane) = (far_sock.to_string(), pane.to_string());
         let agent = std::thread::spawn(move || {
             let stream = UnixStream::connect(&far_sock).expect("the forward back");

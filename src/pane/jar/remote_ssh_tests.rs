@@ -5,7 +5,7 @@
 //! jobs it fails instead.
 
 #[path = "../../../tests/common/ssh_host.rs"]
-pub(crate) mod ssh_host;
+pub mod ssh_host;
 
 use std::path::Path;
 use std::sync::Arc;

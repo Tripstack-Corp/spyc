@@ -799,7 +799,7 @@ mod tests;
 
 #[cfg(test)]
 #[path = "remote_ssh_tests.rs"]
-pub(crate) mod ssh_tests;
+pub mod ssh_tests;
 
 #[cfg(test)]
 #[path = "remote_live_tests.rs"]
