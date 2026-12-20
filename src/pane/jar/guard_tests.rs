@@ -612,9 +612,9 @@ fn the_protocols_kinds_table_is_the_jars_kinds() {
     let table: BTreeMap<u8, String> = table_after(&doc, "### The rest of version 1")
         .into_iter()
         .map(|cells| {
-            let number = cells[0]
-                .parse()
-                .unwrap_or_else(|e| panic!("a kinds row whose number doesn't read: {cells:?}: {e}"));
+            let number = cells[0].parse().unwrap_or_else(|e| {
+                panic!("a kinds row whose number doesn't read: {cells:?}: {e}")
+            });
             (number, cells[1].to_string())
         })
         .collect();
@@ -654,9 +654,9 @@ fn the_protocols_reason_table_is_the_jars_reasons() {
     let table: BTreeSet<u16> = table_after(&doc, "- **`refused`:**")
         .into_iter()
         .map(|cells| {
-            cells[0]
-                .parse()
-                .unwrap_or_else(|e| panic!("a reason row whose number doesn't read: {cells:?}: {e}"))
+            cells[0].parse().unwrap_or_else(|e| {
+                panic!("a reason row whose number doesn't read: {cells:?}: {e}")
+            })
         })
         .collect();
     assert_eq!(
