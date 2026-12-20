@@ -399,12 +399,16 @@ impl Master {
         }
     }
 
-    /// Whether the master answers `-O check`.
+    /// Whether the master answers `-O check`. ssh won't go to the
+    /// background with no command to run, so a user's
+    /// `ForkAfterAuthentication yes` would fail the check: it takes
+    /// `ForkAfterAuthentication=no`, as the master does.
     fn check(&self, ssh: &Ssh) -> bool {
         let mut command = ssh.base_command();
         command
             .arg("-S")
             .arg(as_ssh_path(&self.control))
+            .args(["-o", "ForkAfterAuthentication=no"])
             .args(["-O", "check"])
             .arg(&self.alias)
             .stdout(Stdio::null())
