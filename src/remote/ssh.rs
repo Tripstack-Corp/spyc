@@ -4,8 +4,10 @@
 //! A host's connection is a master, `ssh -N -o ControlMaster=yes`, whose
 //! control socket is `<runtime>/spyc/ssh/<hash>`, the hash of the host's
 //! name and this spyc's pid, so two spycs never share one. Every helper
-//! command runs through it (`ssh -S <socket>`) with `ProxyCommand=false`:
-//! with the master gone, a helper fails rather than logging in again. Its
+//! command runs through it (`ssh -S <socket>`) with [`HELPER_OPTIONS`]:
+//! `ProxyCommand=false`, so with the master gone a helper fails rather than
+//! logging in again, and no terminal and no `RemoteCommand` whatever the
+//! user's ssh configuration says. Its
 //! keepalive (`ServerAliveInterval`) ends a master whose link stalled, and
 //! a helper through it with it.
 //!
@@ -131,14 +133,36 @@ pub struct Ran {
     pub err: String,
 }
 
+/// The options of every `ssh` spyc runs through a host's master.
+///
+/// `ProxyCommand=false`: with the master gone, it fails rather than logging
+/// in again. `BatchMode`: it never asks. `-T` and `-e none`: no terminal
+/// and no escape character, whatever the user's configuration asks
+/// (`RequestTTY force` would put a terminal's line discipline between spyc
+/// and the far side). `RemoteCommand=none`: the command spyc gives runs,
+/// not the configuration's.
+pub const HELPER_OPTIONS: [&str; 11] = [
+    "-T",
+    "-e",
+    "none",
+    "-o",
+    "ControlMaster=no",
+    "-o",
+    "ProxyCommand=false",
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "RemoteCommand=none",
+];
+
 /// How to run `ssh` through a host's master, for what later runs on the
 /// far side (a jar's start, a forward, a probe).
 ///
 /// `ssh` as spyc runs it (program, leading arguments, environment), the
 /// master's control socket (`None`: the ssh configuration's `ControlPath`)
-/// and the host's alias. A call through it goes as
-/// `ssh -S <control> -o ControlMaster=no -o ProxyCommand=false -o BatchMode=yes <alias> …`,
-/// so with the master gone it fails rather than logging in again.
+/// and the host's alias. Its `args` end with [`HELPER_OPTIONS`], so every
+/// command built from it takes them; [`Link::command`] builds one:
+/// `ssh <args> -S <control> <alias> …`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Link {
     pub program: PathBuf,
@@ -146,6 +170,27 @@ pub struct Link {
     pub env: Vec<(OsString, Option<OsString>)>,
     pub control: Option<PathBuf>,
     pub alias: String,
+}
+
+impl Link {
+    /// `ssh` through the master, its arguments (which hold
+    /// [`HELPER_OPTIONS`]) first, to the alias, its standard input
+    /// `/dev/null`: the caller adds the far command.
+    pub fn command(&self) -> Command {
+        let mut command = Command::new(&self.program);
+        command.args(&self.args).stdin(Stdio::null());
+        for (key, value) in &self.env {
+            match value {
+                Some(v) => command.env(key, v),
+                None => command.env_remove(key),
+            };
+        }
+        if let Some(control) = &self.control {
+            command.arg("-S").arg(control);
+        }
+        command.arg(&self.alias);
+        command
+    }
 }
 
 /// One host's master: its alias, its control socket, its process and what
@@ -171,7 +216,7 @@ impl Master {
             .map_err(|e| Failure::Other(format!("a file for ssh: {e}")))?;
         let mut command = ssh.command();
         command
-            .arg("-N")
+            .args(["-N", "-T", "-o", "RemoteCommand=none"])
             .args(["-o", "ControlMaster=yes", "-o", "ControlPersist=no"])
             .arg("-o")
             .arg(format!("ControlPath={}", control.display()))
@@ -232,11 +277,17 @@ impl Master {
             .is_ok_and(|s| s.success())
     }
 
-    /// How to run `ssh` through this master.
+    /// How to run `ssh` through this master: `ssh`'s own arguments, then
+    /// [`HELPER_OPTIONS`].
     pub fn link(&self, ssh: &Ssh) -> Link {
         Link {
             program: ssh.program.clone(),
-            args: ssh.args.clone(),
+            args: ssh
+                .args
+                .iter()
+                .cloned()
+                .chain(HELPER_OPTIONS.iter().map(OsString::from))
+                .collect(),
             env: ssh.env.clone(),
             control: Some(self.control.clone()),
             alias: self.alias.clone(),
@@ -308,13 +359,8 @@ impl Master {
         };
         let (mut out, out_theirs, mut err, err_theirs) =
             io().map_err(|e| Failure::Other(format!("files for ssh: {e}")))?;
-        let mut command = ssh.command();
+        let mut command = self.link(ssh).command();
         command
-            .arg("-S")
-            .arg(&self.control)
-            .args(["-o", "ControlMaster=no", "-o", "ProxyCommand=false"])
-            .args(["-o", "BatchMode=yes"])
-            .arg(&self.alias)
             .arg(format!("exec /bin/sh -c '{script}'"))
             .stdout(out_theirs)
             .stderr(err_theirs);

@@ -563,7 +563,8 @@ have written is replaced with this build's, and a directory of spyc's that other
 write is made yours alone first.
 
 spyc reads no ssh configuration or key itself: the alias goes to `ssh` as written, so
-`~/.ssh/config` decides the user, port and jump hosts. Only your own config files may name a
+`~/.ssh/config` decides the user, port and jump hosts. A `RequestTTY` or `RemoteCommand`
+there is for your own logins: spyc's commands take no terminal and run as spyc gives them. Only your own config files may name a
 host; a repository's `.spycrc.toml` that does is ignored with a warning.
 
 ## Quick Select — labelled overlay picker
