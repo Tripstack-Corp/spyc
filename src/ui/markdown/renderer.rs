@@ -17,7 +17,7 @@ use super::{
     heading_depth,
 };
 use crate::ui::theme::Theme;
-use crate::ui::wrap::word_wrap_ranges;
+use crate::ui::wrap::{word_wrap_ranges, word_wrap_ranges_first};
 
 impl<'t> Renderer<'t> {
     pub(super) fn new(theme: &'t Theme, table_width_hint: Option<usize>) -> Self {
@@ -42,6 +42,7 @@ impl<'t> Renderer<'t> {
             just_started_item: false,
             table_width,
             prose_width,
+            first_row_reserve: 0,
             mermaid_blocks: Vec::new(),
             headings: Vec::new(),
             open_heading: None,
@@ -107,7 +108,20 @@ impl<'t> Renderer<'t> {
             return;
         }
         let plain: String = spans.iter().map(|s| s.content.as_ref()).collect();
-        let ranges = word_wrap_ranges(&plain, wrap_w);
+        // The reserve is for the document's first row of text: a block that
+        // drew rows before this one (a code block, a table) took that place.
+        let reserve = std::mem::take(&mut self.first_row_reserve);
+        let first_row = reserve > 0
+            && self
+                .lines
+                .iter()
+                .all(|l| l.spans.iter().all(|s| s.content.trim().is_empty()));
+        let ranges = if first_row {
+            let first_w = wrap_w.saturating_sub(reserve).max(1);
+            word_wrap_ranges_first(&plain, first_w, wrap_w)
+        } else {
+            word_wrap_ranges(&plain, wrap_w)
+        };
         for (piece_idx, (start, end)) in ranges.into_iter().enumerate() {
             let chunk_spans = slice_spans(&spans, start, end);
             let mut row: Vec<Span<'static>> = Vec::new();
