@@ -51,6 +51,8 @@ pub enum FileOp {
         use_inventory: bool,
         inventory_ids: Vec<String>,
         paths: Vec<PathBuf>,
+        /// How a remote tab's host names the files; `None` for a local tab.
+        labels: Option<Box<super::remote_files::PipeLabels>>,
     },
     /// Restore a git-deleted file back into the worktree from the index/HEAD
     /// (in-process gix). `rela_path` is repo-relative; the op writes the blob
@@ -325,63 +327,69 @@ pub fn run_file_op(op: FileOp) -> FileOutcome {
             use_inventory,
             inventory_ids,
             paths,
-        } => {
-            let mut payload = String::new();
-            let mut count = 0usize;
-            let mut skipped = 0usize;
+            labels,
+        } => pipe_content(use_inventory, &inventory_ids, &paths, labels.as_deref()),
+    }
+}
 
-            if use_inventory {
-                let inv = Inventory::load();
-                for id in &inventory_ids {
-                    if let Some(item) = inv.items().find(|i| &i.id == id) {
-                        if let Some(bytes) = inv.read_content(id) {
-                            if let Ok(text) = String::from_utf8(bytes) {
-                                if !payload.is_empty() {
-                                    payload.push('\n');
-                                }
-                                let _ = write!(
-                                    payload,
-                                    "[file: {}]\n{}",
-                                    item.orig_path.display(),
-                                    text
-                                );
-                                count += 1;
-                            } else {
-                                skipped += 1;
-                            }
-                        } else {
-                            skipped += 1;
+/// `^a P` / `^a i`: the files' text, each under a `[file: …]` label, as one
+/// bracketed paste. `labels` names them for a remote tab's host.
+fn pipe_content(
+    use_inventory: bool,
+    inventory_ids: &[String],
+    paths: &[PathBuf],
+    labels: Option<&super::remote_files::PipeLabels>,
+) -> FileOutcome {
+    let label = |p: &Path| labels.map_or_else(|| p.display().to_string(), |l| l.label(p));
+    let mut payload = String::new();
+    let mut count = 0usize;
+    let mut skipped = 0usize;
+
+    if use_inventory {
+        let inv = Inventory::load();
+        for id in inventory_ids {
+            if let Some(item) = inv.items().find(|i| &i.id == id) {
+                if let Some(bytes) = inv.read_content(id) {
+                    if let Ok(text) = String::from_utf8(bytes) {
+                        if !payload.is_empty() {
+                            payload.push('\n');
                         }
-                    }
-                }
-            } else {
-                for path in &paths {
-                    let Ok(contents) = std::fs::read_to_string(path) else {
+                        let _ = write!(payload, "[file: {}]\n{}", label(&item.orig_path), text);
+                        count += 1;
+                    } else {
                         skipped += 1;
-                        continue;
-                    };
-                    if !payload.is_empty() {
-                        payload.push('\n');
                     }
-                    let _ = write!(payload, "[file: {}]\n{}", path.display(), contents);
-                    count += 1;
+                } else {
+                    skipped += 1;
                 }
-            }
-
-            let mut buf = Vec::new();
-            if count > 0 {
-                // Send as bracketed paste so it arrives as a single block.
-                buf.reserve(payload.len() + 12);
-                buf.extend_from_slice(b"\x1b[200~");
-                buf.extend_from_slice(payload.as_bytes());
-                buf.extend_from_slice(b"\x1b[201~");
-            }
-            FileOutcome::PipedContent {
-                payload: buf,
-                count,
-                skipped,
             }
         }
+    } else {
+        for path in paths {
+            let Ok(contents) = std::fs::read_to_string(path) else {
+                skipped += 1;
+                continue;
+            };
+            if !payload.is_empty() {
+                payload.push('\n');
+            }
+            let _ = write!(payload, "[file: {}]\n{}", label(path), contents);
+            count += 1;
+        }
+    }
+
+    let mut buf = Vec::new();
+    if count > 0 {
+        // Send as bracketed paste so it arrives as a single block.
+        buf.reserve(payload.len() + 12);
+        buf.extend_from_slice(b"\x1b[200~");
+        buf.extend_from_slice(payload.as_bytes());
+        buf.extend_from_slice(b"\x1b[201~");
+    }
+    FileOutcome::PipedContent {
+        payload: buf,
+        count,
+        skipped,
     }
 }
 
@@ -762,6 +770,7 @@ mod tests {
             use_inventory: false,
             inventory_ids: Vec::new(),
             paths: vec![a, missing],
+            labels: None,
         });
         let FileOutcome::PipedContent {
             payload,
@@ -786,6 +795,7 @@ mod tests {
             use_inventory: false,
             inventory_ids: Vec::new(),
             paths: vec![missing],
+            labels: None,
         });
         let FileOutcome::PipedContent {
             payload,

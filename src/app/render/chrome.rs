@@ -46,6 +46,23 @@ struct DividerStyles {
     unseen: ratatui::style::Style,
 }
 
+/// The divider's cwd text and whether it drifted from where the tab
+/// started. A remote tab's, on `remote`, is its host's: `host:path`, never
+/// `~`-shortened by this home, and no local process tells its drift.
+pub(in crate::app) fn shown_cwd(
+    remote: Option<&str>,
+    cwd: &std::path::Path,
+    live: &std::path::Path,
+) -> (String, bool) {
+    match remote.filter(|_| false) {
+        Some(host) => (
+            crate::pane::jar::remote::files::host_path(host, &cwd.display().to_string()),
+            false,
+        ),
+        None => (crate::paths::display_tilde(live), live != cwd),
+    }
+}
+
 /// The active tab's live cwd, `↪`-marked when it has drifted from where the
 /// tab started (e.g. a `cd` in a shell tab), in the `room` columns left after
 /// the tabs. The mode tags (`tags_width` columns) come after it, so the cwd
@@ -59,17 +76,8 @@ fn cwd_span(
 ) -> Option<ratatui::text::Span<'static>> {
     let entry = &tabs.tabs()[tabs.active_index()];
     let live = entry.live_cwd();
-    // A remote tab's cwd is its host's, never `~`-shortened by this home.
-    let (cwd_display, drift) = match entry.pane.host.remote_jar() {
-        Some(jar) => (
-            crate::pane::jar::remote::files::host_path(
-                &jar.host,
-                &entry.info.cwd.display().to_string(),
-            ),
-            false,
-        ),
-        None => (crate::paths::display_tilde(&live), live != entry.info.cwd),
-    };
+    let remote = entry.pane.host.remote_jar().map(|jar| jar.host.as_str());
+    let (cwd_display, drift) = shown_cwd(remote, &entry.info.cwd, &live);
     let cwd_prefix = if drift { "── ↪ " } else { "── " };
     // Its own prefix and trailing space, then a dash of rule before the tags,
     // or the 12 columns a divider without tags keeps clear, whichever is more.

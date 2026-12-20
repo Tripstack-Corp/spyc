@@ -158,6 +158,7 @@ impl App {
             use_inventory,
             inventory_ids,
             paths,
+            labels: None,
         })]
     }
 

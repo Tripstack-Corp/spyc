@@ -306,3 +306,103 @@ fn a_landed_look_navigates_locally_or_says_what_failed() {
     app.apply_remote_files();
     assert_eq!(app.flash_text(), Some("buildbox: no connection to ask"));
 }
+
+/// `^a P` and `^a i` in a remote tab label a file by what the host can use:
+/// its far path through the map, else `host:path` naming this machine; a
+/// copy taken from a remote view keeps its `host:path`.
+#[test]
+fn a_piped_files_label_names_where_the_remote_program_finds_it() {
+    let here = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(here.path().join("repo")).unwrap();
+    let mapped = here.path().join("repo/a.txt");
+    let unmapped = here.path().join("notes.txt");
+    std::fs::write(&mapped, "mapped text").unwrap();
+    std::fs::write(&unmapped, "local text").unwrap();
+    let labels = PipeLabels {
+        here: "laptop".into(),
+        map: PathMap::new([("/home/me/repo", here.path().join("repo").to_str().unwrap())]),
+    };
+    assert_eq!(labels.label(&mapped), "/home/me/repo/a.txt");
+    assert_eq!(
+        labels.label(&unmapped),
+        format!("laptop:{}", unmapped.display())
+    );
+    assert_eq!(
+        labels.label(Path::new("buildbox:/srv/a.rs")),
+        "buildbox:/srv/a.rs"
+    );
+    let out = crate::app::file_ops::run_file_op(crate::app::file_ops::FileOp::PipeContent {
+        use_inventory: false,
+        inventory_ids: Vec::new(),
+        paths: vec![mapped, unmapped.clone()],
+        labels: Some(Box::new(labels)),
+    });
+    let crate::app::file_ops::FileOutcome::PipedContent { payload, .. } = out else {
+        panic!("not piped");
+    };
+    let text = String::from_utf8_lossy(&payload);
+    assert!(
+        text.contains("[file: /home/me/repo/a.txt]\nmapped text"),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!(
+            "[file: laptop:{}]\nlocal text",
+            unmapped.display()
+        )),
+        "{text}"
+    );
+}
+
+/// The divider shows a remote tab's cwd as `host:path`, never shortened by
+/// this home and never marked as drifted; a local tab's as before.
+#[test]
+fn the_divider_names_a_remote_tabs_cwd_as_host_and_path() {
+    let home = crate::paths::expand("~");
+    let far = home.join("src/app");
+    assert_eq!(
+        crate::app::render::chrome::shown_cwd(Some("buildbox"), &far, Path::new("/elsewhere")),
+        (format!("buildbox:{}", far.display()), false)
+    );
+    let (local, drift) = crate::app::render::chrome::shown_cwd(None, &far, Path::new("/elsewhere"));
+    assert_eq!(local, "/elsewhere");
+    assert!(drift);
+}
+
+/// Hosts that hand out one far side.
+struct OneHost(Arc<FarDir>);
+
+impl Hosts for OneHost {
+    fn files(&self, host: &str) -> Option<Arc<dyn FarFiles>> {
+        (host == "buildbox").then(|| Arc::clone(&self.0) as Arc<dyn FarFiles>)
+    }
+}
+
+/// `J`'s `host:path` for a connected host opens the far file as a remote
+/// view; a host spyc has no connection to is a local jump, as before.
+#[test]
+fn j_on_host_and_path_opens_the_far_file_as_a_remote_view() {
+    let tree = far_tree();
+    let far = Arc::new(FarDir::new(tree.path()));
+    let mut app = App::test_app(std::env::temp_dir());
+    app.runtime.project_mut().remote_files.hosts = Some(Arc::new(OneHost(Arc::clone(&far))));
+    let file = tree.path().join("src/main.rs");
+    assert!(!app.jump_to_far(&format!("elsewhere:{}", file.display())));
+    assert!(!app.jump_to_far("buildbox:relative/path"));
+    assert!(app.jump_to_far(&format!("buildbox:{}", file.display())));
+    let landed = &mut app.runtime.project_mut().remote_files.landed;
+    assert!(
+        landed.wait(std::time::Duration::from_secs(30)),
+        "the worker never landed"
+    );
+    app.apply_remote_files();
+    let pager = app.view.project().pager.as_ref().expect("a remote view");
+    assert!(
+        pager
+            .title
+            .starts_with(&format!("buildbox:{}", file.display())),
+        "{}",
+        pager.title
+    );
+    assert!(pager.remote.is_some());
+}

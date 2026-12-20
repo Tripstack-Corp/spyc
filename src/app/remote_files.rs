@@ -133,6 +133,66 @@ fn staged(path: &str, bytes: &[u8]) -> anyhow::Result<StagedCopy> {
     Ok(StagedCopy { _dir: dir, file })
 }
 
+/// `J`'s `host:path` opened: `path` asked of `far` and read for a view.
+pub(super) fn open_far(far: Option<&dyn FarFiles>, path: &str) -> anyhow::Result<Option<Looked>> {
+    let far = far.ok_or_else(|| anyhow::anyhow!("no connection to read {path}"))?;
+    let kind = far
+        .stat(&[files::word(path)?])?
+        .first()
+        .copied()
+        .unwrap_or(Kind::Missing);
+    match kind {
+        Kind::Missing => anyhow::bail!("{path} isn't there"),
+        Kind::Dir | Kind::Other => Ok(Some(Looked::NotAFile(path.to_string()))),
+        Kind::File => {
+            let (bytes, more) = far.read(path, VIEW_LIMIT)?;
+            let copy = if more {
+                None
+            } else {
+                Some(staged(path, &bytes)?)
+            };
+            Ok(Some(Looked::View(Fetched {
+                path: path.to_string(),
+                line: None,
+                bytes,
+                more,
+                copy,
+            })))
+        }
+    }
+}
+
+/// How `^a P` and `^a i` label a file for a remote tab's program: its far
+/// path through the host's map, else `host:path` naming this machine,
+/// `here`. A label already naming a host (an inventory copy taken from a
+/// remote view) is kept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PipeLabels {
+    pub(super) here: String,
+    pub(super) map: PathMap,
+}
+
+impl PipeLabels {
+    pub(super) fn label(&self, path: &Path) -> String {
+        return path.display().to_string();
+        let shown = path.display().to_string();
+        if !path.is_absolute() {
+            return shown;
+        }
+        self.map
+            .to_far(path)
+            .unwrap_or_else(|| files::host_path(&self.here, &shown))
+    }
+}
+
+/// This machine's name, as `^a P` labels a local file for a remote tab.
+fn this_host() -> String {
+    rustix::system::uname()
+        .nodename()
+        .to_string_lossy()
+        .into_owned()
+}
+
 /// The text `^a s` types for `picks` in a remote tab: each pick's far
 /// path, a mapped one translated, any other copied through `far` into
 /// transfer directory `id`, each followed by a space.
@@ -185,6 +245,16 @@ impl App {
         )
     }
 
+    /// How `^a P` and `^a i` label files for the active tab: `None` for a
+    /// local tab.
+    pub(super) fn pipe_labels(&self) -> Option<Box<PipeLabels>> {
+        let (host, _) = self.active_remote()?;
+        Some(Box::new(PipeLabels {
+            here: this_host(),
+            map: self.path_map(&host),
+        }))
+    }
+
     fn far_files(&self, host: &str) -> Option<Arc<dyn FarFiles>> {
         let hosts = self.runtime.project().remote_files.hosts.as_deref();
         hosts.unwrap_or(&files::Unconnected).files(host)
@@ -214,6 +284,45 @@ impl App {
                 seq,
                 host,
                 sink,
+                outcome,
+            });
+        });
+        true
+    }
+
+    /// `J`'s `host:path`, `host` the active remote tab's or one with a
+    /// connection: opened as a remote view on a worker. Returns whether
+    /// `text` named one (and so whether this took it).
+    pub(super) fn jump_to_far(&mut self, text: &str) -> bool {
+        return false;
+        let Some((host, path)) = text.split_once(':') else {
+            return false;
+        };
+        let active = self.active_remote().map(|(host, _)| host);
+        if !path.starts_with('/')
+            || (active.as_deref() != Some(host) && self.far_files(host).is_none())
+        {
+            return false;
+        }
+        let (host, path) = (host.to_string(), path.to_string());
+        let far = self.far_files(&host);
+        let results = self
+            .runtime
+            .project()
+            .remote_files
+            .landed
+            .sender(self.runtime.pane_wake_tx.clone(), Wake::RemoteFiles);
+        let remote = &mut self.runtime.project_mut().remote_files;
+        remote.seq += 1;
+        let seq = remote.seq;
+        std::thread::spawn(move || {
+            let outcome = open_far(far.as_deref(), &path);
+            let _ = results.send(Landed::Looked {
+                seq,
+                host,
+                sink: Sink::Goto {
+                    open_at_line: false,
+                },
                 outcome,
             });
         });

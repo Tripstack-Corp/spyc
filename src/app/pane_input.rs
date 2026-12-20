@@ -554,6 +554,7 @@ mod tests {
                     use_inventory: false,
                     inventory_ids: vec![],
                     paths: vec![source],
+                    labels: None,
                 });
             let FileOutcome::PipedContent { payload, .. } = &outcome else {
                 panic!("pipe outcome");

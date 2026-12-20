@@ -28,7 +28,7 @@ use super::{App, FrameLayout, state};
 
 mod activity_hud;
 pub(super) mod agent_hud;
-mod chrome;
+pub(super) mod chrome;
 #[cfg(test)]
 mod dim_tests;
 #[cfg(test)]

@@ -790,10 +790,12 @@ pub fn rewrite_paths(effect: Effect, staged: &HashMap<PathBuf, PathBuf>) -> Effe
             use_inventory,
             inventory_ids,
             paths,
+            labels,
         }) => Effect::FileOp(FileOp::PipeContent {
             use_inventory,
             inventory_ids,
             paths: map_all(&paths),
+            labels,
         }),
         Effect::FileOp(FileOp::LongList { paths, title }) => Effect::FileOp(FileOp::LongList {
             paths: map_all(&paths),
@@ -1276,6 +1278,7 @@ mod tests {
                 use_inventory: true,
                 inventory_ids: vec!["id-1".to_string()],
                 paths: vec![],
+                labels: None,
             }),
             &staged,
         );
