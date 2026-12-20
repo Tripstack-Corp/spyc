@@ -90,6 +90,15 @@ impl Binding {
             Self::Agy(b) => b.generation,
         }
     }
+
+    /// The tab whose session this follows.
+    pub fn pane_id(&self) -> &str {
+        match self {
+            Self::Codex(b) => &b.pane_id,
+            Self::Claude(b) => &b.pane_id,
+            Self::Agy(b) => &b.pane_id,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

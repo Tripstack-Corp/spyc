@@ -15,7 +15,7 @@ use crossterm::event::KeyEvent;
 
 use crate::app::{App, Effect, image_ops};
 
-/// The inputs `should_capture` needs, lifted off the live tab so the decision
+/// The inputs [`capture`] needs, lifted off the live tab so the decision
 /// is testable without a pty. `Copy` — same shape as `route.rs`'s snapshot.
 #[derive(Clone, Copy, Debug)]
 pub struct PasteSnapshot {
@@ -25,32 +25,76 @@ pub struct PasteSnapshot {
     /// Whether the user has left the capture enabled (`[pane]
     /// preview_pasted_images`).
     pub enabled: bool,
+    /// Whether the tab's program runs on another host (#2182).
+    pub remote: bool,
 }
 
-/// Whether `key` is the focused agent's image-paste key, and spyc should
-/// therefore read the clipboard alongside forwarding it.
+/// What spyc does with an agent's paste key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Capture {
+    /// Nothing: the key only forwards.
+    None,
+    /// Read the clipboard alongside forwarding the key: the agent reads the
+    /// same clipboard itself.
+    Alongside,
+    /// Read the clipboard *instead of* forwarding the key, push the image to
+    /// the tab's host and type its path there: a remote agent's own
+    /// clipboard read finds nothing on a headless host. Whatever
+    /// `preview_pasted_images` says, as the paste itself depends on it.
+    Instead,
+}
+
+/// What `key` asks of spyc in the focused tab: whether it is the agent's
+/// image-paste key, and so whether spyc reads the clipboard alongside
+/// forwarding it, or in its place.
 ///
 /// Compares code *and* modifiers: `v` and `^v` are different keystrokes, and
 /// matching on the code alone would fire the capture on every letter `v` the
 /// user types into a prompt.
-pub fn should_capture(snap: PasteSnapshot, key: KeyEvent) -> bool {
-    if !snap.enabled {
-        return false;
-    }
-    snap.paste_keys
+pub fn capture(snap: PasteSnapshot, key: KeyEvent) -> Capture {
+    let paste = snap
+        .paste_keys
         .iter()
-        .any(|k| k.code == key.code && k.modifiers == key.modifiers)
+        .any(|k| k.code == key.code && k.modifiers == key.modifiers);
+    match (paste, snap.remote, snap.enabled) {
+        (false, _, _) | (true, false, false) => Capture::None,
+        (true, true, _) => Capture::Alongside,
+        (true, false, true) => Capture::Alongside,
+    }
 }
 
 impl App {
+    /// A key for the focused tab: forwarded, with the clipboard captured
+    /// alongside when it is the agent's paste key, or in its place for a
+    /// remote agent.
+    pub(crate) fn forward_pane_key(&mut self, key: KeyEvent) -> Vec<Effect> {
+        // The agent reads the system clipboard itself on its paste key
+        // (the terminal can't carry image bytes), so this is spyc's one
+        // chance to keep a copy of what it just took. Purely additive:
+        // the key still forwards below, unmodified.
+        let (capture, how) = self.plan_clipboard_capture(key);
+        // A remote agent's paste key isn't forwarded: spyc pastes the
+        // image's far path in its place (`remote_agent`).
+        if how == Capture::Instead {
+            return capture;
+        }
+        // Commit prompt tracking only after the input queue accepts it.
+        // Clipboard capture rides alongside the key forward, which the
+        // Claude vim `Esc` guard may drop (`esc_guard`).
+        let mut effects = self.send_pane_key(key);
+        effects.extend(capture);
+        effects
+    }
+
     /// The capture effect for `key`, if it's the focused agent's paste key.
     /// Empty otherwise — the common case, and cheap: no clipboard access
     /// happens here, only on the worker the effect spawns.
-    pub(crate) fn plan_clipboard_capture(&self, key: KeyEvent) -> Vec<Effect> {
+    pub(crate) fn plan_clipboard_capture(&self, key: KeyEvent) -> (Vec<Effect>, Capture) {
         let Some(tabs) = self.runtime.project().pane_tabs.as_ref() else {
-            return Vec::new();
+            return (Vec::new(), Capture::None);
         };
         let info = tabs.active_info();
+        let host = self.active_far_host();
         let snap = PasteSnapshot {
             paste_keys: info.agent().image_paste_keys(),
             enabled: self
@@ -59,23 +103,25 @@ impl App {
                 .config
                 .pane
                 .preview_pasted_images,
+            remote: host.is_some(),
         };
-        if !should_capture(snap, key) {
-            return Vec::new();
+        let how = capture(snap, key);
+        if how == Capture::None {
+            return (Vec::new(), how);
         }
-        vec![Effect::CaptureClipboardImage(
-            image_ops::ClipboardCaptureOp {
-                tab_id: info.id.clone(),
-                epoch: self
-                    .state
-                    .active_project()
-                    .pane
-                    .image_capture_epochs
-                    .get(&info.id)
-                    .copied()
-                    .unwrap_or(0),
-            },
-        )]
+        let op = image_ops::ClipboardCaptureOp {
+            tab_id: info.id.clone(),
+            epoch: self
+                .state
+                .active_project()
+                .pane
+                .image_capture_epochs
+                .get(&info.id)
+                .copied()
+                .unwrap_or(0),
+            far: host,
+        };
+        (vec![Effect::CaptureClipboardImage(op)], how)
     }
 
     /// Drop the focused tab's uncommitted images — its prompt was submitted, so
@@ -111,6 +157,10 @@ mod tests {
     use super::*;
     use crossterm::event::{KeyCode, KeyModifiers};
 
+    fn should_capture(snap: PasteSnapshot, key: KeyEvent) -> bool {
+        capture(snap, key) != Capture::None
+    }
+
     fn ctrl_v() -> KeyEvent {
         KeyEvent::new(KeyCode::Char('v'), KeyModifiers::CONTROL)
     }
@@ -119,7 +169,33 @@ mod tests {
         PasteSnapshot {
             paste_keys,
             enabled,
+            remote: false,
         }
+    }
+
+    fn remote(paste_keys: &'static [KeyEvent], enabled: bool) -> PasteSnapshot {
+        PasteSnapshot {
+            remote: true,
+            ..snap(paste_keys, enabled)
+        }
+    }
+
+    /// A remote agent's own clipboard read finds nothing on a headless host,
+    /// so spyc pastes in place of the key, whatever the preview switch says.
+    #[test]
+    fn a_remote_agents_paste_key_is_captured_in_its_place() {
+        let claude = crate::agent::detect("claude").image_paste_keys();
+        assert_eq!(capture(remote(claude, true), ctrl_v()), Capture::Instead);
+        assert_eq!(capture(remote(claude, false), ctrl_v()), Capture::Instead);
+        assert_eq!(capture(snap(claude, true), ctrl_v()), Capture::Alongside);
+        let plain_v = KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE);
+        assert_eq!(capture(remote(claude, true), plain_v), Capture::None);
+    }
+
+    /// A remote shell's `^v` is readline's quoted-insert: it forwards.
+    #[test]
+    fn a_remote_tab_with_no_paste_key_forwards_it() {
+        assert_eq!(capture(remote(&[], true), ctrl_v()), Capture::None);
     }
 
     #[test]

@@ -578,6 +578,7 @@ mod projects_reopen;
 mod projects_switcher;
 mod prompt_nudge;
 mod prompt_templates;
+mod remote_agent;
 mod restart_resume;
 mod second_commander;
 mod send_selection;

@@ -111,8 +111,10 @@ impl App {
         if binding.as_ref() != self.state.active_project().pane.agent_hud.binding.as_ref() {
             return;
         }
-        self.runtime.agent_hud = binding
-            .map(|binding| collector::Collector::start(binding, self.runtime.pane_wake_tx.clone()));
+        let far = binding.as_ref().and_then(|b| self.far_host_of(b.pane_id()));
+        self.runtime.agent_hud = binding.map(|binding| {
+            collector::Collector::start(binding, far, self.runtime.pane_wake_tx.clone())
+        });
     }
 
     pub(super) fn apply_agent_hud_updates(&mut self) -> bool {

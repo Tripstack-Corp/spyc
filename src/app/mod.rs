@@ -193,6 +193,7 @@ mod recently_closed;
 mod remote_host;
 mod remote_wiring;
 mod remote_files;
+mod remote_agent;
 mod render;
 mod route;
 mod run;

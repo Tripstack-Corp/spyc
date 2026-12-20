@@ -25,6 +25,8 @@ enum Subscription {
     Codex(codex_metrics::watch::Subscription),
     Claude(Box<ClaudeFeeds>),
     Agy(agy_metrics::watch::Subscription),
+    /// A remote Claude Code session, followed through its host.
+    Far(Box<crate::app::remote_agent::FarHud>),
 }
 
 /// A Claude Code session's three feeds, its transcript, the subagents it runs
@@ -95,6 +97,7 @@ impl Subscription {
             Self::Codex(s) => s.take().map(|u| Update::Codex(Box::new(u))),
             Self::Claude(feeds) => feeds.take(),
             Self::Agy(s) => s.take().map(|u| Update::Agy(Box::new(u))),
+            Self::Far(s) => s.take().map(|u| Update::Claude(Box::new(u))),
         }
     }
 
@@ -103,6 +106,7 @@ impl Subscription {
             Self::Codex(s) => s.work(),
             Self::Claude(feeds) => feeds.transcript.work(),
             Self::Agy(s) => s.work(),
+            Self::Far(s) => s.work(),
         }
     }
 }
@@ -116,12 +120,25 @@ pub(in crate::app) struct Collector {
 }
 
 impl Collector {
-    pub(super) fn start(binding: Binding, wake: Option<mpsc::Sender<Message>>) -> Self {
+    /// Follow `binding`'s session file: on this machine, or on `far`, the
+    /// host its tab's program runs on.
+    pub(super) fn start(
+        binding: Binding,
+        far: Option<String>,
+        wake: Option<mpsc::Sender<Message>>,
+    ) -> Self {
         let (ready_tx, ready) = mpsc::sync_channel(1);
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_cancelled = cancelled.clone();
         let worker_binding = binding.clone();
         std::thread::spawn(move || {
+            if let Some(host) = far {
+                let result = far_subscription(worker_binding, &host, wake.clone());
+                if !worker_cancelled.load(Ordering::Acquire) && ready_tx.send(result).is_ok() {
+                    notify(wake.as_ref());
+                }
+                return;
+            }
             let path = match &worker_binding {
                 Binding::Codex(b) => find_pinned(&b.codex_home, &b.thread_id, &worker_cancelled),
                 Binding::Claude(b) => {
@@ -187,6 +204,19 @@ impl Drop for Collector {
         // Dropping the subscription cancels; pending startup never joins the UI.
         self.subscription = None;
     }
+}
+
+/// A remote session's feed: only Claude Code's is read through a host.
+fn far_subscription(
+    binding: Binding,
+    host: &str,
+    wake: Option<mpsc::Sender<Message>>,
+) -> Result<Subscription, Availability> {
+    let Binding::Claude(binding) = binding else {
+        return Err(Availability::WatchFailed);
+    };
+    crate::app::remote_agent::FarHud::start(binding, host, move || notify(wake.as_ref()))
+        .map(|hud| Subscription::Far(Box::new(hud)))
 }
 
 fn notify(wake: Option<&mpsc::Sender<Message>>) {

@@ -21,4 +21,7 @@ pub enum Availability {
     IdentityMismatch,
     InvalidHeader,
     WatchFailed,
+    /// A remote agent's session file, followed through its host's
+    /// connection, which has gone: what was read is kept, and is stale.
+    Stale,
 }

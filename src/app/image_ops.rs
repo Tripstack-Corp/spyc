@@ -132,6 +132,9 @@ pub struct TranscriptImageQuery {
     pub codex_home: Option<PathBuf>,
     /// Resolved on the worker, which may read the pane's launch record.
     pub claude_home: crate::agent::claude_home::Lookup,
+    /// The host a remote tab's program runs on: its transcript is read there
+    /// (`remote_agent::index_far_transcript`).
+    pub far: Option<String>,
 }
 
 impl TranscriptImageQuery {
@@ -172,6 +175,9 @@ pub struct ImageBytesOp {
 pub struct ClipboardCaptureOp {
     pub tab_id: String,
     pub epoch: u64,
+    /// The host a remote tab's program runs on: the image goes there
+    /// (`remote_agent::far_paste`).
+    pub far: Option<String>,
 }
 
 /// Open one already-indexed transcript image: re-read its record, decode the
@@ -209,6 +215,17 @@ pub enum ImageOutcome {
         epoch: u64,
         encoded: Vec<u8>,
         dims: (u32, u32),
+    },
+    /// A clipboard image pasted into a remote agent tab, pushed to its host
+    /// at `path` there, for the drain to type into the tab
+    /// (`remote_agent`).
+    PushedFar {
+        tab_id: String,
+        epoch: u64,
+        encoded: Vec<u8>,
+        dims: (u32, u32),
+        host: String,
+        path: String,
     },
     /// The paste carried no image. The overwhelmingly common outcome of a
     /// capture — a distinct variant so the drain can stay completely silent
@@ -284,6 +301,9 @@ pub fn show_image_bytes(op: ImageBytesOp, picker: Option<Picker>) -> ImageOutcom
 /// Read the clipboard image, if there is one. Runs on the detached worker —
 /// see `clipboard::read_image` for why it must.
 pub fn capture_clipboard_image(op: ClipboardCaptureOp) -> ImageOutcome {
+    if op.far.is_some() {
+        return super::remote_agent::far_paste(op, crate::clipboard::read_image());
+    }
     match crate::clipboard::read_image() {
         Ok(Some((encoded, dims))) => ImageOutcome::Captured {
             tab_id: op.tab_id,
@@ -300,6 +320,9 @@ pub fn capture_clipboard_image(op: ClipboardCaptureOp) -> ImageOutcome {
 
 /// Index a transcript's images. Runs on the detached worker.
 pub fn index_transcript(op: TranscriptIndexOp) -> ImageOutcome {
+    if let Some(host) = op.query.far.clone() {
+        return super::remote_agent::index_far_transcript(op, &host);
+    }
     let claude_home = op.query.claude_home.resolve();
     let path = (op.spec.resolve)(op.query.borrowed(claude_home.as_deref()))
         .ok_or_else(|| format!("{}: no transcript found for this session", op.agent_name));
@@ -488,25 +511,42 @@ impl super::App {
     }
 
     /// Pre-recv drain: install finished image renders and flash failures.
-    /// Returns whether a redraw is needed. Mirrors `apply_graveyard_outcomes`.
-    pub(crate) fn apply_image_outcomes(&mut self) -> bool {
+    /// Returns whether a redraw is needed, and the effects an outcome asks
+    /// for (a remote paste's typed path). Mirrors `apply_graveyard_outcomes`.
+    pub(crate) fn apply_image_outcomes(&mut self) -> (bool, Vec<super::Effect>) {
         let landed = self.runtime.image_results.drain();
-        if landed.is_empty() {
-            return false;
-        }
         let mut redraw = false;
+        let mut effects = Vec::new();
         for (origin, outcome) in landed {
             // Per-outcome, not blanket: an empty clipboard capture must not
             // force a frame (see `NothingCaptured`), and it can share a batch
             // with outcomes that do.
             redraw |= !matches!(outcome, ImageOutcome::NothingCaptured);
-            if origin == self.state.active {
+            if let ImageOutcome::PushedFar {
+                tab_id,
+                epoch,
+                encoded,
+                dims,
+                host,
+                path,
+            } = outcome
+            {
+                let pushed = super::remote_agent::Pushed {
+                    tab_id,
+                    epoch,
+                    encoded,
+                    dims,
+                    host,
+                    path,
+                };
+                effects.extend(self.land_far_paste(origin, pushed));
+            } else if origin == self.state.active {
                 self.apply_one_image_outcome(outcome);
             } else {
                 self.apply_image_outcome_elsewhere(origin, outcome);
             }
         }
-        redraw
+        (redraw, effects)
     }
 
     /// An outcome for a project the user isn't in ([`App::land_in`]). The
@@ -533,7 +573,8 @@ impl super::App {
                     app.stash_pending_image(tab_id, epoch, encoded, dims);
                 });
             }
-            ImageOutcome::NothingCaptured => {}
+            // A remote paste lands in `apply_image_outcomes`, never here.
+            ImageOutcome::NothingCaptured | ImageOutcome::PushedFar { .. } => {}
             ImageOutcome::Opened => {
                 self.land_in(origin, |app| {
                     app.state.flash_error("opened in external viewer");
@@ -578,7 +619,8 @@ impl super::App {
             // suppressed by the drain — this fires on every paste keystroke, so a
             // frame per press would be a self-inflicted repaint storm at
             // the exact moment the user is typing.
-            ImageOutcome::NothingCaptured => {}
+            // A remote paste lands in `apply_image_outcomes`, never here.
+            ImageOutcome::NothingCaptured | ImageOutcome::PushedFar { .. } => {}
             ImageOutcome::Opened => self.flash_image_status("opened in external viewer"),
             ImageOutcome::Failed(reason) => self.flash_image_status(&reason),
         }
@@ -590,7 +632,7 @@ impl super::App {
     /// The note is a plain status flash, never a popup: this fires while the
     /// user is mid-prompt, and stealing the screen to show them the image they
     /// just chose would be worse than not having the feature.
-    fn stash_pending_image(
+    pub(super) fn stash_pending_image(
         &mut self,
         tab_id: String,
         epoch: u64,

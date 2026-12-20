@@ -591,7 +591,7 @@ fn agent_hud_collector_has_no_idle_reads_and_cancels_pending_startup() {
         generation: 1,
     });
     let (tx, rx) = mpsc::channel();
-    let mut collector = collector::Collector::start(binding.clone(), Some(tx));
+    let mut collector = collector::Collector::start(binding.clone(), None, Some(tx));
     let mut patience = crate::patience::Patience::new(
         "the wait in agent_hud_collector_has_no_idle_reads_and_cancels_pending_startup",
     );
@@ -612,7 +612,7 @@ fn agent_hud_collector_has_no_idle_reads_and_cancels_pending_startup() {
         Err(mpsc::TryRecvError::Disconnected)
     ));
     let (tx, rx) = mpsc::channel();
-    let pending = collector::Collector::start(binding, Some(tx));
+    let pending = collector::Collector::start(binding, None, Some(tx));
     let start = Instant::now();
     drop(pending);
     assert!(start.elapsed() < Duration::from_millis(100));
@@ -2240,4 +2240,53 @@ fn agy_orchestrator_transcript_step_and_dump_surface_active_model() {
             "{dump}"
         );
     });
+}
+
+/// A remote tab's binding is followed on its host, through its connection:
+/// the local home it names is never read.
+#[test]
+fn a_remote_tabs_hud_is_followed_on_its_host() {
+    use crate::pane::jar::remote::far_files::{self, here::Here};
+    const SESSION: &str = "0c1d2e3f-4a5b-4c6d-8e7f-a0b1c2d3e4f5";
+    let tmp = tempfile::tempdir().unwrap();
+    let far = Here::at(&tmp.path().join("far-home"));
+    let project = far.home.join(".claude/projects/-work-app");
+    std::fs::create_dir_all(&project).unwrap();
+    let line = json!({
+        "type": "assistant", "sessionId": SESSION, "timestamp": "2026-12-19T10:00:00Z",
+        "isSidechain": false,
+        "message": {"id": "m-1", "model": "claude-opus-5-5", "role": "assistant",
+                    "usage": {"input_tokens": 10, "cache_creation_input_tokens": 0,
+                              "cache_read_input_tokens": 0, "output_tokens": 2,
+                              "service_tier": "standard"},
+                    "content": []},
+    });
+    std::fs::write(
+        project.join(format!("{SESSION}.jsonl")),
+        format!("{line}\n"),
+    )
+    .unwrap();
+    far_files::set_connected("buildbox-collector", std::sync::Arc::new(far));
+    let binding = Binding::Claude(crate::agent::claude_metrics::Binding {
+        pane_id: "p".into(),
+        session_id: SESSION.into(),
+        claude_home: tmp.path().join("no-local-home"),
+        generation: 1,
+    });
+    let (tx, rx) = mpsc::channel();
+    let mut collector =
+        collector::Collector::start(binding, Some("buildbox-collector".into()), Some(tx));
+    let mut patience = crate::patience::Patience::new("the remote HUD's first update");
+    let update = loop {
+        if let Some(update) = collector.take() {
+            break update;
+        }
+        patience.tick(String::new);
+        let _ = rx.recv_timeout(crate::patience::SAY_EVERY);
+    };
+    let Update::Claude(update) = update else {
+        panic!("{update:?}");
+    };
+    assert_eq!(update.availability, Availability::Available);
+    assert_eq!(update.snapshot.messages, 1);
 }

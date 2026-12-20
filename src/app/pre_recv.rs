@@ -166,9 +166,10 @@ impl App {
         // Mermaid render+open results (woke us via `Message::Wake(Wake::Image)`) —
         // surface success/failure in the pager status line — and away recaps
         // (`Wake::AwayRecap`), flashed if their tab is still in view. Both run.
-        if self.apply_image_outcomes() | self.apply_away_recaps() {
-            ctx.draw.mark(3);
-        }
+        // A remote paste's typed path comes back as an effect.
+        let (images, effects) = self.apply_image_outcomes();
+        let recaps = self.apply_away_recaps();
+        self.take_landing((images | recaps, effects), ctx, terminal, foreground_exec);
 
         // Vsplit preview reloads (woke us via `Message::Wake(Wake::PreviewReload)`) —
         // install the rebuilt right-column view, preserving scroll. Always

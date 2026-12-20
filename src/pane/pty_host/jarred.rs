@@ -37,6 +37,12 @@ impl PtyHost {
         self.remote_jar.as_ref()
     }
 
+    /// A test's tab whose program it says runs on another host.
+    #[cfg(test)]
+    pub fn set_remote_jar(&mut self, jar: crate::pane::jar::remote::RemoteJar) {
+        self.remote_jar = Some(jar);
+    }
+
     /// The guard on the jar this start started (`PtySpec::keep_unfinished`),
     /// for the pane to finish once it is made; disarmed otherwise.
     pub const fn take_unfinished(&mut self) -> crate::pane::jar::start_mark::Unfinished {

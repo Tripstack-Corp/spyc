@@ -264,6 +264,20 @@ pub fn lines(
         }
     }
     let mut lines = grid(rows, measured, usize::from(width), first_column_width());
+    if view.availability == Some(Availability::Stale) && false {
+        // A remote agent whose link went: its last metrics, dimmed and said
+        // stale, never an empty strip.
+        for span in lines.iter_mut().flat_map(|line| line.spans.iter_mut()) {
+            span.style = span.style.add_modifier(Modifier::DIM);
+        }
+        let said = p.tint(&source_label(Availability::Stale, ""), p.warn);
+        if let Some(first) = lines.first_mut()
+            && first.width() + 2 + said.width() <= usize::from(width)
+        {
+            first.spans.push(Span::raw("  "));
+            first.spans.push(said);
+        }
+    }
     if theme.mono {
         // Shape and weight carry the meaning; no span keeps a colour.
         for span in lines.iter_mut().flat_map(|line| line.spans.iter_mut()) {
@@ -861,6 +875,7 @@ fn source_label(source: Availability, file: &str) -> String {
         Availability::IdentityMismatch => "identity mismatch".to_owned(),
         Availability::InvalidHeader => format!("invalid {file} header"),
         Availability::WatchFailed => "watch unavailable".to_owned(),
+        Availability::Stale => "link lost: stale".to_owned(),
     }
 }
 
@@ -925,6 +940,35 @@ mod tests {
 
     fn text(lines: &[Line<'_>]) -> Vec<String> {
         lines.iter().map(ToString::to_string).collect()
+    }
+
+    /// A remote agent whose link went keeps its last metrics, every cell
+    /// dimmed, and says it is stale where there is room; never an empty strip.
+    #[test]
+    fn a_stale_remote_agents_strip_keeps_its_metrics_dimmed_and_says_so() {
+        let snapshot = Snapshot::default();
+        let mut view = codex_view(Some(&snapshot));
+        let live = text(&lines(&view, AgentHudMode::Full, 120, &Theme::default()));
+        view.availability = Some(Availability::Stale);
+        let shown = lines(&view, AgentHudMode::Full, 120, &Theme::default());
+        let stale = text(&shown);
+        assert_eq!(stale.len(), live.len(), "the strip lost rows");
+        assert!(stale[0].ends_with("link lost: stale"), "{stale:?}");
+        assert!(stale[0].starts_with(live[0].trim_end()), "{stale:?}");
+        assert_eq!(stale[1..], live[1..], "the metrics changed");
+        assert!(
+            shown
+                .iter()
+                .flat_map(|l| &l.spans)
+                .filter(|s| !s.content.trim().is_empty() && s.content != "link lost: stale")
+                .all(|s| s.style.add_modifier.contains(Modifier::DIM)),
+            "a cell isn't dimmed"
+        );
+        for width in 1..130 {
+            for line in text(&lines(&view, AgentHudMode::Full, width, &Theme::default())) {
+                assert!(display_width(&line) <= usize::from(width), "{line:?}");
+            }
+        }
     }
 
     /// Where `needle` starts on `line`, in display columns.

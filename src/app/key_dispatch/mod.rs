@@ -267,17 +267,7 @@ impl App {
                     }
                     PaneKeyAction::Forward => {}
                 }
-                // The agent reads the system clipboard itself on its paste key
-                // (the terminal can't carry image bytes), so this is spyc's one
-                // chance to keep a copy of what it just took. Purely additive:
-                // the key still forwards below, unmodified.
-                let capture = self.plan_clipboard_capture(key);
-                // Commit prompt tracking only after the input queue accepts it.
-                // Clipboard capture rides alongside the key forward, which the
-                // Claude vim `Esc` guard may drop (`esc_guard`).
-                let mut effects = self.send_pane_key(key);
-                effects.extend(capture);
-                return Ok(effects);
+                return Ok(self.forward_pane_key(key));
             }
             route::InputSink::Prompt => {
                 return Ok(self.handle_prompt_key(key));
