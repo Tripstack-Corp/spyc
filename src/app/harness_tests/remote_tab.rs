@@ -73,6 +73,13 @@ fn a_remote_tab_runs_on_its_host_is_taken_back_and_its_agent_reaches_spyc() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let client = ssh.client();
+        // The host's master ends with the test, after the App, however the
+        // test ends: spyc's registry of hosts is the process's.
+        let _master = std::mem::DropGuard::new((), |()| {
+            if let Some(master) = crate::remote::ssh::hosts().current(HOST) {
+                master.end();
+            }
+        });
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
         let config = &mut app.state.active_project_mut().config;
         config
@@ -196,8 +203,5 @@ fn a_remote_tab_runs_on_its_host_is_taken_back_and_its_agent_reaches_spyc() {
         type_into(&mut app, b"after\r");
         shows(&mut app, "after");
         end(&mut app);
-        if let Some(master) = crate::remote::ssh::hosts().current(HOST) {
-            master.end();
-        }
     });
 }

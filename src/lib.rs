@@ -636,15 +636,19 @@ fn finish(app: &mut App, terminal: &mut Tui, result: Result<()>) -> Result<()> {
     // restore error is deferred so teardown still runs unconditionally (the
     // PR8b guarantee that pane children are always SIGTERM-graced on exit).
     let restore = restore_terminal(terminal);
-    // The remote hosts' connections end with this spyc, a handover's too.
-    app.end_remote_hosts();
     if let Some(handover) = app.take_handover() {
+        // The remote hosts' connections end with this spyc, a handover's
+        // too: its remote tabs' jars run on there for the next spyc.
+        app.end_remote_hosts();
         mcp::stop_status_trace();
         let _ = stderr_capture::finish();
         restore?;
         return app.hand_over(&handover);
     }
     app.end_loop(&result);
+    // Only once every tab has ended: a remote tab's program is ended by its
+    // jar there, told through the host's connection.
+    app.end_remote_hosts();
     for note in take_worker_panics() {
         eprintln!("spyc: {note}");
     }
