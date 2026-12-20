@@ -6,10 +6,19 @@
 //! when it lands. A jarless tab's foreground group is the pty's, read on the
 //! loop as `^z` reads it; its command line and directory are read on the
 //! worker, since reading another process's can wait on it.
+//!
+//! The `get_pane_info` MCP tool answers with the same view, built by the same
+//! [`lines`]: the tab's facts are gathered on the loop, and a worker asks the
+//! jars, waits for them within a bound and answers the agent, a jar that
+//! hasn't answered by then reading "not known yet".
 
 use std::path::PathBuf;
+use std::sync::mpsc::{self, Sender};
+use std::time::{Duration, Instant};
 
+use crate::app::mcp_routing::PaneInfoScope;
 use crate::app::{App, Effect, Wake};
+use crate::mcp_cmd::McpResponse;
 use crate::state::sessions::AgentKind;
 use crate::ui::pager::PagerView;
 
@@ -71,6 +80,9 @@ pub enum Answer {
     /// Nothing to ask: no foreground group could be read on the loop.
     Unknown,
     Failed(String),
+    /// Asked, and not answered within this long: an MCP answer doesn't wait
+    /// longer ([`crate::mcp_cmd::PANE_INFO_WAIT`]).
+    Late(Duration),
 }
 
 /// What a worker lands.
@@ -157,6 +169,7 @@ pub fn lines(facts: &Facts, answer: &Answer) -> Vec<String> {
             out.push(match (answer, found) {
                 (_, Some(f)) => format!("  pid {}", or_unknown(&f.jar_pid)),
                 (Answer::Pending, _) => "  pid (asking the jar)".to_string(),
+                (Answer::Late(_), _) => "  pid not known yet".to_string(),
                 _ => "  pid unknown".to_string(),
             });
         }
@@ -172,6 +185,10 @@ fn foreground_lines(answer: &Answer) -> Vec<String> {
     match answer {
         Answer::Pending => vec!["foreground: (reading)".to_string()],
         Answer::Unknown => vec!["foreground: unknown".to_string()],
+        Answer::Late(waited) => vec![format!(
+            "foreground: not known yet (no answer within {}s)",
+            waited.as_secs()
+        )],
         Answer::Failed(why) => vec![format!(
             "foreground: unknown ({})",
             spyc_jar::clean::seen(why)
@@ -204,7 +221,17 @@ fn read(probe: &Probe) -> Answer {
     match probe {
         Probe::Jar(socket) => match crate::pane::jar::place::describe(socket) {
             Ok(fields) => Answer::Found(found_in_describe(&fields)),
-            Err(e) => Answer::Failed(format!("the jar didn't answer: {e:#}")),
+            Err(e) => {
+                use crate::pane::jar::place::{SocketState, socket_state};
+                match socket_state(socket) {
+                    SocketState::Missing | SocketState::Stale => {
+                        Answer::Failed("the jar has gone".into())
+                    }
+                    SocketState::Live | SocketState::Unknown => {
+                        Answer::Failed(format!("the jar didn't answer: {e:#}"))
+                    }
+                }
+            }
         },
         Probe::Local(pid) => Answer::Found(Found {
             fg_pid: pid.to_string(),
@@ -212,6 +239,66 @@ fn read(probe: &Probe) -> Answer {
             fg_cwd: spyc_jar::process::cwd_of(*pid),
             ..Found::default()
         }),
+    }
+}
+
+/// `get_pane_info`'s answer: a JSON list with one entry per tab, each the
+/// lines `:pane-info` shows for it, blank lines left out.
+fn mcp_answer(facts: &[Facts], answers: &[Answer]) -> String {
+    let tabs: Vec<Vec<String>> = facts
+        .iter()
+        .zip(answers)
+        .map(|(facts, answer)| {
+            let mut view = lines(facts, answer);
+            view.retain(|line| !line.is_empty());
+            view
+        })
+        .collect();
+    serde_json::to_string(&tabs).unwrap_or_else(|_| "[]".to_string())
+}
+
+/// Each probe read on its own thread, until every one has answered or `wait`
+/// has passed: one not heard from by then is [`Answer::Late`], never a guess.
+/// `None` asks nothing and reads [`Answer::Unknown`].
+fn read_within(probes: Vec<Option<Probe>>, wait: Duration) -> Vec<Answer> {
+    let (tx, rx) = mpsc::channel();
+    let mut answers = Vec::with_capacity(probes.len());
+    for (index, probe) in probes.into_iter().enumerate() {
+        answers.push(match probe {
+            Some(probe) => {
+                let tx = tx.clone();
+                std::thread::spawn(move || {
+                    let _ = tx.send((index, read(&probe)));
+                });
+                Answer::Late(wait)
+            }
+            None => Answer::Unknown,
+        });
+    }
+    drop(tx);
+    let deadline = Instant::now() + wait;
+    heard_by(&rx, &mut answers, || {
+        deadline.saturating_duration_since(Instant::now())
+    });
+    answers
+}
+
+/// Fill `answers` in from `rx` until its senders are all done or `left`, the
+/// clock's word on the time remaining, says none is.
+fn heard_by(
+    rx: &mpsc::Receiver<(usize, Answer)>,
+    answers: &mut [Answer],
+    mut left: impl FnMut() -> Duration,
+) {
+    loop {
+        match rx.recv_timeout(left()) {
+            Ok((index, answer)) => {
+                if let Some(slot) = answers.get_mut(index) {
+                    *slot = answer;
+                }
+            }
+            Err(_) => return,
+        }
     }
 }
 
@@ -249,7 +336,12 @@ impl App {
     /// The active tab's facts, and what to ask about it.
     fn active_tab_facts(&self) -> Option<(Facts, Option<Probe>)> {
         let tabs = self.runtime.project().pane_tabs.as_ref()?;
-        let index = tabs.active_index();
+        self.tab_facts(tabs.active_index())
+    }
+
+    /// The facts of the project's tab at `index`, and what to ask about it.
+    fn tab_facts(&self, index: usize) -> Option<(Facts, Option<Probe>)> {
+        let tabs = self.runtime.project().pane_tabs.as_ref()?;
         let entry = tabs.tabs().get(index)?;
         let info = &entry.info;
         let kind = info.agent().kind();
@@ -298,6 +390,51 @@ impl App {
                 answer: Answer::Failed(format!("the read stopped: {message}")),
             },
         );
+    }
+
+    /// `get_pane_info` (#2244), in the project the call reads: the facts of
+    /// the tabs `scope` names, gathered here, and a worker that asks their
+    /// jars and processes, waits for them at most
+    /// [`crate::mcp_cmd::PANE_INFO_WAIT`] and answers `reply` with the
+    /// `:pane-info` view of each.
+    pub(in crate::app) fn answer_pane_info(
+        &self,
+        scope: PaneInfoScope,
+        reply: Sender<McpResponse>,
+    ) {
+        let ids: Vec<&str> = self
+            .runtime
+            .project()
+            .pane_tabs
+            .as_ref()
+            .map_or_else(Vec::new, |tabs| {
+                tabs.tabs().iter().map(|t| t.info.id.as_str()).collect()
+            });
+        let indexes: Vec<usize> = match &scope {
+            PaneInfoScope::All => (0..ids.len()).collect(),
+            PaneInfoScope::Tab(id) => ids.iter().position(|t| t == id).into_iter().collect(),
+        };
+        let asked: Vec<(Facts, Option<Probe>)> = indexes
+            .into_iter()
+            .filter_map(|index| self.tab_facts(index))
+            .collect();
+        if asked.is_empty() {
+            let message = match scope {
+                PaneInfoScope::All => "no pane tab is open in this project".to_string(),
+                PaneInfoScope::Tab(id) => format!("no pane with id {id} (closed?)"),
+            };
+            let _ = reply.send(McpResponse::Error { message });
+            return;
+        }
+        let cooking = self.start_cooking();
+        std::thread::spawn(move || {
+            let _cooking = cooking;
+            let (facts, probes): (Vec<Facts>, Vec<Option<Probe>>) = asked.into_iter().unzip();
+            let answers = read_within(probes, crate::mcp_cmd::PANE_INFO_WAIT);
+            let _ = reply.send(McpResponse::Ok {
+                message: mcp_answer(&facts, &answers),
+            });
+        });
     }
 
     /// Pre-recv drain: fill in the `:pane-info` pager a landed read was for,
@@ -457,6 +594,64 @@ mod tests {
         assert!(blank.contains("command:  unknown"), "{blank}");
         let none = text(&facts(None), &Answer::Unknown);
         assert!(none.contains("foreground: unknown"), "{none}");
+    }
+
+    /// A jar whose socket has gone is said to have gone, not to have failed
+    /// to answer.
+    #[test]
+    fn a_jar_whose_socket_has_gone_reads_as_gone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let read = read(&Probe::Jar(tmp.path().join("gone.sock")));
+        assert_eq!(read, Answer::Failed("the jar has gone".into()));
+    }
+
+    /// An MCP answer that stopped waiting says the foreground isn't known
+    /// yet, never shows it as read or as `(reading)`.
+    #[test]
+    fn a_late_answer_says_the_foreground_is_not_known_yet() {
+        let late = Answer::Late(Duration::from_secs(3));
+        let shown = text(&facts(Some("/j.sock")), &late);
+        assert!(
+            shown.contains("foreground: not known yet (no answer within 3s)"),
+            "{shown}"
+        );
+        assert!(shown.contains("  pid not known yet"), "{shown}");
+        assert!(
+            shown.contains("pid 4100, started"),
+            "spyc's own pid:\n{shown}"
+        );
+        assert!(!shown.contains("(reading)"), "{shown}");
+    }
+
+    /// Once the clock says no time is left, the wait ends with what has been
+    /// heard: a probe that answered is filled in, one still silent (its
+    /// sender open) stays late.
+    #[test]
+    fn the_wait_ends_when_its_time_runs_out_keeping_what_was_heard() {
+        let (tx, rx) = mpsc::channel();
+        let wait = Duration::from_secs(3);
+        let mut answers = vec![Answer::Late(wait), Answer::Late(wait), Answer::Unknown];
+        tx.send((0, Answer::Found(found()))).unwrap();
+        heard_by(&rx, &mut answers, || Duration::ZERO);
+        assert_eq!(
+            answers,
+            vec![Answer::Found(found()), Answer::Late(wait), Answer::Unknown]
+        );
+        drop(tx);
+    }
+
+    /// A probe is read, off the caller's thread, into its own slot.
+    #[test]
+    fn each_probe_is_read_into_its_slot() {
+        let answers = read_within(
+            vec![None, Some(Probe::Local(std::process::id()))],
+            Duration::from_secs(600),
+        );
+        assert_eq!(answers[0], Answer::Unknown);
+        assert!(
+            matches!(&answers[1], Answer::Found(f) if f.fg_pid == std::process::id().to_string()),
+            "{answers:?}"
+        );
     }
 
     #[test]

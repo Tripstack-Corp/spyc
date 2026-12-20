@@ -428,6 +428,23 @@ pub fn tools() -> Value {
                         }
                     }
                 }
+            },
+            {
+                "name": "get_pane_info",
+                "description": concat!("What a pane tab is running, as the user's `:pane-info` shows it: the tab's label, id, project and agent; the command spyc started, its pid and age; its jar (socket and pid) if it has one; and the process in the terminal's foreground now, with its pid, command line and working directory — what a shell tab is busy with, or what an agent's wrapper really runs. With no argument it describes your own tab; `pane_id` names another tab of your project; `all: true` lists every tab of your project. Answers a JSON list with one entry per tab, each the view's lines. Read-only. A foreground the jar doesn't answer for within a few seconds reads 'not known yet', never a guess. A connection with no tab of its own must name one, and one bound to no project reads none.", others_text!()),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "pane_id": {
+                            "type": "string",
+                            "description": "Optional: the id of a tab in your project (as `get_spyc_context` or `all: true` shows it). Omit it for your own tab."
+                        },
+                        "all": {
+                            "type": "boolean",
+                            "description": "If true, every tab of your project, one after another. Can't be combined with `pane_id`."
+                        }
+                    }
+                }
             }
         ]
     })

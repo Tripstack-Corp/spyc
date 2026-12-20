@@ -37,6 +37,7 @@ cwd, so grounding first also makes those calls correct.
 | `git status/log/diff` | `git_status`, `git_log`, `git_diff` | in-process (gix), no subprocess |
 | `git worktree …` | `list_worktrees`, `create_worktree`, `open_worktree`, `remove_worktree`, `clean_worktree` | safe-by-default, graveyard-backed |
 | `cat`, `head` | `get_file_content` | resolves against spyc's cwd |
+| `ps` on a tab's processes | `get_pane_info` | your tab, another (`pane_id`) or all: its command, jar and what runs in front |
 
 Details: `references/search.md`, `references/git.md`, `references/worktrees.md`.
 

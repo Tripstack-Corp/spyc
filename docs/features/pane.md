@@ -318,7 +318,8 @@ Multiple tabs, each running an independent pty:
   its pid, whole command line and working directory. A shell tab running
   `vim` shows the shell as started and `vim` in front. What spyc knows shows
   at once, and the rest fills in when it has been read; a jar that doesn't
-  answer leaves it `unknown` and says why
+  answer leaves it `unknown` and says why. An agent asks the same with the
+  `get_pane_info` MCP tool ([agents](agents.md))
 - Activity indicator (**+**) on background tabs that have new output
 - **Startup tabs**: `[pane] tabs = ["claude", "zsh"]` (or `[[pane.tab]]`
   tables with a per-tab `cwd`, `label`, and `agent` for a command that wraps

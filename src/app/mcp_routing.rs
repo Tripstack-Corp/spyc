@@ -143,6 +143,13 @@ impl App {
             });
             return;
         }
+        if let McpCommand::GetPaneInfo {
+            pane_id: named,
+            all,
+        } = command
+        {
+            return self.route_pane_info(project, pane_id.as_deref(), named.as_deref(), all, reply);
+        }
         match self.mcp_target(&command, project) {
             Some(target) => self.in_project(target, |app| {
                 let origin = app.asker_origin(pane_id.as_deref(), conn);
@@ -152,6 +159,29 @@ impl App {
                 let _ = reply.send(McpResponse::Error {
                     message: "the project this agent belongs to has closed".into(),
                 });
+            }
+        }
+    }
+
+    /// `get_pane_info` from a connection bound to `caller` and to its tab
+    /// `own`: answered for the tab [`pane_info_scope`] picks, in its project,
+    /// or refused with why.
+    fn route_pane_info(
+        &mut self,
+        caller: Option<ProjectId>,
+        own: Option<&str>,
+        named: Option<&str>,
+        all: bool,
+        reply: Sender<McpResponse>,
+    ) {
+        let asked = PaneInfoAsk { own, named, all };
+        let open = caller.is_some_and(|id| self.state.has_project(id));
+        match pane_info_scope(caller, open, &asked, |id| self.runtime.project_of_pane(id)) {
+            Ok((project, scope)) => {
+                self.in_project(project, |app| app.answer_pane_info(scope, reply));
+            }
+            Err(message) => {
+                let _ = reply.send(McpResponse::Error { message });
             }
         }
     }
@@ -367,10 +397,79 @@ const fn names_no_tab(command: &McpCommand) -> bool {
     }
 }
 
+/// What a `get_pane_info` call asks for: the caller's own tab, the tab it
+/// names, and whether it wants every tab.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct PaneInfoAsk<'a> {
+    /// The tab of the connection that asked; `None` when it has none.
+    pub own: Option<&'a str>,
+    /// The `pane_id` it passed.
+    pub named: Option<&'a str>,
+    pub all: bool,
+}
+
+/// Which tabs a `get_pane_info` answer describes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::app) enum PaneInfoScope {
+    Tab(String),
+    All,
+}
+
+/// The project and tabs a `get_pane_info` call reads, or why it is refused.
+/// `caller` is the connection's project and `open` whether it still is;
+/// `holding` finds the project a live tab is in. A call names its tab or has
+/// one of its own: one with neither is refused, never answered for the tab
+/// the user has focused (#2190). A named tab must be in the caller's project,
+/// so a connection bound to no project reads none.
+pub(super) fn pane_info_scope(
+    caller: Option<ProjectId>,
+    open: bool,
+    asked: &PaneInfoAsk<'_>,
+    holding: impl Fn(&str) -> Option<ProjectId>,
+) -> Result<(ProjectId, PaneInfoScope), String> {
+    if asked.all && asked.named.is_some() {
+        return Err("give `pane_id` or `all`, not both".into());
+    }
+    if caller.is_some() && !open {
+        return Err("the project this agent belongs to has closed".into());
+    }
+    if let Some(named) = asked.named {
+        if caller.is_none() {
+            return Err(
+                "this connection belongs to no project, so it reads no tab: \
+                 get_pane_info reads only your own project's tabs"
+                    .into(),
+            );
+        }
+        let project = holding(named).ok_or_else(|| format!("no pane with id {named} (closed?)"))?;
+        if caller.is_some_and(|caller| caller != project) {
+            return Err(format!(
+                "pane {named} is in another project: get_pane_info reads your own project's tabs"
+            ));
+        }
+        return Ok((project, PaneInfoScope::Tab(named.to_string())));
+    }
+    if asked.all {
+        return caller
+            .map(|project| (project, PaneInfoScope::All))
+            .ok_or_else(|| {
+                "this connection belongs to no project: name a tab with `pane_id`".to_string()
+            });
+    }
+    let Some(own) = asked.own else {
+        return Err(
+            "this connection has no tab of its own: name one with `pane_id`, or pass `all: true`"
+                .into(),
+        );
+    };
+    holding(own)
+        .map(|project| (project, PaneInfoScope::Tab(own.to_string())))
+        .ok_or_else(|| format!("your tab {own} is no longer open"))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::names_no_tab;
-    use crate::mcp_cmd::McpCommand;
+    use super::*;
 
     fn report(pane_id: Option<&str>, pane: Option<usize>) -> McpCommand {
         McpCommand::ReportStatus {
@@ -425,5 +524,147 @@ mod tests {
     fn a_call_about_no_tab_is_served() {
         assert!(!names_no_tab(&McpCommand::ListScopes));
         assert!(!names_no_tab(&McpCommand::ClearPicks));
+    }
+
+    const MINE: &str = "p-mine";
+    const SIBLING: &str = "p-sibling";
+    const ELSEWHERE: &str = "p-elsewhere";
+
+    /// Two projects: the caller's with its own tab and a sibling, and another
+    /// with one tab.
+    struct World {
+        caller: ProjectId,
+        other: ProjectId,
+    }
+
+    impl World {
+        fn new() -> Self {
+            Self {
+                caller: ProjectId::new(),
+                other: ProjectId::new(),
+            }
+        }
+
+        fn holding(&self) -> impl Fn(&str) -> Option<ProjectId> + '_ {
+            |id| match id {
+                MINE | SIBLING => Some(self.caller),
+                ELSEWHERE => Some(self.other),
+                _ => None,
+            }
+        }
+
+        fn scope(
+            &self,
+            caller: Option<ProjectId>,
+            own: Option<&str>,
+            named: Option<&str>,
+            all: bool,
+        ) -> Result<(ProjectId, PaneInfoScope), String> {
+            let asked = PaneInfoAsk { own, named, all };
+            pane_info_scope(caller, true, &asked, self.holding())
+        }
+    }
+
+    fn tab(id: &str) -> PaneInfoScope {
+        PaneInfoScope::Tab(id.to_string())
+    }
+
+    #[test]
+    fn with_no_argument_it_reads_the_callers_own_tab() {
+        let w = World::new();
+        assert_eq!(
+            w.scope(Some(w.caller), Some(MINE), None, false),
+            Ok((w.caller, tab(MINE)))
+        );
+    }
+
+    #[test]
+    fn a_named_tab_of_the_callers_project_is_read_in_place_of_its_own() {
+        let w = World::new();
+        assert_eq!(
+            w.scope(Some(w.caller), Some(MINE), Some(SIBLING), false),
+            Ok((w.caller, tab(SIBLING)))
+        );
+    }
+
+    #[test]
+    fn all_reads_every_tab_of_the_callers_project() {
+        let w = World::new();
+        assert_eq!(
+            w.scope(Some(w.caller), Some(MINE), None, true),
+            Ok((w.caller, PaneInfoScope::All))
+        );
+        // A connection bound by its cwd has a project and no tab.
+        assert_eq!(
+            w.scope(Some(w.caller), None, None, true),
+            Ok((w.caller, PaneInfoScope::All))
+        );
+    }
+
+    /// #2190: a connection with no tab that names none is refused, never
+    /// answered for whichever tab the user has focused.
+    #[test]
+    fn a_call_with_no_tab_and_none_named_is_refused() {
+        let w = World::new();
+        let refused = w.scope(Some(w.caller), None, None, false).unwrap_err();
+        assert!(refused.contains("no tab of its own"), "{refused}");
+        let unbound = w.scope(None, None, None, false).unwrap_err();
+        assert!(unbound.contains("no tab of its own"), "{unbound}");
+        let all = w.scope(None, None, None, true).unwrap_err();
+        assert!(all.contains("no project"), "{all}");
+    }
+
+    #[test]
+    fn a_tab_of_another_project_is_refused() {
+        let w = World::new();
+        let refused = w
+            .scope(Some(w.caller), Some(MINE), Some(ELSEWHERE), false)
+            .unwrap_err();
+        assert!(refused.contains("another project"), "{refused}");
+    }
+
+    #[test]
+    fn a_tab_that_isnt_open_is_refused_by_its_id() {
+        let w = World::new();
+        let named = w
+            .scope(Some(w.caller), Some(MINE), Some("p-gone"), false)
+            .unwrap_err();
+        assert!(named.contains("no pane with id p-gone"), "{named}");
+        let own = w
+            .scope(Some(w.caller), Some("p-gone"), None, false)
+            .unwrap_err();
+        assert!(own.contains("no longer open"), "{own}");
+    }
+
+    #[test]
+    fn a_closed_project_and_a_mixed_ask_are_refused() {
+        let w = World::new();
+        let asked = PaneInfoAsk {
+            own: Some(MINE),
+            named: None,
+            all: false,
+        };
+        let closed = pane_info_scope(Some(w.caller), false, &asked, w.holding()).unwrap_err();
+        assert!(closed.contains("has closed"), "{closed}");
+        let both = w
+            .scope(Some(w.caller), Some(MINE), Some(SIBLING), true)
+            .unwrap_err();
+        assert!(both.contains("not both"), "{both}");
+    }
+
+    /// A connection bound to no project (an older proxy, or anything else on
+    /// the socket) reads no tab, even one it names: it has no project for the
+    /// tab to be in, and is told so.
+    #[test]
+    fn an_unbound_connection_is_refused_the_tab_it_names() {
+        let w = World::new();
+        for named in [ELSEWHERE, MINE] {
+            let refused = w.scope(None, None, Some(named), false).unwrap_err();
+            assert!(refused.contains("belongs to no project"), "{refused}");
+            assert!(
+                !refused.contains(named),
+                "nothing said of the tab: {refused}"
+            );
+        }
     }
 }

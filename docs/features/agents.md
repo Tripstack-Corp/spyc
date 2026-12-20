@@ -88,6 +88,15 @@ characters drawn as `·`. `get_file_content` gives the line as it is.
   belongs to (id, label, home, and whether it is the one the user is in).
   Every tool answers for and acts on the caller's project
 - **`get_file_content`** -- reads a file's text content (up to 100KB)
+- **`get_pane_info([pane_id], [all])`** -- what a tab runs, as
+  [`:pane-info`](pane.md) shows it: the tab's label, id, project and
+  agent; the command spyc started, its pid and age; its jar; and the
+  process in front of its terminal, with its pid, command line and
+  directory. The caller's own tab by default, another tab of its project
+  by `pane_id`, or every tab with `all`. A jar that doesn't answer within
+  a few seconds leaves the foreground "not known yet". A connection with
+  no tab of its own must name one: it is never answered for the tab the
+  user has focused, and one bound to no project reads no tab
 
 **Write tools (Claude can mutate the TUI):**
 - **`report_status(status, [pane], [ttl_ms], [note])`** -- self-report activity
