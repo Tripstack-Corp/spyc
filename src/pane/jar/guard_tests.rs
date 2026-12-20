@@ -494,7 +494,9 @@ fn the_protocol_names_every_key_a_jar_describes() {
 /// new timer fails this until it is classified. A running jar keeps its
 /// compiled-in timers for its whole life, so each is sized for its kind
 /// before it ships. A parked one is part of `limits::PARKED_AT_MOST`, which
-/// clients outwait (SPYC-TRAP `jar-outwait`).
+/// clients outwait (SPYC-TRAP `jar-outwait`). None runs out after an
+/// upgrade's `exec`: running out there loses something, so what waits
+/// there ends on an event (#2077).
 #[test]
 fn every_timer_in_the_jar_is_classified_by_what_running_out_costs() {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -505,9 +507,6 @@ fn every_timer_in_the_jar_is_classified_by_what_running_out_costs() {
         /// Before the `exec`, the program parked: the jar unparks and reports
         /// busy, so short.
         Parked,
-        /// After the `exec`: running out loses something, so it ends on an
-        /// event, and the clock is only a backstop.
-        AfterExec,
         /// A peer's deadline: running out ends a lease or a connection, so
         /// sized for a starved but live peer.
         Peer,
@@ -539,10 +538,10 @@ fn every_timer_in_the_jar_is_classified_by_what_running_out_costs() {
         TestWait,
     }
     use Kind::{
-        AfterExec, Command, DebugStretch, Ending, Floor, Keep, Limit, Parked, Peer, Poll, Served,
-        Start, TestWait, Unbounded,
+        Command, DebugStretch, Ending, Floor, Keep, Limit, Parked, Peer, Poll, Served, Start,
+        TestWait, Unbounded,
     };
-    const TIMERS: [(&str, Kind); 54] = [
+    const TIMERS: [(&str, Kind); 52] = [
         ("ATTACH_WAIT", Command),
         ("ATTACH_PING", Poll),
         ("SIZE_POLL", Poll),
@@ -572,7 +571,6 @@ fn every_timer_in_the_jar_is_classified_by_what_running_out_costs() {
         ("PARKED_VALIDATION", Parked),
         ("OUTPUT_GRACE", Parked),
         ("HOLDER_ANSWER", Parked),
-        ("HOLD_BACKSTOP", AfterExec),
         ("BLOB_NUDGE", Poll),
         ("OWNER_DEADLINE", Peer),
         ("FIRST_OWNER_GRACE", Peer),
@@ -584,7 +582,6 @@ fn every_timer_in_the_jar_is_classified_by_what_running_out_costs() {
         ("READER_GRACE", Start),
         ("START_NOTICE_AFTER", Start),
         ("HANGUP_GRACE", Ending),
-        ("PARENT_CHECK", Poll),
         ("HOLDER_POLL", Poll),
         ("TICK", Poll),
         ("SOCKET_CHECK", Poll),
@@ -1345,4 +1342,58 @@ fn only_a_client_and_the_lock_itself_name_a_jars_lock_file() {
         named.is_empty(),
         "the jar's own code reaches its lock file, and closing a descriptor of it lets go of the lock: {named:#?}"
     );
+}
+
+/// Issue #2077: an upgrade's holder learns that the jar's process has gone
+/// from an event the kernel reports, never by asking for its parent on a
+/// clock. A look every so often lets go of the sockets late, and a clock
+/// that ends the hold loses them, so `hold_stdin`, which holds them, and
+/// each `JarEnd::wait`, which it waits in, have no sleep, no `getppid` and
+/// no time in them, and each wait passes the kernel no timeout (`None`).
+#[test]
+fn an_upgrades_holder_waits_on_an_event_never_a_clock() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/spyc-jar/src/holder.rs");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let production = crate::guard_support::production_half(&text);
+    // A function's body: from `at` to the closing brace at its indent.
+    let body_of = |at: usize, close: &str| {
+        let rest = &production[at..];
+        &rest[..rest.find(close).expect("premise: the function ends")]
+    };
+    let start = production
+        .find("pub fn hold_stdin(")
+        .expect("premise: holder.rs has `hold_stdin`");
+    let hold = body_of(start, "\n}\n");
+    assert!(
+        hold.contains("jar_end.wait()"),
+        "premise: `hold_stdin` waits on the jar's end: {hold}"
+    );
+    let waits: Vec<&str> = production
+        .match_indices("    fn wait(&self) {\n")
+        .map(|(at, _)| body_of(at, "\n    }\n"))
+        .collect();
+    assert!(
+        waits.len() >= 2,
+        "premise: a `JarEnd::wait` for macOS and one for Linux: {waits:?}"
+    );
+    let clock = |l: &&str| {
+        ["sleep(", "getppid", "Instant::", "Duration::"]
+            .iter()
+            .any(|c| l.contains(c))
+    };
+    let clocks: Vec<&str> = std::iter::once(hold)
+        .chain(waits.iter().copied())
+        .flat_map(str::lines)
+        .filter(clock)
+        .collect();
+    assert!(
+        clocks.is_empty(),
+        "the holder looks for the jar's end on a clock, or ends its hold on one: {clocks:?}"
+    );
+    for wait in &waits {
+        assert!(
+            wait.contains(", None)") && !wait.contains("Some("),
+            "a `JarEnd::wait` passes the kernel a timeout: {wait}"
+        );
+    }
 }

@@ -15,13 +15,6 @@ use crate::upgrade::HOLDER_BUSY;
 
 /// The largest blob a holder or a new image takes.
 const MAX_BLOB: u64 = 1 << 30;
-/// The most a holder waits for the new image to end it. A holder ends on an
-/// event: the new image's `SIGKILL` once it has its descriptors, or the
-/// jar's process going. Letting go any sooner loses every connection still
-/// in flight, so the clock is only a backstop for a new image that hangs.
-const HOLD_BACKSTOP: Duration = Duration::from_secs(600);
-/// How often a holder looks for the jar's process to have gone.
-const PARENT_CHECK: Duration = Duration::from_millis(100);
 /// How often a jar whose holder went unanswered looks for its exit status.
 const HOLDER_POLL: Duration = Duration::from_millis(5);
 
@@ -30,9 +23,31 @@ const HOLDER_POLL: Duration = Duration::from_millis(5);
 /// It takes the blob pipe and the sockets on standard input, then the blob;
 /// says so; writes the blob into the pipe for the new image; and keeps the
 /// sockets until the new image ends this process, or the jar's process (its
-/// parent, the same across the `exec`) has gone, or [`HOLD_BACKSTOP`].
+/// parent, the same across the `exec`) has gone. It ends on one of those
+/// events and never on a clock: until the new image has its descriptors,
+/// the holder's copies are all that keep macOS from flushing the sockets,
+/// and a new image that comes late (stopped, or starved on a loaded
+/// machine) is told from one that never will by nothing the holder can see
+/// (#2077). A new image that fails after it has them ends the holder as
+/// well, and one that neither takes them nor ends it (it hangs, or can't
+/// read the handover's head) keeps the holder for as long as that process
+/// lives. The holder learns that the process has gone from the kernel as
+/// it happens ([`JarEnd`]), never by asking for its parent now and then.
+///
+/// The watch is set before anything is taken: a holder that can't have one
+/// goes before it answers, busy when the machine is short of descriptors or
+/// memory, failed otherwise, and the upgrade is refused with the jar as it
+/// was. Answering without it would leave a holder that either never lets go
+/// of a gone jar's sockets or has to look for its end on a clock.
 pub fn hold_stdin() -> anyhow::Result<()> {
     use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags};
+    let jar_end = match JarEnd::watch() {
+        Ok(Some(end)) => end,
+        // The jar has gone already: there is nothing to hold for.
+        Ok(None) => return Ok(()),
+        Err(e) if short_of_room(&e) => busy(),
+        Err(e) => return Err(e).context("watch for the end of the jar's process"),
+    };
     let sock = UnixStream::from(std::io::stdin().as_fd().try_clone_to_owned()?);
     let mut space = vec![
         std::mem::MaybeUninit::uninit();
@@ -71,18 +86,147 @@ pub fn hold_stdin() -> anyhow::Result<()> {
         crate::pause::at("holder-blob");
         let _ = pipe.write_all(&blob);
     });
-    let Ok(writer) = started else {
-        std::process::exit(HOLDER_BUSY);
-    };
+    let Ok(writer) = started else { busy() };
     (&sock).write_all(b"k").context("answer")?;
     holder_fault(writer);
-    let parent = rustix::process::getppid();
-    let until = Instant::now() + HOLD_BACKSTOP;
-    while rustix::process::getppid() == parent && Instant::now() < until {
-        std::thread::sleep(PARENT_CHECK);
-    }
+    jar_end.wait();
     drop(held);
     Ok(())
+}
+
+/// Go before answering, saying by the exit status that the machine couldn't
+/// give the holder what it needs now (a thread, or a watch on the jar's
+/// process): the upgrade is busy, not failed.
+fn busy() -> ! {
+    std::process::exit(HOLDER_BUSY)
+}
+
+/// Whether `e` is the machine's for now (no descriptor, no memory), which
+/// only defers the upgrade, rather than the binary's.
+fn short_of_room(e: &std::io::Error) -> bool {
+    use rustix::io::Errno;
+    matches!(
+        Errno::from_io_error(e),
+        Some(Errno::MFILE | Errno::NFILE | Errno::NOMEM | Errno::AGAIN)
+    )
+}
+
+/// The end of the jar's process, as the kernel reports it: on macOS a
+/// kqueue's `EVFILT_PROC` with `NOTE_EXIT` on it, on Linux a pidfd of it,
+/// which polls readable once it has exited. Each names the process, not the
+/// image it runs, so the jar's own `exec` leaves it be, and each is the
+/// holder's alone, made after its start: nothing the jar starts, nor its
+/// program, holds a part of it, as each would the write end of a pipe the
+/// jar kept across its `exec` for the holder to read the end of. A pipe
+/// would also need the old jar to make it, and a version-1 jar makes none,
+/// where these need nothing of the jar that starts the holder.
+struct JarEnd(Watched);
+
+#[cfg(target_os = "macos")]
+type Watched = nix::sys::event::Kqueue;
+#[cfg(target_os = "linux")]
+type Watched = OwnedFd;
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+type Watched = ();
+
+impl JarEnd {
+    /// Watch for this process's parent, the jar, to end; `None` when it has
+    /// gone already. The parent is asked for again once the watch is set:
+    /// a jar that went first left the holder another parent, and its pid
+    /// may name a stranger by then.
+    fn watch() -> std::io::Result<Option<Self>> {
+        let Some(jar) = rustix::process::getppid() else {
+            return Ok(None);
+        };
+        let watched = match watch_on(jar) {
+            Err(e) if rustix::io::Errno::from_io_error(&e) == Some(rustix::io::Errno::SRCH) => {
+                return Ok(None);
+            }
+            watched => watched?,
+        };
+        Ok((rustix::process::getppid() == Some(jar)).then_some(Self(watched)))
+    }
+
+    /// Return once the jar's process has ended.
+    #[cfg(target_os = "macos")]
+    fn wait(&self) {
+        use nix::sys::event::{EvFlags, EventFilter, FilterFlag, KEvent};
+        let mut seen = [KEvent::new(
+            0,
+            EventFilter::EVFILT_PROC,
+            EvFlags::empty(),
+            FilterFlag::empty(),
+            0,
+            0,
+        )];
+        loop {
+            match self.0.kevent(&[], &mut seen, None) {
+                Ok(0) | Err(nix::errno::Errno::EINTR) => {}
+                Ok(_) => return,
+                Err(_) => hold_for_good(),
+            }
+        }
+    }
+
+    /// Return once the jar's process has ended.
+    #[cfg(target_os = "linux")]
+    fn wait(&self) {
+        use rustix::event::{PollFd, PollFlags};
+        let mut fds = [PollFd::new(&self.0, PollFlags::IN)];
+        loop {
+            match rustix::event::poll(&mut fds, None) {
+                Ok(0) | Err(rustix::io::Errno::INTR) => {}
+                Ok(_) => return,
+                Err(_) => hold_for_good(),
+            }
+        }
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    const fn wait(&self) {}
+}
+
+/// Hold on until the new image's `SIGKILL`: a wait the kernel failed, for
+/// no cause it gives, says nothing of the jar's process, and letting go of
+/// the sockets while it lives would lose them (#2077).
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn hold_for_good() -> ! {
+    loop {
+        std::thread::park();
+    }
+}
+
+/// A kqueue that reports `jar`'s exit.
+#[cfg(target_os = "macos")]
+fn watch_on(jar: rustix::process::Pid) -> std::io::Result<Watched> {
+    use nix::sys::event::{EvFlags, EventFilter, FilterFlag, KEvent, Kqueue};
+    let ident = usize::try_from(jar.as_raw_pid()).map_err(std::io::Error::other)?;
+    let queue = Kqueue::new()?;
+    let exit = KEvent::new(
+        ident,
+        EventFilter::EVFILT_PROC,
+        EvFlags::EV_ADD | EvFlags::EV_ONESHOT,
+        FilterFlag::NOTE_EXIT,
+        0,
+        0,
+    );
+    queue.kevent(&[exit], &mut [], None)?;
+    Ok(queue)
+}
+
+/// A pidfd of `jar`, readable once it has exited (Linux 5.3 and later).
+#[cfg(target_os = "linux")]
+fn watch_on(jar: rustix::process::Pid) -> std::io::Result<Watched> {
+    Ok(rustix::process::pidfd_open(
+        jar,
+        rustix::process::PidfdFlags::empty(),
+    )?)
+}
+
+/// No watch elsewhere: the holder goes before it answers.
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn watch_on(_: rustix::process::Pid) -> std::io::Result<Watched> {
+    Err(std::io::ErrorKind::Unsupported.into())
 }
 
 /// A blob as a holder and a new image take it: its length (u64), then its

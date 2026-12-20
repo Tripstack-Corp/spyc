@@ -970,6 +970,107 @@ fn a_new_image_resumes_past_a_stopped_holder() {
     );
 }
 
+/// Unix sockets opened and closed on a thread until dropped: on macOS each
+/// close runs the collector that flushes a socket whose every reference is in
+/// flight.
+struct Churn {
+    stop: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Churn {
+    fn start() -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread = {
+            let stop = Arc::clone(&stop);
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    let _ = UnixStream::pair();
+                }
+            })
+        };
+        Self {
+            stop,
+            thread: Some(thread),
+        }
+    }
+}
+
+impl Drop for Churn {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// Whether `client`'s connection answers a `ping`: the I/O error that says
+/// it doesn't. Its output is dropped, so it suits a reader that reads none.
+fn answers(client: &mut Client, n: u64) -> Result<(), String> {
+    client
+        .send(&Msg::Ping { n })
+        .map_err(|e| format!("{e:#}"))?;
+    let mut patience = Patience::new("a pong");
+    loop {
+        patience.tick(String::new);
+        match client.recv(Duration::from_millis(200)) {
+            Ok(Some(Msg::Pong { n: got })) if got == n => return Ok(()),
+            Ok(_) => {}
+            Err(e) => return Err(format!("{e:#}")),
+        }
+    }
+}
+
+/// #2077: a new image that reaches its descriptors long after the `exec`
+/// (stopped, or starved on a thrashing machine) still finds every
+/// connection alive, while unix sockets close elsewhere. The holder keeps
+/// them for as long as the jar's process lives and the new image hasn't
+/// ended it: no clock decides that the new image has hung. Here the new
+/// image sleeps before it resumes, which a holder that let go on a clock
+/// shorter than the sleep fails.
+#[test]
+fn a_new_image_slow_to_take_its_descriptors_keeps_every_connection() {
+    let slow = Duration::from_secs(2);
+    let mut jar = Jar::start(&[], &counter());
+    let mut owner = jar.connect(Role::Owner);
+    let mut reader = jar.connect(Role::Reader);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    let mut seen = read_while_it_comes(&mut owner, true, |s| {
+        counts(s).last().is_some_and(|n| *n >= 5)
+    });
+    let script = jar_script(
+        jar.dir.path(),
+        "jar-slow-image",
+        &format!("resume-handover) sleep {};;", slow.as_secs()),
+    );
+    let churn = Churn::start();
+    let waited = upgrade_wait(&mut owner, &mut seen, &script, UPGRADE_AT_MOST + slow);
+    assert!(
+        matches!(waited.answer, Some(Msg::Upgraded { .. })),
+        "the owner's connection didn't carry the upgrade's answer past a new \
+         image {slow:?} slow to resume: {:?} ({:?} after {:?})",
+        waited.answer,
+        waited.end,
+        waited.took
+    );
+    count_on(
+        &mut owner,
+        &mut seen,
+        5,
+        "the owner's count after a slow new image",
+    );
+    if let Err(e) = answers(&mut reader, 1) {
+        panic!("the reader's connection was cut by a new image {slow:?} slow to resume: {e}");
+    }
+    drop(churn);
+    let mut late = jar.connect(Role::Reader);
+    if let Err(e) = answers(&mut late, 2) {
+        panic!("the listener doesn't serve a new connection after a slow new image: {e}");
+    }
+    assert_unbroken(&seen);
+}
+
 /// An upgrade asked as the owner types goes ahead, and the program gets what
 /// was typed. Input that reached the jar as it parked was left in its inbox,
 /// unwritten, and the upgrade was refused as busy though the program reads:

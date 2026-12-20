@@ -39,7 +39,7 @@ unicode-width = "0.2"
 # gets only the descriptors it's handed (`src/spawn.rs`, #1614). And
 # `F_GETLK`, which rustix doesn't wrap: who holds a jar's lock (`src/lock.rs`).
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
-nix = { version = "0.32", default-features = false, features = ["fs", "process", "signal", "socket", "term", "user"] }
+nix = { version = "0.32", default-features = false, features = ["event", "fs", "process", "signal", "socket", "term", "user"] }
 
 # Handlers set without `unsafe`: the jar's own `SIGCHLD` handler, so a
 # starter that left it ignored can't make the kernel reap the jar's program

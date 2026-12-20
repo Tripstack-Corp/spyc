@@ -70,7 +70,8 @@ pub const FDS_TAG: &[u8; 8] = b"SPYCJARF";
 pub(crate) const HOLDER_ANSWER: Duration = Duration::from_secs(5);
 /// A holder's exit status when the machine can't give it what it needs now.
 ///
-/// It goes before it answers (no thread, review finding A2), and the upgrade
+/// It goes before it answers (no thread, review finding A2, or no watch on
+/// the jar's process for want of a descriptor or memory), and the upgrade
 /// is busy (reason 5) rather than failed. A signal that ends the holder
 /// before it answers, as an out-of-memory killer's does, makes it busy too
 /// (#2070); any other exit before the answer is the binary's failure
