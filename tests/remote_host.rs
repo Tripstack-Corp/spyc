@@ -1039,3 +1039,37 @@ fn a_read_only_entry_says_the_store_cant_be_written() {
         other => panic!("can't write: {other:?}\n{}", far.host.said()),
     }
 }
+
+/// A runtime directory holding `%`, as `XDG_RUNTIME_DIR` or `TMPDIR`
+/// may: ssh reads none of it as one of its `%` tokens, so the master's
+/// socket is where spyc names it, the bootstrap runs through it, and a
+/// forward is asked of it.
+#[test]
+fn a_runtime_directory_holding_a_percent_sign_holds_the_masters_socket() {
+    use spyc::remote::{ForwardRequest, ForwardSpec};
+    let Some(mut far) = Far::start() else { return };
+    let control = far.host.local_dir().join("run%h%%d/spyc/ssh");
+    std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(true), 0o700)
+        .create(&control)
+        .expect("the control sockets' directory");
+    far.ssh.control_dir = control;
+    let ready =
+        connect_bounded(&far).unwrap_or_else(|f| panic!("connect: {f}\n{}", far.host.said()));
+    assert!(ready.pushed, "{ready:?}");
+    assert_eq!(far.sockets().len(), 1, "the master's socket");
+    let (link, _) = far.hosts.connected(NAME).expect("the host readied");
+    let near = far.host.local_dir().join("forwarded.sock");
+    let far_socket = far.host.remote_dir().join("far.sock");
+    let spec = format!("{}:{}", near.display(), far_socket.display());
+    let asked = link
+        .forward_command(ForwardRequest::Forward, ForwardSpec::Local(&spec))
+        .expect("a link with a socket")
+        .fork_output()
+        .expect("run ssh -O forward");
+    assert!(
+        asked.status.success(),
+        "the master took the forward: {}",
+        String::from_utf8_lossy(&asked.stderr)
+    );
+    assert!(near.exists(), "the forward's socket at {}", near.display());
+}

@@ -756,6 +756,31 @@ mod tests {
         assert!(refused.is_err(), "no socket, no guess");
     }
 
+    /// A `%` in the master's socket's path reaches ssh doubled wherever ssh
+    /// expands the path (`-S`), so ssh reads none as one of its tokens.
+    #[test]
+    fn a_percent_in_a_sockets_path_reaches_ssh_doubled() {
+        let link = Link {
+            program: PathBuf::from("/usr/bin/ssh"),
+            args: Vec::new(),
+            env: Vec::new(),
+            control: Some(PathBuf::from("/run/a%h%%b/spyc/ssh/0123456789abcdef")),
+            alias: "buildbox".into(),
+        };
+        let doubled = "/run/a%%h%%%%b/spyc/ssh/0123456789abcdef";
+        let args = |command: &Command| -> Vec<String> {
+            command
+                .get_args()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect()
+        };
+        assert_eq!(args(&link.command()), ["-S", doubled, "buildbox"]);
+        let forward = link
+            .forward_command(ForwardRequest::Forward, ForwardSpec::Local("1:h:2"))
+            .expect("a link with a socket");
+        assert_eq!(args(&forward)[2..4], ["-S", doubled]);
+    }
+
     /// The last line that says something is what a failure shows.
     #[test]
     fn last_line_skips_blank_ones() {
