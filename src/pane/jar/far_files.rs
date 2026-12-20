@@ -543,7 +543,7 @@ impl Lines {
 }
 
 #[cfg(test)]
-#[path = "far_files_here.rs"]
+#[path = "far_files_test_support.rs"]
 pub mod here;
 
 #[cfg(test)]

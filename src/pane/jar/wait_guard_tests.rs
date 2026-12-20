@@ -41,7 +41,7 @@ mod checks {
     /// The rest, by file and name, with what running out costs.
     const SHORTER: [(&str, &str, &str); 44] = [
         (
-            "src/pane/jar/far_files_here.rs",
+            "src/pane/jar/far_files_test_support.rs",
             "LOOK_AGAIN",
             "a test's look again at what a far follower sent, bounded by `crate::patience`: no jar is waited on",
         ),

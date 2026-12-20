@@ -70,7 +70,7 @@ impl Via {
 
     fn again(self, hosts: &'static Hosts, name: &str, alias: &str) -> ssh::Again {
         let (host, at) = (name.to_string(), alias.to_string());
-        Arc::new(move || connect(hosts, &self.ssh, &host, &at, &*self.sources))
+        Arc::new(move || bootstrap::connect(hosts, &self.ssh, &host, &at, &*self.sources))
     }
 }
 

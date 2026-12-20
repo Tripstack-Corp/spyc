@@ -746,11 +746,6 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "a copy of a remote agent's transcript for `^a g` to index: no handover reads or writes one",
     ),
     (
-        "src/pane/jar/far_files_here.rs",
-        "at",
-        "a test's stand-in far home: no handover's file",
-    ),
-    (
         "src/state/sessions/claim.rs",
         "claim_shown_in",
         "a take-over's claim on a saved session, at a person's answer: no handover takes one",
