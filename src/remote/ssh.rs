@@ -23,7 +23,7 @@ use std::ffi::OsString;
 use std::fs::File;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::Failure;
@@ -200,6 +200,10 @@ pub struct Master {
     control: PathBuf,
     child: Mutex<Option<Child>>,
     said: Mutex<File>,
+    /// How its login went, once the connect that started it knows, for
+    /// every connect of the host meanwhile.
+    answered: Mutex<Option<Result<(), Failure>>>,
+    answered_cv: Condvar,
 }
 
 impl Master {
@@ -238,7 +242,35 @@ impl Master {
             control,
             child: Mutex::new(Some(child)),
             said: Mutex::new(said),
+            answered: Mutex::new(None),
+            answered_cv: Condvar::new(),
         })
+    }
+
+    /// Say how the master's login went, once: to every connect waiting in
+    /// [`Self::answered`].
+    fn answer(&self, how: Result<(), Failure>) {
+        let mut answered = self.answered.lock().unwrap_or_else(PoisonError::into_inner);
+        if answered.is_none() {
+            *answered = Some(how);
+        }
+        drop(answered);
+        self.answered_cv.notify_all();
+    }
+
+    /// How the master's login went, waiting for the connect that started it
+    /// to say ([`Self::ready`]'s bound is that wait's).
+    fn answered(&self) -> Result<(), Failure> {
+        let mut answered = self.answered.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            if let Some(how) = answered.as_ref() {
+                return how.clone();
+            }
+            answered = self
+                .answered_cv
+                .wait(answered)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
     }
 
     /// Wait until the master answers on its socket, or say why it won't.
@@ -410,26 +442,37 @@ pub struct Hosts {
 impl Hosts {
     /// The master for host `name` at `alias`, answering: the one there is
     /// when it still runs, else a new one. A master that has gone is ended
-    /// and forgotten.
+    /// and forgotten. A connect that finds the master another connect
+    /// started still logging in waits for that connect's answer, and shares
+    /// it.
     pub fn master(&self, ssh: &Ssh, name: &str, alias: &str) -> Result<Arc<Master>, Failure> {
-        let master = {
-            let mut masters = self.masters.lock().unwrap_or_else(PoisonError::into_inner);
-            let running = masters
-                .get(name)
-                .filter(|m| m.alias == alias && m.alive())
-                .cloned();
-            if let Some(master) = running {
-                return Ok(master);
-            }
+        let mut masters = self.masters.lock().unwrap_or_else(PoisonError::into_inner);
+        let running = masters
+            .get(name)
+            .filter(|m| m.alias == alias && m.alive())
+            .cloned();
+        let (master, started) = if let Some(master) = running {
+            drop(masters);
+            (master, false)
+        } else {
             if let Some(old) = masters.remove(name) {
                 old.end();
             }
             // Registered before it answers, so an end meanwhile ends it.
             let master = Arc::new(Master::spawn(ssh, alias, ssh.control_path(name))?);
             masters.insert(name.to_string(), Arc::clone(&master));
-            master
+            drop(masters);
+            (master, true)
         };
-        if let Err(e) = master.ready(ssh) {
+        if !started {
+            master.answered()?;
+            return Ok(master);
+        }
+        let answering = Answering(&master);
+        let readied = master.ready(ssh);
+        master.answer(readied.clone());
+        drop(answering);
+        if let Err(e) = readied {
             self.forget(name, &master);
             return Err(e);
         }
@@ -489,6 +532,18 @@ impl Hosts {
         for master in masters {
             master.end();
         }
+    }
+}
+
+/// Answers a master's waiting connects should the one that started it
+/// unwind before it could say: they never wait on a login no one watches.
+struct Answering<'a>(&'a Master);
+
+impl Drop for Answering<'_> {
+    fn drop(&mut self) {
+        self.0.answer(Err(Failure::Other(
+            "the connect that started the master stopped".into(),
+        )));
     }
 }
 
