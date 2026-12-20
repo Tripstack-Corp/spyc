@@ -21,6 +21,9 @@
 
 use std::fmt::Debug;
 use std::io::Read;
+use std::net::Shutdown;
+use std::os::fd::OwnedFd;
+use std::os::unix::net::UnixStream;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -324,6 +327,8 @@ pub enum TailState {
 /// and the script kills it): a follower left running on either side reads
 /// for a tab that has gone.
 pub struct FarTail {
+    /// The reader's end of ssh's output, shut down as the follower ends.
+    stop: UnixStream,
     child: Arc<Mutex<Option<Child>>>,
     state: Arc<Mutex<TailState>>,
     offset: Arc<AtomicU64>,
@@ -365,15 +370,19 @@ impl FarTail {
         let path = word(path)?;
         let mut command = far.command(&tail_script(path))?;
         let (mut err, err_theirs) = crate::child_io::output().context("ssh's errors")?;
+        // A socketpair, not a pipe: the reader waits for its end, and the
+        // follower's `shutdown` reaches it whoever else holds a copy.
+        let (out, theirs) = UnixStream::pair().context("the follower's output")?;
+        let stop = out.try_clone().context("the follower's output")?;
         command
             .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
+            .stdout(Stdio::from(OwnedFd::from(theirs)))
             .stderr(err_theirs);
-        let mut child = crate::fork_lock::forking(|| command.spawn())
+        let child = crate::fork_lock::forking(|| command.spawn())
             .with_context(|| format!("follow {path} there"))?;
         drop(command);
-        let out = child.stdout.take().context("the follower's output")?;
         let tail = Self {
+            stop,
             child: Arc::new(Mutex::new(Some(child))),
             state: Arc::new(Mutex::new(TailState::Following)),
             offset: Arc::new(AtomicU64::new(0)),
@@ -409,6 +418,7 @@ impl FarTail {
 impl Drop for FarTail {
     fn drop(&mut self) {
         self.closed.store(true, Ordering::Release);
+        let _ = self.stop.shutdown(Shutdown::Both);
         let child = self
             .child
             .lock()

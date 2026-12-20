@@ -178,6 +178,12 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "follows an agent's session file: it reads, and writes nothing",
     ),
     (
+        "src/pane/jar/far_files.rs",
+        "follow",
+        false,
+        "follows a remote agent's file on its host through ssh: it reads, and writes nothing",
+    ),
+    (
         "src/agent/tail/watch.rs",
         "start",
         false,
@@ -547,6 +553,25 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
 /// reviewer against the callers.
 pub(super) const HANDED_WORK: &[(&str, &str, &str, &str)] = &[
     (
+        "src/pane/jar/far_files.rs",
+        "follow",
+        "far",
+        "a host's ssh link, or a test's local shell: it makes the follower's \
+         command before the thread starts, and the thread never runs it",
+    ),
+    (
+        "src/pane/jar/far_files.rs",
+        "follow",
+        "line",
+        "folds a far transcript line into the strip's metrics in memory: no file",
+    ),
+    (
+        "src/pane/jar/far_files.rs",
+        "follow",
+        "wake",
+        "sends one wake to the HUD collector, or a test's channel",
+    ),
+    (
         "src/agent/tail/watch.rs",
         "start",
         "source",
@@ -714,6 +739,16 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "src/terminal.rs",
         "own_terminal",
         "opens spyc's terminal again for the signal teardown's restore: a terminal, no file a handover writes",
+    ),
+    (
+        "src/app/remote_agent.rs",
+        "far_transcript_copy",
+        "a copy of a remote agent's transcript for `^a g` to index: no handover reads or writes one",
+    ),
+    (
+        "src/pane/jar/far_files_here.rs",
+        "at",
+        "a test's stand-in far home: no handover's file",
     ),
     (
         "src/state/sessions/claim.rs",
