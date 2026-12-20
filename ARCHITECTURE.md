@@ -2592,8 +2592,14 @@ end of file, on Linux as on macOS (Linux's hung-up terminal returns 0 from a
 read and `EIO` from a write), and crossterm 0.29 reads again for ever rather
 than report it, as it does a failed read, so the reader never stops: spyc
 learns of the close from a refused frame, and lets the reader go unjoined
-(`ReaderHandle::let_go`) rather than wait on it until a `SIGHUP`. `tests/handover_faults/terminal_close.rs` closes
-a plain spyc's terminal while its session's leader holds the `SIGHUP` back.
+(`ReaderHandle::let_go`) rather than wait on it until a `SIGHUP`. An idle
+spyc draws no frame, so on macOS a watch of its own sees the close
+(`terminal::close_watch`, #2242): a thread waits on the terminal in a
+kqueue, edge-triggered, reading nothing, and at its end of file sends the
+loop a failed read's error, flag and wake, so the loop ends on
+`TerminalLost` as the reader would have ended it. `tests/handover_faults/terminal_close.rs` closes
+a plain spyc's terminal while its session's leader holds the `SIGHUP` back,
+idle as well as drawing.
 
 <!-- SPYC-TRAP: lost-terminal-writes-nowhere -->
 A lost terminal is a normal end over SSH (#2243), so spyc ends it quietly:

@@ -121,8 +121,9 @@ fn cpu_time(pid: i32) -> String {
 /// both, adding a file to `dir`, the folder it shows, at each look, so that
 /// it draws: a closed terminal reads as an end of file, on Linux as on
 /// macOS, which crossterm never reports, and spyc learns of the close from
-/// the frame its terminal refuses. The files only bring frames; the exit is
-/// the wait's answer.
+/// the frame its terminal refuses, or on macOS from its watch of the
+/// terminal (#2242), whichever comes first. The files only bring frames; the
+/// exit is the wait's answer.
 fn exit_drawing(a: &mut Spyc, pid: i32, dir: &Path) -> portable_pty::ExitStatus {
     let drawn = std::cell::Cell::new(0);
     let mut shell_gone = false;

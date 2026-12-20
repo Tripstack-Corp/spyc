@@ -131,7 +131,8 @@ pub enum Wake {
     /// Collapsed in the coalesce pre-step; never surfaced as `Input`.
     PagerStream,
     /// MVU Phase 3d: the input reader thread exited (fatal read/poll error or
-    /// clean stop). Payloadless death-wake, sent AFTER `reader_done.store`
+    /// clean stop), or on macOS the terminal closed while the reader is held
+    /// in crossterm's reads (#2242). Payloadless death-wake, sent AFTER `reader_done.store`
     /// (store-then-send → the loop-top Acquire-load sees the error). With the
     /// poll floor gone, this is what kicks a blocking `recv()`; the loop-top
     /// `reader_done` check then exits. Collapses to a Timeout like the other
