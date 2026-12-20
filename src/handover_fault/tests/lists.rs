@@ -484,6 +484,12 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "the store of spyc-jar binaries, started before any handover",
     ),
     (
+        "src/pane/end_wake.rs",
+        "wake_at_end",
+        false,
+        "waits for a tab's program of spyc's own to end, reaping nothing, and wakes the loop: it writes nothing",
+    ),
+    (
         "src/pane/mod.rs",
         "adopt",
         false,
@@ -621,6 +627,12 @@ pub(super) const HANDED_WORK: &[(&str, &str, &str, &str)] = &[
         "read_agent",
         "stdin",
         "the agent's standard input, or a test's stand-in for it: read a line at a time",
+    ),
+    (
+        "src/pane/end_wake.rs",
+        "wake_at_end",
+        "wake",
+        "a tab's `PaneWake` (`make_pane_wake`): sends one `Wake::Pane` to the loop",
     ),
     (
         "src/pane/mod.rs",

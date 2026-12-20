@@ -33,6 +33,8 @@ mod exit;
 mod inherit_tests;
 mod input_writer;
 mod jarred;
+#[cfg(test)]
+mod late_end_tests;
 pub(super) mod native;
 mod program_end;
 mod reader;
