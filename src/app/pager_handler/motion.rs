@@ -526,11 +526,14 @@ impl App {
     }
 
     /// `c` in a scrollback: show or hide its times, and keep the choice for
-    /// every scrollback mounted after it, a reload's included.
+    /// every scrollback mounted after it, a reload's included. A view with no
+    /// times has no choice to keep: one reopened after `v` shows the default.
     fn toggle_scrollback_times(&mut self) {
         if let Some(view) = active_pager_mut!(self) {
             view.toggle_times_saying_so();
-            self.view.transcript_show_times = view.show_times;
+            if view.display_only.has_times() {
+                self.view.transcript_show_times = view.show_times;
+            }
         }
     }
 }
@@ -703,6 +706,22 @@ mod tests {
             assert!(
                 shown(&app),
                 "and keeps them shown once `c` shows them again"
+            );
+
+            // `c` hides them again; then, on a scrollback with no times (as
+            // one reopened after `v` is), it has nothing to toggle, and a
+            // rebuild still keeps them hidden.
+            app.handle_pager_motion(c, 10);
+            let mut untimed =
+                crate::ui::pager::PagerView::new_styled("doc".to_owned(), fifty_lines());
+            untimed.mount = crate::ui::pager::Mount::LowerPane;
+            untimed.pane_scroll = true;
+            app.view.project_mut().scroll_pager = Some(untimed);
+            app.handle_pager_motion(c, 10);
+            rebuild(&mut app);
+            assert!(
+                !shown(&app),
+                "a `c` with no times to toggle changes nothing"
             );
         });
     }

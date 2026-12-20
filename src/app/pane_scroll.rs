@@ -385,11 +385,8 @@ impl App {
                 let title = format!(" {label} (transcript)");
                 // Markdown-render width hint, computed on the main thread (the
                 // worker has no terminal handle) and captured into the
-                // producer; `r` re-runs this after a resize or a `c`.
-                let width = Some(transcript_width(
-                    self.view.term_size.0,
-                    self.view.transcript_show_times,
-                ));
+                // producer; `r` re-runs this after a resize.
+                let width = Some(transcript_width(self.view.term_size.0));
                 // `t` toggles whether the agent's tool-use / tool-result lines
                 // are rendered; the worker re-runs `render` with the current
                 // value, so the toggle takes effect on the next mount / reload.
@@ -594,10 +591,7 @@ impl App {
         let spawn = active_info.agent_epoch_secs();
         let session_id = active_info.pinned_session_id().map(str::to_string);
         let theme = self.view.theme.clone();
-        let width = Some(transcript_width(
-            self.view.term_size.0,
-            self.view.transcript_show_times,
-        ));
+        let width = Some(transcript_width(self.view.term_size.0));
         let title = format!(" {label}{THINKING_TITLE}");
         let miss = "agy: no thinking history found for this session".to_string();
         self.spawn_pager_stream(
@@ -776,16 +770,14 @@ impl App {
 }
 
 /// The width a transcript view on a `term_w`-column terminal wraps its prose
-/// at: the full-width lower pane, less the block's two border columns and,
-/// when `times` show, the time gutter. Line numbers, off by default here,
-/// narrow it further.
-fn transcript_width(term_w: u16, times: bool) -> usize {
-    let gutter = if times {
-        crate::ui::pager::TIME_GUTTER_COLS
-    } else {
-        0
-    };
-    usize::from(term_w).saturating_sub(2).saturating_sub(gutter)
+/// at: the full-width lower pane, less the block's two border columns and the
+/// time gutter. Line numbers, off by default here, narrow it further. The
+/// gutter is left whether or not `c` shows the times, so showing them again
+/// never pushes a line onto a second row.
+fn transcript_width(term_w: u16) -> usize {
+    usize::from(term_w)
+        .saturating_sub(2)
+        .saturating_sub(crate::ui::pager::TIME_GUTTER_COLS)
 }
 
 /// Evict parked streams whose id isn't in `live` (their owning tab is gone).
@@ -1468,7 +1460,7 @@ mod transcript_layout_tests {
         let view = view_hinted(
             &[reply(words.trim_end())],
             true,
-            Some(super::transcript_width(100, true)),
+            Some(super::transcript_width(100)),
         );
         let rows = screen(&view, 100);
         let drawn = rows
@@ -1483,25 +1475,6 @@ mod transcript_layout_tests {
             .count();
         assert!(lines > 1, "the reply wraps");
         assert_eq!(drawn, lines, "{rows:#?}");
-    }
-
-    /// A view built with `c`'s times hidden wraps its prose at the width
-    /// the gutter would have taken too (#2292).
-    #[test]
-    fn with_the_times_hidden_prose_is_wrapped_at_the_whole_width() {
-        let words = "words ".repeat(60);
-        let timed = super::transcript_width(100, true);
-        let view = view_hinted(
-            &[reply(words.trim_end())],
-            true,
-            Some(super::transcript_width(100, false)),
-        );
-        let widest = view
-            .lines
-            .iter()
-            .map(|line| line.to_string().trim_end().chars().count())
-            .max();
-        assert!(widest > Some(timed), "{widest:?} ≤ {timed}");
     }
 
     /// A click in the time gutter names no character, and one just right of
