@@ -456,29 +456,34 @@ struct Saved {
     pid: Option<i32>,
     epoch: u64,
     jars: Vec<PathBuf>,
+    /// Of `jars`, those of the tabs it keeps saved, unopened.
+    unopened: Vec<PathBuf>,
     /// How many tabs and tasks it holds, with a jar or without.
     held: usize,
 }
 
 impl Saved {
     fn parse(v: &serde_json::Value) -> Option<Self> {
-        fn walk(v: &serde_json::Value, out: &mut Vec<PathBuf>) {
+        fn walk(v: &serde_json::Value, out: &mut Vec<PathBuf>, unopened: &mut Vec<PathBuf>) {
             match v {
                 serde_json::Value::Object(o) => {
                     if let Some(s) = o.get("jar_socket").and_then(|s| s.as_str()) {
                         out.push(PathBuf::from(s));
+                        if o.get("unopened").and_then(serde_json::Value::as_bool) == Some(true) {
+                            unopened.push(PathBuf::from(s));
+                        }
                     }
-                    o.values().for_each(|v| walk(v, out));
+                    o.values().for_each(|v| walk(v, out, unopened));
                 }
-                serde_json::Value::Array(a) => a.iter().for_each(|v| walk(v, out)),
+                serde_json::Value::Array(a) => a.iter().for_each(|v| walk(v, out, unopened)),
                 _ => {}
             }
         }
         // Its tabs' jars and its tasks'.
-        let mut jars = Vec::new();
-        walk(v.get("projects")?, &mut jars);
+        let (mut jars, mut unopened) = (Vec::new(), Vec::new());
+        walk(v.get("projects")?, &mut jars, &mut unopened);
         if let Some(tasks) = v.get("tasks") {
-            walk(tasks, &mut jars);
+            walk(tasks, &mut jars, &mut unopened);
         }
         let tabs: usize = v
             .get("projects")?
@@ -498,6 +503,7 @@ impl Saved {
                 .and_then(|p| i32::try_from(p).ok()),
             epoch: v.get("epoch_secs")?.as_u64()?,
             jars,
+            unopened,
             held: tabs + tasks,
         })
     }
