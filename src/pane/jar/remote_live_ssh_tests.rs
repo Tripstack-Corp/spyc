@@ -130,7 +130,7 @@ fn taken_back_after(ssh: SshHost, fault: Fault, tag: &str) {
         at: at.clone(),
         reconnects: AtomicUsize::new(0),
     });
-    set_host(&name, Arc::clone(&harness) as Arc<dyn Host>);
+    let _host = set_host(&name, Arc::clone(&harness) as Arc<dyn Host>);
     let said = || harness.ssh().said();
     // The far side is this machine: what the far program reads, it writes
     // where the test reads it.

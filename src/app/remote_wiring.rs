@@ -163,7 +163,7 @@ mod tests {
             forwards: root.join("remote"),
             mcp: None,
         };
-        remote::set_host(host, Arc::new(Standing(at)));
+        let _standing = remote::set_host(host, Arc::new(Standing(at)));
         crate::state::with_state_root(&root.join("state"), || {
             let mut app = App::test_app(root.clone());
             app.view.mcp_running = true;

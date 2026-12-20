@@ -197,12 +197,32 @@ mod test_hosts {
         hosts.retain(|(n, _)| n != name);
         hosts.push((name.to_string(), host));
     }
+
+    /// A test's host, standing in until this is dropped: the registry is
+    /// the process's, and a host it kept would keep what the test started
+    /// through it running after the test.
+    #[must_use = "the host stands in only until this is dropped"]
+    pub struct StandIn(pub(super) String, pub(super) Arc<dyn Host>);
+
+    impl Drop for StandIn {
+        fn drop(&mut self) {
+            HOSTS
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .retain(|(n, h)| !(n == &self.0 && Arc::ptr_eq(h, &self.1)));
+        }
+    }
 }
 
-/// Stand `host` in for spyc's connection to the host named `name`.
 #[cfg(test)]
-pub fn set_host(name: &str, host: Arc<dyn Host>) {
-    test_hosts::set(name, host);
+pub use test_hosts::StandIn;
+
+/// Stand `host` in for spyc's connection to the host named `name`, until
+/// the [`StandIn`] it gives is dropped.
+#[cfg(test)]
+pub fn set_host(name: &str, host: Arc<dyn Host>) -> StandIn {
+    test_hosts::set(name, Arc::clone(&host));
+    StandIn(name.to_string(), host)
 }
 
 /// The directories of forwards to far jars spyc has made ready

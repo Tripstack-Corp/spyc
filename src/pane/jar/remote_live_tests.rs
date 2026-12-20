@@ -172,7 +172,7 @@ fn a_tab_whose_hosts_connection_is_lost_is_taken_back_once_it_is_made_again() {
     let mut jar = a_far_jar(&place, &at, "echo FAR-RUNS; exec cat");
     jar.host = "relinkbox".into();
     let host = Reconnects::new(&at, 1);
-    set_host("relinkbox", Arc::clone(&host) as Arc<dyn Host>);
+    let _host = set_host("relinkbox", Arc::clone(&host) as Arc<dyn Host>);
     let (spec, _stand_in, watch) = retaking(spec(place.clone(), None, None), &jar, None);
     let jarred = started(&spec, "echo STARTED-HERE", dir.path()).unwrap();
     assert!(jarred.adoption.is_some(), "the tab wasn't taken back");
