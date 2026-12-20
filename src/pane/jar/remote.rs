@@ -116,13 +116,13 @@ pub struct Ready {
 
 /// What spyc asks of a host through its one connection.
 pub trait Far: Send + Sync + std::fmt::Debug {
-    /// Start a jar with the far `spyc-jar` at `binary`, `input` on its
-    /// standard input, and read its one line.
-    fn start(&self, binary: &str, input: &[u8]) -> anyhow::Result<Ready>;
+    /// Start a jar with the far `spyc-jar` at `binary`, whose SHA-256 is
+    /// `sha256`, `input` on its standard input, and read its one line.
+    fn start(&self, binary: &str, sha256: &str, input: &[u8]) -> anyhow::Result<Ready>;
     /// Forward `local` here to `socket` there; an existing forward is kept.
     fn forward(&self, local: &Path, socket: &str) -> anyhow::Result<()>;
-    /// What the far jar's lock at `socket` says.
-    fn probe(&self, binary: &str, socket: &str) -> anyhow::Result<Probe>;
+    /// What the far jar's lock at `socket` says, asked of `binary`.
+    fn probe(&self, binary: &str, sha256: &str, socket: &str) -> anyhow::Result<Probe>;
     /// Forward `far` there, in a directory `dir` made the user's alone, to
     /// `local` here: the way back to this spyc's MCP server.
     fn reverse(&self, dir: &str, far: &str, local: &Path) -> anyhow::Result<()> {
@@ -358,10 +358,18 @@ pub fn word(path: &str) -> anyhow::Result<&str> {
     Ok(path)
 }
 
+/// The far script running `binary`, of SHA-256 `sha256`, with `args`,
+/// checked and run from inside its directory (#2289).
+// SPYC-TRAP(far-build-run-where-checked): a far jar is started and asked from inside its checked directory, never by its path.
+fn from_its_entry(binary: &str, sha256: &str, args: &str) -> anyhow::Result<String> {
+    crate::remote::run_checked(word(binary)?, sha256, args)
+        .map_err(|e| anyhow::anyhow!("{e}"))
+}
+
 impl Far for Link {
-    fn start(&self, binary: &str, input: &[u8]) -> anyhow::Result<Ready> {
+    fn start(&self, binary: &str, sha256: &str, input: &[u8]) -> anyhow::Result<Ready> {
         let out = self.run(
-            &format!("exec \"{}\" --wire 1 --detach --env", word(binary)?),
+            &from_its_entry(binary, sha256, "--wire 1 --detach --env")?,
             input,
         )?;
         parse_ready(out.lines().next().unwrap_or_default())
@@ -373,9 +381,9 @@ impl Far for Link {
         forwarded(self, Side::Here, &spec, "a forward")
     }
 
-    fn probe(&self, binary: &str, socket: &str) -> anyhow::Result<Probe> {
+    fn probe(&self, binary: &str, sha256: &str, socket: &str) -> anyhow::Result<Probe> {
         let out = self.run(
-            &format!("exec \"{}\" probe \"{}\"", word(binary)?, word(socket)?),
+            &from_its_entry(binary, sha256, &format!("probe \"{}\"", word(socket)?))?,
             b"",
         )?;
         parse_probe(&out)
@@ -550,6 +558,7 @@ pub fn connected(host: &str) -> Option<RemotePlace> {
         host: host.to_string(),
         far: Arc::new(link),
         binary: ready.jar,
+        jar_sha256: ready.jar_sha256,
         sockets: ready.sockets,
         forwards: super::place::forwards_dir(&dirs),
         mcp,
@@ -659,7 +668,7 @@ fn start(
     input.extend(spyc_jar::cli::Start::env_bytes(&env));
     let ready = at
         .far
-        .start(&at.binary, &input)
+        .start(&at.binary, &at.jar_sha256, &input)
         .with_context(|| format!("the tab's jar on {} didn't start", at.host))
         .map_err(failed)?;
     // The far jar holds its program for this spyc until its hold runs out,
@@ -786,7 +795,7 @@ fn asked(
                 if let Some(met) = spyc_jar::client::met_in(&e) {
                     return done(take::met_tab(&forward, met, size));
                 }
-                match at.far.probe(&at.binary, &jar.socket) {
+                match at.far.probe(&at.binary, &at.jar_sha256, &jar.socket) {
                     Ok(Probe::Held) => {
                         say(
                             watch,

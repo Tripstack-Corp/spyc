@@ -18,7 +18,7 @@ use super::{Far, Host, Probe, Ready, RemoteJar, set_host};
 struct Cut;
 
 impl Far for Cut {
-    fn start(&self, _binary: &str, _input: &[u8]) -> anyhow::Result<Ready> {
+    fn start(&self, _binary: &str, _sha256: &str, _input: &[u8]) -> anyhow::Result<Ready> {
         anyhow::bail!("the connection to the host is lost")
     }
 
@@ -26,7 +26,7 @@ impl Far for Cut {
         anyhow::bail!("the connection to the host is lost")
     }
 
-    fn probe(&self, _binary: &str, _socket: &str) -> anyhow::Result<Probe> {
+    fn probe(&self, _binary: &str, _sha256: &str, _socket: &str) -> anyhow::Result<Probe> {
         anyhow::bail!("the connection to the host is lost")
     }
 }

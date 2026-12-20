@@ -157,6 +157,8 @@ pub struct RemotePlace {
     pub host: String,
     pub far: std::sync::Arc<dyn super::remote::Far>,
     pub binary: String,
+    /// The SHA-256 `binary` must have to be run.
+    pub jar_sha256: String,
     pub sockets: String,
     pub forwards: PathBuf,
     /// This spyc's MCP socket, which the host's programs reach through a
@@ -170,6 +172,7 @@ impl std::fmt::Debug for RemotePlace {
             .field("host", &self.host)
             .field("far", &self.far)
             .field("binary", &self.binary)
+            .field("jar_sha256", &self.jar_sha256)
             .field("sockets", &self.sockets)
             .field("forwards", &self.forwards)
             .field("mcp", &self.mcp)

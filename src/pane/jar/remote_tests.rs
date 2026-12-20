@@ -36,7 +36,7 @@ pub(super) struct FarHere {
 }
 
 impl Far for FarHere {
-    fn start(&self, binary: &str, input: &[u8]) -> anyhow::Result<Ready> {
+    fn start(&self, binary: &str, _sha256: &str, input: &[u8]) -> anyhow::Result<Ready> {
         use crate::fork_lock::Fork;
         self.starts.fetch_add(1, SeqCst);
         let stdin = crate::child_io::input(input)?;
@@ -80,7 +80,7 @@ impl Far for FarHere {
         Ok(())
     }
 
-    fn probe(&self, _binary: &str, _socket: &str) -> anyhow::Result<Probe> {
+    fn probe(&self, _binary: &str, _sha256: &str, _socket: &str) -> anyhow::Result<Probe> {
         self.probed.fetch_add(1, SeqCst);
         let mut probes = self.probes.lock().unwrap_or_else(PoisonError::into_inner);
         anyhow::ensure!(
@@ -135,6 +135,7 @@ pub(super) fn places(dir: &Path, far: Arc<FarHere>) -> (Place, RemotePlace) {
         host: HOST.into(),
         far,
         binary: built_jar().display().to_string(),
+        jar_sha256: String::new(),
         sockets: sockets.display().to_string(),
         forwards: super::super::place::forwards_dir(&place.dirs),
         mcp: None,
@@ -199,7 +200,7 @@ pub(super) fn a_far_jar(place: &Place, at: &RemotePlace, script: &str) -> Remote
     .into_iter()
     .chain(spyc_jar::cli::Start::env_bytes(&[]))
     .collect::<Vec<u8>>();
-    let ready = at.far.start(&at.binary, &input).unwrap();
+    let ready = at.far.start(&at.binary, &at.jar_sha256, &input).unwrap();
     RemoteJar {
         host: HOST.into(),
         socket,

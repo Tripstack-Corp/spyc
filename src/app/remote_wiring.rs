@@ -115,7 +115,7 @@ mod tests {
     }
 
     impl Far for Recording {
-        fn start(&self, _binary: &str, _input: &[u8]) -> anyhow::Result<Ready> {
+        fn start(&self, _binary: &str, _sha256: &str, _input: &[u8]) -> anyhow::Result<Ready> {
             anyhow::bail!("no jar starts here")
         }
 
@@ -123,7 +123,7 @@ mod tests {
             anyhow::bail!("no forward here")
         }
 
-        fn probe(&self, _binary: &str, _socket: &str) -> anyhow::Result<Probe> {
+        fn probe(&self, _binary: &str, _sha256: &str, _socket: &str) -> anyhow::Result<Probe> {
             anyhow::bail!("no probe here")
         }
 
@@ -159,6 +159,7 @@ mod tests {
             host: host.into(),
             far: far.clone(),
             binary: "/far/state/spyc/jar-bin/x-1/spyc-jar".into(),
+            jar_sha256: "0".repeat(64),
             sockets: "/far/run/spyc/jars".into(),
             forwards: root.join("remote"),
             mcp: None,

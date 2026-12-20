@@ -43,10 +43,12 @@ pub(super) fn places(dir: &Path, host: &SshHost) -> (Place, RemotePlace) {
         Some(host.control_socket()),
         client.host.to_string(),
     );
+    let binary = built_jar();
     let remote = RemotePlace {
         host: "buildbox".into(),
         far: Arc::new(link),
-        binary: built_jar().display().to_string(),
+        jar_sha256: super::super::store::file_sha256(&binary).unwrap(),
+        binary: binary.display().to_string(),
         sockets: sockets.display().to_string(),
         forwards: forwards_dir(&place.dirs),
         mcp: None,
@@ -118,7 +120,10 @@ fn a_remote_jar_starts_through_the_master_and_is_taken_back_through_the_forward(
     assert_eq!(field(far, "instance"), Some(jar.instance.clone()));
     assert!(field(far, "owner").is_some_and(|o| o.starts_with("connected")));
     let program = field(far, "program_pid").expect("the program runs");
-    assert_eq!(at.far.probe(&at.binary, &jar.socket).unwrap(), Probe::Held);
+    assert_eq!(
+        at.far.probe(&at.binary, &at.jar_sha256, &jar.socket).unwrap(),
+        Probe::Held
+    );
     // Let go as a detach does: a dropped `Jarred` keeps its connection
     // while its reader runs.
     jarred
@@ -185,7 +190,10 @@ fn the_host_says_none_of_a_socket_no_jar_made() {
     let dir = TestDir::new("rsn");
     let (_, at) = places(dir.path(), &host);
     let never = format!("{}/ffffffffffffffff.sock", at.sockets);
-    assert_eq!(at.far.probe(&at.binary, &never).unwrap(), Probe::None);
+    assert_eq!(
+        at.far.probe(&at.binary, &at.jar_sha256, &never).unwrap(),
+        Probe::None
+    );
 }
 
 /// With the master gone, a start fails, logs in no other way, and leaves

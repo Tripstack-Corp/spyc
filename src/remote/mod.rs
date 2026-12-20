@@ -22,7 +22,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-pub use bootstrap::{Ready, Sources, connect, word};
+pub use bootstrap::{Ready, Sources, connect, run_checked, word};
 pub use ssh::{Alive, ForwardRequest, ForwardSpec, HELPER_OPTIONS, Hosts, Link, Ssh};
 pub use target::Target;
 

@@ -15,7 +15,9 @@
 //!    files must be the user's own, not links and not writable by others,
 //!    in directories others can't write, and of this build's SHA-256
 //!    (`sha256sum`, or `shasum -a 256` on macOS), or they are replaced
-//!    unrun. Then `spyc-jar build-info` must say the target's build.
+//!    unrun. Then `spyc-jar build-info` must say the target's build. The
+//!    check and the run are from inside the entry, never by its path, and
+//!    a remote tab's start runs its jar the same way ([`run_checked`]).
 //! 3. When it doesn't, the directories are made this user's alone to write,
 //!    and each file goes as the local store writes one: a temporary name,
 //!    its size checked, `0555`, `sync`, a rename, which replaces a link
@@ -44,9 +46,9 @@ pub struct Sources {
 
 /// A host readied.
 ///
-/// Its target, its directories, the store entry this build runs from there
-/// and its `spyc-jar`, the far jars' sockets directory, and whether spyc put
-/// the build there just now. Every path is a [`word`].
+/// Its target, its directories, the store entry this build runs from there,
+/// its `spyc-jar` and that file's SHA-256, the far jars' sockets directory,
+/// and whether spyc put the build there just now. Every path is a [`word`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ready {
     pub target: Target,
@@ -54,6 +56,7 @@ pub struct Ready {
     pub state: String,
     pub entry: String,
     pub jar: String,
+    pub jar_sha256: String,
     pub sockets: String,
     pub pushed: bool,
 }
@@ -107,7 +110,7 @@ fn ready(
         spyc_sha256: sha256(&sources.spyc)?,
     };
     let entry = wanted.entry.clone();
-    let jar = format!("{entry}/spyc-jar");
+    let jar = format!("{entry}/{JAR}");
     for path in [&entry, &far.runtime, &far.sockets] {
         word(path)?;
     }
@@ -117,6 +120,7 @@ fn ready(
         state: far.state.clone(),
         entry: entry.clone(),
         jar: jar.clone(),
+        jar_sha256: wanted.jar_sha256.clone(),
         sockets: far.sockets.clone(),
         pushed,
     };
@@ -333,14 +337,18 @@ enum Found {
     CantRun(String),
 }
 
-/// The far side's `ck`, given one of spyc's directories: when it exists,
-/// one that is a link or isn't this user's (`$u`) ends the script with
-/// `refuse <why>` and status 7, and one others can write sets `x`. The
-/// rules of the local store (`pane::jar::store`), read from `ls -ldn`.
-const CHECK_DIR: &str = "ck() { test -L \"$1\" && { echo \"refuse $1 is a link\"; exit 7; }; \
+/// The far side's `ck`, given one of spyc's directories and, for `.`, the
+/// name it says it by: when it exists, one that is a link or isn't this
+/// user's (`$u`) ends the script with `refuse <why>` and status 7, and one
+/// others can write sets `x`. The rules of the local store
+/// (`pane::jar::store`), read from `ls -ldn`.
+const CHECK_DIR: &str = "ck() { n=\"${2:-$1}\"; test -L \"$1\" && { echo \"refuse $n is a link\"; exit 7; }; \
     test -e \"$1\" || return 0; set -- \"$1\" $(ls -ldn \"$1\"); \
-    test \"$4\" = \"$u\" || { echo \"refuse $1 is not yours\"; exit 7; }; \
+    test \"$4\" = \"$u\" || { echo \"refuse $n is not yours\"; exit 7; }; \
     case \"$2\" in ?????w*|????????w*) x=lax;; esac; }";
+
+/// The name of the far store's `spyc-jar` in its entry.
+const JAR: &str = "spyc-jar";
 
 /// The far side's `fk`, given a file of an entry: one that is a link,
 /// isn't this user's or others can write sets `x`.
@@ -356,7 +364,10 @@ const HASHER: &str = "if command -v sha256sum >/dev/null 2>&1; then H=sha256sum;
 
 /// The script asking what the entry spyc wants holds. Nothing in it runs
 /// until the directories and both files pass the local store's rules and
-/// both files hash as this build's.
+/// both files hash as this build's. It checks and runs them from inside the
+/// entry (`cd`): a directory above it swapped after the check changes
+/// nothing it reads or runs.
+// SPYC-TRAP(far-build-run-where-checked): a far build is checked and run from inside its entry, never by its path.
 fn found_script(wanted: &Wanted) -> String {
     let Wanted {
         state,
@@ -368,13 +379,47 @@ fn found_script(wanted: &Wanted) -> String {
     format!(
         "u=$(id -u) || exit 3; x=; {HASHER}; {CHECK_DIR}; {CHECK_FILE}; \
          ck \"{state}\"; ck \"{store}\"; ck \"{entry}\"; e=\"{entry}\"; \
-         {{ test -e \"$e/spyc-jar\" || test -L \"$e/spyc-jar\"; }} \
-         && {{ test -e \"$e/spyc\" || test -L \"$e/spyc\"; }} || {{ echo absent; exit 0; }}; \
-         fk \"$e/spyc-jar\"; fk \"$e/spyc\"; test -z \"$x\" || {{ echo untrusted; exit 0; }}; \
-         set -- $($H \"$e/spyc-jar\") -; a=$1; set -- $($H \"$e/spyc\") -; \
+         test -d \"$e\" && cd \"$e\" || {{ echo absent; exit 0; }}; ck . \"$e\"; \
+         {{ test -e ./{JAR} || test -L ./{JAR}; }} \
+         && {{ test -e ./spyc || test -L ./spyc; }} || {{ echo absent; exit 0; }}; \
+         fk ./{JAR}; fk ./spyc; test -z \"$x\" || {{ echo untrusted; exit 0; }}; \
+         set -- $($H ./{JAR}) -; a=$1; set -- $($H ./spyc) -; \
          test \"$a\" = {jar_sha256} && test \"$1\" = {spyc_sha256} || {{ echo untrusted; exit 0; }}; \
-         \"$e/spyc-jar\" build-info 2>&1; echo \"rc=$?\""
+         ./{JAR} build-info 2>&1; echo \"rc=$?\""
     )
+}
+
+/// The script that runs the far `spyc-jar` at `jar` with `args` (script
+/// text, its far paths quoted) from inside its directory, once that
+/// directory and the file pass the local store's rules and the file hashes
+/// as `sha256`: what is checked is what runs, whatever happens meanwhile to
+/// a directory above it. Otherwise it says `failed <why>` and runs nothing.
+/// Its first word names the jar, as a failed run's message does.
+pub fn run_checked(jar: &str, sha256: &str, args: &str) -> Result<String, Failure> {
+    word(jar)?;
+    let Some((dir, name)) = jar
+        .rsplit_once('/')
+        .filter(|(dir, name)| !dir.is_empty() && !name.is_empty())
+    else {
+        return Err(Failure::Other(format!(
+            "the far spyc-jar {jar:?} isn't a file in a directory"
+        )));
+    };
+    if sha256.is_empty() || !sha256.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(Failure::Other(format!(
+            "no SHA-256 to check the far spyc-jar {jar} with"
+        )));
+    }
+    Ok(format!(
+        ": \"{jar}\" && u=$(id -u) || exit 3; x=; {HASHER}; {CHECK_DIR}; {CHECK_FILE}; \
+         d=\"{dir}\"; ck \"$d\"; \
+         test -d \"$d\" && cd \"$d\" || {{ echo \"failed {jar} is not there\"; exit 0; }}; \
+         ck . \"$d\"; fk \"./{name}\"; \
+         test -z \"$x\" || {{ echo \"failed others could have written {jar}\"; exit 0; }}; \
+         set -- $($H \"./{name}\") -; \
+         test \"$1\" = {sha256} || {{ echo \"failed {jar} is not this build\"; exit 0; }}; \
+         exec \"./{name}\" {args}"
+    ))
 }
 
 /// [`found_script`]'s answer read.

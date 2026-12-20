@@ -15,6 +15,12 @@ fn scripts_hold_nothing_a_login_shell_would_read() {
         PROBE.to_string(),
         found_script(&wanted),
         push_script(&wanted, "spyc-jar", 42),
+        run_checked(
+            &format!("{}/spyc-jar", wanted.entry),
+            &wanted.jar_sha256,
+            "probe",
+        )
+        .unwrap(),
     ] {
         for c in ['\'', '\\', '!', '\n'] {
             assert!(!script.contains(c), "{c:?} in {script}");
@@ -150,6 +156,32 @@ fn nothing_in_an_entry_runs_before_its_hashes_match() {
             .expect("the script checks each hash");
         assert!(at < run, "{sha256} checked before the run: {script}");
     }
+}
+
+/// A far jar is run from inside its directory, once the directory, the file
+/// and its SHA-256 there have been checked, and never by its path (#2289).
+#[test]
+fn a_far_jar_runs_from_inside_its_checked_directory() {
+    let wanted = wanted();
+    let jar = format!("{}/spyc-jar", wanted.entry);
+    let script = run_checked(&jar, &wanted.jar_sha256, "--wire 1").unwrap();
+    let at = |what: &str| {
+        script
+            .find(what)
+            .unwrap_or_else(|| panic!("{what} in {script}"))
+    };
+    let run = at("exec \"./spyc-jar\" --wire 1");
+    assert!(at("cd \"$d\"") < at("fk \"./spyc-jar\""), "{script}");
+    assert!(at("fk \"./spyc-jar\"") < run, "{script}");
+    assert!(at(&wanted.jar_sha256) < run, "{script}");
+    assert!(!script.contains(&format!("exec \"{jar}\"")), "{script}");
+    let found = found_script(&wanted);
+    assert!(
+        found.contains("./spyc-jar build-info") && !found.contains("/spyc-jar\" build-info"),
+        "{found}"
+    );
+    assert!(run_checked(&jar, "", "probe").is_err(), "no hash to check");
+    assert!(run_checked("spyc-jar", &wanted.jar_sha256, "probe").is_err());
 }
 
 /// Of ASCII, only plain characters pass, which no shell reads: letters and
