@@ -340,9 +340,11 @@ pub fn build_scrollback_help(theme: &Theme) -> PagerView {
         "For an agent tab (Claude / codex / agy) it engages the agent's",
         "on-disk transcript JSONL instead — real text, searchable, not a",
         "terminal-grid snapshot — whenever the terminal has nothing to show,",
-        "and `T` swaps between the two whenever both exist. Line numbers are",
-        "on by default here so it reads as scrolled-back, not live. The pty",
-        "keeps running off-screen; Esc snaps back to live.",
+        "and `T` swaps between the two whenever both exist. A transcript",
+        "shows the local time a message was written beside it wherever the",
+        "minute changes, and a date line wherever the day does. Line numbers",
+        "are on by default here so it reads as scrolled-back, not live. The",
+        "pty keeps running off-screen; Esc snaps back to live.",
     ];
 
     let sections: &[(&str, &[(&str, &str)])] = &[

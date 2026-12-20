@@ -17,7 +17,7 @@ use ratatui::{
 
 use super::{
     HydratedRecord, MAX_FULL_SCAN_BYTES, STEP_ORDER_SLACK, field_is_truncated, load_full_records,
-    open_regular_file, strip_user_request_tags, window_reader,
+    open_regular_file, record_time, strip_user_request_tags, window_reader,
 };
 use crate::ui::markdown::MarkdownDoc;
 use crate::ui::theme::Theme;
@@ -42,12 +42,21 @@ const LIMITS: Limits = Limits {
 
 const OMITTED: &str = "[… older thinking history omitted …]";
 
-/// One field of a record, and whether `transcript.jsonl` cut it.
+/// One field of a record, whether `transcript.jsonl` cut it, and when the
+/// record was written.
 struct Piece {
     step: Option<u64>,
     text: String,
     cut: bool,
+    at: Option<String>,
 }
+
+/// A turn's prompt as shown, and when it was written.
+type Prompt = (String, Option<String>);
+
+/// A thought as shown: its turn's prompt when it heads the turn, its body, and
+/// when it was written.
+type Block = (Option<Prompt>, MarkdownDoc, Option<String>);
 
 impl Piece {
     fn of(val: &serde_json::Value, field: &str) -> Self {
@@ -55,6 +64,7 @@ impl Piece {
             step: val["step_index"].as_u64(),
             text: val[field].as_str().unwrap_or_default().to_owned(),
             cut: field_is_truncated(val, field),
+            at: record_time(val).map(str::to_owned),
         }
     }
 
@@ -93,7 +103,7 @@ fn render(
     path: &Path,
     theme: &Theme,
     width: Option<usize>,
-    _tz: &jiff::tz::TimeZone,
+    tz: &jiff::tz::TimeZone,
     limits: Limits,
 ) -> crate::state::TranscriptDoc {
     let Some((mut thoughts, mut omitted)) = collect(path, limits) else {
@@ -106,22 +116,22 @@ fn render(
         .filter_map(|piece| piece.step)
         .collect();
     let mut full = load_full_records(path, &needed, false, MAX_FULL_SCAN_BYTES);
-    let mut blocks: VecDeque<(Option<String>, MarkdownDoc)> = VecDeque::new();
-    let mut carried: Option<String> = None;
+    let mut blocks: VecDeque<Block> = VecDeque::new();
+    let mut carried: Option<Prompt> = None;
     for thought in &mut thoughts {
         if let Some(prompt) = &mut thought.prompt {
             prompt.hydrate(&mut full, |h| h.content);
             let text = strip_user_request_tags(&prompt.text).trim();
-            carried = (!text.is_empty()).then(|| text.to_owned());
+            carried = (!text.is_empty()).then(|| (text.to_owned(), prompt.at.take()));
         }
         thought.thinking.hydrate(&mut full, |h| h.thinking);
         let body = crate::ui::markdown::render_doc(thought.thinking.text.trim(), theme, width);
         if !body.lines.is_empty() {
-            blocks.push_back((carried.take(), body));
+            blocks.push_back((carried.take(), body, thought.thinking.at.take()));
         }
     }
     omitted |= keep_newest_lines(&mut blocks, limits.lines);
-    format(blocks, omitted, theme)
+    format(blocks, omitted, theme, tz)
 }
 
 /// The newest `limits.steps` thoughts in the last `limits.scan_bytes` of
@@ -208,13 +218,11 @@ fn drop_oldest<T, P>(entries: &mut VecDeque<T>, prompt: fn(&mut T) -> &mut Optio
 
 /// Drops the oldest blocks until the rest fit in `max_lines`, always keeping
 /// the newest. Whether any were dropped.
-fn keep_newest_lines(
-    blocks: &mut VecDeque<(Option<String>, MarkdownDoc)>,
-    max_lines: usize,
-) -> bool {
-    // A block is a blank, its prompt's lines and a blank, then its body.
-    let height = |block: &(Option<String>, MarkdownDoc)| {
-        block.0.as_deref().map_or(0, |p| p.lines().count() + 1) + block.1.lines.len() + 1
+fn keep_newest_lines(blocks: &mut VecDeque<Block>, max_lines: usize) -> bool {
+    // A block is a blank, its prompt's lines and a blank, then its body. A
+    // date line where the day changes is left out of the count.
+    let height = |block: &Block| {
+        block.0.as_ref().map_or(0, |(p, _)| p.lines().count() + 1) + block.1.lines.len() + 1
     };
     let mut total: usize = blocks.iter().map(height).sum();
     let mut dropped = false;
@@ -229,10 +237,12 @@ fn keep_newest_lines(
 }
 
 fn format(
-    blocks: VecDeque<(Option<String>, MarkdownDoc)>,
+    blocks: VecDeque<Block>,
     omitted: bool,
     theme: &Theme,
+    tz: &jiff::tz::TimeZone,
 ) -> crate::state::TranscriptDoc {
+    let mut times = crate::state::transcript_times::TranscriptTimes::new(tz, theme);
     let user_style = Style::default()
         .fg(theme.prompt_prefix)
         .add_modifier(Modifier::BOLD);
@@ -246,17 +256,21 @@ fn format(
     } else {
         true
     };
-    for (prompt, body) in blocks {
-        if let Some(prompt) = prompt {
+    for (prompt, body, at) in blocks {
+        if let Some((prompt, prompt_at)) = prompt {
+            let first = out.lines.len();
             crate::state::push_transcript_prompt(
                 &mut out.lines,
                 &mut last_was_blank,
                 &prompt,
                 user_style,
             );
+            times.mark(&mut out, first, prompt_at.as_deref());
         }
+        let first = out.lines.len();
         crate::state::push_transcript_blank(&mut out.lines, &mut last_was_blank);
         out.append(body);
+        times.mark(&mut out, first, at.as_deref());
         last_was_blank = out
             .lines
             .last()
