@@ -65,7 +65,7 @@ pub fn render_transcript_doc(
     theme: &Theme,
     width: Option<usize>,
     show_tool_calls: bool,
-    _tz: &jiff::tz::TimeZone,
+    tz: &jiff::tz::TimeZone,
 ) -> crate::state::TranscriptDoc {
     let Some(file) = open_regular_file(path) else {
         return crate::state::TranscriptDoc::default();
@@ -90,13 +90,24 @@ pub fn render_transcript_doc(
         last_was_blank: true,
         last_was_prose: false,
     };
+    let mut times = crate::state::transcript_times::TranscriptTimes::new(tz, theme);
     for record in &records {
         let hydrated = record["step_index"]
             .as_u64()
             .and_then(|step| full_records.get(&step));
+        let first = page.out.lines.len();
         page.push_record(record, hydrated);
+        let at = record_time(record).or_else(|| hydrated.and_then(|h| h.timestamp.as_deref()));
+        times.mark(&mut page.out, first, at);
     }
     page.out
+}
+
+/// When agy wrote `record`, as it gives it.
+fn record_time(record: &serde_json::Value) -> Option<&str> {
+    record["created_at"]
+        .as_str()
+        .or_else(|| record["timestamp"].as_str())
 }
 
 /// The pager lines being built, and the spacing state carried between records.
@@ -466,9 +477,7 @@ fn index_image_record(
     let text = strip_user_request_tags(raw_content);
     let labels = super::transcript_images::image_labels(text);
     let excerpt = super::transcript_images::excerpt_of(text);
-    let timestamp = record["created_at"]
-        .as_str()
-        .or_else(|| record["timestamp"].as_str())
+    let timestamp = record_time(record)
         .map(str::to_owned)
         .or_else(|| hydrated.and_then(|h| h.timestamp.clone()));
     let mut nth = 0usize;
@@ -562,10 +571,7 @@ impl HydratedRecord {
                 })
                 .flatten(),
             media: val["media"].as_array().cloned(),
-            timestamp: val["created_at"]
-                .as_str()
-                .or_else(|| val["timestamp"].as_str())
-                .map(str::to_owned),
+            timestamp: record_time(val).map(str::to_owned),
         }
     }
 }

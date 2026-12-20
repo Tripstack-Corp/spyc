@@ -32,6 +32,7 @@ pub mod sessions;
 pub mod skill_prompt;
 pub mod tab_consent;
 pub mod transcript_images;
+pub mod transcript_times;
 pub mod wiring_consent;
 
 pub use cursor::Cursor;
@@ -407,6 +408,18 @@ impl TranscriptDoc {
                 block
             }));
         self.lines.extend(body.lines);
+    }
+
+    /// Insert `lines` before line `at`, moving the diagrams at or below it
+    /// down with their lines.
+    pub fn insert_lines(&mut self, at: usize, lines: Vec<ratatui::text::Line<'static>>) {
+        let n = lines.len();
+        for block in &mut self.mermaid_blocks {
+            if block.line_range.start >= at {
+                block.line_range = block.line_range.start + n..block.line_range.end + n;
+            }
+        }
+        self.lines.splice(at..at, lines);
     }
 
     /// Drop the oldest `n` lines and every diagram wholly inside them. A
