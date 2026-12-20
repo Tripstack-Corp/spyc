@@ -7,12 +7,11 @@ Everything spyc reads at runtime, with examples. Two surfaces:
 - **`~/.config/spyc/`** — Lua: `map KEY lua <name>` scripts and an optional
   `init.lua` for keybinds, `:` commands, and event hooks.
 
-Six sections have their own page under `docs/config/`: the keymap DSL, Lua,
-the mouse, notifications, the agent HUD and per-project files. Each keeps a
-summary here.
+Seven sections have their own page under `docs/config/`: the keymap DSL, Lua,
+the mouse, notifications, the agent HUD, per-project files and remote
+checkouts. Each keeps a summary here.
 
-The fastest start: `spyc --print-config` prints a fully-commented template with
-every option at its default — pipe it to a file and uncomment what you want:
+`spyc --print-config` prints every option at its default, commented out:
 
 ```sh
 spyc --print-config > ~/.spycrc.toml
@@ -53,11 +52,10 @@ edited list asks again. Lua scripts load only from `~/.config/spyc/`.
 
 A file under `~/.config/spyc/projects/` holds your settings for one project: its
 `home` key names the project, and the rest is `.spycrc.toml`'s own schema. It is
-yours, so it is trusted as `~/.spycrc.toml` is, and it wins over both that and
-the repo's own `.spycrc.toml`: tint each project, give it its own startup tabs,
-bind keys only it needs. The file's name is the project's name. Nothing is ever
-written into the project's directory. `:project config` opens it in your
-editor, making it first when there's none. Matching, layering and examples:
+yours, trusted as `~/.spycrc.toml` is, and wins over both that and the repo's
+own `.spycrc.toml`. The file's name is the project's name. Nothing is written
+into the project. `:project config` opens it in your editor, making it first
+when there's none. Matching, layering and examples:
 [`docs/config/projects.md`](docs/config/projects.md).
 
 ---
@@ -318,6 +316,11 @@ entirely, not layered underneath. `$SPYC_CLIPBOARD` is the env-var form and wins
 over the config key if both are set, matching how other spyc envs layer over
 static config. Only your own files may set `command`: a repo's is ignored with
 a warning, since it would run the repo's command on a keypress.
+
+## Remote checkouts — `[remote.hosts.<name>] map`
+
+A remote tab's checkouts here, for its agent's search and git tools:
+[`docs/config/remote.md`](docs/config/remote.md).
 
 ## Notifications — `[notify]`
 
