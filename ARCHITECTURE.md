@@ -3618,8 +3618,8 @@ as unreadable, said once on `:stderr`, and nothing falls back to `btime`
 read now: a gone process still reads as gone (its `/proc` entry is read
 first), a live one of the user's is held, `left_of` counts a process whose
 start can't be read, and a session saved without its spyc's start is
-running while that pid is a live process of the user's, unless its session
-jar's lock is free.
+running while that pid is a live process of the user's, whatever its session
+jar's lock says (#2079): a free lock tells only that its jar has gone.
 
 Seconds can't tell a process from a later one that took its pid within
 `START_SLACK_SECS`, so a record also carries the process's exact start

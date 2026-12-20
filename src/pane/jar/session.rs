@@ -229,7 +229,7 @@ pub fn own_session() -> Option<PathBuf> {
 mod named;
 mod own_link;
 
-pub use named::{SpycNamed, goes_by, held_named, lock_named, runs_spyc_named};
+pub use named::{SpycNamed, goes_by, held_named, runs_spyc_named};
 #[cfg(test)]
 use named::{ended_by, locks_named};
 #[cfg(test)]
