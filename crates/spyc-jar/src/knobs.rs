@@ -24,7 +24,7 @@ use std::sync::OnceLock;
 
 /// Every knob spyc or its jar reads.
 #[cfg(debug_assertions)]
-pub const NAMES: [&str; 25] = [
+pub const NAMES: [&str; 26] = [
     "SPYC_JAR_TEST_LIFELINE",
     "SPYC_PAUSE",
     "SPYC_PAUSE_DIR",
@@ -38,6 +38,7 @@ pub const NAMES: [&str; 25] = [
     "SPYC_JAR_RESUME_FAULT",
     "SPYC_JAR_THREAD_FAULT",
     "SPYC_JAR_HOLDER_FAULT",
+    "SPYC_JAR_PARENT_CHECK_MS",
     "SPYC_JAR_EXEC_FAULT",
     "SPYC_JAR_STRETCH",
     "SPYC_JAR_END_GAP",
