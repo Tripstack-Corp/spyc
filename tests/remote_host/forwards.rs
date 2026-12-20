@@ -2,10 +2,14 @@
 //! the user's ssh configuration forwards ports is connected whether or not
 //! those ports are taken, and spyc's master takes none of them.
 
-use std::net::TcpListener;
+use std::io::BufRead;
+use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 
-use super::{Far, connect_bounded, holds_this_build, with_config};
+use spyc::remote::{ForwardRequest, ForwardSpec};
+
+use super::fork_lock::Fork;
+use super::{Far, NAME, connect_bounded, holds_this_build, with_config};
 
 /// A port on `127.0.0.1` held by the test, as the user's own session to
 /// the host holds its forwards.
@@ -74,4 +78,64 @@ fn a_host_whose_ssh_config_forwards_free_ports_leaves_them_free() {
             "spyc's connection holds the user's forward on {port}: {bound:?}"
         );
     }
+}
+
+/// A forward asked of the master through `Link::forward_command`, an `-L`
+/// to the far side's `sshd`, on a host whose entry in the user's ssh
+/// configuration has a `LocalForward` of its own on a port taken: it
+/// forwards (a connection to it hears `sshd`'s banner), and its cancel
+/// takes it away. A link with no master's socket refuses to build one.
+#[test]
+fn a_forward_through_the_links_forward_command_forwards_and_is_cancelled() {
+    let (_held, held) = taken();
+    let Some(mut far) = Far::start() else { return };
+    let sshd = far.host.port();
+    with_config(
+        &mut far,
+        &format!("  LocalForward 127.0.0.1:{held} 127.0.0.1:{sshd}\n"),
+    );
+    let ready =
+        connect_bounded(&far).unwrap_or_else(|f| panic!("connect: {f}\n{}", far.host.said()));
+    assert!(ready.pushed, "{ready:?}");
+    let (mut link, _) = far.hosts.connected(NAME).expect("the host readied");
+    let port = free();
+    let spec = format!("127.0.0.1:{port}:127.0.0.1:{sshd}");
+    let asked = link
+        .forward_command(ForwardRequest::Forward, ForwardSpec::Local(&spec))
+        .expect("a link through a master")
+        .fork_output()
+        .expect("run ssh -O forward");
+    assert!(
+        asked.status.success(),
+        "-O forward: {}",
+        String::from_utf8_lossy(&asked.stderr)
+    );
+    let stream = TcpStream::connect(("127.0.0.1", port)).expect("the forward takes a connection");
+    let mut banner = String::new();
+    std::io::BufReader::new(&stream)
+        .read_line(&mut banner)
+        .expect("read through the forward");
+    assert!(banner.starts_with("SSH-2.0-"), "sshd's banner: {banner:?}");
+    drop(stream);
+    let cancelled = link
+        .forward_command(ForwardRequest::Cancel, ForwardSpec::Local(&spec))
+        .expect("a link through a master")
+        .fork_output()
+        .expect("run ssh -O cancel");
+    assert!(
+        cancelled.status.success(),
+        "-O cancel: {}",
+        String::from_utf8_lossy(&cancelled.stderr)
+    );
+    let after = TcpStream::connect(("127.0.0.1", port));
+    assert!(
+        after.is_err(),
+        "nothing takes a connection on {port} once cancelled"
+    );
+    link.control = None;
+    let refused = link.forward_command(ForwardRequest::Forward, ForwardSpec::Local(&spec));
+    assert!(
+        refused.is_err(),
+        "a link with no master's socket can't ask it to forward"
+    );
 }
