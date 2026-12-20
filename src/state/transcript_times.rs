@@ -161,10 +161,12 @@ mod tests {
 
     /// At the fall-back, 01:30 comes twice an hour apart in Toronto: the
     /// second is a new minute and shows its time, though the date doesn't
-    /// change. A message later in that second 01:30 shows none.
+    /// change. A message later in that second 01:30 shows none. Toronto's
+    /// rule is given as a POSIX string, since a test host may have no tz
+    /// database.
     #[test]
     fn a_time_an_hour_later_at_the_fall_back_still_shows() {
-        let toronto = TimeZone::get("America/Toronto").expect("the tz database's Toronto");
+        let toronto = TimeZone::posix("EST5EDT,M3.2.0,M11.1.0").expect("Toronto's POSIX rule");
         let mut times = TranscriptTimes::new(&toronto, &Theme::default());
         let mut out = doc(&[]);
         for (line, at) in [
