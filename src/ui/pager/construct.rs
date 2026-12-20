@@ -23,6 +23,7 @@ impl PagerView {
             scroll: 0,
             search: Search::Off,
             show_line_numbers: true,
+            show_times: true,
             show_whitespace: false,
             tab_width: 4,
             saveable: false,
@@ -59,6 +60,7 @@ impl PagerView {
             pane_scroll: false,
             pending_scroll_to_bottom: std::cell::Cell::new(false),
             mermaid_blocks: Vec::new(),
+            display_only: super::DisplayOnly::default(),
             md_fold: None,
             md_kept: Vec::new(),
         }
@@ -93,16 +95,23 @@ impl PagerView {
     /// yanking a README to the clipboard or editing it should give
     /// you back the file contents, not the styled rendering. POLA.
     pub(super) fn source_text(&self) -> String {
-        let lines = if self.markdown_rendered {
-            self.alt_lines.as_deref().unwrap_or(&self.lines)
-        } else {
-            &self.lines
-        };
-        lines
-            .iter()
-            .map(line_plain_text)
-            .collect::<Vec<_>>()
-            .join("\n")
+        if self.markdown_rendered
+            && let Some(source) = self.alt_lines.as_deref()
+        {
+            return source
+                .iter()
+                .map(line_plain_text)
+                .collect::<Vec<_>>()
+                .join("\n");
+        }
+        self.copy_text(0..self.lines.len()).join("\n")
+    }
+
+    /// The text a copy takes from `rows` of the view's lines: each line's,
+    /// less what is shown for display only.
+    pub(super) fn copy_text(&self, rows: std::ops::Range<usize>) -> Vec<String> {
+        rows.filter_map(|i| self.display_only.text(i, &self.lines[i]))
+            .collect()
     }
 
     /// The source content + trailing newline, for `Effect::SavePagerOutput`.
@@ -172,6 +181,45 @@ impl PagerView {
         self.show_line_numbers = !self.show_line_numbers;
     }
 
+    /// Show or hide the time gutter: `false` when the view has no times to
+    /// show, and nothing changes.
+    pub fn toggle_times(&mut self) -> bool {
+        if !self.display_only.has_times() {
+            return false;
+        }
+        self.show_times = !self.show_times;
+        true
+    }
+
+    /// `c` (for clock) in a transcript scrollback: [`Self::toggle_times`],
+    /// flashing what it did.
+    pub fn toggle_times_saying_so(&mut self) {
+        let said = if !self.toggle_times() {
+            "no times in this view"
+        } else if self.show_times {
+            "times: on"
+        } else {
+            "times: off"
+        };
+        self.flash = Some(said.to_string());
+    }
+
+    /// The columns of the gutters left of the text: the time gutter while it
+    /// shows, then the line numbers while they show, sized to `line_count`.
+    pub(super) fn gutter_widths(&self, line_count: usize) -> (usize, usize) {
+        let times = if self.show_times && self.display_only.has_times() {
+            super::TIME_GUTTER_COLS
+        } else {
+            0
+        };
+        let numbers = if self.show_line_numbers {
+            line_count.max(1).ilog10() as usize + 2
+        } else {
+            0
+        };
+        (times, numbers)
+    }
+
     // ---- Visual line mode ------------------------------------------------
 
     /// Extract the *source* content for clipboard yank (`y` key). For Markdown
@@ -187,12 +235,7 @@ impl PagerView {
     /// in rendered mode this is the styled-but-plain-text rendering; in source
     /// mode it equals `source_yank_text`. Returns the string without copying.
     pub fn visible_yank_text(&self, include_title: bool) -> String {
-        let text = self
-            .lines
-            .iter()
-            .map(line_plain_text)
-            .collect::<Vec<_>>()
-            .join("\n");
+        let text = self.copy_text(0..self.lines.len()).join("\n");
         self.with_title_header(text, include_title)
     }
 }
@@ -319,6 +362,20 @@ pub fn build_pager_help(theme: &Theme) -> PagerView {
     view
 }
 
+/// The scrollback help's intro: the "extended support" the generic pager
+/// help doesn't cover.
+const SCROLLBACK_BLURB: &[&str] = &[
+    "Scrollback shows the pane's history in the in-app pager.",
+    "For an agent tab (Claude / codex / agy) it engages the agent's",
+    "on-disk transcript JSONL instead — real text, searchable, not a",
+    "terminal-grid snapshot — whenever the terminal has nothing to show,",
+    "and `T` swaps between the two whenever both exist. A transcript",
+    "shows the local time a message was written in a column left of it",
+    "wherever the minute changes, and a date line wherever the day does.",
+    "Line numbers are on by default here so it reads as scrolled-back,",
+    "not live. The pty keeps running off-screen; Esc snaps back to live.",
+];
+
 /// The dedicated help for the `^a v` scrollback / transcript view. Shown in the
 /// bottom `scroll_pager` slot (over the stashed scrollback); `H` toggles it with
 /// [`build_pager_help`] — separate-but-linked — and `Esc`/`q` restores the
@@ -334,23 +391,13 @@ pub fn build_scrollback_help(theme: &Theme) -> PagerView {
         .add_modifier(Modifier::BOLD);
     let blurb_style = Style::default().fg(theme.status_suffix);
 
-    // Intro blurb — the "extended support" the generic pager help doesn't cover.
-    let blurb: &[&str] = &[
-        "Scrollback shows the pane's history in the in-app pager.",
-        "For an agent tab (Claude / codex / agy) it engages the agent's",
-        "on-disk transcript JSONL instead — real text, searchable, not a",
-        "terminal-grid snapshot — whenever the terminal has nothing to show,",
-        "and `T` swaps between the two whenever both exist. Line numbers are",
-        "on by default here so it reads as scrolled-back, not live. The pty",
-        "keeps running off-screen; Esc snaps back to live.",
-    ];
-
     let sections: &[(&str, &[(&str, &str)])] = &[
         (
             "Transcript",
             &[
                 ("T", "swap source: terminal capture ⇄ agent transcript"),
                 ("t", "show / hide agent tool-use & tool-result lines"),
+                ("c", "show / hide the time beside each message"),
                 ("r", "reload (a full-screen agent keeps appending)"),
                 ("i / o", "mermaid diagram: view here / open in viewer"),
             ],
@@ -402,7 +449,7 @@ pub fn build_scrollback_help(theme: &Theme) -> PagerView {
     ];
 
     let mut lines: Vec<Line<'static>> = Vec::new();
-    for b in blurb {
+    for b in SCROLLBACK_BLURB {
         lines.push(Line::from(Span::styled((*b).to_string(), blurb_style)));
     }
     for (title, rows) in sections {

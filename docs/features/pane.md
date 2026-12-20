@@ -183,6 +183,22 @@ clipboard writes. How it answers:
     A codex transcript shows its messages, commands and tool calls, each
     once; its injected instructions and reasoning are left out.
 
+    **When each message was written.** Agents show no times, so after
+    a few hours it's hard to tell when the work happened; their
+    transcripts record one per message, and the view shows it: a dim
+    local time (`14:02`) in a column left of the text, beside a
+    prompt's, reply's or shown tool call's first line of text (below a
+    code block's rule, a table's border or a diagram's banner) wherever
+    the minute changes, and a date line (`── Sat 2026-12-19 ──`) above
+    the message wherever the day does. A message in the same minute as
+    the last time shown has none, and so does a message whose record
+    carries no time. Tool results show none. The time column is there to
+    read, as line numbers are: the text wraps, searches and copies as it
+    would with no times, and a yank (`V`, `^v`, `y`, `Y`) and `s` leave
+    the date lines out too. With line numbers on (`l`), the times stay
+    leftmost and the numbers sit between them and the text. `c` hides
+    the time column and shows it again.
+
     Tool calls are
     labelled with their salient argument — `⚙ Bash(Find foo call
     sites)`, `⚙ Edit(src/lib.rs)` — and each result shows a dim
@@ -228,8 +244,10 @@ clipboard writes. How it answers:
 - **^a t** open the active `agy` tab's thinking history in the
   **in-app pager**, in the bottom pane: each turn's prompt (`❯ …`), then
   the reasoning agy recorded for it, oldest first, without its replies or
-  tool calls. A long session shows its newest turns under a line saying
-  older ones were left out. `r` reloads while the agent keeps running;
+  tool calls. Prompts and reasoning carry the times `^a v`'s transcript
+  shows, and date lines likewise. A long session shows its newest turns
+  under a line saying older ones were left out. `r` reloads while the
+  agent keeps running;
   `Esc` (or scrolling down past the end) returns to the live pane.
 - **Ctrl+J** newline in pane (multi-line input for Claude CLI)
 - **The kitty keyboard protocol** for a program that asks for it: Shift+Enter,

@@ -215,6 +215,7 @@ pub fn render_transcript_doc(
     theme: &Theme,
     width: Option<usize>,
     show_tool_calls: bool,
+    tz: &jiff::tz::TimeZone,
 ) -> crate::state::TranscriptDoc {
     let Ok(text) =
         super::codex_history::read_with_history(path, crate::state::MAX_TRANSCRIPT_TAIL_BYTES)
@@ -234,6 +235,7 @@ pub fn render_transcript_doc(
     let mut last_was_blank = true; // suppress leading blank
     let mut seen = HashSet::new();
     let mut session = String::new();
+    let mut times = crate::state::transcript_times::TranscriptTimes::new(tz, theme);
 
     for line in text.lines() {
         let line = line.trim();
@@ -256,6 +258,10 @@ pub fn render_transcript_doc(
             {
                 continue;
             }
+            // A prompt, reply or tool call shows when it was written; a tool
+            // result doesn't.
+            let first = out.lines.len();
+            let timed = !matches!(record.kind, RecordKind::ToolOutput(_));
             match record.kind {
                 RecordKind::User(msg) => {
                     crate::state::push_transcript_prompt(
@@ -293,6 +299,9 @@ pub fn render_transcript_doc(
                 }
                 _ => {}
             }
+            if timed {
+                times.mark(&mut out, first, val["timestamp"].as_str());
+            }
         }
     }
     out
@@ -320,7 +329,14 @@ mod tests {
         width: Option<usize>,
         show_tool_calls: bool,
     ) -> Vec<Line<'static>> {
-        render_transcript_doc(path, theme, width, show_tool_calls).lines
+        render_transcript_doc(
+            path,
+            theme,
+            width,
+            show_tool_calls,
+            &jiff::tz::TimeZone::UTC,
+        )
+        .lines
     }
 
     #[test]

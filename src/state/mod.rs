@@ -32,6 +32,7 @@ pub mod sessions;
 pub mod skill_prompt;
 pub mod tab_consent;
 pub mod transcript_images;
+pub mod transcript_times;
 pub mod wiring_consent;
 
 pub use cursor::Cursor;
@@ -385,11 +386,31 @@ pub fn read_line_capped<R: std::io::BufRead>(
 /// A transcript rendered for the scrollback: its lines, and the
 /// ` ```mermaid ` diagrams among them with the lines each occupies, by which
 /// the pager's `i` and `o` find the one in view. Lines leave only through
-/// [`Self::drop_oldest`], which moves the diagrams with them.
+/// [`Self::drop_oldest`], which moves the diagrams and the display-only
+/// marks with them.
 #[derive(Debug, Default)]
 pub struct TranscriptDoc {
     pub lines: Vec<ratatui::text::Line<'static>>,
     pub mermaid_blocks: Vec<crate::ui::markdown::MermaidBlock>,
+    /// Its date lines, which a copy of the view leaves out, and the time
+    /// beside each message's first line.
+    pub display_only: crate::ui::pager::DisplayOnly,
+}
+
+#[cfg(test)]
+impl TranscriptDoc {
+    /// Each line as the pager draws it with its time gutter on: the time and
+    /// a space beside a line that shows one, six blanks beside the rest.
+    pub fn shown_with_times(&self) -> Vec<String> {
+        self.lines
+            .iter()
+            .enumerate()
+            .map(|(i, line)| {
+                let time = self.display_only.time(i).unwrap_or("     ");
+                format!("{time} {line}").trim_end().to_owned()
+            })
+            .collect()
+    }
 }
 
 impl TranscriptDoc {
@@ -409,10 +430,24 @@ impl TranscriptDoc {
         self.lines.extend(body.lines);
     }
 
+    /// Insert `lines` before line `at`, moving the diagrams at or below it
+    /// down with their lines.
+    pub fn insert_lines(&mut self, at: usize, lines: Vec<ratatui::text::Line<'static>>) {
+        let n = lines.len();
+        for block in &mut self.mermaid_blocks {
+            if block.line_range.start >= at {
+                block.line_range = block.line_range.start + n..block.line_range.end + n;
+            }
+        }
+        self.display_only.insert(at, n);
+        self.lines.splice(at..at, lines);
+    }
+
     /// Drop the oldest `n` lines and every diagram wholly inside them. A
     /// diagram they cut keeps the lines left of it, since its source is whole.
     pub fn drop_oldest(&mut self, n: usize) {
         let n = n.min(self.lines.len());
+        self.display_only.drop_oldest(n);
         self.lines.drain(..n);
         self.mermaid_blocks.retain_mut(|block| {
             let kept = block.line_range.end > n;
@@ -839,6 +874,7 @@ mod transcript_doc_tests {
                     source: format!("{r:?}"),
                 })
                 .collect(),
+            display_only: crate::ui::pager::DisplayOnly::default(),
         }
     }
 

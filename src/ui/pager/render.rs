@@ -161,18 +161,17 @@ fn render_single_column(frame: &mut Frame, content_area: Rect, view: &PagerView,
     // Streaming views can grow during render; clamp to the caller's
     // expected upper bound so the gutter doesn't widen mid-scan.
     let gutter_basis = total_lines.max(view.line_count_hint.unwrap_or(0));
-    let gutter_w = if view.show_line_numbers {
-        gutter_basis.max(1).ilog10() as usize + 2
-    } else {
-        0
-    };
+    // A transcript's time gutter comes first, so turning line numbers on
+    // or off moves the text but never the times.
+    let (time_w, number_w) = view.gutter_widths(gutter_basis);
+    let gutter_w = time_w + number_w;
     // Line-number gutter: muted but readable. Previously DIM-on-top
     // of status_suffix which left it almost invisible against dark
     // backgrounds; dropped the DIM modifier so the digits actually
     // register.
     let ln_style = Style::default().fg(theme.status_suffix);
 
-    // Width available for content (after the line-number gutter).
+    // Width available for content (after the time and line-number gutters).
     // Used by wrap to decide where to break visual rows. We render
     // body + gutter into the same Paragraph so the visual budget
     // matches the actual area ratatui will draw into.
@@ -234,13 +233,18 @@ fn render_single_column(frame: &mut Frame, content_area: Rect, view: &PagerView,
                 None => piece,
             };
             if gutter_w > 0 {
-                let gutter_text = if piece_idx == 0 {
-                    format!("{:>width$} ", abs_idx + 1, width = gutter_w - 1)
+                let time = match view.display_only.time(abs_idx) {
+                    Some(time) if time_w > 0 && piece_idx == 0 => format!("{time:<time_w$}"),
+                    _ => " ".repeat(time_w),
+                };
+                let number = if number_w > 0 && piece_idx == 0 {
+                    format!("{:>width$} ", abs_idx + 1, width = number_w - 1)
                 } else {
                     // Continuation row: blank gutter so wrap pieces
                     // visually align with the source line's indent.
-                    " ".repeat(gutter_w)
+                    " ".repeat(number_w)
                 };
+                let gutter_text = time + &number;
                 let mut spans = vec![Span::styled(gutter_text, ln_style)];
                 spans.extend(piece.spans);
                 display_lines.push(Line::from(spans));

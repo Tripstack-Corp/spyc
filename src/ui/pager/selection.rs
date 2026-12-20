@@ -387,17 +387,12 @@ impl PagerView {
         let (lo, hi) = sel.range();
         let (lo, hi) = (lo.min(max), hi.min(max));
         let text = match sel.kind {
-            crate::ui::pager::VisualKind::Line => self.lines[lo..=hi]
-                .iter()
-                .map(line_plain_text)
-                .collect::<Vec<_>>()
-                .join("\n"),
+            crate::ui::pager::VisualKind::Line => self.copy_text(lo..hi + 1).join("\n"),
             crate::ui::pager::VisualKind::Block => {
                 let (lo_col, hi_col) = sel.col_range();
-                self.lines[lo..=hi]
-                    .iter()
-                    .map(|line| {
-                        let plain = line_plain_text(line);
+                self.copy_text(lo..hi + 1)
+                    .into_iter()
+                    .map(|plain| {
                         plain
                             .chars()
                             .skip(lo_col)
@@ -418,9 +413,10 @@ impl PagerView {
                 let ((s_line, s_col), (e_line, e_col)) = sel.char_endpoints();
                 let (s_line, e_line) = (s_line.min(max), e_line.min(max));
                 let mut out: Vec<String> = Vec::with_capacity(e_line - s_line + 1);
-                for (offset, line) in self.lines[s_line..=e_line].iter().enumerate() {
-                    let idx = s_line + offset;
-                    let plain = line_plain_text(line);
+                for idx in s_line..=e_line {
+                    let Some(plain) = self.display_only.text(idx, &self.lines[idx]) else {
+                        continue;
+                    };
                     let from = if idx == s_line { s_col } else { 0 };
                     // `e_col` is inclusive; `None` means "to end of line".
                     let to = if idx == e_line {
@@ -454,7 +450,7 @@ impl PagerView {
     /// was on. `visual_rows` stays the sole owner of the wrap math for the same
     /// reason.
     ///
-    /// `None` for: a pointer outside the content rect, over the line-number
+    /// `None` for: a pointer outside the content rect, over a time or line-number
     /// gutter, or past the last line. None of those is a character position.
     pub fn hit_test(&self, col: u16, row: u16) -> Option<(usize, usize)> {
         let area = self.last_content_area.get();
@@ -471,7 +467,7 @@ impl PagerView {
         let gutter_w = self.gutter_width();
         let col_off = usize::from(col - area.x);
         if col_off < gutter_w {
-            return None; // over the line-number gutter
+            return None; // over the time or line-number gutter
         }
         let body_w = usize::from(self.last_body_w.get()).max(1);
         let target = usize::from(row_off);
@@ -499,13 +495,12 @@ impl PagerView {
         None // past the last line
     }
 
-    /// The line-number gutter width in cells, mirroring `render.rs`.
+    /// The time and line-number gutters' width in cells, as `render.rs`
+    /// draws them.
     fn gutter_width(&self) -> usize {
-        if !self.show_line_numbers {
-            return 0;
-        }
         let basis = self.lines.len().max(self.line_count_hint.unwrap_or(0));
-        basis.max(1).ilog10() as usize + 2
+        let (times, numbers) = self.gutter_widths(basis);
+        times + numbers
     }
 
     /// Begin a charwise selection at `(line, col)` — the mouse-press half of a

@@ -313,6 +313,24 @@ fn fit_to_content_height_counts_wrapped_rows_not_lines() {
     assert_eq!(pager_inner_area(area, &view).height, 7);
 }
 
+/// The fit-to-content box counts its rows at the body's width after the time
+/// gutter: lines that fit beside the line numbers alone wrap once times show.
+#[test]
+fn fit_to_content_height_counts_rows_after_the_time_gutter() {
+    // A 160-col terminal ⇒ a 144-col box ⇒ 142 columns inside its borders,
+    // less 2 for the line numbers: 140, or 134 with the time gutter too.
+    let area = Rect::new(0, 0, 160, 60);
+    let lines: Vec<String> = (0..4).map(|i| format!("{i}{}", "x".repeat(137))).collect();
+    let mut view = PagerView::new_plain("timed", lines);
+    view.fit_to_content = true;
+    assert_eq!(pager_inner_area(area, &view).height, 7);
+    for i in 0..4 {
+        view.display_only.set_time(i, "09:00".to_owned());
+    }
+    // 4 lines × 2 visual rows + 2 borders + 1 status row.
+    assert_eq!(pager_inner_area(area, &view).height, 11);
+}
+
 /// The fit-to-content box never exceeds the standard 92% height — the whole
 /// point of the mode is that a short summary doesn't get a near-full-screen
 /// frame, and wrap-aware sizing must not turn wide content into a full screen.

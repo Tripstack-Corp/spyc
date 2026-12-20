@@ -383,13 +383,10 @@ impl App {
                     str::to_string,
                 );
                 let title = format!(" {label} (transcript)");
-                // Markdown-render width hint: the scrollback pager fills the
-                // full-width lower pane with the gutter off, so the body is the
-                // terminal width minus the block's two border columns. Computed
-                // on the main thread (the worker has no terminal handle) and
-                // captured into the producer; `r` re-runs this after a resize.
-                let (term_w, _) = self.view.term_size;
-                let width = Some(usize::from(term_w.saturating_sub(2)));
+                // Markdown-render width hint, computed on the main thread (the
+                // worker has no terminal handle) and captured into the
+                // producer; `r` re-runs this after a resize.
+                let width = Some(transcript_width(self.view.term_size.0));
                 // `t` toggles whether the agent's tool-use / tool-result lines
                 // are rendered; the worker re-runs `render` with the current
                 // value, so the toggle takes effect on the next mount / reload.
@@ -406,8 +403,12 @@ impl App {
                             codex_home: codex_home.as_deref(),
                             claude_home: claude_home.as_deref(),
                         };
-                        let doc = resolve(query)
-                            .map_or_default(|path| render(&path, &theme, width, show_tool_calls));
+                        // The local zone is read here, on the worker, as the
+                        // transcript is.
+                        let tz = jiff::tz::TimeZone::system();
+                        let doc = resolve(query).map_or_default(|path| {
+                            render(&path, &theme, width, show_tool_calls, &tz)
+                        });
                         let _ = tx.send(doc);
                     },
                     |id, rx| Box::new(TranscriptStream { id, rx, miss }),
@@ -590,9 +591,7 @@ impl App {
         let spawn = active_info.agent_epoch_secs();
         let session_id = active_info.pinned_session_id().map(str::to_string);
         let theme = self.view.theme.clone();
-        // As `^a v`: the full-width lower pane, less its two border columns.
-        let (term_w, _) = self.view.term_size;
-        let width = Some(usize::from(term_w.saturating_sub(2)));
+        let width = Some(transcript_width(self.view.term_size.0));
         let title = format!(" {label}{THINKING_TITLE}");
         let miss = "agy: no thinking history found for this session".to_string();
         self.spawn_pager_stream(
@@ -606,9 +605,13 @@ impl App {
                     codex_home: None,
                     claude_home: None,
                 };
+                // The local zone is read here, on the worker, as the rest is.
+                let tz = jiff::tz::TimeZone::system();
                 let doc = crate::state::agy_transcript::resolve_active_jsonl(query).map_or_default(
                     |path| {
-                        crate::state::agy_transcript::render_thinking_history(&path, &theme, width)
+                        crate::state::agy_transcript::render_thinking_history(
+                            &path, &theme, width, &tz,
+                        )
                     },
                 );
                 let _ = tx.send(doc);
@@ -764,6 +767,15 @@ impl App {
     }
 }
 
+/// The width a transcript view on a `term_w`-column terminal wraps its prose
+/// at: the full-width lower pane, less the block's two border columns and the
+/// time gutter. Line numbers, off by default here, narrow it further.
+fn transcript_width(term_w: u16) -> usize {
+    usize::from(term_w)
+        .saturating_sub(2)
+        .saturating_sub(crate::ui::pager::TIME_GUTTER_COLS)
+}
+
 /// Evict parked streams whose id isn't in `live` (their owning tab is gone).
 /// Split from the `pane_tabs` walk in
 /// [`App::prune_orphaned_pager_streams`] so the keep/drop policy is unit-testable
@@ -799,6 +811,8 @@ impl PagerStream for TranscriptStream {
                 // The lines are the rendered view (there's no source to toggle
                 // to), so `i` and `o` read the diagram ranges against them.
                 view.mermaid_blocks = doc.mermaid_blocks;
+                // A copy leaves the times and date lines out.
+                view.display_only = doc.display_only;
                 view.markdown_rendered = true;
                 view.streaming = false;
                 // Re-arm park-at-bottom: the mount-time flag already fired on
@@ -1089,5 +1103,383 @@ mod settle_tests {
                 "active tab {active:?}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod transcript_yank_tests {
+    use super::{DrainOutcome, PagerStream, PagerView, RenderCtx, TranscriptStream};
+
+    /// A transcript's scrollback, as `^a v` shows it: a prompt late on one
+    /// day and a reply early on the next, each with its time, and a date line
+    /// above each.
+    fn transcript_view() -> PagerView {
+        let at = |at: &str, record: serde_json::Value| {
+            let mut record = record;
+            record["timestamp"] = at.into();
+            format!("{record}\n")
+        };
+        let jsonl = [
+            at(
+                "2026-12-18T23:59:00Z",
+                serde_json::json!({"type": "user", "message": {"role": "user", "content": "first prompt"}}),
+            ),
+            at(
+                "2026-12-19T00:01:00Z",
+                serde_json::json!({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "a reply"}]}}),
+            ),
+        ]
+        .concat();
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), jsonl).unwrap();
+        let theme = crate::ui::theme::Theme::default();
+        let doc = crate::state::claude_transcript::render_transcript_doc(
+            file.path(),
+            &theme,
+            Some(80),
+            true,
+            &jiff::tz::TimeZone::UTC,
+        );
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(doc).unwrap();
+        let mut stream = TranscriptStream {
+            id: 1,
+            rx,
+            miss: String::new(),
+        };
+        let mut view = PagerView::new_plain("transcript", Vec::<String>::new());
+        let ctx = RenderCtx {
+            theme,
+            full_width: true,
+            tab_width: 8,
+            intraline: crate::config::Intraline::default(),
+        };
+        assert!(matches!(
+            stream.drain(&mut view, &ctx),
+            DrainOutcome::Finished
+        ));
+        let shown: Vec<String> = view
+            .lines
+            .iter()
+            .enumerate()
+            .map(|(i, line)| format!("{:5} {line}", view.display_only.time(i).unwrap_or("")))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                "      ── Fri 2026-12-18 ──",
+                "      ",
+                "23:59 ❯ first prompt",
+                "      ",
+                "      ── Sat 2026-12-19 ──",
+                "      ",
+                "00:01 a reply",
+            ],
+            "the view shows the times and date lines"
+        );
+        view
+    }
+
+    /// The times and date lines are display only, like line numbers: a line
+    /// yank across a date line copies what the user and agent wrote.
+    #[test]
+    fn a_line_yank_leaves_out_the_times_and_date_lines() {
+        let mut view = transcript_view();
+        view.enter_visual();
+        view.visual_move(10, 50);
+        let (text, ..) = view.visual_yank_text(false).expect("a selection");
+        assert_eq!(text, "❯ first prompt\n\na reply");
+    }
+
+    /// A block yank wide enough to take in the times leaves them out too.
+    #[test]
+    fn a_block_yank_leaves_out_the_times_and_date_lines() {
+        let mut view = transcript_view();
+        view.enter_visual_block();
+        view.visual_move(10, 50);
+        view.visual_col_move(30);
+        let (text, ..) = view.visual_yank_text(false).expect("a selection");
+        assert_eq!(text, "❯ first prompt\n\na reply");
+    }
+
+    /// The whole-view yanks, `y` and `Y`, leave them out as well.
+    #[test]
+    fn a_whole_view_yank_leaves_out_the_times_and_date_lines() {
+        let view = transcript_view();
+        assert_eq!(view.source_yank_text(false), "❯ first prompt\n\na reply");
+        assert_eq!(view.visible_yank_text(false), "❯ first prompt\n\na reply");
+    }
+}
+
+/// A transcript as the scrollback draws it, and as a copy and a search see
+/// it, with each message's time against the same transcript with none.
+#[cfg(test)]
+mod transcript_layout_tests {
+    use super::{DrainOutcome, PagerStream, PagerView, RenderCtx, TranscriptStream};
+
+    fn prompt(text: &str) -> serde_json::Value {
+        serde_json::json!({"type": "user", "message": {"role": "user", "content": text}})
+    }
+
+    fn reply(text: &str) -> serde_json::Value {
+        serde_json::json!({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}})
+    }
+
+    fn tool(description: &str) -> serde_json::Value {
+        serde_json::json!({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "name": "Bash", "input": {"description": description}}]}})
+    }
+
+    /// `^a v`'s view of a Claude transcript of `records` at `width` columns,
+    /// tabs 4 wide. When `timed`, record `i` was written at 09:0`i`, so each
+    /// shows its time; otherwise none carries one.
+    fn view_of(records: &[serde_json::Value], timed: bool, width: u16) -> PagerView {
+        view_hinted(records, timed, Some(usize::from(width)))
+    }
+
+    /// [`view_of`], its prose wrapped at `hint` columns.
+    fn view_hinted(records: &[serde_json::Value], timed: bool, hint: Option<usize>) -> PagerView {
+        let mut jsonl = String::new();
+        for (i, record) in records.iter().enumerate() {
+            let mut record = record.clone();
+            if timed {
+                record["timestamp"] = format!("2026-12-18T09:{i:02}:00Z").into();
+            }
+            jsonl.push_str(&record.to_string());
+            jsonl.push('\n');
+        }
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), jsonl).unwrap();
+        let theme = crate::ui::theme::Theme::default();
+        let doc = crate::state::claude_transcript::render_transcript_doc(
+            file.path(),
+            &theme,
+            hint,
+            true,
+            &jiff::tz::TimeZone::UTC,
+        );
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(doc).unwrap();
+        let mut stream = TranscriptStream {
+            id: 1,
+            rx,
+            miss: String::new(),
+        };
+        let mut view = PagerView::new_plain("transcript", Vec::<String>::new());
+        view.mount = crate::ui::pager::Mount::LowerPane;
+        view.wrap = true;
+        view.tab_width = 4;
+        view.show_line_numbers = false;
+        let ctx = RenderCtx {
+            theme,
+            full_width: true,
+            tab_width: 4,
+            intraline: crate::config::Intraline::default(),
+        };
+        assert!(matches!(
+            stream.drain(&mut view, &ctx),
+            DrainOutcome::Finished
+        ));
+        view
+    }
+
+    /// The rows `view` draws in a `width` by 30 lower pane, trailing blanks
+    /// trimmed.
+    fn screen(view: &PagerView, width: u16) -> Vec<String> {
+        let buf = draw(view, width);
+        (0..buf.area.height)
+            .map(|y| {
+                (0..buf.area.width)
+                    .map(|x| buf.cell((x, y)).map_or(" ", |c| c.symbol()))
+                    .collect::<String>()
+                    .trim_end()
+                    .to_owned()
+            })
+            .collect()
+    }
+
+    /// The cells `view` draws in a `width` by 30 lower pane.
+    fn draw(view: &PagerView, width: u16) -> ratatui::buffer::Buffer {
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 30)).unwrap();
+        let theme = crate::ui::theme::Theme::default();
+        terminal
+            .draw(|f| {
+                crate::ui::pager::render(
+                    f,
+                    ratatui::layout::Rect::new(0, 0, width, 30),
+                    view,
+                    &theme,
+                );
+            })
+            .unwrap();
+        terminal.backend().buffer().clone()
+    }
+
+    /// The screen row showing `time`, which must show it whole.
+    fn row_with_time<'a>(rows: &'a [String], time: &str) -> &'a str {
+        rows.iter()
+            .find(|row| row.contains(time))
+            .unwrap_or_else(|| panic!("no row shows {time} whole: {rows:#?}"))
+    }
+
+    /// A prompt, a tool call's label and a code line, each about the width:
+    /// a copy of the whole view, and a `V` over it, take what the same
+    /// transcript with no times gives, each line whole.
+    #[test]
+    fn a_copy_of_a_timed_transcript_is_the_copy_of_it_untimed() {
+        let records = [
+            prompt("please check src/ui/pager/selection.rs ok and then the wrap"),
+            tool("Find where the pager wraps the long rows"),
+            reply("```\nlet value = compute(alpha, beta, gamma);\n```"),
+        ];
+        let copies = |timed: bool| {
+            let mut view = view_of(&records, timed, 40);
+            let whole = view.visible_yank_text(false);
+            view.enter_visual();
+            view.visual_move(1000, 30);
+            let (visual, ..) = view.visual_yank_text(false).expect("a selection");
+            (whole, visual)
+        };
+        let (timed, untimed) = (copies(true), copies(false));
+        assert!(
+            timed
+                .0
+                .contains("❯ please check src/ui/pager/selection.rs ok and then the wrap"),
+            "{timed:#?}"
+        );
+        assert_eq!(timed, untimed);
+    }
+
+    /// `/` finds a phrase on a timed prompt about the width, as it does on the
+    /// same prompt with no time.
+    #[test]
+    fn a_search_finds_a_phrase_on_a_timed_line() {
+        let records = [prompt("please check src/ui/pager/selection.rs ok")];
+        for timed in [false, true] {
+            let mut view = view_of(&records, timed, 40);
+            view.begin_search();
+            for c in "check src/ui".chars() {
+                view.search_push_char(c);
+            }
+            assert!(view.commit_search(20), "timed: {timed}");
+        }
+    }
+
+    /// A CJK prompt wider than the view shows its time on the row its text
+    /// starts on, not on a row of its own above it.
+    #[test]
+    fn a_cjk_prompt_shows_its_time_beside_its_text() {
+        let view = view_of(&[prompt(&"漢".repeat(30))], true, 40);
+        let rows = screen(&view, 40);
+        let row = row_with_time(&rows, "09:00");
+        assert!(row.contains("❯") && row.contains('漢'), "{rows:#?}");
+    }
+
+    /// A code line indented by a tab, which draws 4 columns wide, keeps its
+    /// time whole and beside its text.
+    #[test]
+    fn a_tab_indented_code_line_keeps_its_time_beside_it() {
+        let view = view_of(
+            &[reply("```\n\tlet value = compute(alpha, bb);\n```")],
+            true,
+            40,
+        );
+        let rows = screen(&view, 40);
+        let row = row_with_time(&rows, "09:00");
+        assert!(row.contains("let value"), "{rows:#?}");
+    }
+
+    /// With line numbers on, a prompt that fits the width shows its time
+    /// whole on its first row, with its line number.
+    #[test]
+    fn with_line_numbers_on_the_time_stays_whole_beside_its_number() {
+        let mut view = view_of(&[prompt(&"x".repeat(30))], true, 40);
+        view.show_line_numbers = true;
+        let rows = screen(&view, 40);
+        let row = row_with_time(&rows, "09:00");
+        assert!(row.contains("❯ xxx") && row.contains('3'), "{rows:#?}");
+    }
+
+    /// The time shows in a muted gutter left of the text, on a message's
+    /// first row only: its other rows, and the date line, show blanks there.
+    #[test]
+    fn the_time_shows_in_a_gutter_beside_a_messages_first_row() {
+        let view = view_of(&[prompt(&"x".repeat(50))], true, 40);
+        let rows = screen(&view, 40);
+        assert_eq!(
+            rows[..4],
+            [
+                "      ── Fri 2026-12-18 ──",
+                "",
+                "09:00 ❯ xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+                "      xxxxxxxxxxxxxxxxxx",
+            ],
+            "{rows:#?}"
+        );
+        let buf = draw(&view, 40);
+        let theme = crate::ui::theme::Theme::default();
+        assert_eq!(
+            buf.cell((0, 2)).expect("the time's cell").fg,
+            theme.status_suffix,
+            "the time is muted"
+        );
+    }
+
+    /// `c` hides the time gutter, giving its columns back to the text, and
+    /// shows it again; a view with no times has no gutter to toggle.
+    #[test]
+    fn c_hides_and_shows_the_time_gutter() {
+        let mut view = view_of(&[prompt("hello")], true, 40);
+        assert!(view.toggle_times());
+        assert_eq!(screen(&view, 40)[2], "❯ hello");
+        assert!(view.toggle_times());
+        assert_eq!(screen(&view, 40)[2], "09:00 ❯ hello");
+        let mut untimed = view_of(&[prompt("hello")], false, 40);
+        assert!(!untimed.toggle_times());
+        assert_eq!(screen(&untimed, 40)[0], "❯ hello");
+    }
+
+    /// With line numbers on too, the time comes first and the number next to
+    /// its line, so turning numbers on or off never moves the times.
+    #[test]
+    fn with_line_numbers_on_the_time_comes_before_the_number() {
+        let mut view = view_of(&[prompt("hello")], true, 40);
+        view.show_line_numbers = true;
+        assert_eq!(screen(&view, 40)[2], "09:00 3 ❯ hello");
+    }
+
+    /// A reply's prose is wrapped at the body's width after the time gutter,
+    /// so the pager draws each of its lines on one row.
+    #[test]
+    fn prose_is_wrapped_at_the_width_after_the_time_gutter() {
+        let words = "words ".repeat(60);
+        let view = view_hinted(
+            &[reply(words.trim_end())],
+            true,
+            Some(super::transcript_width(100)),
+        );
+        let rows = screen(&view, 100);
+        let drawn = rows
+            .iter()
+            .skip_while(|row| !row.contains("words"))
+            .take_while(|row| row.as_str() != "[EOF]")
+            .count();
+        let lines = view
+            .lines
+            .iter()
+            .filter(|line| line.to_string().contains("word"))
+            .count();
+        assert!(lines > 1, "the reply wraps");
+        assert_eq!(drawn, lines, "{rows:#?}");
+    }
+
+    /// A click in the time gutter names no character, and one just right of
+    /// it names the line's first, as a drag-select takes them.
+    #[test]
+    fn a_click_in_the_time_gutter_is_no_character() {
+        let view = view_of(&[prompt("hello")], true, 40);
+        screen(&view, 40);
+        assert_eq!(view.hit_test(2, 2), None);
+        assert_eq!(view.hit_test(6, 2), Some((2, 0)));
     }
 }

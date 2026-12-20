@@ -65,6 +65,7 @@ pub fn render_transcript_doc(
     theme: &Theme,
     width: Option<usize>,
     show_tool_calls: bool,
+    tz: &jiff::tz::TimeZone,
 ) -> crate::state::TranscriptDoc {
     let Some(file) = open_regular_file(path) else {
         return crate::state::TranscriptDoc::default();
@@ -89,13 +90,24 @@ pub fn render_transcript_doc(
         last_was_blank: true,
         last_was_prose: false,
     };
+    let mut times = crate::state::transcript_times::TranscriptTimes::new(tz, theme);
     for record in &records {
         let hydrated = record["step_index"]
             .as_u64()
             .and_then(|step| full_records.get(&step));
+        let at = record_time(record).or_else(|| hydrated.and_then(|h| h.timestamp.as_deref()));
+        let first = page.out.lines.len();
         page.push_record(record, hydrated);
+        times.mark(&mut page.out, first, at);
     }
     page.out
+}
+
+/// When agy wrote `record`, as it gives it.
+fn record_time(record: &serde_json::Value) -> Option<&str> {
+    record["created_at"]
+        .as_str()
+        .or_else(|| record["timestamp"].as_str())
 }
 
 /// The pager lines being built, and the spacing state carried between records.
@@ -465,9 +477,7 @@ fn index_image_record(
     let text = strip_user_request_tags(raw_content);
     let labels = super::transcript_images::image_labels(text);
     let excerpt = super::transcript_images::excerpt_of(text);
-    let timestamp = record["created_at"]
-        .as_str()
-        .or_else(|| record["timestamp"].as_str())
+    let timestamp = record_time(record)
         .map(str::to_owned)
         .or_else(|| hydrated.and_then(|h| h.timestamp.clone()));
     let mut nth = 0usize;
@@ -561,10 +571,7 @@ impl HydratedRecord {
                 })
                 .flatten(),
             media: val["media"].as_array().cloned(),
-            timestamp: val["created_at"]
-                .as_str()
-                .or_else(|| val["timestamp"].as_str())
-                .map(str::to_owned),
+            timestamp: record_time(val).map(str::to_owned),
         }
     }
 }
@@ -931,7 +938,14 @@ mod tests {
         width: Option<usize>,
         show_tool_calls: bool,
     ) -> Vec<Line<'static>> {
-        render_transcript_doc(path, theme, width, show_tool_calls).lines
+        render_transcript_doc(
+            path,
+            theme,
+            width,
+            show_tool_calls,
+            &jiff::tz::TimeZone::UTC,
+        )
+        .lines
     }
 
     #[test]
@@ -1036,6 +1050,44 @@ mod tests {
         let hidden = flatten(&render_transcript(f.path(), &Theme::default(), None, false));
         assert!(hidden.contains("sure thing"), "model prose kept");
         assert!(!hidden.contains("read_file"), "tool call hidden");
+    }
+
+    /// Each prompt, reply and tool call shows the local time its record was
+    /// written, only where the minute changes, under a date line where the
+    /// day does; a record with no time shows none.
+    #[test]
+    fn each_message_shows_when_it_was_written_in_local_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("transcript.jsonl");
+        let rows = [
+            r#"{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"2026-12-18T22:58:10Z","content":"<USER_REQUEST>first prompt</USER_REQUEST>"}"#,
+            r#"{"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-12-18T22:58:40Z","content":"A reply.","tool_calls":[{"name":"read_file"}]}"#,
+            r#"{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-12-18T23:01:05Z","tool_calls":[{"name":"list_dir"}]}"#,
+            r#"{"step_index":4,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"2026-12-19T14:30:00Z","content":"<USER_REQUEST>next morning</USER_REQUEST>"}"#,
+            r#"{"step_index":5,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"<USER_REQUEST>no time on this one</USER_REQUEST>"}"#,
+        ];
+        std::fs::write(&path, rows.join("\n") + "\n").unwrap();
+        let toronto = jiff::tz::TimeZone::fixed(jiff::tz::Offset::from_hours(-5).unwrap());
+        let doc = render_transcript_doc(&path, &Theme::default(), None, true, &toronto);
+        assert_eq!(
+            doc.shown_with_times(),
+            [
+                "      ── Fri 2026-12-18 ──",
+                "",
+                "17:58 ❯ first prompt",
+                "",
+                "      A reply.",
+                "",
+                "      \u{2699} read_file",
+                "18:01 \u{2699} list_dir",
+                "",
+                "      ── Sat 2026-12-19 ──",
+                "",
+                "09:30 ❯ next morning",
+                "",
+                "      ❯ no time on this one",
+            ]
+        );
     }
 
     #[test]
@@ -1948,7 +2000,13 @@ mod tests {
             + "\n";
         std::fs::write(&path, body).unwrap();
 
-        let doc = render_transcript_doc(&path, &Theme::default(), None, true);
+        let doc = render_transcript_doc(
+            &path,
+            &Theme::default(),
+            None,
+            true,
+            &jiff::tz::TimeZone::UTC,
+        );
         let [block] = doc.mermaid_blocks.as_slice() else {
             panic!("one diagram: {:?}", doc.mermaid_blocks);
         };

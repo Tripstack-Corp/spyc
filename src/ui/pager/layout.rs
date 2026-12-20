@@ -387,19 +387,17 @@ pub(super) fn fit_height_rect(area: Rect, view: &PagerView) -> Rect {
 /// `L` long listing does this: its rows run past 200 columns).
 ///
 /// `box_w` is the outer width; the body loses the two border columns and the
-/// line-number gutter. Stops accumulating at `cap` — the caller clamps there
+/// time and line-number gutters. Stops accumulating at `cap` — the caller clamps there
 /// anyway, so the walk costs a screenful regardless of how long the content is.
 fn fit_content_rows(box_w: u16, cap: u16, view: &PagerView) -> u16 {
     let logical = u16::try_from(view.lines.len()).unwrap_or(u16::MAX);
     if !view.wrap {
         return logical;
     }
-    let gutter_w = if view.show_line_numbers {
-        view.lines.len().max(1).ilog10() as usize + 2
-    } else {
-        0
-    };
-    let body_w = (box_w as usize).saturating_sub(2).saturating_sub(gutter_w);
+    let (time_w, number_w) = view.gutter_widths(view.lines.len());
+    let body_w = (box_w as usize)
+        .saturating_sub(2)
+        .saturating_sub(time_w + number_w);
     if body_w == 0 {
         return logical;
     }

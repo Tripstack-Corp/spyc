@@ -1,0 +1,127 @@
+//! What a pager shows beside or between a view's lines but a copy of its text
+//! leaves out: a transcript's times and date lines (#2287). A time is drawn in
+//! a gutter left of its line, as a line number is, so the line's text is the
+//! text the user and agent wrote. A date line is a line of the view that every
+//! copy (the visual and whole-view yanks, `s`) passes over.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use ratatui::text::Line;
+
+use super::layout::line_plain_text;
+
+/// Columns the time gutter takes: `HH:MM` and a space.
+pub const TIME_GUTTER_COLS: usize = 6;
+
+/// The lines of a view shown for display only, and the time beside each line
+/// that shows one.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct DisplayOnly {
+    /// Lines shown for display only.
+    lines: BTreeSet<usize>,
+    /// The time shown in the gutter beside a line, as `HH:MM`.
+    times: BTreeMap<usize, String>,
+}
+
+impl DisplayOnly {
+    /// Line `i` is shown for display only.
+    pub fn add_line(&mut self, i: usize) {
+        self.lines.insert(i);
+    }
+
+    /// Line `i` shows `time` in the gutter beside it.
+    pub fn set_time(&mut self, i: usize, time: String) {
+        self.times.insert(i, time);
+    }
+
+    /// The time shown beside line `i`, if it shows one.
+    pub fn time(&self, i: usize) -> Option<&str> {
+        self.times.get(&i).map(String::as_str)
+    }
+
+    /// Whether any line shows a time, and so the view has a time gutter.
+    pub fn has_times(&self) -> bool {
+        !self.times.is_empty()
+    }
+
+    /// `n` lines were inserted before line `at`: the marks at or below it
+    /// move down with their lines. Inserts land near the end of a view as it
+    /// is built, so only the marks below `at` are touched.
+    pub fn insert(&mut self, at: usize, n: usize) {
+        let moved = self.lines.split_off(&at);
+        self.lines.extend(moved.into_iter().map(|i| i + n));
+        let moved = self.times.split_off(&at);
+        self.times
+            .extend(moved.into_iter().map(|(i, time)| (i + n, time)));
+    }
+
+    /// The oldest `n` lines were dropped: their marks go, and the rest move up.
+    pub fn drop_oldest(&mut self, n: usize) {
+        self.lines = self
+            .lines
+            .split_off(&n)
+            .into_iter()
+            .map(|i| i - n)
+            .collect();
+        self.times = self
+            .times
+            .split_off(&n)
+            .into_iter()
+            .map(|(i, time)| (i - n, time))
+            .collect();
+    }
+
+    /// The text a copy takes from `line`, the view's line `i`: `None` for a
+    /// line shown for display only.
+    pub fn text(&self, i: usize, line: &Line<'_>) -> Option<String> {
+        (!self.lines.contains(&i)).then(|| line_plain_text(line))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Marks move with their lines as lines are inserted above them, and as
+    /// the oldest are dropped; a dropped line's marks go with it.
+    #[test]
+    fn marks_follow_their_lines_through_inserts_and_drops() {
+        let mut marks = DisplayOnly::default();
+        marks.add_line(0);
+        marks.set_time(1, "09:00".to_owned());
+        marks.add_line(2);
+        marks.insert(1, 2);
+        let shown = |marks: &DisplayOnly, n: usize| -> Vec<(bool, Option<String>)> {
+            (0..n)
+                .map(|i| {
+                    let line = Line::from("text");
+                    (
+                        marks.text(i, &line).is_none(),
+                        marks.time(i).map(str::to_owned),
+                    )
+                })
+                .collect()
+        };
+        assert_eq!(
+            shown(&marks, 5),
+            [
+                (true, None),
+                (false, None),
+                (false, None),
+                (false, Some("09:00".to_owned())),
+                (true, None)
+            ]
+        );
+        marks.drop_oldest(3);
+        assert_eq!(
+            shown(&marks, 3),
+            [
+                (false, Some("09:00".to_owned())),
+                (true, None),
+                (false, None)
+            ]
+        );
+        marks.drop_oldest(1);
+        assert!(!marks.has_times());
+    }
+}

@@ -107,6 +107,7 @@ pub fn render_transcript_doc(
     theme: &Theme,
     width: Option<usize>,
     show_tool_calls: bool,
+    tz: &jiff::tz::TimeZone,
 ) -> crate::state::TranscriptDoc {
     let Some(records) = crate::state::jsonl_records(
         path,
@@ -116,21 +117,26 @@ pub fn render_transcript_doc(
         return crate::state::TranscriptDoc::default();
     };
     let keep = crate::state::MAX_TRANSCRIPT_LINES;
-    let user_style = Style::default()
-        .fg(theme.prompt_prefix)
-        .add_modifier(Modifier::BOLD);
-    let tool_style = Style::default().fg(theme.take);
-    // Muted via status_suffix's grey, NOT Modifier::DIM — DIM on top of it
-    // renders near-invisible on dark backgrounds.
-    let dim_style = Style::default().fg(theme.status_suffix);
-
-    let mut out = crate::state::TranscriptDoc::default();
-    let mut last_was_blank = true;
+    let mut page = Page {
+        theme,
+        width,
+        show_tool_calls,
+        user_style: Style::default()
+            .fg(theme.prompt_prefix)
+            .add_modifier(Modifier::BOLD),
+        tool_style: Style::default().fg(theme.take),
+        // Muted via status_suffix's grey, NOT Modifier::DIM — DIM on top of it
+        // renders near-invisible on dark backgrounds.
+        dim_style: Style::default().fg(theme.status_suffix),
+        out: crate::state::TranscriptDoc::default(),
+        last_was_blank: true,
+        times: crate::state::transcript_times::TranscriptTimes::new(tz, theme),
+    };
 
     for record in records {
         // The newest lines win; trimming in batches keeps it linear.
-        if out.lines.len() >= 2 * keep {
-            out.drop_oldest(out.lines.len() - keep);
+        if page.out.lines.len() >= 2 * keep {
+            page.out.drop_oldest(page.out.lines.len() - keep);
         }
         let line = record.trim();
         if line.is_empty() {
@@ -139,84 +145,112 @@ pub fn render_transcript_doc(
         let Ok(val) = serde_json::from_str::<serde_json::Value>(line) else {
             continue;
         };
+        let at = val["timestamp"].as_str();
         match val["type"].as_str() {
-            Some("user") => {
-                let content = &val["message"]["content"];
-                if let Some(text) = content.as_str() {
-                    crate::state::push_transcript_prompt(
-                        &mut out.lines,
-                        &mut last_was_blank,
-                        text,
-                        user_style,
-                    );
-                    continue;
-                }
-                // Array content: tool results (one-line dim preview)
-                // interleaved with any block-form user text (a prompt
-                // that arrived alongside a pasted image).
-                let Some(blocks) = content.as_array() else {
-                    continue;
-                };
-                for block in blocks {
-                    match block["type"].as_str() {
-                        Some("tool_result") => {
-                            if show_tool_calls && let Some(preview) = tool_result_preview(block) {
-                                out.lines.push(Line::from(Span::styled(
-                                    format!("  \u{2514} {preview}"),
-                                    dim_style,
-                                )));
-                                last_was_blank = false;
-                            }
-                        }
-                        Some("text") => {
-                            crate::state::push_transcript_prompt(
-                                &mut out.lines,
-                                &mut last_was_blank,
-                                block["text"].as_str().unwrap_or(""),
-                                user_style,
-                            );
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            Some("assistant") => {
-                let Some(blocks) = val["message"]["content"].as_array() else {
-                    continue;
-                };
-                for block in blocks {
-                    match block["type"].as_str() {
-                        Some("text") => {
-                            let body = block["text"].as_str().unwrap_or("");
-                            crate::state::push_agent_markdown(
-                                &mut out,
-                                &mut last_was_blank,
-                                body,
-                                theme,
-                                width,
-                            );
-                        }
-                        Some("tool_use") if show_tool_calls => {
-                            let name = block["name"].as_str().unwrap_or("?");
-                            let label = match tool_use_detail(&block["input"]) {
-                                Some(detail) => format!("\u{2699} {name}({detail})"),
-                                None => format!("\u{2699} {name}"),
-                            };
-                            out.lines.push(Line::from(Span::styled(label, tool_style)));
-                            last_was_blank = false;
-                        }
-                        // thinking blocks are signature-only on disk.
-                        _ => {}
-                    }
-                }
-            }
+            Some("user") => page.push_user(&val["message"]["content"], at),
+            Some("assistant") => page.push_assistant(&val["message"]["content"], at),
             _ => {}
         }
     }
+    let mut out = page.out;
     if out.lines.len() > keep {
         out.drop_oldest(out.lines.len() - keep);
     }
     out
+}
+
+/// The pager lines being built, and the state carried between records.
+struct Page<'a> {
+    theme: &'a Theme,
+    width: Option<usize>,
+    show_tool_calls: bool,
+    user_style: Style,
+    tool_style: Style,
+    dim_style: Style,
+    out: crate::state::TranscriptDoc,
+    last_was_blank: bool,
+    times: crate::state::transcript_times::TranscriptTimes,
+}
+
+impl Page<'_> {
+    /// A `user` record's `content`, written at `at`: a typed prompt, or tool
+    /// results (one-line dim previews, which show no time) interleaved with
+    /// any block-form user text (a prompt that arrived alongside a pasted
+    /// image).
+    fn push_user(&mut self, content: &serde_json::Value, at: Option<&str>) {
+        if let Some(text) = content.as_str() {
+            self.push_prompt(text, at);
+            return;
+        }
+        let Some(blocks) = content.as_array() else {
+            return;
+        };
+        for block in blocks {
+            match block["type"].as_str() {
+                Some("tool_result") => {
+                    if self.show_tool_calls
+                        && let Some(preview) = tool_result_preview(block)
+                    {
+                        self.out.lines.push(Line::from(Span::styled(
+                            format!("  \u{2514} {preview}"),
+                            self.dim_style,
+                        )));
+                        self.last_was_blank = false;
+                    }
+                }
+                Some("text") => self.push_prompt(block["text"].as_str().unwrap_or(""), at),
+                _ => {}
+            }
+        }
+    }
+
+    fn push_prompt(&mut self, text: &str, at: Option<&str>) {
+        let first = self.out.lines.len();
+        crate::state::push_transcript_prompt(
+            &mut self.out.lines,
+            &mut self.last_was_blank,
+            text,
+            self.user_style,
+        );
+        self.times.mark(&mut self.out, first, at);
+    }
+
+    /// An `assistant` record's `content` blocks, written at `at`: prose, and
+    /// tool calls while they're shown.
+    fn push_assistant(&mut self, content: &serde_json::Value, at: Option<&str>) {
+        let Some(blocks) = content.as_array() else {
+            return;
+        };
+        for block in blocks {
+            let first = self.out.lines.len();
+            match block["type"].as_str() {
+                Some("text") => {
+                    let body = block["text"].as_str().unwrap_or("");
+                    crate::state::push_agent_markdown(
+                        &mut self.out,
+                        &mut self.last_was_blank,
+                        body,
+                        self.theme,
+                        self.width,
+                    );
+                }
+                Some("tool_use") if self.show_tool_calls => {
+                    let name = block["name"].as_str().unwrap_or("?");
+                    let label = match tool_use_detail(&block["input"]) {
+                        Some(detail) => format!("\u{2699} {name}({detail})"),
+                        None => format!("\u{2699} {name}"),
+                    };
+                    self.out
+                        .lines
+                        .push(Line::from(Span::styled(label, self.tool_style)));
+                    self.last_was_blank = false;
+                }
+                // thinking blocks are signature-only on disk.
+                _ => {}
+            }
+            self.times.mark(&mut self.out, first, at);
+        }
+    }
 }
 
 /// Pick the most human-salient detail from a `tool_use` input for the
@@ -286,7 +320,14 @@ mod tests {
         width: Option<usize>,
         show_tool_calls: bool,
     ) -> Vec<Line<'static>> {
-        render_transcript_doc(path, theme, width, show_tool_calls).lines
+        render_transcript_doc(
+            path,
+            theme,
+            width,
+            show_tool_calls,
+            &jiff::tz::TimeZone::UTC,
+        )
+        .lines
     }
 
     #[test]
@@ -386,6 +427,117 @@ mod tests {
         assert!(!unrendered_record(br#"{"type":"assistant","message":{}}"#));
         assert!(!unrendered_record(br#"{"parentUuid":null,"type":"user"}"#));
         assert!(!unrendered_record(b"not json at all"));
+    }
+
+    /// Each prompt, reply and tool call shows the local time it was written,
+    /// only where the minute changes, under a date line where the day does;
+    /// a record with no time shows none, and a tool result none either.
+    #[test]
+    fn each_message_shows_when_it_was_written_in_local_time() {
+        let at = |ts: &str, record: serde_json::Value| {
+            let mut record = record;
+            record["timestamp"] = ts.into();
+            format!("{record}\n")
+        };
+        let user = |text: &str| serde_json::json!({"type": "user", "message": {"role": "user", "content": text}});
+        let assistant = |block: serde_json::Value| serde_json::json!({"type": "assistant", "message": {"role": "assistant", "content": [block]}});
+        let jsonl = [
+            at("2026-12-18T22:58:10.120Z", user("first prompt")),
+            at(
+                "2026-12-18T22:58:40.000Z",
+                assistant(serde_json::json!({"type": "text", "text": "A reply."})),
+            ),
+            at(
+                "2026-12-18T23:01:05.000Z",
+                assistant(
+                    serde_json::json!({"type": "tool_use", "name": "Edit", "input": {"file_path": "src/lib.rs"}}),
+                ),
+            ),
+            at(
+                "2026-12-18T23:02:00.000Z",
+                serde_json::json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "content": "ok"}]}}),
+            ),
+            at("2026-12-19T14:30:00.000Z", user("next morning")),
+            format!("{}\n", user("no time on this one")),
+        ]
+        .concat();
+        let path = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(path.path(), jsonl).unwrap();
+        let toronto = jiff::tz::TimeZone::fixed(jiff::tz::Offset::from_hours(-5).unwrap());
+        let theme = Theme::default();
+        let doc = render_transcript_doc(path.path(), &theme, None, true, &toronto);
+        assert_eq!(
+            doc.shown_with_times(),
+            [
+                "      ── Fri 2026-12-18 ──",
+                "",
+                "17:58 ❯ first prompt",
+                "",
+                "      A reply.",
+                "18:01 ⚙ Edit(src/lib.rs)",
+                "        └ ok",
+                "",
+                "      ── Sat 2026-12-19 ──",
+                "",
+                "09:30 ❯ next morning",
+                "",
+                "      ❯ no time on this one",
+            ]
+        );
+    }
+
+    /// A transcript file of `records`, each written at its time.
+    fn timed_transcript(records: &[(&str, serde_json::Value)]) -> tempfile::NamedTempFile {
+        let mut jsonl = String::new();
+        for (at, record) in records {
+            let mut record = record.clone();
+            record["timestamp"] = (*at).into();
+            jsonl.push_str(&record.to_string());
+            jsonl.push('\n');
+        }
+        let file = tempfile::NamedTempFile::new().expect("transcript file");
+        std::fs::write(file.path(), jsonl).expect("write the transcript");
+        file
+    }
+
+    fn reply(block: serde_json::Value) -> serde_json::Value {
+        serde_json::json!({"type": "assistant", "message": {"role": "assistant", "content": [block]}})
+    }
+
+    /// A reply that opens with a code block, a table or a diagram shows its
+    /// time on its first line of text, not on the block's rule, border or
+    /// banner; and the diagram's range still starts at its banner.
+    #[test]
+    fn a_time_goes_on_a_replys_first_line_of_text() {
+        let text = |text: &str| reply(serde_json::json!({"type": "text", "text": text}));
+        let file = timed_transcript(&[
+            ("2026-12-18T09:00:00Z", text("```\nlet x = 1;\n```")),
+            (
+                "2026-12-18T09:01:00Z",
+                text("| Name | Age |\n|---|---|\n| Ann | 3 |"),
+            ),
+            ("2026-12-18T09:02:00Z", text("```mermaid\ngraph TD\n```")),
+        ]);
+        let doc = render_transcript_doc(
+            file.path(),
+            &Theme::default(),
+            None,
+            true,
+            &jiff::tz::TimeZone::UTC,
+        );
+        let flat = doc.shown_with_times();
+        for row in ["09:00 let x = 1;", "09:01 │ Name", "09:02 graph TD"] {
+            assert!(
+                flat.iter().any(|l| l.starts_with(row)),
+                "no line starts {row}: {flat:#?}"
+            );
+        }
+        let diagram = doc.mermaid_blocks.first().expect("the diagram");
+        assert!(
+            flat[diagram.line_range.start].starts_with("      ▣ mermaid diagram"),
+            "{:?}: {flat:#?}",
+            diagram.line_range
+        );
     }
 
     #[test]
