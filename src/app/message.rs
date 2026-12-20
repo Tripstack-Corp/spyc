@@ -196,6 +196,10 @@ pub enum Wake {
     /// Payloadless, same shape as `ClipboardPaste`; `apply_jump_defaults`
     /// drains it in the pre-recv scan.
     JumpDefault,
+    /// A remote tab's `gf`, `gF`, `J` or `^a s` went through its host and
+    /// landed on the project's `remote_files.landed`. Payloadless, same shape
+    /// as `JumpDefault`; `apply_remote_files` drains it in the pre-recv scan.
+    RemoteFiles,
     /// A jarred tab's pane, launched on a worker (`start_jarred_pane`),
     /// landed on `runtime.pane_starts`, or a capture's host on
     /// `runtime.capture_starts`. Payloadless, same shape as `JumpDefault`;

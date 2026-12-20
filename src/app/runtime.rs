@@ -34,6 +34,8 @@ pub(super) struct ProjectRuntime {
     /// How this project's `:remote connect` reaches a host; `None` is
     /// spyc's own (`crate::remote::Via::system`), a test's harness otherwise.
     pub(super) remote_via: Option<crate::remote::Via>,
+    /// A remote tab's file work: the hosts reached and what landed.
+    pub(super) remote_files: super::remote_files::RemoteFiles,
     /// Top-area overlay subprocess (`V`/`D`/`;`) — a `PtyHost`. The LEFT
     /// column's (or single / no-split / full-frame `;cmd`) editor / `$PAGER`.
     pub(super) top_overlay: Option<Pane>,

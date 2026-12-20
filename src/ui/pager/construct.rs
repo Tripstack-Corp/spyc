@@ -35,6 +35,7 @@ impl PagerView {
             stream_id: None,
             columns: 1,
             source_path: None,
+            remote: None,
             picker_cursor: None,
             picker: None,
             picker_edit_cursor: None,
@@ -257,6 +258,10 @@ const PAGER_HELP_SECTIONS: &[(&str, &[(&str, &str)])] = &[
         &[
             ("v", "open in $EDITOR"),
             ("y", "yank source to clipboard"),
+            (
+                "yy yf yd",
+                "remote view: copy into inventory / copy host:path / host:dir",
+            ),
             (
                 "Y",
                 "yank visible to clipboard (rendered markdown / current view)",

@@ -19,6 +19,25 @@ pub use layout::pager_inner_area;
 pub use layout::{centered_body_width, centered_col_width};
 pub use render::render;
 
+/// What a view of another host's file is ([`PagerView::remote`]): its host
+/// and far path, the fetched file's local copy for `yy` (`None` when the
+/// view holds only its start), and whether a `y` waits for its second key.
+#[derive(Debug, Clone)]
+pub struct RemoteSource {
+    pub host: String,
+    pub path: String,
+    pub copy: Option<std::sync::Arc<StagedCopy>>,
+    pub pending_y: bool,
+}
+
+/// A far file's bytes in a private local directory, removed with the view
+/// that holds it.
+#[derive(Debug)]
+pub struct StagedCopy {
+    pub _dir: tempfile::TempDir,
+    pub file: std::path::PathBuf,
+}
+
 /// Search mode inside the pager.
 enum Search {
     /// No search in progress; j/k scroll normally.
@@ -251,6 +270,8 @@ pub struct PagerView {
     /// directly in `$EDITOR`. When `None`, content is a buffer (command
     /// output, help, etc.) and `v` uses a temp file.
     pub source_path: Option<std::path::PathBuf>,
+    /// Set for another host's file, fetched read-only for a remote tab.
+    pub remote: Option<RemoteSource>,
     /// When set, the pager acts as a picker: j/k move a highlighted cursor
     /// instead of scrolling, and Enter selects. The value is the 0-based
     /// line index of the highlighted row.
