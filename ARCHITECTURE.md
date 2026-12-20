@@ -1349,20 +1349,24 @@ host's paths.
 ## A remote tab's paths are its host's
 
 <!-- SPYC-TRAP: remote-path-word -->
+A far path reaches a far shell: in the scripts spyc runs through a host's
+connection, and typed at a remote tab's program. spyc has one rule for it,
+`remote::word`: ASCII letters, digits and `/._-+,:@=`, nothing else, and
+every script quotes the path in double quotes all the same. A path with
+anything else is refused with a message, never sent. Quoting alone would
+have to match whatever shell the host runs, and a typed path isn't quoted
+at all. The failure this guards is silent: a far path with `;`, `$(…)` or
+a glob that reached the far shell would run, or match, on the host, and
+nothing here would show it.
+
 A remote tab's program prints its host's paths, so `gf`, `gF`, `J` and
 `^a s` act on them through the host's connection (`pane::jar::remote::files`,
 `app::remote_files`): one batched `test` per path candidate in a single far
 `sh` (the newest that is there wins, as the local scan's `exists` does), then
 a bounded `head -c` for the read-only view, and `cat` under `set -C` for a
-copy, so nothing there is written over. Each far path goes into that script
-as a bare word, so `files::word` lets through only ASCII letters, digits and
-`/._-+@%:,=`, and spyc quotes nothing. Quoting would have to match whatever
-shell the host runs. A path with anything else is refused with a message,
-never sent. The failure this guards is silent: a far path with `;`, `$(…)`
-or a glob that reached the script would run, or match, on the host, and
-nothing here would show it. A host's `map` (`[remote.hosts.<name>]`) is
-checked first: a candidate whose local checkout holds it is the local file,
-and the host isn't asked.
+copy, so nothing there is written over. A host's `map`
+(`[remote.hosts.<name>]`) is checked first: a candidate whose local
+checkout holds it is the local file, and the host isn't asked.
 
 ## A jar's start is marked before the jar runs
 

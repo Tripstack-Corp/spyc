@@ -658,7 +658,7 @@ path under a mapped root is the local checkout's file: `gf` and `gF` go to
 it in the file list as for a local tab, and `^a s` types a local pick's far
 path instead of copying it.
 
-spyc passes another host only plain paths: letters, digits and `/._-+@%:,=`.
+spyc passes another host only plain paths: letters, digits and `/._-+,:@=`.
 A path with anything else (a space, a quote, `$`, `~`) is refused, saying
 so, and nothing is sent for it.
 

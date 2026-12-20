@@ -1,4 +1,4 @@
-//! A remote tab's paths and files (#2182, slice 5). Its program prints the
+//! A remote tab's paths and files (#2182). Its program prints the
 //! far host's paths, so `gf`, `gF` and `J` find theirs with one batched
 //! `stat` there and `gf`/`gF` open it as a read-only view fetched through
 //! the host's connection, titled `host:path` and marked remote; `^a s`
@@ -26,7 +26,7 @@ pub(super) const VIEW_LIMIT: usize = 4 * 1024 * 1024;
 /// A project's remote-file work: the hosts it reaches and what landed.
 #[derive(Default)]
 pub(super) struct RemoteFiles {
-    /// The connected hosts; `None` is [`files::Unconnected`].
+    /// The connected hosts; `None` is spyc's own ([`files::Connected`]).
     pub(super) hosts: Option<Arc<dyn Hosts>>,
     pub(super) landed: super::landing::Landing<Landed>,
     /// The newest look's number: an older one landing late is dropped.
@@ -179,7 +179,7 @@ impl PipeLabels {
             return shown;
         }
         self.map
-            .to_far(path)
+            .to_remote(path)
             .unwrap_or_else(|| files::host_path(&self.here, &shown))
     }
 }
@@ -203,7 +203,7 @@ pub(super) fn send(
 ) -> anyhow::Result<String> {
     let mut typed = String::new();
     for pick in picks {
-        let far_path = if let Some(mapped) = map.to_far(&pick.path) {
+        let far_path = if let Some(mapped) = map.to_remote(&pick.path) {
             mapped
         } else {
             anyhow::ensure!(
@@ -226,22 +226,24 @@ pub(super) fn send(
 }
 
 impl App {
-    /// The active tab's host and its program's cwd there, for a remote tab.
+    /// The active tab's host and its program's cwd there, for a remote tab:
+    /// the cwd its jar last said (J3), else the one it started in.
     pub(super) fn active_remote(&self) -> Option<(String, String)> {
         let tabs = self.runtime.project().pane_tabs.as_ref()?;
         let host = tabs.active().host.remote_jar()?.host.clone();
-        let cwd = tabs.active_info().cwd.to_string_lossy().into_owned();
+        let cwd = tabs
+            .tabs()
+            .get(tabs.active_index())
+            .and_then(|t| t.remote_facts())
+            .and_then(|f| f.cwd.clone())
+            .unwrap_or_else(|| tabs.active_info().cwd.to_string_lossy().into_owned());
         Some((host, cwd))
     }
 
     /// `host`'s `map`, from the config.
     pub(super) fn path_map(&self, host: &str) -> PathMap {
-        let pairs = self.state.active_project().config.remote.map_of(host);
-        PathMap::new(
-            pairs
-                .iter()
-                .map(|(far, local)| (far.as_str(), local.as_str())),
-        )
+        let maps = &self.state.active_project().config.remote.maps;
+        maps.get(host).cloned().unwrap_or_default()
     }
 
     /// How `^a P` and `^a i` label files for the active tab: `None` for a
@@ -256,7 +258,7 @@ impl App {
 
     fn far_files(&self, host: &str) -> Option<Arc<dyn FarFiles>> {
         let hosts = self.runtime.project().remote_files.hosts.as_deref();
-        hosts.unwrap_or(&files::Unconnected).files(host)
+        hosts.unwrap_or(&files::Connected).files(host)
     }
 
     /// `gf`, `gF` or `J` in a remote tab: looked up on a worker. Returns

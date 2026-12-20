@@ -67,7 +67,7 @@ fn a_remote_path_shows_as_host_and_path() {
 
 #[test]
 fn a_far_path_under_a_mapped_root_is_the_local_checkouts_and_back() {
-    let map = PathMap::new([
+    let map = PathMap::of([
         ("/home/me/src", "/Users/me/src"),
         ("/home/me/src/app/", "/w/app"),
     ]);
@@ -87,10 +87,10 @@ fn a_far_path_under_a_mapped_root_is_the_local_checkouts_and_back() {
     );
     assert_eq!(map.to_local("/elsewhere/a.rs"), None);
     assert_eq!(
-        map.to_far(Path::new("/Users/me/src/lib/a.rs")).as_deref(),
+        map.to_remote(Path::new("/Users/me/src/lib/a.rs")).as_deref(),
         Some("/home/me/src/lib/a.rs")
     );
-    assert_eq!(map.to_far(Path::new("/tmp/x")), None);
+    assert_eq!(map.to_remote(Path::new("/tmp/x")), None);
 }
 
 /// The newest path the program printed that is there on the host, found with
@@ -126,7 +126,7 @@ fn the_newest_far_path_is_found_with_one_batched_stat() {
 fn a_mapped_path_is_the_local_file_and_asks_nothing() {
     let far_root = "/home/me/src/app";
     let local = far_tree();
-    let map = PathMap::new([(far_root, local.path().to_str().unwrap())]);
+    let map = PathMap::of([(far_root, local.path().to_str().unwrap())]);
     let far = FarDir::default();
     let found = find(
         Some(&far),
@@ -157,32 +157,32 @@ fn a_path_spyc_wont_pass_to_a_shell_is_refused_with_a_message() {
         "/tmp",
     )
     .unwrap_err();
-    assert!(format!("{e:#}").contains("only plain paths"), "{e:#}");
+    assert!(format!("{e:#}").contains("won't put in a command"), "{e:#}");
     assert!(far.stats.lock().unwrap().is_empty(), "the host was asked");
     for bad in ["a b", "a'b", "a;b", "~/x", "*", "a\nb", ""] {
         assert!(word(bad).is_err(), "{bad:?} passed");
     }
-    assert!(word("/home/me/src/a-b_c.d+e@f%g:h,i=j").is_ok());
+    assert!(word("/home/me/src/a-b_c.d+e@f:h,i=j").is_ok());
 }
 
 #[test]
 fn with_no_connection_a_far_path_cant_be_asked() {
     let e = find(None, &PathMap::default(), &lines(&["src/main.rs"]), "/x").unwrap_err();
     assert!(format!("{e:#}").contains("no connection"), "{e:#}");
-    assert!(Unconnected.files("buildbox").is_none());
+    assert!(Connected.files("buildbox").is_none());
 }
 
 // ---- through a real OpenSSH host ------------------------------------------------
 
 fn link(host: &ssh_host::SshHost) -> Link {
     let client = host.client();
-    Link {
-        program: client.program,
-        args: client.args,
-        env: client.env,
-        control: None,
-        alias: client.host.to_string(),
-    }
+    Link::helper(
+        client.program,
+        client.args,
+        client.env,
+        None,
+        client.host.to_string(),
+    )
 }
 
 /// Through the host's connection: one `stat` names each path's kind, a read

@@ -317,7 +317,7 @@ pub use crate::remote::Link;
 
 /// A far path as one word of a script, by spyc's one rule for far paths
 /// ([`crate::remote::word`]); the script quotes it all the same.
-fn word(path: &str) -> anyhow::Result<&str> {
+pub fn word(path: &str) -> anyhow::Result<&str> {
     anyhow::ensure!(
         !path.is_empty(),
         "the far side's path is empty, which spyc won't put in a command"

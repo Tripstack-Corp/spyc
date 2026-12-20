@@ -138,7 +138,7 @@ fn a_send_types_far_paths_copying_only_what_no_map_covers() {
     std::fs::create_dir_all(here.path().join("repo/src")).unwrap();
     std::fs::write(here.path().join("repo/src/a.rs"), "a").unwrap();
     std::fs::write(here.path().join("notes.md"), "n").unwrap();
-    let map = PathMap::new([("/home/me/repo", here.path().join("repo").to_str().unwrap())]);
+    let map = PathMap::of([("/home/me/repo", here.path().join("repo").to_str().unwrap())]);
     let far = FarDir::new(far_side.path());
     let pick = |p: &str, is_dir: bool| PanePath {
         path: here.path().join(p),
@@ -168,7 +168,7 @@ fn a_send_types_far_paths_copying_only_what_no_map_covers() {
         "02",
     )
     .unwrap_err();
-    assert!(format!("{e:#}").contains("only plain paths"), "{e:#}");
+    assert!(format!("{e:#}").contains("won't put in a command"), "{e:#}");
 }
 
 fn app_with_view(more: bool) -> (tempfile::TempDir, App) {
@@ -320,7 +320,7 @@ fn a_piped_files_label_names_where_the_remote_program_finds_it() {
     std::fs::write(&unmapped, "local text").unwrap();
     let labels = PipeLabels {
         here: "laptop".into(),
-        map: PathMap::new([("/home/me/repo", here.path().join("repo").to_str().unwrap())]),
+        map: PathMap::of([("/home/me/repo", here.path().join("repo").to_str().unwrap())]),
     };
     assert_eq!(labels.label(&mapped), "/home/me/repo/a.txt");
     assert_eq!(

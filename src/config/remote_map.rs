@@ -59,6 +59,19 @@ impl PathMap {
     }
 }
 
+#[cfg(test)]
+impl PathMap {
+    /// The map of `pairs` as written, a root there and its checkout here.
+    pub fn of<'a>(pairs: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
+        Self::new(
+            pairs
+                .into_iter()
+                .map(|(there, here)| (there.to_string(), PathBuf::from(here)))
+                .collect(),
+        )
+    }
+}
+
 /// What `path` holds below `root`, when it is below it and doesn't climb.
 fn under(path: &Path, root: &Path) -> Option<PathBuf> {
     if !path.is_absolute() || !root.is_absolute() {

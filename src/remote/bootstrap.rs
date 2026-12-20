@@ -276,6 +276,7 @@ fn line_break(said: &str) -> Failure {
 /// (`plain`): a control character by its code point, so none reaches the
 /// terminal raw. spyc's scripts quote every path anyway.
 pub fn word(path: &str) -> Result<(), Failure> {
+    // SPYC-TRAP(remote-path-word): every far path in a far script or typed at a far program passes here first.
     let Some(c) = path.chars().find(|c| !plain(*c)) else {
         return Ok(());
     };
