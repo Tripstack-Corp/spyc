@@ -81,7 +81,7 @@ pub fn hold_stdin() -> anyhow::Result<()> {
     holder_fault(writer);
     let parent = rustix::process::getppid();
     while rustix::process::getppid() == parent {
-        std::thread::sleep(PARENT_CHECK);
+        std::thread::sleep(parent_check());
     }
     drop(held);
     Ok(())
@@ -99,6 +99,21 @@ pub fn read_blob(r: &mut impl Read) -> anyhow::Result<Vec<u8>> {
     let mut blob = vec![0u8; usize::try_from(len)?];
     r.read_exact(&mut blob).context("the blob")?;
     Ok(blob)
+}
+
+/// [`PARENT_CHECK`], or in a debug build `SPYC_JAR_PARENT_CHECK_MS`. A
+/// release build reads no environment for it.
+#[cfg(debug_assertions)]
+fn parent_check() -> Duration {
+    crate::knobs::var("SPYC_JAR_PARENT_CHECK_MS")
+        .ok()
+        .and_then(|ms| ms.parse().ok())
+        .map_or(PARENT_CHECK, Duration::from_millis)
+}
+
+#[cfg(not(debug_assertions))]
+const fn parent_check() -> Duration {
+    PARENT_CHECK
 }
 
 /// A debug build's holder stops itself, once the new image has the whole

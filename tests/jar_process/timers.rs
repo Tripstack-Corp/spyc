@@ -628,22 +628,29 @@ fn a_new_image_slower_than_the_holders_old_limit_keeps_every_connection() {
     assert_program_survives(&mut jar, owner, "a slow resume");
 }
 
-/// A holder ends with the jar's process: a new image that dies before
-/// taking its descriptors leaves nothing to hold them for, and the holder
-/// mustn't keep them, and itself, past it: it holds until an event, never
-/// a clock (#2077).
+/// A holder ends with the jar's process, and stays as long as it lives
+/// (#2077). A new image that hangs without taking its descriptors, neither
+/// taking over nor ending its holder, keeps the holder while it runs; once
+/// that process goes there is nothing left to hold the sockets for, and the
+/// holder goes too. It learns of that end from an event, not by looking
+/// for it now and then: with a debug build's look set to an hour, longer
+/// than the test's hang guard, it still goes.
 #[test]
 fn a_holder_ends_when_the_jar_does() {
     let (mut jar, mut owner, mut seen) = counting();
     let holder_pid = jar.dir.path().join("holder.pid");
-    let resuming = jar.dir.path().join("resuming");
+    let stayed = jar.dir.path().join("stayed");
+    let looked = jar.dir.path().join("looked");
     let stalled = jar_script(
         jar.dir.path(),
-        "jar-stalled-resume",
+        "jar-hung-resume",
         &format!(
-            "hold-handover) echo $$ > {holder};;\nresume-handover) touch {resuming}; exec sleep 300;;",
+            "hold-handover) echo $$ > {holder}; export SPYC_JAR_PARENT_CHECK_MS=3600000;;\n\
+             resume-handover) sleep 3; kill -0 \"$(cat {holder})\" && touch {stayed}; \
+             touch {looked}; exec sleep 300;;",
             holder = holder_pid.display(),
-            resuming = resuming.display()
+            stayed = stayed.display(),
+            looked = looked.display()
         ),
     );
     owner
@@ -653,8 +660,8 @@ fn a_holder_ends_when_the_jar_does() {
         .expect("upgrade");
     // Read on meanwhile, as an owner does: one that stops reading can't let
     // the jar park.
-    let mut patience = Patience::new("the new image to start");
-    while !resuming.exists() {
+    let mut patience = Patience::new("the hung new image to look for its holder");
+    while !looked.exists() {
         patience.tick(String::new);
         if let Ok(Some(m)) = owner.recv(Duration::from_millis(50)) {
             assert!(
@@ -668,8 +675,15 @@ fn a_holder_ends_when_the_jar_does() {
         }
     }
     let holder = pid_in(&holder_pid);
-    assert!(running(holder), "premise: the holder holds");
+    assert!(
+        stayed.exists() && running(holder),
+        "the holder went while the hung new image, the jar's process, still ran"
+    );
     jar.process.kill().expect("kill the jar");
     let _ = jar.process.wait();
-    assert!(gone_soon(holder), "the holder outlived the jar");
+    assert!(
+        gone_soon(holder),
+        "the holder outlived the jar's process: it looks for its end now and then, \
+         where it should learn of it as it happens"
+    );
 }
