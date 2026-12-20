@@ -211,9 +211,17 @@ fn every_describe_key_spyc_reads_keeps_its_grammar() {
         taken_in(&mut owner, &told, n);
     }
 
-    eventually("the jar to name the kitty flags' owner", || {
-        spyc_jar::client::describe(&jar.socket)
-            .is_ok_and(|f| pair(&f, spyc_jar::state::KITTY_OWNER).is_some())
+    // Until the jar has read the program's push, its first 5 bytes, which the
+    // jar notes before it logs them. The wait doesn't name `kitty_owner`, so
+    // a rename of the key fails below, naming it.
+    eventually("the jar to read the program's push", || {
+        spyc_jar::client::describe(&jar.socket).is_ok_and(|f| {
+            pair(&f, "log")
+                .and_then(|log| log.split(", ").nth(1))
+                .and_then(|n| n.strip_suffix(" printed"))
+                .and_then(|n| n.parse::<u64>().ok())
+                .is_some_and(|n| n >= 5)
+        })
     });
     let fields = spyc_jar::client::describe(&jar.socket).expect("describe");
     let program = jar.program.expect("the welcome names the program");
@@ -304,7 +312,7 @@ fn every_describe_key_spyc_reads_keeps_its_grammar() {
     ] {
         assert!(pair(&fields, key).is_some(), "{key} is there: {fields:?}");
     }
-    let kitty = pair(&fields, spyc_jar::state::KITTY_OWNER).expect("the kitty flags' owner");
+    let kitty = pair(&fields, "kitty_owner").expect("`kitty_owner`, the kitty flags' owner");
     assert!(
         is_count(kitty),
         "`kitty_owner` is a process group in decimal: {kitty:?}"
