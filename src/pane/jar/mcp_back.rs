@@ -10,9 +10,8 @@
 //! jar to whichever spyc owns it after a crash or an upgrade. A connection
 //! through it binds to its tab by the `_meta` pane id, as a local one does.
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use super::place::RemotePlace;
 
@@ -45,13 +44,6 @@ pub struct McpBack {
 }
 
 impl McpBack {
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "a host's connection makes its way back: slice 1 of #2182"
-        )
-    )]
     pub fn new(local: PathBuf) -> Self {
         Self {
             local,
@@ -123,35 +115,23 @@ pub(super) fn far_env(env: &[(String, String)], far: Option<&str>) -> Vec<(Strin
     out
 }
 
-/// The hosts spyc has a connection to, by name, as their places.
-fn places() -> &'static Mutex<BTreeMap<String, RemotePlace>> {
-    static PLACES: std::sync::OnceLock<Mutex<BTreeMap<String, RemotePlace>>> =
-        std::sync::OnceLock::new();
-    PLACES.get_or_init(Mutex::default)
-}
-
-/// Note `at` as its host's place while its connection lasts.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "a host's ssh master builds its `RemotePlace`: slice 1 of #2182"
-    )
-)]
-pub fn connected_as(at: RemotePlace) {
-    places()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(at.host.clone(), at);
-}
-
-/// The place of `host` while spyc has a connection to it.
-pub fn connected(host: &str) -> Option<RemotePlace> {
-    places()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .get(host)
-        .cloned()
+/// The way back to this spyc's MCP over `master`, the same while that
+/// master stands, so a host's tabs make one forward between them and a new
+/// connection makes its own; `None` when this spyc serves no MCP.
+pub fn of_master(master: &Arc<crate::remote::ssh::Master>) -> Option<McpBack> {
+    static BACKS: Mutex<Vec<(Weak<crate::remote::ssh::Master>, McpBack)>> = Mutex::new(Vec::new());
+    let local = crate::mcp::socket_path()?;
+    let mut backs = BACKS.lock().unwrap_or_else(PoisonError::into_inner);
+    backs.retain(|(m, _)| m.strong_count() > 0);
+    if let Some((_, back)) = backs
+        .iter()
+        .find(|(m, _)| std::ptr::eq(m.as_ptr(), Arc::as_ptr(master)))
+    {
+        return Some(back.clone());
+    }
+    let back = McpBack::new(local);
+    backs.push((Arc::downgrade(master), back.clone()));
+    Some(back)
 }
 
 /// The far `spyc` beside the far `spyc-jar` at `binary`, in one store entry.

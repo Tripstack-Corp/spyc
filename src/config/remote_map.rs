@@ -10,9 +10,6 @@
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
-use serde::Deserialize;
-
-use super::load::Trust;
 
 /// Roots on a host, each with the checkout here that holds the same files.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -82,69 +79,28 @@ fn join(root: &Path, rest: &Path) -> PathBuf {
     }
 }
 
-/// On-disk shape of `[remote]`.
-#[derive(Debug, Default, Deserialize)]
-pub(super) struct FileRemote {
-    #[serde(default)]
-    hosts: BTreeMap<String, FileHost>,
-}
-
-/// One `[remote.hosts]` entry: an ssh alias, or a table with its `map`.
-#[derive(Debug, Deserialize)]
-#[serde(untagged)]
-#[expect(
-    dead_code,
-    reason = "a host's alias is read by its connection: slice 1 of #2182"
-)]
-pub enum FileHost {
-    Alias(String),
-    Table {
-        #[serde(default)]
-        alias: Option<String>,
-        #[serde(default)]
-        map: BTreeMap<String, String>,
-    },
-}
-
-/// Take `file`'s maps into `maps`, from a trusted file only; a root that
-/// isn't absolute, on either side, is left out with a warning.
-pub(super) fn merge(
-    maps: &mut BTreeMap<String, PathMap>,
-    file: FileRemote,
+/// Host `name`'s `map` as written in `source`, `~` expanded here: a pair
+/// that isn't two absolute paths is left out with a warning.
+pub(super) fn path_map(
+    name: &str,
+    map: BTreeMap<String, String>,
     source: &Path,
-    trust: Trust,
     warnings: &mut Vec<String>,
-) {
-    let given = file
-        .hosts
-        .into_iter()
-        .filter_map(|(name, host)| match host {
-            FileHost::Table { map, .. } if !map.is_empty() => Some((name, map)),
-            _ => None,
-        });
-    for (name, map) in given {
-        if trust != Trust::Trusted {
+) -> PathMap {
+    let mut pairs = Vec::new();
+    for (there, here) in map {
+        let here = crate::paths::expand(&here);
+        if Path::new(&there).is_absolute() && here.is_absolute() {
+            pairs.push((there, here));
+        } else {
             warnings.push(format!(
-                "{}: [remote.hosts.{name}] map ignored — only your own config files may map a host's paths",
-                source.display()
+                "{}: [remote.hosts.{name}] map: {there:?} = {:?} isn't two absolute paths",
+                source.display(),
+                here.display()
             ));
-            continue;
         }
-        let mut pairs = Vec::new();
-        for (there, here) in map {
-            let here = crate::paths::expand(&here);
-            if Path::new(&there).is_absolute() && here.is_absolute() {
-                pairs.push((there, here));
-            } else {
-                warnings.push(format!(
-                    "{}: [remote.hosts.{name}] map: {there:?} = {:?} isn't two absolute paths",
-                    source.display(),
-                    here.display()
-                ));
-            }
-        }
-        maps.insert(name, PathMap::new(pairs));
     }
+    PathMap::new(pairs)
 }
 
 #[cfg(test)]

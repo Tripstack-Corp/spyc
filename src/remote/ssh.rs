@@ -711,6 +711,16 @@ impl Hosts {
         }
     }
 
+    /// Host `name`'s master while it runs.
+    pub fn current(&self, name: &str) -> Option<Arc<Master>> {
+        self.masters
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(name)
+            .filter(|m| m.alive())
+            .cloned()
+    }
+
     /// End `master`, and forget it when it is still `name`'s.
     pub fn forget(&self, name: &str, master: &Arc<Master>) {
         master.end();

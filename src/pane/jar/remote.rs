@@ -29,7 +29,7 @@
 //! typed for the jar. Only the host's word `free` ends a retaken tab and
 //! forgets its token.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -333,12 +333,9 @@ impl Far for Link {
     }
 
     fn forward(&self, local: &Path, socket: &str) -> anyhow::Result<()> {
-        let mut command = self.command();
-        command
-            .args(["-O", "forward", "-L"])
-            .arg(format!("{}:{}", local.display(), word(socket)?));
-        self.ran(command, std::process::Stdio::null(), "a forward", 0)
-            .map(drop)
+        let mut spec = local.as_os_str().to_owned();
+        spec.push(format!(":{}", word(socket)?));
+        forwarded(self, "-L", &spec, "a forward")
     }
 
     fn probe(&self, binary: &str, socket: &str) -> anyhow::Result<Probe> {
@@ -351,29 +348,38 @@ impl Far for Link {
 
     fn reverse(&self, dir: &str, far: &str, local: &Path) -> anyhow::Result<()> {
         let (dir, far) = (word(dir)?, word(far)?);
-        // ssh splits a forward's two ends at a colon.
-        anyhow::ensure!(
-            !far.contains(':') && !local.as_os_str().as_encoded_bytes().contains(&b':'),
-            "a socket path with a colon can't be forwarded: {far}, {}",
-            local.display()
-        );
         // A file left by an earlier forward of this spyc's, which this
         // connection hasn't made: the far sshd binds a new one only in its
         // place.
         self.run(
-            &format!("umask 077 && mkdir -p -- {dir} && chmod 700 -- {dir} && rm -f -- {far}"),
+            &format!(
+                "umask 077 && mkdir -p -- \"{dir}\" && chmod 700 -- \"{dir}\" && rm -f -- \"{far}\""
+            ),
             b"",
         )?;
         let mut spec = std::ffi::OsString::from(format!("{far}:"));
         spec.push(local);
-        let mut command = self.command();
-        command.args(["-O", "forward", "-R"]).arg(spec);
-        self.ran(command, b"", "a forward back").map(drop)
+        forwarded(self, "-R", &spec, "a forward back")
     }
 
     fn wire(&self, spyc: &str) -> anyhow::Result<String> {
-        self.run(&format!("exec {} --install-agents=all", word(spyc)?), b"")
+        self.run(&format!("exec \"{}\" --install-agents=all", word(spyc)?), b"")
     }
+}
+
+/// Add the forward `spec` (`-L` or `-R`, `<one end>:<the other>`) to
+/// `link`'s master: every forward spyc makes goes through here.
+fn forwarded(link: &Link, kind: &str, spec: &OsStr, what: &str) -> anyhow::Result<()> {
+    // ssh splits a forward's two ends at a colon: one more is a third end.
+    anyhow::ensure!(
+        spec.as_encoded_bytes().iter().filter(|b| **b == b':').count() == 1,
+        "a socket path with a colon can't be forwarded: {}",
+        spec.display()
+    );
+    let mut command = link.command();
+    command.args(["-O", "forward", kind]).arg(spec);
+    link.ran(command, std::process::Stdio::null(), what, 0)
+        .map(drop)
 }
 
 /// Start `spec`'s tab's jar on `at`'s host, or take back the saved one its
@@ -450,7 +456,9 @@ pub(super) fn restoring(mut spec: Spec, saved: &crate::state::sessions::SavedTab
 /// Host `host`'s place while spyc's connection to it stands
 /// (`crate::remote::ssh::hosts`), its forwards beside this user's jars.
 pub fn connected(host: &str) -> Option<RemotePlace> {
-    let (link, ready) = crate::remote::ssh::hosts().connected(host)?;
+    let hosts = crate::remote::ssh::hosts();
+    let (link, ready) = hosts.connected(host)?;
+    let mcp = hosts.current(host).and_then(|m| super::mcp_back::of_master(&m));
     let dirs = super::place::socket_dirs(
         std::env::var_os("XDG_RUNTIME_DIR"),
         std::env::var_os("TMPDIR"),
@@ -462,6 +470,7 @@ pub fn connected(host: &str) -> Option<RemotePlace> {
         binary: ready.jar,
         sockets: ready.sockets,
         forwards: super::place::forwards_dir(&dirs),
+        mcp,
     })
 }
 

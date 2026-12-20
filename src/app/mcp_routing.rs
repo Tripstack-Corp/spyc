@@ -359,7 +359,7 @@ impl App {
         project: ProjectId,
         host: &str,
     ) -> Option<&crate::config::remote_map::PathMap> {
-        self.state.project(project)?.config.remote_maps.get(host)
+        self.state.project(project)?.config.remote.maps.get(host)
     }
 
     /// A tab on another host's binding (#2182): its host, and its path map

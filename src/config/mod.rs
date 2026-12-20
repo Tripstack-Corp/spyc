@@ -91,8 +91,6 @@ pub struct Config {
 
     /// `[remote]`: the remote hosts spyc may connect to.
     pub remote: remote::RemoteConfig,
-    /// `[remote.hosts.<name>] map`: each host's path map (#2182).
-    pub remote_maps: std::collections::BTreeMap<String, remote_map::PathMap>,
 
     /// File paths we actually loaded from (for the watcher to track).
     pub sources: Vec<PathBuf>,

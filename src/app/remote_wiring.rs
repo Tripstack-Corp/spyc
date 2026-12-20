@@ -58,7 +58,7 @@ impl App {
         let results = self.runtime.wiring_results.sender(wake, Wake::Wiring);
         let host = host.to_string();
         let work = move || {
-            let said = match mcp_back::connected(&host) {
+            let said = match crate::pane::jar::remote::host(&host).and_then(|h| h.place()) {
                 Some(at) => at
                     .far
                     .wire(&mcp_back::far_spyc(&at.binary))
@@ -104,9 +104,8 @@ mod tests {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     use crate::app::{App, Mode, Prompt, PromptKind};
-    use crate::pane::jar::mcp_back;
     use crate::pane::jar::place::RemotePlace;
-    use crate::pane::jar::remote::{Far, Probe, Ready};
+    use crate::pane::jar::remote::{self, Far, Host, Probe, Ready};
     use crate::state::wiring_consent;
 
     /// A host that records what spyc runs there.
@@ -137,20 +136,34 @@ mod tests {
         }
     }
 
+    /// A host whose connection stands at `.0`.
+    struct Standing(RemotePlace);
+
+    impl Host for Standing {
+        fn place(&self) -> Option<RemotePlace> {
+            Some(self.0.clone())
+        }
+
+        fn reconnect(&self) -> anyhow::Result<RemotePlace> {
+            Ok(self.0.clone())
+        }
+    }
+
     /// `host` connected, recording what runs there, in an app with a throwaway
     /// state directory.
     fn with_host(host: &str, body: impl FnOnce(&mut App, &Recording)) {
         let tmp = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(tmp.path()).unwrap();
         let far = Arc::new(Recording::default());
-        mcp_back::connected_as(RemotePlace {
+        let at = RemotePlace {
             host: host.into(),
             far: far.clone(),
             binary: "/far/state/spyc/jar-bin/x-1/spyc-jar".into(),
             sockets: "/far/run/spyc/jars".into(),
             forwards: root.join("remote"),
             mcp: None,
-        });
+        };
+        remote::set_host(host, Arc::new(Standing(at)));
         crate::state::with_state_root(&root.join("state"), || {
             let mut app = App::test_app(root.clone());
             app.view.mcp_running = true;
