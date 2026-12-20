@@ -738,9 +738,12 @@ to upgrade to whatever came after (R33). Nothing else has to stay.
   handover, and whether to ask is the asker's decision. `BINARY` is a file in
   the jar's store: the binary `upgrade` named
   when that is already a store entry, or the jar's own copy of it (decision
-  L), never a path the jar looks up again. `BINARY`, which a version-1 jar
-  passes as each command's `argv[0]`, and `PREVIOUS` are paths and need not
-  be UTF-8: a jar with no store copies `BINARY` into its copies directory. A named
+  L), never a path the jar looks up again. `BINARY` and `PREVIOUS` are paths
+  and need not be UTF-8, and for a jar with no store `BINARY` is its copy in
+  its copies directory. The jar starts the validator and the holder with
+  `BINARY` as their `argv[0]`, and `exec`s `resume-handover` with its own
+  `argv[0]`, the name its starter gave it, so `ps` shows the jar by that name
+  across the upgrade. A named
   file that isn't a regular file of at most 256 MiB is refused (reason 6), opened without blocking and
   never read; a copy that fails for want of a descriptor, room or memory, as a
   validator, a holder or the handover's pipe and socketpair the machine can't
