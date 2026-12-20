@@ -1321,10 +1321,61 @@ mod tests {
         assert!(!taken_on(false, Some(7), || true));
     }
 
+    /// A `spyc-jar` in `dir` whose program stops before its `setsid`, at the
+    /// debug pause point `program-start`, and the FIFO that stops it there.
+    fn jar_held_before_setsid(dir: &std::path::Path, jar: &std::path::Path) -> (PathBuf, PathBuf) {
+        use crate::fork_lock::Fork;
+        use std::os::unix::fs::PermissionsExt;
+        let script = dir.join("held-jar");
+        crate::fork_lock::write_file(
+            &script,
+            format!(
+                "#!/bin/sh\nSPYC_JAR_PAUSE=program-start SPYC_JAR_PAUSE_DIR='{}' exec '{}' \"$@\"\n",
+                dir.display(),
+                jar.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let fifo = dir.join("program-start");
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&fifo)
+                .fork_status()
+                .unwrap()
+                .success()
+        );
+        (script, fifo)
+    }
+
+    /// The program stopped at `fifo`'s point: the FIFO's write end, which
+    /// opens once the program has opened its read end there. Dropping it
+    /// lets the program go on.
+    fn held_at(fifo: &std::path::Path) -> std::fs::File {
+        use std::os::unix::fs::OpenOptionsExt;
+        let flags = i32::try_from(rustix::fs::OFlags::NONBLOCK.bits()).unwrap();
+        let mut opened = None;
+        crate::patience::until(
+            "premise: the program stopped before its setsid",
+            std::time::Duration::from_millis(20),
+            || {
+                opened = std::fs::OpenOptions::new()
+                    .write(true)
+                    .custom_flags(flags)
+                    .open(fifo)
+                    .ok();
+                opened.is_some()
+            },
+        );
+        opened.unwrap()
+    }
+
     /// #2037, end to end: a session saved as no running spyc's is taken while
     /// the session jar going by its name runs its program, and isn't once
     /// that program has ended, though the jar lingers holding its exit and
-    /// its lock, as a session jar does once its spyc has died.
+    /// its lock, as a session jar does once its spyc has died. The program
+    /// is ended before its `setsid`, as a loaded macOS can hold a new
+    /// binary's first run there (#2264).
     #[test]
     fn a_session_jar_holding_only_its_programs_exit_has_taken_nothing() {
         use crate::pane::pty_host::{PtyHost, PtySpec};
@@ -1338,8 +1389,10 @@ mod tests {
             .map(|d| d.join("spyc-jar"))
             .find(|j| j.is_file())
             .expect("a built spyc-jar: make test builds it");
+        let (held_jar, start) =
+            jar_held_before_setsid(dir.path(), &crate::pane::jar::warmed(binary));
         let place = crate::pane::jar::Place {
-            binary: crate::pane::jar::warmed(binary),
+            binary: held_jar,
             dirs: vec![dir.path().join("spyc"), dir.path().join("spyc").join("s")],
             tokens: dir.path().join("tokens"),
             hold: crate::pane::jar::place::HOLD,
@@ -1399,12 +1452,14 @@ mod tests {
             .unwrap();
         host.sever_jar();
         std::mem::forget(host);
-        let _ = rustix::process::kill_process_group(program, rustix::process::Signal::KILL);
+        let held = held_at(&start);
+        crate::test_jars::signal_program(program, rustix::process::Signal::KILL);
         crate::patience::until(
             "premise: the session jar holds its program's exit",
             Duration::from_millis(50),
             || said("exit").is_some(),
         );
+        drop(held);
         assert_eq!(
             spyc_jar::lock::state(&socket),
             LockState::Held,
@@ -1626,7 +1681,7 @@ mod tests {
         let (jar, program) = (pid("pid").unwrap(), pid("program_pid").unwrap());
         host.sever_jar();
         std::mem::forget(host);
-        let _ = rustix::process::kill_process_group(program, rustix::process::Signal::KILL);
+        crate::test_jars::signal_program(program, rustix::process::Signal::KILL);
         let _ = rustix::process::kill_process(jar, rustix::process::Signal::KILL);
         crate::patience::until(
             "premise: the session jar to go",
