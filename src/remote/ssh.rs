@@ -90,7 +90,7 @@ impl Ssh {
             .map_or_else(|| PathBuf::from("/"), |base| base.join("ssh"))
     }
 
-    fn command(&self) -> Command {
+    fn base_command(&self) -> Command {
         let mut command = Command::new(&self.program);
         command.args(&self.args).stdin(Stdio::null());
         for (key, value) in &self.env {
@@ -193,7 +193,7 @@ pub const HELPER_OPTIONS: [&str; 15] = [
 /// master's control socket (`None`: the ssh configuration's `ControlPath`),
 /// as a path, which the commands built here give ssh with each `%` doubled,
 /// and the host's alias. Its `args` end with [`HELPER_OPTIONS`], so every
-/// command built from it takes them; [`Link::command`] builds one:
+/// command built from it takes them; [`Link::far_command`] builds one:
 /// `ssh <args> -S <control> <alias> …`. A forward and its cancel go only
 /// through [`Link::forward_command`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -209,7 +209,7 @@ impl Link {
     /// `ssh` through the master, its arguments (which hold
     /// [`HELPER_OPTIONS`]) first, to the alias, its standard input
     /// `/dev/null`: the caller adds the far command.
-    pub fn command(&self) -> Command {
+    pub fn far_command(&self) -> Command {
         let mut command = Command::new(&self.program);
         command.args(&self.args).stdin(Stdio::null());
         for (key, value) in &self.env {
@@ -231,7 +231,7 @@ impl Link {
     /// <alias>`, with the link's program and environment.
     ///
     /// Every forward and cancel goes through this, never through
-    /// [`Link::command`]: the link's arguments hold `ClearAllForwardings`
+    /// [`Link::far_command`]: the link's arguments hold `ClearAllForwardings`
     /// ([`HELPER_OPTIONS`]), which clears a command line's `-L` and `-R`
     /// too, so `-O forward` built from them succeeds and forwards nothing.
     /// A request to a master needs only its socket, so it reads no ssh
@@ -321,7 +321,7 @@ impl Master {
             .map_err(|e| Failure::Other(format!("a file for ssh: {e}")))?;
         let mut control_option = OsString::from("ControlPath=");
         control_option.push(as_ssh_path(&control));
-        let mut command = ssh.command();
+        let mut command = ssh.base_command();
         command
             .args(["-N", "-T", "-o", "RemoteCommand=none"])
             .args(["-o", "ForkAfterAuthentication=no"])
@@ -353,7 +353,7 @@ impl Master {
     }
 
     /// Say how the master's login went, once: to every connect waiting in
-    /// [`Self::answered`].
+    /// [`Self::answered_login`].
     fn answer(&self, how: Result<(), Failure>) {
         let mut answered = self.answered.lock().unwrap_or_else(PoisonError::into_inner);
         if answered.is_none() {
@@ -365,7 +365,7 @@ impl Master {
 
     /// How the master's login went, waiting for the connect that started it
     /// to say ([`Self::wait_answering`]'s bound is that wait's).
-    fn answered(&self) -> Result<(), Failure> {
+    fn answered_login(&self) -> Result<(), Failure> {
         let mut answered = self.answered.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
             if let Some(how) = answered.as_ref() {
@@ -389,7 +389,7 @@ impl Master {
                 return Ok(());
             }
             if Instant::now() >= until {
-                self.end();
+                self.end_by_pid();
                 return Err(Failure::CantConnect(format!(
                     "no answer within {} s",
                     MASTER_WAIT.as_secs()
@@ -401,7 +401,7 @@ impl Master {
 
     /// Whether the master answers `-O check`.
     fn check(&self, ssh: &Ssh) -> bool {
-        let mut command = ssh.command();
+        let mut command = ssh.base_command();
         command
             .arg("-S")
             .arg(as_ssh_path(&self.control))
@@ -470,7 +470,7 @@ impl Master {
 
     /// End the master by its own pid: `SIGTERM`, which lets ssh take its
     /// socket away, then `SIGKILL` if it hasn't gone within [`END_WAIT`].
-    pub fn end(&self) {
+    pub fn end_by_pid(&self) {
         let mut child = self.child.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(mut c) = child.take() {
             if matches!(c.try_wait(), Ok(None)) {
@@ -498,7 +498,7 @@ impl Master {
     /// goes to the far side's login shell inside one, whichever shell that is.
     /// An `ssh` that fails itself (255) means the connection went, while
     /// doing `step`.
-    pub fn run(
+    pub fn run_far(
         &self,
         ssh: &Ssh,
         script: &str,
@@ -515,7 +515,7 @@ impl Master {
         };
         let (mut out, out_theirs, mut err, err_theirs) =
             io().map_err(|e| Failure::Other(format!("files for ssh: {e}")))?;
-        let mut command = self.link(ssh).command();
+        let mut command = self.link(ssh).far_command();
         command
             .arg(format!("exec /bin/sh -c '{script}'"))
             .stdout(out_theirs)
@@ -580,7 +580,7 @@ impl Hosts {
             (master, false)
         } else {
             if let Some(old) = masters.remove(name) {
-                old.end();
+                old.end_by_pid();
             }
             // Registered before it answers, so an end meanwhile ends it.
             let master = Arc::new(Master::spawn(ssh, alias, ssh.control_path(name))?);
@@ -589,7 +589,7 @@ impl Hosts {
             (master, true)
         };
         if !started {
-            master.answered()?;
+            master.answered_login()?;
             return Ok(master);
         }
         let answering = Answering(&master);
@@ -597,7 +597,7 @@ impl Hosts {
         master.answer(readied.clone());
         drop(answering);
         if let Err(e) = readied {
-            self.forget(name, &master);
+            self.forget_master(name, &master);
             return Err(e);
         }
         Ok(master)
@@ -631,8 +631,8 @@ impl Hosts {
     }
 
     /// End `master`, and forget it when it is still `name`'s.
-    pub fn forget(&self, name: &str, master: &Arc<Master>) {
-        master.end();
+    pub fn forget_master(&self, name: &str, master: &Arc<Master>) {
+        master.end_by_pid();
         let mut masters = self.masters.lock().unwrap_or_else(PoisonError::into_inner);
         if masters.get(name).is_some_and(|m| Arc::ptr_eq(m, master)) {
             masters.remove(name);
@@ -654,7 +654,7 @@ impl Hosts {
             .map(|(_, m)| m)
             .collect();
         for master in masters {
-            master.end();
+            master.end_by_pid();
         }
     }
 }
@@ -793,7 +793,7 @@ mod tests {
                 .map(|a| a.to_string_lossy().into_owned())
                 .collect()
         };
-        assert_eq!(args(&link.command()), ["-S", doubled, "buildbox"]);
+        assert_eq!(args(&link.far_command()), ["-S", doubled, "buildbox"]);
         let forward = link
             .forward_command(ForwardRequest::Forward, ForwardSpec::Local("1:h:2"))
             .expect("a link with a socket");

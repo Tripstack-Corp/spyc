@@ -919,7 +919,7 @@ fn a_helper_through_a_gone_master_never_logs_in_afresh() {
         std::thread::sleep(Duration::from_millis(20));
     }
     let tried = link
-        .command()
+        .far_command()
         .arg("echo logged-in-afresh")
         .fork_output()
         .expect("run ssh through the link");

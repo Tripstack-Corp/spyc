@@ -1350,7 +1350,7 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/remote/ssh.rs",
-        "end",
+        "end_by_pid",
         "removes the control socket of spyc's own ssh master, named for this spyc's pid, which no later spyc reads to find or take a session; `finish` ends the masters before a handover begins",
     ),
 ];

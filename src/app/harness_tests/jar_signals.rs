@@ -460,7 +460,7 @@ fn no_number_is_signalled_outside_the_listed_sites() {
             "src/remote/ssh.rs",
             "let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);",
             "spyc's own ssh master for a remote host, its child and not yet reaped, ended by \
-             the pid of the `Child` spyc holds (`remote::ssh::Master::end`)",
+             the pid of the `Child` spyc holds (`remote::ssh::Master::end_by_pid`)",
         ),
         (
             "src/handover_fault.rs",

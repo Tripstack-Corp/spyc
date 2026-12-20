@@ -73,7 +73,7 @@ pub fn connect(
     let master = hosts.master(ssh, name, alias)?;
     let readied = ready_host(&master, ssh, sources);
     if matches!(readied, Err(Failure::Lost { .. })) && !master.alive() {
-        hosts.forget(name, &master);
+        hosts.forget_master(name, &master);
     }
     if let Ok(ready) = &readied {
         hosts.note_ready(name, master.link(ssh), ready.clone());
@@ -246,7 +246,7 @@ const FAR_VARIABLES: [&str; 4] = ["XDG_RUNTIME_DIR", "TMPDIR", "XDG_STATE_HOME",
 
 /// Ask the far side what it is ([`PROBE`]), and read its answer.
 fn probe(master: &Master, ssh: &Ssh) -> Result<Far, Failure> {
-    let ran = master.run(ssh, PROBE, None, "asking what it is")?;
+    let ran = master.run_far(ssh, PROBE, None, "asking what it is")?;
     match ran.code {
         Some(0) => Far::parse(&ran.out),
         Some(8) => Err(line_break(&ran.out)),
@@ -409,7 +409,7 @@ fn found(
     wanted: &Wanted,
     step: &'static str,
 ) -> Result<Found, Failure> {
-    let ran = master.run(ssh, &found_script(wanted), None, step)?;
+    let ran = master.run_far(ssh, &found_script(wanted), None, step)?;
     read_found(&ran, &wanted.entry)
 }
 
@@ -477,7 +477,7 @@ fn push(
         .metadata()
         .map_err(|e| Failure::Other(format!("read {}: {e}", source.display())))?
         .len();
-    let ran = master.run(
+    let ran = master.run_far(
         ssh,
         &push_script(wanted, name, size),
         Some(file),
