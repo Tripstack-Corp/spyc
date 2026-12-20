@@ -298,6 +298,12 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "hears SIGCONT for the terminal",
     ),
     (
+        "src/terminal/close_watch.rs",
+        "watch_fd",
+        false,
+        "waits on the terminal for its close: it reads nothing, and writes nothing",
+    ),
+    (
         "src/app/recently_closed.rs",
         "spawn_closed_rows",
         false,
@@ -665,6 +671,13 @@ pub(super) const HANDED_WORK: &[(&str, &str, &str, &str)] = &[
         "spawn",
         "earlier",
         "sends a session's earlier event lines to the loop, waking it",
+    ),
+    (
+        "src/terminal/close_watch.rs",
+        "watch_fd",
+        "closed",
+        "tells the loop the terminal closed, as a failed read does: the error, \
+         the reader's flag and a wake (`app::proc::watch_for_close`)",
     ),
 ];
 

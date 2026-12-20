@@ -730,7 +730,8 @@ impl App {
         // Phase 3a: extra senders (watcher/forwarder) keep the channel
         // Connected after the reader thread dies, so the `Err(Disconnected)`
         // arm no longer fires on reader death. Gate the loop-exit on this
-        // flag instead (set true when the reader returns).
+        // flag instead (set true when the reader returns, or on macOS when
+        // the terminal closes: `proc::watch_for_close`).
         let reader_done = reader_handle.reader_done.clone();
         let foreground_exec = ForegroundExec {
             park: reader_handle.park.clone(),
