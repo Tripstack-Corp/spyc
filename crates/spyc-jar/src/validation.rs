@@ -423,4 +423,77 @@ mod tests {
         }
         assert_eq!(answer(Errno::NOMEM), reason::UPGRADE_BUSY, "ENOMEM");
     }
+
+    /// A directory of its own for a test's stub validators, removed when it
+    /// drops.
+    struct Stubs(std::path::PathBuf);
+
+    impl Stubs {
+        fn new(name: &str) -> Self {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let dir = std::env::temp_dir().join(format!("jar-validator-{name}-{nanos}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+
+        /// What `validate` answers for a validator that ends itself by
+        /// `signal` (its name, as `kill` takes it) as it starts. No core is
+        /// dumped.
+        fn answer_when_ended_by(&self, signal: &str) -> u16 {
+            use std::os::unix::fs::PermissionsExt;
+            let stub = self.0.join(format!("ended-by-{signal}"));
+            std::fs::write(
+                &stub,
+                format!("#!/bin/sh\nulimit -c 0\nkill -{signal} $$\n"),
+            )
+            .unwrap();
+            std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+            match validate(&stub, b"blob", 1, Duration::from_secs(30), None) {
+                Ok(()) => panic!("a validator SIG{signal} ended was taken for one that proved"),
+                Err((why, e)) => {
+                    eprintln!("SIG{signal}: reason {why}: {e:#}");
+                    why
+                }
+            }
+        }
+    }
+
+    impl Drop for Stubs {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Owner ruling 76.6: a validator that crashes (`SIGSEGV`, `SIGBUS`,
+    /// `SIGILL`, `SIGABRT`, `SIGFPE`, `SIGSYS`, `SIGTRAP`) failed by its own
+    /// doing, and rejects the upgrade (6).
+    #[test]
+    fn a_validator_that_crashes_rejects_the_upgrade() {
+        let stubs = Stubs::new("crash");
+        let wrong: Vec<String> = ["SEGV", "BUS", "ILL", "ABRT", "FPE", "SYS", "TRAP"]
+            .into_iter()
+            .map(|s| (s, stubs.answer_when_ended_by(s)))
+            .filter(|&(_, why)| why != reason::UPGRADE_REJECTED)
+            .map(|(s, why)| format!("SIG{s} answered {why}"))
+            .collect();
+        assert!(wrong.is_empty(), "a crash is rejected (6): {wrong:?}");
+    }
+
+    /// Owner ruling 76.6: any other signal that ends a validator, named
+    /// (`SIGTERM`, `SIGKILL`, an out-of-memory killer's) or not (`SIGUSR1`),
+    /// is the machine's doing, and the upgrade is busy (5).
+    #[test]
+    fn a_validator_any_other_signal_ends_is_busy() {
+        let stubs = Stubs::new("other");
+        for s in ["TERM", "KILL", "USR1"] {
+            assert_eq!(
+                stubs.answer_when_ended_by(s),
+                reason::UPGRADE_BUSY,
+                "SIG{s} is busy (5)"
+            );
+        }
+    }
 }
