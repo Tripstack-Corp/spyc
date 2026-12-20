@@ -187,7 +187,9 @@ clipboard writes. How it answers:
     a few hours it's hard to tell when the work happened; their
     transcripts record one per message, and the view shows it: a dim
     local time (`14:02`) at the end of a prompt's, reply's or shown
-    tool call's first line wherever the minute changes, and a date
+    tool call's first line of text (below a code block's rule, a
+    table's border or a diagram's banner) wherever the minute changes,
+    re-wrapping that line to keep the time on it, and a date
     line (`── Sat 2026-12-19 ──`) above it wherever the day does. A
     message in the same minute as the last time shown has none, and so
     does a message whose record carries no time. Tool results show none.

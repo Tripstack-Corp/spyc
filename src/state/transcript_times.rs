@@ -1,5 +1,6 @@
 //! When each message of a transcript view was written (#2287): a dim local
-//! `HH:MM` at the end of a message's first line wherever the minute differs
+//! `HH:MM` at the end of a message's first line of text (not a code block's
+//! rule, a table's border or a diagram's banner) wherever the minute differs
 //! from the last time shown, and a date line above it wherever the day does.
 //! A message whose record carries no time shows none and changes nothing.
 //!
@@ -81,12 +82,17 @@ impl TranscriptTimes {
         let Some(minute) = self.minute_to_show(at) else {
             return;
         };
-        let Some(mut line) = (first..out.lines.len()).find(|&i| !is_blank(&out.lines[i])) else {
+        let Some(top) = (first..out.lines.len()).find(|&i| !is_blank(&out.lines[i])) else {
             return;
         };
+        // The time goes on the first line of text, not a code block's rule, a
+        // table's border or a diagram's banner; the date line above them all.
+        let mut line = (top..out.lines.len())
+            .find(|&i| holds_text(out, i))
+            .unwrap_or(top);
         if self.shown.map(|shown| shown.local.date()) != Some(minute.local.date()) {
             let mut date = Vec::with_capacity(3);
-            if line > 0 && !is_blank(&out.lines[line - 1]) {
+            if top > 0 && !is_blank(&out.lines[top - 1]) {
                 date.push(Line::from(""));
             }
             date.push(Line::from(Span::styled(
@@ -95,7 +101,7 @@ impl TranscriptTimes {
             )));
             date.push(Line::from(""));
             let added = date.len();
-            out.insert_lines(line, date);
+            out.insert_lines(top, date);
             line += added;
         }
         self.make_room(out, line);
@@ -151,6 +157,16 @@ impl TranscriptTimes {
             local: ts.to_zoned_datetime(self.tz.clone()).datetime(),
         })
     }
+}
+
+/// Whether line `i` of `out` holds text: a letter or digit, and isn't a
+/// diagram's banner.
+fn holds_text(out: &TranscriptDoc, i: usize) -> bool {
+    out.lines[i]
+        .spans
+        .iter()
+        .any(|s| s.content.chars().any(char::is_alphanumeric))
+        && !out.mermaid_blocks.iter().any(|b| b.line_range.start == i)
 }
 
 /// Whether `line` shows nothing.
