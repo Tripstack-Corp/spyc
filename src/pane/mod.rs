@@ -29,6 +29,8 @@ pub use widget::{PaneWidget, cell_style};
 // Shared pty kernel that `Pane`, `PendingCapture` and `BackgroundTask`
 // all wrap.
 pub mod earlier;
+#[cfg(unix)]
+mod end_wake;
 pub mod jar;
 mod kitty;
 mod launch;
@@ -181,6 +183,7 @@ impl Pane {
             sync_timeout: SYNC_TIMEOUT,
             replies: Some(host.reply_writer()),
             snapshots: host.snapshot_sink().map(jar::Snapshotter::new),
+            program: host.process_id().filter(|_| !host.jarred()),
         };
         let parser_clone = Arc::clone(&parser);
         let gen_clone = Arc::clone(&parser_gen);
@@ -294,10 +297,12 @@ impl Pane {
         // thread on EOF.
         if !self.host.closed && self.host.closed_atomic.load(Ordering::Acquire) {
             self.host.closed = true;
-            // Non-blocking harvest — same as `PtyHost::drain`.
-            if let Ok(Some(status)) = self.host.child.try_wait() {
-                self.host.exit_status = Some(status);
-            }
+        }
+        // Non-blocking harvest — same as `PtyHost::drain` — at each drain
+        // until it lands: the close can come before the program's end, and
+        // `end_wake` wakes the loop for it then (#2311).
+        if self.host.closed {
+            self.try_harvest_exit_status();
         }
         seen_gen(self, self.parser_gen.load(Ordering::Acquire))
     }
@@ -648,6 +653,9 @@ struct WorkerOpts {
     replies: Option<pty_host::ReplyWriter>,
     /// A jarred pane's snapshots of its engine.
     snapshots: Option<jar::Snapshotter>,
+    /// The pid of the program, a child of this process: `None` in a jar,
+    /// whose program is the jar's child.
+    program: Option<u32>,
 }
 
 /// `replies`, unless they answer a jarred pane's replayed tail, whose
@@ -779,6 +787,12 @@ fn parser_worker(
                 // on PtyHost. One final wake (natural EOF only) so the loop
                 // runs `drain_output`, observes `closed`, and renders
                 // `[exited]` within one wakeup once the poll floor is gone.
+                // The program may not have ended yet: one more wake once it
+                // has, armed before this one, so an end between them is seen.
+                #[cfg(unix)]
+                if let Some(pid) = opts.program.filter(|_| !stop.load(Ordering::Acquire)) {
+                    end_wake::wake_at_end(pid, Arc::clone(&wake.fire), Arc::clone(&stop));
+                }
                 wake_on_close();
                 return;
             }

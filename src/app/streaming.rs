@@ -511,11 +511,11 @@ impl App {
         let mut exited = Vec::new();
         for (project, tabs) in self.runtime.every_tab_set_mut() {
             let marked = tabs.mark_exited();
-            if !marked.is_empty() && project == in_view {
+            if (marked.late || !marked.ended.is_empty()) && project == in_view {
                 needs_draw = true;
                 draw_reason = 3;
             }
-            exited.extend(marked);
+            exited.extend(marked.ended);
         }
         for (pane_id, shown) in exited {
             let origin = Some(self.tab_origin(&pane_id));

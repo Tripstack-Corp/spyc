@@ -526,6 +526,18 @@ impl TabInfo {
     }
 }
 
+/// What [`PaneTabs::mark_exited`] marked.
+#[derive(Debug, Default)]
+pub struct Marked {
+    /// Each tab newly marked: its pane id, and its label as shown
+    /// ([`shown_label`]) with the mark.
+    pub ended: Vec<(String, String)>,
+    /// Whether a tab marked `[exited ?]` took the status known since. The
+    /// mark goes up at the terminal's close, which can come before the
+    /// program's end (#2311), and its end has been told already.
+    pub late: bool,
+}
+
 /// A single tab: a `Pane` plus its metadata.
 pub struct TabEntry {
     pub pane: Pane,
@@ -866,24 +878,29 @@ impl PaneTabs {
         };
     }
 
-    /// Mark each tab whose program has ended `[exited N]`; the pane id of
-    /// each newly marked, and its label as shown ([`shown_label`]) with the
-    /// mark. [`strip_exit_suffix`] drops the mark from a label that is saved.
-    pub fn mark_exited(&mut self) -> Vec<(String, String)> {
-        let mut marked = Vec::new();
+    /// Mark each tab whose program has ended `[exited N]`.
+    /// [`strip_exit_suffix`] drops the mark from a label that is saved.
+    pub fn mark_exited(&mut self) -> Marked {
+        let unknown = format!(" [{}]", exit_suffix(None));
+        let mut marked = Marked::default();
         for entry in &mut self.tabs {
             let given = entry.info.label.as_given(AsGiven::ExitMarkCheck);
-            if entry.pane.is_closed() && strip_exit_suffix(given) == given {
+            let late = given.ends_with(&unknown) && entry.pane.exit_status().is_some();
+            if entry.pane.is_closed() && (late || strip_exit_suffix(given) == given) {
                 // Retry exit status harvest if drain_output missed it.
                 entry.pane.try_harvest_exit_status();
                 let suffix = exit_suffix(entry.pane.exit_status());
                 let shown = format!("{} [{suffix}]", entry.info.shown_label());
                 let marked_label = format!(
                     "{} [{suffix}]",
-                    entry.info.label.as_given(AsGiven::ExitMarkStore)
+                    strip_exit_suffix(entry.info.label.as_given(AsGiven::ExitMarkStore))
                 );
                 entry.info.label = TabLabel::new(marked_label);
-                marked.push((entry.info.id.clone(), shown));
+                if late {
+                    marked.late = true;
+                } else {
+                    marked.ended.push((entry.info.id.clone(), shown));
+                }
             }
         }
         marked
