@@ -166,7 +166,8 @@ fn taken_in(owner: &mut Client, msg: &Msg, n: u64) {
 /// key renamed, or a value spelled another way, is a new version.
 #[test]
 fn every_describe_key_spyc_reads_keeps_its_grammar() {
-    let argv = ["/bin/sh", "-c", "read line; exit 3"];
+    // The program pushes kitty keyboard flags, so the jar names their owner.
+    let argv = ["/bin/sh", "-c", "printf '\\033[>1u'; read line; exit 3"];
     let since_epoch = || {
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -199,6 +200,8 @@ fn every_describe_key_spyc_reads_keeps_its_grammar() {
     let kinds = [
         ("owner_mcp", "/tmp/spyc/mcp-4242.sock"),
         ("terminal", "ssh"),
+        // Which spyc owns the jar, in its own word (#2182).
+        ("owner_spyc", "4242@host-a"),
     ];
     for (n, (key, value)) in (100..).zip(kinds) {
         let told = Msg::SetInfo {
@@ -208,6 +211,10 @@ fn every_describe_key_spyc_reads_keeps_its_grammar() {
         taken_in(&mut owner, &told, n);
     }
 
+    eventually("the jar to name the kitty flags' owner", || {
+        spyc_jar::client::describe(&jar.socket)
+            .is_ok_and(|f| pair(&f, spyc_jar::state::KITTY_OWNER).is_some())
+    });
     let fields = spyc_jar::client::describe(&jar.socket).expect("describe");
     let program = jar.program.expect("the welcome names the program");
     assert_eq!(pair(&fields, "owner"), Some("connected"), "{fields:?}");
@@ -281,6 +288,27 @@ fn every_describe_key_spyc_reads_keeps_its_grammar() {
             "{key} before it happened: {fields:?}"
         );
     }
+    let spyc = pair(&fields, "owner_spyc").expect("the owner's own word");
+    assert!(
+        spyc.split_once('@')
+            .is_some_and(|(pid, host)| is_count(pid) && !host.is_empty()),
+        "`owner_spyc` is `PID@HOST`: {spyc:?}"
+    );
+    // A jar that gives all four forgets `owner_spyc` with its owner, so spyc
+    // takes it at its word (`pane/jar/take.rs`).
+    for key in [
+        "program_cwd",
+        "foreground_pid",
+        "foreground_command",
+        "foreground_cwd",
+    ] {
+        assert!(pair(&fields, key).is_some(), "{key} is there: {fields:?}");
+    }
+    let kitty = pair(&fields, spyc_jar::state::KITTY_OWNER).expect("the kitty flags' owner");
+    assert!(
+        is_count(kitty),
+        "`kitty_owner` is a process group in decimal: {kitty:?}"
+    );
 
     owner
         .send(&Msg::Input {
@@ -323,6 +351,11 @@ fn every_describe_key_spyc_reads_keeps_its_grammar() {
         pair(&fields, "owner_mcp"),
         None,
         "the socket of an owner that has gone: {fields:?}"
+    );
+    assert_eq!(
+        pair(&fields, "owner_spyc"),
+        None,
+        "the word of an owner that has gone: {fields:?}"
     );
     for (key, value) in TOLD {
         assert_eq!(
