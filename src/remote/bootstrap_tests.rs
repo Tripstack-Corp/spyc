@@ -136,14 +136,13 @@ fn nothing_in_an_entry_runs_before_its_hashes_match() {
     }
 }
 
-/// Only plain characters pass, which no shell reads: ASCII letters and
+/// Of ASCII, only plain characters pass, which no shell reads: letters and
 /// digits, and `/ . _ - + , : @ =`.
 #[test]
 fn a_far_path_holding_anything_but_plain_characters_is_refused() {
     assert_eq!(word("/home/me-2/a_b.c+d,e:f@g=h/3.0.0-ab"), Ok(()));
     for c in [
-        '&', ';', '|', '<', '>', '(', ')', '*', '?', '[', ']', '{', '}', '#', '~', '%', '^', 'é',
-        '\t',
+        '&', ';', '|', '<', '>', '(', ')', '*', '?', '[', ']', '{', '}', '#', '~', '%', '^', '\t',
     ] {
         let path = format!("/home/a{c}b");
         assert!(word(&path).is_err(), "{path:?}");
@@ -165,4 +164,77 @@ fn scripts_quote_every_path_they_read() {
             }
         }
     }
+}
+
+/// A far path of non-ASCII letters passes: a far `HOME` of `/home/josé`,
+/// or of a CJK name.
+#[test]
+fn a_far_path_of_non_ascii_letters_passes() {
+    for path in [
+        "/home/josé",
+        "/home/josé/.local/state/spyc/jar-bin/3.0.0-0123456789ab",
+        "/home/张伟",
+        "/home/山田/.local/state/spyc",
+        "/srv/한국어/日本語-é",
+    ] {
+        assert_eq!(word(path), Ok(()), "{path:?}");
+    }
+}
+
+/// Every control character is refused, C0 and C1 alike (U+0085 and U+009B
+/// among them), and named by its code point, so none reaches the terminal
+/// raw.
+#[test]
+fn a_far_path_holding_a_control_character_is_refused_and_named_readably() {
+    let controls: Vec<char> = (0u32..=0x1F)
+        .chain([0x7F])
+        .chain(0x80..=0x9F)
+        .filter_map(char::from_u32)
+        .collect();
+    assert_eq!(controls.len(), 65, "premise: C0, DEL and C1");
+    assert!(controls.contains(&'\u{85}') && controls.contains(&'\u{9b}'));
+    for c in controls {
+        assert!(c.is_control(), "premise: {c:?} is a control character");
+        let path = format!("/home/a{c}b");
+        let Err(failure) = word(&path) else {
+            panic!("{path:?} passed");
+        };
+        let said = failure.to_string();
+        assert!(!said.contains(c), "{c:?} raw in {said:?}");
+        let named = format!("U+{:04X}", u32::from(c));
+        assert!(said.contains(&named), "names {named}: {said:?}");
+    }
+}
+
+/// The ASCII characters a shell reads that a far locale's double-byte
+/// character (GBK, Big5, Shift-JIS) can end in stay refused, after a
+/// non-ASCII letter as well as alone, and are named.
+#[test]
+fn the_shell_characters_a_double_byte_character_can_end_in_stay_refused() {
+    for c in ['\\', '`', '|'] {
+        for path in [format!("/home/a{c}b"), format!("/home/a{c}")] {
+            let Err(failure) = word(&path) else {
+                panic!("{path:?} passed");
+            };
+            assert!(
+                failure.to_string().contains(&format!("{c:?}")),
+                "names {c:?}: {failure}"
+            );
+        }
+        let after = format!("/home/中{c}");
+        assert!(word(&after).is_err(), "{after:?} passed");
+    }
+}
+
+/// A U+FFFD, which stands in spyc's reading of the far side's answer for
+/// bytes that weren't UTF-8, is refused: the path it stands for isn't one
+/// spyc can name.
+#[test]
+fn a_far_path_that_wasnt_utf8_is_refused() {
+    let path = String::from_utf8_lossy(b"/home/jos\xe9").into_owned();
+    assert!(
+        path.contains(char::REPLACEMENT_CHARACTER),
+        "premise: {path:?}"
+    );
+    assert!(word(&path).is_err(), "{path:?} passed");
 }

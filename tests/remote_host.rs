@@ -38,6 +38,9 @@ mod test_jars;
 #[path = "remote_host/quit.rs"]
 mod quit;
 
+#[path = "remote_host/far_names.rs"]
+mod far_names;
+
 use patience::Patience;
 
 /// The name the tests give the host, as `[remote.hosts]` would.
