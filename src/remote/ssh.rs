@@ -415,7 +415,7 @@ impl Master {
             .stderr(Stdio::null());
         crate::fork_lock::forking(|| command.spawn())
             .and_then(|mut c| c.wait())
-            .is_ok_and(|s| s.success())
+            .is_ok_and(|s| s.code() == Some(0))
     }
 
     /// How to run `ssh` through this master: `ssh`'s own arguments, then
