@@ -77,6 +77,55 @@ fn this_builds_file_others_can_write_is_replaced() {
     }
 }
 
+/// The far side's own `sha256sum`, for a wrapper in its place.
+fn system_sha256sum() -> PathBuf {
+    ["/usr/bin/sha256sum", "/bin/sha256sum"]
+        .iter()
+        .map(PathBuf::from)
+        .find(|p| p.exists())
+        .expect("premise: sha256sum in /usr/bin or /bin")
+}
+
+/// The entry swapped, once spyc has checked it and before its `spyc-jar`
+/// runs, for one whose `spyc-jar` says it is this build, as someone who
+/// can write a directory above the store could: spyc runs the `spyc-jar`
+/// it checked, from inside the entry it checked, never the one swapped in
+/// at its path (#2289).
+#[test]
+fn an_entry_swapped_between_its_check_and_its_run_is_never_run() {
+    let Some(far) = Far::start() else { return };
+    let first = far.connect().unwrap_or_else(|f| panic!("first: {f}"));
+    let entry = PathBuf::from(&first.entry);
+    let ran = far.host.local_dir().join("swapped-ran");
+    let swap = far.host.local_dir().join("swap");
+    let checked = far.host.local_dir().join("checked");
+    std::fs::create_dir(&swap).expect("a directory to swap in");
+    plant(&swap.join("spyc-jar"), &ran, &this_builds_info());
+    fork_lock::copy_program(env!("CARGO_BIN_EXE_spyc"), swap.join("spyc"))
+        .expect("a spyc beside it");
+    // The check's last step hashes the entry's `spyc`: then the entry goes
+    // aside and the swap takes its place.
+    fork_lock::write_program(
+        far.host.far_bin().join("sha256sum"),
+        format!(
+            "#!/bin/sh\n'{hash}' \"$@\" || exit 1\ncase \"$1\" in *spyc-jar) ;; \
+             *spyc) [ -e '{checked}' ] || {{ mv '{entry}' '{checked}' && mv '{swap}' '{entry}'; }};; esac\n",
+            hash = system_sha256sum().display(),
+            checked = checked.display(),
+            entry = entry.display(),
+            swap = swap.display(),
+        ),
+    )
+    .expect("a sha256sum that swaps the entry once it has hashed it");
+    let got = far.connect();
+    assert!(
+        checked.exists(),
+        "premise: the entry was swapped after its check: {got:?}\n{}",
+        far.host.said()
+    );
+    assert!(!ran.exists(), "the spyc-jar swapped in ran: {got:?}");
+}
+
 /// The far side's own `ls`, for a wrapper in its place.
 fn system_ls() -> PathBuf {
     ["/bin/ls", "/usr/bin/ls"]

@@ -143,6 +143,39 @@ fn a_remote_jar_starts_through_the_master_and_is_taken_back_through_the_forward(
     );
 }
 
+/// A far `spyc-jar` that isn't the one spyc checked is never started: the
+/// start checks the file from inside its directory and runs it from there
+/// (#2289).
+#[test]
+fn a_far_spyc_jar_that_isnt_this_builds_is_never_started() {
+    let Some(host) = SshHost::start() else {
+        return;
+    };
+    let dir = TestDir::new("rsx");
+    let (place, at) = places(dir.path(), &host);
+    let entry = dir.path().join("entry");
+    std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
+        .create(&entry)
+        .unwrap();
+    let ran = dir.path().join("planted-ran");
+    crate::fork_lock::write_program(
+        entry.join("spyc-jar"),
+        format!(
+            "#!/bin/sh\n: > '{}'\nexec '{}' \"$@\"\n",
+            ran.display(),
+            built_jar().display()
+        ),
+    )
+    .unwrap();
+    let at = RemotePlace {
+        binary: entry.join("spyc-jar").display().to_string(),
+        ..at
+    };
+    let got = started(&spec(place, at, None), dir.path());
+    assert!(!ran.exists(), "the planted spyc-jar ran");
+    assert!(got.is_err(), "a start went through with another spyc-jar");
+}
+
 /// The host's word on a socket no jar ever made: no lock to read.
 #[test]
 fn the_host_says_none_of_a_socket_no_jar_made() {
