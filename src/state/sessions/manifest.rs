@@ -38,27 +38,21 @@ pub const MANIFEST_VERSION: u32 = 3;
 const BEFORE_JARS: u32 = 2;
 
 /// Whether the spyc a manifest saves still runs, given what became of its
-/// process (`proc_group::saved`, the judge R4-1's jars share) and what the
-/// lock of the session jar the manifest names says, when it has one whose
-/// lock can be read (#1352): a process not this user's runs while that lock
-/// is held, and isn't otherwise, since a spyc writes only this user's
+/// process (`proc_group::saved`, the judge R4-1's jars share) and, for a
+/// process not this user's, whether a session jar going by the manifest's
+/// name holds its lock (`held_named`, #1352): such a process runs while one
+/// does, and isn't otherwise, since a spyc writes only this user's
 /// manifests. A live one of this user's whose start can't be read just now
-/// runs unless that lock is free: nothing else can say it isn't the spyc.
-const fn running_on(
-    saved: crate::proc_group::Saved,
-    lock: Option<spyc_jar::lock::LockState>,
-) -> bool {
+/// runs whatever a lock says (#2079): a free lock says its jar has gone,
+/// never which process ran in it, so one an earlier spyc left by the same
+/// name says nothing of the spyc at the pid.
+fn running_on(saved: crate::proc_group::Saved, held_named: impl FnOnce() -> bool) -> bool {
     use crate::proc_group::Saved;
-    use spyc_jar::lock::LockState;
-    matches!(
-        (saved, lock),
-        (Saved::Ours, _)
-            | (Saved::NotOurs, Some(LockState::Held))
-            | (
-                Saved::Unconfirmed,
-                None | Some(LockState::Held | LockState::Unknown)
-            )
-    )
+    match saved {
+        Saved::Ours | Saved::Unconfirmed => true,
+        Saved::NotOurs => held_named(),
+        Saved::Gone => false,
+    }
 }
 
 /// Whether a spyc has a session saved by `pid`: one that runs (`running`),
@@ -400,12 +394,12 @@ impl Manifest {
     /// another's.
     ///
     /// Another user's process at the pid (#1352) has no start to compare.
-    /// Then the lock of the session jar going by this file's name decides:
-    /// held, that session's spyc runs; free, it doesn't; with no such lock
-    /// to read (a plain spyc has none), it is no spyc of this user's. A live
-    /// process of this user's whose start can't be read just now, or was
-    /// saved without one by a spyc that couldn't read it (#1697), runs unless
-    /// that lock is free.
+    /// Then the session jars going by this file's name decide: while one
+    /// holds its lock, that session's spyc runs; with none holding one (a
+    /// plain spyc has none), it is no spyc of this user's. A live process of
+    /// this user's whose start can't be read just now, or was saved without
+    /// one by a spyc that couldn't read it (#1697), runs whatever a lock says
+    /// (#2079).
     pub fn running(&self) -> bool {
         let own = crate::pane::jar::session::own_session();
         self.running_in(
@@ -423,7 +417,6 @@ impl Manifest {
     /// tell, since its pid names nothing here. An older spyc's record, which
     /// doesn't say where, is judged by its pid, as it always was.
     pub fn running_in(&self, sessions: &Path, own: Option<&Path>) -> bool {
-        use crate::proc_group::Saved;
         match self.whereabouts() {
             Some(Whereabouts::EarlierBoot) => return false,
             Some(Whereabouts::Elsewhere) => return true,
@@ -436,13 +429,9 @@ impl Manifest {
             return false;
         }
         let saved = judged(pid, self.process_started, self.process_exact.into());
-        let lock = match saved {
-            Saved::NotOurs | Saved::Unconfirmed => {
-                crate::pane::jar::session::lock_named(sessions, &self.name, own)
-            }
-            Saved::Ours | Saved::Gone => None,
-        };
-        running_on(saved, lock)
+        running_on(saved, || {
+            crate::pane::jar::session::held_named(sessions, &self.name, own)
+        })
     }
 
     /// Where the spyc that saved it ran, as this one can tell (#1848): `None`
@@ -1245,7 +1234,7 @@ mod tests {
     #[test]
     fn an_unreadable_start_time_is_no_running_spyc() {
         use crate::proc_group::{START_SLACK_SECS, Signalable::Yes, Start, judge};
-        let running = |start, started| running_on(judge(Yes, start, started), None);
+        let running = |start, started| running_on(judge(Yes, start, started), || false);
         assert!(!running(Start::Gone, 1_000));
         assert!(running(Start::At(1_001), 1_000));
         assert!(!running(Start::At(1_000 + START_SLACK_SECS + 1), 1_000));
@@ -1280,32 +1269,27 @@ mod tests {
         );
     }
 
-    /// #1352's done-when: a start time that can't be read is unknown, and the
-    /// lock of the session jar the manifest names decides: held, its spyc
-    /// runs; free, it doesn't. With no lock to read, or one that says
-    /// nothing, a live process of this user's runs (the refuter's M2), and
-    /// another user's doesn't. A start that reads is decided by it, whatever
-    /// a lock says.
+    /// #1352's done-when, as #2079 leaves it: a live process of this user's
+    /// whose start can't be read runs whatever a session jar's lock says
+    /// (the refuter's M2), since a lock tells of its jar and never of the
+    /// process at the pid. A start that reads is decided by it, whatever a
+    /// lock says. Another user's process runs only while a session jar going
+    /// by the session's name holds its lock.
     #[test]
-    fn an_unreadable_start_time_is_decided_by_the_session_jars_lock() {
+    fn an_unreadable_start_time_runs_whatever_a_lock_says() {
         use crate::proc_group::{START_SLACK_SECS, Signalable, Start, judge};
-        use spyc_jar::lock::LockState;
-        let on = |start, started, lock| running_on(judge(Signalable::Yes, start, started), lock);
-        assert!(on(Start::Unreadable, 1, Some(LockState::Held)));
-        assert!(!on(Start::Unreadable, 1, Some(LockState::Free)));
-        assert!(on(Start::Unreadable, 1, Some(LockState::Unknown)));
-        assert!(on(Start::Unreadable, 1, None));
-        assert!(!on(Start::Gone, 1, Some(LockState::Held)));
-        assert!(on(Start::At(1), 1, Some(LockState::Free)));
-        assert!(!on(
-            Start::At(1 + START_SLACK_SECS + 1),
-            1,
-            Some(LockState::Held)
-        ));
-        // Another user's process is no spyc of this user's: its lock decides.
+        let on = |start, started, held: bool| {
+            running_on(judge(Signalable::Yes, start, started), || held)
+        };
+        assert!(on(Start::Unreadable, 1, true));
+        assert!(on(Start::Unreadable, 1, false));
+        assert!(!on(Start::Gone, 1, true));
+        assert!(on(Start::At(1), 1, false));
+        assert!(!on(Start::At(1 + START_SLACK_SECS + 1), 1, true));
+        // Another user's process is no spyc of this user's: a held lock decides.
         let others = judge(Signalable::NotPermitted, Start::At(1), 1);
-        assert!(!running_on(others, None));
-        assert!(running_on(others, Some(LockState::Held)));
+        assert!(!running_on(others, || false));
+        assert!(running_on(others, || true));
     }
 
     /// #2079: a live spyc of this user's whose start can't be read runs,

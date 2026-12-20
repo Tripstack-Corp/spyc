@@ -1,25 +1,12 @@
 //! The session jars going by a name, by their address or the name kept for
-//! it: what the lock of the first says (#1352), whether one holds its lock,
-//! and whether one runs a spyc a handover can give its session to (#2037).
+//! it: whether one holds its lock (#1352), and whether one runs a spyc a
+//! handover can give its session to (#2037).
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use super::super::place;
 use super::shown_name;
-
-/// What the lock of the session jar in `sessions` going by `name` says, by
-/// its address or its name file, when there is one whose lock can be read
-/// (#1352). This spyc's own, at `own`, is passed over: it holds this
-/// spyc, and says nothing of another. Nothing is read in a directory this
-/// user can't trust.
-pub fn lock_named(
-    sessions: &Path,
-    name: &str,
-    own: Option<&Path>,
-) -> Option<spyc_jar::lock::LockState> {
-    read_lock_named(sessions, name, own).map(|(state, _)| state)
-}
 
 /// What the session jars going by a name say of a spyc running in one: one
 /// does, none does, or none was found to and the one named didn't answer.
@@ -50,22 +37,14 @@ pub fn runs_spyc_named(sessions: &Path, name: &str, own: Option<&Path>) -> SpycN
     unanswered.map_or(SpycNamed::RunsNone, SpycNamed::Unanswered)
 }
 
-/// Whether a session jar in `sessions` going by `name`, other than this
-/// spyc's own at `own`, holds its lock: read without asking any jar.
+/// Whether a session jar in `sessions` going by `name`, by its address or
+/// its name file, other than this spyc's own at `own`, holds its lock: read
+/// without asking any jar (#1352). This spyc's own holds this spyc, and says
+/// nothing of another. Nothing is read in a directory this user can't trust.
 pub fn held_named(sessions: &Path, name: &str, own: Option<&Path>) -> bool {
     locks_named(sessions, name, own)
         .iter()
         .any(|(state, _)| *state == spyc_jar::lock::LockState::Held)
-}
-
-/// The first session jar in `sessions` going by `name` whose lock can be
-/// read, with what it says ([`lock_named`]).
-fn read_lock_named(
-    sessions: &Path,
-    name: &str,
-    own: Option<&Path>,
-) -> Option<(spyc_jar::lock::LockState, PathBuf)> {
-    locks_named(sessions, name, own).into_iter().next()
 }
 
 /// Every session jar in `sessions` going by `name` whose lock can be read, each
