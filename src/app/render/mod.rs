@@ -729,6 +729,7 @@ mod render_tests {
         app.state.mode = Mode::Prompting(Prompt::simple(
             PromptKind::HookConsent {
                 agent: crate::state::sessions::AgentKind::Claude,
+                host: None,
             },
             "Show claude's live status on its tab, and give it spyc's tools? spyc \
              adds its hooks to ~/.claude/settings.json and its MCP entry to \

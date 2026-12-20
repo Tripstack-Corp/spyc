@@ -46,6 +46,7 @@ mod facts;
 mod kitty_owner;
 mod link;
 pub mod listing;
+pub mod mcp_back;
 mod offsets;
 pub mod orphans;
 pub mod place;
@@ -132,6 +133,7 @@ pub use end_held::{GoneFirst, GoneUnseen, OwnLink, ToldToEnd, end_held};
 pub use facts::JarFacts;
 pub use kitty_owner::{KittyOwnerAnswer, KittyWake};
 pub use link::{EXIT_UNKNOWN, Lost, Watch};
+pub use mcp_back::{owner_mcp, owner_mcp_answered};
 pub use place::Place;
 use session::LINK_WAIT;
 pub use snapshots::{SnapshotSink, Snapshotter};
@@ -489,26 +491,6 @@ fn as_screen(text: &str) -> String {
     text.replace('\n', "\r\n")
 }
 
-/// The jar's key for its owner's MCP socket (R30a).
-const OWNER_MCP: &str = "owner_mcp";
-
-/// R30a: the MCP socket of the spyc that owns the jar at `socket`, as the jar
-/// says; `None` while no spyc owns it, or when it doesn't answer. Asked as a
-/// lookup, which needs no token, of a socket of this user's in a directory
-/// that is this user's alone (finding 14, the 3.0 review's E2).
-pub fn owner_mcp(socket: &Path) -> Option<std::path::PathBuf> {
-    owner_mcp_answered(socket).ok().flatten()
-}
-
-/// [`owner_mcp`], or why the jar didn't answer, in which a proxy reads the
-/// client rule's verdict.
-pub fn owner_mcp_answered(socket: &Path) -> anyhow::Result<Option<std::path::PathBuf>> {
-    Ok(place::describe(socket)?
-        .into_iter()
-        .find(|(k, v)| k == OWNER_MCP && !v.is_empty())
-        .map(|(_, v)| std::path::PathBuf::from(v)))
-}
-
 /// How long spyc waits for a jar's answer to an upgrade: past the longest
 /// the jar takes to give one.
 pub const UPGRADE_WAIT: Duration =
@@ -809,12 +791,7 @@ pub fn spawn(
     else {
         anyhow::bail!("expected a welcome, got {welcome:?}");
     };
-    let from = Resume {
-        pid: child_pid,
-        replay: base,
-        offsets: offsets::Offsets::new(base),
-        gate: ReplayGate::open(),
-    };
+    let from = Resume::fresh(child_pid, base, crate::mcp::socket_path());
     let jarred = connect(client, from, &socket, (rows, cols), place.repaint_hold)?;
     marked.keep();
     Ok(jarred.or_process(process))
@@ -875,6 +852,22 @@ struct Resume {
     replay: u64,
     offsets: offsets::Offsets,
     gate: ReplayGate,
+    /// The MCP socket the jar names for its owner (R30a): this spyc's, or
+    /// for a far jar the reverse forward's end there.
+    mcp: Option<PathBuf>,
+}
+
+impl Resume {
+    /// A jar just started, its stream from `base`, naming `mcp` its owner's.
+    fn fresh(pid: u32, base: u64, mcp: Option<PathBuf>) -> Self {
+        Self {
+            pid,
+            replay: base,
+            offsets: offsets::Offsets::new(base),
+            gate: ReplayGate::open(),
+            mcp,
+        }
+    }
 }
 
 /// Reach the jar just started as `jar` at `socket` and take its welcome.
@@ -953,9 +946,9 @@ fn connect(
     // R30a: the jar names its owner's MCP socket to the pane's proxy and hooks,
     // which follow it to this spyc after a crash, a handover or an upgrade.
     // The jar forgets it when this connection goes.
-    if let Some(mcp) = crate::mcp::socket_path() {
+    if let Some(mcp) = from.mcp {
         out.send(&Msg::SetInfo {
-            key: OWNER_MCP.into(),
+            key: mcp_back::OWNER_MCP.into(),
             value: mcp.display().to_string(),
         })?;
     }

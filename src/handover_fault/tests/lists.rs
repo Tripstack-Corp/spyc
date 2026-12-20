@@ -304,6 +304,12 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "watches the listed directories: it reads, and writes nothing",
     ),
     (
+        "src/app/remote_wiring.rs",
+        "start_remote_wiring",
+        false,
+        "runs spyc on another host through its connection, which writes there: nothing here",
+    ),
+    (
         "src/app/wiring.rs",
         "start_wiring",
         false,
@@ -500,6 +506,12 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "reap_beside",
         false,
         "waits for a killed program of spyc's own, to reap it: it writes nothing",
+    ),
+    (
+        "src/pane/remote_facts.rs",
+        "ask",
+        false,
+        "asks a remote tab's jar to describe itself, through its forward: it writes nothing",
     ),
     (
         "src/pane/tabs.rs",
@@ -1306,6 +1318,11 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     (
         "src/state/wiring_consent.rs",
         "set",
+        "one of spyc's own state files (history, marks, picks, graveyard…), which say where no program runs",
+    ),
+    (
+        "src/state/wiring_consent.rs",
+        "set_remote",
         "one of spyc's own state files (history, marks, picks, graveyard…), which say where no program runs",
     ),
     (

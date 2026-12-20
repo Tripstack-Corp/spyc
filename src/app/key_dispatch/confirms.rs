@@ -339,18 +339,21 @@ impl App {
     /// recorded consent. `how is spyc structured…` lost its first ten
     /// characters and silently installed hooks. Deferring records nothing, so
     /// the next launch asks again; `:hooks on` sets it up directly.
-    pub(super) fn handle_hook_consent_key(&mut self, key: KeyEvent) -> Vec<Effect> {
+    pub(in crate::app) fn handle_hook_consent_key(&mut self, key: KeyEvent) -> Vec<Effect> {
         let prev_mode = std::mem::replace(&mut self.state.mode, Mode::Normal);
         let Mode::Prompting(Prompt {
-            kind: PromptKind::HookConsent { agent },
+            kind: PromptKind::HookConsent { agent, host },
             ..
         }) = prev_mode
         else {
             return Vec::new();
         };
-        match unchorded(key).code {
-            KeyCode::Char('y' | 'Y') => self.answer_wiring(agent, true),
-            KeyCode::Char('n' | 'N') => self.answer_wiring(agent, false),
+        match (unchorded(key).code, host) {
+            (KeyCode::Char(c @ ('y' | 'Y' | 'n' | 'N')), Some(host)) => {
+                self.answer_remote_wiring(&host, c.eq_ignore_ascii_case(&'y'));
+            }
+            (KeyCode::Char('y' | 'Y'), None) => self.answer_wiring(agent, true),
+            (KeyCode::Char('n' | 'N'), None) => self.answer_wiring(agent, false),
             _ => {
                 // Defer: nothing recorded, so the next launch asks again. The
                 // key was aimed at whatever has focus — usually the agent that
@@ -516,6 +519,7 @@ mod tests {
         app.state.mode = Mode::Prompting(Prompt::simple(
             PromptKind::HookConsent {
                 agent: crate::state::sessions::AgentKind::Claude,
+                host: None,
             },
             "consent? [y]es / [n]o ",
         ));

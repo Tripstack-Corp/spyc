@@ -28,7 +28,7 @@ use spyc_jar::proto::{Msg, Role};
 use super::link::{self, Watch};
 use super::place::RemotePlace;
 use super::take::{self, Holder, Try};
-use super::{Jarred, ReplayGate, Resume, Spec, offsets, tokens};
+use super::{Jarred, Resume, Spec, tokens};
 use crate::state::sessions::SavedRemote;
 
 /// A remote tab's jar: its host, as spyc names it, its socket there and its
@@ -103,6 +103,18 @@ pub trait Far: Send + Sync + std::fmt::Debug {
     fn forward(&self, local: &Path, socket: &str) -> anyhow::Result<()>;
     /// What the far jar's lock at `socket` says.
     fn probe(&self, binary: &str, socket: &str) -> anyhow::Result<Probe>;
+    /// Forward `far` there, in a directory `dir` made the user's alone, to
+    /// `local` here: the way back to this spyc's MCP server.
+    fn reverse(&self, dir: &str, far: &str, local: &Path) -> anyhow::Result<()> {
+        let _ = (dir, far, local);
+        anyhow::bail!("this host takes no forward back to spyc")
+    }
+    /// Run the far `spyc` at `spyc` to wire every agent there into the far
+    /// user's own configuration (`--install-agents`), and give what it said.
+    fn wire(&self, spyc: &str) -> anyhow::Result<String> {
+        let _ = spyc;
+        anyhow::bail!("this host runs no spyc of this one's")
+    }
 }
 
 /// A `ready` or `failed` line, as a detached start prints it.
@@ -180,6 +192,14 @@ pub struct Link {
     )
 )]
 impl Link {
+    /// ssh as spyc runs it to this host, through its master, its standard
+    /// input empty: a caller adds the far command or the `-O` request.
+    pub fn command(&self) -> std::process::Command {
+        let mut command = self.ssh();
+        command.arg(&self.alias).stdin(std::process::Stdio::null());
+        command
+    }
+
     fn ssh(&self) -> std::process::Command {
         let mut command = std::process::Command::new(&self.program);
         command.args(&self.args);
@@ -290,6 +310,33 @@ impl Far for Link {
         )?;
         parse_probe(&out)
     }
+
+    fn reverse(&self, dir: &str, far: &str, local: &Path) -> anyhow::Result<()> {
+        let (dir, far) = (word(dir)?, word(far)?);
+        // ssh splits a forward's two ends at a colon.
+        anyhow::ensure!(
+            !far.contains(':') && !local.as_os_str().as_encoded_bytes().contains(&b':'),
+            "a socket path with a colon can't be forwarded: {far}, {}",
+            local.display()
+        );
+        // A file left by an earlier forward of this spyc's, which this
+        // connection hasn't made: the far sshd binds a new one only in its
+        // place.
+        self.run(
+            &format!("umask 077 && mkdir -p -- {dir} && chmod 700 -- {dir} && rm -f -- {far}"),
+            b"",
+        )?;
+        let mut spec = std::ffi::OsString::from(format!("{far}:"));
+        spec.push(local);
+        let mut command = self.command();
+        command.args(["-O", "forward", "-R"]).arg(spec);
+        self.ran(command, b"", "a forward back").map(drop)
+    }
+
+    fn wire(&self, spyc: &str) -> anyhow::Result<String> {
+        let _ = spyc;
+        anyhow::bail!("no wiring")
+    }
 }
 
 /// Start `spec`'s tab's jar on `at`'s host, or take back the saved one its
@@ -391,8 +438,10 @@ fn start(
         argv: argv.to_vec(),
     }
     .encode();
-    let env: Vec<(OsString, OsString)> = env
-        .iter()
+    // The way back to this spyc's MCP, named in the program's environment.
+    let mcp = super::mcp_back::reach(at);
+    let env: Vec<(OsString, OsString)> = super::mcp_back::far_env(env, mcp.as_deref())
+        .into_iter()
         .map(|(k, v)| (OsString::from(k), OsString::from(v)))
         .collect();
     input.extend(spyc_jar::cli::Start::env_bytes(&env));
@@ -419,12 +468,7 @@ fn start(
             "expected a welcome, got {welcome:?}"
         )));
     };
-    let from = Resume {
-        pid: 0,
-        replay: base,
-        offsets: offsets::Offsets::new(base),
-        gate: ReplayGate::open(),
-    };
+    let from = Resume::fresh(0, base, mcp.map(PathBuf::from));
     let mut jarred = super::connect(client, from, &forward, (rows, cols), place.repaint_hold)?;
     jarred.remote = Some(RemoteJar {
         host: at.host.clone(),
@@ -514,7 +558,8 @@ pub(super) fn back(
         }
         // No pid: the jar's peer here is ssh, and its own pids are another
         // host's.
-        match take::try_once(&spec.place, &forward, size, spec.replay_from, None) {
+        let mcp = super::mcp_back::reach(at).map(PathBuf::from);
+        match take::try_once(&spec.place, &forward, size, spec.replay_from, None, mcp) {
             Try::Taken(jarred) => return Ok(Some(with_record(*jarred))),
             Try::NoToken => return Ok(Some(with_record(take::no_token(&forward, spec, size)))),
             Try::Untrusted(why) => {

@@ -289,7 +289,7 @@ pub(super) struct Runtime {
     /// Where an agent-wiring worker (`App::start_wiring`) lands its outcome
     /// before waking the loop with `Wake::Wiring`; `apply_wiring_outcomes`
     /// drains it every pre-recv scan.
-    pub(super) wiring_results: Landing<super::wiring::WiringOutcome>,
+    pub(super) wiring_results: Landing<super::wiring::Landed>,
     /// Where every off-thread image render lands — a mermaid diagram
     /// (`Effect::RenderMermaid`) and an image file (`Effect::OpenImage`) share
     /// it. The worker lands an `ImageOutcome` here and wakes with

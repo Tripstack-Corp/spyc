@@ -25,6 +25,13 @@ pub(super) enum WiringOp {
     Remove,
 }
 
+/// What a wiring worker landed on `runtime.wiring_results`: an agent's
+/// wiring here, or a remote host's (`remote_wiring`).
+pub(super) enum Landed {
+    Here(Box<WiringOutcome>),
+    Remote(super::remote_wiring::RemoteWired),
+}
+
 /// A worker's result, landed on `runtime.wiring_results`.
 pub(super) struct WiringOutcome {
     kind: AgentKind,
@@ -137,7 +144,10 @@ impl App {
             ""
         };
         self.state.mode = Mode::Prompting(Prompt::simple(
-            PromptKind::HookConsent { agent: kind },
+            PromptKind::HookConsent {
+                agent: kind,
+                host: None,
+            },
             format!(
                 "Show {name}'s live status on its tab, and give it spyc's tools? spyc adds its hooks to {file} and its MCP entry to {name}'s own settings, once, for every project.{restart}"
             ),
@@ -159,12 +169,12 @@ impl App {
                 WiringOp::Install { .. } => wiring::install(kind, env),
                 WiringOp::Remove => wiring::remove(kind, env),
             });
-            let _ = results.send(WiringOutcome {
+            let _ = results.send(Landed::Here(Box::new(WiringOutcome {
                 kind,
                 op,
                 before,
                 after,
-            });
+            })));
         };
         if in_place {
             work();
@@ -179,7 +189,10 @@ impl App {
         let landed = self.runtime.wiring_results.drain();
         let any = !landed.is_empty();
         for outcome in landed {
-            self.apply_wiring_outcome(outcome);
+            match outcome {
+                Landed::Here(outcome) => self.apply_wiring_outcome(*outcome),
+                Landed::Remote(wired) => self.apply_remote_wired(wired),
+            }
         }
         any
     }
@@ -368,12 +381,14 @@ impl App {
         if before == after {
             return;
         }
-        self.runtime.wiring_results.land(WiringOutcome {
-            kind: AgentKind::Codex,
-            op: WiringOp::Install { restart: None },
-            before,
-            after,
-        });
+        self.runtime
+            .wiring_results
+            .land(Landed::Here(Box::new(WiringOutcome {
+                kind: AgentKind::Codex,
+                op: WiringOp::Install { restart: None },
+                before,
+                after,
+            })));
     }
 }
 
@@ -411,7 +426,7 @@ mod tests {
     fn asking_for(app: &App) -> Option<AgentKind> {
         match &app.state.mode {
             Mode::Prompting(Prompt {
-                kind: PromptKind::HookConsent { agent },
+                kind: PromptKind::HookConsent { agent, .. },
                 ..
             }) => Some(*agent),
             _ => None,

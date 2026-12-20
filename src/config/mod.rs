@@ -13,6 +13,7 @@
 pub mod dsl;
 mod load;
 pub mod project_file;
+pub mod remote_map;
 
 /// Embedded default config template — emitted by `spyc --print-config`.
 /// Every option commented out at its default value, with a one-liner
@@ -86,6 +87,9 @@ pub struct Config {
     /// Prompt templates (`[prompts]`), name → text, for `map KEY prompt
     /// <name>` and `:prompt <name>`. Only `$HOME` config may define them.
     pub prompts: std::collections::BTreeMap<String, String>,
+
+    /// `[remote.hosts.<name>] map`: each host's path map (#2182).
+    pub remote_maps: std::collections::BTreeMap<String, remote_map::PathMap>,
 
     /// File paths we actually loaded from (for the watcher to track).
     pub sources: Vec<PathBuf>,
@@ -885,7 +889,7 @@ macro_rules! color_overrides {
             /// config file overrides earlier). Generated from the same field
             /// list as the struct, so the two can never drift.
             fn merge(&mut self, other: ColorOverrides) {
-                $(merge_color(&mut self.$field, other.$field);)+
+                $(self.$field = other.$field.or(self.$field.take());)+
             }
         }
     };
@@ -947,6 +951,8 @@ struct FileConfig {
     scan: ScanConfig,
     #[serde(default)]
     prompts: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    remote: remote_map::FileRemote,
     /// The project a file under `projects/` configures; read from no other.
     #[serde(default)]
     home: Option<String>,
@@ -968,12 +974,6 @@ struct ScanPatternFile {
     regex: String,
     #[serde(default)]
     url: Option<String>,
-}
-
-fn merge_color(dst: &mut Option<String>, src: Option<String>) {
-    if src.is_some() {
-        *dst = src;
-    }
 }
 
 pub fn home_dir() -> Option<PathBuf> {

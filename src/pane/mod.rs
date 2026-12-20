@@ -14,6 +14,7 @@ pub mod engine_ghostty;
 pub mod input;
 pub mod pathref;
 pub mod quick_select;
+pub mod remote_facts;
 pub mod snapshot;
 pub mod ssh_agent;
 pub mod tabs;
@@ -425,6 +426,17 @@ impl Pane {
     /// still does.
     pub fn jar_socket(&self) -> Option<&std::path::Path> {
         self.host.jar_socket()
+    }
+
+    /// The jar of a tab whose program runs on another host (#2182).
+    pub const fn remote_jar(&self) -> Option<&jar::remote::RemoteJar> {
+        self.host.remote_jar()
+    }
+
+    /// The forward to the jar of a tab on another host, through which its
+    /// jar says what its program does there.
+    pub fn remote_forward(&self) -> Option<&std::path::Path> {
+        self.remote_jar().and(self.jar_socket())
     }
     /// Best-effort kill of just the immediate child (no signal-group
     /// escalation). Used by tab-restart, which then re-spawns.

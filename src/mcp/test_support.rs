@@ -34,6 +34,12 @@ impl Conn {
         std::thread::spawn(move || {
             handle_socket_connection(server, &ctx_path, &cmd_tx).unwrap_or(());
         });
+        Self::over(client)
+    }
+
+    /// A client of the server at the other end of `client`, a socket some
+    /// other way connected to one, as a far agent's through a forward.
+    pub fn over(client: UnixStream) -> Self {
         client
             .set_read_timeout(Some(REPLY_TIMEOUT))
             .expect("a read timeout");
@@ -79,4 +85,22 @@ impl Conn {
             .to_string();
         serde_json::from_str(&text).unwrap_or(Value::String(text))
     }
+}
+
+/// Serve each connection `listener` takes as spyc's MCP server does, its
+/// loop's work going to `cmd_tx`, until the test ends.
+pub fn serve(
+    listener: std::os::unix::net::UnixListener,
+    ctx_path: PathBuf,
+    cmd_tx: Sender<McpRequest>,
+) {
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else { continue };
+            let (ctx_path, cmd_tx) = (ctx_path.clone(), cmd_tx.clone());
+            std::thread::spawn(move || {
+                handle_socket_connection(stream, &ctx_path, &cmd_tx).unwrap_or(());
+            });
+        }
+    });
 }

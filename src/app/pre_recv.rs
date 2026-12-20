@@ -587,13 +587,21 @@ mod tests {
         }
 
         // A sender built without the loop's own wake: its file, the binding
-        // it passes, and where that binding comes from. `wiring.rs` withholds
-        // the wake under test, to run its work in place.
-        const NO_LOOP_WAKE: [(&str, &str, &str); 1] = [(
-            "wiring.rs",
-            "wake",
-            "let wake = self.runtime.pane_wake_tx.clone()",
-        )];
+        // it passes, and where that binding comes from. `wiring.rs` and
+        // `remote_wiring.rs` withhold the wake under test, to run their work
+        // in place.
+        const NO_LOOP_WAKE: [(&str, &str, &str); 2] = [
+            (
+                "wiring.rs",
+                "wake",
+                "let wake = self.runtime.pane_wake_tx.clone()",
+            ),
+            (
+                "remote_wiring.rs",
+                "wake",
+                "let wake = self.runtime.pane_wake_tx.clone()",
+            ),
+        ];
         let mut senders = 0;
         for (path, src) in &sources {
             let file = path.file_name().unwrap().to_str().unwrap();

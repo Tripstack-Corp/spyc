@@ -490,6 +490,14 @@ impl Config {
             ));
         }
 
+        super::remote_map::merge(
+            &mut self.remote_maps,
+            file.remote,
+            source,
+            trust,
+            &mut self.warnings,
+        );
+
         // Keymap: parse each line, append.
         for (i, line) in file.keymap.iter().enumerate() {
             let parsed = dsl::parse(line)

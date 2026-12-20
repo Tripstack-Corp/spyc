@@ -254,6 +254,7 @@ fn host_in_later_jar() -> (LinkedJar, crate::pane::pty_host::PtyHost) {
         replay: 0,
         offsets: super::offsets::Offsets::new(0),
         gate: super::ReplayGate::open(),
+        mcp: None,
     };
     let jarred = super::connect(
         client,

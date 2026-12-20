@@ -49,6 +49,7 @@ fn places(dir: &Path, host: &SshHost) -> (Place, RemotePlace) {
         binary: built_jar().display().to_string(),
         sockets: sockets.display().to_string(),
         forwards: forwards_dir(&place.dirs),
+        mcp: None,
     };
     (place, remote)
 }
@@ -169,5 +170,99 @@ fn a_start_with_the_master_gone_starts_nothing_and_keeps_no_token() {
     assert!(
         tokens::load(&place, &at.forward_of(&socket)).is_none(),
         "the token stayed"
+    );
+}
+
+/// A remote tab's program reaches this spyc's MCP through the real forward
+/// back the master adds: its `SPYC_MCP_SOCK` names the far end, in a
+/// directory there that is the user's alone, its jar's `owner_mcp` names it
+/// too, and an agent there calls `get_spyc_context` and `report_status`
+/// through it.
+#[test]
+fn a_remote_program_reaches_this_spyc_through_the_reverse_forward() {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(host) = SshHost::start() else {
+        return;
+    };
+    let dir = TestDir::new("rsm");
+    let (place, mut at) = places(dir.path(), &host);
+    let local = dir.path().join("mcp.sock");
+    let ctx = dir.path().join("context.json");
+    std::fs::write(&ctx, "{}").unwrap();
+    let seen = super::tests::an_mcp_server_at(&local, &ctx);
+    at.mcp = Some(super::super::mcp_back::McpBack::new(local));
+    let said = dir.path().join("said");
+    let jarred = spawn(
+        &spec(place, at.clone(), None),
+        "sh",
+        &[
+            "sh".into(),
+            "-c".into(),
+            format!(
+                "printf '%s.' \"$SPYC_MCP_SOCK\" > {}; exec cat",
+                said.display()
+            ),
+        ],
+        dir.path(),
+        (24, 80),
+        &[("SPYC_MCP_SOCK".into(), "/nowhere/here.sock".into())],
+        (
+            crate::pane::earlier::Earlier::None,
+            &crate::pane::earlier::Forget::default(),
+        ),
+    )
+    .unwrap_or_else(|e| panic!("the remote start: {e:#}\n{}", host.said()));
+    let jar = jarred.remote.expect("the start's record");
+    let back = super::tests::written(&said);
+    let there = super::super::mcp_back::far_dir(&at.sockets);
+    assert_eq!(back, format!("{there}/mcp.sock"), "SPYC_MCP_SOCK");
+    let mode = std::fs::metadata(&there).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o700, "the far directory is open to others");
+    let mut patience = crate::patience::Patience::new("the far jar to name its owner's MCP");
+    while field(Path::new(&jar.socket), "owner_mcp").is_none() {
+        patience.tick(|| host.said());
+        std::thread::sleep(LOOK_AGAIN);
+    }
+    assert_eq!(
+        field(Path::new(&jar.socket), "owner_mcp").as_deref(),
+        Some(back.as_str())
+    );
+    let stream = std::os::unix::net::UnixStream::connect(&back)
+        .unwrap_or_else(|e| panic!("connect {back}: {e}\n{}", host.said()));
+    let mut agent = crate::mcp::test_support::Conn::over(stream);
+    agent.initialize(Some("remote-tab"));
+    let context = agent.tool("get_spyc_context", serde_json::json!({}));
+    assert_eq!(context["pane"]["id"], "remote-tab", "{context}");
+    agent.tool("report_status", serde_json::json!({"status": "blocked"}));
+    assert!(
+        seen.try_iter().any(|c| matches!(c,
+            crate::mcp_cmd::McpCommand::ReportStatus { pane_id, status, .. }
+                if pane_id.as_deref() == Some("remote-tab") && status == "blocked")),
+        "the far agent's report_status never reached the loop"
+    );
+}
+
+/// The far `spyc` runs through the master to wire the far user's agents,
+/// and nothing else is asked of it.
+#[test]
+fn the_far_spyc_wires_its_agents_through_the_master() {
+    let Some(host) = SshHost::start() else {
+        return;
+    };
+    let dir = TestDir::new("rsw");
+    let (_, at) = places(dir.path(), &host);
+    let spyc = dir.path().join("far-spyc");
+    let wired = dir.path().join("wired");
+    crate::fork_lock::write_program(
+        &spyc,
+        format!("#!/bin/sh\nprintf '%s\\n' \"$*\" > {}\n", wired.display()),
+    )
+    .unwrap();
+    at.far
+        .wire(&spyc.display().to_string())
+        .unwrap_or_else(|e| panic!("the wiring: {e:#}\n{}", host.said()));
+    assert_eq!(
+        std::fs::read_to_string(&wired).unwrap(),
+        "--install-agents=all\n"
     );
 }

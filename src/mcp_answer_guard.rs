@@ -65,6 +65,13 @@ use places::{
 /// many times, and what it carries.
 const WRITES: &[(&str, &str, &str, usize, &str)] = &[
     (
+        "send_message(",
+        "src/mcp/protocol/own_tab.rs",
+        "tools_call/Gate::Pass(params)",
+        1,
+        "a remote tab's tool answer, cleaned by `handle_tools_call`, its paths put back as the host's",
+    ),
+    (
         "send_file_bytes(",
         "src/mcp/protocol.rs",
         "handle_tools_call/get_file_content",

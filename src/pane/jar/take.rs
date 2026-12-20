@@ -20,7 +20,7 @@
 //! A restart of a tab whose jar runs ends the program there first: that is
 //! `end_held`'s.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use portable_pty::PtySize;
@@ -404,6 +404,7 @@ pub(super) fn try_once(
     size: (u16, u16),
     from: Option<u64>,
     known: Option<&mut Option<JarProcess>>,
+    mcp: Option<PathBuf>,
 ) -> Try {
     // A socket file gone a moment (its jar binds it again) is a silence; a
     // directory or a socket the ownership check refuses is evidence.
@@ -440,7 +441,7 @@ pub(super) fn try_once(
         }
         *known
     });
-    match take(client, welcome, place, socket, (size, far), from) {
+    match take(client, welcome, place, socket, (size, far, mcp), from) {
         Ok(jarred) => {
             marked.keep();
             Try::Taken(Box::new(jarred.or_process(known.flatten())))
@@ -511,6 +512,7 @@ fn back_or_left(spec: &Spec, socket: &Path, size: (u16, u16)) -> anyhow::Result<
             size,
             spec.replay_from,
             Some(&mut known),
+            crate::mcp::socket_path(),
         ) {
             Try::Taken(jarred) => return Ok(Some(*jarred)),
             Try::NoToken => return Ok(Some(no_token(socket, spec, size))),
@@ -729,7 +731,7 @@ fn take(
     welcome: Msg,
     place: &Place,
     socket: &Path,
-    ((rows, cols), far): ((u16, u16), bool),
+    ((rows, cols), far, mcp): ((u16, u16), bool, Option<PathBuf>),
     replay_from: Option<u64>,
 ) -> anyhow::Result<Jarred> {
     let Msg::Welcome {
@@ -778,6 +780,7 @@ fn take(
         replay,
         offsets,
         gate: ReplayGate::until(head),
+        mcp,
     };
     let jarred = connect(client, resume, socket, (rows, cols), place.repaint_hold)?;
     if (had_rows, had_cols) != (rows, cols) {
