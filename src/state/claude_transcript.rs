@@ -107,6 +107,7 @@ pub fn render_transcript_doc(
     theme: &Theme,
     width: Option<usize>,
     show_tool_calls: bool,
+    _tz: &jiff::tz::TimeZone,
 ) -> crate::state::TranscriptDoc {
     let Some(records) = crate::state::jsonl_records(
         path,
@@ -286,7 +287,14 @@ mod tests {
         width: Option<usize>,
         show_tool_calls: bool,
     ) -> Vec<Line<'static>> {
-        render_transcript_doc(path, theme, width, show_tool_calls).lines
+        render_transcript_doc(
+            path,
+            theme,
+            width,
+            show_tool_calls,
+            &jiff::tz::TimeZone::UTC,
+        )
+        .lines
     }
 
     #[test]
@@ -386,6 +394,69 @@ mod tests {
         assert!(!unrendered_record(br#"{"type":"assistant","message":{}}"#));
         assert!(!unrendered_record(br#"{"parentUuid":null,"type":"user"}"#));
         assert!(!unrendered_record(b"not json at all"));
+    }
+
+    /// Each prompt, reply and tool call shows the local time it was written,
+    /// only where the minute changes, under a date line where the day does;
+    /// a record with no time shows none, and a tool result none either.
+    #[test]
+    fn each_message_shows_when_it_was_written_in_local_time() {
+        let at = |ts: &str, record: serde_json::Value| {
+            let mut record = record;
+            record["timestamp"] = ts.into();
+            format!("{record}\n")
+        };
+        let user = |text: &str| serde_json::json!({"type": "user", "message": {"role": "user", "content": text}});
+        let assistant = |block: serde_json::Value| serde_json::json!({"type": "assistant", "message": {"role": "assistant", "content": [block]}});
+        let jsonl = [
+            at("2026-12-18T22:58:10.120Z", user("first prompt")),
+            at(
+                "2026-12-18T22:58:40.000Z",
+                assistant(serde_json::json!({"type": "text", "text": "A reply."})),
+            ),
+            at(
+                "2026-12-18T23:01:05.000Z",
+                assistant(
+                    serde_json::json!({"type": "tool_use", "name": "Edit", "input": {"file_path": "src/lib.rs"}}),
+                ),
+            ),
+            at(
+                "2026-12-18T23:02:00.000Z",
+                serde_json::json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "content": "ok"}]}}),
+            ),
+            at("2026-12-19T14:30:00.000Z", user("next morning")),
+            format!("{}\n", user("no time on this one")),
+        ]
+        .concat();
+        let path = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(path.path(), jsonl).unwrap();
+        let toronto = jiff::tz::TimeZone::fixed(jiff::tz::Offset::from_hours(-5).unwrap());
+        let theme = Theme::default();
+        let lines = render_transcript_doc(path.path(), &theme, None, true, &toronto).lines;
+        let flat: Vec<String> = lines.iter().map(ToString::to_string).collect();
+        let time = lines
+            .iter()
+            .find_map(|l| l.spans.iter().find(|s| s.content.contains("17:58")))
+            .expect("the first prompt's time");
+        assert_eq!(time.style.fg, Some(theme.status_suffix), "the time is dim");
+        assert_eq!(
+            flat,
+            [
+                "── Fri 2026-12-18 ──",
+                "",
+                "❯ first prompt  17:58",
+                "",
+                "A reply.",
+                "⚙ Edit(src/lib.rs)  18:01",
+                "  └ ok",
+                "",
+                "── Sat 2026-12-19 ──",
+                "",
+                "❯ next morning  09:30",
+                "",
+                "❯ no time on this one",
+            ]
+        );
     }
 
     #[test]

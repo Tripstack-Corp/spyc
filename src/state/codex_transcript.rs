@@ -215,6 +215,7 @@ pub fn render_transcript_doc(
     theme: &Theme,
     width: Option<usize>,
     show_tool_calls: bool,
+    _tz: &jiff::tz::TimeZone,
 ) -> crate::state::TranscriptDoc {
     let Ok(text) =
         super::codex_history::read_with_history(path, crate::state::MAX_TRANSCRIPT_TAIL_BYTES)
@@ -320,7 +321,14 @@ mod tests {
         width: Option<usize>,
         show_tool_calls: bool,
     ) -> Vec<Line<'static>> {
-        render_transcript_doc(path, theme, width, show_tool_calls).lines
+        render_transcript_doc(
+            path,
+            theme,
+            width,
+            show_tool_calls,
+            &jiff::tz::TimeZone::UTC,
+        )
+        .lines
     }
 
     #[test]

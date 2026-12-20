@@ -7,7 +7,14 @@ fn render_transcript(
     width: Option<usize>,
     show_tool_calls: bool,
 ) -> Vec<Line<'static>> {
-    render_transcript_doc(path, theme, width, show_tool_calls).lines
+    render_transcript_doc(
+        path,
+        theme,
+        width,
+        show_tool_calls,
+        &jiff::tz::TimeZone::UTC,
+    )
+    .lines
 }
 
 fn render_records(records: &[serde_json::Value], show_tools: bool) -> String {
@@ -30,6 +37,68 @@ fn render_records(records: &[serde_json::Value], show_tools: bool) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Each prompt, reply and tool call shows the local time its line was written,
+/// only where the minute changes, under a date line where the day does.
+#[test]
+fn each_message_shows_when_it_was_written_in_local_time() {
+    let at = |ts: &str, payload: serde_json::Value| {
+        let kind = if payload["type"] == "user_message" || payload["type"] == "agent_message" {
+            "event_msg"
+        } else {
+            "response_item"
+        };
+        serde_json::json!({"timestamp": ts, "type": kind, "payload": payload}).to_string() + "\n"
+    };
+    let jsonl = [
+        at(
+            "2026-12-18T22:58:10.151Z",
+            serde_json::json!({"type": "user_message", "message": "first prompt"}),
+        ),
+        at(
+            "2026-12-18T22:58:40.000Z",
+            serde_json::json!({"type": "agent_message", "message": "A reply."}),
+        ),
+        at(
+            "2026-12-18T23:01:05.000Z",
+            serde_json::json!({"type": "function_call", "call_id": "c1", "name": "shell", "arguments": "ls"}),
+        ),
+        at(
+            "2026-12-18T23:02:00.000Z",
+            serde_json::json!({"type": "function_call_output", "call_id": "c1", "output": "ok"}),
+        ),
+        at(
+            "2026-12-19T14:30:00.000Z",
+            serde_json::json!({"type": "user_message", "message": "next morning"}),
+        ),
+    ]
+    .concat();
+    let directory = tempfile::tempdir().expect("temporary transcript directory");
+    let path = directory.path().join("rollout.jsonl");
+    std::fs::write(&path, jsonl).expect("write transcript fixture");
+    let toronto = jiff::tz::TimeZone::fixed(jiff::tz::Offset::from_hours(-5).unwrap());
+    let flat: Vec<String> = render_transcript_doc(&path, &Theme::default(), None, true, &toronto)
+        .lines
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(
+        flat,
+        [
+            "── Fri 2026-12-18 ──",
+            "",
+            "❯ first prompt  17:58",
+            "",
+            "A reply.",
+            "⚙ shell(ls)  18:01",
+            "  └ ok",
+            "",
+            "── Sat 2026-12-19 ──",
+            "",
+            "❯ next morning  09:30",
+        ]
+    );
 }
 
 #[test]
