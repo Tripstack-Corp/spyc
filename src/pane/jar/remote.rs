@@ -334,8 +334,7 @@ impl Far for Link {
     }
 
     fn wire(&self, spyc: &str) -> anyhow::Result<String> {
-        let _ = spyc;
-        anyhow::bail!("no wiring")
+        self.run(&format!("exec {} --install-agents=all", word(spyc)?), b"")
     }
 }
 

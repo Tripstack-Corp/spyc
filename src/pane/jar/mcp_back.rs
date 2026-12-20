@@ -88,8 +88,6 @@ pub fn far_dir(sockets: &str) -> String {
     reason = "held across the forward, so a host's tabs make one between them"
 )]
 pub(super) fn reach(at: &RemotePlace) -> Option<String> {
-    let _ = at;
-    return None;
     let back = at.mcp.as_ref()?;
     let mut made = back.made.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(far) = made.as_ref() {
