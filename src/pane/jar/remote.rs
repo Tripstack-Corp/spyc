@@ -421,6 +421,7 @@ pub(super) fn spawn(
                 .place
                 .clone()
                 .or_else(|| host(&jar.host).and_then(|h| h.place()))
+                .map(|at| beside(spec, at))
         };
         if at().is_none() && host(&jar.host).is_none() {
             return Ok(stand_in(&fallback, saved, &no_host(&jar.host), size));
@@ -442,10 +443,19 @@ pub(super) fn spawn(
         };
         return start(spec, &at, argv, cwd, size, env);
     }
-    let Some(at) = &remote.place else {
+    let Some(at) = remote.place.clone() else {
         anyhow::bail!("a remote tab's start named no host");
     };
-    start(spec, at, argv, cwd, size, env)
+    start(spec, &beside(spec, at), argv, cwd, size, env)
+}
+
+/// `at` with its forwards beside `spec`'s jars, in the directory its place
+/// makes: a host's connection names this user's, which a test's place isn't.
+fn beside(spec: &Spec, at: RemotePlace) -> RemotePlace {
+    RemotePlace {
+        forwards: super::place::forwards_dir(&spec.place.dirs),
+        ..at
+    }
 }
 
 /// A retaken tab whose jar its host says has gone: ended, nothing started.
@@ -564,7 +574,9 @@ fn start(
     env: &[(String, String)],
 ) -> anyhow::Result<Jarred> {
     let place = &spec.place;
-    at.prepare()
+    place
+        .prepare()
+        .and_then(|()| at.prepare())
         .context("no place here for the remote tab's forward")?;
     let socket = at.socket(&spec.name);
     let forward = at.forward_of(&socket);
