@@ -630,7 +630,8 @@ fn a_new_image_slower_than_the_holders_old_limit_keeps_every_connection() {
 
 /// A holder ends with the jar's process: a new image that dies before
 /// taking its descriptors leaves nothing to hold them for, and the holder
-/// mustn't keep them, and itself, for its whole backstop.
+/// mustn't keep them, and itself, past it: it holds until an event, never
+/// a clock (#2077).
 #[test]
 fn a_holder_ends_when_the_jar_does() {
     let (mut jar, mut owner, mut seen) = counting();

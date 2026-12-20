@@ -921,10 +921,14 @@ Any unix socket closing anywhere on the machine runs it, and both ends then
 read end-of-file: the program lives on, its owner and readers are cut off. So
 the upgrade first starts `spyc-jar hold-handover`, which takes copies of the
 same sockets and keeps them until the new image has its own and ends it.
-It ends on that event, or on the jar's process going, never on a short
-clock: a holder that let go after 30 s lost every connection when a loaded
-new image was slower than that. Ten minutes is only a backstop for a new
-image that hangs. The holder runs in a process group of its own, and one
+It ends on that event, or on the jar's process going, never on a clock: a
+holder that let go after 30 s lost every connection when a loaded new image
+was slower than that, and one that let go after ten minutes did the same to
+a new image stopped that long, leaving a jar whose lock and socket file
+said it lived and whose sockets were gone (#2077). Nothing the holder can
+see tells a late new image from one that never comes, and one that never
+comes is the jar's process itself: the holder goes when it does. The holder
+runs in a process group of its own, and one
 that doesn't take the blob and answer within 5 s, with the jar parked, is
 ended with everything it started, which would otherwise keep the sockets
 in flight, and the upgrade is busy. A holder that goes before it answers
@@ -2130,9 +2134,9 @@ setting alike: nothing decides what a build does by its version
 - **A new image kills its holder** (review finding A6). Between the `exec`
   and serving, the new image reads the blob from the holder and then reaps
   it. It sent `SIGTERM` and waited in a blocking `waitpid`, so a holder
-  that ignored the signal held it for the holder's 600 s backstop, and a
-  stopped one for good, the program's PTY undrained throughout. The holder
-  holds nothing the new image needs once it has its descriptors, so
+  that ignored the signal held it as long as the holder held on (600 s
+  then, and for good since #2077), and a stopped one for good, the
+  program's PTY undrained throughout. The holder holds nothing the new image needs once it has its descriptors, so
   `resume::end_holder` sends `SIGKILL`, which ends a stopped process too.
   The blob is read for as long as the holder's end of the pipe is open
   (#1921): a holder silent for `BLOB_NUDGE` (1 s) is sent `SIGCONT`, so a

@@ -494,7 +494,9 @@ fn the_protocol_names_every_key_a_jar_describes() {
 /// new timer fails this until it is classified. A running jar keeps its
 /// compiled-in timers for its whole life, so each is sized for its kind
 /// before it ships. A parked one is part of `limits::PARKED_AT_MOST`, which
-/// clients outwait (SPYC-TRAP `jar-outwait`).
+/// clients outwait (SPYC-TRAP `jar-outwait`). None runs out after an
+/// upgrade's `exec`: running out there loses something, so what waits
+/// there ends on an event (#2077), its clock only pacing a look.
 #[test]
 fn every_timer_in_the_jar_is_classified_by_what_running_out_costs() {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -505,9 +507,6 @@ fn every_timer_in_the_jar_is_classified_by_what_running_out_costs() {
         /// Before the `exec`, the program parked: the jar unparks and reports
         /// busy, so short.
         Parked,
-        /// After the `exec`: running out loses something, so it ends on an
-        /// event, and the clock is only a backstop.
-        AfterExec,
         /// A peer's deadline: running out ends a lease or a connection, so
         /// sized for a starved but live peer.
         Peer,
@@ -539,10 +538,10 @@ fn every_timer_in_the_jar_is_classified_by_what_running_out_costs() {
         TestWait,
     }
     use Kind::{
-        AfterExec, Command, DebugStretch, Ending, Floor, Keep, Limit, Parked, Peer, Poll, Served,
-        Start, TestWait, Unbounded,
+        Command, DebugStretch, Ending, Floor, Keep, Limit, Parked, Peer, Poll, Served, Start,
+        TestWait, Unbounded,
     };
-    const TIMERS: [(&str, Kind); 54] = [
+    const TIMERS: [(&str, Kind); 53] = [
         ("ATTACH_WAIT", Command),
         ("ATTACH_PING", Poll),
         ("SIZE_POLL", Poll),
@@ -572,7 +571,6 @@ fn every_timer_in_the_jar_is_classified_by_what_running_out_costs() {
         ("PARKED_VALIDATION", Parked),
         ("OUTPUT_GRACE", Parked),
         ("HOLDER_ANSWER", Parked),
-        ("HOLD_BACKSTOP", AfterExec),
         ("BLOB_NUDGE", Poll),
         ("OWNER_DEADLINE", Peer),
         ("FIRST_OWNER_GRACE", Peer),
