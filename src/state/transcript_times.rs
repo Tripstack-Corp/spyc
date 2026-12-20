@@ -29,8 +29,18 @@ pub struct TranscriptTimes {
     style: Style,
     /// The width the view wraps at, when known.
     width: Option<usize>,
-    /// The local minute last shown.
-    shown: Option<DateTime>,
+    /// The minute last shown.
+    shown: Option<Minute>,
+}
+
+/// The minute a message was written in: as an instant, by which two messages
+/// share a minute (at the fall-back a local minute comes twice, an hour
+/// apart), and as the local time it shows and the date it falls on.
+#[derive(Clone, Copy)]
+struct Minute {
+    /// Minutes since the Unix epoch.
+    instant: i64,
+    local: DateTime,
 }
 
 impl TranscriptTimes {
@@ -59,9 +69,9 @@ impl TranscriptTimes {
 
     /// The minute to show for a message written at `at`: `None` when `at` is
     /// no time or is in the minute last shown.
-    fn minute_to_show(&self, at: Option<&str>) -> Option<DateTime> {
-        at.and_then(|at| self.local_minute(at))
-            .filter(|&minute| self.shown != Some(minute))
+    fn minute_to_show(&self, at: Option<&str>) -> Option<Minute> {
+        at.and_then(|at| self.minute(at))
+            .filter(|minute| self.shown.map(|shown| shown.instant) != Some(minute.instant))
     }
 
     /// Mark the message whose lines begin at `first` in `out` with `at`, the
@@ -74,13 +84,13 @@ impl TranscriptTimes {
         let Some(mut line) = (first..out.lines.len()).find(|&i| !is_blank(&out.lines[i])) else {
             return;
         };
-        if self.shown.map(DateTime::date) != Some(minute.date()) {
+        if self.shown.map(|shown| shown.local.date()) != Some(minute.local.date()) {
             let mut date = Vec::with_capacity(3);
             if line > 0 && !is_blank(&out.lines[line - 1]) {
                 date.push(Line::from(""));
             }
             date.push(Line::from(Span::styled(
-                minute.strftime("── %a %Y-%m-%d ──").to_string(),
+                minute.local.strftime("── %a %Y-%m-%d ──").to_string(),
                 self.style,
             )));
             date.push(Line::from(""));
@@ -90,7 +100,7 @@ impl TranscriptTimes {
         }
         self.make_room(out, line);
         out.lines[line].spans.push(Span::styled(
-            minute.strftime("  %H:%M").to_string(),
+            minute.local.strftime("  %H:%M").to_string(),
             self.style,
         ));
         self.shown = Some(minute);
@@ -131,12 +141,15 @@ impl TranscriptTimes {
         out.insert_lines(i + 1, rest);
     }
 
-    /// `at` as a local date and time, to the minute.
-    fn local_minute(&self, at: &str) -> Option<DateTime> {
+    /// The minute `at` falls in.
+    fn minute(&self, at: &str) -> Option<Minute> {
         let secs = crate::state::sessions::parse_iso8601_to_epoch_secs(at)?;
-        let ts = jiff::Timestamp::from_second(i64::try_from(secs).ok()?).ok()?;
-        let local = ts.to_zoned_datetime(self.tz.clone()).datetime();
-        local.with().second(0).subsec_nanosecond(0).build().ok()
+        let secs = i64::try_from(secs).ok()?;
+        let ts = jiff::Timestamp::from_second(secs).ok()?;
+        Some(Minute {
+            instant: secs.div_euclid(60),
+            local: ts.to_zoned_datetime(self.tz.clone()).datetime(),
+        })
     }
 }
 
@@ -241,7 +254,7 @@ mod tests {
             });
         }
         // A time shown earlier that day, so this one adds no date line.
-        times.shown = times.local_minute("2026-12-18T08:00:00Z");
+        times.shown = times.minute("2026-12-18T08:00:00Z");
         times.mark(&mut out, 1, Some("2026-12-18T09:00:00Z"));
         assert_eq!(
             shown(&out),
