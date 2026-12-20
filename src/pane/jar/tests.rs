@@ -1188,6 +1188,25 @@ fn a_lost_connection_says_whether_the_jar_still_runs() {
     assert_eq!(status.signal(), Some(Lost::Gone.label()));
 }
 
+/// #2182: a connection to a far jar through a forward that ends leaves the
+/// tab `[detached]`, the forward's file gone or not: nothing here says
+/// whether the far jar runs (SPYC-TRAP `remote-gone-on-evidence`).
+#[test]
+fn a_forwards_end_leaves_its_tab_detached_with_its_file_gone() {
+    let (mut jar, mut host) = host_in_fake_jar(std::process::id());
+    let socket = jar.socket.clone();
+    super::remote::note_forwards(socket.parent().unwrap());
+    drop(jar.listener.take());
+    std::fs::remove_file(&socket).unwrap();
+    jar.to_owner.shutdown(std::net::Shutdown::Both).unwrap();
+    let status = recorded_exit(&mut host);
+    assert_eq!(
+        status.signal(),
+        Some(Lost::Held.label()),
+        "a forward's end read as its far jar gone"
+    );
+}
+
 /// The real jar holds both forms of a quiet pane's snapshot, at the offset
 /// of the last byte the pane parsed: everything the jar has logged.
 #[test]

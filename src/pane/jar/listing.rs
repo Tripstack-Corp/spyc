@@ -7,15 +7,22 @@ use std::path::Path;
 
 use super::place::{SocketState, socket_dirs, socket_state};
 
-/// Print every jar in this user's socket directory.
+/// Print every jar in this user's socket directory, and say where remote
+/// tabs' jars are listed.
 pub fn print() {
-    let dir = socket_dirs(
+    let dirs = socket_dirs(
         std::env::var_os("XDG_RUNTIME_DIR"),
         std::env::var_os("TMPDIR"),
         rustix::process::getuid().as_raw(),
-    )
-    .pop()
-    .unwrap_or_default();
+    );
+    let dir = dirs.last().cloned().unwrap_or_default();
+    // #2182: a forward's jar runs on another host, its pids that host's;
+    // none is described or judged here.
+    let forwards = super::place::forwards_dir(&dirs);
+    let far = super::place::sockets_in(&forwards).map_or(0, |s| s.len());
+    if let Some(note) = far_note(far, &forwards) {
+        println!("{note}");
+    }
     println!("jars in {}:", dir.display());
     let sockets = match super::place::sockets_in(&dir) {
         Ok(sockets) => sockets,
@@ -39,6 +46,12 @@ pub fn print() {
     for record in super::place::aside_records(&dir) {
         println!("  {}", aside_line(&record));
     }
+}
+
+/// What `spyc --jars` says of `count` forwards in `dir` to remote tabs'
+/// jars (#2182): that those run on their hosts and are listed there.
+fn far_note(_count: usize, _dir: &Path) -> Option<String> {
+    None
 }
 
 /// A record set aside when its tab's next jar started at the same socket
@@ -137,6 +150,17 @@ fn described(id: &str, socket: &Path, fields: &[(String, String)], now: u64) -> 
 
 #[cfg(test)]
 mod tests {
+    /// #2182: forwards to remote tabs' jars are counted and sent to their
+    /// hosts' listing, never described here; none says nothing.
+    #[test]
+    fn remote_tabs_jars_are_listed_by_their_hosts() {
+        let dir = std::path::Path::new("/run/user/1000/spyc/remote");
+        assert_eq!(super::far_note(0, dir), None);
+        let note = super::far_note(2, dir).expect("two forwards are named");
+        assert!(note.starts_with("2 forward(s) in /run/user/1000/spyc/remote"), "{note}");
+        assert!(note.contains("`spyc --jars` on each host"), "{note}");
+    }
+
     use super::*;
     use std::time::Duration;
 

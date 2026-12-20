@@ -25,10 +25,10 @@ const REPAINT_HOLD: Duration = Duration::from_secs(2);
 /// A far side on this machine: starts this build's jar, relays forwards,
 /// and answers probes from a list.
 #[derive(Debug, Default)]
-struct FarHere {
-    starts: AtomicUsize,
-    probes: Mutex<Vec<Probe>>,
-    probed: AtomicUsize,
+pub(super) struct FarHere {
+    pub(super) starts: AtomicUsize,
+    pub(super) probes: Mutex<Vec<Probe>>,
+    pub(super) probed: AtomicUsize,
     forwarded: Mutex<Vec<PathBuf>>,
 }
 
@@ -106,7 +106,7 @@ fn pipe(mut from: UnixStream, mut to: UnixStream) {
 
 /// This spyc's place in `dir`, and the host's, whose sockets are in
 /// `dir/far`.
-fn places(dir: &Path, far: Arc<FarHere>) -> (Place, RemotePlace) {
+pub(super) fn places(dir: &Path, far: Arc<FarHere>) -> (Place, RemotePlace) {
     let place = Place {
         binary: "/nonexistent".into(),
         dirs: vec![dir.join("spyc"), dir.join("spyc").join("jars")],
@@ -131,7 +131,7 @@ fn places(dir: &Path, far: Arc<FarHere>) -> (Place, RemotePlace) {
 
 /// A spec for the tab named `tab`, its jar on `at` when given, restoring
 /// `saved` when given.
-fn spec(place: Place, at: Option<RemotePlace>, saved: Option<SavedRemote>) -> Spec {
+pub(super) fn spec(place: Place, at: Option<RemotePlace>, saved: Option<SavedRemote>) -> Spec {
     Spec {
         place,
         name: "0123456789abcdef".into(),
@@ -146,7 +146,7 @@ fn spec(place: Place, at: Option<RemotePlace>, saved: Option<SavedRemote>) -> Sp
 }
 
 /// Start `spec`'s tab running `script` in `sh`.
-fn started(spec: &Spec, script: &str, dir: &Path) -> anyhow::Result<Jarred> {
+pub(super) fn started(spec: &Spec, script: &str, dir: &Path) -> anyhow::Result<Jarred> {
     spawn(
         spec,
         "sh",
@@ -164,7 +164,7 @@ fn started(spec: &Spec, script: &str, dir: &Path) -> anyhow::Result<Jarred> {
 /// A jar another spyc started on the far side for the tab named in
 /// [`spec`], running `script` at once, its token kept here by its
 /// forward's name: what a restore finds. Its record.
-fn a_far_jar(place: &Place, at: &RemotePlace, script: &str) -> RemoteJar {
+pub(super) fn a_far_jar(place: &Place, at: &RemotePlace, script: &str) -> RemoteJar {
     let socket = at.socket("0123456789abcdef");
     let token = tokens::new().unwrap();
     tokens::save(place, &at.forward_of(&socket), &token).unwrap();
@@ -191,7 +191,7 @@ fn a_far_jar(place: &Place, at: &RemotePlace, script: &str) -> RemoteJar {
 }
 
 /// No program of the tab's started here: no local jar at its socket.
-fn nothing_started_here(place: &Place) {
+pub(super) fn nothing_started_here(place: &Place) {
     let own = place.socket("0123456789abcdef");
     assert!(
         own.symlink_metadata().is_err(),

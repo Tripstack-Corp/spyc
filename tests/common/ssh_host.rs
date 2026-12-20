@@ -12,7 +12,8 @@
 //! One connection, a `ControlMaster`, carries every forward (`-L` and
 //! `-R` of Unix sockets) and every command run on the far side. Its fault
 //! points: [`SshHost::kill_link`] ends the far side of the connection mid
-//! whatever it carries, [`SshHost::stall_link`] stops it (a half-open link),
+//! whatever it carries, [`SshHost::kill_master`] this side's master,
+//! [`SshHost::stall_link`] stops it (a half-open link),
 //! [`SshHost::drop_reverse`] cancels a reverse forward, and
 //! [`SshHost::reconnect`] makes a new connection with the same forwards.
 //!
@@ -594,8 +595,19 @@ impl SshHost {
         Stall { pids }
     }
 
-    /// A new connection after [`Self::kill_link`], carrying the forwards
-    /// the last one did.
+    /// Fault point: kill this side's master, as an `ssh` that dies does:
+    /// every forward goes with it, and the far side hears the connection
+    /// close. [`Self::reconnect`] brings them back.
+    pub fn kill_master(&mut self) {
+        assert!(self.master.is_some(), "premise: a connection is up");
+        self.end_master();
+        // ssh removes its control socket only on a clean end; one killed
+        // leaves it, and the next master can't bind there.
+        let _ = std::fs::remove_file(self.dir.path().join("control"));
+    }
+
+    /// A new connection after [`Self::kill_link`] or [`Self::kill_master`],
+    /// carrying the forwards the last one did.
     pub fn reconnect(&mut self) {
         self.end_master();
         self.connect();
