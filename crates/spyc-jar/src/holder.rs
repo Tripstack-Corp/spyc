@@ -15,12 +15,8 @@ use crate::upgrade::HOLDER_BUSY;
 
 /// The largest blob a holder or a new image takes.
 const MAX_BLOB: u64 = 1 << 30;
-/// The most a holder waits for the new image to end it. A holder ends on an
-/// event: the new image's `SIGKILL` once it has its descriptors, or the
-/// jar's process going. Letting go any sooner loses every connection still
-/// in flight, so the clock is only a backstop for a new image that hangs.
-const HOLD_BACKSTOP: Duration = Duration::from_secs(600);
-/// How often a holder looks for the jar's process to have gone.
+/// How often a holder looks for the jar's process to have gone. It paces the
+/// look and never ends the hold (#2077).
 const PARENT_CHECK: Duration = Duration::from_millis(100);
 /// How often a jar whose holder went unanswered looks for its exit status.
 const HOLDER_POLL: Duration = Duration::from_millis(5);
@@ -30,7 +26,14 @@ const HOLDER_POLL: Duration = Duration::from_millis(5);
 /// It takes the blob pipe and the sockets on standard input, then the blob;
 /// says so; writes the blob into the pipe for the new image; and keeps the
 /// sockets until the new image ends this process, or the jar's process (its
-/// parent, the same across the `exec`) has gone, or [`HOLD_BACKSTOP`].
+/// parent, the same across the `exec`) has gone. It ends on one of those
+/// events and never on a clock: until the new image has its descriptors,
+/// the holder's copies are all that keep macOS from flushing the sockets,
+/// and a new image that comes late (stopped, or starved on a loaded
+/// machine) is told from one that never will by nothing the holder can see
+/// (#2077). A new image that fails after it has them ends the holder as
+/// well, and one that can't read the handover's head holds what crossed
+/// until the jar goes, and this holder with it.
 pub fn hold_stdin() -> anyhow::Result<()> {
     use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags};
     let sock = UnixStream::from(std::io::stdin().as_fd().try_clone_to_owned()?);
@@ -77,8 +80,7 @@ pub fn hold_stdin() -> anyhow::Result<()> {
     (&sock).write_all(b"k").context("answer")?;
     holder_fault(writer);
     let parent = rustix::process::getppid();
-    let until = Instant::now() + hold_backstop();
-    while rustix::process::getppid() == parent && Instant::now() < until {
+    while rustix::process::getppid() == parent {
         std::thread::sleep(PARENT_CHECK);
     }
     drop(held);
@@ -97,21 +99,6 @@ pub fn read_blob(r: &mut impl Read) -> anyhow::Result<Vec<u8>> {
     let mut blob = vec![0u8; usize::try_from(len)?];
     r.read_exact(&mut blob).context("the blob")?;
     Ok(blob)
-}
-
-/// [`HOLD_BACKSTOP`], or in a debug build `SPYC_JAR_HOLD_BACKSTOP_MS`. A
-/// release build reads no environment for it.
-#[cfg(debug_assertions)]
-fn hold_backstop() -> Duration {
-    crate::knobs::var("SPYC_JAR_HOLD_BACKSTOP_MS")
-        .ok()
-        .and_then(|ms| ms.parse().ok())
-        .map_or(HOLD_BACKSTOP, Duration::from_millis)
-}
-
-#[cfg(not(debug_assertions))]
-const fn hold_backstop() -> Duration {
-    HOLD_BACKSTOP
 }
 
 /// A debug build's holder stops itself, once the new image has the whole

@@ -1027,8 +1027,8 @@ fn answers(client: &mut Client, n: u64) -> Result<(), String> {
 /// connection alive, while unix sockets close elsewhere. The holder keeps
 /// them for as long as the jar's process lives and the new image hasn't
 /// ended it: no clock decides that the new image has hung. Here the new
-/// image sleeps before it resumes, far past the holder's clock, which a
-/// debug build's `SPYC_JAR_HOLD_BACKSTOP_MS` shortens.
+/// image sleeps before it resumes, which a holder that let go on a clock
+/// shorter than the sleep fails.
 #[test]
 fn a_new_image_slow_to_take_its_descriptors_keeps_every_connection() {
     let slow = Duration::from_secs(2);
@@ -1042,11 +1042,7 @@ fn a_new_image_slow_to_take_its_descriptors_keeps_every_connection() {
     let script = jar_script(
         jar.dir.path(),
         "jar-slow-image",
-        &format!(
-            "hold-handover) export SPYC_JAR_HOLD_BACKSTOP_MS=200;;\n\
-             resume-handover) sleep {};;",
-            slow.as_secs()
-        ),
+        &format!("resume-handover) sleep {};;", slow.as_secs()),
     );
     let churn = Churn::start();
     let waited = upgrade_wait(&mut owner, &mut seen, &script, UPGRADE_AT_MOST + slow);
