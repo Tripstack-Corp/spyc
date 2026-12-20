@@ -5,8 +5,8 @@
 //! Scans the production half of every `.rs` file under `src/` and
 //! `crates/*/src/`, and fails on a `Command::new(` that could run `ssh` or
 //! `scp` anywhere else: one in `src/remote/ssh.rs` outside the builder, or
-//! one elsewhere whose program names `ssh` or `scp` or is a `program` field
-//! (how `Ssh` and `Link` hold theirs). A literal `"ssh"` or `"scp"` in
+//! one elsewhere whose program names `ssh` or `scp`, or, in `src/`, is a
+//! `program` field (how `Ssh` and `Link` hold theirs). A literal `"ssh"` or `"scp"` in
 //! `src/` outside that file fails too, as a program named by a variable.
 //! It fails closed: it wants the builder, with one `Command::new(` in it
 //! and `NO_FORWARDING` used there, and the options it names.
@@ -79,10 +79,11 @@ fn processes(code: &str) -> Vec<(usize, &str)> {
         .collect()
 }
 
-/// Whether a `Command::new(` whose argument is `arg` could run `ssh`.
-fn runs_ssh(arg: &str) -> bool {
+/// Whether a `Command::new(` whose argument is `arg` could run `ssh`, in
+/// spyc's own crate (`in_spyc`), where `Ssh` and `Link` are, or another.
+fn runs_ssh(arg: &str, in_spyc: bool) -> bool {
     let lower = arg.to_lowercase();
-    lower.contains("ssh") || lower.contains("scp") || arg.contains(".program")
+    lower.contains("ssh") || lower.contains("scp") || (in_spyc && arg.contains(".program"))
 }
 
 /// The 1-based line of byte `at` in `code`.
@@ -109,15 +110,16 @@ fn offences(rel: &str, code: &str) -> Vec<String> {
         }
         return found;
     }
+    let in_spyc = rel.starts_with("src/");
     for (at, arg) in processes(code) {
-        if runs_ssh(arg) {
+        if runs_ssh(arg, in_spyc) {
             found.push(format!(
                 "{rel}:{}: Command::new{arg}: an ssh not made by `{BUILDER}`",
                 line_of(code, at)
             ));
         }
     }
-    if rel.starts_with("src/") {
+    if in_spyc {
         for (line, text) in string_literals(code) {
             if text == "ssh" || text == "scp" {
                 found.push(format!(
@@ -175,7 +177,7 @@ fn every_ssh_spyc_runs_is_made_by_the_one_builder() {
     );
     let options = code
         .find("const NO_FORWARDING")
-        .map(|at| &code[at..at + code[at..].find(';').unwrap_or(0)])
+        .map(|at| &code[at..at + code[at..].find("];").unwrap_or(0)])
         .expect("the guard found NO_FORWARDING");
     for wanted in ["\"ForwardAgent=no\"", "\"ForwardX11=no\""] {
         assert!(options.contains(wanted), "NO_FORWARDING lacks {wanted}");
@@ -195,9 +197,17 @@ fn the_guard_knows_an_ssh_when_it_sees_one() {
     assert_eq!(elsewhere("Command::new(&link.program)").len(), 1);
     assert_eq!(elsewhere("std::process::Command::new(\"scp\")").len(), 2);
     assert_eq!(elsewhere("let p = \"ssh\"; Command::new(p)").len(), 1);
-    assert!(elsewhere("Command::new(\"sleep\"); Command::new(&binary)").is_empty());
+    assert_eq!(
+        elsewhere("Command::new(\"sleep\"); Command::new(&binary)"),
+        Vec::<String>::new()
+    );
+    let jar = offences(
+        "crates/spyc-jar/src/spawn.rs",
+        "Command::new(&spawn.program)",
+    );
+    assert_eq!(jar, Vec::<String>::new(), "the jar's own program");
     let builder = "fn ssh_command(p: &Path) -> Command { let c = Command::new(p); c }";
-    assert!(offences(BUILDER_FILE, builder).is_empty());
+    assert_eq!(offences(BUILDER_FILE, builder), Vec::<String>::new());
     let outside = format!("{builder} fn other() {{ Command::new(&self.program) }}");
     assert_eq!(offences(BUILDER_FILE, &outside).len(), 1);
 }

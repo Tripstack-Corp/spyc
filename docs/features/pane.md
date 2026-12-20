@@ -570,7 +570,8 @@ spyc reads no ssh configuration or key itself: the alias goes to `ssh` as writte
 there is for your own logins: spyc's commands take no terminal and run as spyc gives them.
 So are its port forwards (`LocalForward`, `RemoteForward`, `DynamicForward`): spyc's
 connection takes none of them, so it connects while your own session holds them, and leaves
-them free when it doesn't. Only your own config files may name a
+them free when it doesn't. spyc's connection never forwards your SSH agent or X11, even
+when `~/.ssh/config` says `ForwardAgent yes` or `ForwardX11 yes` for the host. Only your own config files may name a
 host; a repository's `.spycrc.toml` that does is ignored with a warning.
 
 ### Remote tabs
@@ -583,6 +584,11 @@ when it isn't connected. The program starts in your home on the host unless a
 `cwd` says otherwise, under the host's `/bin/sh`, so it must be on the `PATH`
 an ssh command gets there. With jars off (`[pane] jars = false`) a remote tab
 is refused rather than run here.
+
+A remote tab's program has no SSH agent: spyc forwards none, and doesn't pass
+on the `SSH_AUTH_SOCK` a local tab gets. So `git push` or `ssh` there uses
+the keys on the host, as a program you started there yourself without an
+agent would.
 
 A remote tab behaves as a local jarred tab does, with these differences. When
 its connection ends, for whatever reason, it reads `[detached]` and spyc takes

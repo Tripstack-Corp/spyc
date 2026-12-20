@@ -9,7 +9,9 @@
 //! logging in again, and no terminal, no `RemoteCommand` and none of the
 //! host's port forwards whatever the user's ssh configuration says. The
 //! master takes none of those forwards either (`ClearAllForwardings`): they
-//! are the user's own session's, which may hold their ports already. The
+//! are the user's own session's, which may hold their ports already. No
+//! `ssh` spyc runs forwards an agent or X11 ([`NO_FORWARDING`]): every one
+//! is made by one function, which puts those options first. The
 //! master's keepalive (`ServerAliveInterval`) ends a master whose link
 //! stalled, and a helper through it with it.
 //!
@@ -89,15 +91,7 @@ impl Ssh {
     }
 
     fn command(&self) -> Command {
-        let mut command = Command::new(&self.program);
-        command.args(&self.args).stdin(Stdio::null());
-        for (key, value) in &self.env {
-            match value {
-                Some(v) => command.env(key, v),
-                None => command.env_remove(key),
-            };
-        }
-        command
+        ssh_command(&self.program, &self.args, &self.env)
     }
 
     /// The control socket of host `name` for this spyc.
@@ -135,6 +129,37 @@ pub struct Ran {
     pub code: Option<i32>,
     pub out: String,
     pub err: String,
+}
+
+/// The first options of every `ssh` spyc runs: no agent and no X11 forwarding.
+///
+/// They hold whatever the user's ssh configuration says for the host, the
+/// master included: ssh keeps an option's first value, so nothing after
+/// these turns either on. A remote tab's program therefore has no agent of
+/// this machine's, and git there uses the host's own keys.
+///
+/// `ClearAllForwardings` isn't among them: a forward spyc asks a master for
+/// (`-O forward`, [`Link::forward_command`]) is built here too, and it
+/// would clear that forward.
+pub const NO_FORWARDING: [&str; 4] = ["-o", "ForwardAgent=no", "-o", "ForwardX11=no"];
+
+/// `program` with [`NO_FORWARDING`], then `args`; `env` laid over spyc's
+/// own environment (a variable with no value taken out); standard input
+/// `/dev/null`. Every `ssh` spyc runs is made here (`ssh_guard`).
+fn ssh_command(
+    program: &std::path::Path,
+    args: &[OsString],
+    env: &[(OsString, Option<OsString>)],
+) -> Command {
+    let mut command = Command::new(program);
+    command.args(NO_FORWARDING).args(args).stdin(Stdio::null());
+    for (key, value) in env {
+        match value {
+            Some(v) => command.env(key, v),
+            None => command.env_remove(key),
+        };
+    }
+    command
 }
 
 /// The options of every `ssh` spyc runs through a host's master.
@@ -208,14 +233,7 @@ impl Link {
     /// [`HELPER_OPTIONS`]) first, to the alias, its standard input
     /// `/dev/null`: the caller adds the far command.
     pub fn command(&self) -> Command {
-        let mut command = Command::new(&self.program);
-        command.args(&self.args).stdin(Stdio::null());
-        for (key, value) in &self.env {
-            match value {
-                Some(v) => command.env(key, v),
-                None => command.env_remove(key),
-            };
-        }
+        let mut command = ssh_command(&self.program, &self.args, &self.env);
         if let Some(control) = &self.control {
             command.arg("-S").arg(control);
         }
@@ -282,8 +300,8 @@ impl Link {
 
     /// `ssh` asking the master to forward `spec`, or to cancel that forward.
     ///
-    /// `ssh -F /dev/null -S <control> -O forward|cancel -L|-R <spec>
-    /// <alias>`, with the link's program and environment.
+    /// `ssh <NO_FORWARDING> -F /dev/null -S <control> -O forward|cancel
+    /// -L|-R <spec> <alias>`, with the link's program and environment.
     ///
     /// Every forward and cancel goes through this, never through
     /// [`Link::command`]: the link's arguments hold `ClearAllForwardings`
@@ -305,14 +323,7 @@ impl Link {
                 self.alias
             )));
         };
-        let mut command = Command::new(&self.program);
-        command.stdin(Stdio::null());
-        for (key, value) in &self.env {
-            match value {
-                Some(v) => command.env(key, v),
-                None => command.env_remove(key),
-            };
-        }
+        let mut command = ssh_command(&self.program, &[], &self.env);
         let (flag, spec) = match spec {
             ForwardSpec::Local(spec) => ("-L", spec),
             ForwardSpec::Remote(spec) => ("-R", spec),
@@ -822,6 +833,10 @@ mod tests {
             argv(&forward),
             [
                 "/usr/bin/ssh",
+                "-o",
+                "ForwardAgent=no",
+                "-o",
+                "ForwardX11=no",
                 "-F",
                 "/dev/null",
                 "-S",
@@ -840,7 +855,7 @@ mod tests {
             )
             .expect("a link with a socket");
         assert_eq!(
-            argv(&cancel)[5..9],
+            argv(&cancel)[9..13],
             ["-O", "cancel", "-R", "/far/s:/near/s"]
         );
         link.control = None;

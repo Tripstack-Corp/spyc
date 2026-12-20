@@ -101,12 +101,18 @@ pub(super) fn reach(at: &RemotePlace) -> Option<String> {
 
 /// `env` for a program on another host: its `SPYC_MCP_SOCK` names `far`, the
 /// reverse forward's end there, or is left out with none; `SPYC_CONTEXT`,
-/// a file here, is left out.
+/// a file here, and `SSH_AUTH_SOCK`, the tab's agent link here
+/// (`pane::ssh_agent`), are left out.
 pub(super) fn far_env(env: &[(String, String)], far: Option<&str>) -> Vec<(String, String)> {
     // SPYC-TRAP(remote-mcp-sock-is-the-far-one): a local socket path on another host reaches nothing, or another spyc.
     let mut out: Vec<(String, String)> = env
         .iter()
-        .filter(|(k, _)| k != "SPYC_MCP_SOCK" && k != "SPYC_CONTEXT")
+        .filter(|(k, _)| {
+            !matches!(
+                k.as_str(),
+                "SPYC_MCP_SOCK" | "SPYC_CONTEXT" | "SSH_AUTH_SOCK"
+            )
+        })
         .cloned()
         .collect();
     if let Some(far) = far {
