@@ -48,6 +48,7 @@ mod link;
 pub mod listing;
 mod offsets;
 pub mod orphans;
+mod owner_mcp;
 pub mod place;
 mod ps_name;
 mod refused;
@@ -132,6 +133,8 @@ pub use end_held::{GoneFirst, GoneUnseen, OwnLink, ToldToEnd, end_held};
 pub use facts::JarFacts;
 pub use kitty_owner::{KittyOwnerAnswer, KittyWake};
 pub use link::{EXIT_UNKNOWN, Lost, Watch};
+use owner_mcp::OWNER_MCP;
+pub use owner_mcp::{owner_mcp, owner_mcp_answered};
 pub use place::Place;
 use session::LINK_WAIT;
 pub use snapshots::{SnapshotSink, Snapshotter};
@@ -487,26 +490,6 @@ pub fn no_token_screen(socket: &Path, told: bool) -> String {
 /// `text`'s lines as a terminal shows them.
 fn as_screen(text: &str) -> String {
     text.replace('\n', "\r\n")
-}
-
-/// The jar's key for its owner's MCP socket (R30a).
-const OWNER_MCP: &str = "owner_mcp";
-
-/// R30a: the MCP socket of the spyc that owns the jar at `socket`, as the jar
-/// says; `None` while no spyc owns it, or when it doesn't answer. Asked as a
-/// lookup, which needs no token, of a socket of this user's in a directory
-/// that is this user's alone (finding 14, the 3.0 review's E2).
-pub fn owner_mcp(socket: &Path) -> Option<std::path::PathBuf> {
-    owner_mcp_answered(socket).ok().flatten()
-}
-
-/// [`owner_mcp`], or why the jar didn't answer, in which a proxy reads the
-/// client rule's verdict.
-pub fn owner_mcp_answered(socket: &Path) -> anyhow::Result<Option<std::path::PathBuf>> {
-    Ok(place::describe(socket)?
-        .into_iter()
-        .find(|(k, v)| k == OWNER_MCP && !v.is_empty())
-        .map(|(_, v)| std::path::PathBuf::from(v)))
 }
 
 /// How long spyc waits for a jar's answer to an upgrade: past the longest
