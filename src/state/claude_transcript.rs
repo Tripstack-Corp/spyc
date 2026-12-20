@@ -492,6 +492,82 @@ mod tests {
         );
     }
 
+    /// A transcript file of `records`, each written at its time.
+    fn timed_transcript(records: &[(&str, serde_json::Value)]) -> tempfile::NamedTempFile {
+        let mut jsonl = String::new();
+        for (at, record) in records {
+            let mut record = record.clone();
+            record["timestamp"] = (*at).into();
+            jsonl.push_str(&record.to_string());
+            jsonl.push('\n');
+        }
+        let file = tempfile::NamedTempFile::new().expect("transcript file");
+        std::fs::write(file.path(), jsonl).expect("write the transcript");
+        file
+    }
+
+    fn reply(block: serde_json::Value) -> serde_json::Value {
+        serde_json::json!({"type": "assistant", "message": {"role": "assistant", "content": [block]}})
+    }
+
+    /// The view wraps at its width, so a time that takes a line past it lands
+    /// on a row of its own. Here a prompt, a reply's first line and a tool
+    /// call's label each come within 7 columns of the width: every line still
+    /// fits, and each time ends a line of its own message.
+    #[test]
+    fn a_time_keeps_its_line_within_the_width_the_view_wraps_at() {
+        let width = 40;
+        let words = "word ".repeat(16);
+        let file = timed_transcript(&[
+            (
+                "2026-12-18T09:00:00Z",
+                serde_json::json!({"type": "user", "message": {"role": "user", "content": "ask about the wrap of a long line"}}),
+            ),
+            (
+                "2026-12-18T09:01:00Z",
+                reply(serde_json::json!({"type": "text", "text": words.trim_end()})),
+            ),
+            (
+                "2026-12-18T09:02:00Z",
+                reply(
+                    serde_json::json!({"type": "tool_use", "name": "Bash", "input": {"description": "Find where the pager wraps it"}}),
+                ),
+            ),
+        ]);
+        let lines = render_transcript_doc(
+            file.path(),
+            &Theme::default(),
+            Some(width),
+            true,
+            &jiff::tz::TimeZone::UTC,
+        )
+        .lines;
+        let flat: Vec<String> = lines.iter().map(ToString::to_string).collect();
+        for line in &lines {
+            assert!(
+                line.width() <= width,
+                "{line} is {} columns, past {width}: {flat:#?}",
+                line.width()
+            );
+        }
+        for (time, message) in [
+            ("09:00", "❯ ask"),
+            ("09:01", "word"),
+            ("09:02", "⚙ Bash(Find"),
+        ] {
+            assert!(
+                flat.iter()
+                    .any(|l| l.starts_with(message) && l.ends_with(time)),
+                "{time} doesn't end a line of the message starting {message}: {flat:#?}"
+            );
+        }
+        assert_eq!(
+            flat.join(" ").matches("word").count(),
+            16,
+            "the reply lost words: {flat:#?}"
+        );
+    }
+
     #[test]
     fn renders_user_string_and_assistant_blocks() {
         let flat = render_to_flat(concat!(
