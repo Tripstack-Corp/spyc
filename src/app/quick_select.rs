@@ -137,7 +137,15 @@ impl App {
         match quick_select_action(m, open_intent) {
             QsAction::Yank => self.yank_quick_select(&m.text, &kind_label),
             QsAction::OpenUrl(url) => self.open_url_or_flash(&url),
-            QsAction::JumpPath(path) => self.jump_to_pane_path(&path),
+            // A remote tab's path is its host's: looked up there, as `gf` does.
+            QsAction::JumpPath(path) => {
+                let far = super::remote_files::Sink::Goto {
+                    open_at_line: false,
+                };
+                if !self.remote_pane_text(std::slice::from_ref(&path), far) {
+                    self.jump_to_pane_path(&path);
+                }
+            }
             QsAction::GitShow(sha) => self.open_git_show_pager(&sha),
             // IPv4 and template-less Custom: fall back to yank with a hint
             // that explains why nothing else happened.
@@ -341,6 +349,101 @@ mod tests {
             quick_select_action(&m(kind, "PROJ-42"), true),
             QsAction::OpenUrl("https://j/browse/PROJ-42".to_string())
         );
+    }
+
+    /// A far side holding one file, at a path this machine doesn't have.
+    #[derive(Debug)]
+    struct OneFile;
+
+    const FAR_FILE: &str = "/srv/far-only/src/main.rs";
+
+    impl crate::pane::jar::remote::files::FarFiles for OneFile {
+        fn stat(
+            &self,
+            paths: &[&str],
+        ) -> anyhow::Result<Vec<crate::pane::jar::remote::files::Kind>> {
+            use crate::pane::jar::remote::files::Kind;
+            Ok(paths
+                .iter()
+                .map(|p| {
+                    if *p == FAR_FILE {
+                        Kind::File
+                    } else {
+                        Kind::Missing
+                    }
+                })
+                .collect())
+        }
+        fn read(&self, path: &str, _limit: usize) -> anyhow::Result<(Vec<u8>, bool)> {
+            anyhow::ensure!(path == FAR_FILE, "not there");
+            Ok((b"fn main() {}\n".to_vec(), false))
+        }
+        fn put(&self, _: &std::path::Path, _: &str, _: &str) -> anyhow::Result<String> {
+            anyhow::bail!("nothing is put")
+        }
+    }
+
+    struct Buildbox;
+
+    impl crate::pane::jar::remote::files::Hosts for Buildbox {
+        fn files(
+            &self,
+            host: &str,
+        ) -> Option<std::sync::Arc<dyn crate::pane::jar::remote::files::FarFiles>> {
+            (host == "buildbox").then(|| {
+                std::sync::Arc::new(OneFile)
+                    as std::sync::Arc<dyn crate::pane::jar::remote::files::FarFiles>
+            })
+        }
+    }
+
+    /// An uppercase path label in a remote tab opens the file its host has,
+    /// as `gf` there does: a read-only view titled `host:path`, the file list
+    /// left where it was.
+    #[test]
+    fn an_uppercase_path_in_a_remote_tab_opens_its_hosts_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = crate::app::App::test_app(tmp.path().to_path_buf());
+        let wake = app.make_pane_wake();
+        let mut pane = crate::pane::Pane::spawn(
+            "cat",
+            24,
+            80,
+            tmp.path(),
+            &app.view.project().context_path,
+            wake,
+        )
+        .expect("spawn cat");
+        pane.host
+            .set_remote_jar(crate::pane::jar::remote::RemoteJar {
+                host: "buildbox".into(),
+                socket: "/far/sockets/0123456789abcdef.sock".into(),
+                instance: "i-1".into(),
+            });
+        let entry = crate::pane::tabs::TabEntry::new(
+            pane,
+            crate::pane::tabs::TabInfo::new("sh", tmp.path().to_path_buf()),
+        );
+        app.runtime.project_mut().pane_tabs = Some(crate::pane::tabs::PaneTabs::new(entry));
+        app.runtime.project_mut().remote_files.hosts = Some(std::sync::Arc::new(Buildbox));
+        let listed = app.state.cur().listing.dir.clone();
+
+        app.dispatch_quick_select(&m(MatchKind::Path, FAR_FILE), true);
+        let landed = &mut app.runtime.project_mut().remote_files.landed;
+        assert!(
+            landed.wait(std::time::Duration::from_secs(30)),
+            "nothing was asked of the host: {:?}",
+            app.flash_text()
+        );
+        app.apply_remote_files();
+        let title = app.view.project().pager.as_ref().map(|p| p.title.clone());
+        assert!(
+            title
+                .as_deref()
+                .is_some_and(|t| t.starts_with(&format!("buildbox:{FAR_FILE}"))),
+            "{title:?}"
+        );
+        assert_eq!(app.state.cur().listing.dir, listed);
     }
 
     #[test]

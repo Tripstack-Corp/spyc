@@ -604,7 +604,8 @@ shows them as `host:path`: the divider reads `buildbox:/home/me/src/app`,
 and messages name a far file the same way. `gf` and `gF` on a path in its
 output find it on the host and open it read-only in the pager, titled
 `buildbox:/home/me/src/app/main.rs (remote, read-only)`, `gF` at the line
-the output named. The file list stays where it was. `J` offers the path as
+the output named. The file list stays where it was. `^a u`'s uppercase label
+on a path does what `gf` does. `J` offers the path as
 `host:path`, and `Enter` on a `host:path` (the tab's host, or one spyc is
 connected to) opens that file the same way. A far directory isn't opened,
 and says so. The view holds the first 4 MiB of a larger file and says so in
@@ -677,7 +678,9 @@ match is overlaid with a 1- or 2-letter label.
 - **Uppercase label** — "open" intent:
   - **URL** → hand to the system handler (`open` on macOS,
     `xdg-open` on Linux)
-  - **Path** → cursor-jump in spyc (chdir to parent + place cursor)
+  - **Path** → cursor-jump in spyc (chdir to parent + place cursor); in
+    a remote tab, the host's file opens as `gf` opens it there
+    ([A remote tab's paths and files](#a-remote-tabs-paths-and-files))
   - **Git SHA** → open the commit in the `show` view (the same
     pager as `gd`; `|` toggles the layout)
   - **Custom pattern** with a `url = "..."` template → fill `{}`
