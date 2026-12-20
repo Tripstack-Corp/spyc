@@ -798,3 +798,39 @@ fn a_host_whose_ssh_config_names_a_remote_command_runs_spycs_commands() {
     );
     assert!(!ran.exists(), "the configuration's command ran");
 }
+
+/// Two connects of one host at once, as two projects' are: the second waits
+/// for the master the first started to answer, never takes it before, and
+/// both ready the host through that one master. Five rounds, a fresh far
+/// side each.
+#[test]
+fn two_connects_of_one_host_at_once_both_ready_it_through_one_master() {
+    for round in 0..5 {
+        let Some(far) = Far::start() else { return };
+        let barrier = std::sync::Barrier::new(2);
+        let (hosts, ssh, alias) = (&*far.hosts, &far.ssh, far.host.client().host);
+        let (one, two) = std::thread::scope(|s| {
+            let connecting = || {
+                barrier.wait();
+                connect(hosts, ssh, NAME, alias, &this_build)
+            };
+            let one = s.spawn(connecting);
+            let two = s.spawn(connecting);
+            (
+                one.join().expect("the first connect's thread"),
+                two.join().expect("the second connect's thread"),
+            )
+        });
+        assert!(
+            one.is_ok() && two.is_ok(),
+            "round {round}: {one:?} | {two:?}\n{}",
+            far.host.said()
+        );
+        assert_eq!(
+            far.host.connections(),
+            2,
+            "round {round}: the harness's connection and spyc's one master: {}",
+            far.host.said()
+        );
+    }
+}
