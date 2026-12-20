@@ -822,11 +822,7 @@ mod tests {
                  {shown:?}"
             );
             let_the_pid_be_written(dir);
-            let jar: u32 = std::fs::read_to_string(dir.join("jar-pid"))
-                .unwrap()
-                .trim()
-                .parse()
-                .unwrap();
+            let jar = written_pid(dir);
             ctrl_d(&mut app);
             let shown = shown_once(&mut app, &["didn't start", "runs on as"]);
             assert!(
@@ -903,6 +899,24 @@ mod tests {
                     .is_ok()
             },
         );
+    }
+
+    /// The pid a held jar in `dir` wrote to `dir/jar-pid`, once it has: its
+    /// `sh` may not have run that far when the start says it hasn't answered
+    /// (#2322), and the file is there before its line is.
+    fn written_pid(dir: &std::path::Path) -> u32 {
+        let file = dir.join("jar-pid");
+        let read = || std::fs::read_to_string(&file).ok()?.trim().parse().ok();
+        let mut pid = None;
+        crate::patience::until(
+            "the held jar to write its pid",
+            Duration::from_millis(20),
+            || {
+                pid = read();
+                pid.is_some()
+            },
+        );
+        pid.unwrap()
     }
 
     /// The owner's ruling of 2026-12-10, at `:detach project`: the detached
