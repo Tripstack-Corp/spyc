@@ -40,7 +40,7 @@ pub(super) fn places(dir: &Path, host: &SshHost) -> (Place, RemotePlace) {
         client.program,
         client.args,
         client.env,
-        None,
+        Some(host.control_socket()),
         client.host.to_string(),
     );
     let remote = RemotePlace {

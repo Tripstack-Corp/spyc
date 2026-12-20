@@ -392,6 +392,12 @@ impl SshHost {
         self.dir.path().join("far-bin")
     }
 
+    /// The control socket of the master the test's configuration names
+    /// (`ControlPath`), which a forward is asked of by its path alone.
+    pub fn control_socket(&self) -> PathBuf {
+        self.dir.path().join("control")
+    }
+
     /// How a client of the test's own reaches the far side: `ssh` with this
     /// host's configuration, the near side's `HOME`, no agent. A client
     /// that names its own `ControlPath` on the command line makes a

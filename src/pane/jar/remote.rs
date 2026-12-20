@@ -350,7 +350,7 @@ impl Far for Link {
     fn forward(&self, local: &Path, socket: &str) -> anyhow::Result<()> {
         let mut spec = local.as_os_str().to_owned();
         spec.push(format!(":{}", word(socket)?));
-        forwarded(self, "-L", &spec, "a forward")
+        forwarded(self, Side::Here, &spec, "a forward")
     }
 
     fn probe(&self, binary: &str, socket: &str) -> anyhow::Result<Probe> {
@@ -374,7 +374,7 @@ impl Far for Link {
         )?;
         let mut spec = std::ffi::OsString::from(format!("{far}:"));
         spec.push(local);
-        forwarded(self, "-R", &spec, "a forward back")
+        forwarded(self, Side::There, &spec, "a forward back")
     }
 
     fn wire(&self, spyc: &str) -> anyhow::Result<String> {
@@ -382,17 +382,36 @@ impl Far for Link {
     }
 }
 
-/// Add the forward `spec` (`-L` or `-R`, `<one end>:<the other>`) to
-/// `link`'s master: every forward spyc makes goes through here.
-fn forwarded(link: &Link, kind: &str, spec: &OsStr, what: &str) -> anyhow::Result<()> {
+/// Which side of a forward listens.
+#[derive(Clone, Copy)]
+enum Side {
+    /// `-L`: a socket here reaches the far side.
+    Here,
+    /// `-R`: a socket there reaches this side.
+    There,
+}
+
+/// Add the forward `spec` (`<one end>:<the other>`, listening on `side`)
+/// to `link`'s master: every forward spyc makes goes through here, and
+/// through the link's forward command, since its other commands clear
+/// every forward (`ClearAllForwardings`).
+fn forwarded(link: &Link, side: Side, spec: &OsStr, what: &str) -> anyhow::Result<()> {
+    use crate::remote::{ForwardRequest, ForwardSpec};
+    let spec = spec
+        .to_str()
+        .with_context(|| format!("a socket path that isn't UTF-8 can't be forwarded: {}", spec.display()))?;
     // ssh splits a forward's two ends at a colon: one more is a third end.
     anyhow::ensure!(
-        spec.to_string_lossy().matches(':').count() == 1,
-        "a socket path with a colon can't be forwarded: {}",
-        spec.display()
+        spec.matches(':').count() == 1,
+        "a socket path with a colon can't be forwarded: {spec}"
     );
-    let mut command = link.command();
-    command.args(["-O", "forward", kind]).arg(spec);
+    let spec = match side {
+        Side::Here => ForwardSpec::Local(spec),
+        Side::There => ForwardSpec::Remote(spec),
+    };
+    let command = link
+        .forward_command(ForwardRequest::Forward, spec)
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
     link.ran(command, std::process::Stdio::null(), what, 0)
         .map(drop)
 }
