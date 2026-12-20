@@ -22,7 +22,7 @@ use std::fmt;
 use std::path::PathBuf;
 
 pub use bootstrap::{Ready, Sources, connect, word};
-pub use ssh::{Alive, HELPER_OPTIONS, Hosts, Link, Ssh};
+pub use ssh::{Alive, ForwardRequest, ForwardSpec, HELPER_OPTIONS, Hosts, Link, Ssh};
 pub use target::Target;
 
 /// Why a host couldn't be readied, as the user is told.

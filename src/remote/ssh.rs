@@ -162,13 +162,14 @@ pub const HELPER_OPTIONS: [&str; 13] = [
 ];
 
 /// How to run `ssh` through a host's master, for what later runs on the
-/// far side (a jar's start, a forward, a probe).
+/// far side (a jar's start, a probe) and the forwards it carries.
 ///
 /// `ssh` as spyc runs it (program, leading arguments, environment), the
 /// master's control socket (`None`: the ssh configuration's `ControlPath`)
 /// and the host's alias. Its `args` end with [`HELPER_OPTIONS`], so every
 /// command built from it takes them; [`Link::command`] builds one:
-/// `ssh <args> -S <control> <alias> …`.
+/// `ssh <args> -S <control> <alias> …`. A forward and its cancel go only
+/// through [`Link::forward_command`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Link {
     pub program: PathBuf,
@@ -197,6 +198,74 @@ impl Link {
         command.arg(&self.alias);
         command
     }
+
+    /// `ssh` asking the master to forward `spec`, or to cancel that forward.
+    ///
+    /// `ssh -F /dev/null -S <control> -O forward|cancel -L|-R <spec>
+    /// <alias>`, with the link's program and environment.
+    ///
+    /// Every forward and cancel goes through this, never through
+    /// [`Link::command`]: the link's arguments hold `ClearAllForwardings`
+    /// ([`HELPER_OPTIONS`]), which clears a command line's `-L` and `-R`
+    /// too, so `-O forward` built from them succeeds and forwards nothing.
+    /// A request to a master needs only its socket, so it reads no ssh
+    /// configuration (`-F /dev/null`), and the user's own forwards for the
+    /// host don't come with it. A link with no socket of its own
+    /// (`control` `None`) is refused: which master would answer is the
+    /// user's configuration's guess.
+    pub fn forward_command(
+        &self,
+        request: ForwardRequest,
+        spec: ForwardSpec<'_>,
+    ) -> Result<Command, Failure> {
+        let Some(control) = &self.control else {
+            return Err(Failure::Other(format!(
+                "the link to {} names no master's socket to ask for a forward",
+                self.alias
+            )));
+        };
+        let mut command = Command::new(&self.program);
+        command.stdin(Stdio::null());
+        for (key, value) in &self.env {
+            match value {
+                Some(v) => command.env(key, v),
+                None => command.env_remove(key),
+            };
+        }
+        let (flag, spec) = match spec {
+            ForwardSpec::Local(spec) => ("-L", spec),
+            ForwardSpec::Remote(spec) => ("-R", spec),
+        };
+        let request = match request {
+            ForwardRequest::Forward => "forward",
+            ForwardRequest::Cancel => "cancel",
+        };
+        command
+            .args(["-F", "/dev/null", "-S"])
+            .arg(control)
+            .args(["-O", request, flag, spec])
+            .arg(&self.alias);
+        Ok(command)
+    }
+}
+
+/// What [`Link::forward_command`] asks of the master: a new forward, or the
+/// cancel of one it carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ForwardRequest {
+    /// `-O forward`.
+    Forward,
+    /// `-O cancel`.
+    Cancel,
+}
+
+/// A forward, in `ssh`'s own words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ForwardSpec<'a> {
+    /// `-L <spec>`: a connection here reaches the far side.
+    Local(&'a str),
+    /// `-R <spec>`: a connection on the far side reaches here.
+    Remote(&'a str),
 }
 
 /// One host's master: its alias, its control socket, its process and what
@@ -599,6 +668,59 @@ mod tests {
         assert_ne!(ssh.control_path("a"), ssh.control_path("b"));
         let name = ssh.control_path("a");
         assert_eq!(name.file_name().map(std::ffi::OsStr::len), Some(16));
+    }
+
+    /// A forward's request is `ssh` with no configuration, through the
+    /// link's socket, to its alias; a link with no socket refuses.
+    #[test]
+    fn a_forward_goes_to_the_masters_socket_with_no_ssh_configuration() {
+        let mut link = Link {
+            program: PathBuf::from("/usr/bin/ssh"),
+            args: vec!["-F".into(), "/home/me/.ssh/other".into()],
+            env: vec![("HOME".into(), Some("/home/me".into()))],
+            control: Some(PathBuf::from("/run/user/1/spyc/ssh/0123456789abcdef")),
+            alias: "buildbox".into(),
+        };
+        let argv = |command: &Command| -> Vec<String> {
+            std::iter::once(command.get_program())
+                .chain(command.get_args())
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect()
+        };
+        let forward = link
+            .forward_command(
+                ForwardRequest::Forward,
+                ForwardSpec::Local("8080:localhost:80"),
+            )
+            .expect("a link with a socket");
+        assert_eq!(
+            argv(&forward),
+            [
+                "/usr/bin/ssh",
+                "-F",
+                "/dev/null",
+                "-S",
+                "/run/user/1/spyc/ssh/0123456789abcdef",
+                "-O",
+                "forward",
+                "-L",
+                "8080:localhost:80",
+                "buildbox",
+            ]
+        );
+        let cancel = link
+            .forward_command(
+                ForwardRequest::Cancel,
+                ForwardSpec::Remote("/far/s:/near/s"),
+            )
+            .expect("a link with a socket");
+        assert_eq!(
+            argv(&cancel)[5..9],
+            ["-O", "cancel", "-R", "/far/s:/near/s"]
+        );
+        link.control = None;
+        let refused = link.forward_command(ForwardRequest::Forward, ForwardSpec::Local("1:h:2"));
+        assert!(refused.is_err(), "no socket, no guess");
     }
 
     /// The last line that says something is what a failure shows.
