@@ -365,4 +365,17 @@ fn every_describe_key_spyc_reads_keeps_its_grammar() {
         );
     }
     assert_eq!(pair(&fields, "exit"), Some("3"), "{fields:?}");
+
+    // A program a signal ended: `signal N`, the signal's number, which is 9
+    // for `SIGKILL` on every host a jar runs on.
+    let killed = Jar::start(&[], &["/bin/sh", "-c", "kill -KILL $$"]);
+    eventually("the jar to say its program ended", || {
+        spyc_jar::client::describe(&killed.socket).is_ok_and(|f| pair(&f, "exit").is_some())
+    });
+    let fields = spyc_jar::client::describe(&killed.socket).expect("describe");
+    assert_eq!(
+        pair(&fields, "exit"),
+        Some("signal 9"),
+        "an exit by a signal is `signal N`: {fields:?}"
+    );
 }
