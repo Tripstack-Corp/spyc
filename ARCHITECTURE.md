@@ -414,6 +414,26 @@ opening (`1$r`, `0$r`, `1+r`, `0+r`, `>|` after `ESC P`; `G` after
 `query` sends, or a late split answer to the one left out is typed as keys
 with no error.
 
+<!-- SPYC-TRAP: late-reply-held-by-grammar -->
+**While a reply is due, no clock decides a held byte is a key (#2310).** A
+busy Mac read a late reply's parts ~450 ms apart, past the 50 ms a lone
+`Esc` was held and the 250 ms a string's body was, and typed the rest into
+spyc as `P`, `1`, `+`, `r`: bindings. A clock can't tell a reply's late part
+from no reply, so while one is due `ReplyStrings::hold_for` is `None` and
+what is held waits for what comes next: the string's end (or a CSI answer's
+`t` or `c`, when its `Esc` came alone) drops it, and a key that can't
+continue it lets it go. `LATE_WAIT` bounds the wait; it decides nothing,
+since a held string that opened as a reply's (`ESC P 1+r`, `ESC _ G`) is
+dropped whichever way it is let go. What a user sees: an `Esc` typed while a
+reply is due waits for the next key, or for the wait's end, before it goes.
+Keys after it that read as the start of a reply still owed (`[` then `t`
+or `c`, or `_` then `G`) are taken for that reply and dropped, and so are
+characters typed into a reply that never ends. A reply is due late only
+when the terminal's DA1 answer missed its 2 s, at startup or a reattach,
+and for at most `LATE_WAIT`.
+Put a timer back on a due hold and a loaded machine types replies as keys
+with no error.
+
 <!-- SPYC-TRAP: truecolor-asked-before-da1 -->
 **Truecolor is asked, never guessed (#2185).** OpenSSH forwards `TERM` and
 not `COLORTERM`, so a spyc started over SSH, from spyc's own pane or from any
