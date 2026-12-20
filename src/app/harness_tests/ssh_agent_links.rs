@@ -1,6 +1,7 @@
 //! #2301, point 4: a tab's SSH-agent link (`pane::ssh_agent`) goes with the
 //! tab. Closed, the tab's link is removed; at a spyc's start, a link a tab
-//! that is gone left behind is removed, and a live tab's is kept.
+//! that is gone left behind is removed, and a live tab's is kept, as is
+//! one just given to a tab whose jar is still starting.
 
 use super::jar_orphans::look;
 use super::jar_start::{built_jar, jar_app, live_tab, short_dir, tabs};
@@ -105,5 +106,57 @@ fn a_link_left_by_a_gone_tab_is_removed_at_start() {
             "a session's link removed"
         );
         app.close_active_tab_now();
+    });
+}
+
+/// A restarted or restored tab keeps its id and its agent, so its link
+/// names that agent already, and may be old. Given to the tab again, while
+/// its jar is still starting, the link is young: another spyc's start,
+/// sweeping then, leaves it for the program it was just given to (#2301,
+/// the refuter's F1 and F2).
+#[test]
+fn a_link_given_again_to_a_starting_tab_outlives_another_spycs_sweep() {
+    let dir = short_dir();
+    let agents = private_tmp();
+    let (agent, _l) = agent_in(&agents);
+    crate::state::with_state_root(dir.path(), || {
+        let (mut starting, links) = linking_app(dir.path(), &agent);
+        let id = "0193d6a8-7c2e-7b4a-9f10-2e5c4a1b9d07";
+        let link = ssh_agent::tab_link(&links, id);
+        ssh_agent::point(&link, &ssh_agent::checked(&agent).unwrap()).unwrap();
+        // Made by the tab's last run, long before this start.
+        let then = rustix::fs::Timespec {
+            tv_sec: 1_000_000_000,
+            tv_nsec: 0,
+        };
+        rustix::fs::utimensat(
+            rustix::fs::CWD,
+            &link,
+            &rustix::fs::Timestamps {
+                last_access: then,
+                last_modification: then,
+            },
+            rustix::fs::AtFlags::SYMLINK_NOFOLLOW,
+        )
+        .unwrap();
+        assert_eq!(
+            starting.tab_ssh_agent(id),
+            Some(link.clone()),
+            "premise: the tab is given its link"
+        );
+        let place = starting.runtime.jar_place.as_ref().unwrap();
+        let jar = place
+            .sockets()
+            .join(format!("{}.sock", crate::pane::jar::place::short_name(id)));
+        assert!(
+            jar.symlink_metadata().is_err(),
+            "premise: the tab's jar hasn't started"
+        );
+        let (mut other, _) = linking_app(dir.path(), &agent);
+        look(&mut other);
+        assert!(
+            link.symlink_metadata().is_ok(),
+            "a link just given to a starting tab is swept"
+        );
     });
 }
