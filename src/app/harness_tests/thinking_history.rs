@@ -94,3 +94,30 @@ fn ctrl_a_t_on_another_agents_tab_opens_nothing() {
         assert_eq!(scroll_title(&app), None);
     });
 }
+
+/// `^a t` in an agy tab on another host reads none of this machine's agy
+/// files, which hold other sessions, and says so.
+#[test]
+fn ctrl_a_t_in_a_remote_agy_tab_reads_nothing_here_and_says_so() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let dir = tmp.path().join("work");
+        std::fs::create_dir(&dir).unwrap();
+        let mut app = App::test_app(dir.clone());
+        agent_tab(&mut app, &dir, "agy");
+        let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+        tabs.active_entry_mut()
+            .pane
+            .host
+            .set_remote_jar(crate::pane::jar::remote::RemoteJar {
+                host: "buildbox".into(),
+                socket: "/far/sockets/0123456789abcdef.sock".into(),
+                instance: "i-1".into(),
+            });
+
+        ctrl_a(&mut app, 't');
+        assert_eq!(scroll_title(&app), None, "a thinking history opened");
+        let flash = app.flash_text().unwrap_or_default();
+        assert!(flash.contains("buildbox"), "{flash}");
+    });
+}

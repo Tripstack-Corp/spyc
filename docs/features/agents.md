@@ -412,7 +412,8 @@ that host's one connection, never on this machine:
 - **`^a g`** and **`^a v`**'s transcript read the agent's transcript on the
   host, its session's own wherever the host filed it (Claude Code's only; the
   others say so). With no connection to the host, `^a v` says so and shows
-  nothing of this machine's.
+  nothing of this machine's. **`^a t`** in an agy tab there says spyc doesn't
+  read agy's files on the host.
 - **The agent strip** follows the session on the host as it grows (Claude
   Code's, without subagents or the organization). If the connection drops,
   the strip keeps its last numbers, dimmed, and says `link lost: stale`.

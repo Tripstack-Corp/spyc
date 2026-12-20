@@ -640,6 +640,13 @@ impl App {
             self.state.flash_info("thinking history: agy tabs only");
             return;
         }
+        // Its files are its host's, and this machine's are another session's.
+        if let Some((host, _)) = self.active_remote() {
+            self.state.flash_info(format!(
+                "thinking history: spyc doesn't read agy's files on {host}"
+            ));
+            return;
+        }
         let label = active_info.shown_label();
         let command = active_info.command.clone();
         let cwd = active_info.cwd.clone();
