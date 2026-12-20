@@ -42,6 +42,7 @@ pub use git_cache::{GitCache, GitState, GitStatusCache, GitWorkerRequest, GitWor
 mod listing;
 mod navigation;
 mod pending_images;
+pub mod remote_dir;
 pub use pending_images::{MAX_PENDING_IMAGES_PER_TAB, PendingImage};
 mod project;
 pub use project::{Project, ProjectId};
@@ -919,6 +920,7 @@ impl AppState {
             harpoon_filter_set: std::collections::HashSet::new(),
             pending_ghosts: std::collections::HashSet::new(),
             restored_cursor: None,
+            far_note: None,
         };
         let pane = PaneLayout {
             pane_height_pct: 30,

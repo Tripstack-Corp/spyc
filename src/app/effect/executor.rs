@@ -41,7 +41,12 @@ impl App {
             // container is refused. `run_effects` is the only route to the OS, so
             // this is the only place that has to know.
             // A relative `ChangeDir` is anchored on its column first.
-            let Some(effect) = self.screen_archive_effect(self.anchor_change_dir(effect)) else {
+            // A path in a column on a remote host is screened first: it goes
+            // to its host or is refused, never to this machine's files.
+            let Some(effect) = self
+                .screen_remote_effect(self.anchor_change_dir(effect))
+                .and_then(|effect| self.screen_archive_effect(effect))
+            else {
                 continue;
             };
             match effect {

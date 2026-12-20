@@ -3528,6 +3528,24 @@ reading the result back**, then renames atomically — so a failed write leaves
 the original byte-identical. The verification re-read of a compressed tar is
 bounded by the same extract budget the mount used.
 
+## A remote column's directory is a place no directory can be
+
+<!-- SPYC-TRAP: remote-column-root -->
+A file column can browse a remote host (#2182, ruling 67). Its directory is
+the far path under `/dev/null/spyc-remote/<host>` (`app/state/remote_dir.rs`),
+so each local reader of a column's directory (the fs watch, git, a session
+save, a child's cwd, a refresh, a file op) is handed a path under a device,
+and every local read, write, watch or `chdir` of it fails. The failure this
+guards is silent: a far path held as itself (`/home/me/src`) would be this
+machine's directory of that name to each of them, so a delete, a git marker or
+a refresh would act on a local file the user never saw. What must answer
+differently asks `remote_dir::parse`: the listing comes from the host's own
+spyc (`spyc --far-list`), `cur_real_dir` gives a child the project's home,
+the orphan heal leaves the column alone, and `run_effects` passes every
+effect through `screen_remote_effect` before the archive screen, which sends
+a `ChangeDir`, a `yy` or a `p` to the host and refuses any other effect
+that names such a path.
+
 ## Remote hosts: one ssh connection, owned off the loop
 
 A remote host (#2182) is reached through one `ssh` `ControlMaster` per host and spyc (`src/remote/ssh.rs`), its control socket under the runtime directory beside the jars' and named for the host and spyc's pid, so two spycs never share one and a master never outlives the spyc that owns it. Every helper runs through it with `-S` and `ProxyCommand=false`: with the master gone a helper fails, and spyc reports the link lost, rather than logging in again behind the user's back. Helpers take no terminal and no escape character, and `RemoteCommand=none` (`remote::HELPER_OPTIONS`), so a user's `RequestTTY force` or `RemoteCommand` can't put a line discipline in the way or refuse spyc's command. The master and every helper take `ClearAllForwardings=yes`: a `LocalForward`, `RemoteForward` or `DynamicForward` in the user's entry for the host belongs to the user's own session, which may hold its port already (the master would then fail, as it runs with `ExitOnForwardFailure`), and spyc's master holding it would keep it from the user's session until spyc quits. `ClearAllForwardings` also clears a command line's `-L` and `-R`, so a forward spyc asks of its master, and its cancel, go through `Link::forward_command` alone: `ssh -F /dev/null -S <socket> -O forward|cancel -L|-R <spec> <alias>`, which reads no configuration, as a request to a master needs only its socket. `BatchMode` keeps ssh from prompting on the terminal spyc draws on, so a host takes a key or an agent. spyc never reads ssh's configuration: the alias goes to `ssh` as written.

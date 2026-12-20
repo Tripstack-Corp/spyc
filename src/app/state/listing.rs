@@ -239,6 +239,10 @@ impl AppState {
         // is orphaned. Runs here because every fs-event / poll refresh lands in
         // this method, so an external deletion is healed on the next refresh.
         self.reset_orphaned_columns_to_home();
+        // A remote column's listing is read on its host, by the App.
+        if super::remote_dir::parse(&self.cur().listing.dir).is_some() {
+            return;
+        }
         // Inside an archive there is nothing on disk to re-read: the rows come
         // from the index, so a refresh rebuilds them (picking up any pending
         // change) and keeps the cursor where it was.
@@ -268,7 +272,7 @@ impl AppState {
     /// returns name-sorted entries, so an assignment that skips this silently
     /// reverts the user's `sort:mtime` to name while `sort_order` — and the
     /// status bar reading off it — still says mtime.
-    fn install_listing(&mut self, side: Side, new: Listing) {
+    pub(super) fn install_listing(&mut self, side: Side, new: Listing) {
         self.col_mut(side).listing = new;
         let (order, reversed) = (self.col(side).sort_order, self.col(side).sort_reversed);
         self.col_mut(side).listing.sort(order, reversed);
@@ -415,6 +419,11 @@ impl AppState {
     /// is the loop's: `App::settle_process_cwd` brings it to the focused column.
     pub fn chdir_side(&mut self, side: Side, path: &Path) -> Result<()> {
         let path = &self.col(side).listing.dir.join(path);
+        // A remote column's directory is read on its host, through the
+        // `ChangeDir` effect (`app::remote_files::column`), never here.
+        if let Some(shown) = super::remote_dir::shown(path) {
+            anyhow::bail!("{shown} is on another host: `:cd {shown}` lists it there");
+        }
         // A path inside a mounted archive is virtual — there is no directory to
         // canonicalize and nothing to `chdir` into, since the "directory" is a
         // file. `chdir_into_mount` builds the listing from the index instead,
@@ -536,6 +545,10 @@ impl AppState {
             // non-directory: the mount root is a file. Healing it would eject the
             // column from the archive on the next refresh.
             if self.mounts.contains(&orphaned) {
+                continue;
+            }
+            // A remote column's directory is on its host, never here.
+            if super::remote_dir::parse(&orphaned).is_some() {
                 continue;
             }
             // Prefer PROJECT_HOME; else the nearest existing ancestor of the

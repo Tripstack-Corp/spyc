@@ -83,6 +83,9 @@ pub struct Commander {
     /// The file a restore put the cursor on, which each rebuild puts it back
     /// on until the column's first git walk lands (`AppState::keep_restored_cursor`).
     pub restored_cursor: Option<RestoredCursor>,
+    /// In a column on a remote host, what its title says beside the path:
+    /// that the listing is on its way, or that the connection was lost.
+    pub far_note: Option<String>,
 }
 
 /// A restored cursor's file: its name in `dir`, and the row the cursor was
@@ -142,6 +145,7 @@ impl Commander {
             harpoon_filter_set: std::collections::HashSet::new(),
             pending_ghosts: std::collections::HashSet::new(),
             restored_cursor: None,
+            far_note: None,
         }
     }
 }

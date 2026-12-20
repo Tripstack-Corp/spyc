@@ -532,6 +532,19 @@ impl App {
         Color::Rgb(r, g, b)
     }
 
+    /// The focused column's directory as the header names it: `host:path`
+    /// in a column on a remote host, with what its title says beside it.
+    pub(in crate::app) fn shown_column_dir(&self) -> String {
+        let col = self.state.cur();
+        match state::remote_dir::shown(&col.listing.dir) {
+            Some(shown) => match &col.far_note {
+                Some(note) => format!("{shown}  [{note}]"),
+                None => shown,
+            },
+            None => crate::paths::display_tilde(&col.listing.dir),
+        }
+    }
+
     /// Status-bar header: the left (path / view name) and right
     /// (status tags) halves of the top line, per current view.
     pub(super) fn header_parts(&self) -> (String, status_flags::Suffix) {
@@ -543,7 +556,7 @@ impl App {
     pub(super) fn header_parts_with(&self, tasks: bool) -> (String, status_flags::Suffix) {
         match self.state.cur().view {
             View::Dir => (
-                crate::paths::display_tilde(&self.state.cur().listing.dir),
+                self.shown_column_dir(),
                 {
                     let mut suffix = self.flags_suffix(tasks);
                     // `TopList` zoom collapses the pane (no divider), so its

@@ -15,6 +15,7 @@
 
 pub mod binaries;
 pub mod bootstrap;
+pub(crate) mod far_list;
 pub mod ssh;
 pub mod target;
 

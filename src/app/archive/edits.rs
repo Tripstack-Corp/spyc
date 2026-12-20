@@ -294,6 +294,9 @@ impl App {
     /// in a mount a staging path stands for, else `dest`. A copy or put into a
     /// mount is pointed at the staging tree, and its message names the place.
     pub(in crate::app) fn shown_dest(&self, dest: &Path) -> PathBuf {
+        if let Some(far) = crate::app::state::remote_dir::shown(dest) {
+            return PathBuf::from(far);
+        }
         self.mount_path_for_staged(dest)
             .unwrap_or_else(|| dest.to_path_buf())
     }

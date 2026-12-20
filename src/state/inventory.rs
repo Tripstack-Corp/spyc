@@ -137,6 +137,12 @@ impl Inventory {
         Ok(())
     }
 
+    /// Where item `id`'s bytes are kept, with the item.
+    pub fn stored(&self, id: &str) -> Option<(PathBuf, &CachedItem)> {
+        let item = self.items.get(id)?;
+        Some((inventory_dir()?.join(format!("{id}.dat")), item))
+    }
+
     /// Put a cached item to a destination directory. Copies the cached
     /// content with the original filename. Returns the destination path.
     pub fn put_item(&self, id: &str, dest_dir: &Path) -> Result<PathBuf, String> {

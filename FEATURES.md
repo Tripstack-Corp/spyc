@@ -64,7 +64,7 @@ Full reference: [Browsing files](docs/features/browsing.md).
 
 ## The agent pane
 
-The bottom of the screen is a full terminal, running `claude` by default, with as many tabs as you open. Each agent tab carries an activity dot saying whether the agent is working, needs you, failed, or is done, and any program can set its tab's dot with OSC 7501. `^a z` zooms, `^a F` forks the conversation into a new tab, `^z` suspends a tab's program, `^a s` sends the selection to it, `^a v` scrolls back through its output or transcript, and `^a u` labels printed URLs, paths and SHAs to yank or open. Each tab's program runs in a jar outliving spyc (`spyc --jars` lists them). `:tab @<host>` runs one on an ssh host.
+The bottom of the screen is a full terminal, running `claude` by default, with as many tabs as you open. Each agent tab carries an activity dot saying whether the agent is working, needs you, failed, or is done, and any program can set its tab's dot with OSC 7501. `^a z` zooms, `^a F` forks the conversation into a new tab, `^z` suspends a tab's program, `^a s` sends the selection to it, `^a v` scrolls back through its output or transcript, and `^a u` labels printed URLs, paths and SHAs to yank or open. Each tab's program runs in a jar outliving spyc (`spyc --jars` lists them). `:tab @<host>` runs one on an ssh host, and `:cd <host>:/dir` browses its files.
 
 Full reference: [The agent pane](docs/features/pane.md).
 
@@ -212,5 +212,4 @@ cargo build --release  # release build
 make                   # see Makefile for build, release, cross-compile, install, deploy
 ```
 
-Cross-compilation targets are available via the Makefile for deployment
-to remote hosts.
+The Makefile has the cross-compilation targets.

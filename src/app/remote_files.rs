@@ -6,7 +6,8 @@
 //! types the far paths. A host's `map` (`[remote.hosts.<name>]`) turns a far
 //! path into the local checkout's, and a local pick into its far path, so
 //! nothing is fetched or copied for those. Each ssh round trip runs on a
-//! worker and lands on [`RemoteFiles::landed`].
+//! worker and lands on [`RemoteFiles::landed`]. A far directory opens in a
+//! file column ([`column`]).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -20,6 +21,8 @@ use crate::pane::jar::remote::files::{self, FarFiles, Found, Hosts, Kind, PathMa
 use crate::pane::pathref::PathRef;
 use crate::ui::pager::{PagerView, RemoteSource, StagedCopy};
 
+mod column;
+
 /// The most of a far file a view fetches.
 pub(super) const VIEW_LIMIT: usize = 4 * 1024 * 1024;
 
@@ -31,6 +34,8 @@ pub(super) struct RemoteFiles {
     pub(super) landed: super::landing::Landing<Landed>,
     /// The newest look's number: an older one landing late is dropped.
     seq: u64,
+    /// The newest far listing's number, as [`Self::seq`].
+    column_seq: u64,
 }
 
 /// What `gf`, `gF` or `J` asked for.
@@ -57,7 +62,9 @@ pub(super) struct Fetched {
 pub(super) enum Looked {
     Local(PathRef),
     View(Fetched),
-    /// A far directory or other non-file: named, never opened.
+    /// A far directory: shown in a column.
+    Dir(String),
+    /// A far non-file that isn't a directory: named, never opened.
     NotAFile(String),
     /// What `J` offers: nothing read.
     Named(String),
@@ -76,6 +83,7 @@ pub(super) enum Landed {
         host: String,
         outcome: anyhow::Result<String>,
     },
+    Column(column::Listed),
 }
 
 /// What `gf`/`gF`/`J` found in a remote tab's `lines`, its cwd there `cwd`,
@@ -96,6 +104,9 @@ pub(super) fn look(
     };
     if sink == Sink::Jump {
         return Ok(Some(Looked::Named(path)));
+    }
+    if kind == Kind::Dir {
+        return Ok(Some(Looked::Dir(path)));
     }
     if kind != Kind::File {
         return Ok(Some(Looked::NotAFile(path)));
@@ -143,7 +154,8 @@ pub(super) fn open_far(far: Option<&dyn FarFiles>, path: &str) -> anyhow::Result
         .unwrap_or(Kind::Missing);
     match kind {
         Kind::Missing => anyhow::bail!("{path} isn't there"),
-        Kind::Dir | Kind::Other => Ok(Some(Looked::NotAFile(path.to_string()))),
+        Kind::Dir => Ok(Some(Looked::Dir(path.to_string()))),
+        Kind::Other => Ok(Some(Looked::NotAFile(path.to_string()))),
         Kind::File => {
             let (bytes, more) = far.read(path, VIEW_LIMIT)?;
             let copy = if more {
@@ -351,6 +363,40 @@ impl App {
         picks: Vec<crate::shell::PanePath>,
     ) -> Option<Vec<Effect>> {
         let (host, _) = self.active_remote()?;
+        // Picks in a column on this tab's host are typed as their far paths.
+        let mut typed = String::new();
+        let mut here = Vec::with_capacity(picks.len());
+        for pick in picks {
+            match crate::app::state::remote_dir::parse(&pick.path) {
+                Some((h, p)) if h == host => match files::word(&p) {
+                    Ok(w) => {
+                        typed.push_str(w);
+                        typed.push(' ');
+                    }
+                    Err(e) => {
+                        self.state.flash_error(format!("{host}: {e:#}"));
+                        return Some(Vec::new());
+                    }
+                },
+                Some((h, p)) => {
+                    self.state.flash_error(format!(
+                        "{} is on {h}, and this tab runs on {host}",
+                        files::host_path(&h, &p)
+                    ));
+                    return Some(Vec::new());
+                }
+                None => here.push(pick),
+            }
+        }
+        let picks = here;
+        if picks.is_empty() {
+            return Some(vec![Effect::SendToPane {
+                target: PaneTarget::Active,
+                input: PaneInput::Bytes(typed.into_bytes()),
+                on_ok: Some(format!("sent to {host}")),
+                err_prefix: Some("send failed"),
+            }]);
+        }
         let far = self.far_files(&host);
         let map = self.path_map(&host);
         let results = self
@@ -366,7 +412,7 @@ impl App {
         super::landing::spawn_worker(
             results,
             move || Landed::Sent {
-                outcome: send(far.as_deref(), &map, &picks, &id),
+                outcome: send(far.as_deref(), &map, &picks, &id).map(|sent| typed + &sent),
                 host,
             },
             move |why| Landed::Sent {
@@ -395,6 +441,10 @@ impl App {
                 } => {
                     draw = true;
                     self.land_look(&host, sink, outcome);
+                }
+                Landed::Column(listed) => {
+                    draw = true;
+                    self.land_far_listing(listed);
                 }
                 Landed::Sent { host, outcome } => {
                     draw = true;
@@ -432,7 +482,7 @@ impl App {
             (Sink::Jump, Looked::Local(r)) => {
                 self.offer_jump(crate::paths::display_tilde(&r.path));
             }
-            (Sink::Jump, Looked::Named(p) | Looked::NotAFile(p)) => {
+            (Sink::Jump, Looked::Named(p) | Looked::NotAFile(p) | Looked::Dir(p)) => {
                 self.offer_jump(files::host_path(host, &p));
             }
             (Sink::Jump, Looked::View(f)) => self.offer_jump(files::host_path(host, &f.path)),
@@ -446,6 +496,7 @@ impl App {
                 ));
             }
             (Sink::Goto { .. }, Looked::View(f)) => self.open_remote_view(host, f),
+            (Sink::Goto { .. }, Looked::Dir(p)) => self.open_remote_column(host, &p),
         }
     }
 

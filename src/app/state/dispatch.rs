@@ -114,8 +114,16 @@ impl AppState {
                 self.flash_error("cd: missing path");
                 return CommandResult::Handled;
             }
+            let path = match self.far_dir_named(raw) {
+                Some(Ok(far)) => far,
+                Some(Err(why)) => {
+                    self.flash_error(format!("cd: {why}"));
+                    return CommandResult::Handled;
+                }
+                None => crate::paths::expand(raw),
+            };
             return CommandResult::Post(vec![Effect::ChangeDir {
-                path: crate::paths::expand(raw),
+                path,
                 focus: None,
                 on_ok: None,
                 err_prefix: "cd",

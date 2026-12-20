@@ -206,6 +206,7 @@ impl App {
                 if let Some(e) = err {
                     self.state.flash_error(e);
                 }
+                self.relist_far(&dest_dir);
             }
         }
         self.reload_inventory_rows(is_put);

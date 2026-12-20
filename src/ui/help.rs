@@ -514,6 +514,10 @@ const SECTIONS: &[Section] = &[
                 ":tab @<host> [command]",
                 "open a tab whose program runs on that host",
             ),
+            (
+                ":cd <host>:/dir",
+                "browse a directory on a [remote.hosts] host",
+            ),
             (":pause / :pause N", "pause a backgrounded task (SIGSTOP)"),
             (":resume / :resume N", "resume a paused task (SIGCONT)"),
             (

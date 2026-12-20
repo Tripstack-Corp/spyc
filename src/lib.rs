@@ -228,6 +228,11 @@ struct Cli {
     #[arg(long)]
     jars: bool,
 
+    /// Print a directory's listing as JSON and exit: how a spyc that browses
+    /// this host reads it. Given by that spyc; not for direct use.
+    #[arg(long, hide = true, value_name = "DIR")]
+    far_list: Option<PathBuf>,
+
     /// Disable the embedded Lua engine for this session — no worker thread, and
     /// `map KEY lua` / init.lua won't run. The startup equivalent of `:lua off`.
     #[arg(long)]
@@ -329,6 +334,9 @@ fn run_setup_command(cli: &Cli) -> Option<Result<()>> {
     if cli.jars {
         pane::jar::listing::print();
         return Some(Ok(()));
+    }
+    if let Some(dir) = &cli.far_list {
+        return Some(remote::far_list::print(dir));
     }
     if let Some(list) = cli.install_agents.as_deref() {
         return Some(wiring::run_cli(true, list));

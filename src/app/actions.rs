@@ -145,6 +145,11 @@ impl App {
             self.state.flash_error(why);
             return Ok(Vec::new());
         }
+        // In a column on a remote host, what works on this machine's files is
+        // refused, and what reads the host goes there.
+        if let Some(effects) = self.remote_column_action(action) {
+            return Ok(effects);
+        }
 
         spyc_debug!(
             "apply {:?}: cursor={} vt={} grid={}x{} pp={} len={}",

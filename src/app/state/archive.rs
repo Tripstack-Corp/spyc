@@ -39,7 +39,13 @@ impl AppState {
     /// The focused column's directory as a child process can start in it:
     /// inside a mount, the directory holding the outermost archive. A pty
     /// handed the mount's own path starts its child in `$HOME` instead.
+    /// A column on a remote host has none here: the project's home, else its
+    /// start dir.
     pub fn cur_real_dir(&self) -> &std::path::Path {
+        if super::remote_dir::parse(&self.cur().listing.dir).is_some() {
+            let p = self.active_project();
+            return p.home.as_deref().unwrap_or(&p.start_dir);
+        }
         self.mounts.real_dir(&self.cur().listing.dir)
     }
 }

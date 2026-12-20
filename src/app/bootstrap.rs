@@ -157,6 +157,7 @@ impl App {
             harpoon,
             pending_ghosts: std::collections::HashSet::new(),
             restored_cursor: None,
+            far_note: None,
         };
         let mut project = state::Project::new(
             project_home,

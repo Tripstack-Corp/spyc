@@ -606,8 +606,9 @@ output find it on the host and open it read-only in the pager, titled
 `buildbox:/home/me/src/app/main.rs (remote, read-only)`, `gF` at the line
 the output named. The file list stays where it was. `J` offers the path as
 `host:path`, and `Enter` on a `host:path` (the tab's host, or one spyc is
-connected to) opens that file the same way. A far directory isn't opened,
-and says so. The view holds the first 4 MiB of a larger file and says so in
+connected to) opens that file the same way, and a far directory in the file
+column ([A file column on a remote host](#a-file-column-on-a-remote-host)).
+The view holds the first 4 MiB of a larger file and says so in
 its title.
 
 In a remote view, `v` is refused (the file is the host's), and `y` waits
@@ -632,6 +633,33 @@ path instead of copying it.
 spyc passes another host only plain paths: letters of any language, digits
 and `/._-+,:@=`. A path with anything else (a space, a quote, `$`, `~`, a
 control character) is refused, saying so, and nothing is sent for it.
+
+### A file column on a remote host
+
+`:cd buildbox:/home/me/src`, for a host `[remote.hosts]` names, shows that
+directory on the host in the focused column, connecting first when spyc
+isn't connected. So does `Enter` on a far directory `J` or `gf` found, or
+on a `host:dir` that `yd` copied. The title reads `buildbox:/home/me/src`.
+
+The column looks around as any other does: `j`/`k`, `gg`/`G`, `/`, `=`,
+the sort, hidden files and picks. `Enter` on a directory goes in and `h`
+comes back out; `Enter` on a file opens the host's file read-only, as `gf`
+does. `yf` copies `host:path` and `yd` `host:dir`.
+
+`yy` takes copies of the far files into the inventory, each named
+`host:path`; a file over 64 MiB isn't taken, and says so. `p` puts the
+inventory into the far directory shown, as it puts it into a local one: each
+file under its own name, never over a file already there, and out of the
+inventory once it is there. Only plain paths go to the host (above).
+
+Removing, moving, copying, renaming, making a file or directory, changing
+permissions, `$`, `!`, `;`, git, `F` and the worktree keys are refused in a
+remote column, saying the files are the host's. `^a s` types the picks' far
+paths into a tab on the same host, and is refused for any other tab.
+
+The column doesn't follow changes on the host: `^L` lists it again. When the
+host's connection is lost the column keeps what it showed, its title says
+`[not read]`, and the next listing connects again, as a remote tab does.
 
 ### A remote tab's agent and spyc's tools
 
