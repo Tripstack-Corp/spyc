@@ -1570,3 +1570,54 @@ fn the_look_for_jars_no_spyc_owns_waits_on_the_take_over_question() {
         );
     });
 }
+
+/// #2239: the jar a take-over left alone because it didn't answer, which
+/// the take-over said it kept saved for a later restore, is this spyc's:
+/// asked (`spyc/holds`), it says it holds it, and once the jar answers
+/// again the look for jars no spyc owns offers it neither to restore nor
+/// to discard. Its other jar, which answered, is taken.
+#[test]
+fn a_take_overs_kept_jar_is_held_and_never_offered() {
+    let dir = super::jar_start::short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let (_first, jars) = crashed_jars(dir.path(), 2);
+        let mut app = super::jar_start::jar_app(
+            dir.path(),
+            super::jar_start::built_jar(),
+            crate::pane::jar::place::HOLD,
+        );
+        let saved: Vec<_> = jars
+            .iter()
+            .map(|(id, s, _)| elsewhere::tab("cat", crate_root(), id, s))
+            .collect();
+        elsewhere::save_with(1, "ELSEWHERE_TEST", crate_root(), saved);
+        send_signal(jars[0].2, rustix::process::Signal::STOP);
+        app.show_session_picker();
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('t'));
+        settle_pick(&mut app);
+        let said = app.flash_text().map_or_default(str::to_string);
+        send_signal(jars[0].2, rustix::process::Signal::CONT);
+        settle_tabs(&mut app);
+        assert!(
+            said.contains("kept saved for a later restore"),
+            "premise: the take-over says it kept the jar that didn't answer: {said:?}"
+        );
+        let socket = jars[0].1.clone();
+        assert!(
+            super::jar_start::jar_says(&socket, "pid").is_some(),
+            "premise: the kept jar answers again"
+        );
+        assert_eq!(
+            app.holds_jars(std::slice::from_ref(&socket)),
+            [true],
+            "asked, the taker says it doesn't hold the jar it kept for a later restore"
+        );
+        super::jar_orphans::look(&mut app);
+        assert!(
+            !super::jar_orphans::offering(&app),
+            "the look offered the jar the take-over kept for a later restore: {:?}",
+            app.flash_text()
+        );
+    });
+}
