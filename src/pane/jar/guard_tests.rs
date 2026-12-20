@@ -489,6 +489,183 @@ fn the_protocol_names_every_key_a_jar_describes() {
     );
 }
 
+/// `docs/JAR_PROTOCOL.md`, read whole.
+fn protocol_doc() -> String {
+    std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/JAR_PROTOCOL.md"))
+        .expect("premise: docs/JAR_PROTOCOL.md reads")
+}
+
+/// The cells of each row of the first table after `heading` in `doc`, its
+/// header and rule left out.
+fn table_after<'a>(doc: &'a str, heading: &str) -> Vec<Vec<&'a str>> {
+    let (_, rest) = doc
+        .split_once(heading)
+        .unwrap_or_else(|| panic!("premise: JAR_PROTOCOL.md has {heading:?}"));
+    rest.lines()
+        .map(str::trim)
+        .skip_while(|l| !l.starts_with('|'))
+        .take_while(|l| l.starts_with('|'))
+        .skip(2)
+        .map(|l| l.trim_matches('|').split('|').map(str::trim).collect())
+        .collect()
+}
+
+/// `crates/spyc-jar/src/<file>`'s production half.
+fn jar_source(file: &str) -> String {
+    let src = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("crates/spyc-jar/src")
+            .join(file),
+    )
+    .unwrap_or_else(|e| panic!("premise: {file} reads: {e}"));
+    crate::guard_support::production_half(&src).to_string()
+}
+
+/// #2091: "A jar's time limits" gives each limit `spyc_jar::limits`
+/// publishes at the value the jar keeps, so a client sizing its waits from
+/// the table outwaits the jar. A new published `Duration` fails this until
+/// it has a row or is named here as one the table leaves out.
+#[test]
+#[ignore = "red until the owner's text for the limits table (ruling 70): it says 17 s and 48 s, the jar keeps 15 s and 76 s (#2091)"]
+fn the_protocols_limits_table_gives_the_jars_limits() {
+    use spyc_jar::limits;
+    const NOT_TABLED: [&str; 1] = ["SHORTEST_WAIT"];
+    let tabled = [
+        ("PARKED_AT_MOST", limits::PARKED_AT_MOST),
+        ("UPGRADE_AT_MOST", limits::UPGRADE_AT_MOST),
+        ("OWNER_DEADLINE", limits::OWNER_DEADLINE),
+    ];
+    let published: BTreeSet<String> = jar_source("limits.rs")
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("pub const "))
+        .filter_map(|l| l.split_once(": Duration"))
+        .map(|(name, _)| name.to_string())
+        .collect();
+    assert!(
+        published.contains("PARKED_AT_MOST"),
+        "premise: the scan finds limits.rs's published limits: {published:?}"
+    );
+    let named: BTreeSet<String> = tabled
+        .iter()
+        .map(|(n, _)| (*n).to_string())
+        .chain(NOT_TABLED.iter().map(|n| (*n).to_string()))
+        .collect();
+    assert_eq!(
+        published, named,
+        "a limit limits.rs publishes isn't in this guard, or one here is gone"
+    );
+    let doc = protocol_doc();
+    let rows: BTreeMap<&str, &str> = table_after(&doc, "### A jar's time limits")
+        .into_iter()
+        .filter(|cells| cells.len() >= 3 && cells[0].starts_with('`'))
+        .map(|cells| (cells[0].trim_matches('`'), cells[1]))
+        .collect();
+    let wanted: BTreeSet<&str> = tabled.iter().map(|(n, _)| *n).collect();
+    assert_eq!(
+        rows.keys().copied().collect::<BTreeSet<_>>(),
+        wanted,
+        "the limits table's named rows aren't the jar's published limits"
+    );
+    for (name, value) in tabled {
+        assert_eq!(value.subsec_nanos(), 0, "premise: {name} is whole seconds");
+        assert_eq!(
+            rows[name],
+            format!("{} s", value.as_secs()),
+            "the limits table gives {name} a value the jar doesn't keep"
+        );
+    }
+}
+
+/// #2091: the kinds table names each kind `proto.rs` gives a number below
+/// 240, by its number, and each reserved number as reserved, and nothing
+/// else: a released client reads the table as the wire.
+#[test]
+fn the_protocols_kinds_table_is_the_jars_kinds() {
+    let mut kinds = BTreeMap::new();
+    for line in jar_source("proto.rs").lines() {
+        let Some((name, number)) = line
+            .trim()
+            .strip_prefix("const ")
+            .and_then(|l| l.split_once(": u8 = "))
+        else {
+            continue;
+        };
+        let number: u8 = number
+            .trim_end_matches(';')
+            .parse()
+            .unwrap_or_else(|e| panic!("premise: kind {name} is a decimal number: {e}"));
+        // 240 to 254 are test builds' kinds, which no table names.
+        if number < 240 {
+            kinds.insert(number, format!("`{}`", name.to_ascii_lowercase()));
+        }
+    }
+    for &reserved in spyc_jar::proto::RESERVED_KINDS {
+        assert!(
+            kinds.insert(reserved, "reserved".to_string()).is_none(),
+            "a reserved kind, {reserved}, is also a kind proto.rs names"
+        );
+    }
+    assert!(
+        kinds.len() >= 30 && kinds.get(&1).is_some_and(|k| k == "`hello`"),
+        "premise: the scan finds proto.rs's kinds: {kinds:?}"
+    );
+    let doc = protocol_doc();
+    let table: BTreeMap<u8, String> = table_after(&doc, "### The rest of version 1")
+        .into_iter()
+        .map(|cells| {
+            let number = cells[0]
+                .parse()
+                .unwrap_or_else(|e| panic!("a kinds row whose number doesn't read: {cells:?}: {e}"));
+            (number, cells[1].to_string())
+        })
+        .collect();
+    assert_eq!(
+        table, kinds,
+        "the kinds table isn't the kinds proto.rs numbers"
+    );
+}
+
+/// #2091: the reason table under `refused` has a row for each reason
+/// `proto::reason` numbers, and none other, since a client acts on the
+/// number alone.
+#[test]
+fn the_protocols_reason_table_is_the_jars_reasons() {
+    let src = jar_source("proto.rs");
+    let (_, block) = src
+        .split_once("pub mod reason {")
+        .expect("premise: proto.rs has its reason module");
+    let (block, _) = block
+        .split_once("\n}")
+        .expect("premise: proto.rs's reason module ends");
+    let reasons: BTreeSet<u16> = block
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("pub const "))
+        .filter_map(|l| l.split_once(": u16 = "))
+        .map(|(name, n)| {
+            n.trim_end_matches(';')
+                .parse()
+                .unwrap_or_else(|e| panic!("premise: reason {name} is a decimal number: {e}"))
+        })
+        .collect();
+    assert!(
+        reasons.len() >= 10 && reasons.contains(&0),
+        "premise: the scan finds proto.rs's reasons: {reasons:?}"
+    );
+    let doc = protocol_doc();
+    let table: BTreeSet<u16> = table_after(&doc, "- **`refused`:**")
+        .into_iter()
+        .map(|cells| {
+            cells[0]
+                .parse()
+                .unwrap_or_else(|e| panic!("a reason row whose number doesn't read: {cells:?}: {e}"))
+        })
+        .collect();
+    assert_eq!(
+        table, reasons,
+        "the reason table isn't the reasons proto.rs numbers"
+    );
+}
+
 /// Every time constant in the `spyc-jar` crate, by what running out costs: a
 /// new timer fails this until it is classified. A running jar keeps its
 /// compiled-in timers for its whole life, so each is sized for its kind
