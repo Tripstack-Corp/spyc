@@ -374,7 +374,11 @@ fn found(
 
 /// The script placing `name` in the entry spyc wants from its standard
 /// input, `size` bytes. spyc's directories pass [`CHECK_DIR`] before and
-/// after they are made, and are made this user's alone to write.
+/// after they are made, and are made this user's alone to write. A
+/// temporary file of the user's an hour old, which a cut-off push left, is
+/// swept; a newer one may be a push running now. A temporary file that
+/// can't be made is a store that can't be written: `true` makes it, as a
+/// failed redirection of a special built-in such as `:` ends the shell.
 fn push_script(wanted: &Wanted, name: &str, size: u64) -> String {
     let Wanted {
         state,
@@ -387,8 +391,10 @@ fn push_script(wanted: &Wanted, name: &str, size: u64) -> String {
         "umask 077; u=$(id -u) || exit 3; x=; {CHECK_DIR}; \
          s=\"{state}\"; r=\"{store}\"; e=\"{entry}\"; ck \"$s\"; ck \"$r\"; ck \"$e\"; \
          mkdir -p \"$e\" || exit 4; ck \"$s\"; ck \"$r\"; ck \"$e\"; chmod go-w \"$s\" \"$r\" \"$e\" || exit 4; \
-         test -e \"$r/{marker}\" || : > \"$r/{marker}\" || exit 4; \
-         t=\"$e/.incoming.$$\"; cl() {{ rm -f \"$t\"; }}; trap cl EXIT; cat > \"$t\" || exit 5; \
+         test -e \"$r/{marker}\" || true > \"$r/{marker}\" || exit 4; \
+         find \"$e\" -name \".incoming.*\" -type f -user \"$u\" -mmin +60 -exec rm -f {{}} + 2>/dev/null; \
+         t=\"$e/.incoming.$$\"; cl() {{ rm -f \"$t\"; }}; trap cl EXIT; \
+         true > \"$t\" || exit 4; cat > \"$t\" || exit 5; \
          n=$(wc -c < \"$t\"); test $((n+0)) -eq {size} || exit 6; chmod 555 \"$t\" || exit 4; \
          sync; mv -f \"$t\" \"$e/{name}\" || exit 4; trap - EXIT; echo placed"
     )
