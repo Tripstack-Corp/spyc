@@ -527,6 +527,44 @@ kitty) sends spyc its own `^\`, which toggles the pane as it does anywhere. On a
 without it (Terminal.app, for one) `^\` in an attached session detaches; `F10` toggles the
 pane there.
 
+### A remote tab's agent and spyc's tools
+
+An agent in a tab on a remote host reaches this spyc's tools as a local one does: spyc
+forwards its own MCP socket to the host, over the connection it already keeps there, into
+a directory only you can read (`spyc/mcp-…` beside the host's jar sockets). Its tab's
+activity dot, `report_status` and `get_spyc_context` work as they do here.
+
+The first time an agent starts in a tab on a host, spyc asks once for that host whether to
+wire the agents there. `y` runs spyc's own build on the host, which adds its hooks and its
+MCP entry to each agent's settings in your home directory there, as `spyc --install-agents`
+does here; it writes nothing into a project. `n` is remembered, and nothing is written on
+that host. Your answer for one host is not your answer for another, nor for the agents
+here.
+
+spyc knows which agent a remote tab runs, and the tab's directory, from what the tab's jar
+on the host says, never from this machine's processes.
+
+The host's files are not this machine's, so some tools answer differently there:
+
+- `get_spyc_context` gives the tab's `host` and its `cwd` on the host, and says that
+  every other path in the answer is this machine's.
+- `list_worktrees`, `create_worktree`, `open_worktree`, `claim_worktree`,
+  `release_worktree`, `remove_worktree` and `clean_worktree` are refused, saying the tab
+  runs on another host.
+- `search_paths`, `search_content`, `get_file_content`, `git_status`, `git_log` and
+  `git_diff` answer only for a directory on the host that you have said is the same
+  checkout as one here, with a `map` in `~/.spycrc.toml`:
+
+  ```toml
+  [remote.hosts.buildbox]
+  alias = "buildbox"
+  map = { "/home/me/src/app" = "~/src/app" }
+  ```
+
+  The agent's paths on the host go in as this machine's, and the answer's paths come back
+  as the host's. Without a map the tools are refused with a message naming it, and a path
+  outside every mapped directory is refused naming the directories that are.
+
 ## Quick Select — labelled overlay picker
 
 Borrowed from [WezTerm's Quick Select][wezterm-qs]. Press **`^a u`**

@@ -1285,6 +1285,47 @@ nothing anywhere. Each forward is named by 16 hex digits, as a local jar's
 socket is, so its token is swept, like a pane jar's, only by its socket, never
 as a gone session's.
 
+## A remote tab reaches spyc's MCP through a forward back
+
+An agent on another host (#2182, `pane::jar::mcp_back`) reaches this spyc's
+MCP server through a reverse forward over the host's one connection:
+`-O forward -R <dir>/mcp.sock:<spyc's socket>`, made once per host and spyc,
+the first time a tab starts or is taken back there. `<dir>` sits beside the
+host's jar sockets, named for this spyc (`PID@HOST`) so two spycs on one
+machine don't share it, and is made `0700` before the forward; the far
+socket is removed first, since whether ssh replaces a stale one is the far
+sshd's `StreamLocalBindUnlink`, not ours to set. The server's peer-uid check
+sees ssh, ours, so the far directory's mode is what keeps another user there
+out. A forward that fails is said once on standard error, and the tab still
+starts, with no MCP: an agent without spyc's tools still works.
+
+<!-- SPYC-TRAP: remote-mcp-sock-is-the-far-one -->
+The program's environment names the far end, never this machine's socket:
+`far_env` drops `SPYC_MCP_SOCK` and `SPYC_CONTEXT` and puts the far path in
+the start (J2), and the jar's `owner_mcp` names the same path. A local path
+there reaches nothing, or, when a spyc on the host runs from the same
+directories, that spyc, and the agent's tools answer for the wrong machine
+with no error.
+
+<!-- SPYC-TRAP: remote-tab-paths-through-the-map -->
+A connection bound to a remote tab carries the tab's host and its path map
+(`[remote.hosts.<name>] map`, owner ruling 63), and every `tools/call` on it
+goes through `own_tab::gate` first. The worktree tools are refused there:
+they make and remove this machine's checkouts, which the host can't see. The
+search and git tools run only on a path the map takes here (the call's
+`root` or `path`, else the tab's cwd there as its jar said), and their
+answer's paths go back as the host's. With no map they are refused naming
+it. A call that skipped the gate would search this machine's directory of the
+same name, or spyc's own cwd, and answer as if it were the host's.
+
+A remote tab's cwd and agent come from its jar's `describe` (J3) over the
+forward (`pane::remote_facts`), never this machine's process table, where
+the far pids mean nothing. The agents there are wired by the host's own
+`spyc --install-agents=all`, beside its `spyc-jar` in the store, after one
+`[Y/n]` per host kept under `remote` in `wiring.json`: the same writes by
+content and through symlinks as here, done by the build that knows that
+host's paths.
+
 ## A jar's start is marked before the jar runs
 
 <!-- SPYC-TRAP: jar-start-marked-first -->
