@@ -3,7 +3,9 @@
 //! `SO_NOSIGPIPE`, sockets under `$TMPDIR`) are tested nowhere else in CI, so
 //! a workflow runs `make test` on a macOS runner on every version tag, by hand,
 //! and on each PR that changes the jar's code or its tests (until 3.0.0, every
-//! PR that changes Rust code or a Cargo file). Read as text: no
+//! PR that changes Rust code or a Cargo file). The workflow starts on every
+//! PR and skips its tests on one that changes none of those paths, so its
+//! check reports on each PR and can be required. Read as text: no
 //! YAML parser is a dependency, and the reading fails closed.
 
 use std::path::{Path, PathBuf};
@@ -68,16 +70,41 @@ fn runs_make_test_on_macos(src: &str) -> bool {
     found
 }
 
-/// The paths a pull request's change to one of runs `src`.
-fn pull_request_paths(src: &str) -> Vec<String> {
+/// Whether `src` starts on every pull request: a `pull_request` trigger with
+/// no path filter, so a check of it reports on each PR (a required check that
+/// never reports holds its PR forever).
+fn runs_on_every_pull_request(src: &str) -> bool {
     let lines: Vec<&str> = src.lines().collect();
-    let on = block(&lines, 0, "on").unwrap_or_default();
-    let pr = block(&on, 2, "pull_request").unwrap_or_default();
-    block(&pr, 4, "paths")
-        .unwrap_or_default()
+    let Some(on) = block(&lines, 0, "on") else {
+        return false;
+    };
+    let Some(pr) = on
         .iter()
-        .filter_map(|l| l.trim().strip_prefix("- "))
-        .map(|p| p.trim().trim_matches('"').trim_matches('\'').to_string())
+        .position(|l| indent(l) == 2 && l.trim() == "pull_request:")
+    else {
+        return false;
+    };
+    let filter = |l: &&str| {
+        let key = l.trim().split(':').next().unwrap_or_default();
+        key == "paths" || key == "paths-ignore"
+    };
+    !on[pr + 1..]
+        .iter()
+        .take_while(|l| l.trim().is_empty() || indent(l) > 2)
+        .any(filter)
+}
+
+/// The paths a pull request must change to run `src`'s tests: the lines of
+/// its `MACOS_TEST_PATHS: |` block.
+fn macos_test_paths(src: &str) -> Vec<String> {
+    let lines: Vec<&str> = src.lines().collect();
+    let Some(at) = lines.iter().position(|l| l.trim() == "MACOS_TEST_PATHS: |") else {
+        return Vec::new();
+    };
+    lines[at + 1..]
+        .iter()
+        .take_while(|l| !l.trim().is_empty() && indent(l) > indent(lines[at]))
+        .map(|l| l.trim().to_string())
         .collect()
 }
 
@@ -153,7 +180,8 @@ fn jar_changes() -> Vec<String> {
 }
 
 /// A workflow runs `make test` on macOS, on every version tag, by hand, and
-/// on a PR that changes any part of the jar or its tests.
+/// on a PR that changes any part of the jar or its tests; and it starts on
+/// every PR, so its check reports on each.
 #[test]
 fn the_jar_tests_run_on_macos_in_ci() {
     let found: Vec<(PathBuf, String)> = workflows()
@@ -181,7 +209,17 @@ fn the_jar_tests_run_on_macos_in_ci() {
         "{}: by hand",
         path.display()
     );
-    let paths = pull_request_paths(src);
+    assert!(
+        runs_on_every_pull_request(src),
+        "{}: starts on every PR, so its required check reports on each",
+        path.display()
+    );
+    let paths = macos_test_paths(src);
+    assert!(
+        !paths.is_empty(),
+        "{}: names the paths a PR must change to run the tests in `MACOS_TEST_PATHS: |`",
+        path.display()
+    );
     let missed: Vec<String> = jar_changes()
         .into_iter()
         .filter(|change| !paths.iter().any(|p| glob(p, change)))
@@ -196,17 +234,31 @@ fn the_jar_tests_run_on_macos_in_ci() {
 /// The guard's reading of a workflow and of its paths.
 #[test]
 fn the_guard_reads_a_workflows_macos_tests_and_paths() {
-    let src = "on:\n  pull_request:\n    paths:\n      - \"crates/spyc-jar/**\"\n      - tests/jar_*.rs\n  workflow_dispatch:\n\njobs:\n  lint:\n    runs-on: macos-latest\n    steps:\n      - run: make lint\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make test\n";
+    let src = "on:\n  pull_request:\n  workflow_dispatch:\n\njobs:\n  changes:\n    runs-on: ubuntu-latest\n    env:\n      MACOS_TEST_PATHS: |\n        crates/spyc-jar/**\n        tests/jar_*.rs\n    steps:\n      - run: git diff\n  lint:\n    runs-on: macos-latest\n    steps:\n      - run: make lint\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make test\n";
     assert!(
         !runs_make_test_on_macos(src),
         "make test on Linux, lint on macOS"
     );
-    let macos = src.replace("ubuntu-latest", "macos-latest");
+    let macos = src.replace(
+        "  test:\n    runs-on: ubuntu-latest",
+        "  test:\n    runs-on: macos-latest",
+    );
     assert!(runs_make_test_on_macos(&macos));
     assert_eq!(
-        pull_request_paths(src),
+        macos_test_paths(src),
         ["crates/spyc-jar/**", "tests/jar_*.rs"]
     );
+    assert!(runs_on_every_pull_request(src));
+    for filtered in [
+        "  pull_request:\n    paths:\n      - \"**/*.rs\"\n",
+        "  pull_request:\n    paths-ignore: [\"**/*.md\"]\n",
+    ] {
+        let src = src.replace("  pull_request:\n", filtered);
+        assert!(!runs_on_every_pull_request(&src), "{filtered}");
+    }
+    assert!(!runs_on_every_pull_request(
+        "on:\n  push:\n    tags: [\"v*\"]\n"
+    ));
     assert!(glob(
         "crates/spyc-jar/**",
         "crates/spyc-jar/src/jar/accept.rs"

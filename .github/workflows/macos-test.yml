@@ -4,21 +4,20 @@
 # 3.0.0 (owner ruling, 2026-12-20) it runs on every PR that changes Rust code
 # or a Cargo file, and is a required check; on every version tag, so each rc
 # and release is tested on macOS; and by hand (`gh workflow run
-# macos-test.yml --ref <branch>`). `ci_platform_guard` checks the paths cover
-# every jar test file. No rust-cache: the repo's Actions cache sits near its
-# 10 GB limit.
+# macos-test.yml --ref <branch>`). No rust-cache: the repo's Actions cache
+# sits near its 10 GB limit.
+#
+# A required check must report on every PR, or a PR it never runs on waits
+# for it forever. So every PR starts this workflow, and the `changes` job
+# reads the PR's changed files against `MACOS_TEST_PATHS`: a PR that changes
+# none of them gets `Tests macOS (make test)` as skipped, which GitHub counts
+# as passing. If `changes` fails, the tests run: a broken filter costs a
+# runner, never a check. `ci_platform_guard` checks the paths cover every jar
+# test file and that the trigger has no path filter.
 name: macOS tests
 
 on:
   pull_request:
-    paths:
-      - "*.rs"
-      - "**/*.rs"
-      - "Cargo.toml"
-      - "**/Cargo.toml"
-      - "Cargo.lock"
-      - "**/Cargo.lock"
-      - .github/workflows/macos-test.yml
   push:
     tags: ["v*"]
   workflow_dispatch:
@@ -37,8 +36,58 @@ env:
   RUST_BACKTRACE: full
 
 jobs:
+  changes:
+    name: Rust or Cargo changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.diff.outputs.rust }}
+    env:
+      # The files a PR must change to run the tests, one git `:(glob)`
+      # pathspec a line: `*` stays within a directory, `**/` spans any.
+      MACOS_TEST_PATHS: |
+        *.rs
+        **/*.rs
+        Cargo.toml
+        **/Cargo.toml
+        Cargo.lock
+        **/Cargo.lock
+        .github/workflows/macos-test.yml
+    steps:
+      # A PR's checkout is GitHub's merge commit: its first parent is the
+      # base branch, so the diff against it is what the PR changes.
+      - uses: actions/checkout@v7
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Diff
+        id: diff
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          set -f
+          specs=()
+          while IFS= read -r p; do
+            [ -n "$p" ] && specs+=(":(glob)$p")
+          done <<< "$MACOS_TEST_PATHS"
+          [ "${#specs[@]}" -gt 0 ]
+          git rev-parse --verify --quiet HEAD^2 > /dev/null
+          changed=$(git diff --name-only HEAD^1 HEAD -- "${specs[@]}")
+          printf 'Changed, of MACOS_TEST_PATHS:\n%s\n' "${changed:-(none)}"
+          if [ -n "$changed" ]; then
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "rust=false" >> "$GITHUB_OUTPUT"
+          fi
+
   test-macos:
     name: Tests macOS (make test)
+    needs: changes
+    # Skipped only when `changes` succeeded and found no Rust or Cargo change.
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.rust != 'false') }}
     # Apple silicon: spyc-vt-sys needs its vendored `aarch64-apple-darwin` archive.
     runs-on: macos-latest
     timeout-minutes: 60
