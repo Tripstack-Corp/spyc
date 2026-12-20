@@ -66,6 +66,57 @@ fn a_closed_terminal_is_a_crash_not_a_quit_and_leaves_every_jar_running() {
     nothing_lost(&world, &before, "back after the terminal closed");
 }
 
+/// An idle spyc, its terminal closed with no `SIGHUP` and nothing to draw,
+/// ends as a lost terminal does: on its own, never a crash. On macOS a
+/// closed terminal reads as an end of file, which crossterm reads again for
+/// ever rather than report, so there spyc spun at full CPU and never ended
+/// (#2242).
+#[cfg(target_os = "macos")]
+#[test]
+fn an_idle_spyc_ends_when_its_terminal_closes_with_nothing_to_draw() {
+    let _turn = Turn::take();
+    let world = World::new();
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    // macOS scans a new executable on its first run: not inside the waits.
+    let _ = std::process::Command::new(spyc)
+        .arg("--version")
+        .fork_output();
+    let home = world.home("hi", 0);
+    let dir = world.project("idle");
+    let mut a = Spyc::start_closable(&world, spyc, (&home, &dir));
+    a.wait_drawn("idle-files.txt");
+    let pid = a.spyc_pid();
+    a.close_terminal();
+    let closed = cpu_time(pid);
+    eventually(
+        "spyc ends, its terminal closed and nothing drawn",
+        || !alive(pid),
+        || {
+            format!(
+                "spyc {pid} still runs: CPU time {closed} as its terminal closed, {} now",
+                cpu_time(pid)
+            )
+        },
+    );
+    let status = a.exit();
+    assert!(
+        status.exit_code() != 101 && status.exit_code() < 128,
+        "spyc crashed as its terminal closed: {status:?}; {}",
+        a.tail()
+    );
+}
+
+/// The CPU time `pid` has used, as `ps` gives it.
+#[cfg(target_os = "macos")]
+fn cpu_time(pid: i32) -> String {
+    let out = std::process::Command::new("ps")
+        .args(["-o", "time=", "-p", &pid.to_string()])
+        .fork_output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
 /// Wait for `a`, its terminal closed, to exit, spyc (`pid`) and its shell
 /// both, adding a file to `dir`, the folder it shows, at each look, so that
 /// it draws: a closed terminal reads as an end of file, on Linux as on
