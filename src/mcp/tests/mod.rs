@@ -27,6 +27,7 @@ mod held_calls;
 mod later_server;
 mod moved_pane;
 mod private_state;
+mod remote_pane;
 mod slow_replies;
 mod status_events;
 

@@ -159,6 +159,9 @@ pub struct RemotePlace {
     pub binary: String,
     pub sockets: String,
     pub forwards: PathBuf,
+    /// This spyc's MCP socket, which the host's programs reach through a
+    /// reverse forward (`mcp_back`); `None` when spyc serves no MCP.
+    pub mcp: Option<super::mcp_back::McpBack>,
 }
 
 impl std::fmt::Debug for RemotePlace {
@@ -169,6 +172,7 @@ impl std::fmt::Debug for RemotePlace {
             .field("binary", &self.binary)
             .field("sockets", &self.sockets)
             .field("forwards", &self.forwards)
+            .field("mcp", &self.mcp)
             .finish()
     }
 }

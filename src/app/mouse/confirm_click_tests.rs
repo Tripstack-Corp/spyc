@@ -250,6 +250,7 @@ fn a_click_on_a_consents_n_declines_it() {
         app.state.mode = Mode::Prompting(Prompt::simple(
             PromptKind::HookConsent {
                 agent: AgentKind::Claude,
+                host: None,
             },
             "Show claude's live status on its tab?",
         ));

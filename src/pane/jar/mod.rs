@@ -46,9 +46,9 @@ mod facts;
 mod kitty_owner;
 mod link;
 pub mod listing;
+pub mod mcp_back;
 mod offsets;
 pub mod orphans;
-mod owner_mcp;
 pub mod place;
 mod ps_name;
 mod refused;
@@ -133,8 +133,7 @@ pub use end_held::{GoneFirst, GoneUnseen, OwnLink, ToldToEnd, end_held};
 pub use facts::JarFacts;
 pub use kitty_owner::{KittyOwnerAnswer, KittyWake};
 pub use link::{EXIT_UNKNOWN, Lost, Watch};
-use owner_mcp::OWNER_MCP;
-pub use owner_mcp::{owner_mcp, owner_mcp_answered};
+pub use mcp_back::{owner_mcp, owner_mcp_answered};
 pub use place::Place;
 use session::LINK_WAIT;
 pub use snapshots::{SnapshotSink, Snapshotter};
@@ -792,12 +791,7 @@ pub fn spawn(
     else {
         anyhow::bail!("expected a welcome, got {welcome:?}");
     };
-    let from = Resume {
-        pid: child_pid,
-        replay: base,
-        offsets: offsets::Offsets::new(base),
-        gate: ReplayGate::open(),
-    };
+    let from = Resume::fresh(child_pid, base, crate::mcp::socket_path());
     let jarred = connect(client, from, &socket, (rows, cols), place.repaint_hold)?;
     marked.keep();
     Ok(jarred.or_process(process))
@@ -858,6 +852,22 @@ struct Resume {
     replay: u64,
     offsets: offsets::Offsets,
     gate: ReplayGate,
+    /// The MCP socket the jar names for its owner (R30a): this spyc's, or
+    /// for a far jar the reverse forward's end there.
+    mcp: Option<PathBuf>,
+}
+
+impl Resume {
+    /// A jar just started, its stream from `base`, naming `mcp` its owner's.
+    fn fresh(pid: u32, base: u64, mcp: Option<PathBuf>) -> Self {
+        Self {
+            pid,
+            replay: base,
+            offsets: offsets::Offsets::new(base),
+            gate: ReplayGate::open(),
+            mcp,
+        }
+    }
 }
 
 /// Reach the jar just started as `jar` at `socket` and take its welcome.
@@ -936,9 +946,9 @@ fn connect(
     // R30a: the jar names its owner's MCP socket to the pane's proxy and hooks,
     // which follow it to this spyc after a crash, a handover or an upgrade.
     // The jar forgets it when this connection goes.
-    if let Some(mcp) = crate::mcp::socket_path() {
+    if let Some(mcp) = from.mcp {
         out.send(&Msg::SetInfo {
-            key: OWNER_MCP.into(),
+            key: mcp_back::OWNER_MCP.into(),
             value: mcp.display().to_string(),
         })?;
     }

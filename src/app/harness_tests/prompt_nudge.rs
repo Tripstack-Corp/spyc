@@ -64,6 +64,7 @@ fn a_click_away_from_a_question_pulses_the_border() {
             app,
             PromptKind::HookConsent {
                 agent: crate::state::sessions::AgentKind::Claude,
+                host: None,
             },
         );
 

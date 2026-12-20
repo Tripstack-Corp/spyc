@@ -1635,6 +1635,7 @@ fn a_consent_over_a_modal_pager_takes_the_keys() {
         app.state.mode = Mode::Prompting(crate::app::Prompt::simple(
             PromptKind::HookConsent {
                 agent: crate::state::sessions::AgentKind::Claude,
+                host: None,
             },
             "set up claude? [Y/n] ",
         ));

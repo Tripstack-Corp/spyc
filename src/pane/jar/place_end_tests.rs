@@ -84,6 +84,7 @@ mod checks {
             replay: 0,
             offsets: offsets::Offsets::new(0),
             gate: ReplayGate::open(),
+            mcp: None,
         };
         let jarred = connect(client, fresh, &socket, (24, 80), Duration::from_secs(2)).unwrap();
         let mut host = PtyHost::around_jar(jarred, (24, 80)).unwrap();

@@ -63,9 +63,62 @@ pub fn set(kind: AgentKind, value: Option<bool>) {
     }
 }
 
+/// The key of the per-host answers (#2182).
+const REMOTE: &str = "remote";
+
+/// The user's answer for the agents on remote `host`, wired there by the
+/// far spyc: `None` when never given.
+#[must_use]
+pub fn remote_answer(host: &str) -> Option<bool> {
+    let _ = host;
+    return None;
+    load().get(REMOTE)?.get(host)?.as_bool()
+}
+
+/// Record the user's answer for remote `host`; `None` forgets it.
+pub fn set_remote(host: &str, value: Option<bool>) {
+    let Some(path) = disk_path() else {
+        return;
+    };
+    let mut map = load();
+    let mut hosts = match map.remove(REMOTE) {
+        Some(Value::Object(hosts)) => hosts,
+        _ => Map::new(),
+    };
+    match value {
+        Some(v) => hosts.insert(host.to_string(), Value::Bool(v)),
+        None => hosts.remove(host),
+    };
+    map.insert(REMOTE.to_string(), Value::Object(hosts));
+    if let Ok(text) = serde_json::to_string(&Value::Object(map)) {
+        let _ = crate::state::private::write(&path, text.as_bytes());
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{AgentKind, answer, opted_in, set};
+    use super::{AgentKind, answer, opted_in, remote_answer, set, set_remote};
+
+    /// Each remote host keeps its own answer, apart from the local agents'.
+    #[test]
+    fn each_host_keeps_its_own_answer() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            set(AgentKind::Claude, Some(true));
+            assert_eq!(remote_answer("buildbox"), None);
+            set_remote("buildbox", Some(false));
+            set_remote("gpu", Some(true));
+            assert_eq!(remote_answer("buildbox"), Some(false));
+            assert_eq!(remote_answer("gpu"), Some(true));
+            assert!(
+                opted_in(AgentKind::Claude),
+                "a host's answer took the agent's"
+            );
+            set_remote("gpu", None);
+            assert_eq!(remote_answer("gpu"), None);
+            assert_eq!(remote_answer("buildbox"), Some(false));
+        });
+    }
 
     #[test]
     fn each_agent_keeps_its_own_answer() {

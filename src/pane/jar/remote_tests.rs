@@ -21,6 +21,8 @@ const HOST: &str = "buildbox";
 /// How long a take-back holds the program's repaint, as the other jar tests
 /// do: long enough for one under load.
 const REPAINT_HOLD: Duration = Duration::from_secs(2);
+/// How long a test waits before it looks again for a far program's file.
+const LOOK_AGAIN: Duration = Duration::from_millis(20);
 
 /// A far side on this machine: starts this build's jar, relays forwards,
 /// and answers probes from a list.
@@ -30,6 +32,7 @@ pub(super) struct FarHere {
     pub(super) probes: Mutex<Vec<Probe>>,
     pub(super) probed: AtomicUsize,
     forwarded: Mutex<Vec<PathBuf>>,
+    reversed: AtomicUsize,
 }
 
 impl Far for FarHere {
@@ -65,6 +68,15 @@ impl Far for FarHere {
             forwarded.push(local.to_path_buf());
         }
         relay(local, PathBuf::from(socket));
+        Ok(())
+    }
+
+    fn reverse(&self, dir: &str, far: &str, local: &Path) -> anyhow::Result<()> {
+        self.reversed.fetch_add(1, SeqCst);
+        std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
+            .recursive(true)
+            .create(dir)?;
+        relay(Path::new(far), local.to_path_buf());
         Ok(())
     }
 
@@ -125,6 +137,7 @@ pub(super) fn places(dir: &Path, far: Arc<FarHere>) -> (Place, RemotePlace) {
         binary: built_jar().display().to_string(),
         sockets: sockets.display().to_string(),
         forwards: super::super::place::forwards_dir(&place.dirs),
+        mcp: None,
     };
     (place, remote)
 }
@@ -442,4 +455,143 @@ fn ready_and_probe_lines_read_as_the_jar_prints_them() {
     assert_eq!(parse_probe("free").unwrap(), Probe::Free);
     assert_eq!(parse_probe("none").unwrap(), Probe::None);
     assert!(parse_probe("busy").is_err());
+}
+
+/// A stand-in for spyc's loop behind its MCP socket at `socket`: binds every
+/// connection to the pane it names, answers `get_spyc_context` for it, and
+/// hands each command it got to the returned channel.
+pub(super) fn an_mcp_server_at(
+    socket: &Path,
+    ctx: &Path,
+) -> std::sync::mpsc::Receiver<crate::mcp_cmd::McpCommand> {
+    use crate::mcp_cmd::{McpCommand, McpRequest, McpResponse};
+    let (tx, rx) = std::sync::mpsc::channel::<McpRequest>();
+    let (seen_tx, seen_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for McpRequest { command, reply, .. } in rx {
+            let message = match &command {
+                McpCommand::Bind { pane_id, .. } => {
+                    serde_json::json!({"pane": pane_id.is_some(), "project": PROJECT}).to_string()
+                }
+                McpCommand::CallerContext { pane_id, .. } => {
+                    serde_json::json!({"pane": {"id": pane_id, "host": HOST}}).to_string()
+                }
+                _ => "ok".into(),
+            };
+            let _ = seen_tx.send(command);
+            let _ = reply.send(McpResponse::Ok { message });
+        }
+    });
+    crate::mcp::test_support::serve(UnixListener::bind(socket).unwrap(), ctx.to_path_buf(), tx);
+    seen_rx
+}
+
+/// The project [`an_mcp_server_at`] binds every connection to.
+const PROJECT: &str = "0192f0e4-7c3a-7b2e-9a51-3c1d2e4f5a6b";
+
+/// What the far program wrote to `file`, once it has.
+pub(super) fn written(file: &Path) -> String {
+    let mut patience = crate::patience::Patience::new("the far program to write its environment");
+    loop {
+        if let Ok(text) = std::fs::read_to_string(file)
+            && text.ends_with('.')
+        {
+            return text.trim_end_matches('.').to_string();
+        }
+        patience.tick(String::new);
+        std::thread::sleep(LOOK_AGAIN);
+    }
+}
+
+/// A remote tab's program reaches this spyc's MCP through the host's
+/// forward back: its `SPYC_MCP_SOCK` and its jar's `owner_mcp` name the far
+/// end, and an agent there
+/// calls `get_spyc_context` and `report_status` through it, bound to its
+/// tab. One forward back serves every tab of the host.
+#[test]
+fn a_remote_program_reaches_this_spycs_mcp_through_the_forward_back() {
+    let dir = TestDir::new("rm");
+    let far = Arc::new(FarHere::default());
+    let (place, mut at) = places(dir.path(), Arc::clone(&far));
+    let local = dir.path().join("mcp.sock");
+    let ctx = dir.path().join("context.json");
+    std::fs::write(&ctx, "{}").unwrap();
+    let seen = an_mcp_server_at(&local, &ctx);
+    at.mcp = Some(super::super::mcp_back::McpBack::new(local));
+    let said = dir.path().join("said");
+    let script = format!(
+        "printf '%s.' \"$SPYC_MCP_SOCK\" > {}; exec cat",
+        said.display()
+    );
+    let jarred = started(
+        &spec(place.clone(), Some(at.clone()), None),
+        &script,
+        dir.path(),
+    )
+    .unwrap();
+    let jar = jarred.remote.expect("the record");
+    let back = written(&said);
+    let dir_there = super::super::mcp_back::far_dir(&at.sockets);
+    assert_eq!(back, format!("{dir_there}/mcp.sock"), "SPYC_MCP_SOCK");
+    // The jar hears its owner's MCP on the owner's connection, and answers
+    // `describe` on another: either may come first.
+    let mut patience = crate::patience::Patience::new("the far jar to name its owner's MCP");
+    while super::super::owner_mcp(Path::new(&jar.socket)).is_none() {
+        patience.tick(String::new);
+        std::thread::sleep(LOOK_AGAIN);
+    }
+    assert_eq!(
+        super::super::owner_mcp(Path::new(&jar.socket)),
+        Some(PathBuf::from(&back)),
+        "the far jar's owner_mcp"
+    );
+    let mut agent = crate::mcp::test_support::Conn::over(UnixStream::connect(&back).unwrap());
+    agent.initialize(Some("remote-tab"));
+    let context = agent.tool("get_spyc_context", serde_json::json!({}));
+    assert_eq!(context["pane"]["id"], "remote-tab", "{context}");
+    agent.tool("report_status", serde_json::json!({"status": "working"}));
+    let reported = seen.try_iter().any(|c| {
+        matches!(c, crate::mcp_cmd::McpCommand::ReportStatus { pane_id, status, .. }
+            if pane_id.as_deref() == Some("remote-tab") && status == "working")
+    });
+    assert!(
+        reported,
+        "the far agent's report_status never reached the loop"
+    );
+    let other = Spec {
+        name: "fedcba9876543210".into(),
+        ..spec(place, Some(at), None)
+    };
+    let _second = started(&other, "exec cat", dir.path()).unwrap();
+    assert_eq!(far.reversed.load(SeqCst), 1, "a forward back per tab");
+}
+
+/// A far program's environment names the forward back in place of this
+/// spyc's own socket, and no file of this host's.
+#[test]
+fn a_far_programs_environment_names_the_forward_back() {
+    let here = [
+        ("SPYC_MCP_SOCK".to_string(), "/here/mcp.sock".to_string()),
+        ("SPYC_PANE_ID".to_string(), "p1".to_string()),
+        ("SPYC_CONTEXT".to_string(), "/here/ctx.json".to_string()),
+    ];
+    let far = super::super::mcp_back::far_env(&here, Some("/run/u/spyc/mcp-1/mcp.sock"));
+    assert_eq!(
+        far,
+        [
+            ("SPYC_PANE_ID".to_string(), "p1".to_string()),
+            (
+                "SPYC_MCP_SOCK".to_string(),
+                "/run/u/spyc/mcp-1/mcp.sock".to_string()
+            ),
+        ]
+    );
+    let none = super::super::mcp_back::far_env(&here, None);
+    assert_eq!(none, [("SPYC_PANE_ID".to_string(), "p1".to_string())]);
+    let dir = super::super::mcp_back::far_dir("/run/user/1000/spyc/jars/");
+    let id = dir.strip_prefix("/run/user/1000/spyc/mcp-").expect(&dir);
+    assert!(
+        id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit()),
+        "{dir}"
+    );
 }

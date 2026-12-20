@@ -118,6 +118,9 @@ pub enum PromptKind {
     /// key (including Esc) defers the prompt without recording anything.
     HookConsent {
         agent: crate::state::sessions::AgentKind,
+        /// Asked for every agent on this remote host (#2182), wired there by
+        /// its far spyc; `None` asks for `agent` here.
+        host: Option<String>,
     },
     /// A project-local `.spycrc.toml` declares startup tabs this user hasn't
     /// answered for in this exact form (`state::tab_consent`). A centred

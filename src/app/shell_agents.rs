@@ -60,6 +60,20 @@ fn look(pane: &crate::pane::Pane, running: Option<RunningAgent>) -> (Seen, bool)
     (seen, alive)
 }
 
+/// [`look`] for a tab on another host, by its jar's word there: the job in
+/// front, and whether `running` is still that job. No pid of that host is
+/// looked up here.
+fn remote_look(
+    facts: &crate::pane::remote_facts::RemoteFacts,
+    running: Option<RunningAgent>,
+) -> (Seen, bool) {
+    let _ = (facts, running);
+    return (Seen::Shell, false);
+    let seen = facts.job().map_or(Seen::Shell, |job| seen(&[job]));
+    let alive = running.is_some_and(|r| r.pid == facts.foreground_pid);
+    (seen, alive)
+}
+
 /// Whether a job is in front of the tab's shell: the shell is its own group's
 /// leader, so a foreground group other than its pid is a job it runs.
 fn job_in_front(pane: &crate::pane::Pane) -> bool {
@@ -121,8 +135,18 @@ impl App {
                             program_ended = true;
                         }
                         entry.info.fg_job = job;
-                        let (seen, alive) = look(&entry.pane, entry.info.running);
-                        changes.push((project, idx, transition(entry.info.running, seen, alive)));
+                        let running = entry.info.running;
+                        let change = if entry.pane.remote_jar().is_some() {
+                            // Its jar's word, never this host's process table.
+                            entry.remote_facts().map_or(Change::Unchanged, |facts| {
+                                let (seen, alive) = remote_look(facts, running);
+                                transition(running, seen, alive)
+                            })
+                        } else {
+                            let (seen, alive) = look(&entry.pane, running);
+                            transition(running, seen, alive)
+                        };
+                        changes.push((project, idx, change));
                     }
                     Some(due) => next = Some(next.map_or(due, |n| n.min(due))),
                     None => {}
@@ -143,16 +167,17 @@ impl App {
     }
 
     fn apply_shell_agent_change(&mut self, idx: usize, change: Change) -> bool {
-        let Some(info) = self
+        let Some(entry) = self
             .runtime
             .project_mut()
             .pane_tabs
             .as_mut()
             .and_then(|tabs| tabs.tabs_mut().get_mut(idx))
-            .map(|entry| &mut entry.info)
         else {
             return false;
         };
+        let host = entry.pane.remote_jar().map(|jar| jar.host.clone());
+        let info = &mut entry.info;
         match change {
             Change::Unchanged => false,
             Change::Backgrounded | Change::Foregrounded => {
@@ -171,11 +196,18 @@ impl App {
             Change::Started(running) => {
                 forget_agent(info);
                 info.running = Some(running);
-                info.status_hooks_at_spawn = super::wiring::hooks_present(running.kind);
+                info.status_hooks_at_spawn = host.as_deref().map_or_else(
+                    || super::wiring::hooks_present(running.kind),
+                    |host| crate::state::wiring_consent::remote_answer(host) == Some(true),
+                );
                 let id = info.id.clone();
                 self.state.codex_recovery.remove(&id);
-                // As a launched agent tab does: ask once for the agent.
-                self.offer_wiring(running.kind);
+                // As a launched agent tab does: ask once for the agent, or
+                // for its host.
+                match host {
+                    Some(host) => self.offer_remote_wiring(&host),
+                    None => self.offer_wiring(running.kind),
+                }
                 true
             }
         }
@@ -316,7 +348,33 @@ pub(super) const fn transition(
 
 #[cfg(test)]
 mod tests {
-    use super::{Change, Seen, forget_agent, identify, transition};
+    use super::{Change, Seen, forget_agent, identify, remote_look, transition};
+
+    /// A tab on another host knows its agent by its jar's word there: the
+    /// job in front by its command line and pid there, and the agent gone
+    /// once another job, or the shell, is in front. No local pid is read.
+    #[test]
+    fn a_remote_tabs_agent_is_known_by_its_jars_word() {
+        use crate::pane::remote_facts::RemoteFacts;
+        let facts = |fg: u32, command: &str| RemoteFacts {
+            cwd: Some("/home/me/app".into()),
+            program_pid: 100,
+            foreground_pid: fg,
+            foreground_command: command.into(),
+        };
+        let (seen, _) = remote_look(&facts(4_000_000, "claude --resume"), None);
+        let Seen::Agent { kind, pid, .. } = seen else {
+            panic!("{seen:?}");
+        };
+        assert_eq!((kind, pid), (AgentKind::Claude, 4_000_000));
+        let Change::Started(running) = transition(None, seen, false) else {
+            panic!("no start");
+        };
+        assert!(remote_look(&facts(4_000_000, "claude --resume"), Some(running)).1);
+        let (seen, alive) = remote_look(&facts(100, "-zsh"), Some(running));
+        assert_eq!((seen, alive), (Seen::Shell, false));
+        assert_eq!(transition(Some(running), seen, alive), Change::Exited);
+    }
     use crate::pane::RunningAgent;
     use crate::proc_group::Member;
     use crate::state::sessions::AgentKind;

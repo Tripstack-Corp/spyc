@@ -284,6 +284,7 @@ impl App {
                 "pane": pane_project.is_some(),
                 "project": project.to_string(),
                 "context_file": context_file,
+                "remote": pane_id.and_then(|id| self.remote_of_pane(id, project)),
             })
             .to_string(),
         }
@@ -331,6 +332,10 @@ impl App {
     /// the user is browsing. `None` when no live tab has the id.
     fn pane_context(&self, pane_id: &str) -> Option<serde_json::Value> {
         let (tab, entry) = self.runtime.tab_of_pane(pane_id)?;
+        let label = entry.info.label.as_given(AsGiven::PaneContextAnswer);
+        if let Some(jar) = entry.pane.remote_jar() {
+            return Some(self.remote_pane_context((pane_id, tab, json!(&label)), entry, &jar.host));
+        }
         let cwd = entry.live_cwd();
         let worktree_root = super::state::find_repo_root(&cwd);
         let git_branch = worktree_root
@@ -339,11 +344,73 @@ impl App {
         Some(json!({
             "id": pane_id,
             "tab": tab,
-            "label": entry.info.label.as_given(AsGiven::PaneContextAnswer),
+            "label": label,
             "cwd": cwd,
             "worktree_root": worktree_root,
             "git_branch": git_branch,
         }))
+    }
+}
+
+impl App {
+    /// The path map `[remote.hosts.<host>] map` gives in `project`'s config.
+    fn remote_map(
+        &self,
+        project: ProjectId,
+        host: &str,
+    ) -> Option<&crate::config::remote_map::PathMap> {
+        self.state.project(project)?.config.remote_maps.get(host)
+    }
+
+    /// A tab on another host's binding (#2182): its host, and its path map
+    /// as pairs of a root there and a checkout here.
+    fn remote_of_pane(&self, pane_id: &str, project: ProjectId) -> Option<serde_json::Value> {
+        let (_, entry) = self.runtime.tab_of_pane(pane_id)?;
+        let host = &entry.pane.remote_jar()?.host;
+        let map: Vec<serde_json::Value> = self.remote_map(project, host).map_or_default(|m| {
+            m.pairs()
+                .iter()
+                .map(|(there, here)| json!([there, here]))
+                .collect()
+        });
+        Some(json!({"host": host, "map": map}))
+    }
+
+    /// A tab on another host's own context (#2182, owner ruling 63): its host
+    /// and its cwd there, as its jar last said; that cwd's checkout here when
+    /// the host's map has one, with its worktree root and branch; and a label
+    /// saying the rest of the answer is this machine's.
+    fn remote_pane_context(
+        &self,
+        (pane_id, tab, label): (&str, usize, serde_json::Value),
+        entry: &crate::pane::tabs::TabEntry,
+        host: &str,
+    ) -> serde_json::Value {
+        let cwd = entry.remote_facts().and_then(|f| f.cwd.clone());
+        let local_cwd = self
+            .runtime
+            .project_of_pane(pane_id)
+            .and_then(|project| self.remote_map(project, host))
+            .zip(cwd.as_deref())
+            .and_then(|(map, cwd)| map.to_local(cwd));
+        let worktree_root = local_cwd.as_deref().and_then(super::state::find_repo_root);
+        let git_branch = worktree_root
+            .as_deref()
+            .and_then(crate::git::discovery::head_branch);
+        json!({
+            "id": pane_id,
+            "tab": tab,
+            "label": label,
+            "host": host,
+            "cwd": cwd,
+            "local_cwd": local_cwd,
+            "worktree_root": worktree_root,
+            "git_branch": git_branch,
+            "local": format!(
+                "this tab runs on {host}, and host and cwd are there; every other path in this \
+                 answer, local_cwd, worktree_root and git_branch included, is this machine's (local)"
+            ),
+        })
     }
 }
 

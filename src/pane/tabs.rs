@@ -544,6 +544,8 @@ pub struct TabEntry {
     live_cwd_lookup: Option<Receiver<Option<PathBuf>>>,
     /// When we last kicked a refresh — the `LIVE_CWD_TTL` gate.
     live_cwd_kicked_at: Option<std::time::Instant>,
+    /// A tab on another host (#2182): its jar's word on its program there.
+    remote: super::remote_facts::RemoteLook,
     /// Stashed `^a-v` scrollback pager. Holds the whole `PagerView`
     /// (scroll position, search state, visual selection, line buffer
     /// snapshot — everything) while the user is on another tab so a
@@ -650,6 +652,7 @@ impl TabEntry {
             live_cwd_cache: None,
             live_cwd_lookup: None,
             live_cwd_kicked_at: None,
+            remote: super::remote_facts::RemoteLook::new(),
             stashed_scrollback_pager: None,
         }
     }
@@ -665,6 +668,11 @@ impl TabEntry {
         self.live_cwd_cache
             .clone()
             .unwrap_or_else(|| self.info.cwd.clone())
+    }
+
+    /// A tab on another host: its jar's last word on its program there.
+    pub const fn remote_facts(&self) -> Option<&super::remote_facts::RemoteFacts> {
+        self.remote.facts()
     }
 
     /// Record that the child has moved to `cwd`, as a landed refresh would.
@@ -693,14 +701,21 @@ impl TabEntry {
                 Err(TryRecvError::Empty) => {}
             }
         }
+        if let Some(cwd) = self.remote.landed() {
+            self.live_cwd_cache = Some(cwd);
+        }
         let now = std::time::Instant::now();
         let stale = self
             .live_cwd_kicked_at
             .is_none_or(|at| now.duration_since(at) >= LIVE_CWD_TTL);
-        if stale
-            && self.live_cwd_lookup.is_none()
-            && let Some(pid) = self.pane.process_id()
-        {
+        if !stale || self.live_cwd_lookup.is_some() || self.remote.asking() {
+            return;
+        }
+        // A remote tab's pids are another host's: its jar says where it is.
+        if let Some(forward) = self.pane.remote_forward() {
+            self.live_cwd_kicked_at = Some(now);
+            self.remote.ask(forward.to_path_buf());
+        } else if let Some(pid) = self.pane.process_id() {
             self.live_cwd_kicked_at = Some(now);
             let (tx, rx) = mpsc::channel();
             self.live_cwd_lookup = Some(rx);

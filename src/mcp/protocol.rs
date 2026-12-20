@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use crate::mcp_cmd::{McpCommand, McpRequest, McpResponse};
 
 mod control;
+mod own_tab;
 pub(super) use control::{LOOP_DIDNT_ANSWER, RELEASE_METHOD, SHUTDOWN_METHOD, UPGRADE_METHOD};
 
 use super::deadline::{
@@ -101,6 +102,8 @@ pub(super) struct Caller {
     /// Its `initialize` was answered "not run", its pane having left this
     /// spyc as the loop bound it (#2107): the connection closes.
     refused: bool,
+    /// Its tab runs on another host (#2182): what its tools may read.
+    remote: Option<own_tab::RemotePane>,
 }
 
 impl Caller {
@@ -226,6 +229,7 @@ fn bind_to(
     };
     caller.project = bound["project"].as_str().and_then(|p| p.parse().ok());
     caller.context = bound["context_file"].as_str().map(PathBuf::from);
+    caller.remote = own_tab::RemotePane::from_bound(&bound["remote"]);
     let by_cwd = cwd.is_some();
     caller.cwd = cwd;
     let project = bound["project"].as_str().unwrap_or("none");
@@ -490,7 +494,15 @@ pub(super) fn dispatch_for(
         "resources/read" => handle_resources_read(w, &id, &parsed["params"], ctx_path),
         "tools/list" => handle_tools_list(w, &id),
         "tools/call" if closed => send_tool_error(w, &id, PROJECT_CLOSED),
-        "tools/call" => handle_tools_call(w, &id, &parsed["params"], ctx_path, cmd_tx, caller),
+        // SPYC-TRAP(remote-tab-paths-through-the-map): a remote tab's call read here unmapped answers from the wrong machine.
+        "tools/call" => match &caller.remote {
+            Some(pane) => {
+                own_tab::tools_call(w, &id, &parsed["params"], pane, caller, cmd_tx, |out, p| {
+                    handle_tools_call(out, &id, p, ctx_path, cmd_tx, caller)
+                })
+            }
+            None => handle_tools_call(w, &id, &parsed["params"], ctx_path, cmd_tx, caller),
+        },
         "ping" => send_result(w, &id, json!({})),
         super::statusline::METHOD => super::statusline::handle(w, &id, &parsed["params"], cmd_tx),
         BEHIND_METHOD => match cmd_tx.and_then(|tx| ask(tx, McpCommand::Behind)) {
@@ -658,7 +670,7 @@ fn handle_tools_call(
     }
 
     match name {
-        "get_spyc_context" => get_spyc_context(w, id, ctx_path, cmd_tx, caller),
+        "get_spyc_context" => own_tab::get_spyc_context(w, id, ctx_path, cmd_tx, caller),
         "get_file_content" => {
             // Read-only — handled inline, no command channel needed.
             let path_str = args["path"].as_str().unwrap_or("");
@@ -960,40 +972,6 @@ fn handle_tools_call(
             }
         }
         _ => send_tool_error(w, id, &format!("unknown tool: {name}")),
-    }
-}
-
-/// `get_spyc_context`: the caller's project's context file, plus what the loop
-/// says about the caller (`McpCommand::CallerContext`). A connection bound to
-/// no project gets the file alone, as does one the loop doesn't answer.
-fn get_spyc_context(
-    w: &mut impl Write,
-    id: &Value,
-    ctx_path: &Path,
-    cmd_tx: Option<&std::sync::mpsc::Sender<McpRequest>>,
-    caller: &Caller,
-) -> io::Result<()> {
-    let text = read_context_or_empty(ctx_path);
-    let about = cmd_tx.zip(caller.project).and_then(|(tx, project)| {
-        let pane_id = caller.pane_id.clone();
-        ask(tx, McpCommand::CallerContext { pane_id, project })
-    });
-    let text = match about {
-        Some(about) => with_caller(text, about),
-        None => text,
-    };
-    send_tool_result(w, id, &text)
-}
-
-/// The context file's JSON with the caller's `project` and own tab (`pane`)
-/// beside the fields that describe what the user is looking at.
-fn with_caller(context: String, about: Value) -> String {
-    match (serde_json::from_str::<Value>(&context), about) {
-        (Ok(Value::Object(mut map)), Value::Object(about)) => {
-            map.extend(about);
-            Value::Object(map).to_string()
-        }
-        _ => context,
     }
 }
 
