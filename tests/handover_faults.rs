@@ -37,6 +37,9 @@ mod panics;
 #[path = "handover_faults/on_disk.rs"]
 mod on_disk;
 
+#[path = "handover_faults/own_start.rs"]
+mod own_start;
+
 #[path = "handover_faults/detach_window.rs"]
 mod detach_window;
 
