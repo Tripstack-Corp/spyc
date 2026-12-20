@@ -434,7 +434,9 @@ impl App {
 /// Remove the SSH-agent links in `links` whose tabs are gone
 /// (`pane::ssh_agent::remove_gone`): each whose jar, in `place` (this
 /// user's when `None`), is gone on its lock's evidence, the link older than
-/// a jar takes to start, so a tab another spyc is starting keeps its own.
+/// a jar takes to start, so a tab another spyc is starting keeps its own:
+/// `ssh_agent::point` makes a tab's link anew each time it is given, so a
+/// restarted or restored tab's link is as young as its start.
 fn remove_gone_links(links: &Path, place: Option<&crate::pane::jar::Place>) {
     use crate::pane::jar::place::{SocketState, socket_state, this_users_sockets};
     let sockets = place.map_or_else(this_users_sockets, |p| p.sockets().to_path_buf());

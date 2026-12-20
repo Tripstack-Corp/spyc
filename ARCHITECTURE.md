@@ -3169,7 +3169,9 @@ a 3.0.0 spyc started may run:
   moved would leave a running program's `git push` with no agent. A link
   too long for a socket's path never reached an agent, so its shorter name
   moves no working link. The link goes when its tab closes, and once a
-  spyc's start settles when its tab's jar is gone.
+  spyc's start settles when its tab's jar is gone and the link is older
+  than a jar takes to start. A link is made anew each time a tab is given
+  it, so a restarted or restored tab's is as young as its start.
 - **`SPYC_PANE_ID`** (`src/app/pane_tabs.rs`): the tab's id, which a
   restore, a handover, an upgrade and a project's move keep. A later spyc
   binds a connection whose `initialize` names it to that tab, and counts a
