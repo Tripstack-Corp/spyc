@@ -42,8 +42,6 @@ impl PathMap {
     /// deepest root that holds it. `None` outside every root, or for a path
     /// that climbs with `..`.
     pub fn to_local(&self, there: &str) -> Option<PathBuf> {
-        let _ = there;
-        return None;
         self.0
             .iter()
             .filter_map(|(root, here)| {
@@ -56,8 +54,6 @@ impl PathMap {
     /// `here`, a path on this machine, as the same file on the host:
     /// through the deepest checkout that holds it.
     pub fn to_remote(&self, here: &Path) -> Option<String> {
-        let _ = here;
-        return None;
         self.0
             .iter()
             .filter_map(|(root, local)| Some((local, join(Path::new(root), &under(here, local)?))))
