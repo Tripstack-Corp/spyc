@@ -245,6 +245,8 @@ struct JarredLaunch {
     /// (`crate::pane::Launch::shell`).
     shell: Option<String>,
     ssh_agent: Option<std::path::PathBuf>,
+    /// The host a new remote tab starts on (#2182); `None` here.
+    on: Option<jar::remote::OnHost>,
 }
 
 impl JarredLaunch {
@@ -304,10 +306,12 @@ impl JarredLaunch {
                 } else if let Some((socket, facts)) = lost {
                     left_unseen(program, facts.told_to_end, Some(socket.as_path()))?;
                 }
-                Some(
-                    jar::spec_for(place.clone(), tab, restoring.as_deref())?
-                        .watched(Some(watch.clone())),
-                )
+                let spec = jar::spec_for(place.clone(), tab, restoring.as_deref())?;
+                let spec = match &self.on {
+                    Some(on) if restoring.is_none() => spec.on_host(on)?,
+                    _ => spec,
+                };
+                Some(spec.watched(Some(watch.clone())))
             }
             Taking::Native(old, ..) => {
                 if end_replaced(old)? {
@@ -376,6 +380,7 @@ impl JarredLaunch {
             project_env: launch.project_env.to_vec(),
             shell: launch.shell.map(str::to_owned),
             ssh_agent: launch.ssh_agent.map(Path::to_path_buf),
+            on: None,
         }
     }
 }
@@ -391,9 +396,17 @@ impl App {
         jars: bool,
         tab: &str,
         record: Record,
+        on: Option<&jar::remote::OnHost>,
         wake: crate::pane::PaneWake,
     ) -> anyhow::Result<Pane> {
         let jarred = jars && !self.runtime.jarless.chosen;
+        if let Some(on) = on {
+            anyhow::ensure!(
+                jarred,
+                "a tab on {} runs in a jar, and this spyc runs its tabs without one",
+                on.host
+            );
+        }
         // SPYC-TRAP(jar-never-twice): the jar the record names, asked before
         // any program starts.
         let held = jar::held(record.socket(), record.process())
@@ -411,7 +424,10 @@ impl App {
         {
             return Pane::standing_in(left, false, size, wake);
         }
-        let owned = JarredLaunch::from(&launch);
+        let owned = JarredLaunch {
+            on: on.cloned(),
+            ..JarredLaunch::from(&launch)
+        };
         let taking = match (jarred, held, record) {
             (false, None, _) => {
                 if let Record::Lost(socket, facts) = record
@@ -540,6 +556,7 @@ impl App {
             project_env: Vec::new(),
             shell: None,
             ssh_agent: None,
+            on: None,
         };
         // A remote tab's jar is taken back on its host; its pids are that
         // host's, never read here.
@@ -919,7 +936,7 @@ impl App {
         hint: Option<crate::state::sessions::AgentKind>,
     ) -> bool {
         let record = restoring.map_or(Record::None, Record::Restoring);
-        self.spawn_tab_for(cmd, cwd, slot, home, record, hint, StartEnv::Project)
+        self.spawn_tab_for(cmd, cwd, slot, home, record, hint, StartEnv::Project, None)
     }
 }
 

@@ -123,14 +123,16 @@ pub fn of_master(master: &Arc<crate::remote::ssh::Master>) -> Option<McpBack> {
     let local = crate::mcp::socket_path()?;
     let mut backs = BACKS.lock().unwrap_or_else(PoisonError::into_inner);
     backs.retain(|(m, _)| m.strong_count() > 0);
-    if let Some((_, back)) = backs
+    let found = backs
         .iter()
         .find(|(m, _)| std::ptr::eq(m.as_ptr(), Arc::as_ptr(master)))
-    {
-        return Some(back.clone());
-    }
-    let back = McpBack::new(local);
-    backs.push((Arc::downgrade(master), back.clone()));
+        .map(|(_, back)| back.clone());
+    let back = found.unwrap_or_else(|| {
+        let back = McpBack::new(local);
+        backs.push((Arc::downgrade(master), back.clone()));
+        back
+    });
+    drop(backs);
     Some(back)
 }
 

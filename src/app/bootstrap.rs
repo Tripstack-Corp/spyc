@@ -334,6 +334,9 @@ impl App {
         // fleet at launch, or the consent prompt a project-local list needs
         // first (`startup_tabs`). Precedence: restore > an approved project
         // list > the user's list > single-tab-on-demand.
+        // The hosts `[remote.hosts]` names, for the remote tabs a restore or
+        // the startup list opens (#2182).
+        app.offer_remote_hosts();
         app.start_startup_tabs(resume || restores_own);
         app.runtime.started_from = super::detach::BinaryStamp::installed();
         app.runtime.sessions_dir = Some(sessions_dir);

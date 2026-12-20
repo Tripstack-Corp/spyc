@@ -240,7 +240,8 @@ impl App {
                 }),
         };
         // A tab starts again in the environment it first had (#1848).
-        let spawned = self.spawn_tab_for(cmd, cwd, slot, home.as_deref(), record, hint, start);
+        let spawned =
+            self.spawn_tab_for(cmd, cwd, slot, home.as_deref(), record, hint, start, None);
         // The same command again, so the same Claude home until it reports,
         // and built by whoever built it before (#1848).
         if spawned
@@ -283,7 +284,8 @@ impl App {
 
     /// [`Self::spawn_pane_tab`], asking first the jar `record` names, in the
     /// environment `start` names (#1848,
-    /// `session_restore::shell_tab::start_env`). The tab keeps it.
+    /// `session_restore::shell_tab::start_env`). The tab keeps it. With `on`,
+    /// a new tab on that host (#2182), its command run by the host's `/bin/sh`.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn spawn_tab_for(
         &mut self,
@@ -294,6 +296,7 @@ impl App {
         record: Record,
         hint: Option<crate::state::sessions::AgentKind>,
         start: StartEnv,
+        on: Option<&crate::pane::jar::remote::OnHost>,
     ) -> bool {
         // A new pane is meant to be used — if the file list is zoomed (the
         // pane is collapsed to its tab bar), reveal the split so the pane
@@ -364,6 +367,13 @@ impl App {
         let context_path = self.view.project().context_path.clone();
         let ssh_agent = self.tab_ssh_agent(&pane_id);
         let (project_env, wrapper) = self.start_env_of(&info.start_env);
+        // This machine's `$SHELL` may not be there: the host's `/bin/sh` is.
+        let far = on.is_some() || record.restoring().is_some_and(|s| s.remote.is_some());
+        let wrapper = if far {
+            Some("/bin/sh".to_string())
+        } else {
+            wrapper
+        };
         let launch = crate::pane::Launch {
             command: &command,
             rows,
@@ -386,7 +396,7 @@ impl App {
             },
             forget: crate::pane::earlier::Forget::default(),
         };
-        match self.launch_tab_pane(launch, jars, &pane_id, record, wake) {
+        match self.launch_tab_pane(launch, jars, &pane_id, record, on, wake) {
             Ok(p) => {
                 if kind == crate::state::sessions::AgentKind::Codex {
                     info.codex_home = home.map(std::path::Path::to_path_buf).or_else(|| {

@@ -104,6 +104,11 @@ pub(super) fn consent_lines(question: &str, tabs: &[PaneTabConfig], width: usize
     rows.push(String::new());
     for tab in tabs {
         let mut text = shown(&tab.command);
+        if let Some(host) = &tab.host {
+            text.push_str("   (on ");
+            text.push_str(&shown(host));
+            text.push(')');
+        }
         if let Some(cwd) = &tab.cwd {
             text.push_str("   (in ");
             text.push_str(&shown(&cwd.to_string_lossy()));
@@ -227,6 +232,19 @@ impl App {
         let mut opened = 0usize;
         let mut bad_cwds = Vec::new();
         for tab in tabs {
+            if let Some(host) = &tab.host {
+                let cwd = tab.cwd.as_ref().map(|c| c.display().to_string());
+                if self.open_remote_tab(host, &tab.command, cwd) {
+                    opened += 1;
+                    if let Some(label) = &tab.label
+                        && let Some(pane_tabs) = self.runtime.project_mut().pane_tabs.as_mut()
+                        && let Some(entry) = pane_tabs.tabs_mut().last_mut()
+                    {
+                        entry.info.relabel(label);
+                    }
+                }
+                continue;
+            }
             let cwd = match &tab.cwd {
                 Some(p) => {
                     let expanded = if let Ok(stripped) = p.strip_prefix("~") {
@@ -311,6 +329,7 @@ mod app_tests {
         commands
             .iter()
             .map(|c| PaneTabConfig {
+                host: None,
                 command: (*c).to_string(),
                 cwd: None,
                 label: None,
@@ -370,6 +389,7 @@ mod app_tests {
             let gone = tmp.path().join("gone");
             let mut app = App::test_app(tmp.path().to_path_buf());
             let tab = PaneTabConfig {
+                host: None,
                 command: "cat".to_owned(),
                 cwd: Some(gone),
                 label: None,
@@ -398,6 +418,7 @@ mod app_tests {
             assert!(gone.as_os_str().len() >= 120, "premise: a deep path");
             let mut app = App::test_app(tmp.path().to_path_buf());
             let tab = PaneTabConfig {
+                host: None,
                 command: "cat".to_owned(),
                 cwd: Some(gone),
                 label: None,
@@ -618,6 +639,7 @@ mod tests {
 
     fn tab(command: &str, cwd: Option<&str>) -> PaneTabConfig {
         PaneTabConfig {
+            host: None,
             command: command.to_string(),
             cwd: cwd.map(std::path::PathBuf::from),
             label: None,

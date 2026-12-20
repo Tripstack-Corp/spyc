@@ -418,7 +418,7 @@ impl App {
         let lost = self.lost_jar_of(tab_idx);
         between_read_and_start(replaced.as_ref().map(|(s, _)| s.as_path()));
         let record = Record::replacing(replaced.as_ref(), lost.as_ref());
-        match self.launch_tab_pane(launch, jars, &pane_id, record, wake) {
+        match self.launch_tab_pane(launch, jars, &pane_id, record, None, wake) {
             Ok(p) => {
                 super::pane_starts::note_codex_launch(&mut info, home, &p, cmd, cwd);
                 let entry = TabEntry::new(p, info);

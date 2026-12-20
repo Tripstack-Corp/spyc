@@ -548,6 +548,7 @@ fn startup_tabs_from(
         (Some(cmds), None) => cmds
             .into_iter()
             .map(|command| PaneTabConfig {
+                host: None,
                 command,
                 cwd: None,
                 label: None,
@@ -558,6 +559,7 @@ fn startup_tabs_from(
             .into_iter()
             .map(|e| {
                 Ok(PaneTabConfig {
+                    host: e.host,
                     agent: e.agent.map(|name| agent_named(&name, source)).transpose()?,
                     command: e.command,
                     cwd: e.cwd,

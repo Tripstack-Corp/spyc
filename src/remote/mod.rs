@@ -51,14 +51,26 @@ impl Via {
     /// readied is kept in `hosts` with how it was connected, so a remote tab
     /// that loses it can connect it again ([`Hosts::reconnect`]).
     pub fn connect(self, hosts: &'static Hosts, name: &str, alias: &str) -> Result<Ready, Failure> {
-        let (host, at) = (name.to_string(), alias.to_string());
-        let again: ssh::Again =
-            Arc::new(move || connect(hosts, &self.ssh, &host, &at, &*self.sources));
+        let again = self.again(hosts, name, alias);
         let readied = again();
         if readied.is_ok() {
             hosts.note_again(name, again);
         }
         readied
+    }
+
+    /// Keep host `name` at `alias` in `hosts` as one spyc may connect when
+    /// a remote tab needs it (`[[pane.tab]] host`, `:tab @`, a restored
+    /// tab), unless `hosts` knows it already.
+    pub fn offer(self, hosts: &'static Hosts, name: &str, alias: &str) {
+        if !hosts.knows(name) {
+            hosts.note_again(name, self.again(hosts, name, alias));
+        }
+    }
+
+    fn again(self, hosts: &'static Hosts, name: &str, alias: &str) -> ssh::Again {
+        let (host, at) = (name.to_string(), alias.to_string());
+        Arc::new(move || connect(hosts, &self.ssh, &host, &at, &*self.sources))
     }
 }
 

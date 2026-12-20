@@ -154,7 +154,11 @@ pub(super) fn spec(place: Place, at: Option<RemotePlace>, saved: Option<SavedRem
         replay_from: None,
         exit_linger: None,
         watch: None,
-        remote: Some(Box::new(Remote { place: at, saved })),
+        remote: Some(Box::new(Remote {
+            place: at,
+            saved,
+            cwd: None,
+        })),
     }
 }
 

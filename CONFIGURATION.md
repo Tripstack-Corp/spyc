@@ -103,7 +103,7 @@ intraline = "char"             # intra-line highlight granularity: "char" | "wor
 confirm = true                 # y/N prompt before R / dd; false = yolo (still recoverable in the graveyard)
 
 [remote.hosts]
-buildbox = "buildbox"          # a host for `:remote connect`: its name, then its ssh alias (your own files only)
+buildbox = "buildbox"          # a host for remote tabs: its name, then its ssh alias (your own files only)
 
 [ui]
 menu_hints = "fade"            # a clicked menu row names its key: "fade" (until learned), "always", or "off"
@@ -317,9 +317,10 @@ over the config key if both are set, matching how other spyc envs layer over
 static config. Only your own files may set `command`: a repo's is ignored with
 a warning, since it would run the repo's command on a keypress.
 
-## Remote checkouts — `[remote.hosts.<name>] map`
+## Remote hosts — `[remote.hosts]`
 
-A remote tab's checkouts here, for its agent's search and git tools:
+The hosts `:remote connect`, `:tab @<host>` and a `[[pane.tab]] host` run
+tabs on, and each one's `map` of checkouts here:
 [`docs/config/remote.md`](docs/config/remote.md).
 
 ## Notifications — `[notify]`

@@ -52,6 +52,7 @@ impl App {
             super::pane_starts::Record::Restoring(restoring),
             tab.agent_hint,
             start,
+            None,
         )
     }
 

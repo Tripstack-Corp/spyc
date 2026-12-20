@@ -78,11 +78,21 @@ impl RemoteJar {
 }
 
 /// A spec's remote side: the host its jar runs on, when spyc has a
-/// connection to it, and the saved jar a restore takes back.
+/// connection to it, the saved jar a restore takes back, and the far
+/// directory a new jar's program starts in (`None`: the far side's home).
 #[derive(Debug, Clone, Default)]
 pub struct Remote {
     pub place: Option<RemotePlace>,
     pub saved: Option<SavedRemote>,
+    pub cwd: Option<String>,
+}
+
+/// A new tab's host, as `[remote.hosts]` names it, and the far directory
+/// its program starts in (`None`: the far side's home).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OnHost {
+    pub host: String,
+    pub cwd: Option<String>,
 }
 
 /// What a host says of a far jar's lock (`spyc-jar probe`).
@@ -377,7 +387,7 @@ impl Far for Link {
 fn forwarded(link: &Link, kind: &str, spec: &OsStr, what: &str) -> anyhow::Result<()> {
     // ssh splits a forward's two ends at a colon: one more is a third end.
     anyhow::ensure!(
-        spec.as_encoded_bytes().iter().filter(|b| **b == b':').count() == 1,
+        spec.to_string_lossy().matches(':').count() == 1,
         "a socket path with a colon can't be forwarded: {}",
         spec.display()
     );
@@ -397,11 +407,11 @@ pub(super) fn spawn(
     spec: &Spec,
     remote: &Remote,
     argv: &[String],
-    cwd: &Path,
     size: (u16, u16),
     env: &[(String, String)],
 ) -> anyhow::Result<Jarred> {
     let fallback = spec.place.socket(&spec.name);
+    let cwd = remote.cwd.as_deref();
     if let Some(saved) = &remote.saved {
         let Some(jar) = RemoteJar::from_saved(saved) else {
             return Ok(stand_in(&fallback, saved, &unreadable(), size));
@@ -454,6 +464,7 @@ pub(super) fn restoring(mut spec: Spec, saved: &crate::state::sessions::SavedTab
     spec.remote = Some(Box::new(Remote {
         place: spec.remote.take().and_then(|r| r.place),
         saved: saved.remote.clone(),
+        cwd: None,
     }));
     spec
 }
@@ -492,8 +503,27 @@ impl Spec {
         self.remote = Some(Box::new(Remote {
             place: None,
             saved: Some(jar.saved()),
+            cwd: None,
         }));
         self
+    }
+
+    /// This spec for a new tab on `on`'s host: its jar starts there, spyc
+    /// connecting the host first when it has no connection to it now.
+    pub fn on_host(mut self, on: &OnHost) -> anyhow::Result<Self> {
+        let known = host(&on.host).with_context(|| {
+            format!("spyc has no host named {} in [remote.hosts]", on.host)
+        })?;
+        let at = match known.place() {
+            Some(at) => at,
+            None => known.reconnect()?,
+        };
+        self.remote = Some(Box::new(Remote {
+            place: Some(at),
+            saved: None,
+            cwd: on.cwd.clone(),
+        }));
+        Ok(self)
     }
 }
 
@@ -529,7 +559,7 @@ fn start(
     spec: &Spec,
     at: &RemotePlace,
     argv: &[String],
-    cwd: &Path,
+    cwd: Option<&str>,
     (rows, cols): (u16, u16),
     env: &[(String, String)],
 ) -> anyhow::Result<Jarred> {
@@ -548,7 +578,7 @@ fn start(
     let mut input = spyc_jar::cli::Start {
         token: token.clone(),
         socket: PathBuf::from(&socket),
-        cwd: Some(cwd.to_path_buf()),
+        cwd: cwd.map(PathBuf::from),
         rows,
         cols,
         hold: Some(place.hold),
@@ -769,7 +799,7 @@ mod tests;
 
 #[cfg(test)]
 #[path = "remote_ssh_tests.rs"]
-mod ssh_tests;
+pub(crate) mod ssh_tests;
 
 #[cfg(test)]
 #[path = "remote_live_tests.rs"]

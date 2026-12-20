@@ -27,6 +27,24 @@ pub struct RemoteLanded {
     pub outcome: Result<Ready, Failure>,
 }
 
+/// `:tab @<host> [command]`: a new tab whose program runs on `host`
+/// (#2182), in the far side's home; with no command, the host's `$SHELL`.
+pub(super) fn cmd_tab(app: &mut App, args: &str) -> Vec<Effect> {
+    let Some(rest) = args.trim().strip_prefix('@') else {
+        app.state.flash_error("usage: :tab @<host> [command]");
+        return Vec::new();
+    };
+    let (host, command) = rest
+        .split_once(char::is_whitespace)
+        .map_or((rest, ""), |(host, command)| (host, command.trim()));
+    if host.is_empty() {
+        app.state.flash_error("usage: :tab @<host> [command]");
+        return Vec::new();
+    }
+    app.open_remote_tab(host, command, None);
+    Vec::new()
+}
+
 /// `:remote connect <name>`.
 pub(super) fn cmd_remote(app: &mut App, args: &str) -> Vec<Effect> {
     let words: Vec<&str> = args.split_whitespace().collect();
@@ -117,6 +135,57 @@ impl App {
         match outcome {
             Ok(ready) => self.state.flash_info(ready_line(&name, &ready)),
             Err(failure) => self.state.flash_error(format!("remote {name}: {failure}")),
+        }
+    }
+
+    /// Open a tab running `command` on `host`, in its far directory `cwd`
+    /// (`None`: the far side's home); an empty command is the host's
+    /// `$SHELL`. spyc connects the host first when it has no connection to
+    /// it. Whether a tab opened.
+    pub(super) fn open_remote_tab(&mut self, host: &str, command: &str, cwd: Option<String>) -> bool {
+        if !self
+            .state
+            .active_project()
+            .config
+            .remote
+            .hosts
+            .contains_key(host)
+        {
+            self.state
+                .flash_error(format!("remote: no host named {host} in [remote.hosts]"));
+            return false;
+        }
+        self.offer_remote_hosts();
+        let command = if command.is_empty() {
+            "\"$SHELL\" -l"
+        } else {
+            command
+        };
+        let on = crate::pane::jar::remote::OnHost {
+            host: host.to_string(),
+            cwd,
+        };
+        let here = self.state.default_pane_cwd();
+        self.spawn_tab_for(
+            command,
+            &here,
+            super::pane_tabs::TabSlot::Append,
+            None,
+            super::pane_starts::Record::None,
+            None,
+            crate::pane::tabs::StartEnv::Project,
+            Some(&on),
+        )
+    }
+
+    /// Keep every host `[remote.hosts]` names as one spyc may connect when a
+    /// tab needs it: a remote tab `spyc -r` takes back, or a new one.
+    pub(super) fn offer_remote_hosts(&self) {
+        let via = self.runtime.project().remote_via.clone();
+        for (name, alias) in &self.state.active_project().config.remote.hosts {
+            via.clone()
+                .unwrap_or_else(Via::system)
+                .offer(crate::remote::ssh::hosts(), name, alias);
         }
     }
 

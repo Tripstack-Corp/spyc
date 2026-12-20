@@ -695,7 +695,7 @@ pub fn spawn(
     let place = &spec.place;
     place.prepare().context("no place for the tab's jar")?;
     if let Some(remote) = spec.remote.as_deref() {
-        return remote::spawn(spec, remote, argv, cwd, (rows, cols), env);
+        return remote::spawn(spec, remote, argv, (rows, cols), env);
     }
     sweep_once(place);
     if let Some(at) = held(spec.adopt.as_deref(), spec.adopt_process)

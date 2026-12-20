@@ -145,6 +145,7 @@ pub const COMMAND_TABLE: &[CommandSpec] = &[
     pure("startdir"),
     app("startup-tabs", App::cmd_startup_tabs),
     app("stderr", stderr_log::cmd_stderr),
+    app("tab", remote_host::cmd_tab),
     app("task", commands::cmd_task),
     app("task-to-pane", commands::cmd_task_to_pane),
     app("undo", commands::cmd_undo),

@@ -252,6 +252,7 @@ rectangular selection.
 | `Space m` | The make menu: the targets of the Makefile under the cursor, or in the column's directory; a row runs one as a `!` capture (`^a Space m` from the pane) |
 | `:make [target…]` | Run Makefile targets as a `!` capture from the column's directory, each word its own argument (`:make check V=1`); bare, open the make menu |
 | `:remote connect <host>` | Connect to a host named in `[remote.hosts]` and put this build there when it isn't; the status line says how it went |
+| `:tab @<host> [command]` | Open a tab whose program runs on that host (your login shell there with no command), connecting first when spyc isn't |
 | `:` | Command line (`:cd`, `:sort`, `:limit`, `:grep`, `:fg`, `:task`, `:q`) |
 
 `%` in any command expands to the current selection, relative to the directory the command runs in (`./%` runs the selected script); anything outside it stays absolute. `%%` is a literal `%`: `!printf '%%s\n' %` prints each selected name.

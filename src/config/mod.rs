@@ -329,6 +329,9 @@ pub struct ProjectTabs {
 /// command: the tab is then that agent's, but spyc never edits its command.
 #[derive(Debug, Clone)]
 pub struct PaneTabConfig {
+    /// The `[remote.hosts]` host the tab runs on (#2182); its `cwd` is
+    /// then a directory there.
+    pub host: Option<String>,
     pub command: String,
     pub cwd: Option<PathBuf>,
     pub label: Option<String>,
@@ -412,6 +415,8 @@ struct FilePane {
 #[derive(Debug, Deserialize)]
 struct FilePaneTab {
     command: String,
+    #[serde(default)]
+    host: Option<String>,
     #[serde(default)]
     cwd: Option<PathBuf>,
     #[serde(default)]
