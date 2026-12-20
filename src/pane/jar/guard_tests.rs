@@ -526,7 +526,6 @@ fn jar_source(file: &str) -> String {
 /// the table outwaits the jar. A new published `Duration` fails this until
 /// it has a row or is named here as one the table leaves out.
 #[test]
-#[ignore = "red until the owner's text for the limits table (ruling 70): it says 17 s and 48 s, the jar keeps 15 s and 76 s (#2091)"]
 fn the_protocols_limits_table_gives_the_jars_limits() {
     use spyc_jar::limits;
     const NOT_TABLED: [&str; 1] = ["SHORTEST_WAIT"];
