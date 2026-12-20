@@ -1208,8 +1208,11 @@ struct EndTabJar(PathBuf);
 impl EndTabJar {
     fn end(&self) {
         let pid = |key| described(&self.0, key).and_then(|p| p.parse().ok());
+        // By its pid as well as its group: a program its `pty-child` hasn't
+        // yet made lead a group is in the jar's (#2201).
         if let Some(p) = pid("program_pid").and_then(rustix::process::Pid::from_raw) {
             let _ = rustix::process::kill_process_group(p, rustix::process::Signal::KILL);
+            let _ = rustix::process::kill_process(p, rustix::process::Signal::KILL);
         }
         if let Some(jar) = pid("pid").and_then(rustix::process::Pid::from_raw) {
             let _ = rustix::process::kill_process(jar, rustix::process::Signal::KILL);
@@ -1329,12 +1332,12 @@ fn spyc_attach_names_spyc_r_while_a_saved_sessions_tab_still_runs() {
     });
 
     // Its program ended, the jar lingers with the exit: nothing runs.
+    // By its pid, which reaches it however far its start has come, and its
+    // group, which holds what it started once it leads one (#2264).
     let program: i32 = described(&tab.0, "program_pid").unwrap().parse().unwrap();
-    rustix::process::kill_process_group(
-        rustix::process::Pid::from_raw(program).unwrap(),
-        rustix::process::Signal::KILL,
-    )
-    .unwrap();
+    let program = rustix::process::Pid::from_raw(program).unwrap();
+    rustix::process::kill_process(program, rustix::process::Signal::KILL).unwrap();
+    let _ = rustix::process::kill_process_group(program, rustix::process::Signal::KILL);
     eventually("the jar has its program's exit", || {
         described(&tab.0, "exit").is_some()
     });
