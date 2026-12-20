@@ -411,12 +411,14 @@ impl TranscriptDoc {
     }
 
     /// Insert `lines` before line `at`, moving the diagrams at or below it
-    /// down with their lines.
+    /// down with their lines and growing one that holds it.
     pub fn insert_lines(&mut self, at: usize, lines: Vec<ratatui::text::Line<'static>>) {
         let n = lines.len();
         for block in &mut self.mermaid_blocks {
             if block.line_range.start >= at {
                 block.line_range = block.line_range.start + n..block.line_range.end + n;
+            } else if block.line_range.end > at {
+                block.line_range.end += n;
             }
         }
         self.lines.splice(at..at, lines);
@@ -443,7 +445,8 @@ impl TranscriptDoc {
 /// `last_was_blank` to whether the rendered block ended on a blank
 /// line, so the caller's inter-turn spacing stays single-blank.
 /// `width` is the pager body-width hint (cells) for prose/table reflow;
-/// `None` falls back to the renderer's default. Empty bodies are a
+/// `None` falls back to the renderer's default; the first row leaves
+/// `reserve` columns free for the block's time. Empty bodies are a
 /// no-op. Shared by the claude / codex / agy transcript renderers — the
 /// only structured-conversation lines that are Markdown source (user
 /// prompts and tool calls stay plain, agent-styled).
@@ -453,6 +456,7 @@ pub fn push_agent_markdown(
     body: &str,
     theme: &crate::ui::theme::Theme,
     width: Option<usize>,
+    reserve: usize,
 ) {
     if body.is_empty() {
         return;
@@ -460,7 +464,9 @@ pub fn push_agent_markdown(
     if !*last_was_blank {
         out.lines.push(ratatui::text::Line::from(""));
     }
-    out.append(crate::ui::markdown::render_doc(body, theme, width));
+    out.append(crate::ui::markdown::render_doc_reserving(
+        body, theme, width, reserve,
+    ));
     *last_was_blank = out
         .lines
         .last()

@@ -69,6 +69,23 @@ pub fn word_wrap_ranges(text: &str, width: usize) -> Vec<(usize, usize)> {
     ranges
 }
 
+/// [`word_wrap_ranges`] with the first row `first` columns wide and each
+/// later row `rest`: the rows of a line that must leave room at the end of
+/// its first row, as a transcript's time does.
+pub fn word_wrap_ranges_first(text: &str, first: usize, rest: usize) -> Vec<(usize, usize)> {
+    let mut ranges = word_wrap_ranges(text, first);
+    let Some(&(next, _)) = ranges.get(1) else {
+        return ranges;
+    };
+    ranges.truncate(1);
+    ranges.extend(
+        word_wrap_ranges(&text[next..], rest)
+            .into_iter()
+            .map(|(start, end)| (start + next, end + next)),
+    );
+    ranges
+}
+
 /// Walk back from `end` past trailing ASCII spaces. Used so wrap
 /// boundaries don't carry visible trailing whitespace into yanked
 /// text or the rendered display.

@@ -5,48 +5,75 @@
 //!
 //! The claude, codex and agy renderers mark each message as they push it, so
 //! the times are worked out on their worker thread with the rest of the view.
+//!
+//! The view wraps at its width, so a time that took its line past it would
+//! wrap onto a row of its own. A renderer asks [`TranscriptTimes::reserve`]
+//! for the columns to leave free at the end of a reply's first row, and
+//! [`TranscriptTimes::mark`] re-wraps any other line the time wouldn't fit.
 
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
+use unicode_width::UnicodeWidthStr;
 
 use crate::state::TranscriptDoc;
 use crate::ui::theme::Theme;
+
+/// Columns a time takes at the end of its line: `  HH:MM`.
+pub const TIME_COLS: usize = 7;
 
 /// The times shown so far in one transcript view, and how to show the next.
 pub struct TranscriptTimes {
     tz: TimeZone,
     style: Style,
+    /// The width the view wraps at, when known.
+    width: Option<usize>,
     /// The local minute last shown.
     shown: Option<DateTime>,
 }
 
 impl TranscriptTimes {
-    /// Times in `tz`, muted in the theme's grey.
-    pub fn new(tz: &TimeZone, theme: &Theme) -> Self {
+    /// Times in `tz`, muted in the theme's grey, for a view that wraps at
+    /// `width`.
+    pub fn new(tz: &TimeZone, theme: &Theme, width: Option<usize>) -> Self {
         Self {
             tz: tz.clone(),
             // status_suffix's grey, not Modifier::DIM, as the views' other
             // muted lines: DIM over it is near-invisible on dark backgrounds.
             style: Style::default().fg(theme.status_suffix),
+            width,
             shown: None,
         }
+    }
+
+    /// The columns a message written at `at` needs at the end of its first
+    /// line for its time: [`TIME_COLS`] when it will show one, else 0.
+    pub fn reserve(&self, at: Option<&str>) -> usize {
+        if self.minute_to_show(at).is_some() {
+            TIME_COLS
+        } else {
+            0
+        }
+    }
+
+    /// The minute to show for a message written at `at`: `None` when `at` is
+    /// no time or is in the minute last shown.
+    fn minute_to_show(&self, at: Option<&str>) -> Option<DateTime> {
+        at.and_then(|at| self.local_minute(at))
+            .filter(|&minute| self.shown != Some(minute))
     }
 
     /// Mark the message whose lines begin at `first` in `out` with `at`, the
     /// time its record carries (RFC 3339, or a zoneless UTC time). Does nothing
     /// when the message pushed no line or `at` is no time.
     pub fn mark(&mut self, out: &mut TranscriptDoc, first: usize, at: Option<&str>) {
-        let Some(minute) = at.and_then(|at| self.local_minute(at)) else {
+        let Some(minute) = self.minute_to_show(at) else {
             return;
         };
         let Some(mut line) = (first..out.lines.len()).find(|&i| !is_blank(&out.lines[i])) else {
             return;
         };
-        if self.shown == Some(minute) {
-            return;
-        }
         if self.shown.map(DateTime::date) != Some(minute.date()) {
             let mut date = Vec::with_capacity(3);
             if line > 0 && !is_blank(&out.lines[line - 1]) {
@@ -61,11 +88,47 @@ impl TranscriptTimes {
             out.insert_lines(line, date);
             line += added;
         }
+        self.make_room(out, line);
         out.lines[line].spans.push(Span::styled(
             minute.strftime("  %H:%M").to_string(),
             self.style,
         ));
         self.shown = Some(minute);
+    }
+
+    /// Re-wrap line `i` of `out` when a time at its end would take it past
+    /// the width: its first row [`TIME_COLS`] narrower, the rest hanging
+    /// under its text after any leading glyph (`❯ `, `⚙ `, `• `).
+    fn make_room(&self, out: &mut TranscriptDoc, i: usize) {
+        let Some(width) = self.width else {
+            return;
+        };
+        let line = &out.lines[i];
+        if line.width() + TIME_COLS <= width {
+            return;
+        }
+        let plain: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+        let indent = plain
+            .find(char::is_alphanumeric)
+            .map_or(0, |at| plain[..at].width())
+            .min(width / 2);
+        let ranges = crate::ui::wrap::word_wrap_ranges_first(
+            &plain,
+            width.saturating_sub(TIME_COLS).max(1),
+            width.saturating_sub(indent).max(1),
+        );
+        let mut rows = ranges
+            .into_iter()
+            .map(|(start, end)| crate::ui::markdown::slice_spans(&line.spans, start, end));
+        let first = Line::from(rows.next().unwrap_or_default()).style(line.style);
+        let rest: Vec<Line<'static>> = rows
+            .map(|mut spans| {
+                spans.insert(0, Span::raw(" ".repeat(indent)));
+                Line::from(spans).style(line.style)
+            })
+            .collect();
+        out.lines[i] = first;
+        out.insert_lines(i + 1, rest);
     }
 
     /// `at` as a local date and time, to the minute.
@@ -102,7 +165,7 @@ mod tests {
     /// the next to show it; one with no readable time shows none.
     #[test]
     fn a_time_shows_once_per_minute_and_only_on_a_message_that_shows() {
-        let mut times = TranscriptTimes::new(&TimeZone::UTC, &Theme::default());
+        let mut times = TranscriptTimes::new(&TimeZone::UTC, &Theme::default(), None);
         let mut out = doc(&[]);
         let mut push = |line: Option<&str>, at: &str| {
             let first = out.lines.len();
@@ -126,7 +189,7 @@ mod tests {
     #[test]
     fn a_time_an_hour_later_at_the_fall_back_still_shows() {
         let toronto = TimeZone::get("America/Toronto").expect("the tz database's Toronto");
-        let mut times = TranscriptTimes::new(&toronto, &Theme::default());
+        let mut times = TranscriptTimes::new(&toronto, &Theme::default(), None);
         let mut out = doc(&[]);
         for (line, at) in [
             ("edt", "2026-11-01T05:30:00Z"),
@@ -152,7 +215,7 @@ mod tests {
     /// A date line moves the diagrams below it down with their lines.
     #[test]
     fn a_date_line_moves_the_diagrams_below_it() {
-        let mut times = TranscriptTimes::new(&TimeZone::UTC, &Theme::default());
+        let mut times = TranscriptTimes::new(&TimeZone::UTC, &Theme::default(), None);
         let mut out = doc(&["", "prose", "diagram"]);
         out.mermaid_blocks.push(crate::ui::markdown::MermaidBlock {
             source: "graph TD".to_owned(),
@@ -163,5 +226,39 @@ mod tests {
             shown(&out)[out.mermaid_blocks[0].line_range.start],
             "diagram"
         );
+    }
+
+    /// A line the time re-wraps inside a diagram keeps all its rows in the
+    /// diagram's range, and the diagram below moves down past them.
+    #[test]
+    fn a_line_rewrapped_for_its_time_stays_inside_its_diagram() {
+        let mut times = TranscriptTimes::new(&TimeZone::UTC, &Theme::default(), Some(20));
+        let mut out = doc(&["banner", "graph TD and more text", "rule", "", "next"]);
+        for range in [0..4, 4..5] {
+            out.mermaid_blocks.push(crate::ui::markdown::MermaidBlock {
+                source: "graph TD".to_owned(),
+                line_range: range,
+            });
+        }
+        // A time shown earlier that day, so this one adds no date line.
+        times.shown = times.local_minute("2026-12-18T08:00:00Z");
+        times.mark(&mut out, 1, Some("2026-12-18T09:00:00Z"));
+        assert_eq!(
+            shown(&out),
+            [
+                "banner",
+                "graph TD and  09:00",
+                "more text",
+                "rule",
+                "",
+                "next"
+            ]
+        );
+        let ranges: Vec<_> = out
+            .mermaid_blocks
+            .iter()
+            .map(|b| b.line_range.clone())
+            .collect();
+        assert_eq!(ranges, [0..5, 5..6]);
     }
 }

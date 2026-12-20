@@ -130,7 +130,7 @@ pub fn render_transcript_doc(
         dim_style: Style::default().fg(theme.status_suffix),
         out: crate::state::TranscriptDoc::default(),
         last_was_blank: true,
-        times: crate::state::transcript_times::TranscriptTimes::new(tz, theme),
+        times: crate::state::transcript_times::TranscriptTimes::new(tz, theme, width),
     };
 
     for record in records {
@@ -232,6 +232,7 @@ impl Page<'_> {
                         body,
                         self.theme,
                         self.width,
+                        self.times.reserve(at),
                     );
                 }
                 Some("tool_use") if self.show_tool_calls => {
@@ -565,6 +566,20 @@ mod tests {
             flat.join(" ").matches("word").count(),
             16,
             "the reply lost words: {flat:#?}"
+        );
+        let reply: Vec<&str> = flat
+            .iter()
+            .filter(|l| l.starts_with("word"))
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            reply,
+            [
+                "word word word word word word  09:01",
+                "word word word word word word word word",
+                "word word",
+            ],
+            "the reply flows on from its shorter first row, with no row cut short"
         );
     }
 

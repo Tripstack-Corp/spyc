@@ -89,15 +89,17 @@ pub fn render_transcript_doc(
         out: crate::state::TranscriptDoc::default(),
         last_was_blank: true,
         last_was_prose: false,
+        reserve: 0,
     };
-    let mut times = crate::state::transcript_times::TranscriptTimes::new(tz, theme);
+    let mut times = crate::state::transcript_times::TranscriptTimes::new(tz, theme, width);
     for record in &records {
         let hydrated = record["step_index"]
             .as_u64()
             .and_then(|step| full_records.get(&step));
-        let first = page.out.lines.len();
-        page.push_record(record, hydrated);
         let at = record_time(record).or_else(|| hydrated.and_then(|h| h.timestamp.as_deref()));
+        let first = page.out.lines.len();
+        page.reserve = times.reserve(at);
+        page.push_record(record, hydrated);
         times.mark(&mut page.out, first, at);
     }
     page.out
@@ -120,6 +122,9 @@ struct TranscriptPage<'a> {
     out: crate::state::TranscriptDoc,
     last_was_blank: bool,
     last_was_prose: bool,
+    /// Columns the record being pushed leaves free at the end of its
+    /// reply's first row, for its time.
+    reserve: usize,
 }
 
 impl TranscriptPage<'_> {
@@ -162,6 +167,7 @@ impl TranscriptPage<'_> {
                     raw_content,
                     self.theme,
                     self.width,
+                    self.reserve,
                 );
                 self.last_was_prose = true;
             }
@@ -1130,6 +1136,20 @@ mod tests {
             "the time doesn't end a line of the reply:\n{text}"
         );
         assert_eq!(text.matches("word").count(), 16, "{text}");
+        let reply: Vec<String> = lines
+            .iter()
+            .map(ToString::to_string)
+            .filter(|l| l.starts_with("word"))
+            .collect();
+        assert_eq!(
+            reply,
+            [
+                "word word word word word word  09:01",
+                "word word word word word word word word",
+                "word word",
+            ],
+            "the reply flows on from its shorter first row, with no row cut short"
+        );
     }
 
     #[test]

@@ -125,13 +125,25 @@ fn render(
             carried = (!text.is_empty()).then(|| (text.to_owned(), prompt.at.take()));
         }
         thought.thinking.hydrate(&mut full, |h| h.thinking);
-        let body = crate::ui::markdown::render_doc(thought.thinking.text.trim(), theme, width);
+        // The times are worked out in `format`, after the cap: a thought with
+        // a time leaves room for one, though it may show none.
+        let reserve = if thought.thinking.at.is_some() {
+            crate::state::transcript_times::TIME_COLS
+        } else {
+            0
+        };
+        let body = crate::ui::markdown::render_doc_reserving(
+            thought.thinking.text.trim(),
+            theme,
+            width,
+            reserve,
+        );
         if !body.lines.is_empty() {
             blocks.push_back((carried.take(), body, thought.thinking.at.take()));
         }
     }
     omitted |= keep_newest_lines(&mut blocks, limits.lines);
-    format(blocks, omitted, theme, tz)
+    format(blocks, omitted, theme, width, tz)
 }
 
 /// The newest `limits.steps` thoughts in the last `limits.scan_bytes` of
@@ -240,9 +252,10 @@ fn format(
     blocks: VecDeque<Block>,
     omitted: bool,
     theme: &Theme,
+    width: Option<usize>,
     tz: &jiff::tz::TimeZone,
 ) -> crate::state::TranscriptDoc {
-    let mut times = crate::state::transcript_times::TranscriptTimes::new(tz, theme);
+    let mut times = crate::state::transcript_times::TranscriptTimes::new(tz, theme, width);
     let user_style = Style::default()
         .fg(theme.prompt_prefix)
         .add_modifier(Modifier::BOLD);
