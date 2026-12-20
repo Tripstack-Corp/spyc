@@ -87,7 +87,8 @@ fn a_far_path_under_a_mapped_root_is_the_local_checkouts_and_back() {
     );
     assert_eq!(map.to_local("/elsewhere/a.rs"), None);
     assert_eq!(
-        map.to_remote(Path::new("/Users/me/src/lib/a.rs")).as_deref(),
+        map.to_remote(Path::new("/Users/me/src/lib/a.rs"))
+            .as_deref(),
         Some("/home/me/src/lib/a.rs")
     );
     assert_eq!(map.to_remote(Path::new("/tmp/x")), None);

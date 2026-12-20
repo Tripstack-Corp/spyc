@@ -135,7 +135,16 @@ impl App {
             super::pane_tabs::TabSlot::Append,
             super::pane_starts::Record::None,
         );
-        if self.spawn_tab_for(&command, &cwd, slot, home.as_deref(), record, None, start, None) {
+        if self.spawn_tab_for(
+            &command,
+            &cwd,
+            slot,
+            home.as_deref(),
+            record,
+            None,
+            start,
+            None,
+        ) {
             // The fork runs the same command, so the same Claude home.
             if let Some(fork) = self
                 .runtime

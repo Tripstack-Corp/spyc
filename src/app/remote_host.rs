@@ -142,7 +142,12 @@ impl App {
     /// (`None`: the far side's home); an empty command is the host's
     /// `$SHELL`. spyc connects the host first when it has no connection to
     /// it. Whether a tab opened.
-    pub(super) fn open_remote_tab(&mut self, host: &str, command: &str, cwd: Option<String>) -> bool {
+    pub(super) fn open_remote_tab(
+        &mut self,
+        host: &str,
+        command: &str,
+        cwd: Option<String>,
+    ) -> bool {
         if !self
             .state
             .active_project()

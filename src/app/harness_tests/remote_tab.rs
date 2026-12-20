@@ -75,7 +75,10 @@ fn a_remote_tab_runs_on_its_host_is_taken_back_and_its_agent_reaches_spyc() {
         let client = ssh.client();
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
         let config = &mut app.state.active_project_mut().config;
-        config.remote.hosts.insert(HOST.into(), client.host.to_string());
+        config
+            .remote
+            .hosts
+            .insert(HOST.into(), client.host.to_string());
         app.runtime.project_mut().remote_via = Some(Via {
             ssh: Ssh {
                 program: client.program,
@@ -121,7 +124,8 @@ fn a_remote_tab_runs_on_its_host_is_taken_back_and_its_agent_reaches_spyc() {
             said.display()
         );
         assert!(
-            app.dispatch_command(&format!("tab @{HOST} {program}")).is_empty(),
+            app.dispatch_command(&format!("tab @{HOST} {program}"))
+                .is_empty(),
             "{:?}",
             app.flash_text()
         );
@@ -148,7 +152,11 @@ fn a_remote_tab_runs_on_its_host_is_taken_back_and_its_agent_reaches_spyc() {
             .trim()
             .split_once(' ')
             .unwrap_or_else(|| panic!("a socket and a tab: {line:?}"));
-        assert_ne!(Some(PathBuf::from(far_sock)), Some(local), "a local socket there");
+        assert_ne!(
+            Some(PathBuf::from(far_sock)),
+            Some(local),
+            "a local socket there"
+        );
         let (far_sock, pane) = (far_sock.to_string(), pane.to_string());
         let agent = std::thread::spawn(move || {
             let stream = UnixStream::connect(&far_sock).expect("the forward back");

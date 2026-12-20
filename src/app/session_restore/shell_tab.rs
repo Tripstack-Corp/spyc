@@ -124,7 +124,14 @@ impl crate::app::App {
         far: bool,
     ) -> (Vec<(String, String)>, Option<String>) {
         let (env, wrapper) = self.start_env_of(start);
-        (env, if far { Some("/bin/sh".to_string()) } else { wrapper })
+        (
+            env,
+            if far {
+                Some("/bin/sh".to_string())
+            } else {
+                wrapper
+            },
+        )
     }
 }
 

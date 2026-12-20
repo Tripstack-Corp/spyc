@@ -117,7 +117,8 @@ pub fn forget(host: &str) {
 
 /// A name inside a far directory: a [`word`] with no `/`, not hidden.
 fn file_name(name: &str) -> anyhow::Result<&str> {
-    let name = word(name).with_context(|| format!("a far file name spyc doesn't write: {name:?}"))?;
+    let name =
+        word(name).with_context(|| format!("a far file name spyc doesn't write: {name:?}"))?;
     anyhow::ensure!(
         !name.contains('/') && !name.starts_with('.'),
         "a far file name spyc doesn't write: {name:?}"

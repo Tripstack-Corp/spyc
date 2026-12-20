@@ -10,7 +10,6 @@
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
-
 /// Roots on a host, each with the checkout here that holds the same files.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PathMap(Vec<(String, PathBuf)>);

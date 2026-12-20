@@ -43,10 +43,10 @@ use super::take::{self, Holder, Try};
 use super::{Jarred, Lost, Resume, Spec, tokens};
 use crate::state::sessions::SavedRemote;
 
-#[path = "remote_files.rs"]
-pub mod files;
 #[path = "far_files.rs"]
 pub mod far_files;
+#[path = "remote_files.rs"]
+pub mod files;
 
 /// A remote tab's jar: its host, as spyc names it, its socket there and its
 /// instance, which a saved session records (`SavedTab::remote`).
@@ -378,7 +378,10 @@ impl Far for Link {
     }
 
     fn wire(&self, spyc: &str) -> anyhow::Result<String> {
-        self.run(&format!("exec \"{}\" --install-agents=all", word(spyc)?), b"")
+        self.run(
+            &format!("exec \"{}\" --install-agents=all", word(spyc)?),
+            b"",
+        )
     }
 }
 
@@ -397,9 +400,12 @@ enum Side {
 /// every forward (`ClearAllForwardings`).
 fn forwarded(link: &Link, side: Side, spec: &OsStr, what: &str) -> anyhow::Result<()> {
     use crate::remote::{ForwardRequest, ForwardSpec};
-    let spec = spec
-        .to_str()
-        .with_context(|| format!("a socket path that isn't UTF-8 can't be forwarded: {}", spec.display()))?;
+    let spec = spec.to_str().with_context(|| {
+        format!(
+            "a socket path that isn't UTF-8 can't be forwarded: {}",
+            spec.display()
+        )
+    })?;
     // ssh splits a forward's two ends at a colon: one more is a third end.
     anyhow::ensure!(
         spec.matches(':').count() == 1,
@@ -512,7 +518,9 @@ pub(super) fn restoring(mut spec: Spec, saved: &crate::state::sessions::SavedTab
 pub fn connected(host: &str) -> Option<RemotePlace> {
     let hosts = crate::remote::ssh::hosts();
     let (link, ready) = hosts.connected(host)?;
-    let mcp = hosts.current(host).and_then(|m| super::mcp_back::of_master(&m));
+    let mcp = hosts
+        .current(host)
+        .and_then(|m| super::mcp_back::of_master(&m));
     let dirs = super::place::socket_dirs(
         std::env::var_os("XDG_RUNTIME_DIR"),
         std::env::var_os("TMPDIR"),
@@ -549,9 +557,8 @@ impl Spec {
     /// This spec for a new tab on `on`'s host: its jar starts there, spyc
     /// connecting the host first when it has no connection to it now.
     pub fn on_host(mut self, on: &OnHost) -> anyhow::Result<Self> {
-        let known = host(&on.host).with_context(|| {
-            format!("spyc has no host named {} in [remote.hosts]", on.host)
-        })?;
+        let known = host(&on.host)
+            .with_context(|| format!("spyc has no host named {} in [remote.hosts]", on.host))?;
         let at = match known.place() {
             Some(at) => at,
             None => known.reconnect()?,
