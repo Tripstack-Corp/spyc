@@ -732,7 +732,10 @@ to upgrade to whatever came after (R33). Nothing else has to stay.
     then the blob's length (u64) and the blob. It answers `k` once it has
     both, writes the length and the blob into the pipe, and holds the sockets
     until the new image kills it, or until its parent (the jar's process, the same across
-    the `exec`) has gone, or for 10 minutes. The jar gives it 5 seconds to
+    the `exec`) has gone; no clock ends the hold. It learns that its parent
+    has gone from the kernel's report of that process's exit, not by asking
+    for its parent, and a new image that neither takes its descriptors nor
+    kills it leaves it holding them until that process goes. The jar gives it 5 seconds to
     take the blob and answer, as one deadline, and a holder that runs out
     of it is ended with its process group and makes the upgrade busy
     (reason 5). A holder that goes before it answers fails the upgrade
