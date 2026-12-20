@@ -950,6 +950,38 @@ fn a_master_that_dies_logging_in_says_why_and_leaves_nothing() {
     );
 }
 
+/// A connect whose master spyc ends while it logs in, as `:q` meanwhile
+/// does: it says spyc ended it, never a bare "can't connect: ".
+#[test]
+fn a_connect_spyc_ends_while_it_logs_in_says_why() {
+    let Some(mut far) = Far::start() else { return };
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").expect("a port that never answers");
+    let port = silent.local_addr().expect("its address").port();
+    far.ssh
+        .args
+        .extend(["-o".into(), format!("Port={port}").into()]);
+    let control = far.ssh.control_dir.display().to_string();
+    let (hosts, ssh, alias) = (&*far.hosts, &far.ssh, far.host.client().host);
+    let got = std::thread::scope(|s| {
+        let connecting = s.spawn(|| connect(hosts, ssh, NAME, alias, &this_build));
+        let mut patience = Patience::new("spyc's master to start logging in");
+        while processes_naming(&control).is_empty() {
+            patience.tick(|| far.host.said());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        hosts.end_all();
+        connecting.join().expect("the connect's thread")
+    });
+    match &got {
+        Err(failure @ Failure::CantConnect(_)) => assert!(
+            failure.to_string().contains("spyc ended"),
+            "says why: {failure:?}"
+        ),
+        other => panic!("can't connect: {other:?}\n{}", far.host.said()),
+    }
+    drop(silent);
+}
+
 /// A temporary file a cut-off push left, the user's own and two hours old,
 /// is swept by the next push; one as new as a push running now is left to
 /// that push.

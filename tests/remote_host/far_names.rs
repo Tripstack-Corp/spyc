@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{Far, build_info, holds_this_build, this_builds_info};
+use super::{Far, build_info, holds_this_build, names_in, this_builds_info, with_config};
 
 /// A directory of the test's, `0700`, by its real path.
 fn scratch() -> (tempfile::TempDir, PathBuf) {
@@ -56,5 +56,37 @@ fn a_far_home_of_non_ascii_letters_is_readied_and_runs_this_build_whole() {
             .connect()
             .unwrap_or_else(|f| panic!("{name}: again: {f}\n{}", far.host.said()));
         assert!(!again.pushed, "{name}: the build was there: {again:?}");
+    }
+}
+
+/// A far `XDG_STATE_HOME` or `XDG_RUNTIME_DIR` holding a line break, as a
+/// client that sends it (`SendEnv`) can make it, one forging a line of
+/// spyc's question's answer: the connect names the variable and the line
+/// break, never the far side's answer, and makes nothing.
+#[test]
+fn a_far_variable_holding_a_line_break_is_named_readably() {
+    for var in ["XDG_STATE_HOME", "XDG_RUNTIME_DIR"] {
+        let (_dir, root) = scratch();
+        let value = format!("{}/a\nuid=0", root.display());
+        let Some(mut far) = Far::start() else { return };
+        with_config(&mut far, &format!("  SendEnv {var}\n"));
+        far.ssh.env.push((var.into(), Some(value.into())));
+        let said = match far.connect() {
+            Err(failure) => failure.to_string(),
+            Ok(ready) => panic!("{var}: a line break is refused: {ready:?}"),
+        };
+        assert!(
+            said.contains(&format!("${var}")) && said.contains("line break"),
+            "{var}: names the variable and the line break: {said:?}"
+        );
+        assert!(
+            !said.contains("uid=0") && !said.contains('\n'),
+            "{var}: not the far side's answer: {said:?}"
+        );
+        assert_eq!(
+            names_in(&root),
+            Vec::<String>::new(),
+            "{var}: nothing made beside it"
+        );
     }
 }
