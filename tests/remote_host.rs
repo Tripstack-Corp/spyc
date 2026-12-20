@@ -14,6 +14,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 use std::time::Duration;
 
 use spyc::remote::{Alive, Failure, Hosts, Ready, Sources, Ssh, Target, connect};
@@ -42,7 +43,7 @@ const NAME: &str = "far";
 /// two seconds.
 struct Far {
     host: SshHost,
-    hosts: Hosts,
+    hosts: Arc<Hosts>,
     ssh: Ssh,
 }
 
@@ -66,7 +67,7 @@ impl Far {
         };
         Some(Self {
             host,
-            hosts: Hosts::default(),
+            hosts: Arc::new(Hosts::default()),
             ssh,
         })
     }
@@ -236,6 +237,24 @@ fn a_readied_host_hands_out_its_link_while_its_master_runs() {
     let (link, readied) = far.hosts.connected(NAME).expect("the host readied");
     assert_eq!(readied, ready);
     assert_eq!(link.alias, far.host.client().host);
+    let args: Vec<String> = link
+        .args
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    let options: [&[&str]; 5] = [
+        &["-T"],
+        &["-e", "none"],
+        &["-o", "ProxyCommand=false"],
+        &["-o", "RemoteCommand=none"],
+        &["-o", "BatchMode=yes"],
+    ];
+    for wanted in options {
+        assert!(
+            args.windows(wanted.len()).any(|w| w == wanted),
+            "every command built from the link takes {wanted:?}: {args:?}"
+        );
+    }
     let control = link.control.clone().expect("the master's socket");
     let mut check = Command::new(&link.program);
     check.args(&link.args);
@@ -699,4 +718,83 @@ fn an_entry_that_is_a_link_is_refused_and_nothing_in_it_runs() {
     let mut there = names_in(&elsewhere);
     there.sort();
     assert_eq!(there, ["spyc", "spyc-jar"], "nothing written there");
+}
+
+/// Connect on a thread of its own and wait for it within the hang guard, so
+/// a connect that never lands fails the test instead of holding it.
+fn connect_bounded(far: &Far) -> Result<Ready, Failure> {
+    let (hosts, ssh, alias) = (
+        Arc::clone(&far.hosts),
+        far.ssh.clone(),
+        far.host.client().host,
+    );
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(connect(&hosts, &ssh, NAME, alias, &this_build));
+    });
+    let mut patience = Patience::new("the connect to land");
+    loop {
+        if let Ok(got) = rx.try_recv() {
+            return got;
+        }
+        patience.tick(|| far.host.said());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The harness's client configuration with `lines` added to its host, as
+/// the user's own `~/.ssh/config` may have them, for spyc's `ssh`.
+fn with_config(far: &mut Far, lines: &str) {
+    let at = far
+        .ssh
+        .args
+        .iter()
+        .position(|a| a == "-F")
+        .expect("the harness names its configuration")
+        + 1;
+    let given = PathBuf::from(&far.ssh.args[at]);
+    let text = std::fs::read_to_string(&given).expect("read the harness's configuration");
+    let (host, rest) = text.split_once('\n').expect("its Host line first");
+    let changed = far.host.local_dir().join("ssh_config_of_the_user");
+    fork_lock::write_file(&changed, format!("{host}\n{lines}{rest}"))
+        .expect("write the configuration");
+    far.ssh.args[at] = changed.into_os_string();
+}
+
+/// A host the user's ssh configuration gives a terminal (`RequestTTY
+/// force`): spyc's commands take none, so the bootstrap finishes and the
+/// binaries arrive whole, never through a terminal's line discipline.
+#[test]
+fn a_host_whose_ssh_config_forces_a_terminal_gets_this_build_whole() {
+    let Some(mut far) = Far::start() else { return };
+    with_config(&mut far, "  RequestTTY force\n");
+    let ready =
+        connect_bounded(&far).unwrap_or_else(|f| panic!("connect: {f}\n{}", far.host.said()));
+    assert!(ready.pushed, "{ready:?}");
+    assert!(
+        holds_this_build(Path::new(&ready.entry)),
+        "this build in {}",
+        ready.entry
+    );
+}
+
+/// A host the user's ssh configuration gives a `RemoteCommand`: spyc's
+/// commands run there, and that one doesn't.
+#[test]
+fn a_host_whose_ssh_config_names_a_remote_command_runs_spycs_commands() {
+    let Some(mut far) = Far::start() else { return };
+    let ran = far.host.local_dir().join("remote-command-ran");
+    with_config(
+        &mut far,
+        &format!("  RemoteCommand touch {}\n", ran.display()),
+    );
+    let ready =
+        connect_bounded(&far).unwrap_or_else(|f| panic!("connect: {f}\n{}", far.host.said()));
+    assert!(ready.pushed, "{ready:?}");
+    assert!(
+        holds_this_build(Path::new(&ready.entry)),
+        "this build in {}",
+        ready.entry
+    );
+    assert!(!ran.exists(), "the configuration's command ran");
 }
