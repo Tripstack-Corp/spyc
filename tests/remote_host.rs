@@ -943,3 +943,56 @@ fn a_master_that_dies_logging_in_says_why_and_leaves_nothing() {
         "no master or helper left"
     );
 }
+
+/// A temporary file a cut-off push left, the user's own and two hours old,
+/// is swept by the next push; one as new as a push running now is left to
+/// that push.
+#[test]
+fn a_cut_off_pushs_temporary_file_is_swept_by_the_next_push() {
+    let Some(far) = Far::start() else { return };
+    let first = far.connect().unwrap_or_else(|f| panic!("first: {f}"));
+    let entry = PathBuf::from(&first.entry);
+    for name in ["spyc-jar", "spyc"] {
+        std::fs::remove_file(entry.join(name)).expect("take the far binaries away");
+    }
+    let old = entry.join(".incoming.99999");
+    fork_lock::write_file(&old, vec![0u8; 4096]).expect("a cut-off push's file");
+    std::fs::File::options()
+        .write(true)
+        .open(&old)
+        .and_then(|f| f.set_modified(std::time::SystemTime::now() - Duration::from_hours(2)))
+        .expect("two hours old");
+    let running = entry.join(".incoming.99998");
+    fork_lock::write_file(&running, b"a push running now").expect("a running push's file");
+    let again = far
+        .connect()
+        .unwrap_or_else(|f| panic!("again: {f}\n{}", far.host.said()));
+    assert!(again.pushed, "{again:?}");
+    let mut names = names_in(&entry);
+    names.sort();
+    assert_eq!(names, [".incoming.99998", "spyc", "spyc-jar"]);
+}
+
+/// An entry spyc can't write (`0555`, its files gone): the connect says
+/// spyc's store can't be written, naming it.
+#[test]
+fn a_read_only_entry_says_the_store_cant_be_written() {
+    let Some(far) = Far::start() else { return };
+    let first = far.connect().unwrap_or_else(|f| panic!("first: {f}"));
+    let entry = PathBuf::from(&first.entry);
+    for name in ["spyc-jar", "spyc"] {
+        std::fs::remove_file(entry.join(name)).expect("take the far binaries away");
+    }
+    chmod(&entry, 0o555);
+    if rustix::process::geteuid().is_root() {
+        chmod(&entry, 0o700);
+        eprintln!("skipped: root writes a 0555 directory");
+        return;
+    }
+    let got = far.connect();
+    chmod(&entry, 0o700);
+    match &got {
+        Err(Failure::CantWrite { dir, .. }) => assert!(dir.ends_with("/jar-bin"), "{got:?}"),
+        other => panic!("can't write: {other:?}\n{}", far.host.said()),
+    }
+}
