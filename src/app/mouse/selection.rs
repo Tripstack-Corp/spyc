@@ -115,8 +115,8 @@ impl super::super::App {
     /// (**"full priority" while it's open**) instead of freezing once the pointer
     /// leaves its rect, which read as the pager handing the drag off to whatever
     /// is on screen below it. `clamp_to_area` folds a horizontal miss (left/right
-    /// of the box, or before the first render) into the same treatment: extend to
-    /// the nearest edge rather than doing nothing.
+    /// of the box, or over a gutter) into the same treatment: extend to the
+    /// nearest text cell rather than doing nothing.
     pub(super) fn extend_pager_selection(&mut self, ev: MouseEvent) -> Vec<Effect> {
         let Some(MouseDragTarget::Pager(slot)) = self.view.mouse_selection else {
             return Vec::new();

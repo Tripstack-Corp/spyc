@@ -42,6 +42,16 @@ pub fn render(frame: &mut Frame, area: Rect, view: &PagerView, theme: &Theme) {
     let multi_col_chunks = (ncols > 1).then(|| partition_lines_static(&view.lines, ncols));
 
     let borderless = view.full_width || matches!(view.mount, Mount::LowerPane);
+    // The position below is measured with `last_body_w`, so it is set to this
+    // frame's width first: a gutter `c` or `l` just hid or showed changes it.
+    if multi_col_chunks.is_none() {
+        let content_w = if borderless {
+            inner_area.width
+        } else {
+            inner_area.width.saturating_sub(2)
+        };
+        record_body_width(view, content_w);
+    }
     // Flash is teal + BOLD against the amber title so help notices
     // (e.g. "truncated at 5000 lines · press p for full file in
     // $PAGER") stand out clearly as a separate piece of info, not as
@@ -152,6 +162,19 @@ pub fn render(frame: &mut Frame, area: Rect, view: &PagerView, theme: &Theme) {
     }
 }
 
+/// The text's width in a single-column body `content_w` cells wide, after
+/// the time and line-number gutters, recorded in `last_body_w` for
+/// `scroll_max` and `hit_test`. 0 stays "unknown" (e.g. multi-col), so the
+/// wrap-aware bounds fall back to the logical-line ones there.
+fn record_body_width(view: &PagerView, content_w: u16) -> usize {
+    let basis = view.lines.len().max(view.line_count_hint.unwrap_or(0));
+    let (time_w, number_w) = view.gutter_widths(basis);
+    let body_w = usize::from(content_w).saturating_sub(time_w + number_w);
+    view.last_body_w
+        .set(u16::try_from(body_w).unwrap_or(u16::MAX));
+    body_w
+}
+
 fn render_single_column(frame: &mut Frame, content_area: Rect, view: &PagerView, theme: &Theme) {
     let viewport_h = content_area.height as usize;
     let start = view.scroll;
@@ -175,13 +198,7 @@ fn render_single_column(frame: &mut Frame, content_area: Rect, view: &PagerView,
     // Used by wrap to decide where to break visual rows. We render
     // body + gutter into the same Paragraph so the visual budget
     // matches the actual area ratatui will draw into.
-    let body_w = (content_area.width as usize).saturating_sub(gutter_w);
-    // Cache for `scroll_max` so the wrap-aware bound stays
-    // accurate across keystrokes. 0 stays as "unknown" (e.g.
-    // multi-col) so the wrap-aware path correctly falls back to
-    // the logical-line bound there.
-    view.last_body_w
-        .set(u16::try_from(body_w).unwrap_or(u16::MAX));
+    let body_w = record_body_width(view, content_area.width);
 
     let mut display_lines: Vec<Line<'static>> = Vec::with_capacity(viewport_h);
     let mut src_idx = start;
