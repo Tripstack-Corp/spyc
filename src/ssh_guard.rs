@@ -6,10 +6,14 @@
 //! `crates/*/src/`, and fails on a `Command::new(` that could run `ssh` or
 //! `scp` anywhere else: one in `src/remote/ssh.rs` outside the builder, or
 //! one elsewhere whose program names `ssh` or `scp`, or, in `src/`, is a
-//! `program` field (how `Ssh` and `Link` hold theirs). A literal `"ssh"` or `"scp"` in
-//! `src/` outside that file fails too, as a program named by a variable.
-//! It fails closed: it wants the builder, with one `Command::new(` in it
-//! and `NO_FORWARDING` used there, and the options it names.
+//! `program` field (how `Ssh` and `Link` hold theirs). In `src/`, a literal
+//! `"ssh"` or `"scp"`, or a path ending in one, outside that file fails too,
+//! as a program named by a variable; and in that file, a literal `-A`, `-X`
+//! or `-Y`, which turns forwarding on whatever came before. It reads
+//! `Command::new(` calls and literals: an `ssh` inside a shell command line
+//! is beyond it. It fails closed: it wants the builder, with one
+//! `Command::new(` in it and `NO_FORWARDING` put on before the caller's
+//! arguments, and the options it names.
 
 use std::path::{Path, PathBuf};
 
@@ -108,6 +112,14 @@ fn offences(rel: &str, code: &str) -> Vec<String> {
                 ));
             }
         }
+        // ssh's `-A`, `-X` and `-Y` turn forwarding on whatever came before.
+        for (line, text) in string_literals(code) {
+            if ["-A", "-X", "-Y"].contains(&text.as_str()) {
+                found.push(format!(
+                    "{rel}:{line}: \"{text}\" turns forwarding on past NO_FORWARDING"
+                ));
+            }
+        }
         return found;
     }
     let in_spyc = rel.starts_with("src/");
@@ -121,7 +133,10 @@ fn offences(rel: &str, code: &str) -> Vec<String> {
     }
     if in_spyc {
         for (line, text) in string_literals(code) {
-            if text == "ssh" || text == "scp" {
+            let named = ["ssh", "scp"]
+                .iter()
+                .any(|p| text == *p || text.ends_with(&format!("/{p}")));
+            if named {
                 found.push(format!(
                     "{rel}:{line}: \"{text}\": a program named outside `{BUILDER_FILE}`"
                 ));
@@ -171,9 +186,11 @@ fn every_ssh_spyc_runs_is_made_by_the_one_builder() {
         1,
         "the builder makes its one process: {body}"
     );
+    let first = body.find(".args(NO_FORWARDING)");
+    let then = body.find(".args(args)");
     assert!(
-        body.contains("NO_FORWARDING"),
-        "the builder puts NO_FORWARDING on every ssh: {body}"
+        first.zip(then).is_some_and(|(first, then)| first < then),
+        "the builder puts NO_FORWARDING on every ssh, before its arguments: {body}"
     );
     let options = code
         .find("const NO_FORWARDING")
@@ -210,4 +227,7 @@ fn the_guard_knows_an_ssh_when_it_sees_one() {
     assert_eq!(offences(BUILDER_FILE, builder), Vec::<String>::new());
     let outside = format!("{builder} fn other() {{ Command::new(&self.program) }}");
     assert_eq!(offences(BUILDER_FILE, &outside).len(), 1);
+    let forwards = format!("{builder} fn other(c: &mut Command) {{ c.arg(\"-A\"); }}");
+    assert_eq!(offences(BUILDER_FILE, &forwards).len(), 1);
+    assert_eq!(elsewhere("let p = \"/usr/bin/ssh\";").len(), 1);
 }

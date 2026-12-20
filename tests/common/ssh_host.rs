@@ -6,9 +6,10 @@
 //! naming that host key alone, and a `HOME` for each side. No root, no second
 //! account, no agent unless a test asks for one
 //! ([`SshHost::agent_forwarding_client`]): the far side is this user with a
-//! `HOME` of its own, and reads none of the account's own files: `PermitUserRC no` keeps
-//! `~/.ssh/rc` from running, and the account's shell starts with the far
-//! side's `HOME` (`SetEnv`), so the start-up files it reads are under it.
+//! `HOME` of its own, and reads none of the account's own files:
+//! `PermitUserRC no` keeps `~/.ssh/rc` from running, and the account's shell
+//! starts with the far side's `HOME` (`SetEnv`), so the start-up files it
+//! reads are under it.
 //!
 //! One connection, a `ControlMaster`, carries every forward (`-L` and
 //! `-R` of Unix sockets) and every command run on the far side. Its fault

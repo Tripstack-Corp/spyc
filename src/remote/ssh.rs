@@ -134,8 +134,10 @@ pub struct Ran {
 /// The first options of every `ssh` spyc runs: no agent and no X11 forwarding.
 ///
 /// They hold whatever the user's ssh configuration says for the host, the
-/// master included: ssh keeps an option's first value, so nothing after
-/// these turns either on. A remote tab's program therefore has no agent of
+/// master included: ssh keeps the first value of an `-o` option or a
+/// configuration keyword, so neither a later `-o` nor the configuration
+/// turns either on. Only ssh's `-A`, `-X` and `-Y` would, and spyc passes
+/// none (`ssh_guard`). A remote tab's program therefore has no agent of
 /// this machine's, and git there uses the host's own keys.
 ///
 /// `ClearAllForwardings` isn't among them: a forward spyc asks a master for
