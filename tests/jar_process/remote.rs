@@ -155,7 +155,9 @@ fn a_start_whose_pairs_arent_all_utf8_holds_none_and_runs_its_program() {
     let mut jar = started_with(&["--env"], &told(b"caf\xe9"), &sh(script));
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
-    let seen = read_until(&mut owner, true, |s| bytes_after(&s.text, b"env:").is_some());
+    let seen = read_until(&mut owner, true, |s| {
+        bytes_after(&s.text, b"env:").is_some()
+    });
     assert_eq!(
         bytes_after(&seen.text, b"env:"),
         Some(b"caf\xe9".to_vec()),

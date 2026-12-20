@@ -706,12 +706,14 @@ fn the_protocols_reason_table_is_the_jars_reasons() {
     let doc = protocol_doc();
     let table: BTreeSet<u16> = unique_rows(
         "reason",
-        table_after(&doc, "- **`refused`:**").into_iter().map(|cells| {
-            let number: u16 = cells[0].parse().unwrap_or_else(|e| {
-                panic!("a reason row whose number doesn't read: {cells:?}: {e}")
-            });
-            (number, ())
-        }),
+        table_after(&doc, "- **`refused`:**")
+            .into_iter()
+            .map(|cells| {
+                let number: u16 = cells[0].parse().unwrap_or_else(|e| {
+                    panic!("a reason row whose number doesn't read: {cells:?}: {e}")
+                });
+                (number, ())
+            }),
     )
     .into_keys()
     .collect();
