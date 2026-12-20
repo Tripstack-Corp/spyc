@@ -293,7 +293,7 @@ impl App {
                 // borrow ends at the guard.)
                 self.toggle_scrollback_tool_calls();
             }
-            KeyCode::Char('c') if view.pane_scroll => view.toggle_times_saying_so(),
+            KeyCode::Char('c') if view.pane_scroll => self.toggle_scrollback_times(),
             KeyCode::Char('T') if view.pane_scroll => {
                 // Flip this scrollback between the terminal capture and the
                 // agent's transcript. Capital `T` beside lowercase `t`: both are
@@ -522,6 +522,15 @@ impl App {
             }
             self.view.project_mut().pager = Some(build_pager_help(&self.view.theme));
             self.view.needs_full_repaint = true;
+        }
+    }
+
+    /// `c` in a scrollback: show or hide its times, and keep the choice for
+    /// every scrollback mounted after it, a reload's included.
+    fn toggle_scrollback_times(&mut self) {
+        if let Some(view) = active_pager_mut!(self) {
+            view.toggle_times_saying_so();
+            self.view.transcript_show_times = view.show_times;
         }
     }
 }
