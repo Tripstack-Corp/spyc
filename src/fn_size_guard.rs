@@ -34,7 +34,7 @@ const FUNCTION: Rule = Rule {
         ("src/app/archive_route.rs::classify", 102),
         ("src/app/bootstrap.rs::App::new", 211),
         ("src/app/effect/executor.rs::App::run_effects", 145),
-        ("src/app/file_ops.rs::run_file_op", 162),
+        ("src/app/file_ops.rs::run_file_op", 108),
         ("src/app/key_dispatch/mod.rs::App::handle_key", 123),
         (
             "src/app/key_dispatch/prompts.rs::App::handle_vi_prompt_key",

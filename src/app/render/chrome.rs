@@ -54,7 +54,7 @@ pub(in crate::app) fn shown_cwd(
     cwd: &std::path::Path,
     live: &std::path::Path,
 ) -> (String, bool) {
-    match remote.filter(|_| false) {
+    match remote {
         Some(host) => (
             crate::pane::jar::remote::files::host_path(host, &cwd.display().to_string()),
             false,

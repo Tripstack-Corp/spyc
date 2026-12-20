@@ -634,8 +634,10 @@ and messages name a far file the same way. `gf` and `gF` on a path in its
 output find it on the host and open it read-only in the pager, titled
 `buildbox:/home/me/src/app/main.rs (remote, read-only)`, `gF` at the line
 the output named. The file list stays where it was. `J` offers the path as
-`host:path`. A far directory isn't opened, and says so. The view holds the
-first 4 MiB of a larger file and says so in its title.
+`host:path`, and `Enter` on a `host:path` (the tab's host, or one spyc is
+connected to) opens that file the same way. A far directory isn't opened,
+and says so. The view holds the first 4 MiB of a larger file and says so in
+its title.
 
 In a remote view, `v` is refused (the file is the host's), and `y` waits
 for a second key: `yy` takes a copy of the file into the inventory, named
@@ -646,7 +648,9 @@ the view shows.
 `^a s` with picks, in a remote tab, copies each picked file to the host,
 into `~/.cache/spyc/xfer/<id>/` there (private to you, never over a file
 already there), and types the far paths. A picked directory isn't copied,
-and says so.
+and says so. `^a P` and `^a i` send a file's text as anywhere, and label it
+by where the remote program can find it: its far path when the host's map
+covers it, else `<this machine>:path`.
 
 With a `map` for the host (see
 [Remote hosts](../config/remote.md)), a far

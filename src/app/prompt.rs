@@ -393,7 +393,9 @@ impl App {
             // still run.
             PromptKind::Jump => {
                 let trimmed = prompt.buffer.trim();
-                if !trimmed.is_empty() {
+                if self.jump_to_far(trimmed) {
+                    // A remote tab's `host:path`, opened on a worker.
+                } else if !trimmed.is_empty() {
                     // Surface a bad target (typo'd / nonexistent path) instead of
                     // swallowing it — `jump_to` errors only when the path can't
                     // be resolved (chdir failures already flash inside it).

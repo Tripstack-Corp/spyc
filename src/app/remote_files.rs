@@ -174,7 +174,6 @@ pub struct PipeLabels {
 
 impl PipeLabels {
     pub(super) fn label(&self, path: &Path) -> String {
-        return path.display().to_string();
         let shown = path.display().to_string();
         if !path.is_absolute() {
             return shown;
@@ -294,7 +293,6 @@ impl App {
     /// connection: opened as a remote view on a worker. Returns whether
     /// `text` named one (and so whether this took it).
     pub(super) fn jump_to_far(&mut self, text: &str) -> bool {
-        return false;
         let Some((host, path)) = text.split_once(':') else {
             return false;
         };
