@@ -392,3 +392,26 @@ A forked Codex session lists its parent's images up to the fork. An image sent
 twice appears twice, and one attachment recorded more than one way appears once.
 A Codex image sent inline still opens after its temporary file is gone; one that
 can't be read reports why when you open it.
+
+### In a remote agent tab
+
+An agent tab whose program runs on another host (#2182) reads and writes its
+files there, through that host's one connection, never on this machine:
+
+- **Pasting an image.** The agent's paste key (`^v`) isn't sent to it: on a
+  headless host its own clipboard read would find nothing. spyc reads the
+  image off this machine's clipboard, puts it on the host in
+  `~/.cache/spyc/xfer/<tab>/`, and types its path there into the tab as a
+  paste. Claude Code takes that path as an image attachment. Codex and agy
+  haven't been checked. The image joins the tab's unsent ones in `^a g`, even
+  with `preview_pasted_images` off, as the paste depends on it. With nothing
+  on the clipboard, or no connection to the host, a flash says so and nothing
+  is typed. If you've moved to another tab before the image arrives, it isn't
+  typed anywhere: the flash gives its path on the host.
+- **`^a g`** reads the agent's transcript on the host (Claude Code's only;
+  the others say so).
+- **The agent strip** follows the session on the host as it grows (Claude
+  Code's, without subagents or the organization). If the connection drops,
+  the strip keeps its last numbers, dimmed, and says `link lost: stale`.
+- A far path spyc would have to quote (a space, a quote, `$` and the like)
+  is refused with a message rather than typed or read.
