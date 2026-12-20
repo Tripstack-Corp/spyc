@@ -25,8 +25,8 @@
 //!
 //! Each script is one line holding no `'`, `\\`, `!` or newline, so the far
 //! side's login shell, whichever it is, hands it to `/bin/sh` whole; a far
-//! path it puts in one holds none of the characters a shell would read
-//! ([`word`]).
+//! path it puts in one holds only characters no shell reads ([`word`]),
+//! and is quoted there all the same.
 
 use std::path::{Path, PathBuf};
 
@@ -239,13 +239,13 @@ fn odd(said: &str) -> Failure {
     Failure::Other(format!("the far side said what spyc didn't ask: {said:?}"))
 }
 
-/// A far path spyc puts in a script unquoted: refused when it holds a
-/// character a shell would read (a quote, `$`, a backquote, a backslash,
-/// `!`), white space or a control character.
+/// A far path that needs no quoting in any shell: refused unless every
+/// character is a plain one, an ASCII letter or digit or one of
+/// `/ . _ - + , : @ =`. spyc's scripts quote every path anyway.
 pub fn word(path: &str) -> Result<(), Failure> {
     match path
         .chars()
-        .find(|c| c.is_whitespace() || c.is_control() || "'\"\\$`!".contains(*c))
+        .find(|c| !(c.is_ascii_alphanumeric() || "/._-+,:@=".contains(*c)))
     {
         Some(c) => Err(Failure::Other(format!(
             "the far side's {path:?} holds {c:?}, which spyc won't put in a command"
@@ -388,7 +388,7 @@ fn push_script(wanted: &Wanted, name: &str, size: u64) -> String {
          s=\"{state}\"; r=\"{store}\"; e=\"{entry}\"; ck \"$s\"; ck \"$r\"; ck \"$e\"; \
          mkdir -p \"$e\" || exit 4; ck \"$s\"; ck \"$r\"; ck \"$e\"; chmod go-w \"$s\" \"$r\" \"$e\" || exit 4; \
          test -e \"$r/{marker}\" || : > \"$r/{marker}\" || exit 4; \
-         t=\"$e/.incoming.$$\"; trap \"rm -f $t\" EXIT; cat > \"$t\" || exit 5; \
+         t=\"$e/.incoming.$$\"; cl() {{ rm -f \"$t\"; }}; trap cl EXIT; cat > \"$t\" || exit 5; \
          n=$(wc -c < \"$t\"); test $((n+0)) -eq {size} || exit 6; chmod 555 \"$t\" || exit 4; \
          sync; mv -f \"$t\" \"$e/{name}\" || exit 4; trap - EXIT; echo placed"
     )
