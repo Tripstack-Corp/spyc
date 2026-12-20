@@ -13,8 +13,8 @@ use std::path::{Path, PathBuf};
 fn linking_app(dir: &Path, agent: &Path) -> (App, PathBuf) {
     let mut app = jar_app(dir, built_jar(), crate::pane::jar::place::HOLD);
     let links = dir.join("spyc").join("ssh-agents");
-    app.runtime.ssh_agent = Some(ssh_agent::checked(agent).unwrap());
-    app.runtime.ssh_agent_links = Some(links.clone());
+    app.runtime.ssh.agent = Some(ssh_agent::checked(agent).unwrap());
+    app.runtime.ssh.links = Some(links.clone());
     (app, links)
 }
 

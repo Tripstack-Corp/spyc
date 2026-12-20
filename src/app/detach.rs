@@ -656,17 +656,31 @@ impl App {
 
     /// The link tab `pane_id`'s program is given as its `SSH_AUTH_SOCK`,
     /// pointed at this spyc's terminal's agent (`pane::ssh_agent`); `None`
-    /// with no agent, and the program keeps the one spyc has.
-    pub(super) fn tab_ssh_agent(&self, pane_id: &str) -> Option<std::path::PathBuf> {
+    /// with no agent, and the program keeps the one spyc has. A link that
+    /// can't be made is flashed, saying why.
+    pub(super) fn tab_ssh_agent(&mut self, pane_id: &str) -> Option<std::path::PathBuf> {
         use crate::pane::ssh_agent;
-        let agent = self.runtime.ssh_agent.as_ref()?;
-        let link = ssh_agent::tab_link(self.runtime.ssh_agent_links.as_deref()?, pane_id);
+        let agent = self.runtime.ssh.agent.as_ref()?;
+        let link = ssh_agent::tab_link(self.runtime.ssh.links.as_deref()?, pane_id);
         match ssh_agent::point(&link, agent) {
             Ok(()) => Some(link),
             Err(e) => {
-                crate::spyc_debug!("ssh agent: no link for tab {pane_id}: {e:#}");
+                self.state.flash_error(format!(
+                    "SSH agent: the tab reaches spyc's own, not one that follows the terminal: {e:#}"
+                ));
                 None
             }
+        }
+    }
+
+    /// Remove tab `pane_id`'s SSH-agent link, its program ended
+    /// (`pane::ssh_agent`).
+    pub(super) fn remove_tab_link(&self, pane_id: &str) {
+        let Some(dir) = &self.runtime.ssh.links else {
+            return;
+        };
+        if let Err(e) = crate::pane::ssh_agent::remove_tab_link(dir, pane_id) {
+            crate::spyc_debug!("ssh agent: tab {pane_id}'s link stays: {e:#}");
         }
     }
 
@@ -674,14 +688,14 @@ impl App {
     /// agent, every tab's link points there now (`pane::ssh_agent`).
     pub(super) fn follow_attached_agent(&mut self) {
         use crate::pane::ssh_agent;
-        let (Some(jar), Some(dir)) = (&self.runtime.own_jar, &self.runtime.ssh_agent_links) else {
+        let (Some(jar), Some(dir)) = (&self.runtime.own_jar, &self.runtime.ssh.links) else {
             return;
         };
         let Some(agent) = ssh_agent::pointed_at(&ssh_agent::session_link(dir, jar.address()))
         else {
             return;
         };
-        if self.runtime.ssh_agent.as_ref() == Some(&agent) {
+        if self.runtime.ssh.agent.as_ref() == Some(&agent) {
             return;
         }
         let ids: Vec<String> = self
@@ -704,7 +718,7 @@ impl App {
                 agent.display()
             ));
         }
-        self.runtime.ssh_agent = Some(agent);
+        self.runtime.ssh.agent = Some(agent);
     }
 
     /// Whether another session's jar is bound at `name`, or may be, in the
