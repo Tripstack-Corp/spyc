@@ -154,7 +154,12 @@ pub fn host(name: &str) -> Option<Arc<dyn Host>> {
 static FORWARD_DIRS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 /// Note `dir` as a directory of forwards to far jars.
-pub(super) fn note_forwards(_dir: &Path) {}
+pub(super) fn note_forwards(dir: &Path) {
+    let mut dirs = FORWARD_DIRS.lock().unwrap_or_else(PoisonError::into_inner);
+    if !dirs.iter().any(|d| d == dir) {
+        dirs.push(dir.to_path_buf());
+    }
+}
 
 /// Whether `socket` is a forward to a far jar: nothing this machine shows
 /// of it (its file, a lock beside it, an answer at it) says whether that jar
@@ -162,8 +167,14 @@ pub(super) fn note_forwards(_dir: &Path) {}
 // SPYC-TRAP(remote-gone-on-evidence): a far jar is gone only on its host's
 // word (`spyc-jar probe` says `free`); a connection's end, a forward's file
 // gone or a forward that accepts and closes never takes it, or its token.
-pub fn is_forward(_socket: &Path) -> bool {
-    false
+pub fn is_forward(socket: &Path) -> bool {
+    socket.parent().is_some_and(|parent| {
+        FORWARD_DIRS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .any(|d| d == parent)
+    })
 }
 
 /// The first pause before a lost host is connected again, doubled each try.
@@ -296,9 +307,11 @@ impl Far for Link {
 }
 
 /// Start `spec`'s tab's jar on `at`'s host, or take back the saved one its
-/// record names. A saved record whose host spyc has no connection to, or
-/// one that isn't whole, starts nothing anywhere: the tab is left detached
-/// saying why (SPYC-TRAP `jar-or-nothing`).
+/// record names. A saved record whose host this spyc has no connection to,
+/// and no way to connect to, or one that isn't whole, starts nothing
+/// anywhere: the tab is left detached saying why (SPYC-TRAP
+/// `jar-or-nothing`). A retake whose jar the host says has gone ends the
+/// tab, starting nothing.
 pub(super) fn spawn(
     spec: &Spec,
     remote: &Remote,
@@ -312,17 +325,46 @@ pub(super) fn spawn(
         let Some(jar) = RemoteJar::from_saved(saved) else {
             return Ok(stand_in(&fallback, saved, &unreadable(), size));
         };
-        let Some(at) = &remote.place else {
+        let at = || {
+            remote
+                .place
+                .clone()
+                .or_else(|| host(&jar.host).and_then(|h| h.place()))
+        };
+        if at().is_none() && host(&jar.host).is_none() {
+            return Ok(stand_in(&fallback, saved, &no_host(&jar.host), size));
+        }
+        match back(spec, at(), &jar, size)? {
+            Some(jarred) => return Ok(jarred),
+            None if spec.retake => {
+                // SPYC-TRAP(remote-gone-on-evidence): the host's word, and
+                // only it, lets the token go.
+                if let Some(at) = at() {
+                    tokens::forget(&spec.place, &at.forward_of(&jar.socket));
+                }
+                return Ok(gone(&jar, size));
+            }
+            None => {}
+        }
+        let Some(at) = at() else {
             return Ok(stand_in(&fallback, saved, &no_host(&jar.host), size));
         };
-        if let Some(jarred) = back(spec, at, &jar, size)? {
-            return Ok(jarred);
-        }
+        return start(spec, &at, argv, cwd, size, env);
     }
     let Some(at) = &remote.place else {
         anyhow::bail!("a remote tab's start named no host");
     };
     start(spec, at, argv, cwd, size, env)
+}
+
+/// A retaken tab whose jar its host says has gone: ended, nothing started.
+fn gone(jar: &RemoteJar, size: (u16, u16)) -> Jarred {
+    let why = format!(
+        "This tab's jar on {} has gone: its lock there is free, so its program ended with it. \
+         Nothing was started.\n^a R starts it again; ^a x closes this tab.",
+        jar.host
+    );
+    super::ended(&why, Lost::Gone, size)
 }
 
 /// `spec` restoring `saved`, a remote tab's: its jar is looked for on its
@@ -474,29 +516,82 @@ fn start(
     Ok(jarred)
 }
 
-/// Take back the saved `jar` on `at`'s host for `spec`'s tab, by its token
-/// and instance: its program untouched, or a detached stand-in saying why
-/// it can't be. `None` once the host says its jar has gone.
+/// Take back the saved `jar` for `spec`'s tab on its host, through `at`
+/// while the host's connection stands, by its token and instance: its
+/// program untouched, or a detached stand-in saying why it can't be. A host
+/// that can't be reached is connected again (`reconnected`) when spyc can,
+/// as often as it takes. `None` once the host says its jar has gone.
 pub(super) fn back(
+    spec: &Spec,
+    at: Option<RemotePlace>,
+    jar: &RemoteJar,
+    size: (u16, u16),
+) -> anyhow::Result<Option<Jarred>> {
+    let mut at = at;
+    let mut tries = 0;
+    loop {
+        let place = if let Some(place) = at.take() {
+            place
+        } else {
+            let Some(place) = reconnected(spec, &jar.host, &mut tries)? else {
+                let fallback = spec.place.socket(&spec.name);
+                let why = no_host(&jar.host);
+                return Ok(Some(stand_in(&fallback, &jar.saved(), &why, size)));
+            };
+            place
+        };
+        match asked(spec, &place, jar, size)? {
+            Asked::Answer(answer) => return Ok(*answer),
+            Asked::Unreached(e) => {
+                if host(&jar.host).is_none() {
+                    let why = format!(
+                        "This tab's jar runs on {}, which can't be reached now ({e:#}), so nothing \
+                         was taken back or started.\n^a x closes this tab.",
+                        jar.host
+                    );
+                    let forward = place.forward_of(&jar.socket);
+                    return Ok(Some(with_record(jar, link::detached(&forward, &why, size))));
+                }
+                say(
+                    spec.watch.as_ref(),
+                    &format!(
+                        "{} can't be reached ({e:#}): connecting to it again…",
+                        jar.host
+                    ),
+                );
+            }
+        }
+    }
+}
+
+/// What one look at a far jar through its host's connection came to.
+enum Asked {
+    /// The take-back's answer.
+    Answer(Box<Option<Jarred>>),
+    /// The host can't be reached through its connection: nothing is told.
+    Unreached(anyhow::Error),
+}
+
+/// `jar`, with its record kept.
+fn with_record(jar: &RemoteJar, mut jarred: Jarred) -> Jarred {
+    jarred.remote = Some(jar.clone());
+    jarred
+}
+
+/// Take back `jar` on `at`'s host through its forward, asking the host's
+/// lock when the jar doesn't answer.
+fn asked(
     spec: &Spec,
     at: &RemotePlace,
     jar: &RemoteJar,
     size: (u16, u16),
-) -> anyhow::Result<Option<Jarred>> {
+) -> anyhow::Result<Asked> {
     at.prepare()
         .context("no place here for the remote tab's forward")?;
     let forward = at.forward_of(&jar.socket);
-    let with_record = |mut jarred: Jarred| {
-        jarred.remote = Some(jar.clone());
-        jarred
-    };
+    let done = |jarred: Jarred| Ok(Asked::Answer(Box::new(Some(with_record(jar, jarred)))));
     if let Err(e) = at.far.forward(&forward, &jar.socket) {
-        let why = format!(
-            "This tab's jar runs on {}, which can't be reached now ({e:#}), so nothing was \
-             taken back or started.\n^a x closes this tab.",
-            at.host
-        );
-        return Ok(Some(with_record(link::detached(&forward, &why, size))));
+        return Ok(Asked::Unreached(e));
     }
     let watch = spec.watch.as_ref();
     let mut asked: Option<Instant> = None;
@@ -516,7 +611,7 @@ pub(super) fn back(
                 .map(|(_, v)| v),
             Err(e) => {
                 if let Some(met) = spyc_jar::client::met_in(&e) {
-                    return Ok(Some(with_record(take::met_tab(&forward, met, size))));
+                    return done(take::met_tab(&forward, met, size));
                 }
                 match at.far.probe(&at.binary, &jar.socket) {
                     Ok(Probe::Held) => {
@@ -529,15 +624,16 @@ pub(super) fn back(
                         );
                         continue;
                     }
-                    Ok(Probe::Free) => return Ok(None),
-                    Ok(Probe::None) | Err(_) => {
+                    Ok(Probe::Free) => return Ok(Asked::Answer(Box::new(None))),
+                    Ok(Probe::None) => {
                         let why = format!(
                             "Can't tell whether this tab's jar on {} at {} still runs, so its \
                              program wasn't started again.\n^a x closes this tab.",
                             at.host, jar.socket
                         );
-                        return Ok(Some(with_record(link::detached(&forward, &why, size))));
+                        return done(link::detached(&forward, &why, size));
                     }
+                    Err(e) => return Ok(Asked::Unreached(e)),
                 }
             }
         };
@@ -550,24 +646,22 @@ pub(super) fn back(
                 instance.as_deref().unwrap_or("unnamed"),
                 jar.instance
             );
-            return Ok(Some(with_record(link::detached(&forward, &why, size))));
+            return done(link::detached(&forward, &why, size));
         }
         // No pid: the jar's peer here is ssh, and its own pids are another
         // host's.
         match take::try_once(&spec.place, &forward, size, spec.replay_from, None) {
-            Try::Taken(jarred) => return Ok(Some(with_record(*jarred))),
-            Try::NoToken => return Ok(Some(with_record(take::no_token(&forward, spec, size)))),
-            Try::Untrusted(why) => {
-                return Ok(Some(with_record(take::untrusted_tab(&forward, &why, size))));
-            }
-            Try::Refused(why) => {
-                return Ok(Some(with_record(take::refused_tab(&forward, &why, size))));
-            }
-            Try::Met(met) => return Ok(Some(with_record(take::met_tab(&forward, met, size)))),
+            Try::Taken(jarred) => return done(*jarred),
+            Try::NoToken => return done(take::no_token(&forward, spec, size)),
+            Try::Untrusted(why) => return done(take::untrusted_tab(&forward, &why, size)),
+            Try::Refused(why) => return done(take::refused_tab(&forward, &why, size)),
+            Try::Met(met) => return done(take::met_tab(&forward, met, size)),
             Try::Owned => {
-                if let Some(Holder::Other(pid)) = take::holder(&forward) {
+                // By the owner's own word, never by a pid: the one the jar
+                // gives for an owner over a forward is the far sshd's.
+                if let Some(Holder::Other(pid)) = take::holder_far(&forward) {
                     let why = take::owned_elsewhere(pid);
-                    return Ok(Some(with_record(link::detached(&forward, &why, size))));
+                    return done(link::detached(&forward, &why, size));
                 }
             }
             Try::Silent(why) => say(

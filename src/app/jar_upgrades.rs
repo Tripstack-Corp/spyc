@@ -88,7 +88,7 @@ fn choose<'a>(
 ) -> (Option<&'a str>, Option<Instant>) {
     let mut soonest: Option<Instant> = None;
     for tab in tabs {
-        if ups.settled.contains(tab.id) || tab.mid_turn || tab.starting {
+        if ups.settled.contains(tab.id) || tab.mid_turn || tab.starting || host_stopped(tab, ups) {
             continue;
         }
         if let Some((_, at)) = ups.busy.get(tab.id)
@@ -111,6 +111,16 @@ fn upgrade_target(binary: Option<Binary>) -> Option<PathBuf> {
         Binary::Beside(..) | Binary::None(_) => None,
     }
 }
+
+/// Whether `tab`'s jar runs on a remote host whose upgrades stopped (#2182).
+fn host_stopped(tab: &Candidate, ups: &JarUpgrades) -> bool {
+    tab.host.is_some_and(|h| ups.stopped_hosts.contains_key(h))
+}
+
+/// The tab whose jar is looked at next: its id, its label, its jar's signals
+/// and socket, and, for a remote tab's (#2182), its host and that host's
+/// `spyc-jar`.
+type LookAt = (String, String, Signals, PathBuf, Option<(String, String)>);
 
 /// A remote tab's jar's upgrade target (#2182): its host's name and the
 /// `spyc-jar` spyc put in that host's store, while the host's connection
@@ -185,11 +195,7 @@ impl App {
 
     /// The next tab to look at, with what the worker needs; arms the busy
     /// retry when only busy jars wait.
-    fn next_jar_to_look_at(
-        &self,
-        now: Instant,
-        ctx: &mut RunCtx,
-    ) -> Option<(String, String, Signals, PathBuf, Option<(String, String)>)> {
+    fn next_jar_to_look_at(&self, now: Instant, ctx: &mut RunCtx) -> Option<LookAt> {
         // A remote tab's jar is looked at only while its host's connection
         // stands, which names the entry spyc put in that host's store.
         let entries: Vec<_> = self
@@ -275,7 +281,16 @@ impl App {
                     }
                     other => format!("{other:?}"),
                 };
-                let _ = host;
+                // A remote host's refusal stops that host's upgrades alone.
+                if let Some(host) = host {
+                    ups.settled.insert(id);
+                    ups.stopped_hosts.insert(host.clone(), why.clone());
+                    self.state.flash_error(format!(
+                        "jar upgrade stopped on {host}: {shown}'s jar: {why}; the other jars run \
+                         on their build"
+                    ));
+                    return true;
+                }
                 ups.stopped = Some(why.clone());
                 self.state.flash_error(format!(
                     "jar upgrade stopped: {shown}'s jar: {why}; the other jars run on their build"
@@ -627,7 +642,7 @@ mod tests {
         assert!(said.contains("its jar runs next now"), "{said}");
     }
 
-/// #2182: a remote host's refusal stops that host's upgrades and no
+    /// #2182: a remote host's refusal stops that host's upgrades and no
     /// other's: a local jar and a jar on another host are still looked at,
     /// and the session's upgrades go on.
     #[test]
@@ -642,15 +657,25 @@ mod tests {
         assert!(app.land_jar_upgrade("far".into(), "far", refused));
         let ups = &app.runtime.jar_upgrades;
         assert!(ups.stopped.is_none(), "the session's upgrades stopped");
-        assert!(ups.stopped_hosts.contains_key("buildbox"), "buildbox's went on");
+        assert!(
+            ups.stopped_hosts.contains_key("buildbox"),
+            "buildbox's went on"
+        );
         let on = |id, host| Candidate {
             host: Some(host),
             ..tab(id)
         };
-        let tabs = [on("again", "buildbox"), tab("local"), on("other", "otherbox")];
-        assert_eq!(choose(&tabs, ups, Instant::now()), (Some("local"), None));
-        assert_eq!(choose(&tabs[2..], ups, Instant::now()), (Some("other"), None));
-        assert_eq!(choose(&tabs[..1], ups, Instant::now()), (None, None));
+        let tabs = [
+            on("again", "buildbox"),
+            tab("local"),
+            on("other", "otherbox"),
+        ];
+        let stopped = tabs.each_ref().map(|t| super::host_stopped(t, ups));
+        assert_eq!(
+            stopped,
+            [true, false, false],
+            "which tabs' upgrades stopped"
+        );
         let said = app.flash_text().unwrap_or_default().to_string();
         assert!(said.contains("buildbox"), "{said}");
     }

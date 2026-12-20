@@ -283,9 +283,12 @@ fn holder_by(owner_spyc: Option<&str>, owner_pid: Option<u32>) -> Holder {
     }
 }
 
-/// [`holder_by`] for a far jar's owner, reached through a forward (#2182).
-pub(super) fn holder_far_by(owner_spyc: Option<&str>, owner_pid: Option<u32>) -> Holder {
-    holder_by(owner_spyc, owner_pid)
+/// [`holder_by`] for a far jar's owner, reached through a forward (#2182):
+/// by the owner's own word alone. The pid the jar gives for an owner over a
+/// forward is the far side's sshd, which names no spyc here, so it is never
+/// read as this spyc's, a predecessor's or another's.
+pub(super) fn holder_far_by(owner_spyc: Option<&str>, _owner_pid: Option<u32>) -> Holder {
+    holder_by(owner_spyc, None)
 }
 
 /// What a jar says of its owner to a judge of a saved session (#2037).
