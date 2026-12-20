@@ -67,8 +67,6 @@ fn remote_look(
     facts: &crate::pane::remote_facts::RemoteFacts,
     running: Option<RunningAgent>,
 ) -> (Seen, bool) {
-    let _ = (facts, running);
-    return (Seen::Shell, false);
     let seen = facts.job().map_or(Seen::Shell, |job| seen(&[job]));
     let alive = running.is_some_and(|r| r.pid == facts.foreground_pid);
     (seen, alive)
