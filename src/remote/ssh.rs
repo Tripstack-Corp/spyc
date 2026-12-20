@@ -6,10 +6,12 @@
 //! name and this spyc's pid, so two spycs never share one. Every helper
 //! command runs through it (`ssh -S <socket>`) with [`HELPER_OPTIONS`]:
 //! `ProxyCommand=false`, so with the master gone a helper fails rather than
-//! logging in again, and no terminal and no `RemoteCommand` whatever the
-//! user's ssh configuration says. Its
-//! keepalive (`ServerAliveInterval`) ends a master whose link stalled, and
-//! a helper through it with it.
+//! logging in again, and no terminal, no `RemoteCommand` and none of the
+//! host's port forwards whatever the user's ssh configuration says. The
+//! master takes none of those forwards either (`ClearAllForwardings`): they
+//! are the user's own session's, which may hold their ports already. The
+//! master's keepalive (`ServerAliveInterval`) ends a master whose link
+//! stalled, and a helper through it with it.
 //!
 //! [`Hosts`] holds the masters, spyc's in one for the process ([`hosts`]).
 //! Each is ended through its own unreaped
@@ -140,8 +142,10 @@ pub struct Ran {
 /// and no escape character, whatever the user's configuration asks
 /// (`RequestTTY force` would put a terminal's line discipline between spyc
 /// and the far side). `RemoteCommand=none`: the command spyc gives runs,
-/// not the configuration's.
-pub const HELPER_OPTIONS: [&str; 11] = [
+/// not the configuration's. `ClearAllForwardings`: it asks the master for
+/// none of the forwards the user's configuration names for the host, which
+/// are the user's own session's.
+pub const HELPER_OPTIONS: [&str; 13] = [
     "-T",
     "-e",
     "none",
@@ -153,6 +157,8 @@ pub const HELPER_OPTIONS: [&str; 11] = [
     "BatchMode=yes",
     "-o",
     "RemoteCommand=none",
+    "-o",
+    "ClearAllForwardings=yes",
 ];
 
 /// How to run `ssh` through a host's master, for what later runs on the
@@ -221,6 +227,7 @@ impl Master {
         let mut command = ssh.command();
         command
             .args(["-N", "-T", "-o", "RemoteCommand=none"])
+            .args(["-o", "ClearAllForwardings=yes"])
             .args(["-o", "ControlMaster=yes", "-o", "ControlPersist=no"])
             .arg("-o")
             .arg(format!("ControlPath={}", control.display()))
