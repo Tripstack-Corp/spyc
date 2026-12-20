@@ -38,6 +38,9 @@ pub enum Failure {
     NotCarried { target: Target, looked: PathBuf },
     /// The far side's store at `dir` can't be written.
     CantWrite { dir: String, said: String },
+    /// spyc's directory there is a link or isn't the far user's own: why.
+    /// Nothing in it is run or written.
+    Untrusted(String),
     /// The build spyc put in `entry` doesn't run there.
     CantRun { entry: String, said: String },
     /// The far side's `entry` says it is another build after the push.
@@ -67,6 +70,7 @@ impl fmt::Display for Failure {
             Self::CantWrite { dir, said } => {
                 write!(f, "can't write spyc's store ({dir}): {said}")
             }
+            Self::Untrusted(why) => write!(f, "spyc won't use its store there: {why}"),
             Self::CantRun { entry, said } => write!(
                 f,
                 "spyc's build in {entry} can't run there ({said}): is it mounted noexec?"

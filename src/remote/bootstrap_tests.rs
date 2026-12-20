@@ -10,15 +10,26 @@ const LINUX: &str =
 /// none holds a quote, a backslash, a `!` or a line's end.
 #[test]
 fn scripts_hold_nothing_a_login_shell_would_read() {
-    let entry = "/home/me/.local/state/spyc/jar-bin/3.0.0-0123456789ab";
+    let wanted = wanted();
     for script in [
         PROBE.to_string(),
-        found_script(entry),
-        push_script("/home/me/.local/state/spyc/jar-bin", entry, "spyc-jar", 42),
+        found_script(&wanted),
+        push_script(&wanted, "spyc-jar", 42),
     ] {
         for c in ['\'', '\\', '!', '\n'] {
             assert!(!script.contains(c), "{c:?} in {script}");
         }
+    }
+}
+
+/// The entry a Linux far side's store would hold.
+fn wanted() -> Wanted {
+    Wanted {
+        state: "/home/me/.local/state/spyc".into(),
+        store: "/home/me/.local/state/spyc/jar-bin".into(),
+        entry: "/home/me/.local/state/spyc/jar-bin/3.0.0-0123456789ab".into(),
+        jar_sha256: "0123456789ab".repeat(5) + "0123",
+        spyc_sha256: "ba9876543210".repeat(5) + "ba98",
     }
 }
 
@@ -93,4 +104,34 @@ fn an_entrys_answer_is_read() {
         Found::CantRun("sh: 1: /e/spyc-jar: Permission denied, exit 126".into())
     );
     assert_eq!(parse_found("rc=1\n"), Found::CantRun("exit 1".into()));
+}
+
+/// An entry that isn't this build's, or that the local store's rules don't
+/// trust, is read as one to replace; a directory spyc won't use, as refused
+/// with why; a far side with no SHA-256 program, as one.
+#[test]
+fn an_untrusted_or_refused_entry_is_read() {
+    assert_eq!(parse_found("untrusted\n"), Found::Untrusted);
+    assert_eq!(parse_found("nohash\n"), Found::NoHash);
+    assert_eq!(
+        parse_found("refuse /h/.local/state/spyc/jar-bin is a link\n"),
+        Found::Refused("/h/.local/state/spyc/jar-bin is a link".into())
+    );
+}
+
+/// The entry's files are hashed against this build's before anything in
+/// the entry runs.
+#[test]
+fn nothing_in_an_entry_runs_before_its_hashes_match() {
+    let wanted = wanted();
+    let script = found_script(&wanted);
+    let run = script
+        .find("build-info")
+        .expect("the script runs build-info");
+    for sha256 in [&wanted.jar_sha256, &wanted.spyc_sha256] {
+        let at = script
+            .find(sha256.as_str())
+            .expect("the script checks each hash");
+        assert!(at < run, "{sha256} checked before the run: {script}");
+    }
 }

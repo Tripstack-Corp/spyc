@@ -552,7 +552,15 @@ its own `spyc-jar` and `spyc` for that system in spyc's state directory there
   spyc ships for Linux on x86_64 and ARM64 and for macOS on Apple silicon, and a build that
   doesn't carry the host's system starts nothing there;
 - `can't write spyc's store` or `can't run there`: spyc's state directory on the host is
-  read-only, or mounted `noexec`.
+  read-only, or mounted `noexec`;
+- `spyc won't use its store there: … is a link` or `… is not yours`: spyc's state
+  directory on the host, its `jar-bin` or the entry in it is a link or belongs to another
+  user. spyc runs and writes nothing there until you remove it.
+
+spyc runs nothing from the host's store that isn't this build's own two files, and its user's
+alone: a file there that another build left, that is a link, or that someone else could
+have written is replaced with this build's, and a directory of spyc's that others could
+write is made yours alone first.
 
 spyc reads no ssh configuration or key itself: the alias goes to `ssh` as written, so
 `~/.ssh/config` decides the user, port and jump hosts. Only your own config files may name a
