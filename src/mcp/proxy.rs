@@ -304,10 +304,12 @@ impl<W: Write> Proxy<'_, W> {
     }
 
     /// Pass `msg` from the spyc to the agent: a reply answers the request
-    /// with its id, or, with none or a null one, or not parsing, the oldest,
-    /// once the null-id replies the spyc owes requests whose wait ran out are
-    /// dropped; a reply to no waiting request, or to one the agent cancelled,
-    /// is dropped.
+    /// with its id, or, with none or a null one, or not parsing, the oldest
+    /// whose id is null or didn't parse, once the null-id replies the spyc
+    /// owes requests whose wait ran out are dropped. A null-id reply never
+    /// answers a request with an id: an older spyc answers the agent's
+    /// null-id response with one (#2128). A reply to no waiting request, or
+    /// to one the agent cancelled, is dropped.
     fn on_spyc(&mut self, msg: &str) -> io::Result<()> {
         let parsed = serde_json::from_str::<Value>(msg).ok();
         if parsed.as_ref().is_some_and(|p| p.get("method").is_some()) {
@@ -341,7 +343,7 @@ impl<W: Write> Proxy<'_, W> {
                 }
                 at
             }
-            None => (!self.pending.is_empty()).then_some(0),
+            None => self.pending.iter().position(|p| p.id.is_null()),
         };
         let Some(answers) = answers.and_then(|i| self.pending.remove(i)) else {
             mcp_log("proxy: dropped a reply to a request it isn't waiting on");
