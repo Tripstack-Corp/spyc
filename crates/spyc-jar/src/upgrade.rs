@@ -985,3 +985,58 @@ fn wait_parked(shared: &Shared) -> anyhow::Result<()> {
             .0;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::process::CommandExt;
+
+    /// What the jar answers for a holder that ends itself by `signal` (its
+    /// name, as `kill` takes it) before it answers, its socket ended. It
+    /// leads a process group of its own, as a started holder does, and dumps
+    /// no core.
+    fn answer_when_ended_by(signal: &str) -> u16 {
+        let holder = std::process::Command::new("/bin/sh")
+            .args(["-c", &format!("ulimit -c 0; kill -{signal} $$")])
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let until = Instant::now() + Duration::from_secs(30);
+        let (why, e) = ended_unanswered(
+            Path::new("/x/spyc-jar"),
+            Group::new(holder),
+            until,
+            &"the socket ended",
+        );
+        eprintln!("SIG{signal}: reason {why}: {e:#}");
+        why
+    }
+
+    /// Owner ruling 76.6: a holder that crashes (`SIGSEGV`, `SIGBUS`,
+    /// `SIGILL`, `SIGABRT`, `SIGFPE`, `SIGSYS`, `SIGTRAP`) before it answers
+    /// failed by its own doing, and fails the upgrade (7).
+    #[test]
+    fn a_holder_that_crashes_fails_the_upgrade() {
+        let wrong: Vec<String> = ["SEGV", "BUS", "ILL", "ABRT", "FPE", "SYS", "TRAP"]
+            .into_iter()
+            .map(|s| (s, answer_when_ended_by(s)))
+            .filter(|&(_, why)| why != reason::UPGRADE_FAILED)
+            .map(|(s, why)| format!("SIG{s} answered {why}"))
+            .collect();
+        assert!(wrong.is_empty(), "a crash fails the upgrade (7): {wrong:?}");
+    }
+
+    /// Owner ruling 76.6: any other signal that ends a holder before it
+    /// answers, named (`SIGTERM`, `SIGKILL`, an out-of-memory killer's) or
+    /// not (`SIGUSR1`), is the machine's doing, and the upgrade is busy (5).
+    #[test]
+    fn a_holder_any_other_signal_ends_is_busy() {
+        for s in ["TERM", "KILL", "USR1"] {
+            assert_eq!(
+                answer_when_ended_by(s),
+                reason::UPGRADE_BUSY,
+                "SIG{s} is busy (5)"
+            );
+        }
+    }
+}
