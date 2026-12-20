@@ -1936,6 +1936,94 @@ mod tests {
     }
 
     #[test]
+    fn a_session_runs_the_installed_spyc_from_a_path_with_a_space() {
+        let here = Path::new("/Users/u/my tools/spyc");
+        assert!(runs_from("/Users/u/my tools/spyc", here));
+        assert!(runs_from(
+            "/Users/u/my tools/spyc --handed-over-by 4242",
+            here
+        ));
+        assert!(runs_from(
+            "/Users/u/my tools/spyc --handed-over-by 4242 --handed-over-session 7",
+            here
+        ));
+        assert!(!runs_from(
+            "/Users/u/my tools/spyc-old --handed-over-by 4242",
+            here
+        ));
+        assert!(!runs_from("/Users/u/my --handed-over-by 4242", here));
+    }
+
+    #[test]
+    fn a_session_whose_spyc_path_shares_the_installed_ones_start_runs_another() {
+        let here = Path::new("/x/spyc");
+        assert!(!runs_from("/x/spyc2/spyc --handed-over-by 4242", here));
+        assert!(!runs_from("/x/spyc.d/spyc", here));
+        let here = Path::new("/x/spyc 2/spyc");
+        assert!(!runs_from("/x/spyc --handed-over-by 4242", here));
+        assert!(!runs_from("/x/spyc", here));
+    }
+
+    /// The installed spyc's path followed by a space and more of a path, as
+    /// `/x/spyc` and a copy at `/x/spyc 2/spyc` give.
+    #[test]
+    #[ignore = "red until owner ruling 76.5, the text after the installed path's space is read as arguments, so a spyc in a folder whose name begins with it matches"]
+    fn a_session_whose_spyc_path_continues_the_installed_one_after_a_space_runs_another() {
+        let here = Path::new("/x/spyc");
+        assert!(!runs_from("/x/spyc 2/spyc", here));
+        assert!(!runs_from("/x/spyc 2/spyc --handed-over-by 4242", here));
+    }
+
+    /// An installed spyc at `versions/1/spyc` and a link to it at
+    /// `bin/spyc`, both real, in a folder of their own.
+    fn installed_behind_a_link() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("versions/1/spyc");
+        let link = dir.path().join("bin/spyc");
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::fs::write(&target, b"").unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert_eq!(
+            std::fs::canonicalize(&link).unwrap(),
+            std::fs::canonicalize(&target).unwrap()
+        );
+        (dir, link, target)
+    }
+
+    /// A session's spyc started through the link, and `spyc attach` run
+    /// from the file it names: one install.
+    #[test]
+    #[ignore = "red until owner ruling 76.5, runs_from compares text, so a link and the file it names are two installs"]
+    fn a_session_started_through_a_link_runs_the_spyc_it_names() {
+        let (_dir, link, target) = installed_behind_a_link();
+        let program = format!("{} --handed-over-by 4242", link.display());
+        assert!(runs_from(&program, &target));
+    }
+
+    /// A session's spyc started from the file, and `spyc attach` run
+    /// through the link to it: one install.
+    #[test]
+    #[ignore = "red until owner ruling 76.5, runs_from compares text, so a link and the file it names are two installs"]
+    fn a_session_started_from_the_file_a_link_names_runs_the_spyc_behind_the_link() {
+        let (_dir, link, target) = installed_behind_a_link();
+        let program = format!("{} --handed-over-by 4242", target.display());
+        assert!(runs_from(&program, &link));
+    }
+
+    /// Two paths that differ only in bytes that aren't UTF-8, each shown with
+    /// U+FFFD in their place.
+    #[test]
+    #[ignore = "red until owner ruling 76.5, a path that isn't UTF-8 is compared as shown, and two such paths can show alike"]
+    fn a_session_whose_spyc_path_differs_in_bytes_that_arent_utf8_runs_another() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let here = Path::new(std::ffi::OsStr::from_bytes(b"/x/\xfe/spyc"));
+        let started = Path::new(std::ffi::OsStr::from_bytes(b"/x/\xff/spyc"));
+        let program = format!("{} --handed-over-by 4242", started.display());
+        assert!(!runs_from(&program, here));
+    }
+
+    #[test]
     fn a_file_replaced_after_the_start_is_an_install_not_taken() {
         assert!(replaced_since(1_000, 1_100));
         assert!(!replaced_since(1_000, 900));
