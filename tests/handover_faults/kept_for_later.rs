@@ -7,6 +7,12 @@
 //! on, `spyc --jars` lists it, and a later `spyc -r` takes it back. Both
 //! ways a restore keeps a jar: `t`, the take-over of a session saved
 //! elsewhere, and the pick of a crashed spyc's session.
+//!
+//! #2325, #2326: the jar stays kept beyond the spyc that kept it. A spyc
+//! started while that spyc runs offers it no more after a pick than after a
+//! take-over, and when that spyc hands its session on (`^d`, `:upgrade`),
+//! the spyc that takes the session takes the jar back: neither its look nor
+//! that of a spyc started afterwards offers it.
 
 use super::detach_window::{
     LOOKED, Stopped, crashed_plain, hold, listed, made_elsewhere, ownerless, signal, spyc_r_picks,
@@ -35,14 +41,15 @@ fn look_fifo(world: &World) -> PathBuf {
     fifo
 }
 
-/// A `-r` spyc, its home `home`, logging its look (`SPYC_DEBUG`), which
-/// stands before its reads while the test holds [`look_fifo`]'s gate.
-fn spyc_r_looking_late(world: &World, home: &str) -> Spyc {
+/// A `-r` spyc run from `exe`, its home `home`, logging its look
+/// (`SPYC_DEBUG`), which stands before its reads while the test holds
+/// [`look_fifo`]'s gate. A spyc it hands its session to stands there too.
+fn spyc_r_looking_late(world: &World, home: &str, exe: &Path) -> Spyc {
     let home = world.home(home, 0);
     let pauses = pauses(world);
     Spyc::start_with(
         world,
-        Path::new(env!("CARGO_BIN_EXE_spyc")),
+        exe,
         (&home, &world.root),
         &["-r"],
         &[
@@ -53,10 +60,11 @@ fn spyc_r_looking_late(world: &World, home: &str) -> Spyc {
     )
 }
 
-/// A spyc in a project of its own, its home with no tabs, logging its look.
-fn another_spyc(world: &World) -> Spyc {
-    let home = world.home("hc", 0);
-    let dir = world.project("gamma");
+/// A spyc in a project of its own, `project`, its home `home` with no
+/// tabs, logging its look.
+fn another_spyc(world: &World, home: &str, project: &str) -> Spyc {
+    let home = world.home(home, 0);
+    let dir = world.project(project);
     Spyc::start_with(
         world,
         Path::new(env!("CARGO_BIN_EXE_spyc")),
@@ -85,6 +93,11 @@ fn looks(world: &World) -> Vec<String> {
 
 /// The look lines once there are `n`.
 fn looks_landed(world: &World, n: usize, at: &Spyc) -> Vec<String> {
+    looks_landed_while(world, n, || at.tail())
+}
+
+/// [`looks_landed`], `seen` saying what the spyc that looks shows.
+fn looks_landed_while(world: &World, n: usize, seen: impl Fn() -> String) -> Vec<String> {
     let mut said = Vec::new();
     eventually(
         &format!("{n} look(s) for jars no spyc owns land"),
@@ -92,9 +105,15 @@ fn looks_landed(world: &World, n: usize, at: &Spyc) -> Vec<String> {
             said = looks(world);
             said.len() >= n
         },
-        || at.tail(),
+        seen,
     );
     said
+}
+
+/// How many of the looks here offered a jar.
+fn offering(world: &World) -> usize {
+    let none = format!("{LOOKED}0");
+    looks(world).iter().filter(|l| **l != none).count()
 }
 
 /// What `spyc --jars` prints in `world`.
@@ -135,7 +154,7 @@ fn a_kept_jar_is_offered_by_no_look(take_over: bool) {
     }
     let go = look_fifo(&world);
     let stopped = Stopped::jars(&jars[..1]);
-    let mut d = spyc_r_looking_late(&world, "hd");
+    let mut d = spyc_r_looking_late(&world, "hd", Path::new(env!("CARGO_BIN_EXE_spyc")));
     let number = listed(&d, &name);
     let asked = d.text().len();
     let after = |d: &Spyc| squeezed(d.text().get(asked..).unwrap_or_default());
@@ -172,7 +191,7 @@ fn a_kept_jar_is_offered_by_no_look(take_over: bool) {
     );
     assert!(alive(program), "the kept jar's program was ended");
     if take_over {
-        let c = another_spyc(&world);
+        let c = another_spyc(&world, "hc", "gamma");
         let said = looks_landed(&world, 2, &c);
         assert!(
             said.iter().all(|l| *l == format!("{LOOKED}0")),
@@ -230,4 +249,182 @@ fn a_take_overs_kept_jar_is_offered_by_no_look() {
 #[test]
 fn a_restores_kept_jar_is_offered_by_no_look() {
     a_kept_jar_is_offered_by_no_look(false);
+}
+
+/// How the spyc that kept a jar hands its session on.
+#[derive(Clone, Copy, Debug)]
+enum By {
+    /// `^d`.
+    CtrlD,
+    /// `:upgrade`, a newer spyc installed where the spyc started from: in a
+    /// spyc not in a session's jar, `^d`'s handover.
+    Upgrade,
+}
+
+/// spyc installed in the test's own directory, its `spyc-jar` beside it,
+/// as an `:upgrade` needs, for [`newer_installed`] to replace.
+fn installed(world: &World) -> PathBuf {
+    let bin = world.root.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let installed = bin.join("spyc");
+    copy_program(env!("CARGO_BIN_EXE_spyc"), &installed).unwrap();
+    copy_program(env!("CARGO_BIN_EXE_spyc-jar"), bin.join("spyc-jar")).unwrap();
+    let _ = std::process::Command::new(&installed)
+        .arg("--version")
+        .fork_output();
+    installed
+}
+
+/// The last of what `text` shows.
+fn last_of(text: &str) -> &str {
+    let at = text.len().saturating_sub(2000);
+    let at = (at..text.len())
+        .find(|&i| text.is_char_boundary(i))
+        .unwrap_or(0);
+    &text[at..]
+}
+
+/// A newer install at `exe`: the file there now other than the one a spyc
+/// started from.
+fn newer_installed(exe: &Path) {
+    let file = std::fs::File::open(exe).unwrap();
+    file.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(3600))
+        .unwrap();
+}
+
+/// #2325, #2326: a crashed spyc's session, the jar of its first tab
+/// stopped, which a `-r` spyc (K) restores, by `t` or by its pick, keeping
+/// the stopped jar for a later restore. The jar answers again, and K's look
+/// offers nothing. Once K has saved its session, a spyc started while K runs
+/// offers nothing either (#2326). K then hands its session on (`by`) to the
+/// spyc in the session's jar (K'), which takes the kept jar back: the look
+/// of K' offers nothing, in its log or on the screen `spyc attach` shows,
+/// and neither does a spyc started after the handover (#2325). The program runs
+/// on throughout, the one that ran, in the jar that held it.
+fn a_kept_jar_stays_kept_across_spycs_and_a_handover(take_over: bool, by: By) {
+    let _turn = Turn::take();
+    let (world, name, jars) = crashed_plain();
+    let program = answered_pid(&jars[0], "program_pid");
+    let jar = answered_pid(&jars[0], "pid");
+    if take_over {
+        made_elsewhere(&world, &name);
+    }
+    let exe = match by {
+        By::CtrlD => PathBuf::from(env!("CARGO_BIN_EXE_spyc")),
+        By::Upgrade => installed(&world),
+    };
+    let go = look_fifo(&world);
+    let stopped = Stopped::jars(&jars[..1]);
+    let mut k = spyc_r_looking_late(&world, "hd", &exe);
+    let number = listed(&k, &name);
+    let asked = k.text().len();
+    let after = |k: &Spyc| squeezed(k.text().get(asked..).unwrap_or_default());
+    let keys = if take_over {
+        vec![number, b't']
+    } else {
+        vec![number]
+    };
+    k.type_keys(&keys);
+    eventually(
+        "K says it kept the jar that didn't answer for a later restore",
+        || after(&k).contains("keptsavedforalaterrestore"),
+        || k.tail(),
+    );
+    let gate = hold(&go, "K's look stands before its reads");
+    drop(stopped);
+    eventually(
+        "the kept jar answers again",
+        || described(&jars[0], "pid").is_some(),
+        String::new,
+    );
+    drop(gate);
+    looks_landed(&world, 1, &k);
+    let mut offered = vec![("K", offering(&world))];
+    eventually(
+        "K has saved its session",
+        || world.saved().iter().any(|m| m.pid == Some(k.pid())),
+        || k.tail(),
+    );
+    let c = another_spyc(&world, "hc", "gamma");
+    looks_landed(&world, 2, &c);
+    offered.push(("a spyc started while K ran", offering(&world)));
+    drop(c);
+    match by {
+        By::CtrlD => k.type_keys(b"\x04"),
+        By::Upgrade => {
+            newer_installed(&exe);
+            k.type_keys(b":upgrade\r");
+        }
+    }
+    let status = k.exit();
+    assert!(status.success(), "K's {by:?} failed: {}", k.tail());
+    drop(hold(
+        &go,
+        "K', the spyc in the session's jar, stands before its look's reads",
+    ));
+    eventually(
+        "the session's jar runs its spyc",
+        || world.sessions().len() == 1 && pid_of(&world.sessions()[0], "program_pid").is_some(),
+        String::new,
+    );
+    let socket = world.sessions().remove(0);
+    let taker = answered_pid(&socket, "program_pid");
+    let terminal = Terminal::attach(&world, &socket);
+    looks_landed_while(&world, 3, || terminal.text());
+    offered.push(("K', in the session's jar", offering(&world)));
+    let c = another_spyc(&world, "hc2", "delta");
+    looks_landed(&world, 4, &c);
+    offered.push(("a spyc started after the handover", offering(&world)));
+    drop(c);
+    let on_screen = squeezed(&terminal.text()).contains("nospycowns");
+    let none: Vec<(&str, usize)> = offered.iter().map(|(who, _)| (*who, 0)).collect();
+    assert_eq!(
+        (offered, on_screen),
+        (none, false),
+        "how many looks had offered a jar once each had looked, and whether K' offered jars \
+         no spyc owns on the screen `spyc attach` shows, after K's {by:?}: a look that offers \
+         the jar K said it kept for a later restore lets d then Y end its program; {}",
+        last_of(&terminal.text())
+    );
+    eventually(
+        "K' takes the kept jar back",
+        || answered_owner(&jars[0]) == Some(taker),
+        || terminal.text(),
+    );
+    assert_eq!(
+        (
+            answered_pid(&jars[0], "pid"),
+            answered_pid(&jars[0], "program_pid")
+        ),
+        (jar, program),
+        "the kept jar's program didn't run on as it ran"
+    );
+    drop(terminal);
+}
+
+/// [`a_kept_jar_stays_kept_across_spycs_and_a_handover`]: `spyc -r`'s
+/// pick, then `^d`.
+#[test]
+fn a_picks_kept_jar_stays_kept_across_spycs_and_a_ctrl_d() {
+    a_kept_jar_stays_kept_across_spycs_and_a_handover(false, By::CtrlD);
+}
+
+/// [`a_kept_jar_stays_kept_across_spycs_and_a_handover`]: `t`, then `^d`.
+#[test]
+fn a_take_overs_kept_jar_stays_kept_across_spycs_and_a_ctrl_d() {
+    a_kept_jar_stays_kept_across_spycs_and_a_handover(true, By::CtrlD);
+}
+
+/// [`a_kept_jar_stays_kept_across_spycs_and_a_handover`]: `spyc -r`'s
+/// pick, then `:upgrade`.
+#[test]
+fn a_picks_kept_jar_stays_kept_across_spycs_and_an_upgrade() {
+    a_kept_jar_stays_kept_across_spycs_and_a_handover(false, By::Upgrade);
+}
+
+/// [`a_kept_jar_stays_kept_across_spycs_and_a_handover`]: `t`, then
+/// `:upgrade`.
+#[test]
+fn a_take_overs_kept_jar_stays_kept_across_spycs_and_an_upgrade() {
+    a_kept_jar_stays_kept_across_spycs_and_a_handover(true, By::Upgrade);
 }

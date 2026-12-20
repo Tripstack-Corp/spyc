@@ -1390,6 +1390,26 @@ pub fn spyc_r_picks(world: &World, d: &Spyc, number: u8) {
     );
 }
 
+/// The jars the sessions spyc `pid` saved name as its tabs' that it
+/// opened, or as its tasks': none it keeps saved, unopened.
+fn jars_opened_by(world: &World, pid: i32) -> Vec<PathBuf> {
+    let mut opened = Vec::new();
+    for m in world.saved().into_iter().filter(|m| m.pid == Some(pid)) {
+        opened.extend(m.jars.iter().filter(|j| !m.unopened.contains(j)).cloned());
+    }
+    opened
+}
+
+/// The jars of the tabs the sessions spyc `pid` saved keep, unopened.
+fn jars_kept_unopened_by(world: &World, pid: i32) -> Vec<PathBuf> {
+    world
+        .saved()
+        .into_iter()
+        .filter(|m| m.pid == Some(pid))
+        .flat_map(|m| m.unopened)
+        .collect()
+}
+
 /// The jars the sessions spyc `pid` saved name.
 fn jars_saved_by(world: &World, pid: i32) -> Vec<PathBuf> {
     world
@@ -1842,11 +1862,11 @@ fn a_moved_jar_that_doesnt_answer_is_left_to_its_owner() {
     spyc_r_picks(&world, &d, number);
     drop(stopped);
     std::thread::sleep(Duration::from_secs(3));
-    let its = jars_saved_by(&world, d.pid());
+    let its = jars_opened_by(&world, d.pid());
     let twice: Vec<&PathBuf> = moved.iter().filter(|j| its.contains(j)).collect();
     assert!(
         twice.is_empty(),
-        "spyc -r of the killed spyc's session kept {twice:?}, which the moved session's spyc {s} \
+        "spyc -r of the killed spyc's session took {twice:?}, which the moved session's spyc {s} \
          owns, its jar slow to answer; {}",
         d.tail()
     );
@@ -2157,7 +2177,18 @@ fn a_dead_jars_tab_is_kept(lock_gone: bool) {
         d.tail()
     );
     if lock_gone {
-        let its = jars_saved_by(&world, d.pid());
+        eventually(
+            "spyc -r saves its own session",
+            || world.saved().iter().any(|m| m.pid == Some(d.pid())),
+            || d.tail(),
+        );
+        let unopened = jars_kept_unopened_by(&world, d.pid());
+        assert!(
+            unopened.contains(&jars[0]),
+            "spyc -r's own save doesn't keep the tab whose jar didn't answer, unopened, for the \
+             later restore it says it kept it for (#2325): {unopened:?}"
+        );
+        let its = jars_opened_by(&world, d.pid());
         assert!(
             !its.contains(&jars[0]),
             "spyc -r took or started again {}, a jar that didn't answer: {its:?}",
