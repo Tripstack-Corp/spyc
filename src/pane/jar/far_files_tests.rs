@@ -114,6 +114,7 @@ fn the_homes_resolve_on_the_far_side() {
 fn a_far_home_spyc_cant_pass_to_a_shell_is_refused() {
     for out in [
         "home=/home/a b\nclaude=\ncodex=\n",
+        "home=/home/a b\nclaude=/c\ncodex=/d\n",
         "home=/home/a\nclaude=/x$y\ncodex=\n",
         "home=relative\nclaude=\ncodex=\n",
         "home=/a\nhome=/b\nclaude=\ncodex=\n",
