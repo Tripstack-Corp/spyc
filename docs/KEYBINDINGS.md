@@ -200,7 +200,7 @@ in place:
   `[pager] scrollback_line_numbers` turns them on). On an agent tab it shows the
   agent's transcript instead whenever the terminal has nothing to
   show; `T` swaps between the two when both exist, `t` toggles
-  tool-call lines, `r` reloads. Scrolling down past the end exits back
+  tool-call lines, `c` hides or shows a transcript's times, `r` reloads. Scrolling down past the end exits back
   to the live pane, same as `Esc`.
 - **`^a t`** mounts the active `agy` tab's thinking history in the
   **bottom pane**: each turn's prompt, then the reasoning recorded for it

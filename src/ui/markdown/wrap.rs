@@ -16,7 +16,7 @@ use crate::ui::wrap::word_wrap_ranges;
 /// offset, preserving their style on the kept portion. Used to
 /// reconstruct each wrapped row's spans from the original
 /// paragraph's spans.
-pub fn slice_spans(spans: &[Span<'static>], start: usize, end: usize) -> Vec<Span<'static>> {
+pub(super) fn slice_spans(spans: &[Span<'static>], start: usize, end: usize) -> Vec<Span<'static>> {
     let mut out = Vec::new();
     let mut cursor = 0usize;
     for span in spans {

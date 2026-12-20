@@ -450,7 +450,7 @@ impl PagerView {
     /// was on. `visual_rows` stays the sole owner of the wrap math for the same
     /// reason.
     ///
-    /// `None` for: a pointer outside the content rect, over the line-number
+    /// `None` for: a pointer outside the content rect, over a time or line-number
     /// gutter, or past the last line. None of those is a character position.
     pub fn hit_test(&self, col: u16, row: u16) -> Option<(usize, usize)> {
         let area = self.last_content_area.get();
@@ -467,7 +467,7 @@ impl PagerView {
         let gutter_w = self.gutter_width();
         let col_off = usize::from(col - area.x);
         if col_off < gutter_w {
-            return None; // over the line-number gutter
+            return None; // over the time or line-number gutter
         }
         let body_w = usize::from(self.last_body_w.get()).max(1);
         let target = usize::from(row_off);
@@ -495,13 +495,12 @@ impl PagerView {
         None // past the last line
     }
 
-    /// The line-number gutter width in cells, mirroring `render.rs`.
+    /// The time and line-number gutters' width in cells, as `render.rs`
+    /// draws them.
     fn gutter_width(&self) -> usize {
-        if !self.show_line_numbers {
-            return 0;
-        }
         let basis = self.lines.len().max(self.line_count_hint.unwrap_or(0));
-        basis.max(1).ilog10() as usize + 2
+        let (times, numbers) = self.gutter_widths(basis);
+        times + numbers
     }
 
     /// Begin a charwise selection at `(line, col)` — the mouse-press half of a
