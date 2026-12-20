@@ -488,6 +488,9 @@ fn reader_gone_exits_1(fork_across: bool) {
         .expect("write the start");
     let binary = env!("CARGO_BIN_EXE_spyc-jar");
     warm(binary);
+    // Pipes that no process another thread starts can keep (#2337).
+    let (reader, writer) = fork_lock::pipe_unforked().expect("a pipe for its line");
+    let (mut stderr, errors_writer) = fork_lock::pipe_unforked().expect("a pipe for its errors");
     let mut command = Command::new(binary);
     test_jars::tie(&mut command);
     let mut started = command
@@ -496,10 +499,12 @@ fn reader_gone_exits_1(fork_across: bool) {
         .envs(pause.env())
         .args(["--wire", "1", "--detach"])
         .stdin(std::fs::File::open(&start_at).expect("open the start"))
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stdout(writer)
+        .stderr(errors_writer)
         .fork_spawn()
         .expect("run the detached start");
+    // The command's ends of the pipes, so its errors end with the start.
+    drop(command);
     let held = pause.reached("lock-taken");
     let jar = match spyc_jar::lock::holder(&socket) {
         spyc_jar::lock::Holder::Held(pid) => pid,
@@ -507,11 +512,12 @@ fn reader_gone_exits_1(fork_across: bool) {
     };
     let _end = EndByPid(vec![jar]);
     let in_flight = fork_across.then(ForkInFlight::start);
-    // The reader's end of the start's output gone before its line.
-    drop(started.stdout.take());
+    // The reader's end of the start's output gone before its line, closed
+    // while no process forks: one another thread forks holds a copy until it
+    // execs, and the line would find that reader (#2337).
+    fork_lock::close_unforked(reader);
     drop(held);
     let mut errors = String::new();
-    let mut stderr = started.stderr.take().expect("its errors");
     let _ = stderr.read_to_string(&mut errors);
     let status = started.wait().expect("wait for the detached start");
     if let Some(in_flight) = in_flight {

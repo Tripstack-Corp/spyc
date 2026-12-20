@@ -12,13 +12,14 @@
 //! tests nothing is held.
 //!
 //! The write side also covers a test's accept of a connection, so no process
-//! started meanwhile keeps the new end open ([`accept_unforked`], #2187).
+//! started meanwhile keeps the new end open ([`accept_unforked`], #2187),
+//! and the making of a pipe ([`pipe_unforked`], #2337).
 //!
 //! Nothing but the write or the start runs while the lock is held, so no
 //! lock order can invert: a holder waits on nothing in this process. A test
 //! hands its path, bytes or built command to [`write_file`],
 //! [`append_file`], [`write_program`], [`copy_program`], [`close_unforked`],
-//! [`accept_unforked`], [`spawn_on`] or a
+//! [`accept_unforked`], [`pipe_unforked`], [`spawn_on`] or a
 //! [`Fork`] method, each argument made before the lock is taken; never a
 //! closure. [`writing`] and [`forking`] take one for spyc's own code alone, a
 //! closure that does the write or the start and nothing more (#1891: a
@@ -184,6 +185,16 @@ pub fn accept_unforked(
             Err(e) => return Err(e),
         }
     }
+}
+
+/// A pipe, made while no process is started. macOS has no `pipe2`: std's
+/// pipe makes both ends close-on-exec a moment after it makes them, and a
+/// process another thread starts in that moment keeps them for as long as it
+/// lives, so a reader closed here is never gone at every end (#2337). The
+/// ends std's `Stdio::piped` makes are open to that moment; these aren't.
+#[cfg(test)]
+pub fn pipe_unforked() -> io::Result<(io::PipeReader, io::PipeWriter)> {
+    writing(io::pipe)
 }
 
 /// portable-pty's start of `command` on the PTY whose slave is `slave`,
