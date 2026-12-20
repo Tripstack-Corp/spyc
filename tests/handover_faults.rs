@@ -667,8 +667,26 @@ impl Spyc {
         }
         let child = spawn_on(&*pair.slave, cmd).unwrap();
         drop(pair.slave);
-        let keys: Arc<Mutex<Box<dyn Write + Send>>> =
-            Arc::new(Mutex::new(pair.master.take_writer().unwrap()));
+        let keys: Arc<Mutex<Box<dyn Write + Send>>> = Arc::new(Mutex::new(if closable {
+            // Not `take_writer`: its writer types a newline and an end of
+            // file as it drops, which a closed window never does, and which
+            // spyc would read as a key and draw for (#2242). A copy of the
+            // master's descriptor types nothing as it closes, and is closed
+            // on exec, so no process the test starts holds the master open.
+            let fd = pair
+                .master
+                .as_raw_fd()
+                .expect("the PTY master's descriptor");
+            // SAFETY: `fd` is the master's, open while `pair.master` is.
+            let own = rustix::io::fcntl_dupfd_cloexec(
+                unsafe { std::os::fd::BorrowedFd::borrow_raw(fd) },
+                0,
+            )
+            .unwrap();
+            Box::new(std::fs::File::from(own))
+        } else {
+            pair.master.take_writer().unwrap()
+        }));
         let seen = Arc::new(Mutex::new(Vec::new()));
         let (reading, read_out) = mpsc::channel::<()>();
         let tty = pair.master.tty_name();

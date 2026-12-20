@@ -151,7 +151,8 @@ impl Spyc {
     }
 
     /// Close its terminal as a user closes the window: every descriptor of
-    /// the PTY's master is closed, once what spyc wrote so far is read.
+    /// the PTY's master is closed, once what spyc wrote so far is read, and
+    /// nothing is typed first, so spyc has no key to draw for.
     // `_master` is named for keeping the PTY open; this closes it.
     #[allow(clippy::used_underscore_binding)]
     fn close_terminal(&mut self) {
