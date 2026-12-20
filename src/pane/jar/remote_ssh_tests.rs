@@ -36,13 +36,13 @@ fn places(dir: &Path, host: &SshHost) -> (Place, RemotePlace) {
         .create(&sockets)
         .unwrap();
     let client = host.client();
-    let link = Link {
-        program: client.program,
-        args: client.args,
-        env: client.env,
-        control: None,
-        alias: client.host.to_string(),
-    };
+    let link = Link::helper(
+        client.program,
+        client.args,
+        client.env,
+        None,
+        client.host.to_string(),
+    );
     let remote = RemotePlace {
         host: "buildbox".into(),
         far: Arc::new(link),

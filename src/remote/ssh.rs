@@ -28,6 +28,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use anyhow::Context as _;
+
 use super::Failure;
 
 /// How the master notices a dead link: a keepalive every `interval_secs`,
@@ -180,6 +182,28 @@ pub struct Link {
 }
 
 impl Link {
+    /// A link whose commands run `program` with `args`, then
+    /// [`HELPER_OPTIONS`], through the master at `control` (`None`: the ssh
+    /// configuration's `ControlPath`) to `alias`.
+    pub fn helper(
+        program: PathBuf,
+        args: Vec<OsString>,
+        env: Vec<(OsString, Option<OsString>)>,
+        control: Option<PathBuf>,
+        alias: String,
+    ) -> Self {
+        Self {
+            program,
+            args: args
+                .into_iter()
+                .chain(HELPER_OPTIONS.iter().map(OsString::from))
+                .collect(),
+            env,
+            control,
+            alias,
+        }
+    }
+
     /// `ssh` through the master, its arguments (which hold
     /// [`HELPER_OPTIONS`]) first, to the alias, its standard input
     /// `/dev/null`: the caller adds the far command.
@@ -197,6 +221,63 @@ impl Link {
         }
         command.arg(&self.alias);
         command
+    }
+
+    /// [`Self::command`] running `script` in `/bin/sh` there. A script holds
+    /// no single quote: it goes to the far side's login shell inside one,
+    /// whichever shell that is.
+    pub fn script(&self, script: &str) -> anyhow::Result<Command> {
+        anyhow::ensure!(
+            !script.contains('\''),
+            "a far command with a quote: {script}"
+        );
+        let mut command = self.command();
+        command.arg(format!("exec /bin/sh -c '{script}'"));
+        Ok(command)
+    }
+
+    /// Run `script` there, `input` on its standard input, and give back
+    /// what it printed.
+    pub fn run(&self, script: &str, input: &[u8]) -> anyhow::Result<String> {
+        let stdin = crate::child_io::input(input).context("ssh's input")?;
+        let out = self.run_capped(script, stdin.into(), OUTPUT_MAX)?;
+        Ok(String::from_utf8_lossy(&out).into_owned())
+    }
+
+    /// [`Self::run`] with `stdin` as the far script's standard input, and up
+    /// to `cap` bytes of what it printed, kept whole.
+    pub fn run_capped(&self, script: &str, stdin: Stdio, cap: u64) -> anyhow::Result<Vec<u8>> {
+        let command = self.script(script)?;
+        let what = script.split_whitespace().nth(1).unwrap_or(script);
+        self.ran(command, stdin, what, cap)
+    }
+
+    /// Run `command` (one of [`Self::command`]'s), `stdin` on its standard
+    /// input, its output and errors to files (`crate::child_io`), and give
+    /// back up to `cap` bytes of what it printed; one that fails says so,
+    /// naming `what`, with what it said.
+    pub fn ran(
+        &self,
+        mut command: Command,
+        stdin: Stdio,
+        what: &str,
+        cap: u64,
+    ) -> anyhow::Result<Vec<u8>> {
+        let (mut out, out_theirs) = crate::child_io::output().context("ssh's output")?;
+        let (mut err, err_theirs) = crate::child_io::output().context("ssh's errors")?;
+        command.stdin(stdin).stdout(out_theirs).stderr(err_theirs);
+        let status = crate::fork_lock::forking(|| command.spawn())
+            .and_then(|mut c| c.wait())
+            .with_context(|| format!("run {}", self.program.display()))?;
+        drop(command);
+        let err = crate::child_io::written(&mut err, OUTPUT_MAX).unwrap_or_default();
+        anyhow::ensure!(
+            status.success(),
+            "{what} on {} ({status}): {}",
+            self.alias,
+            String::from_utf8_lossy(&err).trim()
+        );
+        crate::child_io::written(&mut out, cap).context("ssh's output")
     }
 
     /// `ssh` asking the master to forward `spec`, or to cancel that forward.
@@ -388,18 +469,13 @@ impl Master {
     /// How to run `ssh` through this master: `ssh`'s own arguments, then
     /// [`HELPER_OPTIONS`].
     pub fn link(&self, ssh: &Ssh) -> Link {
-        Link {
-            program: ssh.program.clone(),
-            args: ssh
-                .args
-                .iter()
-                .cloned()
-                .chain(HELPER_OPTIONS.iter().map(OsString::from))
-                .collect(),
-            env: ssh.env.clone(),
-            control: Some(self.control.clone()),
-            alias: self.alias.clone(),
-        }
+        Link::helper(
+            ssh.program.clone(),
+            ssh.args.clone(),
+            ssh.env.clone(),
+            Some(self.control.clone()),
+            self.alias.clone(),
+        )
     }
 
     /// Whether the master's process still runs.
@@ -476,9 +552,6 @@ impl Master {
         input: Option<File>,
         step: &'static str,
     ) -> Result<Ran, Failure> {
-        if script.contains('\'') {
-            return Err(Failure::Other(format!("a script with a quote: {script}")));
-        }
         let io = || -> std::io::Result<_> {
             let (out, out_theirs) = crate::child_io::output()?;
             let (err, err_theirs) = crate::child_io::output()?;
@@ -486,11 +559,11 @@ impl Master {
         };
         let (mut out, out_theirs, mut err, err_theirs) =
             io().map_err(|e| Failure::Other(format!("files for ssh: {e}")))?;
-        let mut command = self.link(ssh).command();
-        command
-            .arg(format!("exec /bin/sh -c '{script}'"))
-            .stdout(out_theirs)
-            .stderr(err_theirs);
+        let mut command = self
+            .link(ssh)
+            .script(script)
+            .map_err(|e| Failure::Other(format!("{e:#}")))?;
+        command.stdout(out_theirs).stderr(err_theirs);
         if let Some(input) = input {
             command.stdin(input);
         }

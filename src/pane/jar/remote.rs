@@ -3,11 +3,12 @@
 //! connection carries, and taken back later by its token and the jar's
 //! instance, never by a pid.
 //!
-//! The host's connection is slice 1's (`crate::remote`'s master); what this
-//! module asks of it is [`Far`]: start a jar there (`spyc-jar --wire 1
-//! --detach --env`, the start on ssh's standard input, its `ready` line
-//! read back), add a forward (`-O forward -L`), and ask the far jar's lock
-//! (`spyc-jar probe`). [`Link`] does it through the master's control socket.
+//! The host's connection is `crate::remote`'s master; what this module asks
+//! of it is [`Far`]: start a jar there (`spyc-jar --wire 1 --detach --env`,
+//! the start on ssh's standard input, its `ready` line read back), add a
+//! forward (`-O forward -L`), and ask the far jar's lock (`spyc-jar probe`).
+//! [`Link`] does it through the master's control socket, and [`connected`]
+//! gives a host's place while that connection stands.
 //!
 //! What tells this tab's jar from any other is what only it and this spyc
 //! hold: the token, which the jar checks, and the instance its `ready` line
@@ -69,13 +70,6 @@ pub struct Remote {
 }
 
 /// What a host says of a far jar's lock (`spyc-jar probe`).
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "a host's ssh master builds the `Link` and its `RemotePlace`: slice 1 of #2182"
-    )
-)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Probe {
     /// A jar holds it: it runs, however busy.
@@ -106,13 +100,6 @@ pub trait Far: Send + Sync + std::fmt::Debug {
 }
 
 /// A `ready` or `failed` line, as a detached start prints it.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "a host's ssh master builds the `Link` and its `RemotePlace`: slice 1 of #2182"
-    )
-)]
 pub fn parse_ready(line: &str) -> anyhow::Result<Ready> {
     let line = line.trim_end_matches('\n');
     if let Some(reason) = line.strip_prefix("failed ") {
@@ -135,13 +122,6 @@ pub fn parse_ready(line: &str) -> anyhow::Result<Ready> {
 }
 
 /// What `spyc-jar probe` printed.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "a host's ssh master builds the `Link` and its `RemotePlace`: slice 1 of #2182"
-    )
-)]
 pub fn parse_probe(out: &str) -> anyhow::Result<Probe> {
     match out.trim() {
         "held" => Ok(Probe::Held),
@@ -151,141 +131,37 @@ pub fn parse_probe(out: &str) -> anyhow::Result<Probe> {
     }
 }
 
-/// How spyc reaches a host through its master: ssh as spyc runs it (its
-/// program, the arguments before spyc's own, its environment, a variable
-/// with no value taken out), the master's control socket (the
-/// configuration's when `None`) and the host's alias. Every call goes through the master with `ProxyCommand=false`, so
-/// with the master gone it fails rather than logging in again.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "a host's ssh master builds the `Link` and its `RemotePlace`: slice 1 of #2182"
-    )
-)]
-#[derive(Debug, Clone)]
-pub struct Link {
-    pub program: PathBuf,
-    pub args: Vec<OsString>,
-    pub env: Vec<(OsString, Option<OsString>)>,
-    pub control: Option<PathBuf>,
-    pub alias: String,
-}
+pub use crate::remote::Link;
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "a host's ssh master builds the `Link` and its `RemotePlace`: slice 1 of #2182"
-    )
-)]
-impl Link {
-    fn ssh(&self) -> std::process::Command {
-        let mut command = std::process::Command::new(&self.program);
-        command.args(&self.args);
-        if let Some(control) = &self.control {
-            command.arg("-S").arg(control);
-        }
-        for (key, value) in &self.env {
-            match value {
-                Some(v) => command.env(key, v),
-                None => command.env_remove(key),
-            };
-        }
-        command
-    }
-
-    /// Run `script` on the far side, `input` on its standard input, and
-    /// give back what it printed.
-    fn run(&self, script: &str, input: &[u8]) -> anyhow::Result<String> {
-        anyhow::ensure!(
-            !script.contains('\''),
-            "a far command with a quote: {script}"
-        );
-        let mut command = self.ssh();
-        command
-            .args(["-o", "ControlMaster=no", "-o", "ProxyCommand=false"])
-            .args(["-o", "BatchMode=yes"])
-            .arg(&self.alias)
-            .arg(format!("exec /bin/sh -c '{script}'"));
-        let what = script.split_whitespace().nth(1).unwrap_or(script);
-        self.ran(command, input, what)
-    }
-
-    /// Run `command`, `input` on its standard input, its output and errors
-    /// to files (`crate::child_io`), and give back what it printed; one
-    /// that fails says so with what it said.
-    fn ran(
-        &self,
-        mut command: std::process::Command,
-        input: &[u8],
-        what: &str,
-    ) -> anyhow::Result<String> {
-        let stdin = crate::child_io::input(input).context("ssh's input")?;
-        let (mut out, out_theirs) = crate::child_io::output().context("ssh's output")?;
-        let (mut err, err_theirs) = crate::child_io::output().context("ssh's errors")?;
-        command.stdin(stdin).stdout(out_theirs).stderr(err_theirs);
-        let status = crate::fork_lock::forking(|| command.spawn())
-            .and_then(|mut c| c.wait())
-            .with_context(|| format!("run {}", self.program.display()))?;
-        drop(command);
-        let read = |f: &mut std::fs::File| {
-            String::from_utf8_lossy(&crate::child_io::written(f, 64 * 1024).unwrap_or_default())
-                .into_owned()
-        };
-        let (out, err) = (read(&mut out), read(&mut err));
-        anyhow::ensure!(
-            status.success(),
-            "{what} on {} ({status}): {}",
-            self.alias,
-            err.trim()
-        );
-        Ok(out)
-    }
-}
-
-/// A far path as one word of a script: only paths that need no quoting
-/// (slice 1 refuses a far directory with a quote, `$`, a backquote, a
-/// backslash or white space).
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "a host's ssh master builds the `Link` and its `RemotePlace`: slice 1 of #2182"
-    )
-)]
+/// A far path as one word of a script, by spyc's one rule for far paths
+/// ([`crate::remote::word`]); the script quotes it all the same.
 fn word(path: &str) -> anyhow::Result<&str> {
-    anyhow::ensure!(
-        !path.is_empty()
-            && path
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"/._-+@%:,=".contains(&b)),
-        "a far path spyc doesn't pass to a shell: {path:?}"
-    );
+    anyhow::ensure!(!path.is_empty(), "an empty far path");
+    crate::remote::word(path).map_err(|e| anyhow::anyhow!("{e}"))?;
     Ok(path)
 }
 
 impl Far for Link {
     fn start(&self, binary: &str, input: &[u8]) -> anyhow::Result<Ready> {
         let out = self.run(
-            &format!("exec {} --wire 1 --detach --env", word(binary)?),
+            &format!("exec \"{}\" --wire 1 --detach --env", word(binary)?),
             input,
         )?;
         parse_ready(out.lines().next().unwrap_or_default())
     }
 
     fn forward(&self, local: &Path, socket: &str) -> anyhow::Result<()> {
-        let mut command = self.ssh();
+        let mut command = self.command();
         command
             .args(["-O", "forward", "-L"])
-            .arg(format!("{}:{}", local.display(), word(socket)?))
-            .arg(&self.alias);
-        self.ran(command, b"", "a forward").map(drop)
+            .arg(format!("{}:{}", local.display(), word(socket)?));
+        self.ran(command, std::process::Stdio::null(), "a forward", 0)
+            .map(drop)
     }
 
     fn probe(&self, binary: &str, socket: &str) -> anyhow::Result<Probe> {
         let out = self.run(
-            &format!("exec {} probe {}", word(binary)?, word(socket)?),
+            &format!("exec \"{}\" probe \"{}\"", word(binary)?, word(socket)?),
             b"",
         )?;
         parse_probe(&out)
@@ -325,11 +201,30 @@ pub(super) fn spawn(
 /// `spec` restoring `saved`, a remote tab's: its jar is looked for on its
 /// host, never at a local socket.
 pub(super) fn restoring(mut spec: Spec, saved: &crate::state::sessions::SavedTab) -> Spec {
+    let place = spec.remote.take().and_then(|r| r.place).or_else(|| {
+        saved
+            .remote
+            .as_ref()
+            .and_then(|r| connected(&r.host, &spec.place))
+    });
     spec.remote = Some(Box::new(Remote {
-        place: spec.remote.take().and_then(|r| r.place),
+        place,
         saved: saved.remote.clone(),
     }));
     spec
+}
+
+/// Host `host`'s place while spyc's connection to it stands
+/// (`crate::remote::ssh::hosts`), its forwards beside `place`'s jars.
+pub fn connected(host: &str, place: &super::Place) -> Option<RemotePlace> {
+    let (link, ready) = crate::remote::ssh::hosts().connected(host)?;
+    Some(RemotePlace {
+        host: host.to_string(),
+        far: std::sync::Arc::new(link),
+        binary: ready.jar,
+        sockets: ready.sockets,
+        forwards: super::place::forwards_dir(&place.dirs),
+    })
 }
 
 /// A detached stand-in for a remote tab, at `socket` here, keeping its record.
