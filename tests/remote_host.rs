@@ -32,6 +32,12 @@ use fork_lock::Fork;
 mod ssh_host;
 use ssh_host::SshHost;
 
+#[path = "../src/test_jars.rs"]
+mod test_jars;
+
+#[path = "remote_host/quit.rs"]
+mod quit;
+
 use patience::Patience;
 
 /// The name the tests give the host, as `[remote.hosts]` would.
@@ -866,4 +872,74 @@ fn a_far_path_holding_a_character_a_shell_reads_is_refused_before_anything_runs(
     }
     assert!(users.exists(), "the user's file is still there");
     assert_eq!(names_in(&root), ["s"], "nothing made beside it");
+}
+
+/// The live processes whose command line holds `word`: each one's pid and
+/// command line.
+fn processes_naming(word: &str) -> Vec<(u32, String)> {
+    let out = Command::new("ps")
+        .args(["-A", "-ww", "-o", "pid=,stat=,args="])
+        .fork_output()
+        .expect("run ps");
+    assert!(out.status.success(), "ps: {}", out.status);
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            let pid = fields.next()?.parse().ok()?;
+            let stat = fields.next()?;
+            let args = fields.collect::<Vec<_>>().join(" ");
+            (!stat.starts_with('Z') && args.contains(word)).then_some((pid, args))
+        })
+        .collect()
+}
+
+/// With its master gone, an `ssh` through the host's link fails, and never
+/// logs in afresh.
+#[test]
+fn a_helper_through_a_gone_master_never_logs_in_afresh() {
+    let Some(mut far) = Far::start() else { return };
+    far.connect().unwrap_or_else(|f| panic!("connect: {f}"));
+    let (link, _) = far.hosts.connected(NAME).expect("the host readied");
+    far.host.kill_link();
+    let mut patience = Patience::new("spyc's master to end with its link");
+    while far.hosts.connected(NAME).is_some() {
+        patience.tick(|| far.host.said());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let tried = link
+        .command()
+        .arg("echo logged-in-afresh")
+        .fork_output()
+        .expect("run ssh through the link");
+    let said = String::from_utf8_lossy(&tried.stderr);
+    assert_eq!(
+        String::from_utf8_lossy(&tried.stdout).trim(),
+        "",
+        "logged in afresh: {said}"
+    );
+    assert_eq!(tried.status.code(), Some(255), "ssh failed itself: {said}");
+}
+
+/// A master that dies while it logs in (a host that refuses the
+/// connection) says ssh's reason, and leaves no master, socket or helper.
+#[test]
+fn a_master_that_dies_logging_in_says_why_and_leaves_nothing() {
+    let Some(mut far) = Far::start() else { return };
+    far.ssh.args.extend(["-o".into(), "Port=1".into()]);
+    let got = far.connect();
+    match &got {
+        Err(Failure::CantConnect(said)) => {
+            assert!(said.contains("port 1"), "ssh's reason: {said}");
+        }
+        other => panic!("can't connect: {other:?}\n{}", far.host.said()),
+    }
+    assert_eq!(far.sockets(), Vec::<PathBuf>::new(), "no control socket");
+    assert_eq!(far.hosts.connected(NAME), None, "nothing readied");
+    let control = far.ssh.control_dir.display().to_string();
+    assert_eq!(
+        processes_naming(&control),
+        Vec::<(u32, String)>::new(),
+        "no master or helper left"
+    );
 }
