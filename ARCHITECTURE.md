@@ -671,6 +671,15 @@ reopens the second commander there.
 - Pane subprocesses run under their own slave PTY (allocated via
   `portable_pty`). The pane is a VT-emulated rectangle inside
   spyc's TUI; the child has a real tty, ours is unaffected.
+- **A tab's close and its program's end are two events (#2311).** The
+  reader's EOF is the close. On macOS it comes during the session leader's
+  exit, before that exit can be waited for, and a program that lets go of its
+  terminal ends whenever it does, so the look the loop takes at the close can
+  find no status, and the tab says `[exited ?]`. `src/pane/end_wake.rs` then
+  waits for the program's end on a thread of its own, reaping nothing
+  (`waitid` with `WNOWAIT`), and wakes the loop. The pane takes the status at
+  each drain until it has it, and `mark_exited` gives it to the tab's mark. A
+  jarred tab's exit comes from its jar instead.
 - **Child input never waits for the child on the UI thread.** `PtyHost`
   queues keys, wheel commands and complete pastes to its private input worker.
   Ordinary input is bounded to 512 waiting batches and 8 MiB including the
