@@ -86,14 +86,7 @@ fn ready(
     ssh: &Ssh,
     sources: &(dyn Fn(Target) -> Result<Sources, Failure> + Sync),
 ) -> Result<Ready, Failure> {
-    let ran = master.run(ssh, PROBE, None, "asking what it is")?;
-    if ran.code != Some(0) {
-        return Err(Failure::Other(format!(
-            "the far side didn't say what it is ({})",
-            super::ssh::last_line(&ran.err)
-        )));
-    }
-    let far = Far::parse(&ran.out)?;
+    let far = probe(master, ssh)?;
     let target = Target::from_uname(&far.uname).ok_or_else(|| Failure::NoBuild {
         uname: far.uname.clone(),
     })?;
@@ -163,8 +156,15 @@ struct Wanted {
     spyc_sha256: String,
 }
 
-/// The far side's answers to [`PROBE`].
-const PROBE: &str = "u=$(uname -sm) || exit 3; i=$(id -u) || exit 3; \
+/// What the far side is, asked: one line of each answer. A variable spyc's
+/// directories come from that holds a line break would make the answer
+/// ambiguous, so the far side names it (`newline=<name>`) and stops with
+/// status 8 first; `$n` is a line break, made without writing one.
+const PROBE: &str = "n=$(echo; echo x); n=${n%x}; \
+    lb() { case \"$2\" in *\"$n\"*) echo \"newline=$1\"; exit 8;; esac; }; \
+    lb XDG_RUNTIME_DIR \"$XDG_RUNTIME_DIR\"; lb TMPDIR \"$TMPDIR\"; \
+    lb XDG_STATE_HOME \"$XDG_STATE_HOME\"; lb HOME \"$HOME\"; \
+    u=$(uname -sm) || exit 3; i=$(id -u) || exit 3; \
     printf \"uname=%s\" \"$u\"; echo; printf \"uid=%s\" \"$i\"; echo; \
     printf \"runtime=%s\" \"$XDG_RUNTIME_DIR\"; echo; printf \"tmpdir=%s\" \"$TMPDIR\"; echo; \
     printf \"state=%s\" \"$XDG_STATE_HOME\"; echo; printf \"home=%s\" \"$HOME\"; echo";
@@ -237,6 +237,37 @@ impl Far {
 
 fn odd(said: &str) -> Failure {
     Failure::Other(format!("the far side said what spyc didn't ask: {said:?}"))
+}
+
+/// The variables [`PROBE`] reads spyc's directories from.
+const FAR_VARIABLES: [&str; 4] = ["XDG_RUNTIME_DIR", "TMPDIR", "XDG_STATE_HOME", "HOME"];
+
+/// Ask the far side what it is ([`PROBE`]), and read its answer.
+fn probe(master: &Master, ssh: &Ssh) -> Result<Far, Failure> {
+    let ran = master.run(ssh, PROBE, None, "asking what it is")?;
+    match ran.code {
+        Some(0) => Far::parse(&ran.out),
+        Some(8) => Err(line_break(&ran.out)),
+        _ => Err(Failure::Other(format!(
+            "the far side didn't say what it is ({})",
+            super::ssh::last_line(&ran.err)
+        ))),
+    }
+}
+
+/// [`PROBE`]'s answer when a far variable holds a line break: that
+/// variable named, never the answer itself.
+fn line_break(said: &str) -> Failure {
+    let var = said
+        .trim()
+        .strip_prefix("newline=")
+        .and_then(|v| FAR_VARIABLES.into_iter().find(|n| *n == v));
+    match var {
+        Some(var) => Failure::Other(format!(
+            "the far side's ${var} holds a line break, which spyc won't put in a command"
+        )),
+        None => odd(said),
+    }
 }
 
 /// A far path that needs no quoting in any shell.

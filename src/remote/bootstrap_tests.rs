@@ -73,6 +73,22 @@ fn an_odd_answer_is_refused() {
     }
 }
 
+/// A far variable holding a line break is named, never the far side's
+/// answer; an answer naming another is odd.
+#[test]
+fn a_line_break_in_a_far_variable_is_named() {
+    assert_eq!(
+        line_break("newline=XDG_STATE_HOME\n").to_string(),
+        "the far side's $XDG_STATE_HOME holds a line break, which spyc won't put in a command"
+    );
+    assert!(
+        line_break("newline=PATH\n")
+            .to_string()
+            .contains("didn't ask"),
+        "an answer spyc didn't ask for"
+    );
+}
+
 /// A far path with a character a shell reads, or white space, is refused;
 /// an ordinary one isn't.
 #[test]

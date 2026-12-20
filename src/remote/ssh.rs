@@ -278,7 +278,7 @@ impl Master {
         let until = Instant::now() + MASTER_WAIT;
         loop {
             if !self.alive() {
-                return Err(Failure::CantConnect(self.last_said()));
+                return Err(Failure::CantConnect(self.why_gone()));
             }
             if crate::state::private::look(&self.control).is_ok() && self.check(ssh) {
                 return Ok(());
@@ -332,6 +332,25 @@ impl Master {
         child
             .as_mut()
             .is_some_and(|c| matches!(c.try_wait(), Ok(None)))
+    }
+
+    /// Why the master no longer runs: spyc ended it, or what its `ssh` said
+    /// last.
+    fn why_gone(&self) -> String {
+        let ended = self
+            .child
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_none();
+        if ended {
+            return "spyc ended the connection while it logged in".into();
+        }
+        let said = self.last_said();
+        if said.is_empty() {
+            "ssh ended, saying nothing".into()
+        } else {
+            said
+        }
     }
 
     /// The last line the master's `ssh` said, or that it said nothing.
