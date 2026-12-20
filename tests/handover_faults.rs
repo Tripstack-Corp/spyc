@@ -34,6 +34,9 @@ use fork_lock::{Fork, copy_program, spawn_on, write_program};
 #[path = "handover_faults/panics.rs"]
 mod panics;
 
+#[path = "handover_faults/on_disk.rs"]
+mod on_disk;
+
 #[path = "handover_faults/detach_window.rs"]
 mod detach_window;
 
@@ -114,7 +117,7 @@ fn eventually(what: &str, mut done: impl FnMut() -> bool, seen: impl Fn() -> Str
         if let Some(fired) = CHECKED.with(|c| c.borrow().as_deref().and_then(check_fired)) {
             panic!("waiting for {what}: a run-time check fired: {fired}");
         }
-        patience.tick(&seen);
+        patience.tick(|| format!("{}\n{}", seen(), on_disk::case()));
         std::thread::sleep(Duration::from_millis(50));
     }
 }
