@@ -123,6 +123,29 @@ fn a_slow_worktree_removal_still_answers() {
     );
 }
 
+/// #2128: a response the agent sends with a null id while a call waits never
+/// answers the call after it. The spyc answers a response nothing, so each
+/// call gets its own answer.
+#[test]
+fn refute_2076b_a_null_id_response_from_the_agent_never_answers_a_waiting_call() {
+    let tx = fake_loop(|c| matches!(c, McpCommand::WaitForScopeClear { .. }));
+    let replies = through_proxy(
+        tx,
+        &[
+            call(
+                1,
+                "wait_for_scope_clear",
+                json!({"paths": ["src/**"], "timeout_ms": 5_000}),
+            ),
+            json!({"jsonrpc": "2.0", "id": null, "result": {}}),
+            call(2, "list_scopes", json!({})),
+        ],
+    );
+    let ids: Vec<&Value> = replies.iter().map(|r| &r["id"]).collect();
+    assert_eq!(ids, [&json!(0), &json!(1), &json!(2)], "{replies:#?}");
+    assert_eq!(text(&replies[2]), Some("[]"), "{replies:#?}");
+}
+
 /// A server that never answers still can't hang the agent: the proxy answers
 /// each call with an error after its wait, and goes on to the next (#2076).
 #[test]
