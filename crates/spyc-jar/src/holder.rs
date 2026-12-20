@@ -77,7 +77,7 @@ pub fn hold_stdin() -> anyhow::Result<()> {
     (&sock).write_all(b"k").context("answer")?;
     holder_fault(writer);
     let parent = rustix::process::getppid();
-    let until = Instant::now() + HOLD_BACKSTOP;
+    let until = Instant::now() + hold_backstop();
     while rustix::process::getppid() == parent && Instant::now() < until {
         std::thread::sleep(PARENT_CHECK);
     }
@@ -97,6 +97,21 @@ pub fn read_blob(r: &mut impl Read) -> anyhow::Result<Vec<u8>> {
     let mut blob = vec![0u8; usize::try_from(len)?];
     r.read_exact(&mut blob).context("the blob")?;
     Ok(blob)
+}
+
+/// [`HOLD_BACKSTOP`], or in a debug build `SPYC_JAR_HOLD_BACKSTOP_MS`. A
+/// release build reads no environment for it.
+#[cfg(debug_assertions)]
+fn hold_backstop() -> Duration {
+    crate::knobs::var("SPYC_JAR_HOLD_BACKSTOP_MS")
+        .ok()
+        .and_then(|ms| ms.parse().ok())
+        .map_or(HOLD_BACKSTOP, Duration::from_millis)
+}
+
+#[cfg(not(debug_assertions))]
+const fn hold_backstop() -> Duration {
+    HOLD_BACKSTOP
 }
 
 /// A debug build's holder stops itself, once the new image has the whole
