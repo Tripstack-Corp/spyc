@@ -68,9 +68,9 @@ fn read_lock_named(
     locks_named(sessions, name, own).into_iter().next()
 }
 
-/// Every session jar in `sessions` going by `name` whose lock can be read,
-/// in the order the directory lists them, with what each lock says.
-fn locks_named(
+/// Every session jar in `sessions` going by `name` whose lock can be read, each
+/// once (#2245), in the order the directory lists them, with what its lock says.
+pub(super) fn locks_named(
     sessions: &Path,
     name: &str,
     own: Option<&Path>,
@@ -83,6 +83,7 @@ fn locks_named(
     let Ok(entries) = std::fs::read_dir(sessions) else {
         return Vec::new();
     };
+    let mut seen = std::collections::HashSet::new();
     entries
         .filter_map(Result::ok)
         .filter_map(|e| {
@@ -92,6 +93,7 @@ fn locks_named(
                 .find_map(|suffix| file.strip_suffix(suffix))?;
             Some(sessions.join(format!("{address}.sock")))
         })
+        .filter(|socket| seen.insert(socket.clone()))
         .filter(|socket| socket.file_name() != own)
         .filter(|socket| shown_name(socket).as_deref() == Some(name))
         .map(|socket| (spyc_jar::lock::state(&socket), socket))

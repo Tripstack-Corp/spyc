@@ -351,6 +351,30 @@ fn handover_held(dir: &std::path::Path, id: u64) -> bool {
     )
 }
 
+/// What `judge` says, asked again as [`Manifest::judge_asking_again`] asks:
+/// `elapsed` reads the time since the asking began, `sleep` waits between
+/// checks. Another check starts only when one as long as the last would end
+/// within `ASK_AGAIN_FOR`, so that clock bounds the whole wait (#2245).
+fn asking_again(
+    mut judge: impl FnMut() -> Judged,
+    elapsed: impl Fn() -> std::time::Duration,
+    mut sleep: impl FnMut(std::time::Duration),
+) -> Judged {
+    use crate::pane::jar::{ASK_AGAIN_EVERY, ASK_AGAIN_FOR, may_answer_later};
+    loop {
+        let began = elapsed();
+        let judged = judge();
+        let took = elapsed().saturating_sub(began);
+        let again = judged.taken.is_none()
+            && judged.unanswered.iter().any(|s| may_answer_later(s))
+            && elapsed() + ASK_AGAIN_EVERY + took <= ASK_AGAIN_FOR;
+        if !again {
+            return judged;
+        }
+        sleep(ASK_AGAIN_EVERY);
+    }
+}
+
 impl Manifest {
     /// Every jar this session lists: its projects' tabs', its closed
     /// projects' and its captures' and tasks'.
@@ -549,21 +573,17 @@ impl Manifest {
     /// answer, for as long as a live jar can be silent
     /// (`pane::jar::ASK_AGAIN_FOR`): a jar starved under load misses one
     /// describe's wait and answers a later one (#2225). That clock bounds
-    /// the asking and concludes nothing: what still hasn't answered is
-    /// left unanswered. A session another spyc has isn't asked again. Off
-    /// spyc's loop only.
+    /// the whole asking and concludes nothing: what still hasn't answered is
+    /// left unanswered. A session another spyc has isn't asked again, nor
+    /// one whose silent jars all refuse at once with no lock held
+    /// (`pane::jar::may_answer_later`, #2245). Off spyc's loop only.
     pub fn judge_asking_again(&self, around: Around<'_>) -> Judged {
-        let until = std::time::Instant::now() + crate::pane::jar::ASK_AGAIN_FOR;
-        loop {
-            let judged = self.judge_in(around);
-            if judged.taken.is_some()
-                || judged.unanswered.is_empty()
-                || std::time::Instant::now() >= until
-            {
-                return judged;
-            }
-            std::thread::sleep(crate::pane::jar::ASK_AGAIN_EVERY);
-        }
+        let began = std::time::Instant::now();
+        asking_again(
+            || self.judge_in(around),
+            || began.elapsed(),
+            std::thread::sleep,
+        )
     }
 
     /// [`Self::judge_in`] when no jar needs asking: the session's spyc runs,
@@ -1417,6 +1437,104 @@ mod tests {
             judged.unanswered.contains(&socket)
                 && m.jar_sockets().all(|s| judged.unanswered.contains(s)),
             "a session jar that didn't answer left a jar of the session to be taken: {judged:?}"
+        );
+    }
+
+    /// #2245: a `-r` pick waits on a jar that never answers, one that takes a
+    /// connection and says nothing as a stopped jar does, for no longer than
+    /// `ASK_AGAIN_FOR`, though each check takes a describe's wait: not that
+    /// plus a check. Running out concludes nothing: the jar stays unanswered.
+    #[test]
+    fn a_jar_that_never_answers_holds_a_pick_no_longer_than_ask_again_for() {
+        use crate::pane::jar::ASK_AGAIN_FOR;
+        use std::cell::Cell;
+        use std::time::Duration;
+        let dir = crate::pane::jar::test_dir::TestDir::new("jmn");
+        let socket = dir.path().join("silent.sock");
+        let _silent = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let waited = Cell::new(Duration::ZERO);
+        let judged = asking_again(
+            || {
+                waited.set(waited.get() + Duration::from_secs(2));
+                Judged {
+                    unanswered: HashSet::from([socket.clone()]),
+                    ..Judged::default()
+                }
+            },
+            || waited.get(),
+            |pause| waited.set(waited.get() + pause),
+        );
+        assert!(
+            waited.get() <= ASK_AGAIN_FOR,
+            "a jar that never answers held the pick {:?}, past {ASK_AGAIN_FOR:?}",
+            waited.get()
+        );
+        assert!(
+            judged.unanswered.contains(&socket),
+            "a jar that never answered was concluded of: {judged:?}"
+        );
+    }
+
+    /// #2245: a tab's jar socket that nobody listens on, its lock file gone
+    /// (as a cleaner of `$TMPDIR` leaves a dead jar's), refuses at once:
+    /// there is no slow answer to wait for, so a `-r` pick asks it once.
+    /// Whether its jar is gone still can't be told, so the socket is left
+    /// where it is, the jar unanswered.
+    #[test]
+    fn a_refusing_jar_socket_without_its_lock_is_asked_once() {
+        use std::cell::Cell;
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        use std::time::Duration;
+        let dir = crate::pane::jar::test_dir::TestDir::new("jmd");
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let jars = dir.path().join("jars");
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&jars)
+            .unwrap();
+        let socket = jars.join("dead.sock");
+        drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
+        assert!(
+            crate::pane::jar::place::trusted(&socket).is_ok(),
+            "premise: the socket is one spyc would reach, in a private directory"
+        );
+        assert_eq!(
+            spyc_jar::lock::state(&socket),
+            spyc_jar::lock::LockState::Unknown,
+            "premise: the socket has no lock file"
+        );
+        assert_eq!(
+            spyc_jar::client::reach_now(&socket).map_err(|e| e.kind()),
+            Err(std::io::ErrorKind::ConnectionRefused),
+            "premise: nobody listens on the socket"
+        );
+        let mut m = parse_manifest(v1()).unwrap();
+        m.name = "THYME".into();
+        m.pid = None;
+        m.projects[0].tabs[0].jar_socket = Some(socket.clone());
+        let checks = Cell::new(0);
+        let waited = Cell::new(Duration::ZERO);
+        let judged = asking_again(
+            || {
+                checks.set(checks.get() + 1);
+                m.judge_in(Around {
+                    sessions: dir.path(),
+                    own: None,
+                    saved: None,
+                    all: &[],
+                })
+            },
+            || waited.get(),
+            |pause| waited.set(waited.get() + pause),
+        );
+        assert_eq!(
+            checks.get(),
+            1,
+            "a socket nobody listens on was asked again: {judged:?}"
+        );
+        assert!(
+            judged.unanswered.contains(&socket) && socket.symlink_metadata().is_ok(),
+            "a refusing socket without its lock was concluded gone: {judged:?}"
         );
     }
 
