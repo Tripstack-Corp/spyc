@@ -3,6 +3,9 @@
 //! #2215) and every restored tab, capture and task has taken its jar back,
 //! a worker looks, once, for live jars with no owner whose token this spyc
 //! keeps (`jar::orphans`): what a crash left that no `spyc -r` took back.
+//! A look that lands while a jar of this spyc's is starting is made again
+//! once none is (#2236): the look may have read that jar before its start
+//! took it.
 //! spyc names them in a pop-up (`PromptKind::OrphanJars`) and offers to
 //! restore them, each pane as a tab in the project it was in and each task or
 //! capture as a background task, or to discard them (`d`), ending their
@@ -143,6 +146,17 @@ impl App {
         let said = self.apply_orphan_discards();
         let landed = self.runtime.orphan_results.drain();
         if landed.is_empty() {
+            return said;
+        }
+        // A jar this spyc is starting runs with no owner until its start
+        // takes it, and the loop doesn't know its socket until the start
+        // lands: a look that read it then would offer it (#2236). That look is
+        // made again once no start is under way.
+        if self.jar_start_pending() {
+            self.runtime.orphan_jars.looked = false;
+            crate::spyc_debug!(
+                "orphan jars: the look is made again: a jar of this spyc's is starting"
+            );
             return said;
         }
         let ours = self.held_jar_sockets();
