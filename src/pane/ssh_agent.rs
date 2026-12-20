@@ -124,6 +124,11 @@ pub fn prepare(dir: &Path) -> anyhow::Result<()> {
 /// Point `link` at `agent`, already [`checked`], in one step: a program
 /// reading it sees the old agent or the new, never none. Refused where
 /// `link` is longer than a socket's path can be.
+///
+/// The link is made anew each time, even where it names `agent` already,
+/// so a link just given to a tab is young: [`remove_gone`] keeps a link
+/// younger than a jar takes to start, and a restarted or restored tab's
+/// jar is still starting when another spyc's start may sweep.
 pub fn point(link: &Path, agent: &Path) -> anyhow::Result<()> {
     use std::sync::atomic::{AtomicU64, Ordering};
     /// The calls of this process, each of whose temporary names is its own.
@@ -136,9 +141,6 @@ pub fn point(link: &Path, agent: &Path) -> anyhow::Result<()> {
     );
     let dir = link.parent().context("the link's directory")?;
     prepare(dir)?;
-    if std::fs::read_link(link).is_ok_and(|now| now == agent) {
-        return Ok(());
-    }
     let name = link
         .file_name()
         .context("the link's name")?
