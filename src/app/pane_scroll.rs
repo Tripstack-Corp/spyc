@@ -368,6 +368,10 @@ impl App {
         match decide_scroll_source(snap) {
             ScrollSource::Transcript => {
                 let spec = spec.expect("has_transcript implies a spec");
+                if let Some((host, far_cwd)) = self.active_remote() {
+                    self.open_far_transcript(profile, spec, host, far_cwd);
+                    return;
+                }
                 // Off-thread: resolve + read + parse + render the transcript on
                 // a worker — a 4MB tail-read + per-line JSON parse, far too
                 // heavy for the keypress path (and `resolve` itself scans +
@@ -446,6 +450,58 @@ impl App {
             std::time::Instant::now() + SCROLL_SETTLE,
             tabs.active_index(),
         ));
+    }
+
+    /// `^a v`'s transcript of a remote tab's agent: read on `host` through its
+    /// connection (`remote_agent::FarTranscript`), never this machine's files,
+    /// and rendered here, off-thread. Claude Code's only; another agent's says
+    /// so.
+    fn open_far_transcript(
+        &mut self,
+        profile: &'static dyn crate::agent::AgentProfile,
+        spec: crate::agent::TranscriptSpec,
+        host: String,
+        cwd: String,
+    ) {
+        if profile.kind() != crate::state::sessions::AgentKind::Claude {
+            self.state.flash_info(format!(
+                "{}: spyc reads a remote transcript of Claude Code only",
+                profile.name()
+            ));
+            return;
+        }
+        let Some(tabs) = self.runtime.project().pane_tabs.as_ref() else {
+            return;
+        };
+        let info = tabs.active_info();
+        let far = super::remote_agent::FarTranscript {
+            host: host.clone(),
+            tab_id: info.id.clone(),
+            claude_home: info.claude_home.clone(),
+            cwd,
+            session_id: info.pinned_session_id().map(str::to_string),
+            store: crate::state::state_root(),
+        };
+        let title = format!(" {} (transcript)", info.shown_label());
+        let miss = format!(
+            "{}: no transcript of this session read on {host}",
+            profile.name()
+        );
+        let render = spec.render;
+        let theme = self.view.theme.clone();
+        let width = Some(usize::from(self.view.term_size.0.saturating_sub(2)));
+        let show_tool_calls = self.view.transcript_show_tool_calls;
+        self.spawn_pager_stream(
+            PagerStreamMount::LowerPane { title },
+            move |tx| {
+                let doc = far.copy().map_or_else(
+                    |_| crate::state::TranscriptDoc::default(),
+                    |path| render(&path, &theme, width, show_tool_calls),
+                );
+                let _ = tx.send(doc);
+            },
+            |id, rx| Box::new(TranscriptStream { id, rx, miss }),
+        );
     }
 
     /// PRE-recv settle for a deferred terminal scrollback snapshot.

@@ -121,31 +121,69 @@ fn far_transcript_copy(op: &TranscriptIndexOp, host: &str) -> anyhow::Result<Pat
         ),
         "spyc reads a remote transcript of Claude Code only"
     );
-    let far = far_files::connected(host).ok_or_else(|| anyhow::anyhow!("no connection to it"))?;
-    let homes = far_files::homes(&*far)?;
-    let claude = op
-        .query
-        .claude_home
-        .reported
-        .as_ref()
-        .and_then(|p| p.to_str())
-        .filter(|p| p.starts_with('/'))
-        .map_or(homes.claude, str::to_string);
     let cwd = op
         .query
         .cwd
         .to_str()
         .ok_or_else(|| anyhow::anyhow!("the tab's folder isn't text"))?;
-    let path = far_files::claude_transcript(&*far, &claude, cwd, op.query.session_id.as_deref())?
-        .ok_or_else(|| anyhow::anyhow!("no transcript found for this session"))?;
-    let bytes = far_files::read(&*far, &path, far_files::MAX_READ_BYTES)?;
-    let dir = crate::state::state_root()
-        .ok_or_else(|| anyhow::anyhow!("no state folder to keep a copy in"))?
-        .join("remote-transcripts");
-    crate::state::private::make_dir(&dir)?;
-    let copy = dir.join(format!("{}.jsonl", far_name(&op.tab_id)));
-    crate::state::private::write(&copy, &bytes)?;
-    Ok(copy)
+    FarTranscript {
+        host: host.to_string(),
+        tab_id: op.tab_id.clone(),
+        claude_home: op.query.claude_home.reported.clone(),
+        cwd: cwd.to_string(),
+        session_id: op.query.session_id.clone(),
+        store: crate::state::state_root(),
+    }
+    .copy()
+}
+
+/// Where a remote Claude Code tab's transcript is on its host: what `^a g`
+/// and `^a v` read there, never this machine's files.
+#[derive(Debug, Clone)]
+pub(super) struct FarTranscript {
+    pub host: String,
+    pub tab_id: String,
+    /// The tab's own Claude Code home as its hooks reported it, a far path.
+    pub claude_home: Option<PathBuf>,
+    /// The program's directory on its host.
+    pub cwd: String,
+    pub session_id: Option<String>,
+    /// spyc's state folder, where the copy is kept: resolved by the caller,
+    /// as a worker's thread may not know it.
+    pub store: Option<PathBuf>,
+}
+
+impl FarTranscript {
+    /// The transcript, read through the host's connection into a private
+    /// copy in the state folder, by the tab's id. Its session's own file
+    /// wherever the far Claude Code filed it; with no session, the newest in
+    /// the directory's project.
+    pub(super) fn copy(&self) -> anyhow::Result<PathBuf> {
+        let far = far_files::connected(&self.host)
+            .ok_or_else(|| anyhow::anyhow!("no connection to it"))?;
+        let homes = far_files::homes(&*far)?;
+        let claude = self
+            .claude_home
+            .as_ref()
+            .and_then(|p| p.to_str())
+            .filter(|p| p.starts_with('/'))
+            .map_or(homes.claude, str::to_string);
+        let found = match self.session_id.as_deref() {
+            Some(session) => far_files::session_transcript(&*far, &claude, session)?,
+            None => far_files::claude_transcript(&*far, &claude, &self.cwd, None)?,
+        };
+        let path = found.ok_or_else(|| anyhow::anyhow!("no transcript found for this session"))?;
+        let bytes = far_files::read(&*far, &path, far_files::MAX_READ_BYTES)?;
+        let dir = self
+            .store
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("no state folder to keep a copy in"))?
+            .join("remote-transcripts");
+        crate::state::private::make_dir(&dir)?;
+        let copy = dir.join(format!("{}.jsonl", far_name(&self.tab_id)));
+        crate::state::private::write(&copy, &bytes)?;
+        Ok(copy)
+    }
 }
 
 /// A tab id as a file name: anything but letters, digits and `-` as `-`.

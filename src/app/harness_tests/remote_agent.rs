@@ -260,6 +260,51 @@ fn the_gallery_of_a_remote_agent_reads_its_transcript_on_its_host() {
     });
 }
 
+/// The tab's session is found wherever its host filed it: a remote tab's
+/// program runs in a directory there that needn't be this tab's here.
+#[test]
+fn the_gallery_of_a_remote_agent_finds_its_session_in_its_hosts_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let cwd = tmp.path().canonicalize().unwrap();
+        let far = Here::at(&tmp.path().join("far-home"));
+        let project = far.home.join(".claude/projects/-srv-app");
+        std::fs::create_dir_all(&project).unwrap();
+        let line = serde_json::json!({
+            "type": "user",
+            "timestamp": "2026-12-19T10:00:00Z",
+            "message": {"content": [
+                {"type": "text", "text": "far side"},
+                {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": PNG_B64}},
+            ]},
+        });
+        std::fs::write(
+            project.join(format!("{SESSION}.jsonl")),
+            format!("{line}\n"),
+        )
+        .unwrap();
+        far_files::set_connected("buildbox-gallery-dir", Arc::new(far));
+        let mut app = App::test_app(cwd.clone());
+        let _ = remote_claude(&mut app, &cwd, "buildbox-gallery-dir");
+        let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+        tabs.active_entry_mut().info.live_session_id = Some(SESSION.into());
+        let effects = app.open_image_gallery();
+        let op = effects
+            .transcript_index()
+            .expect("a transcript read")
+            .clone();
+        app.file_image_outcome(image_ops::index_transcript(op));
+        app.apply_image_outcomes();
+        let gallery = app.view.image_gallery.as_ref().unwrap();
+        assert_eq!(
+            gallery.received.len(),
+            1,
+            "{:?}",
+            app.state.flash.as_ref().map(|f| f.text.clone())
+        );
+    });
+}
+
 #[test]
 fn the_gallery_of_a_remote_agent_whose_host_isnt_connected_says_so() {
     let tmp = tempfile::tempdir().unwrap();
@@ -280,6 +325,108 @@ fn the_gallery_of_a_remote_agent_whose_host_isnt_connected_says_so() {
             why.contains("buildbox-gallery-gone") && why.contains("no connection"),
             "{why}"
         );
+    });
+}
+
+/// What the scrollback in view shows once its stream has landed, or the
+/// flash that closed it.
+fn scrollback_text(app: &mut App) -> Result<String, String> {
+    let mut patience = crate::patience::Patience::new("the transcript scrollback to land");
+    loop {
+        app.drain_pager_stream();
+        match app.view.project().scroll_pager.as_ref() {
+            Some(view) if !view.lines.is_empty() => {
+                return Ok(view
+                    .lines
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join("\n"));
+            }
+            Some(_) => {}
+            None => return Err(app.flash_text().unwrap_or_default().to_string()),
+        }
+        patience.tick(String::new);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+/// `^a v` in a remote Claude tab shows the transcript its host keeps, read
+/// through the host's connection, and never one this machine has under the
+/// same session.
+#[test]
+fn ctrl_a_v_in_a_remote_claude_tab_reads_its_transcript_on_its_host() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let cwd = tmp.path().canonicalize().unwrap();
+        let record = |text: &str| {
+            let line = serde_json::json!({
+                "type": "user", "sessionId": SESSION, "timestamp": "2026-12-19T10:00:00Z",
+                "message": {"role": "user", "content": [{"type": "text", "text": text}]},
+            });
+            format!("{line}\n")
+        };
+        // The host files the session under its own directory, not this tab's.
+        let far = Here::at(&tmp.path().join("far-home"));
+        let there = far.home.join(".claude/projects/-srv-app");
+        std::fs::create_dir_all(&there).unwrap();
+        std::fs::write(
+            there.join(format!("{SESSION}.jsonl")),
+            record("asked on the far host"),
+        )
+        .unwrap();
+        far_files::set_connected("buildbox-scroll", Arc::new(far));
+        // This machine has the same session too, which must not be shown.
+        let here = tmp.path().join("local-claude");
+        let local = here
+            .join("projects")
+            .join(crate::state::sessions::project_slug(&cwd));
+        std::fs::create_dir_all(&local).unwrap();
+        std::fs::write(
+            local.join(format!("{SESSION}.jsonl")),
+            record("asked on this machine"),
+        )
+        .unwrap();
+
+        let mut app = App::test_app(cwd.clone());
+        let _ = remote_claude(&mut app, &cwd, "buildbox-scroll");
+        let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+        let info = &mut tabs.active_entry_mut().info;
+        info.live_session_id = Some(SESSION.into());
+        app.state.active_project_mut().pane.agent_hud.claude_home = Some(here);
+        app.open_pane_scroll_pager();
+        let shown = scrollback_text(&mut app).unwrap_or_else(|flash| panic!("closed: {flash}"));
+        assert!(shown.contains("asked on the far host"), "{shown}");
+        assert!(!shown.contains("asked on this machine"), "{shown}");
+    });
+}
+
+/// `^a v` in a remote tab whose host spyc has no connection to says so,
+/// and shows no transcript of this machine's.
+#[test]
+fn ctrl_a_v_in_a_remote_claude_tab_with_no_connection_reads_nothing_here() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let cwd = tmp.path().canonicalize().unwrap();
+        let here = tmp.path().join("local-claude");
+        let local = here
+            .join("projects")
+            .join(crate::state::sessions::project_slug(&cwd));
+        std::fs::create_dir_all(&local).unwrap();
+        let line = serde_json::json!({
+            "type": "user", "sessionId": SESSION, "timestamp": "2026-12-19T10:00:00Z",
+            "message": {"role": "user", "content": [{"type": "text", "text": "asked on this machine"}]},
+        });
+        std::fs::write(local.join(format!("{SESSION}.jsonl")), format!("{line}\n")).unwrap();
+        let mut app = App::test_app(cwd.clone());
+        let _ = remote_claude(&mut app, &cwd, "buildbox-scroll-gone");
+        let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+        let info = &mut tabs.active_entry_mut().info;
+        info.live_session_id = Some(SESSION.into());
+        app.state.active_project_mut().pane.agent_hud.claude_home = Some(here);
+        app.open_pane_scroll_pager();
+        let flash = scrollback_text(&mut app).expect_err("a transcript was shown");
+        assert!(flash.contains("buildbox-scroll-gone"), "{flash}");
     });
 }
 

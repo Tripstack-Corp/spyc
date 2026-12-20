@@ -409,8 +409,10 @@ that host's one connection, never on this machine:
   on the clipboard, or no connection to the host, a flash says so and nothing
   is typed. If you've moved to another tab before the image arrives, it isn't
   typed anywhere: the flash gives its path on the host.
-- **`^a g`** reads the agent's transcript on the host (Claude Code's only;
-  the others say so).
+- **`^a g`** and **`^a v`**'s transcript read the agent's transcript on the
+  host, its session's own wherever the host filed it (Claude Code's only; the
+  others say so). With no connection to the host, `^a v` says so and shows
+  nothing of this machine's.
 - **The agent strip** follows the session on the host as it grows (Claude
   Code's, without subagents or the organization). If the connection drops,
   the strip keeps its last numbers, dimmed, and says `link lost: stale`.
