@@ -112,7 +112,7 @@ impl<'a> Record<'a> {
     pub(super) const fn process(self) -> Option<jar::JarProcess> {
         match self {
             Self::None | Self::Lost(..) => None,
-            Self::Restoring(saved) => saved.jar_process,
+            Self::Restoring(saved) => saved.jar_process_here(),
             Self::Replacing(_, process) => process,
         }
     }
@@ -156,8 +156,9 @@ enum Taking {
     /// PTY of spyc's: a restart with jars off.
     Native(PathBuf, Option<jar::JarProcess>, Option<jar::OwnLink>),
     /// Take back the jar at this socket, which ended the tab's lease or
-    /// couldn't be reached.
-    Retake(PathBuf, Option<jar::JarProcess>),
+    /// couldn't be reached; a remote tab's (#2182) on its host, as its record
+    /// names it.
+    Retake(PathBuf, Option<jar::JarProcess>, Option<jar::remote::RemoteJar>),
 }
 
 impl Taking {
@@ -171,7 +172,7 @@ impl Taking {
             } => replacing
                 .as_deref()
                 .or_else(|| restoring.as_ref()?.jar_socket.as_deref()),
-            Self::Native(socket, ..) | Self::Retake(socket, _) => Some(socket),
+            Self::Native(socket, ..) | Self::Retake(socket, ..) => Some(socket),
         }
     }
 
@@ -200,9 +201,9 @@ impl Taking {
                 ..
             } => match replacing {
                 Some(_) => *replacing_process,
-                None => restoring.as_ref()?.jar_process,
+                None => restoring.as_ref()?.jar_process_here(),
             },
-            Self::Native(_, process, _) | Self::Retake(_, process) => *process,
+            Self::Native(_, process, _) | Self::Retake(_, process, _) => *process,
         }
     }
 
@@ -310,11 +311,14 @@ impl JarredLaunch {
                 }
                 None
             }
-            Taking::Retake(socket, process) => Some(
-                jar::spec_for(place.clone(), tab, None)?
-                    .retaking(socket.clone(), *process)
-                    .watched(Some(watch.clone())),
-            ),
+            Taking::Retake(socket, process, far) => {
+                let spec = jar::spec_for(place.clone(), tab, None)?;
+                let spec = match far {
+                    Some(jar) => spec.retaking_far(jar),
+                    None => spec.retaking(socket.clone(), *process),
+                };
+                Some(spec.watched(Some(watch.clone())))
+            }
         };
         // The jar this start asks for, which a refusal names.
         let asked = taking
@@ -533,7 +537,11 @@ impl App {
             shell: None,
             ssh_agent: None,
         };
-        let taking = Taking::Retake(socket, entry.pane.host.jar_facts().process);
+        // A remote tab's jar is taken back on its host; its pids are that
+        // host's, never read here.
+        let far = entry.pane.host.remote_jar().cloned();
+        let process = entry.pane.host.jar_facts().process.filter(|_| far.is_none());
+        let taking = Taking::Retake(socket, process, far);
         let wake = self.make_pane_wake();
         let Ok(stand_in) = self.start_jarred_pane(project, launch, tab, taking, wake) else {
             return;
@@ -605,7 +613,7 @@ impl App {
                 restoring: Some(saved),
                 replacing: None,
                 ..
-            } => saved.jar_program,
+            } => saved.jar_program_here(),
             // What the tab named before the start replaced it, read, never
             // written: the start's own to look for.
             _ => match launch.earlier {

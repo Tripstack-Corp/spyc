@@ -18,10 +18,21 @@
 //! jar, or its link is down) is no fact: the host's word on its lock decides,
 //! `held` asked again, `free` gone, anything else can't be told. No pid of
 //! another host is read, saved or signalled here.
+//!
+//! A connection to a far jar that ends says nothing of the jar: the tab is
+//! `[detached]`, never `[jar lost]`, whatever the forward here looks like,
+//! and it is taken back as a local tab whose lease lapsed is
+//! ([`is_forward`], SPYC-TRAP `remote-gone-on-evidence`). A take-back that
+//! can't reach the host through its connection asks the host's [`Host`] for
+//! a new one, after a growing pause, until one is made or the tab closes; its
+//! stand-in reads `[reconnecting to <host>]` meanwhile and holds what is
+//! typed for the jar. Only the host's word `free` ends a retaken tab and
+//! forgets its token.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use spyc_jar::proto::{Msg, Role};
@@ -29,7 +40,7 @@ use spyc_jar::proto::{Msg, Role};
 use super::link::{self, Watch};
 use super::place::RemotePlace;
 use super::take::{self, Holder, Try};
-use super::{Jarred, ReplayGate, Resume, Spec, offsets, tokens};
+use super::{Jarred, Lost, ReplayGate, Resume, Spec, offsets, tokens};
 use crate::state::sessions::SavedRemote;
 
 /// A remote tab's jar: its host, as spyc names it, its socket there and its
@@ -97,6 +108,122 @@ pub trait Far: Send + Sync + std::fmt::Debug {
     fn forward(&self, local: &Path, socket: &str) -> anyhow::Result<()>;
     /// What the far jar's lock at `socket` says.
     fn probe(&self, binary: &str, socket: &str) -> anyhow::Result<Probe>;
+}
+
+/// A host's connection as a remote tab needs it beyond one call: its place
+/// while the connection stands, and a new connection once it is lost. Slice
+/// 1's master builds it, once per host spyc connects (`set_host`).
+pub trait Host: Send + Sync {
+    /// The host's place, while its connection stands.
+    fn place(&self) -> Option<RemotePlace>;
+    /// Connect to the host again, its forwards gone with the old connection,
+    /// and its place once the new one stands.
+    fn reconnect(&self) -> anyhow::Result<RemotePlace>;
+}
+
+/// Each host spyc has connected, by its name in `[remote.hosts]`.
+static HOSTS: Mutex<Vec<(String, Arc<dyn Host>)>> = Mutex::new(Vec::new());
+
+/// Keep `host` as the connection to the host named `name`, in place of
+/// any before it.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "a host's ssh master builds the `Link` and its `RemotePlace`: slice 1 of #2182"
+    )
+)]
+pub fn set_host(name: &str, host: Arc<dyn Host>) {
+    let mut hosts = HOSTS.lock().unwrap_or_else(PoisonError::into_inner);
+    hosts.retain(|(n, _)| n != name);
+    hosts.push((name.to_string(), host));
+}
+
+/// The connection to the host named `name`, when spyc has made one.
+pub fn host(name: &str) -> Option<Arc<dyn Host>> {
+    HOSTS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .find(|(n, _)| n == name)
+        .map(|(_, h)| Arc::clone(h))
+}
+
+/// The directories of forwards to far jars spyc has made ready
+/// ([`RemotePlace::prepare`]).
+static FORWARD_DIRS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Note `dir` as a directory of forwards to far jars.
+pub(super) fn note_forwards(_dir: &Path) {}
+
+/// Whether `socket` is a forward to a far jar: nothing this machine shows
+/// of it (its file, a lock beside it, an answer at it) says whether that jar
+/// runs.
+// SPYC-TRAP(remote-gone-on-evidence): a far jar is gone only on its host's
+// word (`spyc-jar probe` says `free`); a connection's end, a forward's file
+// gone or a forward that accepts and closes never takes it, or its token.
+pub fn is_forward(_socket: &Path) -> bool {
+    false
+}
+
+/// The first pause before a lost host is connected again, doubled each try.
+const RECONNECT_FIRST: Duration = Duration::from_secs(1);
+/// The longest pause between two tries.
+const RECONNECT_MOST: Duration = Duration::from_secs(15);
+
+/// The pause after the `n`th try to reach a lost host: a clock paces the
+/// tries, and never concludes anything.
+fn pause(n: u32) -> Duration {
+    RECONNECT_FIRST
+        .saturating_mul(1 << n.min(4))
+        .min(RECONNECT_MOST)
+}
+
+/// Wait out `pause`, or fail once the tab has closed.
+fn paced(watch: Option<&Watch>, pause: Duration) -> anyhow::Result<()> {
+    let until = Instant::now() + pause;
+    loop {
+        anyhow::ensure!(
+            watch.is_none_or(Watch::wanted),
+            "the tab closed while its host was connected again"
+        );
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Ok(());
+        }
+        std::thread::sleep(left.min(take::LET_GO_POLL));
+    }
+}
+
+/// A new connection to the host `name` for `spec`'s tab, asked again after
+/// a growing pause until one is made or the tab closes; `None` when spyc has
+/// no way to connect to it. `tries` counts the tries so far, the tab's
+/// stand-in reads `[reconnecting to <name>]` meanwhile.
+fn reconnected(spec: &Spec, name: &str, tries: &mut u32) -> anyhow::Result<Option<RemotePlace>> {
+    let Some(host) = host(name) else {
+        return Ok(None);
+    };
+    let watch = spec.watch.as_ref();
+    if let Some(w) = watch {
+        w.reconnecting(name);
+    }
+    loop {
+        if *tries > 0 {
+            paced(watch, pause(*tries - 1))?;
+        }
+        *tries = tries.saturating_add(1);
+        anyhow::ensure!(
+            watch.is_none_or(Watch::wanted),
+            "the tab closed while its host was connected again"
+        );
+        match host.reconnect() {
+            Ok(place) => return Ok(Some(place)),
+            Err(e) => say(
+                watch,
+                &format!("Can't reach {name} yet ({e:#}); trying again…"),
+            ),
+        }
+    }
 }
 
 /// A `ready` or `failed` line, as a detached start prints it.
@@ -225,6 +352,24 @@ pub fn connected(host: &str, place: &super::Place) -> Option<RemotePlace> {
         sockets: ready.sockets,
         forwards: super::place::forwards_dir(&place.dirs),
     })
+}
+
+impl Spec {
+    /// This spec for a live remote tab whose connection to its jar ended:
+    /// the jar `jar` names is taken back on its host, by its token and
+    /// instance, never at a socket here, and the tab ends once the host says
+    /// it has gone.
+    #[must_use]
+    pub fn retaking_far(mut self, jar: &RemoteJar) -> Self {
+        self.adopt = None;
+        self.adopt_process = None;
+        self.retake = true;
+        self.remote = Some(Box::new(Remote {
+            place: None,
+            saved: Some(jar.saved()),
+        }));
+        self
+    }
 }
 
 /// A detached stand-in for a remote tab, at `socket` here, keeping its record.
@@ -450,3 +595,11 @@ mod tests;
 #[cfg(test)]
 #[path = "remote_ssh_tests.rs"]
 mod ssh_tests;
+
+#[cfg(test)]
+#[path = "remote_live_tests.rs"]
+mod live_tests;
+
+#[cfg(test)]
+#[path = "remote_live_ssh_tests.rs"]
+mod live_ssh_tests;

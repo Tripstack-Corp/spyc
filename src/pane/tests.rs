@@ -1108,6 +1108,39 @@ mod kitty_answer_tests {
             "what the first pane held reached the next one first"
         );
     }
+
+    /// #2182: a remote tab's stand-in holds what is typed while spyc connects
+    /// to its host again, and sends none of it; one that isn't reconnecting
+    /// holds nothing, as before.
+    #[test]
+    fn a_tab_reconnecting_to_its_host_holds_what_is_typed() {
+        let key = |c| {
+            crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Char(c),
+                crossterm::event::KeyModifiers::NONE,
+            )
+        };
+        let wake: PaneWake = std::sync::Arc::new(|| {});
+        let (jarred, watch) = crate::pane::jar::starting_watched("taking it back", None, (24, 80));
+        let mut stand_in = Pane::standing_in(jarred, true, (24, 80), wake)
+            .unwrap()
+            .started_by(watch.clone());
+        stand_in.send_key(key('a')).unwrap();
+        assert!(
+            stand_in.take_held_input().is_empty(),
+            "a plain stand-in held a key"
+        );
+        watch.reconnecting("buildbox");
+        assert_eq!(stand_in.reconnecting().as_deref(), Some("buildbox"));
+        stand_in.send_key(key('b')).unwrap();
+        stand_in.send_bytes(b"pasted").unwrap();
+        stand_in.drain_output();
+        assert_eq!(
+            stand_in.take_held_input().len(),
+            2,
+            "what was typed while reconnecting wasn't held"
+        );
+    }
 }
 
 /// The pane's parser, for a test that holds it as a parser thread that has

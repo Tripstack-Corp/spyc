@@ -865,6 +865,8 @@ struct Starting {
     told_to_end: std::sync::OnceLock<PathBuf>,
     /// A restore's save says a kill went to the program, its end unseen.
     told_before: std::sync::atomic::AtomicBool,
+    /// The remote host spyc connects to again for the tab (#2182).
+    reconnecting: Mutex<Option<String>>,
 }
 
 /// A starting tab's stand-in, as the worker starting it sees it: whether the
@@ -922,6 +924,27 @@ impl Watch {
                 .tab
                 .upgrade()
                 .is_some_and(|tab| tab.told_before.load(std::sync::atomic::Ordering::Acquire))
+    }
+
+    /// The tab's remote host can't be reached, and spyc connects to it
+    /// again: its stand-in reads `[reconnecting to <host>]` and holds what is
+    /// typed for the jar meanwhile (#2182).
+    pub fn reconnecting(&self, host: &str) {
+        if let Some(tab) = self.tab.upgrade() {
+            *tab.reconnecting
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = Some(host.to_string());
+        }
+    }
+
+    /// The host spyc connects to again for this tab, once it does.
+    pub fn reconnecting_to(&self) -> Option<String> {
+        self.tab.upgrade().and_then(|tab| {
+            tab.reconnecting
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
+        })
     }
 
     /// Add `line` to the stand-in's screen.

@@ -24,6 +24,17 @@ pub(super) enum Held {
 #[derive(Default)]
 pub struct HeldInput(pub(super) Vec<Held>);
 
+impl HeldInput {
+    /// How many keys, pastes and pipes it holds.
+    pub const fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub const fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
 impl Pane {
     /// Forward a crossterm key to the child as ANSI bytes; held, in order,
     /// while a taken-back tab awaits its jar's answer.

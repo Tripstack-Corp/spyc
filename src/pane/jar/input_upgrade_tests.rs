@@ -16,7 +16,7 @@ mod checks {
 
     use super::super::tests::{END, built_jar, place_in, read_until, short_dir, spawn_in};
     use crate::fork_lock::Fork;
-    use crate::pane::jar::UpgradeAnswer;
+    use crate::pane::jar::{UpgradeAnswer, UpgradeTarget};
     use crate::pane::pty_host::PtyHost;
 
     /// `n` bytes of lines of `byte`, the last ending the last line.
@@ -119,7 +119,10 @@ mod checks {
         let signals = host.jar_signals().expect("a jarred host's signals");
         let (tx, answered) = mpsc::channel();
         std::thread::spawn(move || {
-            let asked = signals.upgrade(Path::new("/nowhere/spyc-jar"), Duration::from_secs(5));
+            let asked = signals.upgrade(
+                &UpgradeTarget::Here("/nowhere/spyc-jar".into()),
+                Duration::from_secs(5),
+            );
             let _ = tx.send(asked);
         });
         loop {
@@ -183,7 +186,10 @@ mod checks {
         let signals = host.jar_signals().expect("a jarred host's signals");
         let (tx, answered) = mpsc::channel();
         std::thread::spawn(move || {
-            let asked = signals.upgrade(Path::new("/nowhere/spyc-jar"), Duration::from_secs(5));
+            let asked = signals.upgrade(
+                &UpgradeTarget::Here("/nowhere/spyc-jar".into()),
+                Duration::from_secs(5),
+            );
             let _ = tx.send(asked);
         });
         loop {
@@ -287,7 +293,7 @@ mod checks {
         read_until(&host, "ready");
         let signals = host.jar_signals().expect("a jarred host's signals");
         let (tx, upgrade) = mpsc::channel();
-        let binary = built_jar();
+        let binary = UpgradeTarget::Here(built_jar());
         std::thread::spawn(move || {
             let _ = tx.send(signals.upgrade(&binary, Duration::from_secs(30)));
         });

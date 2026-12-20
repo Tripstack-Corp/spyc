@@ -68,12 +68,11 @@ pub fn tab_layout(tabs: &PaneTabs, is_scrolling: bool, bar_width: u16) -> Vec<Ta
             } else {
                 entry.info.shown_label()
             };
-            // C3: a live tab whose jar answers nothing says so.
-            let label = if entry.pane.not_answering() {
-                format!("{label} [{NOT_ANSWERING}]")
-            } else {
-                label
-            };
+            let label = with_jar_state(
+                label,
+                entry.pane.not_answering(),
+                entry.pane.reconnecting().as_deref(),
+            );
             let cell = if entry.info.suspended { 2 } else { 1 };
             let fixed = 1 // "─" separator
                 + crate::ui::display_width(&format!("[{}]", i + 1))
@@ -82,6 +81,17 @@ pub fn tab_layout(tabs: &PaneTabs, is_scrolling: bool, bar_width: u16) -> Vec<Ta
         })
         .collect();
     fit_tabs(items, bar_width)
+}
+
+/// A tab's label with what its jar's state adds: `[not answering]` while a
+/// live tab's jar answers nothing (C3), `[reconnecting to <host>]` while
+/// spyc connects to a remote tab's host again (#2182).
+fn with_jar_state(label: String, not_answering: bool, _reconnecting: Option<&str>) -> String {
+    if not_answering {
+        format!("{label} [{NOT_ANSWERING}]")
+    } else {
+        label
+    }
 }
 
 /// The pure fit itself: `items` is each tab's fixed chrome width (`─[N]` +
@@ -214,6 +224,21 @@ pub fn tab_at_point(
 
 #[cfg(test)]
 mod tests {
+    /// #2182: a remote tab whose host spyc connects to again says so, by
+    /// the host's name.
+    #[test]
+    fn a_reconnecting_tabs_label_names_its_host() {
+        assert_eq!(
+            super::with_jar_state("claude".into(), false, Some("buildbox")),
+            "claude [reconnecting to buildbox]"
+        );
+        assert_eq!(
+            super::with_jar_state("claude".into(), true, None),
+            "claude [not answering]"
+        );
+        assert_eq!(super::with_jar_state("claude".into(), false, None), "claude");
+    }
+
     use super::*;
     use ratatui::layout::Rect;
 

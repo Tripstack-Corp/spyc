@@ -5,7 +5,7 @@
 //! jobs it fails instead.
 
 #[path = "../../../tests/common/ssh_host.rs"]
-mod ssh_host;
+pub(super) mod ssh_host;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -22,7 +22,7 @@ const LOOK_AGAIN: Duration = Duration::from_millis(20);
 
 /// This spyc's place in `dir`, and `host`'s, whose jars' sockets are in
 /// `dir/far`: the far side is this machine, so the test's end finds them.
-fn places(dir: &Path, host: &SshHost) -> (Place, RemotePlace) {
+pub(super) fn places(dir: &Path, host: &SshHost) -> (Place, RemotePlace) {
     let place = Place {
         binary: "/nonexistent".into(),
         dirs: vec![dir.join("spyc"), dir.join("spyc").join("jars")],
@@ -53,7 +53,11 @@ fn places(dir: &Path, host: &SshHost) -> (Place, RemotePlace) {
     (place, remote)
 }
 
-fn spec(place: Place, at: RemotePlace, saved: Option<crate::state::sessions::SavedRemote>) -> Spec {
+pub(super) fn spec(
+    place: Place,
+    at: RemotePlace,
+    saved: Option<crate::state::sessions::SavedRemote>,
+) -> Spec {
     Spec {
         place,
         name: "0123456789abcdef".into(),
@@ -85,7 +89,7 @@ fn started(spec: &Spec, dir: &Path) -> anyhow::Result<Jarred> {
     )
 }
 
-fn field(socket: &Path, key: &str) -> Option<String> {
+pub(super) fn field(socket: &Path, key: &str) -> Option<String> {
     spyc_jar::client::describe(socket)
         .ok()?
         .into_iter()

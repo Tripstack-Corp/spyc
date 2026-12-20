@@ -96,7 +96,11 @@ impl Earlier {
     pub const fn of_saved(saved: &SavedTab) -> Self {
         use crate::state::sessions::SavedProgramState as State;
         let told = matches!(saved.program_state, State::ToldToEnd | State::StartingTold);
-        match (saved.program_state, saved.jar_program, &saved.jar_socket) {
+        match (
+            saved.program_state,
+            saved.jar_program_here(),
+            &saved.jar_socket,
+        ) {
             (State::Ended, ..) => Self::Ended,
             (State::Fresh, ..) | (State::WrittenBefore, None, None) => Self::None,
             (State::Starting | State::StartingTold, ..)

@@ -146,7 +146,7 @@ pub use tokens::{
     give_back_all as give_back_tokens, known as token_known, take_notes as take_token_notes,
     take_over as take_over_token,
 };
-pub use upgrade_answer::UpgradeAnswer;
+pub use upgrade_answer::{UpgradeAnswer, UpgradeTarget};
 pub use welcome::Unwelcomed;
 use welcome::{closed_after_hello, jar_ended, unwelcomed_after};
 
@@ -367,7 +367,9 @@ impl Spec {
             self.adopt = Some(own);
             return self;
         }
-        self.adopt_process = saved.jar_process.filter(|_| saved.jar_socket.is_some());
+        self.adopt_process = saved
+            .jar_process_here()
+            .filter(|_| saved.jar_socket.is_some());
         self.adopt = Some(saved.jar_socket.clone().unwrap_or(own));
         self
     }
@@ -504,22 +506,20 @@ pub struct Signals(Arc<Link>);
 
 impl Signals {
     /// Ask the jar to run `binary`, a store entry, in place (R33), named to
-    /// it through the held state root (`state::private::jar_path`), and wait
+    /// it as [`UpgradeTarget::named`] says, and wait
     /// for its answer. The connection's own threads go on pinging and taking
     /// output meanwhile.
-    pub fn upgrade(&self, binary: &std::path::Path, wait: Duration) -> UpgradeAnswer {
+    pub fn upgrade(&self, binary: &UpgradeTarget, wait: Duration) -> UpgradeAnswer {
         let link = &self.0;
-        let binary = match crate::state::private::jar_path(binary) {
+        let named_binary = match binary.named() {
             Ok(named) => named,
-            Err(e) => {
-                return UpgradeAnswer::Refused(format!("{}: {e:#}", binary.display()));
-            }
+            Err(refused) => return refused,
         };
         *link.upgrade.lock().unwrap_or_else(PoisonError::into_inner) = None;
         link.upgrades_unanswered
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         let ask = Msg::Upgrade {
-            binary: binary.display().to_string(),
+            binary: named_binary,
         };
         if link.out.send(&ask).is_err() {
             return UpgradeAnswer::Lost;

@@ -149,3 +149,36 @@ fn a_null_remote_is_a_local_tab() {
     let saved = saved_again(&file.to_string());
     assert!(tab(&saved, 0).get("remote").is_none(), "{}", tab(&saved, 0));
 }
+
+/// #2182: a remote tab's record names no process of this machine, even when
+/// the file gives one: nothing judges a pid of another host here, so no
+/// survivor of it is offered for a kill and no take-back asks for it. A
+/// local tab's are read as saved.
+#[test]
+fn a_remote_tabs_save_names_no_process_here_even_when_the_file_gives_one() {
+    let process = serde_json::json!({"pid": 4242, "started": 1_700_000_000});
+    let tab = |remote: serde_json::Value| -> super::SavedTab {
+        serde_json::from_value(serde_json::json!({
+            "command": "claude", "label": "claude", "cwd": "/w",
+            "jar_process": process, "jar_program": process,
+            "remote": remote,
+        }))
+        .unwrap()
+    };
+    let far = tab(
+        serde_json::json!({"host": "buildbox", "instance": "00000000000000ee", "socket": "/far/a.sock"}),
+    );
+    assert!(far.jar_process.is_some(), "premise: the file gives a pid");
+    assert_eq!(
+        far.jar_process_here(),
+        None,
+        "a far jar's pid read as this machine's"
+    );
+    assert_eq!(
+        far.jar_program_here(),
+        None,
+        "a far program's pid read as this machine's"
+    );
+    let here = tab(serde_json::Value::Null);
+    assert!(here.jar_process_here().is_some() && here.jar_program_here().is_some());
+}

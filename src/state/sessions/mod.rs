@@ -192,6 +192,20 @@ pub struct SavedTab {
     pub remote: Option<SavedRemote>,
 }
 
+impl SavedTab {
+    /// The tab's jar as a process of this machine, as its save names it:
+    /// never a remote tab's (#2182), whose pids are another host's.
+    pub const fn jar_process_here(&self) -> Option<JarProcess> {
+        self.jar_process
+    }
+
+    /// The program the tab's jar ran, as a process of this machine: never a
+    /// remote tab's (#2182).
+    pub const fn jar_program_here(&self) -> Option<JarProcess> {
+        self.jar_program
+    }
+}
+
 /// Where a remote tab's jar runs (`SavedTab::remote`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SavedRemote {

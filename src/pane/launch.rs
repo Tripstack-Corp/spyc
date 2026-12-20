@@ -185,6 +185,16 @@ impl Pane {
         self.starting && self.start.as_ref().is_some_and(|own| own.same_start(start))
     }
 
+    /// The remote host spyc connects to again for this stand-in's tab, while
+    /// it does (#2182): the tab reads `[reconnecting to <host>]`, and what is
+    /// typed is held for the jar taken back.
+    pub fn reconnecting(&self) -> Option<String> {
+        self.start
+            .as_ref()
+            .filter(|_| self.starting)
+            .and_then(jar::Watch::reconnecting_to)
+    }
+
     /// The jar whose program this stand-in's restart has told to end, its
     /// end not yet seen.
     pub fn restart_told_to_end(&self) -> Option<std::path::PathBuf> {

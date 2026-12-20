@@ -212,7 +212,9 @@ impl RemotePlace {
                 return Err(e).with_context(|| format!("create {}", self.forwards.display()));
             }
         }
-        trusted_dir(&self.forwards)
+        trusted_dir(&self.forwards)?;
+        super::remote::note_forwards(&self.forwards);
+        Ok(())
     }
 }
 

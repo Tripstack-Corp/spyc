@@ -311,13 +311,13 @@ fn refusal(left: &Survivors) -> String {
 /// starts as before) or with nothing left of it.
 pub(super) fn restored_beside_survivors(record: Record, size: (u16, u16)) -> Option<jar::Jarred> {
     let saved = record.restoring()?;
-    let program = saved.jar_program?;
+    let program = saved.jar_program_here()?;
     let socket = saved.jar_socket.as_deref()?;
     let note = match survivors(program)? {
         Outlived::Named(_) => DETACHED_NOTE.to_string(),
         Outlived::Untied => untied_note(),
     };
-    Some(jar::detached(socket, &note, size).or_process(saved.jar_process))
+    Some(jar::detached(socket, &note, size).or_process(saved.jar_process_here()))
 }
 
 /// The stand-in for a tab whose start failed with `e`, `stand_in` the one

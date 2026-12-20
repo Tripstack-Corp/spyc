@@ -11,13 +11,18 @@
 //! point in time) is asked again after a growing pause, a bounded number of
 //! times, then left for the next start. A rejected or failed upgrade stops
 //! upgrades for the session: the rest run on their build, as before.
+//!
+//! A remote tab's jar (#2182) is upgraded to the entry spyc put in its host's
+//! store when it connected, named as a path there, and only while that
+//! host's connection stands. A refusal from one stops that host's upgrades
+//! alone: the session's other jars, local or on other hosts, go on.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use crate::pane::jar::store::Binary;
-use crate::pane::jar::{Signals, UPGRADE_WAIT, UpgradeAnswer};
+use crate::pane::jar::{Signals, UPGRADE_WAIT, UpgradeAnswer, UpgradeTarget};
 use crate::pane::tabs::AgentActivity;
 
 use super::landing::spawn_worker;
@@ -43,6 +48,10 @@ pub(super) struct JarUpgrades {
     busy: HashMap<String, (usize, Instant)>,
     /// Why upgrades stopped this session.
     stopped: Option<String>,
+    /// The remote host of the tab being looked at, while one is (#2182).
+    hosts: HashMap<String, String>,
+    /// Why upgrades stopped on a remote host this session, by its name.
+    stopped_hosts: HashMap<String, String>,
     /// The store's fallback to the `spyc-jar` beside spyc has been said.
     store_said: bool,
 }
@@ -66,6 +75,8 @@ struct Candidate<'a> {
     mid_turn: bool,
     /// Its jar is still starting or being taken back.
     starting: bool,
+    /// The remote host its jar runs on (#2182); `None` for a local one.
+    host: Option<&'a str>,
 }
 
 /// The tab to look at next, and when the soonest busy jar may be asked again
@@ -101,6 +112,15 @@ fn upgrade_target(binary: Option<Binary>) -> Option<PathBuf> {
     }
 }
 
+/// A remote tab's jar's upgrade target (#2182): its host's name and the
+/// `spyc-jar` spyc put in that host's store, while the host's connection
+/// stands. `None` for a local jar, or a host spyc has no connection to now.
+fn far_entry(jar: Option<&crate::pane::jar::remote::RemoteJar>) -> Option<(String, String)> {
+    let jar = jar?;
+    let place = crate::pane::jar::remote::host(&jar.host)?.place()?;
+    Some((jar.host.clone(), place.binary))
+}
+
 impl App {
     /// Look at the next tab's jar, when startup has settled, nothing is in
     /// flight, and the store has this build. Arms the busy retry's deadline
@@ -117,13 +137,17 @@ impl App {
         let Some(entry) = upgrade_target(crate::pane::jar::store::ready()) else {
             return;
         };
-        let Some((id, label, signals, socket)) = self.next_jar_to_look_at(now, ctx) else {
+        let Some((id, label, signals, socket, far)) = self.next_jar_to_look_at(now, ctx) else {
             return;
         };
-        let build = entry
-            .parent()
-            .and_then(std::path::Path::file_name)
-            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let entry = match far {
+            Some((host, binary)) => {
+                self.runtime.jar_upgrades.hosts.insert(id.clone(), host);
+                UpgradeTarget::There(binary)
+            }
+            None => UpgradeTarget::Here(entry),
+        };
+        let build = entry.build();
         self.runtime.jar_upgrades.in_flight = Some(id.clone());
         let results = self
             .runtime
@@ -165,36 +189,42 @@ impl App {
         &self,
         now: Instant,
         ctx: &mut RunCtx,
-    ) -> Option<(String, String, Signals, PathBuf)> {
+    ) -> Option<(String, String, Signals, PathBuf, Option<(String, String)>)> {
+        // A remote tab's jar is looked at only while its host's connection
+        // stands, which names the entry spyc put in that host's store.
         let entries: Vec<_> = self
             .runtime
             .every_tab_set()
             .flat_map(|(_, tabs)| tabs.tabs().iter())
             .filter(|e| !e.pane.is_closed() && e.pane.host.jar_signals().is_some())
+            .map(|e| (e, far_entry(e.pane.host.remote_jar())))
+            .filter(|(e, far)| e.pane.host.remote_jar().is_none() || far.is_some())
             .collect();
         let tabs: Vec<Candidate> = entries
             .iter()
-            .map(|e| Candidate {
+            .map(|(e, _)| Candidate {
                 id: &e.info.id,
                 mid_turn: matches!(
                     e.info.activity,
                     AgentActivity::Working | AgentActivity::Blocked | AgentActivity::Waiting
                 ),
                 starting: e.pane.starting(),
+                host: e.pane.host.remote_jar().map(|r| r.host.as_str()),
             })
             .collect();
         let (chosen, retry) = choose(&tabs, &self.runtime.jar_upgrades, now);
         if let Some(at) = retry {
             ctx.scheduler.arm(Deadline::JarUpgradeRetry, at);
         }
-        let entry = entries
+        let (entry, far) = entries
             .iter()
-            .find(|e| Some(e.info.id.as_str()) == chosen)?;
+            .find(|(e, _)| Some(e.info.id.as_str()) == chosen)?;
         Some((
             entry.info.id.clone(),
             entry.info.shown_label(),
             entry.pane.host.jar_signals()?,
             entry.pane.jar_socket()?.to_path_buf(),
+            far.clone(),
         ))
     }
 
@@ -212,6 +242,7 @@ impl App {
 
     fn land_jar_upgrade(&mut self, id: String, shown: &str, looked: Looked) -> bool {
         let ups = &mut self.runtime.jar_upgrades;
+        let host = ups.hosts.remove(&id);
         match looked {
             Looked::Current | Looked::Short(UpgradeAnswer::Lost) => {
                 ups.busy.remove(&id);
@@ -244,6 +275,7 @@ impl App {
                     }
                     other => format!("{other:?}"),
                 };
+                let _ = host;
                 ups.stopped = Some(why.clone());
                 self.state.flash_error(format!(
                     "jar upgrade stopped: {shown}'s jar: {why}; the other jars run on their build"
@@ -256,12 +288,7 @@ impl App {
 
 /// On the worker: what the jar at `socket` runs; when not `build`, its
 /// upgrade to `entry`, confirmed by the build its `upgraded` frame names.
-fn look(
-    signals: &Signals,
-    socket: &std::path::Path,
-    entry: &std::path::Path,
-    build: &str,
-) -> Looked {
+fn look(signals: &Signals, socket: &std::path::Path, entry: &UpgradeTarget, build: &str) -> Looked {
     let runs = |socket: &std::path::Path| {
         crate::pane::jar::place::describe(socket)
             .ok()
@@ -296,6 +323,7 @@ mod tests {
             id,
             mid_turn: false,
             starting: false,
+            host: None,
         }
     }
 
@@ -344,7 +372,7 @@ mod tests {
                 look(
                     &signals,
                     &socket,
-                    std::path::Path::new("/store/2.5.0-test-0123456789ab/spyc-jar"),
+                    &UpgradeTarget::Here("/store/2.5.0-test-0123456789ab/spyc-jar".into()),
                     &build,
                 )
             })
@@ -397,7 +425,9 @@ mod tests {
         let socket = host.jar_socket().expect("its socket").to_path_buf();
         let named = root.join(entry);
         let looking = std::thread::spawn(move || {
-            crate::state::with_state_root(&root, || look(&signals, &socket, &named, "next"))
+            crate::state::with_state_root(&root, || {
+                look(&signals, &socket, &UpgradeTarget::Here(named), "next")
+            })
         });
         let binary = loop {
             if let Msg::Upgrade { binary } = jar.next() {
@@ -595,6 +625,34 @@ mod tests {
         assert!(ups.settled.contains("a") && ups.stopped.is_none());
         let said = app.flash_text().unwrap_or_default().to_string();
         assert!(said.contains("its jar runs next now"), "{said}");
+    }
+
+/// #2182: a remote host's refusal stops that host's upgrades and no
+    /// other's: a local jar and a jar on another host are still looked at,
+    /// and the session's upgrades go on.
+    #[test]
+    fn a_remote_refusal_stops_only_its_hosts_upgrades() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::test_app(dir.path().to_path_buf());
+        app.runtime
+            .jar_upgrades
+            .hosts
+            .insert("far".into(), "buildbox".into());
+        let refused = Looked::Short(UpgradeAnswer::Refused("permission denied".into()));
+        assert!(app.land_jar_upgrade("far".into(), "far", refused));
+        let ups = &app.runtime.jar_upgrades;
+        assert!(ups.stopped.is_none(), "the session's upgrades stopped");
+        assert!(ups.stopped_hosts.contains_key("buildbox"), "buildbox's went on");
+        let on = |id, host| Candidate {
+            host: Some(host),
+            ..tab(id)
+        };
+        let tabs = [on("again", "buildbox"), tab("local"), on("other", "otherbox")];
+        assert_eq!(choose(&tabs, ups, Instant::now()), (Some("local"), None));
+        assert_eq!(choose(&tabs[2..], ups, Instant::now()), (Some("other"), None));
+        assert_eq!(choose(&tabs[..1], ups, Instant::now()), (None, None));
+        let said = app.flash_text().unwrap_or_default().to_string();
+        assert!(said.contains("buildbox"), "{said}");
     }
 
     #[test]

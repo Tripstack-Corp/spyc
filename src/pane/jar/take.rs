@@ -224,6 +224,16 @@ thread_local! {
 
 /// Who owns the jar at `socket`; `None` when it doesn't answer.
 pub(super) fn holder(socket: &Path) -> Option<Holder> {
+    holder_as(socket, holder_by)
+}
+
+/// [`holder`] of a far jar, reached through a forward (#2182).
+pub(super) fn holder_far(socket: &Path) -> Option<Holder> {
+    holder_as(socket, holder_far_by)
+}
+
+/// Who owns the jar at `socket`, its owner's word and pid judged by `judge`.
+fn holder_as(socket: &Path, judge: fn(Option<&str>, Option<u32>) -> Holder) -> Option<Holder> {
     let fields = match super::place::describe(socket) {
         Ok(fields) => fields,
         Err(e) => return spyc_jar::client::met_in(&e).map(Holder::Met),
@@ -240,7 +250,7 @@ pub(super) fn holder(socket: &Path) -> Option<Holder> {
     // A jar from before #2182 keeps `owner_spyc` once its owner has gone,
     // so only a jar that describes itself by #2182's keys is taken at it.
     let forgets = SINCE_OWNER_SPYC.iter().all(|key| field(key).is_some());
-    Some(holder_by(
+    Some(judge(
         field(OWNER_SPYC).filter(|s| forgets && !s.is_empty()),
         field("owner_pid").and_then(|p| p.parse::<u32>().ok()),
     ))
@@ -271,6 +281,11 @@ fn holder_by(owner_spyc: Option<&str>, owner_pid: Option<u32>) -> Holder {
         Some(p) if took_over_from_pid(p) => Holder::Predecessor(p),
         Some(p) => Holder::Other(Some(p)),
     }
+}
+
+/// [`holder_by`] for a far jar's owner, reached through a forward (#2182).
+pub(super) fn holder_far_by(owner_spyc: Option<&str>, owner_pid: Option<u32>) -> Holder {
+    holder_by(owner_spyc, owner_pid)
 }
 
 /// What a jar says of its owner to a judge of a saved session (#2037).

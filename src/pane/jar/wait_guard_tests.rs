@@ -39,7 +39,17 @@ mod checks {
     ];
 
     /// The rest, by file and name, with what running out costs.
-    const SHORTER: [(&str, &str, &str); 41] = [
+    const SHORTER: [(&str, &str, &str); 43] = [
+        (
+            "src/pane/jar/remote.rs",
+            "RECONNECT_FIRST",
+            "the first pause before spyc connects to a lost host again: it paces the tries and decides nothing, and the take-back waits on the host's own answer",
+        ),
+        (
+            "src/pane/jar/remote.rs",
+            "RECONNECT_MOST",
+            "the longest pause between tries to connect to a lost host again: a pace, never a verdict on the far jar",
+        ),
         (
             "src/pane/jar/attach.rs",
             "TERM_GRACE",
