@@ -425,8 +425,12 @@ what is held waits for what comes next: the string's end (or a CSI answer's
 continue it lets it go. `LATE_WAIT` bounds the wait; it decides nothing,
 since a held string that opened as a reply's (`ESC P 1+r`, `ESC _ G`) is
 dropped whichever way it is let go. What a user sees: an `Esc` typed while a
-reply is due goes with the next key, or when the wait ends; a reply that
-never ends types nothing, and characters typed into its body go with it.
+reply is due waits for the next key, or for the wait's end, before it goes.
+Keys after it that read as the start of a reply still owed (`[` then `t`
+or `c`, or `_` then `G`) are taken for that reply and dropped, and so are
+characters typed into a reply that never ends. A reply is due late only
+when the terminal's DA1 answer missed its 2 s, at startup or a reattach,
+and for at most `LATE_WAIT`.
 Put a timer back on a due hold and a loaded machine types replies as keys
 with no error.
 
