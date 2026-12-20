@@ -518,7 +518,7 @@ fn jar_source(file: &str) -> String {
             .join(file),
     )
     .unwrap_or_else(|e| panic!("premise: {file} reads: {e}"));
-    crate::guard_support::production_half(&src).to_string()
+    crate::guard_support::production_half(&src)
 }
 
 /// #2091: "A jar's time limits" gives each limit `spyc_jar::limits`
