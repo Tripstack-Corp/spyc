@@ -288,8 +288,11 @@ pub(super) fn dispatch_for(
         Err(_) => return send_error(w, Value::Null, -32700, "Parse error"),
     };
 
-    // Notifications (no "id") — no response, but some have side effects.
-    if parsed.get("id").is_none() {
+    // JSON-RPC answers only requests. A notification (no "id") gets no
+    // response, but some have side effects; a response (no "method") gets
+    // none either: an older proxy takes a null-id answer as the reply to the
+    // agent's oldest waiting call (#2128).
+    if parsed.get("id").is_none() || parsed.get("method").is_none() {
         let method = parsed["method"].as_str().unwrap_or("");
         if method == "spyc/disconnected"
             && let Some(tx) = cmd_tx

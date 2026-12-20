@@ -3108,12 +3108,16 @@ for as long as a 3.0.0 proxy may run (#1440):
   ways, while a call waits too. What the agent sends goes to the spyc: a
   request, a notification such as a cancel (`notifications/cancelled`), or
   its answer to a request of the spyc's, a message with an `id` and no
-  `method`, which waits for no reply. What the spyc sends goes to the agent:
-  a message with a `method`, a notification or a request of its own, as it
-  is, and each reply. A reply answers the agent's request with its id, or,
-  with no id or a null one, the oldest request still waiting; a reply to no
-  waiting request is dropped. A request with a null id, or a line that isn't
-  JSON, gets exactly one reply, with a null id: when its wait has run out, the
+  `method`, which waits for no reply: the spyc answers it nothing, as
+  JSON-RPC answers only requests (#2128). What the spyc sends goes to the
+  agent: a message with a `method`, a notification or a request of its own,
+  as it is, and each reply. A reply answers the agent's request with its id,
+  or, with no id or a null one, the oldest request still waiting whose id is
+  null or that wasn't JSON, never one with an id: a spyc from before #2128
+  answers the agent's null-id response with a null-id error, which so
+  answers no call with an id. A reply to no waiting request is dropped. A
+  request with a null id, or a line that isn't JSON, gets exactly one
+  reply, with a null id: when its wait has run out, the
   proxy drops the next null-id reply in its place, so a late one never
   answers a later request. A request's wait starts once the requests
   before it are answered, as the spyc answers them in turn, and nothing else
