@@ -51,7 +51,7 @@ pub fn looked(world: &World) -> Option<String> {
 }
 
 /// Whether the jar at `socket` says it has no owner, asked until it answers.
-fn ownerless(socket: &Path) -> bool {
+pub fn ownerless(socket: &Path) -> bool {
     matches!(ask(socket, "owner"), Said::Is(Some(o)) if o.starts_with("none"))
 }
 
@@ -1343,7 +1343,7 @@ fn spyc_r_row(world: &World, name: &str) -> (Spyc, String, u8) {
 }
 
 /// [`spyc_r_row`], the `-r` spyc's home `home`: a test may start two.
-fn spyc_r_row_in(world: &World, name: &str, home: &str) -> (Spyc, String, u8) {
+pub fn spyc_r_row_in(world: &World, name: &str, home: &str) -> (Spyc, String, u8) {
     let d = spyc_r(world, home);
     let (status, number) = judged_row(&d, name);
     (d, status, number)
@@ -1381,7 +1381,7 @@ fn judged_row(d: &Spyc, name: &str) -> (String, u8) {
 
 /// Pick row `number` in the `-r` spyc `d`'s picker, and wait for that spyc
 /// to save what it restored.
-fn spyc_r_picks(world: &World, d: &Spyc, number: u8) {
+pub fn spyc_r_picks(world: &World, d: &Spyc, number: u8) {
     d.type_keys(&[number]);
     eventually(
         "the -r spyc saves what it restored",
@@ -1642,7 +1642,7 @@ fn a_detach_saves_its_session_without_the_moved_jars_as_it_lets_them_go() {
 
 /// Jars stopped (`SIGSTOP`) for as long as this lives, then let on: a jar
 /// that doesn't answer in time.
-struct Stopped(Vec<i32>);
+pub struct Stopped(Vec<i32>);
 
 impl Stopped {
     fn pids(pids: Vec<i32>) -> Self {
@@ -1652,7 +1652,7 @@ impl Stopped {
         Self(pids)
     }
 
-    fn jars(jars: &[PathBuf]) -> Self {
+    pub fn jars(jars: &[PathBuf]) -> Self {
         Self::pids(jars.iter().map(|j| answered_pid(j, "pid")).collect())
     }
 }
@@ -1665,7 +1665,7 @@ impl Drop for Stopped {
     }
 }
 
-fn signal(pid: i32, s: rustix::process::Signal) {
+pub fn signal(pid: i32, s: rustix::process::Signal) {
     let _ = rustix::process::kill_process(rustix::process::Pid::from_raw(pid).unwrap(), s);
 }
 
@@ -2085,7 +2085,7 @@ fn a_killed_session_jar_holds_no_session() {
 /// #2037, the refuter's B: a plain spyc in alpha with its two tabs, saved,
 /// then killed, so its session file names its pid and every jar has no
 /// owner. The world, that session's name and its jars.
-fn crashed_plain() -> (World, String, Vec<PathBuf>) {
+pub fn crashed_plain() -> (World, String, Vec<PathBuf>) {
     let world = World::new();
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
     let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
@@ -2192,7 +2192,7 @@ fn spyc_r_before_a_detached_tabs_jar_starts_restores_only_a_copy() {
 /// Make the record of session `name` read as saved on another process table
 /// (another boot and machine, as #1848's tests write it), its last save an
 /// hour earlier, so a later save shows. Its path and that save's time.
-fn made_elsewhere(world: &World, name: &str) -> (PathBuf, u64) {
+pub fn made_elsewhere(world: &World, name: &str) -> (PathBuf, u64) {
     let dir = world.state().join("spyc/sessions");
     let path = std::fs::read_dir(&dir)
         .expect("premise: the sessions directory")
@@ -2232,7 +2232,7 @@ fn made_elsewhere(world: &World, name: &str) -> (PathBuf, u64) {
 }
 
 /// The `-r` spyc `d`'s picker row number for session `name`, once listed.
-fn listed(d: &Spyc, name: &str) -> u8 {
+pub fn listed(d: &Spyc, name: &str) -> u8 {
     let mut number = None;
     eventually(
         &format!("the -r picker lists {name}"),
