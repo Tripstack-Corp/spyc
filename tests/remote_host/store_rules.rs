@@ -7,7 +7,9 @@
 use std::path::{Path, PathBuf};
 
 use super::fork_lock;
-use super::{Far, chmod, connect_bounded, holds_this_build, mode_of, with_config};
+use super::{
+    Far, chmod, connect_bounded, holds_this_build, mode_of, plant, this_builds_info, with_config,
+};
 
 /// This build's own files in an entry under a directory of spyc's that
 /// group or others can write: not trusted as they are, so put there again,
