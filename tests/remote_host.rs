@@ -44,6 +44,9 @@ mod far_names;
 #[path = "remote_host/store_rules.rs"]
 mod store_rules;
 
+#[path = "remote_host/forwards.rs"]
+mod forwards;
+
 use patience::Patience;
 
 /// The name the tests give the host, as `[remote.hosts]` would.
@@ -259,12 +262,13 @@ fn a_readied_host_hands_out_its_link_while_its_master_runs() {
         .iter()
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
-    let options: [&[&str]; 5] = [
+    let options: [&[&str]; 6] = [
         &["-T"],
         &["-e", "none"],
         &["-o", "ProxyCommand=false"],
         &["-o", "RemoteCommand=none"],
         &["-o", "BatchMode=yes"],
+        &["-o", "ClearAllForwardings=yes"],
     ];
     for wanted in options {
         assert!(
