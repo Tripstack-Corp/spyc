@@ -259,8 +259,9 @@ impl App {
         // handover gave it before this session's spyc died, stays its own;
         // a jar that didn't answer is left alone, never taken as no one's or
         // started again, and its tab stays in the file, which the restore
-        // then doesn't adopt, for a later one to try (#2037).
-        let manifest = &manifest.without_jars(&judged.left_out());
+        // then doesn't adopt, for a later one to try (#2037). This spyc holds
+        // it for that restore and keeps its tab saved, unopened (#2239, #2325).
+        let manifest = &self.kept_for_a_later_restore(manifest, judged);
         let Some(active) = manifest.active() else {
             self.state
                 .flash_error("session restore: the session has no projects");
@@ -331,17 +332,13 @@ impl App {
                 .collect();
         }
         self.record_open_roots();
-        // The flash says what didn't answer is kept saved for a later
-        // restore: this spyc holds it for that restore (#2239).
-        if judged.taken.is_none() {
-            self.keep_for_a_later_restore(judged.unanswered.iter().cloned());
-        }
         self.flash_restored(manifest, judged, &others);
         effects
     }
 
     /// Bring the active project back as `project` saved it: its settings, its
-    /// tabs, any it can't open kept saved, unopened, and its split. A copy of
+    /// tabs, any it can't open, or whose jar it keeps for a later restore,
+    /// kept saved, unopened, and its split. A copy of
     /// a session saved on `copy_of`, another machine, starts no tab's own
     /// program ([`waits_in_a_copy`]).
     fn restore_project(
@@ -356,6 +353,11 @@ impl App {
             self.runtime.project_mut().pane_tabs = None;
             let mut restored = Vec::new();
             for (index, (tab, plan)) in saved_tabs.iter().zip(plans).enumerate() {
+                let saved = project.tabs.get(index);
+                if let Some(kept) = saved.filter(|t| self.keeps_for_a_later_restore(t)) {
+                    self.keep_unopened_for_a_later_restore(index, kept);
+                    continue;
+                }
                 let anchor = project.anchor();
                 self.restore_tab(index, tab, plan, anchor, copy_of, &mut restored);
             }

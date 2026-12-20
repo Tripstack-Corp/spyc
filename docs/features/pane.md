@@ -429,8 +429,8 @@ that no `spyc -r` took back, names them in a pop-up (jars another spyc is
 taking over, as `:detach` or `^d` hands them on, are never among them, nor
 are those of a session `spyc -r` asks whether to take over, nor one `spyc -r`
 left alone because it didn't answer and said it kept for a later restore,
-which stays that restore's once it answers, in this spyc and, after a
-take-over, in any spyc started while it runs): `r` takes them back as
+which stays that restore's once it answers, in this spyc and in any spyc
+started while it runs): `r` takes them back as
 tabs and tasks, still running, `d` asks whether to end them, which only
 `Y` (shift-y) does, and `Esc` leaves them running. A jar whose program has
 ended since is named as ended: `r` brings it back as a tab showing what the
@@ -438,7 +438,10 @@ program last showed and how it exited (`[exited N]`), where `^a R` starts it
 again (an ended `!` capture or task comes back as a background task, with its
 output and how it exited), and `d` asks to end only the programs still
 running, naming the ended ones apart; when none still runs, `d` asks whether
-to discard their jars, which again only `Y` does. A jar that
+to discard their jars, which again only `Y` does. A tab whose jar `spyc -r` kept for a later restore
+stays in the session, unopened (`:session` info names it and why), so `^d`
+and `:upgrade` hand it on with the rest, and the spyc that takes the session
+takes the jar back as that tab. A jar that
 another running spyc has saved in its session is offered only once spyc has
 asked that spyc and it says it doesn't hold the jar, as when the spyc that
 took the jar from that session has ended. One that spyc says it holds, or

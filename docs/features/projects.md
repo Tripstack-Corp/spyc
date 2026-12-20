@@ -245,7 +245,9 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   row says `no answer`, and restoring the session leaves that tab out
   rather than take its jar or start it again. The restore is then a copy,
   and the session keeps that tab saved, so a later `spyc -r` can try it
-  again. When the session's own jar is the one that doesn't answer, spyc
+  again. The copy keeps it too, unopened, as session info shows, so `^d`
+  or `:upgrade` hands it on with the copy and the spyc that takes it
+  takes the jar back. When the session's own jar is the one that doesn't answer, spyc
   can't tell whether a spyc still runs there, so the restore leaves every
   tab of the session out in the same way, rather than start any of them
   fresh.

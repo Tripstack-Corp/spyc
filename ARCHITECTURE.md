@@ -1825,10 +1825,15 @@ setting alike: nothing decides what a build does by its version
   one as ended (#2050). A jar a restore left alone because it didn't answer,
   kept saved for a later restore as the restore says, is held by the spyc
   that restored (#2239): kept in its runtime, never offered by its look and
-  answered as held to `spyc/holds`, so the look of a spyc started meanwhile
-  keeps it too wherever the record that keeps it names that spyc, as a
-  take-over's does. No saved field records it: once that spyc has gone the
-  record's later `spyc -r` takes the jar back.
+  answered as held to `spyc/holds`. The restore keeps the jar's tab saved,
+  unopened, as it keeps a tab it can't open (`DeferredTab`), so that
+  spyc's saves list the jar with no new saved field: the look of a spyc
+  started meanwhile finds it named by a running spyc's session and asks that
+  spyc, as for any such jar (#2326), and a handover's save gives the tab to
+  the session's taker, whose restore takes the jar back (#2325). Until that
+  spyc's first save after the restore, a look elsewhere finds the jar in no
+  running spyc's session. Once that spyc has gone, a later `spyc -r` of
+  either record takes the jar back.
 - **A session a handover gives is its taker's at once** (#2037). `^d` and
   `:upgrade` start, or keep, the session jar going by the session's name
   before they let any jar go, and its lock is held while its spyc runs. So
