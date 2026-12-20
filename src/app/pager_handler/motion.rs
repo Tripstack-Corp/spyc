@@ -647,4 +647,54 @@ mod tests {
             assert_eq!(shown(&app), (true, Some("times: on".to_owned())));
         });
     }
+
+    /// **`c`'s choice holds when the scrollback is rebuilt** (#2292): `r` and
+    /// `t` mount a fresh view, and it shows the times only if `c` last left
+    /// them showing.
+    #[test]
+    fn c_holds_across_a_rebuilt_scrollback() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let dir = tmp.path().join("work");
+            std::fs::create_dir(&dir).unwrap();
+            let mut app = App::test_app(dir);
+            let c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE);
+            // What `r` and `t` do once the worker has read the transcript
+            // again: mount a fresh view and fill it with timed lines.
+            let rebuild = |app: &mut App| {
+                app.install_lower_pane_scroll_view(
+                    " claude (transcript)".to_owned(),
+                    fifty_lines(),
+                    None,
+                );
+                app.view
+                    .project_mut()
+                    .scroll_pager
+                    .as_mut()
+                    .expect("the view")
+                    .display_only
+                    .set_time(0, "09:00".to_owned());
+            };
+            let shown = |app: &App| {
+                app.view
+                    .project()
+                    .scroll_pager
+                    .as_ref()
+                    .expect("the view")
+                    .show_times
+            };
+
+            rebuild(&mut app);
+            assert!(shown(&app), "times show by default");
+            app.handle_pager_motion(c, 10);
+            rebuild(&mut app);
+            assert!(!shown(&app), "a rebuild keeps the times hidden");
+            app.handle_pager_motion(c, 10);
+            rebuild(&mut app);
+            assert!(
+                shown(&app),
+                "and keeps them shown once `c` shows them again"
+            );
+        });
+    }
 }
