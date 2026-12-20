@@ -9,7 +9,9 @@
 //! logging in again, and no terminal, no `RemoteCommand` and none of the
 //! host's port forwards whatever the user's ssh configuration says. The
 //! master takes none of those forwards either (`ClearAllForwardings`): they
-//! are the user's own session's, which may hold their ports already. The
+//! are the user's own session's, which may hold their ports already. Nor
+//! does it fork once it has logged in (`ForkAfterAuthentication=no`): the
+//! master is the child spyc started, which spyc ends by its pid. The
 //! master's keepalive (`ServerAliveInterval`) ends a master whose link
 //! stalled, and a helper through it with it.
 //!
@@ -148,8 +150,9 @@ pub struct Ran {
 /// and the far side). `RemoteCommand=none`: the command spyc gives runs,
 /// not the configuration's. `ClearAllForwardings`: it asks the master for
 /// none of the forwards the user's configuration names for the host, which
-/// are the user's own session's.
-pub const HELPER_OPTIONS: [&str; 13] = [
+/// are the user's own session's. `ForkAfterAuthentication=no`: it stays in
+/// the foreground, so its status and output are the command's.
+pub const HELPER_OPTIONS: [&str; 15] = [
     "-T",
     "-e",
     "none",
@@ -163,6 +166,8 @@ pub const HELPER_OPTIONS: [&str; 13] = [
     "RemoteCommand=none",
     "-o",
     "ClearAllForwardings=yes",
+    "-o",
+    "ForkAfterAuthentication=no",
 ];
 
 /// How to run `ssh` through a host's master, for what later runs on the
@@ -300,6 +305,7 @@ impl Master {
         let mut command = ssh.command();
         command
             .args(["-N", "-T", "-o", "RemoteCommand=none"])
+            .args(["-o", "ForkAfterAuthentication=no"])
             .args(["-o", "ClearAllForwardings=yes"])
             .args(["-o", "ControlMaster=yes", "-o", "ControlPersist=no"])
             .arg("-o")

@@ -262,13 +262,14 @@ fn a_readied_host_hands_out_its_link_while_its_master_runs() {
         .iter()
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
-    let options: [&[&str]; 6] = [
+    let options: [&[&str]; 7] = [
         &["-T"],
         &["-e", "none"],
         &["-o", "ProxyCommand=false"],
         &["-o", "RemoteCommand=none"],
         &["-o", "BatchMode=yes"],
         &["-o", "ClearAllForwardings=yes"],
+        &["-o", "ForkAfterAuthentication=no"],
     ];
     for wanted in options {
         assert!(
