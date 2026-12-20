@@ -102,6 +102,9 @@ impl TranscriptTimes {
             date.push(Line::from(""));
             let added = date.len();
             out.insert_lines(top, date);
+            for i in top..top + added {
+                out.display_only.add_line(i);
+            }
             line += added;
         }
         self.make_room(out, line);
@@ -109,6 +112,7 @@ impl TranscriptTimes {
             minute.local.strftime("  %H:%M").to_string(),
             self.style,
         ));
+        out.display_only.add_last_span(line);
         self.shown = Some(minute);
     }
 
@@ -182,6 +186,7 @@ mod tests {
         TranscriptDoc {
             lines: lines.iter().map(|l| Line::from(l.to_string())).collect(),
             mermaid_blocks: Vec::new(),
+            display_only: crate::ui::pager::DisplayOnly::default(),
         }
     }
 

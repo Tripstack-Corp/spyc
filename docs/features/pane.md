@@ -193,6 +193,9 @@ clipboard writes. How it answers:
     line (`── Sat 2026-12-19 ──`) above it wherever the day does. A
     message in the same minute as the last time shown has none, and so
     does a message whose record carries no time. Tool results show none.
+    The times and date lines are there to read, as line numbers are: a
+    yank (`V`, `^v`, `y`, `Y`) and `s` leave them out, so you copy what
+    you and the agent wrote.
 
     Tool calls are
     labelled with their salient argument — `⚙ Bash(Find foo call

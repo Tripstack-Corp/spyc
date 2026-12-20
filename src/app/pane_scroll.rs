@@ -807,6 +807,8 @@ impl PagerStream for TranscriptStream {
                 // The lines are the rendered view (there's no source to toggle
                 // to), so `i` and `o` read the diagram ranges against them.
                 view.mermaid_blocks = doc.mermaid_blocks;
+                // A copy leaves the times and date lines out.
+                view.display_only = doc.display_only;
                 view.markdown_rendered = true;
                 view.streaming = false;
                 // Re-arm park-at-bottom: the mount-time flag already fired on
@@ -1189,5 +1191,13 @@ mod transcript_yank_tests {
         view.visual_col_move(30);
         let (text, ..) = view.visual_yank_text(false).expect("a selection");
         assert_eq!(text, "❯ first prompt\n\na reply");
+    }
+
+    /// The whole-view yanks, `y` and `Y`, leave them out as well.
+    #[test]
+    fn a_whole_view_yank_leaves_out_the_times_and_date_lines() {
+        let view = transcript_view();
+        assert_eq!(view.source_yank_text(false), "❯ first prompt\n\na reply");
+        assert_eq!(view.visible_yank_text(false), "❯ first prompt\n\na reply");
     }
 }

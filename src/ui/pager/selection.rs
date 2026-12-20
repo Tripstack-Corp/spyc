@@ -387,17 +387,12 @@ impl PagerView {
         let (lo, hi) = sel.range();
         let (lo, hi) = (lo.min(max), hi.min(max));
         let text = match sel.kind {
-            crate::ui::pager::VisualKind::Line => self.lines[lo..=hi]
-                .iter()
-                .map(line_plain_text)
-                .collect::<Vec<_>>()
-                .join("\n"),
+            crate::ui::pager::VisualKind::Line => self.copy_text(lo..hi + 1).join("\n"),
             crate::ui::pager::VisualKind::Block => {
                 let (lo_col, hi_col) = sel.col_range();
-                self.lines[lo..=hi]
-                    .iter()
-                    .map(|line| {
-                        let plain = line_plain_text(line);
+                self.copy_text(lo..hi + 1)
+                    .into_iter()
+                    .map(|plain| {
                         plain
                             .chars()
                             .skip(lo_col)
@@ -418,9 +413,10 @@ impl PagerView {
                 let ((s_line, s_col), (e_line, e_col)) = sel.char_endpoints();
                 let (s_line, e_line) = (s_line.min(max), e_line.min(max));
                 let mut out: Vec<String> = Vec::with_capacity(e_line - s_line + 1);
-                for (offset, line) in self.lines[s_line..=e_line].iter().enumerate() {
-                    let idx = s_line + offset;
-                    let plain = line_plain_text(line);
+                for idx in s_line..=e_line {
+                    let Some(plain) = self.display_only.text(idx, &self.lines[idx]) else {
+                        continue;
+                    };
                     let from = if idx == s_line { s_col } else { 0 };
                     // `e_col` is inclusive; `None` means "to end of line".
                     let to = if idx == e_line {
