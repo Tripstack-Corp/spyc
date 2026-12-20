@@ -120,8 +120,8 @@ fn found_fifo(world: &World) -> PathBuf {
 }
 
 /// The FIFO opened to write once a spyc stands at its pause: the spyc stays
-/// there until the file is dropped.
-pub fn hold(fifo: &Path, what: &str) -> std::fs::File {
+/// there until the [`Gate`] drops.
+pub fn hold(fifo: &Path, what: &str) -> Gate {
     let mut gate = None;
     eventually(
         what,
@@ -132,6 +132,48 @@ pub fn hold(fifo: &Path, what: &str) -> std::fs::File {
         String::new,
     );
     gate.unwrap()
+}
+
+/// #2246: a spyc held at a pause goes on once the test lets it go, though
+/// another process holds the FIFO's write end too, as one another test's
+/// thread started while the gate was open does until it execs: on a loaded
+/// Mac that exec, of a binary just copied, waits on the system's scan of it.
+#[test]
+fn a_spyc_let_go_at_its_pause_goes_on_while_a_started_process_holds_the_gate_too() {
+    let _turn = Turn::take();
+    let (world, go) = World::pausing_spyc_at("app.new");
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let _ = std::process::Command::new(spyc)
+        .arg("--version")
+        .fork_output();
+    let home = world.home("ha", 0);
+    let alpha = world.project("alpha");
+    let a = Spyc::start(&world, spyc, (&home, &alpha), &[], None);
+    let gate = hold(&go, "the spyc stands at app.new");
+    let copy = gate.file().try_clone().unwrap();
+    let _holder = Ended(
+        std::process::Command::new("/bin/sleep")
+            .arg("600")
+            .stdin(std::process::Stdio::null())
+            .stdout(copy)
+            .stderr(std::process::Stdio::null())
+            .fork_spawn()
+            .unwrap(),
+    );
+    drop(gate);
+    a.wait_drawn("alpha-files.txt");
+}
+
+/// A process a test started, killed and reaped when it drops, however the
+/// test ends.
+struct Ended(std::process::Child);
+
+impl Drop for Ended {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
 }
 
 /// `jars` are named by a session saved as no running spyc's, and each says
@@ -199,7 +241,7 @@ fn its_look(world: &World, c: &Spyc) -> String {
 /// `app.new`, where the world pauses, before it takes anything: A, what ran
 /// before, the gate holding that spyc, and the moved jars, each said to have
 /// no owner.
-fn detach_held(world: &World, fifo: &Path) -> (Spyc, Before, std::fs::File, Vec<PathBuf>) {
+fn detach_held(world: &World, fifo: &Path) -> (Spyc, Before, Gate, Vec<PathBuf>) {
     let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
     let home = world.home("ha", TABS);
     let alpha = world.project("alpha");
@@ -229,7 +271,7 @@ fn detach_held(world: &World, fifo: &Path) -> (Spyc, Before, std::fs::File, Vec<
 
 /// Let the detach go on: the moved session's own spyc takes every moved
 /// jar back, its program the one that ran.
-fn detach_ends(world: &World, a: &Spyc, gate: std::fs::File, moved: &[PathBuf]) -> i32 {
+fn detach_ends(world: &World, a: &Spyc, gate: Gate, moved: &[PathBuf]) -> i32 {
     drop(gate);
     eventually(
         "the moved session's own jar runs its spyc",
@@ -2008,10 +2050,14 @@ fn a_killed_session_jar_holds_no_session() {
     let socket = world.sessions().remove(0);
     let jar = answered_pid(&socket, "pid");
     let program = answered_pid(&socket, "program_pid");
+    // The first spyc takes the jar for started only once its welcome lands,
+    // which can come after the session's spyc reaches its pause: a jar
+    // killed before that is a start that failed, and the first spyc stays
+    // (#2246). It has handed the session over once it exits.
+    let _ = a.exit();
     signal(jar, rustix::process::Signal::KILL);
     signal(program, rustix::process::Signal::KILL);
     drop(gate);
-    let _ = a.exit();
     eventually(
         "premise: the killed session jar's lock is free, its socket left",
         || spyc_jar::lock::state(&socket) == spyc_jar::lock::LockState::Free && socket.exists(),

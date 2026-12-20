@@ -79,32 +79,25 @@ impl Pause {
 
     /// Wait until the jar is at `name`. It stays there until the returned
     /// end is dropped.
-    pub fn reached(&self, name: &str) -> std::fs::File {
+    pub fn reached(&self, name: &str) -> Gate {
         let fifo = self.dir.path().join(name);
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let _ = tx.send(std::fs::OpenOptions::new().write(true).open(fifo));
+            let _ = tx.send(Gate::open(&fifo));
         });
         super::received(&rx, &format!("the jar's pause at {name}")).expect("open the pause's FIFO")
     }
 
     /// Whether the jar is at `name` now, without waiting: if so, the end
     /// [`Pause::reached`] returns, which holds it there until dropped.
-    pub fn at_now(&self, name: &str) -> Option<std::fs::File> {
-        use std::os::unix::fs::OpenOptionsExt;
-        let nonblocking =
-            i32::try_from(rustix::fs::OFlags::NONBLOCK.bits()).expect("an open flag fits");
-        std::fs::OpenOptions::new()
-            .write(true)
-            .custom_flags(nonblocking)
-            .open(self.dir.path().join(name))
-            .ok()
+    pub fn at_now(&self, name: &str) -> Option<Gate> {
+        Gate::open_now(&self.dir.path().join(name)).ok()
     }
 
     /// [`Pause::reached`] for a point `jar` may end before it reaches: the
     /// end that holds it there, or `None` once the jar has ended. Each is
     /// seen, never concluded from the time taken.
-    pub fn reached_or_ended(&self, name: &str, jar: &mut Jar) -> Option<std::fs::File> {
+    pub fn reached_or_ended(&self, name: &str, jar: &mut Jar) -> Option<Gate> {
         let what = format!("the jar's pause at {name}, or its end");
         let mut patience = Patience::new(&what);
         loop {
@@ -122,11 +115,11 @@ impl Pause {
     /// [`Pause::reached`], waiting up to `wait`: for a point the jar reaches
     /// only after work a bound of its own covers, such as an upgrade's first
     /// run.
-    pub fn reached_within(&self, name: &str, wait: Duration) -> std::fs::File {
+    pub fn reached_within(&self, name: &str, wait: Duration) -> Gate {
         let fifo = self.dir.path().join(name);
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let _ = tx.send(std::fs::OpenOptions::new().write(true).open(fifo));
+            let _ = tx.send(Gate::open(&fifo));
         });
         rx.recv_timeout(wait)
             .unwrap_or_else(|_| panic!("the jar never reached its pause at {name}"))

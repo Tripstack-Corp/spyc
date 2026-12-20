@@ -17,6 +17,7 @@ use std::time::Duration;
 
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use spyc_jar::client::{Client, Sender};
+use spyc_jar::pause::Gate;
 use spyc_jar::proto::{Msg, Role};
 
 #[path = "../src/patience.rs"]
@@ -233,7 +234,8 @@ impl World {
 
     /// A world whose spycs stop at their pause point `point` (`SPYC_PAUSE`,
     /// `SPYC_PAUSE_DIR`), and the FIFO that lets one go on: one stands there
-    /// once the FIFO can be opened to write, and goes on as it closes.
+    /// once the FIFO can be opened to write, and goes on once its [`Gate`]
+    /// drops.
     fn pausing_spyc_at(point: &str) -> (Self, PathBuf) {
         let mut world = Self::new();
         let dir = world.root.join("sp");
@@ -2087,13 +2089,8 @@ fn log_of(world: &World, pid: i32) -> String {
 
 /// Open `fifo` to write without waiting: `Some` once a spyc stands at its
 /// pause point, reading it.
-fn opened_to_write(fifo: &Path) -> Option<std::fs::File> {
-    use std::os::unix::fs::OpenOptionsExt as _;
-    std::fs::OpenOptions::new()
-        .write(true)
-        .custom_flags(rustix::fs::OFlags::NONBLOCK.bits().cast_signed())
-        .open(fifo)
-        .ok()
+fn opened_to_write(fifo: &Path) -> Option<Gate> {
+    Gate::open_now(fifo).ok()
 }
 
 /// #1943: a spyc giving its session up (`spyc/release`) lets no jar go

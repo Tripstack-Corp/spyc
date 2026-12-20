@@ -269,15 +269,10 @@ fn pause_at_app_new(root: &Path) -> (PathBuf, String) {
 /// The FIFO's write end, once spyc stands at its pause: a write end opened
 /// without waiting opens only while spyc has the FIFO open to read. spyc
 /// drawing a frame first went past the point without stopping.
-fn standing_at_pause(spyc: &Spyc, fifo: &Path) -> std::fs::File {
-    use std::os::unix::fs::OpenOptionsExt;
+fn standing_at_pause(spyc: &Spyc, fifo: &Path) -> spyc_jar::pause::Gate {
     let mut waiting = patience::Patience::new("spyc to stand at app.new");
     loop {
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .custom_flags(libc::O_NONBLOCK)
-            .open(fifo)
-        {
+        match spyc_jar::pause::Gate::open_now(fifo) {
             Ok(gate) => return gate,
             Err(e) => assert_eq!(e.raw_os_error(), Some(libc::ENXIO), "{e}"),
         }

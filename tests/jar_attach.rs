@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+use spyc_jar::pause::Gate;
 
 #[path = "../src/patience.rs"]
 mod patience;
@@ -528,24 +529,24 @@ impl Pauses {
 
     /// Wait until a process is at `name`; it stays there until the returned
     /// end is dropped.
-    fn reached(&self, name: &str) -> std::fs::File {
+    fn reached(&self, name: &str) -> Gate {
         self.reached_unless(name, None)
             .expect("a wait no client ends returns only at the pause")
     }
 
     /// [`Self::reached`], unless the attach client `client` ends first:
     /// `None` then, and the test goes on to what the client showed.
-    fn reached_unless_ended(&self, name: &str, client: &Panicking) -> Option<std::fs::File> {
+    fn reached_unless_ended(&self, name: &str, client: &Panicking) -> Option<Gate> {
         self.reached_unless(name, Some(client))
     }
 
-    fn reached_unless(&self, name: &str, client: Option<&Panicking>) -> Option<std::fs::File> {
+    fn reached_unless(&self, name: &str, client: Option<&Panicking>) -> Option<Gate> {
         let fifo = self.dir.path().join(name);
         let (tx, rx) = std::sync::mpsc::channel();
         {
             let fifo = fifo.clone();
             std::thread::spawn(move || {
-                let _ = tx.send(std::fs::OpenOptions::new().write(true).open(fifo));
+                let _ = tx.send(Gate::open(&fifo));
             });
         }
         let shown = || client.map(|c| String::from_utf8_lossy(&c.0.lock().unwrap()).into_owned());
@@ -668,10 +669,10 @@ fn the_exit_acknowledged_as_the_attach_client_ends_reaches_the_jar() {
 
 /// The write end of the pause point FIFO at `fifo`, once a process stops
 /// there: its stop lasts until the end is dropped.
-fn opened_once_reached(fifo: PathBuf) -> std::sync::mpsc::Receiver<std::io::Result<std::fs::File>> {
+fn opened_once_reached(fifo: PathBuf) -> std::sync::mpsc::Receiver<std::io::Result<Gate>> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let _ = tx.send(std::fs::OpenOptions::new().write(true).open(fifo));
+        let _ = tx.send(Gate::open(&fifo));
     });
     rx
 }
