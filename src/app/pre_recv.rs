@@ -129,27 +129,22 @@ impl App {
             | self.apply_handover_starts()
             | self.apply_attach_releases()
             | self.apply_earlier_events()
+            // `J`'s default path landed (woke via `Message::Wake(Wake::JumpDefault)`).
+            | self.apply_jump_defaults()
         {
-            ctx.draw.mark(3);
-        }
-        // `J`'s default path landed (woke via `Message::Wake(Wake::JumpDefault)`).
-        if self.apply_jump_defaults() {
             ctx.draw.mark(3);
         }
         // A remote tab's file work landed (woke via `Wake::RemoteFiles`).
         let landed = self.apply_remote_files();
         self.take_landing(landed, ctx, terminal, foreground_exec);
         // A picker's rows landed: the switcher's closed ones (woke via
-        // `Wake::ClosedRows`) or `W l`'s worktrees (`Wake::WorktreeRows`).
-        if self.apply_closed_rows() | self.apply_worktree_rows() {
+        // `Wake::ClosedRows`) or `W l`'s worktrees (`Wake::WorktreeRows`); a
+        // remote host's connect (`Wake::Remote`).
+        if self.apply_closed_rows() | self.apply_worktree_rows() | self.apply_remote_outcomes() {
             ctx.draw.mark(3);
         }
         // A make menu's Makefile was read (woke via `Wake::Makefile`).
         if self.apply_makefile_reads(terminal, foreground_exec) {
-            ctx.draw.mark(3);
-        }
-        // A remote host's connect landed (woke via `Wake::Remote`).
-        if self.apply_remote_outcomes() {
             ctx.draw.mark(3);
         }
 

@@ -114,6 +114,18 @@ impl crate::app::App {
     ) -> (Vec<(String, String)>, Option<String>) {
         start_env(&self.state.active_project().env, start)
     }
+
+    /// [`Self::start_env_of`], for a tab on another host when `far`: its
+    /// command runs under the host's `/bin/sh`, since this machine's
+    /// `$SHELL` may not be there.
+    pub(in crate::app) fn start_env_on(
+        &self,
+        start: &crate::pane::tabs::StartEnv,
+        far: bool,
+    ) -> (Vec<(String, String)>, Option<String>) {
+        let (env, wrapper) = self.start_env_of(start);
+        (env, if far { Some("/bin/sh".to_string()) } else { wrapper })
+    }
 }
 
 /// `program` as spyc's own environment finds it: a path with a `/` as it

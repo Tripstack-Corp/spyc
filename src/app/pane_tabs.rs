@@ -366,14 +366,8 @@ impl App {
         let command = self.spawn_command(cmd).into_owned();
         let context_path = self.view.project().context_path.clone();
         let ssh_agent = self.tab_ssh_agent(&pane_id);
-        let (project_env, wrapper) = self.start_env_of(&info.start_env);
-        // This machine's `$SHELL` may not be there: the host's `/bin/sh` is.
         let far = on.is_some() || record.restoring().is_some_and(|s| s.remote.is_some());
-        let wrapper = if far {
-            Some("/bin/sh".to_string())
-        } else {
-            wrapper
-        };
+        let (project_env, wrapper) = self.start_env_on(&info.start_env, far);
         let launch = crate::pane::Launch {
             command: &command,
             rows,
@@ -387,13 +381,7 @@ impl App {
             jar: None,
             record: None,
             record_process: None,
-            earlier: match slot {
-                TabSlot::Replace(idx) => self.earlier_of(idx),
-                TabSlot::Append => record.restoring().map_or(
-                    crate::pane::earlier::Earlier::None,
-                    crate::pane::earlier::Earlier::of_saved,
-                ),
-            },
+            earlier: self.earlier_for(slot, record.restoring()),
             forget: crate::pane::earlier::Forget::default(),
         };
         match self.launch_tab_pane(launch, jars, &pane_id, record, on, wake) {
@@ -426,6 +414,22 @@ impl App {
                 self.state.flash_error(format!("pane spawn failed: {e:#}"));
                 false
             }
+        }
+    }
+
+    /// What a new tab in `slot` knew of its program: the replaced tab's, or
+    /// the save a restore takes it from.
+    fn earlier_for(
+        &self,
+        slot: TabSlot,
+        restoring: Option<&crate::state::sessions::SavedTab>,
+    ) -> crate::pane::earlier::Earlier {
+        match slot {
+            TabSlot::Replace(idx) => self.earlier_of(idx),
+            TabSlot::Append => restoring.map_or(
+                crate::pane::earlier::Earlier::None,
+                crate::pane::earlier::Earlier::of_saved,
+            ),
         }
     }
 
