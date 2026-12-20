@@ -20,9 +20,15 @@
 //!
 //! - **Due**: the probe stopped before its last answer (DA1) with strings it
 //!   asked for unanswered ([`post_owed`]). Until the reader has dropped that
-//!   many strings, or ended the wait after [`LATE_WAIT`], a lone `Esc` is
-//!   held for [`ESC_WAIT`] and a string's start for its body, so a reply
-//!   split anywhere is dropped whole.
+//!   many strings, or ended the wait after [`LATE_WAIT`], a lone `Esc`, a
+//!   string's start and body, and an `Esc` read alone then `[` and a CSI
+//!   answer's parameters are held for what comes next, however long it
+//!   takes: a busy machine's reads can split a reply's parts hundreds of
+//!   milliseconds apart (#2310), so no clock can tell its late part from no
+//!   reply. What comes next settles it by the reply's grammar: the string's
+//!   end (or the CSI answer's `t` or `c`) drops it whole, and a key that
+//!   can't continue it lets it go. A user's `Esc` typed then waits for the
+//!   next key, or for the wait to end.
 //! - **Not due**: nothing is held for a key still to come, so a typed `Esc`,
 //!   Alt+Shift+P or Alt+_ goes at once, in its own write, as it would with no
 //!   filter. Only a string that has already come with its start (in the same
@@ -32,22 +38,25 @@
 //!   before its opening is whole goes through as keys, as it did before.
 //!
 //! Whatever is held goes out as the keys it was, in order, as soon as what
-//! follows can't be part of a string, or when nothing follows within
-//! [`ESC_WAIT`] of a lone `Esc` or [`STRING_WAIT`] of a string's last
-//! character.
+//! follows can't be part of a string, or, with no reply due, when nothing
+//! follows within [`ESC_WAIT`] of a lone `Esc` or [`STRING_WAIT`] of a
+//! string's last character. A string that opened as a reply's does (`ESC P`
+//! then `1$r`, `ESC _` then `G`, …) is a terminal's, so it is dropped
+//! instead: a reply that never ends types nothing, and the characters typed
+//! into its body while it was held go with it.
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
-/// How long a lone `Esc` is held, while a reply is due, for a `P` or `_`
-/// that makes it a string's start: a read can end between the two bytes.
+/// How long a lone `Esc` or a string's start is held, with no reply due,
+/// for what makes it a reply's opening: a read can end between the bytes.
 /// neovim's `ttimeoutlen`.
 pub const ESC_WAIT: Duration = Duration::from_millis(50);
 
-/// How long a string's body is held for its next character: a reply split
-/// across reads arrives in pieces close together.
+/// How long a string's body is held for its next character with no reply
+/// due, as when the wait for replies ended inside it.
 pub const STRING_WAIT: Duration = Duration::from_millis(250);
 
 /// How long replies the probe is owed stay due once the input reader hears of
@@ -104,6 +113,10 @@ enum State {
     Body,
     /// In a string's body, after an `Esc`.
     BodyEsc,
+    /// While a reply is due, an `Esc` read alone, then `[` and parameters:
+    /// a CSI answer (the cell size's, DA1's) whose `ESC [` crossterm got
+    /// apart, so it reads the rest as typed characters.
+    Csi,
 }
 
 /// What an event can be to a string.
@@ -184,13 +197,19 @@ impl ReplyStrings {
         self.owed = strings;
     }
 
-    /// How long to wait for the next event before what is held goes out as
-    /// keys ([`Self::quiet`]); `None` with nothing held.
+    /// How long to wait for the next event before what is held goes
+    /// ([`Self::quiet`]); `None` with nothing held, or while a reply is due:
+    /// then only what comes next, or the wait for replies ending, lets it go.
+    // SPYC-TRAP(late-reply-held-by-grammar): no clock lets go of what is held
+    // while a reply is due; a busy Mac reads a reply's parts ~450 ms apart.
     pub const fn hold_for(&self) -> Option<Duration> {
+        if self.owed > 0 {
+            return None;
+        }
         match self.state {
             State::Plain => None,
             State::Esc | State::Opening(_) => Some(ESC_WAIT),
-            State::Body | State::BodyEsc => Some(STRING_WAIT),
+            State::Body | State::BodyEsc | State::Csi => Some(STRING_WAIT),
         }
     }
 
@@ -247,6 +266,13 @@ impl ReplyStrings {
                 self.paid_one();
                 return;
             }
+            (State::Esc, Class::Char('[')) if due => Some(State::Csi),
+            (State::Csi, Class::Char('0'..='?')) => Some(State::Csi),
+            (State::Csi, Class::Char('t' | 'c')) => {
+                // A CSI answer's end: it goes whole, no string paid.
+                self.forget_held();
+                return;
+            }
             (State::Plain, _) => {
                 out.push(ev);
                 return;
@@ -267,9 +293,40 @@ impl ReplyStrings {
         self.owed = self.owed.saturating_sub(1);
     }
 
+    /// Let go of what is held: as the keys it was, or dropped when it is a
+    /// string that opened as a reply's, within [`MAX_HELD`].
     fn release(&mut self, out: &mut Vec<Event>) {
+        if self.held.len() < MAX_HELD && self.opened_as_reply() {
+            self.forget_held();
+            return;
+        }
         out.append(&mut self.held);
         self.state = State::Plain;
+    }
+
+    /// What is held is a string whose start a reply's opening follows
+    /// (`ESC P` then `1$r`, `ESC _` then `G`, …), which no hand types.
+    fn opened_as_reply(&self) -> bool {
+        let mut classes = self.held.iter().map(class);
+        let intro = match classes.next() {
+            Some(Class::AltIntro(intro)) => intro,
+            Some(Class::Esc) => match classes.next() {
+                Some(Class::Intro(intro)) => intro,
+                _ => return false,
+            },
+            _ => return false,
+        };
+        let mut after = String::new();
+        for c in classes {
+            let Class::Char(c) = c else { return false };
+            after.push(c);
+            match opening(intro, &after) {
+                Some(true) => return true,
+                Some(false) => {}
+                None => return false,
+            }
+        }
+        false
     }
 }
 
@@ -425,13 +482,76 @@ mod tests {
         }
     }
 
+    /// While a reply is due, a lone `Esc` waits with no clock on it; once
+    /// the wait for replies ends, it goes after [`ESC_WAIT`].
     #[test]
-    fn esc_typed_alone_while_a_reply_is_due_goes_once_nothing_follows() {
+    fn esc_typed_alone_while_a_reply_is_due_goes_once_the_wait_ends() {
         let mut f = filter(true);
         assert_eq!(f.sift(esc(), false), Vec::<Event>::new());
+        assert_eq!(f.hold_for(), None);
+        f.owe_replies(0);
         assert_eq!(f.hold_for(), Some(ESC_WAIT));
         assert_eq!(f.quiet(), vec![esc()]);
         assert_eq!(f.hold_for(), None);
+    }
+
+    /// While a reply is due, nothing held has a clock on it, so a reply
+    /// split however far apart is dropped whole (#2310).
+    #[test]
+    fn while_a_reply_is_due_nothing_held_has_a_clock_on_it() {
+        for reply in [DECRQSS, XTGETTCAP, KITTY] {
+            for at in 1..reply.len() {
+                let (a, b) = reply.split_at(at);
+                let mut f = filter(true);
+                assert_eq!(sift_read(&mut f, a), Vec::<Event>::new(), "{a:?}");
+                assert_eq!(f.hold_for(), None, "{a:?} | {b:?}");
+                assert_eq!(sift_read(&mut f, b), Vec::<Event>::new(), "{b:?}");
+            }
+        }
+    }
+
+    /// A string that opened as a reply's and never ends is dropped, not
+    /// typed, once the wait lets go of it, or a key can't continue it.
+    #[test]
+    fn a_reply_that_never_ends_types_nothing() {
+        let enter = key(KeyCode::Enter, KeyModifiers::NONE);
+        for start in ["\x1bP1+r5463", "\x1b_Gi=31", "\x1bP>|"] {
+            assert_eq!(
+                through(&["\x1b", &start[1..]]),
+                Vec::<Event>::new(),
+                "{start:?}"
+            );
+            let mut f = filter(true);
+            assert_eq!(sift_read(&mut f, start), Vec::<Event>::new(), "{start:?}");
+            f.owe_replies(0);
+            assert_eq!(f.hold_for(), Some(STRING_WAIT), "{start:?}");
+            assert_eq!(f.quiet(), Vec::<Event>::new(), "{start:?}");
+            let mut f = filter(true);
+            assert_eq!(sift_read(&mut f, start), Vec::<Event>::new(), "{start:?}");
+            assert_eq!(f.sift(enter.clone(), false), vec![enter.clone()]);
+        }
+        // Short of a reply's opening, what was held goes as typed.
+        let mut f = filter(true);
+        assert_eq!(sift_read(&mut f, "\x1bP1$"), Vec::<Event>::new());
+        let mut want = read("\x1bP1$");
+        want.push(enter.clone());
+        assert_eq!(f.sift(enter, false), want);
+    }
+
+    /// While a reply is due, a CSI answer (the cell size's, DA1's) whose
+    /// `Esc` came in a read of its own is dropped; `Esc [` then a key no
+    /// such answer has goes as typed.
+    #[test]
+    fn a_csi_answer_split_after_its_esc_types_nothing_while_one_is_due() {
+        for reply in ["[6;16;8t", "[?62;22c"] {
+            assert_eq!(through(&["\x1b", reply]), Vec::<Event>::new(), "{reply:?}");
+        }
+        let mut want = vec![esc()];
+        want.extend(read("[1j"));
+        assert_eq!(through(&["\x1b", "[1j"]), want);
+        let mut want = vec![esc()];
+        want.extend(read("[6t"));
+        assert_eq!(through_with(false, &["\x1b", "[6t"]), want);
     }
 
     #[test]
@@ -521,7 +641,7 @@ mod tests {
         assert_eq!(through(&["\x1bPa\x1b", "x"]), want);
         let mut f = filter(true);
         assert_eq!(sift_read(&mut f, "\x1bPab"), Vec::<Event>::new());
-        assert_eq!(f.hold_for(), Some(STRING_WAIT));
+        assert_eq!(f.hold_for(), None);
         let enter = key(KeyCode::Enter, KeyModifiers::NONE);
         let mut want = read("\x1bPab");
         want.push(enter.clone());
