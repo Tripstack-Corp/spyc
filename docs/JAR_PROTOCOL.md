@@ -1177,7 +1177,7 @@ Each line is:
 | `program-end` | How its program ended: `its program, pid N, exited with code C`, `was ended by signal S` (with `, dumping core` when it did), or `ended with status 0x…` for a status that is neither. |
 | `note` | Something happened and the jar ran on, such as an upgrade it refused. A reader may show it as context, never as why a jar ended or failed, and decides nothing from it. |
 
-A message of several lines, a panic's, takes a line each, every one with
+A note of several lines, a panic's message, takes a line each, every one with
 the header. A line's text holds at most 4 KiB; a longer one is cut at a
 character's edge and ends in `…`. A line a writer cut short (a jar killed
 mid-write, a full disk) is ended before the next line is added, so it never
