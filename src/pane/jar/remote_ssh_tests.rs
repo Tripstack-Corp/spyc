@@ -5,7 +5,7 @@
 //! jobs it fails instead.
 
 #[path = "../../../tests/common/ssh_host.rs"]
-pub(super) mod ssh_host;
+pub(crate) mod ssh_host;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -71,6 +71,7 @@ pub(super) fn spec(
         remote: Some(Box::new(Remote {
             place: Some(at),
             saved,
+            cwd: None,
         })),
     }
 }
