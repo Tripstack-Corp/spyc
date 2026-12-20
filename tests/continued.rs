@@ -260,8 +260,11 @@ impl Drop for Jars {
     fn drop(&mut self) {
         for socket in &self.0 {
             let pid = |key| described(socket, key).and_then(|p| p.parse().ok());
+            // By its pid as well as its group: a program its `pty-child`
+            // hasn't yet made lead a group is in the jar's (#2201).
             if let Some(p) = pid("program_pid").and_then(rustix::process::Pid::from_raw) {
                 let _ = rustix::process::kill_process_group(p, rustix::process::Signal::KILL);
+                let _ = rustix::process::kill_process(p, rustix::process::Signal::KILL);
             }
             if let Some(p) = pid("pid").and_then(rustix::process::Pid::from_raw) {
                 let _ = rustix::process::kill_process(p, rustix::process::Signal::KILL);
