@@ -32,10 +32,14 @@
 //! session saved elsewhere) and a session jar's own restore keep it so. This
 //! spyc holds it, as it holds a tab's jar: its look never offers it, to
 //! restore or to discard, even once it answers again, and it answers
-//! another spyc's look that it holds it, which keeps a take-over's jar from
-//! that look too, as the record the take-over made names this spyc. The jar
-//! runs on, `spyc --jars` lists it, and a later `spyc -r` of its session
-//! takes it back.
+//! another spyc's look that it holds it. The restore keeps the jar's tab
+//! saved, unopened, as it keeps a tab it can't open, so this spyc's saves
+//! list the jar: the look of a spyc started while this one runs finds it
+//! listed by a running spyc's session, asks, and leaves it to this spyc
+//! (#2326), and a handover (`^d`, `:upgrade`) gives it with the session to
+//! the spyc that takes it, whose restore takes the jar back with the tab
+//! (#2325). No saved field is new. The jar runs on, `spyc --jars` lists it,
+//! and a later `spyc -r` of its session takes it back.
 //!
 //! A jar a handover gives is never offered (#1965): one a session saved as no
 //! running spyc's names, handed to the spyc that takes that session
@@ -58,9 +62,10 @@ use std::path::{Path, PathBuf};
 use crossterm::event::{KeyCode, KeyEvent};
 
 use crate::pane::jar::orphans::Orphan;
-use crate::state::sessions::{AgentKind, Manifest, SavedTab, SavedTask};
+use crate::state::sessions::{AgentKind, Judged, Manifest, SavedTab, SavedTask};
 
 use super::landing::spawn_worker;
+use super::state::restore::DeferredTab;
 use super::{App, Effect, Mode, OrphanDiscard, Prompt, PromptKind, Wake};
 
 /// Where this session's look for jars no spyc owns is.
@@ -230,11 +235,46 @@ impl App {
         self.state.flash_info(format!("jars: {}", said.join("; ")));
     }
 
-    /// A restore left `jars` alone, as they didn't answer, and said it kept
-    /// them saved for a later restore of their session: this spyc holds
-    /// them for it (#2239).
-    pub(super) fn keep_for_a_later_restore(&mut self, jars: impl IntoIterator<Item = PathBuf>) {
-        self.runtime.orphan_jars.kept.extend(jars);
+    /// `manifest` as its restore brings it back, given what its jars said
+    /// (`judged`): without what a running spyc's session holds, and without
+    /// the tasks of the jars that didn't answer. The restore says it keeps
+    /// those jars saved for a later restore of their session: this spyc holds
+    /// them for it (#2239), and their tabs stay, for the restore to keep
+    /// saved, unopened ([`Self::keeps_for_a_later_restore`], #2325).
+    pub(super) fn kept_for_a_later_restore(
+        &mut self,
+        manifest: &Manifest,
+        judged: &Judged,
+    ) -> Manifest {
+        let left_out = judged.left_out();
+        let kept: HashSet<PathBuf> = left_out.intersection(&judged.unanswered).cloned().collect();
+        let gone: HashSet<PathBuf> = left_out.difference(&kept).cloned().collect();
+        let mut restored = manifest.without_jars(&gone);
+        restored.tasks.retain(|t| !kept.contains(&t.jar_socket));
+        self.runtime.orphan_jars.kept.extend(kept);
+        restored
+    }
+
+    /// Whether a restore here kept `tab`'s jar for a later restore: the
+    /// restore keeps the tab saved, unopened, and leaves its jar alone.
+    pub(super) fn keeps_for_a_later_restore(&self, tab: &SavedTab) -> bool {
+        let kept = &self.runtime.orphan_jars.kept;
+        (tab.jar_socket.as_deref()).is_some_and(|s| kept.iter().any(|k| same_jar(k, s)))
+    }
+
+    /// Keep `tab`, the restored project's tab at `index`, saved and
+    /// unopened, its jar kept for a later restore: this spyc's saves list it,
+    /// and `:session` info says why.
+    pub(super) fn keep_unopened_for_a_later_restore(&mut self, index: usize, tab: &SavedTab) {
+        self.state
+            .active_project_mut()
+            .deferred_tabs
+            .push(DeferredTab {
+                saved_index: index,
+                tab: tab.clone(),
+                reason: "its jar didn't answer: kept for a later restore, which takes it back"
+                    .into(),
+            });
     }
 
     /// A save of this spyc's session listed the jars in `manifest`: the
