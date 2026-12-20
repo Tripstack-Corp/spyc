@@ -395,6 +395,91 @@ fn a_detached_start_that_fails_says_why_on_its_one_line() {
 /// `probe` and a connect find it: spyc chose its socket and token.
 #[test]
 fn a_detached_start_whose_reader_has_gone_exits_1() {
+    reader_gone_exits_1(false);
+}
+
+/// #2337: the start of the test above, its reader gone while another of
+/// this test process's threads starts a process. That process holds a copy
+/// of every descriptor open here from its fork to its exec, the reader's
+/// among them, and the start still exits 1.
+#[test]
+fn a_detached_start_whose_reader_has_gone_while_another_start_forks_exits_1() {
+    reader_gone_exits_1(true);
+}
+
+/// The most a [`ForkInFlight`] stays between its fork and its exec unless
+/// released.
+const IN_FLIGHT_AT_MOST: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// A process another thread starts, held between its fork and its exec, so
+/// it keeps a copy of every descriptor this test process had open at its
+/// fork, until [`ForkInFlight::release`] or [`IN_FLIGHT_AT_MOST`].
+struct ForkInFlight {
+    go: std::os::unix::net::UnixStream,
+    thread: std::thread::JoinHandle<std::io::Result<Child>>,
+}
+
+impl ForkInFlight {
+    /// Start the process, back once it has forked.
+    fn start() -> Self {
+        use std::os::fd::{AsRawFd, BorrowedFd};
+        use std::os::unix::process::CommandExt;
+        let (ready_read, ready_write) = UnixStream::pair().expect("a ready pair");
+        let (go, go_read) = UnixStream::pair().expect("a go pair");
+        let (said, wait) = (ready_write.as_raw_fd(), go_read.as_raw_fd());
+        let thread = std::thread::spawn(move || {
+            let mut command = Command::new("true");
+            command
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            // SAFETY: the hook runs in the forked child before its exec and
+            // makes only `write` and `poll` calls, which are
+            // async-signal-safe, on two descriptors this thread keeps open
+            // until the start returns.
+            unsafe {
+                command.pre_exec(move || {
+                    let (said, wait) = (BorrowedFd::borrow_raw(said), BorrowedFd::borrow_raw(wait));
+                    let _ = rustix::io::write(said, b"f");
+                    let at_most = rustix::event::Timespec {
+                        tv_sec: IN_FLIGHT_AT_MOST.as_secs().try_into().unwrap_or(2),
+                        tv_nsec: 0,
+                    };
+                    let mut fds = [rustix::event::PollFd::new(
+                        &wait,
+                        rustix::event::PollFlags::IN,
+                    )];
+                    let _ = rustix::event::poll(&mut fds, Some(&at_most));
+                    Ok(())
+                });
+            }
+            let started = command.fork_spawn();
+            drop((ready_write, go_read));
+            started
+        });
+        let mut forked = [0u8];
+        (&ready_read)
+            .read_exact(&mut forked)
+            .expect("the process in flight forked");
+        Self { go, thread }
+    }
+
+    /// Let the process exec, and wait for its end.
+    fn release(self) {
+        let _ = (&self.go).write_all(b"g");
+        let mut child = self
+            .thread
+            .join()
+            .expect("the starting thread")
+            .expect("the process in flight started");
+        let _ = child.wait();
+    }
+}
+
+/// A detached start whose reader goes once its jar holds its lock exits 1
+/// and never panics; with `fork_across`, a [`ForkInFlight`] forked before
+/// the reader goes is released only once the start has exited.
+fn reader_gone_exits_1(fork_across: bool) {
     let pause = Pause::new(&["lock-taken"]);
     let dir = socket_dir();
     let socket = dir.path().join("j.sock");
@@ -421,6 +506,7 @@ fn a_detached_start_whose_reader_has_gone_exits_1() {
         other => panic!("the jar holds its lock: {other:?}"),
     };
     let _end = EndByPid(vec![jar]);
+    let in_flight = fork_across.then(ForkInFlight::start);
     // The reader's end of the start's output gone before its line.
     drop(started.stdout.take());
     drop(held);
@@ -428,6 +514,9 @@ fn a_detached_start_whose_reader_has_gone_exits_1() {
     let mut stderr = started.stderr.take().expect("its errors");
     let _ = stderr.read_to_string(&mut errors);
     let status = started.wait().expect("wait for the detached start");
+    if let Some(in_flight) = in_flight {
+        in_flight.release();
+    }
     let program: u32 = spyc_jar::client::describe(&socket).map_or(0, |fields| {
         field(&fields, "program_pid").parse().unwrap_or(0)
     });
