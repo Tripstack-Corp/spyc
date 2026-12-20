@@ -706,6 +706,11 @@ pub(super) const DATA_TRAITS: &[&str] = &[
 /// a token, a session jar's socket and name, or a jar's connection.
 pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     (
+        "src/app/remote_files.rs",
+        "staged",
+        "a far file's copy for a remote view's `yy`, in a private temporary directory the view removes: nothing a handover reads",
+    ),
+    (
         "src/terminal.rs",
         "own_terminal",
         "opens spyc's terminal again for the signal teardown's restore: a terminal, no file a handover writes",

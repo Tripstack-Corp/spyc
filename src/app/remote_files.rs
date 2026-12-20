@@ -277,15 +277,22 @@ impl App {
         remote.seq += 1;
         let seq = remote.seq;
         let lines = lines.to_vec();
-        std::thread::spawn(move || {
-            let outcome = look(far.as_deref(), &map, &lines, &cwd, sink);
-            let _ = results.send(Landed::Looked {
+        let stopped_host = host.clone();
+        super::landing::spawn_worker(
+            results,
+            move || Landed::Looked {
                 seq,
+                outcome: look(far.as_deref(), &map, &lines, &cwd, sink),
                 host,
                 sink,
-                outcome,
-            });
-        });
+            },
+            move |why| Landed::Looked {
+                seq,
+                host: stopped_host,
+                sink,
+                outcome: Err(anyhow::anyhow!("{why}")),
+            },
+        );
         true
     }
 
@@ -313,17 +320,25 @@ impl App {
         let remote = &mut self.runtime.project_mut().remote_files;
         remote.seq += 1;
         let seq = remote.seq;
-        std::thread::spawn(move || {
-            let outcome = open_far(far.as_deref(), &path);
-            let _ = results.send(Landed::Looked {
+        let stopped_host = host.clone();
+        let sink = Sink::Goto {
+            open_at_line: false,
+        };
+        super::landing::spawn_worker(
+            results,
+            move || Landed::Looked {
                 seq,
+                outcome: open_far(far.as_deref(), &path),
                 host,
-                sink: Sink::Goto {
-                    open_at_line: false,
-                },
-                outcome,
-            });
-        });
+                sink,
+            },
+            move |why| Landed::Looked {
+                seq,
+                host: stopped_host,
+                sink,
+                outcome: Err(anyhow::anyhow!("{why}")),
+            },
+        );
         true
     }
 
@@ -345,10 +360,18 @@ impl App {
         let id = transfer_id();
         self.state
             .flash_info(format!("copying {} file(s) to {host}…", picks.len()));
-        std::thread::spawn(move || {
-            let outcome = send(far.as_deref(), &map, &picks, &id);
-            let _ = results.send(Landed::Sent { host, outcome });
-        });
+        let stopped_host = host.clone();
+        super::landing::spawn_worker(
+            results,
+            move || Landed::Sent {
+                outcome: send(far.as_deref(), &map, &picks, &id),
+                host,
+            },
+            move |why| Landed::Sent {
+                host: stopped_host,
+                outcome: Err(anyhow::anyhow!("{why}")),
+            },
+        );
         Some(Vec::new())
     }
 
