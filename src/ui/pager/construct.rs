@@ -59,6 +59,7 @@ impl PagerView {
             pane_scroll: false,
             pending_scroll_to_bottom: std::cell::Cell::new(false),
             mermaid_blocks: Vec::new(),
+            display_only: super::DisplayOnly::default(),
             md_fold: None,
             md_kept: Vec::new(),
         }
@@ -93,16 +94,23 @@ impl PagerView {
     /// yanking a README to the clipboard or editing it should give
     /// you back the file contents, not the styled rendering. POLA.
     pub(super) fn source_text(&self) -> String {
-        let lines = if self.markdown_rendered {
-            self.alt_lines.as_deref().unwrap_or(&self.lines)
-        } else {
-            &self.lines
-        };
-        lines
-            .iter()
-            .map(line_plain_text)
-            .collect::<Vec<_>>()
-            .join("\n")
+        if self.markdown_rendered
+            && let Some(source) = self.alt_lines.as_deref()
+        {
+            return source
+                .iter()
+                .map(line_plain_text)
+                .collect::<Vec<_>>()
+                .join("\n");
+        }
+        self.copy_text(0..self.lines.len()).join("\n")
+    }
+
+    /// The text a copy takes from `rows` of the view's lines: each line's,
+    /// less what is shown for display only.
+    pub(super) fn copy_text(&self, rows: std::ops::Range<usize>) -> Vec<String> {
+        rows.filter_map(|i| self.display_only.text(i, &self.lines[i]))
+            .collect()
     }
 
     /// The source content + trailing newline, for `Effect::SavePagerOutput`.
@@ -187,12 +195,7 @@ impl PagerView {
     /// in rendered mode this is the styled-but-plain-text rendering; in source
     /// mode it equals `source_yank_text`. Returns the string without copying.
     pub fn visible_yank_text(&self, include_title: bool) -> String {
-        let text = self
-            .lines
-            .iter()
-            .map(line_plain_text)
-            .collect::<Vec<_>>()
-            .join("\n");
+        let text = self.copy_text(0..self.lines.len()).join("\n");
         self.with_title_header(text, include_title)
     }
 }

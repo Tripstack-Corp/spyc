@@ -386,11 +386,15 @@ pub fn read_line_capped<R: std::io::BufRead>(
 /// A transcript rendered for the scrollback: its lines, and the
 /// ` ```mermaid ` diagrams among them with the lines each occupies, by which
 /// the pager's `i` and `o` find the one in view. Lines leave only through
-/// [`Self::drop_oldest`], which moves the diagrams with them.
+/// [`Self::drop_oldest`], which moves the diagrams and the display-only
+/// marks with them.
 #[derive(Debug, Default)]
 pub struct TranscriptDoc {
     pub lines: Vec<ratatui::text::Line<'static>>,
     pub mermaid_blocks: Vec<crate::ui::markdown::MermaidBlock>,
+    /// The lines and line ends a copy of the view leaves out: its times and
+    /// date lines.
+    pub display_only: crate::ui::pager::DisplayOnly,
 }
 
 impl TranscriptDoc {
@@ -421,6 +425,7 @@ impl TranscriptDoc {
                 block.line_range.end += n;
             }
         }
+        self.display_only.insert(at, n);
         self.lines.splice(at..at, lines);
     }
 
@@ -428,6 +433,7 @@ impl TranscriptDoc {
     /// diagram they cut keeps the lines left of it, since its source is whole.
     pub fn drop_oldest(&mut self, n: usize) {
         let n = n.min(self.lines.len());
+        self.display_only.drop_oldest(n);
         self.lines.drain(..n);
         self.mermaid_blocks.retain_mut(|block| {
             let kept = block.line_range.end > n;
@@ -858,6 +864,7 @@ mod transcript_doc_tests {
                     source: format!("{r:?}"),
                 })
                 .collect(),
+            display_only: crate::ui::pager::DisplayOnly::default(),
         }
     }
 
