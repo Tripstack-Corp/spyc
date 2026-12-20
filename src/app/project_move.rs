@@ -789,7 +789,8 @@ mod tests {
     /// stop waiting; `^d`, typed while keys are held, stops it, its worker
     /// ends that jar by its pid, and the detach says it stopped. A `^d`
     /// before that note is dropped like any key. The jar here is held at
-    /// `lock-taken`, so it never answers.
+    /// `lock-taken`, so it never answers, and writes its pid only after that
+    /// note shows, as a jar slow to start on a loaded machine does (#2322).
     #[test]
     fn a_detached_sessions_jar_that_hasnt_answered_is_stopped_by_ctrl_d() {
         let tmp = tempfile::Builder::new()
@@ -799,7 +800,7 @@ mod tests {
         let dir = tmp.path();
         crate::state::with_state_root(&dir.join("state"), || {
             let mut app = App::test_app(dir.to_path_buf());
-            app.runtime.jar_place = Some(held_jar_place(dir));
+            app.runtime.jar_place = Some(held_jar_place(dir, true));
             let moving = Moving::Tab {
                 project: app.state.active,
                 pane_id: "MOVED_PANE".into(),
@@ -820,6 +821,7 @@ mod tests {
                 "the status line didn't say how to stop waiting, or the ^d before it stopped it: \
                  {shown:?}"
             );
+            let_the_pid_be_written(dir);
             let jar: u32 = std::fs::read_to_string(dir.join("jar-pid"))
                 .unwrap()
                 .trim()
@@ -841,21 +843,34 @@ mod tests {
     /// A place for jars in `dir` whose jar stops at its `lock-taken` pause
     /// point, its lock taken and its socket unbound, until a test opens and
     /// closes the FIFO there, which none here does: it never answers. Its
-    /// pid goes to `dir/jar-pid`.
-    fn held_jar_place(dir: &std::path::Path) -> crate::pane::jar::Place {
+    /// pid goes to `dir/jar-pid`; with `pid_gated`, only once
+    /// [`let_the_pid_be_written`] opens the FIFO `dir/pid-go`.
+    fn held_jar_place(dir: &std::path::Path, pid_gated: bool) -> crate::pane::jar::Place {
         use crate::fork_lock::Fork as _;
-        assert!(
-            std::process::Command::new("mkfifo")
-                .arg(dir.join("lock-taken"))
-                .fork_status()
-                .unwrap()
-                .success()
-        );
+        let fifos: &[&str] = if pid_gated {
+            &["lock-taken", "pid-go"]
+        } else {
+            &["lock-taken"]
+        };
+        for fifo in fifos {
+            assert!(
+                std::process::Command::new("mkfifo")
+                    .arg(dir.join(fifo))
+                    .fork_status()
+                    .unwrap()
+                    .success()
+            );
+        }
+        let gate = if pid_gated {
+            format!(": < '{}/pid-go'\n", dir.display())
+        } else {
+            String::new()
+        };
         let held = dir.join("held-jar");
         crate::fork_lock::write_program(
             &held,
             format!(
-                "#!/bin/sh\necho $$ > '{d}/jar-pid'\nSPYC_JAR_PAUSE=lock-taken SPYC_JAR_PAUSE_DIR='{d}' exec '{jar}' \"$@\"\n",
+                "#!/bin/sh\n{gate}echo $$ > '{d}/jar-pid'\nSPYC_JAR_PAUSE=lock-taken SPYC_JAR_PAUSE_DIR='{d}' exec '{jar}' \"$@\"\n",
                 d = dir.display(),
                 jar = crate::pane::jar::test_dir::built_jar().display()
             ),
@@ -870,6 +885,26 @@ mod tests {
         }
     }
 
+    /// Let a `pid_gated` held jar in `dir` go on to write its pid: open
+    /// and close the FIFO `dir/pid-go` once the jar's `sh` has it open: a
+    /// writer's open that doesn't wait succeeds only while a reader has it
+    /// open, and its close is the reader's end of file.
+    fn let_the_pid_be_written(dir: &std::path::Path) {
+        use std::os::unix::fs::OpenOptionsExt;
+        let go = dir.join("pid-go");
+        crate::patience::until(
+            "the held jar to wait to write its pid",
+            Duration::from_millis(20),
+            || {
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .custom_flags(libc::O_NONBLOCK)
+                    .open(&go)
+                    .is_ok()
+            },
+        );
+    }
+
     /// The owner's ruling of 2026-12-10, at `:detach project`: the detached
     /// session's name holds a crash's leftovers, a socket nothing listens at,
     /// with a lock file nothing holds or with none. Its jar starts there;
@@ -882,7 +917,7 @@ mod tests {
         let dir = tmp.path();
         crate::state::with_state_root(&dir.join("state"), || {
             let mut app = App::test_app(dir.to_path_buf());
-            let place = held_jar_place(dir);
+            let place = held_jar_place(dir, false);
             let socket = place.prepare_sessions().unwrap().join("MOVE_NAME.sock");
             crate::pane::jar::test_dir::dead_socket(&socket);
             if lock_file {
