@@ -431,14 +431,12 @@ impl TranscriptDoc {
     }
 
     /// Insert `lines` before line `at`, moving the diagrams at or below it
-    /// down with their lines and growing one that holds it.
+    /// down with their lines.
     pub fn insert_lines(&mut self, at: usize, lines: Vec<ratatui::text::Line<'static>>) {
         let n = lines.len();
         for block in &mut self.mermaid_blocks {
             if block.line_range.start >= at {
                 block.line_range = block.line_range.start + n..block.line_range.end + n;
-            } else if block.line_range.end > at {
-                block.line_range.end += n;
             }
         }
         self.display_only.insert(at, n);

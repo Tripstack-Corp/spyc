@@ -88,17 +88,6 @@ pub fn render(source: &str, theme: &Theme, table_width_hint: Option<usize>) -> V
 /// the rendered-line range each occupies). The pager uses this so it can map a
 /// cursor position to a diagram (the `o`-to-open hook + the inline image).
 pub fn render_doc(source: &str, theme: &Theme, table_width_hint: Option<usize>) -> MarkdownDoc {
-    render_doc_reserving(source, theme, table_width_hint, 0)
-}
-
-/// [`render_doc`], wrapping the document's first row of prose `reserve`
-/// columns narrower, so text added at its end still fits the width.
-pub fn render_doc_reserving(
-    source: &str,
-    theme: &Theme,
-    table_width_hint: Option<usize>,
-    reserve: usize,
-) -> MarkdownDoc {
     let mut opts = Options::empty();
     opts.insert(Options::ENABLE_STRIKETHROUGH);
     opts.insert(Options::ENABLE_TASKLISTS);
@@ -116,7 +105,6 @@ pub fn render_doc_reserving(
     let prepared = force_hard_breaks_before_keyed_lines(source);
     let parser = Parser::new_ext(&prepared, opts);
     let mut r = Renderer::new(theme, table_width_hint);
-    r.first_row_reserve = reserve;
     for event in parser {
         r.handle(event);
     }
@@ -236,9 +224,6 @@ struct Renderer<'t> {
     /// Clamped to [`PROSE_WRAP_MIN`] so a tiny terminal doesn't
     /// produce 30-char rows of mangled prose.
     prose_width: usize,
-    /// Columns the document's first row of prose leaves free at its end, for
-    /// a transcript's time ([`render_doc_reserving`]).
-    first_row_reserve: usize,
     /// ` ```mermaid ` blocks found so far, with the rendered-line range each
     /// occupies. Collected in `end_code_block`; surfaced via `finish_doc`.
     mermaid_blocks: Vec<MermaidBlock>,
