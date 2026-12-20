@@ -661,7 +661,10 @@ to upgrade to whatever came after (R33). Nothing else has to stay.
   always one build, so the input changes with it.
 - **The frame:** `len` (u32), `kind` (u8), `flags` (u8), the payload. `len`
   counts `kind`, `flags` and the payload, and is at most 16 MiB. Integers are
-  big-endian and text is UTF-8. Flag `0x80` marks a frame critical: a jar that
+  big-endian and text is UTF-8. A path a client sends (`upgrade`'s binary) is
+  text, so a binary to upgrade to must be at a path that is UTF-8. A
+  description gives the jar's paths as text, each byte that isn't UTF-8
+  replaced. Flag `0x80` marks a frame critical: a jar that
   doesn't know a critical kind answers `unsupported` and keeps the
   connection, and one it doesn't know that isn't critical it skips, whatever
   the connection's role. A jar sends a critical kind version 1 doesn't name
@@ -707,22 +710,28 @@ to upgrade to whatever came after (R33). Nothing else has to stay.
   can still be found and ended.
 - **`SPYC_JAR_SOCKET`:** a jar puts its socket's path in its program's
   environment, so the program, and whatever it starts, finds the jar without
-  working the path out again.
+  working the path out again. The path is the one the jar was bound at, and
+  the jar listens there for its life, through every upgrade: a program keeps
+  the environment it started with, so the name and its meaning are fixed for
+  as long as a program a version-1 jar started may run.
 - **The upgrade's command lines,** since a version-1 jar runs a later
   binary's. A jar makes no judgment of newer or older: it upgrades to the
   binary an `upgrade` names whenever that binary's validator accepts the
   handover, and whether to ask is the asker's decision. `BINARY` is a file in
   the jar's store: the binary `upgrade` named
   when that is already a store entry, or the jar's own copy of it (decision
-  L), never a path the jar looks up again. A named file that isn't a regular
-  file of at most 256 MiB is refused (reason 6), opened without blocking and
+  L), never a path the jar looks up again. `BINARY`, which a version-1 jar
+  passes as each command's `argv[0]`, and `PREVIOUS` are paths and need not
+  be UTF-8: a jar with no store copies `BINARY` beside its socket. A named
+  file that isn't a regular file of at most 256 MiB is refused (reason 6), opened without blocking and
   never read; a copy that fails for want of a descriptor, room or memory, as a
   validator, a holder or the handover's pipe and socketpair the machine can't
   give it now, makes the upgrade busy (reason 5);
   and a copy made for an upgrade that doesn't happen is removed:
   - `BINARY validate-handover`: the blob on standard input, a socket, until
-    its end. It accepts the blob by printing a **proof line** on standard
-    output and exiting 0, within 30 seconds the first time (the program is
+    its end. It accepts the blob by printing a **proof line** as the first
+    line of its standard output, its three fields within the first 4,096
+    bytes, and exiting 0, within 30 seconds the first time (the program is
     still served) and 5 seconds the second (parked): `spyc-jar-handover-ok`, a space,
     the blob's instance as 16 lowercase hex digits (read from the head of the
     blob), a space, and the number of bytes the decoder consumed, in decimal.
@@ -730,7 +739,10 @@ to upgrade to whatever came after (R33). Nothing else has to stay.
     length and is always defined, and only a decoder that reached the end can
     give it with the instance. Later validators may append
     fields, each after a space; a version-1 jar matches the prefix and the
-    first two fields and ignores the rest. Exiting 0 without the line, or with
+    first two fields and ignores the rest. Anything printed before the proof
+    line, or a proof whose fields aren't within the first 4,096 bytes, is a
+    refusal (reason 6). The line may run on past 4,096 bytes with fields a
+    later validator adds. Exiting 0 without the line, or with
     values that aren't the blob's, is a refusal (reason 6), as is a non-zero
     exit. Running out of time is not, a proof line not there by the deadline
     included: the upgrade is busy (reason 5), since a loaded machine defers
@@ -803,7 +815,10 @@ to upgrade to whatever came after (R33). Nothing else has to stay.
     exit, and the foreground group it was last told.
 
   Lengths and counts are u32, and an option or a flag is a byte, `0` or `1`,
-  with an option's value after a `1`.
+  with an option's value after a `1`. The socket's path and the program's
+  directory are bytes, as the start gave them, and need not be UTF-8: every
+  decoder takes any bytes there. The program's arguments and the owner's
+  pairs are UTF-8 text.
 
 ### Meeting another version
 
@@ -897,6 +912,9 @@ Each part of the upgrade is placed by where its code runs (decision L):
    `0700` and not a link. A jar that isn't running from a store (tests,
    `cargo run`, a state directory that can't execute) has none: it keeps its
    copies, written the same way, in a `0700` directory beside its socket.
+   One of this user's that others could reach is closed again (`0700`); one
+   that isn't this user's, or is a link, refuses the upgrade (reason 6),
+   naming the folder.
 9. **The lock crosses the `exec`.** The descriptor of the jar's lock (R32b)
    is close-on-exec until the upgrade's `exec`, which it crosses, so the
    lock is held at every moment of the handover and the new image holds it
@@ -926,7 +944,9 @@ starting from it. Whatever descriptors came are held:
   which is the requester's answer in place of `upgraded`. After that it has
   `ping` and `describe` answered, and anything else refused with reason 7.
 - A new connection may look the jar up. Its `describe` has a `held` field
-  saying why, beside `id`, `jar`, `build`, `commit`, `pid` and `drained`.
+  saying why, beside `id`, `jar`, `build`, `commit`, `pid`, `program_pid`
+  (the leader of the PTY's session, the program), `record` (the path of the
+  jar's record) and `drained`.
   Any other role is refused with reason 7, since nothing can attach.
 - The jar ends with its program. Once no connection that crossed is left,
   it ends the program as a closed terminal would (`SIGHUP`, then `SIGKILL`
@@ -1042,6 +1062,21 @@ screen, pushed, popped and set), absent when none are on. A spyc taking the
 pane back reads it rather than take the group in front for their owner
 (review G8h). It crosses an upgrade as every pair does, and a new image keeps
 it until the program next changes its flags.
+
+The keys spyc reads from a description freeze with the grammar of their
+values (review H9): `owner` (`connected`, `none`, or `none for N s`),
+`owner_pid` and `program_pid` (a pid in decimal; `owner_pid` empty with no
+owner), `pid` (the jar's own, in decimal), `created` (when the jar started,
+in whole seconds since the epoch, in decimal), `program` (its arguments
+joined by single spaces), `exit` (the code in decimal, or `signal N`),
+`build` (one store entry's name, or empty), `owner_left` (`closed`,
+`detached` or `silent`), `cwd` (the program's directory as started),
+`linger` (`until an owner returns`, or `N ms`), `record` (the path of the
+jar's record, `<socket>.log`), `log` (always there; its value is for people
+to read, and spyc shows it as it is), and the pairs spyc sets and reads back
+as set: `is`, `label`, `command`, `agent`, `project`, `project_home`,
+`pane_id`, `terminal` and `owner_mcp`, the last gone with its owner.
+`tests/jar_process/describe.rs` pins them.
 
 **Not frozen:** the start's flags after `--wire`, which belong to the version
 it names (and the token of 16 bytes or more on standard input, which then
