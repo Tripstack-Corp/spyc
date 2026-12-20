@@ -45,6 +45,8 @@ use crate::state::sessions::SavedRemote;
 
 #[path = "remote_files.rs"]
 pub mod files;
+#[path = "far_files.rs"]
+pub mod far_files;
 
 /// A remote tab's jar: its host, as spyc names it, its socket there and its
 /// instance, which a saved session records (`SavedTab::remote`).
