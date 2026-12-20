@@ -49,9 +49,16 @@ pub fn print() {
 }
 
 /// What `spyc --jars` says of `count` forwards in `dir` to remote tabs'
-/// jars (#2182): that those run on their hosts and are listed there.
-fn far_note(_count: usize, _dir: &Path) -> Option<String> {
-    None
+/// jars (#2182): that those run on their hosts and are listed there, never
+/// here, where their pids would name this machine's processes.
+fn far_note(count: usize, dir: &Path) -> Option<String> {
+    (count > 0).then(|| {
+        format!(
+            "{count} forward(s) in {} reach remote tabs' jars, which run on their hosts: \
+             `spyc --jars` on each host lists its own.",
+            dir.display()
+        )
+    })
 }
 
 /// A record set aside when its tab's next jar started at the same socket
@@ -157,7 +164,10 @@ mod tests {
         let dir = std::path::Path::new("/run/user/1000/spyc/remote");
         assert_eq!(super::far_note(0, dir), None);
         let note = super::far_note(2, dir).expect("two forwards are named");
-        assert!(note.starts_with("2 forward(s) in /run/user/1000/spyc/remote"), "{note}");
+        assert!(
+            note.starts_with("2 forward(s) in /run/user/1000/spyc/remote"),
+            "{note}"
+        );
         assert!(note.contains("`spyc --jars` on each host"), "{note}");
     }
 

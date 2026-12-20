@@ -194,14 +194,22 @@ pub struct SavedTab {
 
 impl SavedTab {
     /// The tab's jar as a process of this machine, as its save names it:
-    /// never a remote tab's (#2182), whose pids are another host's.
+    /// never a remote tab's (#2182), whose pids are another host's, even when
+    /// a hand-edited or damaged file gives one; nothing judges a remote pid
+    /// on this machine's process table.
     pub const fn jar_process_here(&self) -> Option<JarProcess> {
+        if self.remote.is_some() {
+            return None;
+        }
         self.jar_process
     }
 
     /// The program the tab's jar ran, as a process of this machine: never a
-    /// remote tab's (#2182).
+    /// remote tab's (#2182), so no survivor of one is offered for a kill here.
     pub const fn jar_program_here(&self) -> Option<JarProcess> {
+        if self.remote.is_some() {
+            return None;
+        }
         self.jar_program
     }
 }

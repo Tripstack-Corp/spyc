@@ -6,7 +6,9 @@
 //! Shift+Enter meant for an agent never goes out as a plain Enter that
 //! submits its prompt. The loop goes on drawing meanwhile. The wait is the
 //! jar's own describe bound; past it the pane takes the group in front, as it
-//! does with no answer, and says so for the event log.
+//! does with no answer, and says so for the event log. A remote tab's
+//! stand-in holds them the same way while spyc connects to its host again
+//! (#2182), for the pane taken back.
 
 use super::{Pane, input, preview_bytes};
 
@@ -24,6 +26,7 @@ pub(super) enum Held {
 #[derive(Default)]
 pub struct HeldInput(pub(super) Vec<Held>);
 
+#[cfg(test)]
 impl HeldInput {
     /// How many keys, pastes and pipes it holds.
     pub const fn len(&self) -> usize {
@@ -117,10 +120,12 @@ impl Pane {
         self.host.write_all(bytes)
     }
 
-    /// Whether input waits for the jar's answer, taken first if it has come.
+    /// Whether input waits for the jar's answer, taken first if it has come,
+    /// or for a remote tab's jar while spyc connects to its host again
+    /// (#2182): held for the pane taken back, never sent elsewhere.
     fn holding(&mut self) -> bool {
         self.settle_kitty_answer();
-        self.kitty_answer_pending()
+        self.kitty_answer_pending() || self.reconnecting().is_some()
     }
 
     /// Take the jar's answer if it has come, or drop it once moot, and with

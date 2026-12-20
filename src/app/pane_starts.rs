@@ -158,7 +158,11 @@ enum Taking {
     /// Take back the jar at this socket, which ended the tab's lease or
     /// couldn't be reached; a remote tab's (#2182) on its host, as its record
     /// names it.
-    Retake(PathBuf, Option<jar::JarProcess>, Option<jar::remote::RemoteJar>),
+    Retake(
+        PathBuf,
+        Option<jar::JarProcess>,
+        Option<jar::remote::RemoteJar>,
+    ),
 }
 
 impl Taking {
@@ -540,7 +544,12 @@ impl App {
         // A remote tab's jar is taken back on its host; its pids are that
         // host's, never read here.
         let far = entry.pane.host.remote_jar().cloned();
-        let process = entry.pane.host.jar_facts().process.filter(|_| far.is_none());
+        let process = entry
+            .pane
+            .host
+            .jar_facts()
+            .process
+            .filter(|_| far.is_none());
         let taking = Taking::Retake(socket, process, far);
         let wake = self.make_pane_wake();
         let Ok(stand_in) = self.start_jarred_pane(project, launch, tab, taking, wake) else {
@@ -626,6 +635,11 @@ impl App {
             .filter(|_| replaced.is_some_and(|f| f.told_to_end))
         {
             watch.told_to_end(s);
+        }
+        // A remote tab taken back holds what is typed for the jar until it
+        // answers, as its host is connected again meanwhile.
+        if let Taking::Retake(_, _, Some(far)) = &taking {
+            watch.reconnecting(&far.host);
         }
         let mut stand_in = Pane::standing_in(jarred.or_process(process), true, size, wake.clone())?
             .started_by(watch.clone());

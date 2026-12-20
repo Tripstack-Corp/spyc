@@ -86,11 +86,11 @@ pub fn tab_layout(tabs: &PaneTabs, is_scrolling: bool, bar_width: u16) -> Vec<Ta
 /// A tab's label with what its jar's state adds: `[not answering]` while a
 /// live tab's jar answers nothing (C3), `[reconnecting to <host>]` while
 /// spyc connects to a remote tab's host again (#2182).
-fn with_jar_state(label: String, not_answering: bool, _reconnecting: Option<&str>) -> String {
-    if not_answering {
-        format!("{label} [{NOT_ANSWERING}]")
-    } else {
-        label
+fn with_jar_state(shown: String, not_answering: bool, reconnecting: Option<&str>) -> String {
+    match reconnecting {
+        Some(host) => format!("{shown} [reconnecting to {host}]"),
+        None if not_answering => format!("{shown} [{NOT_ANSWERING}]"),
+        None => shown,
     }
 }
 
@@ -236,7 +236,10 @@ mod tests {
             super::with_jar_state("claude".into(), true, None),
             "claude [not answering]"
         );
-        assert_eq!(super::with_jar_state("claude".into(), false, None), "claude");
+        assert_eq!(
+            super::with_jar_state("claude".into(), false, None),
+            "claude"
+        );
     }
 
     use super::*;

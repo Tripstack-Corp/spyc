@@ -480,9 +480,15 @@ fn connection_lost(
     bytes: &mpsc::SyncSender<Vec<u8>>,
     socket: &std::path::Path,
 ) {
-    let lost = match state_after_end(socket) {
-        SocketState::Live | SocketState::Unknown => Lost::Held,
-        SocketState::Stale | SocketState::Missing => Lost::Gone,
+    // SPYC-TRAP(remote-gone-on-evidence): a forward's end says nothing of the
+    // far jar; only its host's word does, when the tab is taken back.
+    let lost = if super::remote::is_forward(socket) {
+        Lost::Held
+    } else {
+        match state_after_end(socket) {
+            SocketState::Live | SocketState::Unknown => Lost::Held,
+            SocketState::Stale | SocketState::Missing => Lost::Gone,
+        }
     };
     crate::spyc_debug!("jar {}: {} after {e:#}", socket.display(), lost.label());
     if let Some(met) = spyc_jar::client::met_in(e) {

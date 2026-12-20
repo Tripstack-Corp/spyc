@@ -39,14 +39,16 @@ pub enum UpgradeTarget {
 
 impl UpgradeTarget {
     /// The path the jar is told, or the refusal of one that can't be named.
+    /// A local entry is named through the held state root
+    /// (`state::private::jar_path`); a far one as its host has it, which no
+    /// file system here can name.
     pub(super) fn named(&self) -> Result<String, UpgradeAnswer> {
-        let binary = match self {
-            Self::Here(binary) => binary.clone(),
-            Self::There(far) => std::path::PathBuf::from(far),
-        };
-        crate::state::private::jar_path(&binary)
-            .map(|named| named.display().to_string())
-            .map_err(|e| UpgradeAnswer::Refused(format!("{}: {e:#}", binary.display())))
+        match self {
+            Self::Here(binary) => crate::state::private::jar_path(binary)
+                .map(|named| named.display().to_string())
+                .map_err(|e| UpgradeAnswer::Refused(format!("{}: {e:#}", binary.display()))),
+            Self::There(far) => Ok(far.clone()),
+        }
     }
 
     /// The build the entry holds, as its directory names it and the jar's
