@@ -1099,3 +1099,95 @@ mod settle_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod transcript_yank_tests {
+    use super::{DrainOutcome, PagerStream, PagerView, RenderCtx, TranscriptStream};
+
+    /// A transcript's scrollback, as `^a v` shows it: a prompt late on one
+    /// day and a reply early on the next, each with its time, and a date line
+    /// above each.
+    fn transcript_view() -> PagerView {
+        let at = |at: &str, record: serde_json::Value| {
+            let mut record = record;
+            record["timestamp"] = at.into();
+            format!("{record}\n")
+        };
+        let jsonl = [
+            at(
+                "2026-12-18T23:59:00Z",
+                serde_json::json!({"type": "user", "message": {"role": "user", "content": "first prompt"}}),
+            ),
+            at(
+                "2026-12-19T00:01:00Z",
+                serde_json::json!({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "a reply"}]}}),
+            ),
+        ]
+        .concat();
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), jsonl).unwrap();
+        let theme = crate::ui::theme::Theme::default();
+        let doc = crate::state::claude_transcript::render_transcript_doc(
+            file.path(),
+            &theme,
+            Some(80),
+            true,
+            &jiff::tz::TimeZone::UTC,
+        );
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(doc).unwrap();
+        let mut stream = TranscriptStream {
+            id: 1,
+            rx,
+            miss: String::new(),
+        };
+        let mut view = PagerView::new_plain("transcript", Vec::<String>::new());
+        let ctx = RenderCtx {
+            theme,
+            full_width: true,
+            tab_width: 8,
+            intraline: crate::config::Intraline::default(),
+        };
+        assert!(matches!(
+            stream.drain(&mut view, &ctx),
+            DrainOutcome::Finished
+        ));
+        let shown: Vec<String> = view.lines.iter().map(ToString::to_string).collect();
+        assert_eq!(
+            shown,
+            [
+                "── Fri 2026-12-18 ──",
+                "",
+                "❯ first prompt  23:59",
+                "",
+                "── Sat 2026-12-19 ──",
+                "",
+                "a reply  00:01",
+            ],
+            "the view shows the times and date lines"
+        );
+        view
+    }
+
+    /// The times and date lines are display only, like line numbers: a line
+    /// yank across a date line copies what the user and agent wrote.
+    #[test]
+    fn a_line_yank_leaves_out_the_times_and_date_lines() {
+        let mut view = transcript_view();
+        view.enter_visual();
+        view.visual_move(10, 50);
+        let (text, ..) = view.visual_yank_text(false).expect("a selection");
+        assert_eq!(text, "❯ first prompt\n\na reply");
+    }
+
+    /// A block yank wide enough to take in the times leaves them out too.
+    #[test]
+    fn a_block_yank_leaves_out_the_times_and_date_lines() {
+        let mut view = transcript_view();
+        view.enter_visual_block();
+        view.visual_move(10, 50);
+        view.visual_col_move(30);
+        let (text, ..) = view.visual_yank_text(false).expect("a selection");
+        assert_eq!(text, "❯ first prompt\n\na reply");
+    }
+}
