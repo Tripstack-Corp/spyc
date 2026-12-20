@@ -1233,9 +1233,10 @@ holder that stays alive and sends nothing parks the jar as long. spyc's owner co
 for 10 s, so typing into a tab while its jar upgraded cut the connection and
 lost the lease, though the jar was only busy. A number raised past 15 s would
 go stale the first time an upgrade step grew, so the rule is checked instead.
-`src/pane/jar/mod.rs` asserts at compile time that every wait whose end takes
-a jar for gone (`ADOPT_WAIT`, `END_HELD_WAIT`, `LINK_WAIT`, `TAKEOVER_WAIT`,
-`WRITE_STALL`) outlasts `PARKED_AT_MOST`, and
+`src/pane/jar/mod.rs` asserts at compile time that every wait whose end gives
+up on a jar, ending a connection, leaving a tab detached or failing a start
+(`ADOPT_WAIT`, `END_HELD_WAIT`, `LINK_WAIT`, `TAKEOVER_WAIT`, `WRITE_STALL`),
+outlasts `PARKED_AT_MOST`, and
 that spyc pings inside the jar's `OWNER_DEADLINE`.
 `every_wait_on_a_jar_outlasts_it_or_says_why_not` makes every time constant in
 `src/pane/jar`, the app's jar modules and the jar client spyc calls, each by its
@@ -2226,9 +2227,9 @@ setting alike: nothing decides what a build does by its version
   (issue #1474, slice T's trace of a loaded flake). The jar ended an owner's
   connection, then let its lease go, so a client that had seen the end could
   still find the owner there: a successor connecting at once after a
-  release (R22) met "the jar already has an owner", and a lookup after a
-  program's detach read the owner `connected`, which spyc takes for an
-  owner present. Every end of an owner's connection the jar makes (its
+  release (R22, cut before version 1 shipped) met "the jar already has an
+  owner", and a lookup after a program's detach read the owner
+  `connected`, which spyc takes for an owner present. Every end of an owner's connection the jar makes (its
   reader's, a detach's, a writer that couldn't start)
   now lets the lease go first (`conn::release`), then ends the connection;
   and an owner's connection whose lease has gone acts on nothing, since
