@@ -12,8 +12,9 @@
 # reads the PR's changed files against `MACOS_TEST_PATHS`: a PR that changes
 # none of them gets `Tests macOS (make test)` as skipped, which GitHub counts
 # as passing. If `changes` fails, the tests run: a broken filter costs a
-# runner, never a check. `ci_platform_guard` checks the paths cover every jar
-# test file and that the trigger has no path filter.
+# runner, never a check. `ci_platform_guard` reads the paths as the step does,
+# checks they cover every jar test file, and that `pull_request:` has nothing
+# under it.
 name: macOS tests
 
 on:
