@@ -105,7 +105,7 @@ impl App {
             sender,
             move || {
                 let _cooking = cooking;
-                let outcome = via.unwrap_or_else(Via::system).connect(
+                let outcome = via.unwrap_or_else(Via::system).connect_host(
                     crate::remote::ssh::hosts(),
                     &name,
                     &alias,

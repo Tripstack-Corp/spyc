@@ -50,8 +50,17 @@ impl Via {
     /// Connect host `name` at `alias` and ready it ([`connect`]). A host
     /// readied is kept in `hosts` with how it was connected, so a remote tab
     /// that loses it can connect it again ([`Hosts::reconnect`]).
-    pub fn connect(self, hosts: &'static Hosts, name: &str, alias: &str) -> Result<Ready, Failure> {
-        let again = self.again(hosts, name, alias);
+    ///
+    /// Named apart from every other `connect`: the handover guard reads a
+    /// call through a type it doesn't know (`UnixStream::connect`) as a
+    /// method of that name, and this one reaches a host's connect.
+    pub fn connect_host(
+        self,
+        hosts: &'static Hosts,
+        name: &str,
+        alias: &str,
+    ) -> Result<Ready, Failure> {
+        let again = self.connector(hosts, name, alias);
         let readied = again();
         if readied.is_ok() {
             hosts.note_again(name, again);
@@ -64,11 +73,13 @@ impl Via {
     /// tab), unless `hosts` knows it already.
     pub fn offer(self, hosts: &'static Hosts, name: &str, alias: &str) {
         if !hosts.knows(name) {
-            hosts.note_again(name, self.again(hosts, name, alias));
+            hosts.note_again(name, self.connector(hosts, name, alias));
         }
     }
 
-    fn again(self, hosts: &'static Hosts, name: &str, alias: &str) -> ssh::Again {
+    /// The connect [`Hosts::reconnect`] makes again; its name is no local's
+    /// (`again`), which the handover guard would read as a call of it.
+    fn connector(self, hosts: &'static Hosts, name: &str, alias: &str) -> ssh::Again {
         let (host, at) = (name.to_string(), alias.to_string());
         Arc::new(move || bootstrap::connect(hosts, &self.ssh, &host, &at, &*self.sources))
     }
