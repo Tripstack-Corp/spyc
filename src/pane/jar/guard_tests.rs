@@ -444,7 +444,6 @@ fn the_client_sets_a_jar_sockets_timeouts_in_one_place() {
 /// client knows what it may read. The keys are the `("key", …)` pairs
 /// `describe.rs` and `held.rs` build.
 #[test]
-#[ignore = "red until the version-1 frozen-text PR: the key list leaves out exit_linger"]
 fn the_protocol_names_every_key_a_jar_describes() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let doc = std::fs::read_to_string(root.join("docs/JAR_PROTOCOL.md")).unwrap();
