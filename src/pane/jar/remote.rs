@@ -362,8 +362,7 @@ pub fn word(path: &str) -> anyhow::Result<&str> {
 /// checked and run from inside its directory (#2289).
 // SPYC-TRAP(far-build-run-where-checked): a far jar is started and asked from inside its checked directory, never by its path.
 fn from_its_entry(binary: &str, sha256: &str, args: &str) -> anyhow::Result<String> {
-    crate::remote::run_checked(word(binary)?, sha256, args)
-        .map_err(|e| anyhow::anyhow!("{e}"))
+    crate::remote::run_checked(word(binary)?, sha256, args).map_err(|e| anyhow::anyhow!("{e}"))
 }
 
 impl Far for Link {

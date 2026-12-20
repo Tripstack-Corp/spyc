@@ -121,7 +121,9 @@ fn a_remote_jar_starts_through_the_master_and_is_taken_back_through_the_forward(
     assert!(field(far, "owner").is_some_and(|o| o.starts_with("connected")));
     let program = field(far, "program_pid").expect("the program runs");
     assert_eq!(
-        at.far.probe(&at.binary, &at.jar_sha256, &jar.socket).unwrap(),
+        at.far
+            .probe(&at.binary, &at.jar_sha256, &jar.socket)
+            .unwrap(),
         Probe::Held
     );
     // Let go as a detach does: a dropped `Jarred` keeps its connection
