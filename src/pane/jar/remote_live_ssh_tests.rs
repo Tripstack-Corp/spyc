@@ -107,10 +107,17 @@ fn written(got: &Path, line: &str, pty: &mut PtyHost, said: &dyn Fn() -> String)
 /// token kept; while it is taken back its stand-in holds what is typed and
 /// sends none of it anywhere; and the same program is taken back by its
 /// token and instance, through a new connection when the old one is gone.
+/// Once the test is over, nothing it started through its host runs.
 fn a_live_tab_is_taken_back_after(fault: Fault, tag: &str) {
     let Some(ssh) = SshHost::start() else {
         return;
     };
+    let scratch = ssh.scratch();
+    taken_back_after(ssh, fault, tag);
+    super::ssh_tests::ssh_host::nothing_runs_from(&scratch);
+}
+
+fn taken_back_after(ssh: SshHost, fault: Fault, tag: &str) {
     let dir = TestDir::new(tag);
     let (place, at) = places(dir.path(), &ssh);
     let name = format!("ssh-{tag}");

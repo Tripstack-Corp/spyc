@@ -35,7 +35,10 @@
 //! every remote test.
 //!
 //! The processes it starts end when it is dropped, a test's panic included.
-//! A test process killed outright leaves its `sshd` behind.
+//! A test process killed outright leaves its `sshd` behind. Dropped, it
+//! also waits for every process that names its scratch directory to end
+//! ([`nothing_runs_from`]): a master or a far build that a test or spyc
+//! started through it and left running fails the test.
 //!
 //! Include it with `#[path = "common/ssh_host.rs"] mod ssh_host;` beside
 //! `patience`, `fork_lock` and `test_jars`.
@@ -359,6 +362,13 @@ impl SshHost {
         host
     }
 
+    /// The scratch directory everything of the host's is in. Each process
+    /// started through it names it: `sshd` and every client by their
+    /// configuration, a far build put under the far side's `HOME` by its path.
+    pub fn scratch(&self) -> PathBuf {
+        self.dir.path().to_path_buf()
+    }
+
     /// The directory for this side's sockets.
     pub fn local_dir(&self) -> PathBuf {
         self.dir.path().join("local")
@@ -680,7 +690,44 @@ impl Drop for SshHost {
             signal(pid, rustix::process::Signal::CONT);
             signal(pid, rustix::process::Signal::KILL);
         }
+        if !std::thread::panicking() {
+            nothing_runs_from(self.dir.path());
+        }
     }
+}
+
+/// Wait until no process names `scratch` on its command line: whatever a
+/// test started through the host there has ended. A process still running
+/// fails the test once the hang guard runs out.
+pub fn nothing_runs_from(scratch: &Path) {
+    let mut patience = Patience::new(format!(
+        "every process started from {} to end",
+        scratch.display()
+    ));
+    loop {
+        let left = naming(scratch);
+        if left.is_empty() {
+            return;
+        }
+        patience.tick(|| format!("still running: {left:?}"));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The processes, other than this one, whose command line names a path in
+/// `dir`.
+fn naming(dir: &Path) -> Vec<String> {
+    let inside = format!("{}/", dir.display());
+    let me = std::process::id();
+    ps(&["-A", "-o", "pid=,args="])
+        .lines()
+        .filter(|line| {
+            let mut fields = line.split_whitespace();
+            fields.next().and_then(|p| p.parse::<u32>().ok()) != Some(me)
+                && line.contains(&inside)
+        })
+        .map(str::to_string)
+        .collect()
 }
 
 /// Send `sig` to `pid`, which may have gone.
@@ -693,13 +740,14 @@ fn signal(pid: u32, sig: rustix::process::Signal) {
     }
 }
 
-/// Every process: its pid, its parent's and its name, as `ps` says.
-fn processes() -> Vec<(u32, u32, String)> {
+/// What `ps` says given `args`, read from a file: a pipe's reader waits
+/// for its end, which a child another thread spawns meanwhile can hold.
+fn ps(args: &[&str]) -> String {
     use std::io::{Read, Seek};
     let mut out = tempfile::tempfile().expect("a file for ps");
     let to = out.try_clone().expect("ps's output");
     let ran = Command::new("ps")
-        .args(["-A", "-o", "pid=,ppid=,comm="])
+        .args(args)
         .stdin(Stdio::null())
         .stdout(to)
         .stderr(Stdio::null())
@@ -708,7 +756,13 @@ fn processes() -> Vec<(u32, u32, String)> {
     let mut said = String::new();
     out.rewind().expect("rewind ps's output");
     out.read_to_string(&mut said).expect("read ps's output");
-    said.lines()
+    said
+}
+
+/// Every process: its pid, its parent's and its name, as `ps` says.
+fn processes() -> Vec<(u32, u32, String)> {
+    ps(&["-A", "-o", "pid=,ppid=,comm="])
+        .lines()
         .filter_map(|line| {
             let mut fields = line.split_whitespace();
             let pid = fields.next()?.parse().ok()?;
