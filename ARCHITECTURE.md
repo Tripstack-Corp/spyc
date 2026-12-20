@@ -1357,7 +1357,14 @@ anything else is refused with a message, never sent. Quoting alone would
 have to match whatever shell the host runs, and a typed path isn't quoted
 at all. The failure this guards is silent: a far path with `;`, `$(…)` or
 a glob that reached the far shell would run, or match, on the host, and
-nothing here would show it.
+nothing here would show it. Every far script runs as
+`exec /bin/sh -c '<script>'`, so it is read by the far login shell,
+whichever it is, then by `sh`: a script holds no `'` (the outer quotes)
+and no `!` (csh's history), and reads the same under sh, bash, zsh, fish
+and csh. The same check stands between the far side and the tab: a path a
+far script printed (an image's place in the xfer directory) is typed into
+the tab only when it passes, so a far side can't type escape sequences or a
+second command into the agent.
 
 A remote tab's program prints its host's paths, so `gf`, `gF`, `J` and
 `^a s` act on them through the host's connection (`pane::jar::remote::files`,
@@ -1367,6 +1374,34 @@ a bounded `head -c` for the read-only view, and `cat` under `set -C` for a
 copy, so nothing there is written over. A host's `map`
 (`[remote.hosts.<name>]`) is checked first: a candidate whose local
 checkout holds it is the local file, and the host isn't asked.
+
+## A remote agent's files are read on its host
+
+A remote agent tab (#2182, `pane::jar::remote::far_files` and
+`app::remote_agent`) has its transcript, its Claude Code home and its
+pasted images on its host, so spyc reads and writes them there, through
+the host's connection, and never looks for them here. A remote agent's paste
+key isn't forwarded: on a headless host its own clipboard read finds nothing.
+spyc reads the clipboard image here, pushes it into the far
+`~/.cache/spyc/xfer/<tab id>/` (a temporary name, its size checked, then a
+rename; `0700` and `0600`), and types its far path in a bracketed paste. The
+path is typed only into the tab that asked, while it is the one in view;
+otherwise it is said in a flash. `^a g` reads the far transcript into a
+private copy in the state folder. The homes are resolved on the far side from
+its own `$HOME`, `$CLAUDE_CONFIG_DIR` and `$CODEX_HOME`.
+
+<!-- SPYC-TRAP: far-tail-ends-with-its-link -->
+The agent HUD follows the far transcript with one `tail -f` through the
+connection (`FarTail`): the far side prints where it starts (the file's last
+16 MiB at most), then becomes the `tail`, and a watcher beside it ends the
+`tail` once the session's standard input closes. That happens when spyc's ssh
+ends, whether the tab let the follower go (it is dropped and killed) or the
+link died. Without the watcher, a far `tail -f` outlives its session until
+the file next grows and its write fails, which for an idle session is never.
+The reader here is woken by what arrives, never a clock, and ssh's end is the
+follower's end. A follower whose link went is `Stale`: the HUD keeps the
+last metrics, dimmed and said stale, never an empty strip, which would read
+as an agent that has done nothing.
 
 ## A jar's start is marked before the jar runs
 

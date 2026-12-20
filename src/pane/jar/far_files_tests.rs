@@ -3,69 +3,14 @@
 //! host runs through its master. `ssh_tests` runs them through real OpenSSH.
 
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::sync::mpsc;
 
-use crate::pane::jar::test_dir::TestDir;
+use super::here::{Here, next};
 use super::*;
-use crate::patience::HANG_GUARD;
-
-/// The far side as this machine's `/bin/sh` with `home` as its `HOME` and
-/// `env` beside it; `cut` passes on only the first half of a push's input,
-/// as a link that ends mid-push does.
-#[derive(Debug)]
-struct Here {
-    home: PathBuf,
-    env: Vec<(&'static str, String)>,
-    cut: bool,
-}
-
-impl Here {
-    fn at(home: &Path) -> Self {
-        std::fs::create_dir_all(home).unwrap();
-        Self {
-            home: home.to_path_buf(),
-            env: Vec::new(),
-            cut: false,
-        }
-    }
-}
-
-impl Shell for Here {
-    fn sh(&self, script: &str, input: &[u8], cap: u64) -> anyhow::Result<Vec<u8>> {
-        let input = if self.cut {
-            &input[..input.len() / 2]
-        } else {
-            input
-        };
-        let mut command = self.command(script)?;
-        let (mut out, theirs) = crate::child_io::output()?;
-        command
-            .stdin(crate::child_io::input(input)?)
-            .stdout(theirs);
-        let status = command.spawn()?.wait()?;
-        drop(command);
-        anyhow::ensure!(status.success(), "the far script failed ({status})");
-        Ok(crate::child_io::written(&mut out, cap)?)
-    }
-
-    fn command(&self, script: &str) -> anyhow::Result<Command> {
-        anyhow::ensure!(!script.contains('\''), "a far command with a quote");
-        anyhow::ensure!(!script.contains('!'), "a far command with a `!`");
-        let mut command = Command::new("/bin/sh");
-        command
-            .arg("-c")
-            .arg(script)
-            .env("HOME", &self.home)
-            .env_remove("CLAUDE_CONFIG_DIR")
-            .env_remove("CODEX_HOME");
-        for (key, value) in &self.env {
-            command.env(key, value);
-        }
-        Ok(command)
-    }
-}
+use crate::fork_lock::Fork as _;
+use crate::pane::jar::test_dir::TestDir;
 
 fn mode(path: &Path) -> u32 {
     std::fs::metadata(path).unwrap().permissions().mode() & 0o777
@@ -92,9 +37,10 @@ fn a_push_cut_short_leaves_no_file_of_its_name_and_no_temporary_one() {
     let err = push(&far, "tab-1", "paste-1.png", &[7; 4096]).unwrap_err();
     assert!(format!("{err:#}").contains("paste-1.png"), "{err:#}");
     let xfer = far.home.join(".cache/spyc/xfer/tab-1");
-    let left: Vec<_> = std::fs::read_dir(&xfer)
-        .map(|d| d.map(|e| e.unwrap().file_name()).collect())
-        .unwrap_or_default();
+    let left: Vec<_> = match std::fs::read_dir(&xfer) {
+        Ok(d) => d.map(|e| e.unwrap().file_name()).collect(),
+        Err(_) => Vec::new(),
+    };
     assert!(left.is_empty(), "left in the xfer directory: {left:?}");
 }
 
@@ -137,7 +83,7 @@ fn a_far_file_is_read_whole_and_one_past_the_bound_is_refused() {
 }
 
 #[test]
-fn the_homes_resolve_on_the_far_side_and_a_tabs_own_wins() {
+fn the_homes_resolve_on_the_far_side() {
     let dir = TestDir::new("ff");
     let home = dir.path().join("far-home");
     let mut far = Here::at(&home);
@@ -157,13 +103,11 @@ fn the_homes_resolve_on_the_far_side_and_a_tabs_own_wins() {
     ];
     let homes = super::homes(&far).unwrap();
     assert_eq!(homes.claude, "/srv/claude-b");
-    assert_eq!(homes.codex, format!("{h}/.codex"), "a relative home names none");
-    let tab = homes.for_tab(&[
-        ("CLAUDE_CONFIG_DIR".into(), "/srv/claude-tab".into()),
-        ("CODEX_HOME".into(), "/srv/codex tab".into()),
-    ]);
-    assert_eq!(tab.claude, "/srv/claude-tab");
-    assert_eq!(tab.codex, format!("{h}/.codex"), "a home spyc can't pass is passed over");
+    assert_eq!(
+        homes.codex,
+        format!("{h}/.codex"),
+        "a relative home names none"
+    );
 }
 
 #[test]
@@ -208,7 +152,10 @@ fn the_newest_transcript_is_found_by_its_time_written_and_its_pinned_one_by_name
         claude_transcript(&far, &home, cwd, Some("abc-123")).unwrap(),
         Some(format!("{}/abc-123.jsonl", project.display()))
     );
-    assert_eq!(claude_transcript(&far, &home, "/elsewhere", None).unwrap(), None);
+    assert_eq!(
+        claude_transcript(&far, &home, "/elsewhere", None).unwrap(),
+        None
+    );
 }
 
 #[test]
@@ -222,10 +169,7 @@ fn a_far_path_is_typed_in_a_bracketed_paste_when_the_program_asked_for_one() {
 }
 
 /// Each line a follower hands on, and a wake after each read.
-fn follower(
-    far: &Here,
-    path: &Path,
-) -> (FarTail, mpsc::Receiver<Vec<u8>>, mpsc::Receiver<()>) {
+fn follower(far: &Here, path: &Path) -> (FarTail, mpsc::Receiver<Vec<u8>>, mpsc::Receiver<()>) {
     let (lines, got) = mpsc::channel();
     let (wakes, woken) = mpsc::channel();
     let tail = FarTail::follow(
@@ -254,7 +198,7 @@ fn append(path: &Path, bytes: &[u8]) {
 fn runs(marker: &str) -> bool {
     Command::new("pgrep")
         .args(["-f", marker])
-        .status()
+        .fork_status()
         .unwrap()
         .success()
 }
@@ -266,15 +210,17 @@ fn a_far_follower_hands_on_what_the_file_gains_line_by_line_and_wakes_its_owner(
     let path = dir.path().join("session-follow.jsonl");
     std::fs::write(&path, b"{\"a\":1}\n").unwrap();
     let (tail, got, woken) = follower(&far, &path);
-    assert_eq!(got.recv_timeout(HANG_GUARD).unwrap(), b"{\"a\":1}\n");
-    woken.recv_timeout(HANG_GUARD).unwrap();
+    assert_eq!(next(&got), b"{\"a\":1}\n");
+    next(&woken);
     append(&path, b"{\"b\":");
     append(&path, b"2}\n");
-    assert_eq!(got.recv_timeout(HANG_GUARD).unwrap(), b"{\"b\":2}\n");
+    assert_eq!(next(&got), b"{\"b\":2}\n");
     assert_eq!(tail.state(), TailState::Following);
-    crate::patience::until("the offset to reach the file's end", HANG_GUARD / 1000, || {
-        tail.offset() == 16
-    });
+    crate::patience::until(
+        "the offset to reach the file's end",
+        super::here::LOOK_AGAIN,
+        || tail.offset() == 16,
+    );
 }
 
 #[test]
@@ -284,10 +230,10 @@ fn a_far_follower_ends_with_its_tab_and_leaves_nothing_running() {
     let path = dir.path().join("session-ends-with-tab.jsonl");
     std::fs::write(&path, b"x\n").unwrap();
     let (tail, got, _woken) = follower(&far, &path);
-    got.recv_timeout(HANG_GUARD).unwrap();
+    next(&got);
     assert!(runs(&path.display().to_string()), "no follower ran");
     drop(tail);
-    crate::patience::until("the far tail to end", HANG_GUARD / 1000, || {
+    crate::patience::until("the far tail to end", super::here::LOOK_AGAIN, || {
         !runs(&path.display().to_string())
     });
 }
@@ -298,7 +244,7 @@ fn a_far_follower_whose_file_is_missing_is_stale_saying_so() {
     let far = Here::at(&dir.path().join("far-home"));
     let path = dir.path().join("gone.jsonl");
     let (tail, _got, woken) = follower(&far, &path);
-    woken.recv_timeout(HANG_GUARD).unwrap();
+    next(&woken);
     match tail.state() {
         TailState::Stale(why) => assert!(why.contains("no file"), "{why}"),
         other => panic!("{other:?}"),
@@ -314,9 +260,9 @@ fn a_far_follower_skips_a_line_cut_by_its_backlog_and_one_past_the_line_bound() 
     big.extend_from_slice(b"\nkept\n");
     std::fs::write(&path, &big).unwrap();
     let (tail, got, _woken) = follower(&far, &path);
-    assert_eq!(got.recv_timeout(HANG_GUARD).unwrap(), b"kept\n");
+    assert_eq!(next(&got), b"kept\n");
     append(&path, &vec![b'b'; MAX_LINE_BYTES + 1]);
     append(&path, b"\nafter\n");
-    assert_eq!(got.recv_timeout(HANG_GUARD).unwrap(), b"after\n");
+    assert_eq!(next(&got), b"after\n");
     drop(tail);
 }

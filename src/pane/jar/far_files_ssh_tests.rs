@@ -4,17 +4,15 @@
 //! its tab and goes stale, never empty, when its link dies. Each skips,
 //! saying why, where OpenSSH can't run; on CI's Linux jobs it fails instead.
 
-#[path = "../../../tests/common/ssh_host.rs"]
-mod ssh_host;
-
 use std::path::Path;
 use std::process::Command;
 use std::sync::mpsc;
 
-use crate::pane::jar::remote::Link;
+use super::here::next;
 use super::*;
-use crate::patience::HANG_GUARD;
-use ssh_host::SshHost;
+use crate::fork_lock::Fork as _;
+use crate::pane::jar::remote::Link;
+use crate::pane::jar::remote::ssh_tests::ssh_host::SshHost;
 
 /// How the test looks again at the far side's processes.
 const LOOK_AGAIN: std::time::Duration = std::time::Duration::from_millis(20);
@@ -35,7 +33,7 @@ fn link(host: &SshHost) -> Link {
 fn runs(marker: &str) -> bool {
     Command::new("pgrep")
         .args(["-f", marker])
-        .status()
+        .fork_status()
         .unwrap()
         .success()
 }
@@ -75,13 +73,13 @@ fn a_far_follower_through_the_master_reads_what_its_file_gains_and_ends_with_its
         || {},
     )
     .unwrap_or_else(|e| panic!("the follow: {e:#}\n{}", host.said()));
-    assert_eq!(got.recv_timeout(HANG_GUARD).unwrap(), b"first\n");
+    assert_eq!(next(&got), b"first\n");
     std::io::Write::write_all(
         &mut std::fs::File::options().append(true).open(&path).unwrap(),
         b"second\n",
     )
     .unwrap();
-    assert_eq!(got.recv_timeout(HANG_GUARD).unwrap(), b"second\n");
+    assert_eq!(next(&got), b"second\n");
     drop(tail);
     let marker = path.display().to_string();
     let mut patience = crate::patience::Patience::new("the far tail to end with its tab");
@@ -110,7 +108,7 @@ fn a_far_follower_whose_link_dies_is_stale_and_leaves_no_far_tail() {
         },
     )
     .unwrap_or_else(|e| panic!("the follow: {e:#}\n{}", host.said()));
-    assert_eq!(got.recv_timeout(HANG_GUARD).unwrap(), b"seen\n");
+    assert_eq!(next(&got), b"seen\n");
     host.kill_link();
     let mut patience = crate::patience::Patience::new("the follower to hear its link go");
     while tail.state() == TailState::Following {
