@@ -573,6 +573,21 @@ connection takes none of them, so it connects while your own session holds them,
 them free when it doesn't. Only your own config files may name a
 host; a repository's `.spycrc.toml` that does is ignored with a warning.
 
+#### Remote tabs
+
+A tab whose program runs on another host (#2182) behaves as a local jarred
+tab does, with these differences. When its connection ends, for whatever
+reason, it reads `[detached]` and spyc takes it back: while spyc connects to
+the host again it reads `[reconnecting to <host>]`, and what you type waits
+for the program, in order, rather than being dropped or sent anywhere else.
+spyc keeps trying, with longer pauses up to 15 s, until the host answers or
+you close the tab. The tab reads `[jar lost]` only once the host itself says
+the jar has gone; a lost connection, however long, never ends it. A remote
+tab's jar is upgraded to the copy spyc put on its host, and a host that
+refuses an upgrade stops upgrades on that host only. `spyc --jars` lists this
+machine's jars and says how many remote tabs it reaches; `spyc --jars` on
+each host lists those.
+
 ## Quick Select — labelled overlay picker
 
 Borrowed from [WezTerm's Quick Select][wezterm-qs]. Press **`^a u`**

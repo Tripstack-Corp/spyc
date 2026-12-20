@@ -1285,6 +1285,26 @@ nothing anywhere. Each forward is named by 16 hex digits, as a local jar's
 socket is, so its token is swept, like a pane jar's, only by its socket, never
 as a gone session's.
 
+## A remote jar is gone only on its host's word
+
+<!-- SPYC-TRAP: remote-gone-on-evidence -->
+A local jar's end is judged by what this machine shows: its socket, the
+lock beside it, whether it answers. None of that says anything about a far
+jar. Its socket here is a forward that ssh owns: it goes with the master,
+stays while the far side is stopped, and accepts and closes when the link is
+down. So a connection to a forward (`remote::is_forward`: any socket in a
+directory `RemotePlace::prepare` made ready) that ends leaves the tab
+`[detached]`, never `[jar lost]`, and its token stays. The take-back that
+follows asks the host through its connection: `describe` through the forward
+and the token decide as for a restore, and a jar that doesn't answer is
+judged by `spyc-jar probe` there. Only `free` ends the tab and forgets the
+token. A host that can't be reached is connected again through its `Host`,
+after a pause that grows to 15 s; the clock paces the tries and never
+concludes anything, so a tab whose host never answers stays
+`[reconnecting to <host>]`, holding what is typed, until it is closed. Read
+`[jar lost]` off a lost forward and spyc would forget the token of a jar
+that still runs, and with it the only way back to its program.
+
 ## A jar's start is marked before the jar runs
 
 <!-- SPYC-TRAP: jar-start-marked-first -->
