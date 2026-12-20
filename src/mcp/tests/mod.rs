@@ -302,6 +302,25 @@ fn notification_is_silent() {
     assert_eq!(output, [] as [u8; 0]);
 }
 
+/// JSON-RPC answers only requests: a response the agent sends, with a null
+/// id or its own, gets nothing back (#2128).
+#[test]
+fn a_response_from_the_agent_gets_no_answer() {
+    for response in [
+        json!({"jsonrpc": "2.0", "id": null, "result": {}}),
+        json!({"jsonrpc": "2.0", "id": 4, "result": {}}),
+        json!({"jsonrpc": "2.0", "id": 5, "error": {"code": -32601, "message": "no such method"}}),
+    ] {
+        let mut output = Vec::new();
+        dispatch(&mut output, &response.to_string(), Path::new("/tmp"), None).unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&output),
+            "",
+            "{response} was answered"
+        );
+    }
+}
+
 #[test]
 fn search_paths_tool_walks_root() {
     let tmp = tempfile::tempdir().unwrap();

@@ -63,6 +63,17 @@ fn stand_in(
     seen: mpsc::Sender<String>,
     resumed: mpsc::Receiver<()>,
 ) -> std::thread::JoinHandle<Vec<String>> {
+    stand_in_of(conn, seen, resumed, false)
+}
+
+/// [`stand_in`], answering the agent's responses too when `older`, as a spyc
+/// from before #2128 does: "Method not found", with the response's id.
+fn stand_in_of(
+    conn: UnixStream,
+    seen: mpsc::Sender<String>,
+    resumed: mpsc::Receiver<()>,
+    older: bool,
+) -> std::thread::JoinHandle<Vec<String>> {
     let mut writer = conn.try_clone().expect("the stand-in's writer");
     let (heard_tx, heard_rx) = mpsc::channel::<String>();
     std::thread::spawn(move || {
@@ -86,13 +97,17 @@ fn stand_in(
             let answer = match serde_json::from_str::<Value>(&msg) {
                 Err(_) => json!({"jsonrpc": "2.0", "id": null,
                                  "error": {"code": -32700, "message": "Parse error"}}),
-                Ok(m) => {
-                    let (Some(id), Some(method)) = (m.get("id"), m.get("method")) else {
-                        continue;
-                    };
-                    json!({"jsonrpc": "2.0", "id": id,
-                           "result": {"answers": id, "method": method, "heard": heard.len()}})
-                }
+                Ok(m) => match (m.get("id"), m.get("method")) {
+                    (Some(id), Some(method)) => {
+                        json!({"jsonrpc": "2.0", "id": id,
+                               "result": {"answers": id, "method": method, "heard": heard.len()}})
+                    }
+                    (Some(id), None) if older => {
+                        json!({"jsonrpc": "2.0", "id": id,
+                               "error": {"code": -32601, "message": "Method not found: "}})
+                    }
+                    _ => continue,
+                },
             };
             let _ = send_message(&mut writer, &answer.to_string());
         }
@@ -324,5 +339,42 @@ fn a_cancelled_null_id_request_let_go_is_owed_its_late_answer_too() {
     assert!(
         after.is_none(),
         "a late answer reached the agent: {after:#?}"
+    );
+}
+
+/// #2128: a spyc from before it answers a response the agent sends with a
+/// null-id error. Sent while a call is held, that error never answers the
+/// call after it: a null-id reply answers only a request with a null id, or
+/// a line that didn't parse, and is dropped when none waits.
+#[test]
+fn an_older_spycs_null_id_answer_to_a_response_never_answers_a_waiting_call() {
+    let (proxy_side, server_side) = UnixStream::pair().unwrap();
+    let (seen_tx, seen) = mpsc::channel();
+    let (resume, resumed) = mpsc::channel();
+    let spyc = stand_in_of(server_side, seen_tx, resumed, true);
+    let (mut agent, proxy) = proxy_for(proxy_side, HANG_GUARD);
+    agent.say(&ping(1));
+    agent.say(&json!({"jsonrpc": "2.0", "id": null, "result": {}}));
+    agent.say(&ping(2));
+    wait_seen(&seen, "\"id\":2");
+    let _ = resume.send(());
+    let first = agent.hear();
+    let second = agent.hear();
+    agent.done();
+    let after = agent.hear();
+    proxy.join().expect("the proxy ends");
+    let heard = spyc.join().expect("the stand-in ends");
+    let answers = |h: &Option<Value>| {
+        h.as_ref()
+            .map(|h| (h["id"].clone(), h["result"]["answers"].clone()))
+    };
+    assert_eq!(
+        [answers(&first), answers(&second)],
+        [Some((json!(1), json!(1))), Some((json!(2), json!(2)))],
+        "each ping didn't get its own answer: {first:#?} then {second:#?}; after: {after:#?}; the spyc heard {heard:#?}"
+    );
+    assert!(
+        after.is_none(),
+        "the null-id answer reached the agent: {after:#?}"
     );
 }
