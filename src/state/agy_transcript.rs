@@ -89,16 +89,14 @@ pub fn render_transcript_doc(
         out: crate::state::TranscriptDoc::default(),
         last_was_blank: true,
         last_was_prose: false,
-        reserve: 0,
     };
-    let mut times = crate::state::transcript_times::TranscriptTimes::new(tz, theme, width);
+    let mut times = crate::state::transcript_times::TranscriptTimes::new(tz, theme);
     for record in &records {
         let hydrated = record["step_index"]
             .as_u64()
             .and_then(|step| full_records.get(&step));
         let at = record_time(record).or_else(|| hydrated.and_then(|h| h.timestamp.as_deref()));
         let first = page.out.lines.len();
-        page.reserve = times.reserve(at);
         page.push_record(record, hydrated);
         times.mark(&mut page.out, first, at);
     }
@@ -122,9 +120,6 @@ struct TranscriptPage<'a> {
     out: crate::state::TranscriptDoc,
     last_was_blank: bool,
     last_was_prose: bool,
-    /// Columns the record being pushed leaves free at the end of its
-    /// reply's first row, for its time.
-    reserve: usize,
 }
 
 impl TranscriptPage<'_> {
@@ -167,7 +162,6 @@ impl TranscriptPage<'_> {
                     raw_content,
                     self.theme,
                     self.width,
-                    self.reserve,
                 );
                 self.last_was_prose = true;
             }
@@ -1074,81 +1068,25 @@ mod tests {
         ];
         std::fs::write(&path, rows.join("\n") + "\n").unwrap();
         let toronto = jiff::tz::TimeZone::fixed(jiff::tz::Offset::from_hours(-5).unwrap());
-        let text =
-            flatten(&render_transcript_doc(&path, &Theme::default(), None, true, &toronto).lines);
+        let doc = render_transcript_doc(&path, &Theme::default(), None, true, &toronto);
         assert_eq!(
-            text,
+            doc.shown_with_times(),
             [
-                "── Fri 2026-12-18 ──",
+                "      ── Fri 2026-12-18 ──",
                 "",
-                "❯ first prompt  17:58",
+                "17:58 ❯ first prompt",
                 "",
-                "A reply.",
+                "      A reply.",
                 "",
-                "\u{2699} read_file",
-                "\u{2699} list_dir  18:01",
+                "      \u{2699} read_file",
+                "18:01 \u{2699} list_dir",
                 "",
-                "── Sat 2026-12-19 ──",
+                "      ── Sat 2026-12-19 ──",
                 "",
-                "❯ next morning  09:30",
+                "09:30 ❯ next morning",
                 "",
-                "❯ no time on this one",
+                "      ❯ no time on this one",
             ]
-            .join("\n")
-        );
-    }
-
-    /// The view wraps at its width, so a time that takes a reply's first line
-    /// past it lands on a row of its own. Here that line comes within 7
-    /// columns of the width: every line still fits, and the time ends one of
-    /// the reply's lines.
-    #[test]
-    fn a_time_keeps_a_replys_line_within_the_width_the_view_wraps_at() {
-        let width = 40;
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("transcript.jsonl");
-        let row = serde_json::json!({
-            "step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE",
-            "created_at": "2026-12-18T09:01:00Z", "content": "word ".repeat(16).trim_end(),
-        });
-        std::fs::write(&path, format!("{row}\n")).unwrap();
-        let lines = render_transcript_doc(
-            &path,
-            &Theme::default(),
-            Some(width),
-            true,
-            &jiff::tz::TimeZone::UTC,
-        )
-        .lines;
-        let text = flatten(&lines);
-        for line in &lines {
-            assert!(
-                line.width() <= width,
-                "{line} is {} columns, past {width}:\n{text}",
-                line.width()
-            );
-        }
-        assert!(
-            lines.iter().any(|l| {
-                let l = l.to_string();
-                l.starts_with("word") && l.ends_with("09:01")
-            }),
-            "the time doesn't end a line of the reply:\n{text}"
-        );
-        assert_eq!(text.matches("word").count(), 16, "{text}");
-        let reply: Vec<String> = lines
-            .iter()
-            .map(ToString::to_string)
-            .filter(|l| l.starts_with("word"))
-            .collect();
-        assert_eq!(
-            reply,
-            [
-                "word word word word word word  09:01",
-                "word word word word word word word word",
-                "word word",
-            ],
-            "the reply flows on from its shorter first row, with no row cut short"
         );
     }
 

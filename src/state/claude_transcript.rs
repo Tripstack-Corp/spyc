@@ -130,7 +130,7 @@ pub fn render_transcript_doc(
         dim_style: Style::default().fg(theme.status_suffix),
         out: crate::state::TranscriptDoc::default(),
         last_was_blank: true,
-        times: crate::state::transcript_times::TranscriptTimes::new(tz, theme, width),
+        times: crate::state::transcript_times::TranscriptTimes::new(tz, theme),
     };
 
     for record in records {
@@ -232,7 +232,6 @@ impl Page<'_> {
                         body,
                         self.theme,
                         self.width,
-                        self.times.reserve(at),
                     );
                 }
                 Some("tool_use") if self.show_tool_calls => {
@@ -466,29 +465,23 @@ mod tests {
         std::fs::write(path.path(), jsonl).unwrap();
         let toronto = jiff::tz::TimeZone::fixed(jiff::tz::Offset::from_hours(-5).unwrap());
         let theme = Theme::default();
-        let lines = render_transcript_doc(path.path(), &theme, None, true, &toronto).lines;
-        let flat: Vec<String> = lines.iter().map(ToString::to_string).collect();
-        let time = lines
-            .iter()
-            .find_map(|l| l.spans.iter().find(|s| s.content.contains("17:58")))
-            .expect("the first prompt's time");
-        assert_eq!(time.style.fg, Some(theme.status_suffix), "the time is dim");
+        let doc = render_transcript_doc(path.path(), &theme, None, true, &toronto);
         assert_eq!(
-            flat,
+            doc.shown_with_times(),
             [
-                "── Fri 2026-12-18 ──",
+                "      ── Fri 2026-12-18 ──",
                 "",
-                "❯ first prompt  17:58",
+                "17:58 ❯ first prompt",
                 "",
-                "A reply.",
-                "⚙ Edit(src/lib.rs)  18:01",
-                "  └ ok",
+                "      A reply.",
+                "18:01 ⚙ Edit(src/lib.rs)",
+                "        └ ok",
                 "",
-                "── Sat 2026-12-19 ──",
+                "      ── Sat 2026-12-19 ──",
                 "",
-                "❯ next morning  09:30",
+                "09:30 ❯ next morning",
                 "",
-                "❯ no time on this one",
+                "      ❯ no time on this one",
             ]
         );
     }
@@ -509,78 +502,6 @@ mod tests {
 
     fn reply(block: serde_json::Value) -> serde_json::Value {
         serde_json::json!({"type": "assistant", "message": {"role": "assistant", "content": [block]}})
-    }
-
-    /// The view wraps at its width, so a time that takes a line past it lands
-    /// on a row of its own. Here a prompt, a reply's first line and a tool
-    /// call's label each come within 7 columns of the width: every line still
-    /// fits, and each time ends a line of its own message.
-    #[test]
-    fn a_time_keeps_its_line_within_the_width_the_view_wraps_at() {
-        let width = 40;
-        let words = "word ".repeat(16);
-        let file = timed_transcript(&[
-            (
-                "2026-12-18T09:00:00Z",
-                serde_json::json!({"type": "user", "message": {"role": "user", "content": "ask about the wrap of a long line"}}),
-            ),
-            (
-                "2026-12-18T09:01:00Z",
-                reply(serde_json::json!({"type": "text", "text": words.trim_end()})),
-            ),
-            (
-                "2026-12-18T09:02:00Z",
-                reply(
-                    serde_json::json!({"type": "tool_use", "name": "Bash", "input": {"description": "Find where the pager wraps it"}}),
-                ),
-            ),
-        ]);
-        let lines = render_transcript_doc(
-            file.path(),
-            &Theme::default(),
-            Some(width),
-            true,
-            &jiff::tz::TimeZone::UTC,
-        )
-        .lines;
-        let flat: Vec<String> = lines.iter().map(ToString::to_string).collect();
-        for line in &lines {
-            assert!(
-                line.width() <= width,
-                "{line} is {} columns, past {width}: {flat:#?}",
-                line.width()
-            );
-        }
-        for (time, message) in [
-            ("09:00", "❯ ask"),
-            ("09:01", "word"),
-            ("09:02", "⚙ Bash(Find"),
-        ] {
-            assert!(
-                flat.iter()
-                    .any(|l| l.starts_with(message) && l.ends_with(time)),
-                "{time} doesn't end a line of the message starting {message}: {flat:#?}"
-            );
-        }
-        assert_eq!(
-            flat.join(" ").matches("word").count(),
-            16,
-            "the reply lost words: {flat:#?}"
-        );
-        let reply: Vec<&str> = flat
-            .iter()
-            .filter(|l| l.starts_with("word"))
-            .map(String::as_str)
-            .collect();
-        assert_eq!(
-            reply,
-            [
-                "word word word word word word  09:01",
-                "word word word word word word word word",
-                "word word",
-            ],
-            "the reply flows on from its shorter first row, with no row cut short"
-        );
     }
 
     /// A reply that opens with a code block, a table or a diagram shows its
@@ -604,21 +525,16 @@ mod tests {
             true,
             &jiff::tz::TimeZone::UTC,
         );
-        let flat: Vec<String> = doc.lines.iter().map(ToString::to_string).collect();
-        for (time, line) in [
-            ("09:00", "let x = 1;"),
-            ("09:01", "│ Name"),
-            ("09:02", "graph TD"),
-        ] {
+        let flat = doc.shown_with_times();
+        for row in ["09:00 let x = 1;", "09:01 │ Name", "09:02 graph TD"] {
             assert!(
-                flat.iter()
-                    .any(|l| l.starts_with(line) && l.ends_with(time)),
-                "{time} isn't on the line starting {line}: {flat:#?}"
+                flat.iter().any(|l| l.starts_with(row)),
+                "no line starts {row}: {flat:#?}"
             );
         }
         let diagram = doc.mermaid_blocks.first().expect("the diagram");
         assert!(
-            flat[diagram.line_range.start].starts_with("▣ mermaid diagram"),
+            flat[diagram.line_range.start].starts_with("      ▣ mermaid diagram"),
             "{:?}: {flat:#?}",
             diagram.line_range
         );

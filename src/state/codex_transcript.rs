@@ -235,7 +235,7 @@ pub fn render_transcript_doc(
     let mut last_was_blank = true; // suppress leading blank
     let mut seen = HashSet::new();
     let mut session = String::new();
-    let mut times = crate::state::transcript_times::TranscriptTimes::new(tz, theme, width);
+    let mut times = crate::state::transcript_times::TranscriptTimes::new(tz, theme);
 
     for line in text.lines() {
         let line = line.trim();
@@ -278,7 +278,6 @@ pub fn render_transcript_doc(
                         &msg,
                         theme,
                         width,
-                        times.reserve(val["timestamp"].as_str()),
                     );
                 }
                 RecordKind::ToolCall { name, arguments } if show_tool_calls => {

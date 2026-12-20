@@ -55,9 +55,7 @@ impl App {
             KeyCode::Char('?') => view.begin_search_backward(),
             KeyCode::Char('n') => view.search_repeat(viewport),
             KeyCode::Char('N') => view.search_repeat_opposite(viewport),
-            KeyCode::Char(':') => {
-                view.jump_buf = Some(String::new());
-            }
+            KeyCode::Char(':') => view.jump_buf = Some(String::new()),
             KeyCode::Char('[' | ']') => {
                 if let KeyCode::Char(c) = key.code {
                     self.view.pager_pending_bracket = Some(c);
@@ -295,6 +293,7 @@ impl App {
                 // borrow ends at the guard.)
                 self.toggle_scrollback_tool_calls();
             }
+            KeyCode::Char('c') if view.pane_scroll => view.toggle_times_saying_so(),
             KeyCode::Char('T') if view.pane_scroll => {
                 // Flip this scrollback between the terminal capture and the
                 // agent's transcript. Capital `T` beside lowercase `t`: both are
@@ -617,6 +616,35 @@ mod tests {
                 app.view.project().pager.is_some(),
                 "only a pane scrollback exits on a down-scroll past the end"
             );
+        });
+    }
+
+    /// **`c` in a transcript scrollback hides its time gutter and shows it
+    /// again,** saying which each time.
+    #[test]
+    fn c_toggles_a_transcript_scrollbacks_times() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let dir = tmp.path().join("work");
+            std::fs::create_dir(&dir).unwrap();
+            let mut app = App::test_app(dir);
+            let mut view =
+                crate::ui::pager::PagerView::new_styled("transcript".to_string(), fifty_lines());
+            view.mount = crate::ui::pager::Mount::LowerPane;
+            view.pane_scroll = true;
+            view.display_only.set_time(0, "09:00".to_owned());
+            app.view.project_mut().scroll_pager = Some(view);
+            app.state.active_project_mut().focus = crate::app::state::Focus::Pane;
+
+            let c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE);
+            let shown = |app: &App| {
+                let view = app.view.project().scroll_pager.as_ref().expect("the view");
+                (view.show_times, view.flash.clone())
+            };
+            app.handle_pager_motion(c, 10);
+            assert_eq!(shown(&app), (false, Some("times: off".to_owned())));
+            app.handle_pager_motion(c, 10);
+            assert_eq!(shown(&app), (true, Some("times: on".to_owned())));
         });
     }
 }

@@ -392,9 +392,25 @@ pub fn read_line_capped<R: std::io::BufRead>(
 pub struct TranscriptDoc {
     pub lines: Vec<ratatui::text::Line<'static>>,
     pub mermaid_blocks: Vec<crate::ui::markdown::MermaidBlock>,
-    /// The lines and line ends a copy of the view leaves out: its times and
-    /// date lines.
+    /// Its date lines, which a copy of the view leaves out, and the time
+    /// beside each message's first line.
     pub display_only: crate::ui::pager::DisplayOnly,
+}
+
+#[cfg(test)]
+impl TranscriptDoc {
+    /// Each line as the pager draws it with its time gutter on: the time and
+    /// a space beside a line that shows one, six blanks beside the rest.
+    pub fn shown_with_times(&self) -> Vec<String> {
+        self.lines
+            .iter()
+            .enumerate()
+            .map(|(i, line)| {
+                let time = self.display_only.time(i).unwrap_or("     ");
+                format!("{time} {line}").trim_end().to_owned()
+            })
+            .collect()
+    }
 }
 
 impl TranscriptDoc {
@@ -451,8 +467,7 @@ impl TranscriptDoc {
 /// `last_was_blank` to whether the rendered block ended on a blank
 /// line, so the caller's inter-turn spacing stays single-blank.
 /// `width` is the pager body-width hint (cells) for prose/table reflow;
-/// `None` falls back to the renderer's default; the first row leaves
-/// `reserve` columns free for the block's time. Empty bodies are a
+/// `None` falls back to the renderer's default. Empty bodies are a
 /// no-op. Shared by the claude / codex / agy transcript renderers — the
 /// only structured-conversation lines that are Markdown source (user
 /// prompts and tool calls stay plain, agent-styled).
@@ -462,7 +477,6 @@ pub fn push_agent_markdown(
     body: &str,
     theme: &crate::ui::theme::Theme,
     width: Option<usize>,
-    reserve: usize,
 ) {
     if body.is_empty() {
         return;
@@ -470,9 +484,7 @@ pub fn push_agent_markdown(
     if !*last_was_blank {
         out.lines.push(ratatui::text::Line::from(""));
     }
-    out.append(crate::ui::markdown::render_doc_reserving(
-        body, theme, width, reserve,
-    ));
+    out.append(crate::ui::markdown::render_doc(body, theme, width));
     *last_was_blank = out
         .lines
         .last()

@@ -16,7 +16,7 @@ mod scroll_search;
 mod selection;
 
 pub use construct::{build_pager_help, build_scrollback_help};
-pub use display_only::DisplayOnly;
+pub use display_only::{DisplayOnly, TIME_GUTTER_COLS};
 pub use layout::pager_inner_area;
 pub use layout::{centered_body_width, centered_col_width};
 pub use render::render;
@@ -204,6 +204,9 @@ pub struct PagerView {
     search: Search,
     /// When true, show line numbers in the gutter.
     pub show_line_numbers: bool,
+    /// When true, a view whose lines carry times (a transcript's) shows them
+    /// in a gutter left of the line numbers. `c` toggles it.
+    pub show_times: bool,
     /// When true, show whitespace markers (·, ↲, etc.).
     pub show_whitespace: bool,
     /// Columns a tab expands to (render + scroll math share this so wrap
@@ -389,8 +392,8 @@ pub struct PagerView {
     /// Drives the `o`-to-open hook (and later the inline image). See
     /// `docs/archive/MERMAID_PAGER_PLAN.md`.
     pub mermaid_blocks: Vec<crate::ui::markdown::MermaidBlock>,
-    /// The lines and line ends shown for display only, which a copy of the
-    /// text leaves out: a transcript's times and date lines.
+    /// A transcript's date lines, shown for display only and left out of a
+    /// copy of the text, and the times its gutter shows beside its lines.
     pub display_only: DisplayOnly,
     /// The unfolded rendered markdown plus its outline, retained so folding
     /// rebuilds `lines` instead of re-parsing the document. `None` for every

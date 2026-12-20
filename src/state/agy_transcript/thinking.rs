@@ -125,25 +125,13 @@ fn render(
             carried = (!text.is_empty()).then(|| (text.to_owned(), prompt.at.take()));
         }
         thought.thinking.hydrate(&mut full, |h| h.thinking);
-        // The times are worked out in `format`, after the cap: a thought with
-        // a time leaves room for one, though it may show none.
-        let reserve = if thought.thinking.at.is_some() {
-            crate::state::transcript_times::TIME_COLS
-        } else {
-            0
-        };
-        let body = crate::ui::markdown::render_doc_reserving(
-            thought.thinking.text.trim(),
-            theme,
-            width,
-            reserve,
-        );
+        let body = crate::ui::markdown::render_doc(thought.thinking.text.trim(), theme, width);
         if !body.lines.is_empty() {
             blocks.push_back((carried.take(), body, thought.thinking.at.take()));
         }
     }
     omitted |= keep_newest_lines(&mut blocks, limits.lines);
-    format(blocks, omitted, theme, width, tz)
+    format(blocks, omitted, theme, tz)
 }
 
 /// The newest `limits.steps` thoughts in the last `limits.scan_bytes` of
@@ -252,10 +240,9 @@ fn format(
     blocks: VecDeque<Block>,
     omitted: bool,
     theme: &Theme,
-    width: Option<usize>,
     tz: &jiff::tz::TimeZone,
 ) -> crate::state::TranscriptDoc {
-    let mut times = crate::state::transcript_times::TranscriptTimes::new(tz, theme, width);
+    let mut times = crate::state::transcript_times::TranscriptTimes::new(tz, theme);
     let user_style = Style::default()
         .fg(theme.prompt_prefix)
         .add_modifier(Modifier::BOLD);
@@ -379,25 +366,24 @@ mod tests {
             &[],
         );
         let toronto = jiff::tz::TimeZone::fixed(jiff::tz::Offset::from_hours(-5).unwrap());
-        let rendered = flatten(&render(&compact, &Theme::default(), None, &toronto, LIMITS).lines);
+        let doc = render(&compact, &Theme::default(), None, &toronto, LIMITS);
         assert_eq!(
-            rendered,
+            doc.shown_with_times(),
             [
-                "── Fri 2026-12-18 ──",
+                "      ── Fri 2026-12-18 ──",
                 "",
-                "❯ first prompt  17:58",
+                "17:58 ❯ first prompt",
                 "",
-                "A first thought.",
+                "      A first thought.",
                 "",
-                "A later thought.  18:01",
+                "18:01 A later thought.",
                 "",
-                "── Sat 2026-12-19 ──",
+                "      ── Sat 2026-12-19 ──",
                 "",
-                "❯ next morning  09:30",
+                "09:30 ❯ next morning",
                 "",
-                "A thought with no time.",
+                "      A thought with no time.",
             ]
-            .join("\n")
         );
     }
 

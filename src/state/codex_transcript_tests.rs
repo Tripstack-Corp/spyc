@@ -78,25 +78,21 @@ fn each_message_shows_when_it_was_written_in_local_time() {
     let path = directory.path().join("rollout.jsonl");
     std::fs::write(&path, jsonl).expect("write transcript fixture");
     let toronto = jiff::tz::TimeZone::fixed(jiff::tz::Offset::from_hours(-5).unwrap());
-    let flat: Vec<String> = render_transcript_doc(&path, &Theme::default(), None, true, &toronto)
-        .lines
-        .iter()
-        .map(ToString::to_string)
-        .collect();
+    let doc = render_transcript_doc(&path, &Theme::default(), None, true, &toronto);
     assert_eq!(
-        flat,
+        doc.shown_with_times(),
         [
-            "── Fri 2026-12-18 ──",
+            "      ── Fri 2026-12-18 ──",
             "",
-            "❯ first prompt  17:58",
+            "17:58 ❯ first prompt",
             "",
-            "A reply.",
-            "⚙ shell(ls)  18:01",
-            "  └ ok",
+            "      A reply.",
+            "18:01 ⚙ shell(ls)",
+            "        └ ok",
             "",
-            "── Sat 2026-12-19 ──",
+            "      ── Sat 2026-12-19 ──",
             "",
-            "❯ next morning  09:30",
+            "09:30 ❯ next morning",
         ]
     );
 }

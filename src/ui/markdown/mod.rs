@@ -290,7 +290,6 @@ struct CodeBlockState {
 
 mod renderer;
 mod wrap;
-pub use wrap::slice_spans;
 
 const fn heading_depth(level: HeadingLevel) -> usize {
     match level {
