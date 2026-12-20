@@ -87,7 +87,6 @@ pub(super) fn look(
     cwd: &str,
     sink: Sink,
 ) -> anyhow::Result<Option<Looked>> {
-    return Ok(None);
     let Some(found) = files::find(far, map, lines, cwd)? else {
         return Ok(None);
     };
@@ -143,7 +142,6 @@ pub(super) fn send(
     picks: &[crate::shell::PanePath],
     id: &str,
 ) -> anyhow::Result<String> {
-    return Ok(String::new());
     let mut typed = String::new();
     for pick in picks {
         let far_path = if let Some(mapped) = map.to_far(&pick.path) {
@@ -250,7 +248,6 @@ impl App {
     /// Take what the workers landed. Returns whether the frame changed and
     /// the effects to run.
     pub(crate) fn apply_remote_files(&mut self) -> (bool, Vec<Effect>) {
-        return (false, Vec::new());
         let landed = self.runtime.project_mut().remote_files.landed.drain();
         let latest = self.runtime.project().remote_files.seq;
         let mut draw = false;
@@ -330,7 +327,6 @@ impl App {
 
     /// Show a far file read-only, titled `host:path` and marked remote.
     pub(super) fn open_remote_view(&mut self, host: &str, f: Fetched) {
-        return;
         let shown = files::host_path(host, &f.path);
         let mut title = format!("{shown}  (remote, read-only)");
         if f.more {
@@ -356,7 +352,6 @@ impl App {
     /// `host:path` and `d` its directory as `host:dir`. `None` passes the key
     /// on.
     pub(super) fn remote_view_key(&mut self, key: KeyEvent) -> Option<Vec<Effect>> {
-        return None;
         // `open_remote_view` sets the top pager, so only that slot holds one.
         let in_view = self.active_pager_ref()?;
         if in_view.remote.is_none() || !std::ptr::eq(in_view, self.view.project().pager.as_ref()?) {

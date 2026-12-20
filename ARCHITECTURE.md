@@ -1346,6 +1346,24 @@ the far pids mean nothing. The agents there are wired by the host's own
 content and through symlinks as here, done by the build that knows that
 host's paths.
 
+## A remote tab's paths are its host's
+
+<!-- SPYC-TRAP: remote-path-word -->
+A remote tab's program prints its host's paths, so `gf`, `gF`, `J` and
+`^a s` act on them through the host's connection (`pane::jar::remote::files`,
+`app::remote_files`): one batched `test` per path candidate in a single far
+`sh` (the newest that is there wins, as the local scan's `exists` does), then
+a bounded `head -c` for the read-only view, and `cat` under `set -C` for a
+copy, so nothing there is written over. Each far path goes into that script
+as a bare word, so `files::word` lets through only ASCII letters, digits and
+`/._-+@%:,=`, and spyc quotes nothing. Quoting would have to match whatever
+shell the host runs. A path with anything else is refused with a message,
+never sent. The failure this guards is silent: a far path with `;`, `$(…)`
+or a glob that reached the script would run, or match, on the host, and
+nothing here would show it. A host's `map` (`[remote.hosts.<name>]`) is
+checked first: a candidate whose local checkout holds it is the local file,
+and the host isn't asked.
+
 ## A jar's start is marked before the jar runs
 
 <!-- SPYC-TRAP: jar-start-marked-first -->

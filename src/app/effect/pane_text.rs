@@ -1,6 +1,7 @@
 //! Pane-text effects: clipboard delivery and output navigation.
 use super::{PaneTextKind, PaneTextSink};
 use crate::app::App;
+use crate::app::remote_files::Sink;
 
 impl App {
     pub(in crate::app) fn execute_pane_text(&mut self, kind: PaneTextKind, then: PaneTextSink) {
@@ -64,6 +65,10 @@ impl App {
             // C-class: gf/gF. Resolve a path reference from the
             // pickable lines and navigate to it (synchronous, same
             // tick); gF also opens it in the pager at the line.
+            // A remote tab's paths are its host's: asked there, off-thread.
+            PaneTextSink::GotoFile { open_at_line }
+                if self.remote_pane_text(&lines, Sink::Goto { open_at_line }) => {}
+            PaneTextSink::JumpDefault if self.remote_pane_text(&lines, Sink::Jump) => {}
             PaneTextSink::GotoFile { open_at_line } => {
                 self.goto_file_navigate(lines, pane_cwd, open_at_line);
             }

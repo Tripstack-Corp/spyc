@@ -59,8 +59,17 @@ fn cwd_span(
 ) -> Option<ratatui::text::Span<'static>> {
     let entry = &tabs.tabs()[tabs.active_index()];
     let live = entry.live_cwd();
-    let cwd_display = crate::paths::display_tilde(&live);
-    let drift = live != entry.info.cwd;
+    // A remote tab's cwd is its host's, never `~`-shortened by this home.
+    let (cwd_display, drift) = match entry.pane.host.remote_jar() {
+        Some(jar) => (
+            crate::pane::jar::remote::files::host_path(
+                &jar.host,
+                &entry.info.cwd.display().to_string(),
+            ),
+            false,
+        ),
+        None => (crate::paths::display_tilde(&live), live != entry.info.cwd),
+    };
     let cwd_prefix = if drift { "── ↪ " } else { "── " };
     // Its own prefix and trailing space, then a dash of rule before the tags,
     // or the 12 columns a divider without tags keeps clear, whichever is more.

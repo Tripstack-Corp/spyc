@@ -146,6 +146,11 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
         "a file restored from git into the user's worktree, at the user's umask",
     ),
     (
+        "src/app/remote_files.rs",
+        "tempfile::Builder::new()",
+        "a far file's copy for `yy`, in a private temporary directory removed with its view",
+    ),
+    (
         "src/app/prompt.rs",
         "",
         "a file or directory the user names at a prompt, made where they asked at their umask",

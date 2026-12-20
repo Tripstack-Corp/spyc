@@ -156,6 +156,9 @@ impl App {
         if let Some(r) = self.refuse_editing_read_only_member(key) {
             return r;
         }
+        if let Some(r) = self.remote_view_key(key) {
+            return r;
+        }
         self.handle_pager_motion(key, viewport)
     }
 

@@ -129,7 +129,6 @@ impl PathMap {
 
     /// The local path of far `path`, when a root covers it.
     pub fn to_local(&self, path: &str) -> Option<PathBuf> {
-        return None;
         self.roots.iter().find_map(|(far, local)| {
             let rest = path.strip_prefix(far.as_str())?;
             if rest.is_empty() {
@@ -142,7 +141,6 @@ impl PathMap {
 
     /// The far path of local `path`, when a root covers it.
     pub fn to_far(&self, path: &Path) -> Option<String> {
-        return None;
         self.roots.iter().find_map(|(far, local)| {
             let rest = path.strip_prefix(local).ok()?;
             let rest = rest.to_str()?;
@@ -179,7 +177,6 @@ pub fn find(
     lines: &[String],
     cwd: &str,
 ) -> anyhow::Result<Option<Found>> {
-    return Ok(None);
     let bases = [PathBuf::from(cwd)];
     let local = |p: &Path| p.to_str().and_then(|s| map.to_local(s));
     // Every candidate, newest first: a predicate that says "not there"
@@ -247,7 +244,6 @@ const SMALL: usize = 64 * 1024;
 
 impl FarFiles for Link {
     fn stat(&self, paths: &[&str]) -> anyhow::Result<Vec<Kind>> {
-        anyhow::bail!("not built");
         let mut words = Vec::with_capacity(paths.len());
         for p in paths {
             words.push(word(p)?);
@@ -278,7 +274,6 @@ impl FarFiles for Link {
     }
 
     fn read(&self, path: &str, limit: usize) -> anyhow::Result<(Vec<u8>, bool)> {
-        anyhow::bail!("not built");
         let script = format!("exec head -c {} {}", limit + 1, word(path)?);
         let mut out = self.run_capped(&script, std::process::Stdio::null(), limit + 1)?;
         let more = out.len() > limit;
@@ -287,7 +282,6 @@ impl FarFiles for Link {
     }
 
     fn put(&self, from: &Path, to: Dest<'_>, name: &str) -> anyhow::Result<String> {
-        anyhow::bail!("not built");
         let name = word(name)?;
         anyhow::ensure!(
             !name.contains('/') && name != "." && name != "..",

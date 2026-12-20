@@ -92,6 +92,9 @@ impl App {
             self.state.flash_error("nothing selected");
             return Vec::new();
         }
+        if self.active_remote().is_some() {
+            return self.send_picks_to_remote(paths).unwrap_or_default();
+        }
         let count = paths.len();
         // The anchor is the pane's cwd at delivery, which only the executor
         // can read, so the paths travel unrendered.

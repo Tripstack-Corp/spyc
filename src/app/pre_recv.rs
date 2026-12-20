@@ -136,6 +136,9 @@ impl App {
         if self.apply_jump_defaults() {
             ctx.draw.mark(3);
         }
+        // A remote tab's file work landed (woke via `Wake::RemoteFiles`).
+        let landed = self.apply_remote_files();
+        self.take_landing(landed, ctx, terminal, foreground_exec);
         // A picker's rows landed: the switcher's closed ones (woke via
         // `Wake::ClosedRows`) or `W l`'s worktrees (`Wake::WorktreeRows`).
         if self.apply_closed_rows() | self.apply_worktree_rows() {
