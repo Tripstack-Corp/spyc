@@ -543,6 +543,7 @@ impl App {
     /// Drop project `id`, out of view, as closing it does:
     /// - its tabs' and editors' children are shut down off the loop thread,
     ///   as `^a x` shuts a tab's down, and its pager streams end;
+    /// - its tabs' SSH-agent links are removed, as a closed tab's is;
     /// - its tabs' scope claims go, and a wait one of them parked is answered;
     /// - its context file is removed, and discovery's record of the roots
     ///   rewritten without it;
@@ -552,7 +553,16 @@ impl App {
     ///   `Space j` to reopen ([`Self::closed_snapshot`]).
     pub(super) fn drop_project(&mut self, id: ProjectId) {
         let snapshot = self.closed_snapshot(id);
+        let ids: Vec<String> = self
+            .runtime
+            .every_tab_set()
+            .filter(|(p, _)| *p == id)
+            .flat_map(|(_, tabs)| tabs.tabs().iter().map(|e| e.info.id.clone()))
+            .collect();
         self.forget_project(id, "the project this agent belongs to has closed");
+        for pane_id in ids {
+            self.remove_tab_link(&pane_id);
+        }
         self.state.remember_closed(snapshot);
     }
 

@@ -1159,6 +1159,16 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "the per-tab SSH agent links",
     ),
     (
+        "src/pane/ssh_agent.rs",
+        "remove_tab_link",
+        "a closed tab's SSH agent link, its program ended",
+    ),
+    (
+        "src/pane/ssh_agent.rs",
+        "remove_gone",
+        "the SSH agent links of tabs whose jars are gone",
+    ),
+    (
         "src/proc_group/boot.rs",
         "kept",
         "the boot's start every process start counts from, kept once per boot",

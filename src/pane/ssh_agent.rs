@@ -12,9 +12,13 @@
 //! attaches, and the session's spyc, told a terminal attached, repoints its
 //! tabs' links there (`app::proc`).
 //!
-//! A link only ever names a socket of this user's, in a directory no one else
-//! can write to, and the links' directory, and the one above it, pass the
-//! jars' one ownership check (`jar::place::trusted_dir`).
+//! A link only ever names a socket of this user's, under directories no one
+//! else can write to, and the links' directory, and the one above it, pass
+//! the jars' one ownership check (`jar::place::trusted_dir`). A link's path
+//! is a socket's address, so where a tab's id would make it too long, the
+//! link is named as the tab's jar's socket is. A closed tab's link goes
+//! with it (`app::pane_tabs`), and a link whose tab's jar is gone is removed
+//! once a spyc's start settles (`app::orphan_jars`).
 
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -30,19 +34,42 @@ pub fn links_dir() -> Option<PathBuf> {
     )
 }
 
-/// The link a tab's program is given as its `SSH_AUTH_SOCK`.
+/// The link a tab's program is given as its `SSH_AUTH_SOCK`: named by the
+/// tab's id, or, where that path is longer than a socket's can be, by the
+/// first 16 hex digits of the id's SHA-256, as its jar's socket is.
 pub fn tab_link(dir: &Path, pane_id: &str) -> PathBuf {
-    dir.join(pane_id)
+    fitting(dir, pane_id, "")
 }
 
-/// The link `spyc attach NAME` points at its terminal's agent.
+/// The link `spyc attach NAME` points at its terminal's agent, its name
+/// shortened as [`tab_link`]'s is.
 pub fn session_link(dir: &Path, session: &str) -> PathBuf {
-    dir.join(format!("{session}.session"))
+    fitting(dir, session, ".session")
+}
+
+/// `dir/<name><suffix>`, or `dir/<short name><suffix>` where that isn't
+/// [`fits`].
+fn fitting(dir: &Path, name: &str, suffix: &str) -> PathBuf {
+    let link = dir.join(format!("{name}{suffix}"));
+    if fits(&link) {
+        link
+    } else {
+        dir.join(format!("{}{suffix}", super::jar::place::short_name(name)))
+    }
+}
+
+/// Whether `path` can be a socket's address: `sun_path` holds 104 bytes on
+/// macOS and 108 on Linux, the NUL among them. A link is one, as a program
+/// connects to its agent through it.
+fn fits(path: &Path) -> bool {
+    std::os::unix::net::SocketAddr::from_pathname(path).is_ok()
 }
 
 /// The agent `agent` names, checked: a socket of this user's, in a
-/// directory only its owner or root can change. Symlinks are followed, so
-/// another link of spyc's gives the agent it points at.
+/// directory none but its owner or root can change, as is every directory
+/// above it (one open to others but sticky, as `/tmp` is, aside): whoever
+/// can write in any of them could put another agent in its place. Symlinks
+/// are followed, so another link of spyc's gives the agent it points at.
 pub fn checked(agent: &Path) -> anyhow::Result<PathBuf> {
     let real = std::fs::canonicalize(agent)
         .with_context(|| format!("the SSH agent {} isn't there", agent.display()))?;
@@ -58,15 +85,16 @@ pub fn checked(agent: &Path) -> anyhow::Result<PathBuf> {
         "{} belongs to another user",
         real.display()
     );
-    let dir = real.parent().context("the agent's directory")?;
-    let dmeta = std::fs::metadata(dir).with_context(|| format!("read {}", dir.display()))?;
-    let mode = dmeta.permissions().mode();
-    let sticky = mode & 0o1000 != 0;
-    anyhow::ensure!(
-        (dmeta.uid() == me || dmeta.uid() == 0) && (mode & 0o022 == 0 || sticky),
-        "another user could replace the agent in {}",
-        dir.display()
-    );
+    for dir in real.ancestors().skip(1) {
+        let dmeta = std::fs::metadata(dir).with_context(|| format!("read {}", dir.display()))?;
+        let mode = dmeta.permissions().mode();
+        let sticky = mode & 0o1000 != 0;
+        anyhow::ensure!(
+            (dmeta.uid() == me || dmeta.uid() == 0) && (mode & 0o022 == 0 || sticky),
+            "another user could replace the agent in {}",
+            dir.display()
+        );
+    }
     Ok(real)
 }
 
@@ -94,8 +122,18 @@ pub fn prepare(dir: &Path) -> anyhow::Result<()> {
 }
 
 /// Point `link` at `agent`, already [`checked`], in one step: a program
-/// reading it sees the old agent or the new, never none.
+/// reading it sees the old agent or the new, never none. Refused where
+/// `link` is longer than a socket's path can be.
 pub fn point(link: &Path, agent: &Path) -> anyhow::Result<()> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    /// The calls of this process, each of whose temporary names is its own.
+    static CALLS: AtomicU64 = AtomicU64::new(0);
+    anyhow::ensure!(
+        fits(link),
+        "an SSH agent link at {} would be {} bytes, longer than a socket's path can be",
+        link.display(),
+        link.as_os_str().len()
+    );
     let dir = link.parent().context("the link's directory")?;
     prepare(dir)?;
     if std::fs::read_link(link).is_ok_and(|now| now == agent) {
@@ -105,11 +143,68 @@ pub fn point(link: &Path, agent: &Path) -> anyhow::Result<()> {
         .file_name()
         .context("the link's name")?
         .to_string_lossy();
-    let tmp = dir.join(format!(".{name}.{}", std::process::id()));
+    let call = CALLS.fetch_add(1, Ordering::Relaxed);
+    let tmp = dir.join(format!(".{name}.{}.{call}", std::process::id()));
     let _ = std::fs::remove_file(&tmp);
     std::os::unix::fs::symlink(agent, &tmp)
         .with_context(|| format!("link {} to {}", tmp.display(), agent.display()))?;
     std::fs::rename(&tmp, link).with_context(|| format!("move {} into place", link.display()))
+}
+
+/// Remove the link of tab `pane_id` in `dir`, its program ended. A link
+/// already gone is no error.
+pub fn remove_tab_link(dir: &Path, pane_id: &str) -> anyhow::Result<()> {
+    let link = tab_link(dir, pane_id);
+    match std::fs::remove_file(&link) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e).with_context(|| format!("remove {}", link.display())),
+    }
+}
+
+/// Remove each tab's link in `dir` whose tab is gone: a link, made over
+/// `settled` ago, whose jar `jar_gone` says is gone, given the jar's socket's
+/// name without its `.sock`. A session's link and a temporary name are kept.
+/// What was removed.
+pub fn remove_gone(
+    dir: &Path,
+    settled: std::time::Duration,
+    jar_gone: impl Fn(&str) -> bool,
+) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut removed = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') || name.ends_with(".session") {
+            continue;
+        }
+        let path = entry.path();
+        let old = path.symlink_metadata().is_ok_and(|m| {
+            m.file_type().is_symlink()
+                && m.modified()
+                    .ok()
+                    .and_then(|t| t.elapsed().ok())
+                    .is_some_and(|age| age >= settled)
+        });
+        if old && jar_gone(&jar_of(&name)) && std::fs::remove_file(&path).is_ok() {
+            removed.push(path);
+        }
+    }
+    removed
+}
+
+/// The name of the socket of the jar of the tab whose link is `name`,
+/// without its `.sock`: a link named by its tab's id ([`tab_link`]) or by
+/// that name already.
+fn jar_of(name: &str) -> String {
+    let short = name.len() == 16 && name.bytes().all(|b| b.is_ascii_hexdigit());
+    if short {
+        name.to_string()
+    } else {
+        super::jar::place::short_name(name)
+    }
 }
 
 /// The agent `link` points at, when it does and that agent is [`checked`].

@@ -47,27 +47,38 @@ pub struct Place {
 
 /// The socket of the jar named `name` in `dir` (`Place::socket`).
 fn socket_in(dir: &Path, name: &str) -> PathBuf {
+    dir.join(format!("{}.sock", short_name(name)))
+}
+
+/// The first 16 hex digits of `name`'s SHA-256: the name of the socket of
+/// the jar named `name`, without its `.sock`.
+pub fn short_name(name: &str) -> String {
     use sha2::{Digest, Sha256};
-    let id = Sha256::digest(name.as_bytes())
+    Sha256::digest(name.as_bytes())
         .iter()
         .take(8)
         .fold(String::new(), |mut s, b| {
             use std::fmt::Write as _;
             let _ = write!(s, "{b:02x}");
             s
-        });
-    dir.join(format!("{id}.sock"))
+        })
 }
 
 /// The socket of this user's jar named `name`, as [`Place::for_this_user`]
 /// names it, without readying the place.
 pub fn this_users_socket(name: &str) -> PathBuf {
+    socket_in(&this_users_sockets(), name)
+}
+
+/// The directory this user's jars' sockets are in, as
+/// [`Place::for_this_user`] names it, without readying the place.
+pub fn this_users_sockets() -> PathBuf {
     let dirs = socket_dirs(
         std::env::var_os("XDG_RUNTIME_DIR"),
         std::env::var_os("TMPDIR"),
         rustix::process::getuid().as_raw(),
     );
-    socket_in(dirs.last().map_or(Path::new("/"), PathBuf::as_path), name)
+    dirs.last().cloned().unwrap_or_else(|| PathBuf::from("/"))
 }
 
 impl Place {

@@ -546,8 +546,18 @@ impl App {
     }
 
     /// Close the active pane tab unconditionally — the shared body reached
-    /// directly for an exited tab, or after the running-tab confirm.
+    /// directly for an exited tab, or after the running-tab confirm. Its
+    /// program ends, and its SSH-agent link goes with it.
     pub(crate) fn close_active_tab_now(&mut self) {
+        if let Some(id) = self.drop_active_tab() {
+            self.remove_tab_link(&id);
+        }
+    }
+
+    /// Close the active pane tab, its program ending with it unless its jar
+    /// was severed first, as a tab moved to another session's is: the
+    /// closed tab's id.
+    pub(super) fn drop_active_tab(&mut self) -> Option<String> {
         // Capture the closing tab's scope-claim owner key *before* it's removed,
         // so we can auto-release its claims — a closed tab never holds a stale
         // one (P2). `claim_owner` is unique per tab, so this drops exactly its
@@ -590,21 +600,22 @@ impl App {
         if let Some(owner) = closing_owner {
             self.state.scope_registry.retain(|c| c.owner != owner);
         }
-        if let Some(id) = closing_id {
+        if let Some(id) = &closing_id {
             self.state
                 .active_project_mut()
                 .pane
                 .pending_images
-                .remove(&id);
+                .remove(id);
             self.state
                 .active_project_mut()
                 .pane
                 .image_capture_epochs
-                .remove(&id);
+                .remove(id);
         }
         // The closed tab may have had a stashed scrollback pager whose stream is
         // parked by id; reclaim it now that the tab is gone.
         self.prune_orphaned_pager_streams();
+        closing_id
     }
 
     /// ^a R — restart the active tab's command. Confirms first when its child is
