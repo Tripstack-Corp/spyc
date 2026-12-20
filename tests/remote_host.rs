@@ -8,7 +8,8 @@
 //! store entry spyc expects there, and the push of this build when it isn't
 //! there. The fault points: the master killed or stalled while the bootstrap
 //! asks the far side, and while a push is half sent; a store that can't be
-//! written; a far side of a target with no build. Each skips, saying why,
+//! written; a far side of a target with no build; an entry someone else could
+//! have planted or written. Each skips, saying why,
 //! where OpenSSH can't run; on CI's Linux jobs it fails instead.
 
 use std::path::{Path, PathBuf};
@@ -496,4 +497,206 @@ fn a_target_this_spyc_doesnt_carry_says_so_and_writes_nothing() {
         !far.host.remote_dir().join(".local").exists(),
         "nothing written"
     );
+}
+
+/// The build this test's `spyc-jar` says it is.
+fn this_builds_info() -> (String, String) {
+    build_info(Path::new(env!("CARGO_BIN_EXE_spyc-jar")))
+        .expect("the test's spyc-jar says its build")
+}
+
+/// Put at `at` a program that makes `ran` when it runs and says it is
+/// `build`: what someone else could plant in a store.
+fn plant(at: &Path, ran: &Path, (commit, built): &(String, String)) {
+    let _ = std::fs::remove_file(at);
+    fork_lock::write_program(
+        at,
+        format!(
+            "#!/bin/sh\n: > '{}'\necho '{commit}'\necho '{built}'\n",
+            ran.display()
+        ),
+    )
+    .unwrap_or_else(|e| panic!("plant {}: {e}", at.display()));
+}
+
+fn chmod(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+        .unwrap_or_else(|e| panic!("chmod {}: {e}", path.display()));
+}
+
+fn mode_of(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::symlink_metadata(path)
+        .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+        .permissions()
+        .mode()
+        & 0o7777
+}
+
+/// Whether the far entry holds this build's two binaries, byte for byte.
+fn holds_this_build(entry: &Path) -> bool {
+    let same =
+        |name: &str, ours: &str| std::fs::read(entry.join(name)).ok() == std::fs::read(ours).ok();
+    same("spyc-jar", env!("CARGO_BIN_EXE_spyc-jar")) && same("spyc", env!("CARGO_BIN_EXE_spyc"))
+}
+
+/// An entry others can write, its `spyc-jar` a planted program that says
+/// it is this build: spyc never runs it, makes the entry its own alone again
+/// and puts this build in it.
+#[test]
+fn a_planted_entry_others_can_write_is_never_run_and_is_replaced() {
+    let Some(far) = Far::start() else { return };
+    let first = far.connect().unwrap_or_else(|f| panic!("first: {f}"));
+    let entry = PathBuf::from(&first.entry);
+    let ran = far.host.local_dir().join("planted-ran");
+    chmod(&entry, 0o777);
+    plant(&entry.join("spyc-jar"), &ran, &this_builds_info());
+    let got = far.connect();
+    assert!(!ran.exists(), "the planted spyc-jar ran: {got:?}");
+    let again = got.unwrap_or_else(|f| panic!("again: {f}\n{}", far.host.said()));
+    assert!(again.pushed, "a lax entry's files are replaced: {again:?}");
+    assert_eq!(
+        mode_of(&entry) & 0o022,
+        0,
+        "only its user writes the entry now"
+    );
+    assert!(
+        holds_this_build(&entry),
+        "this build in {}",
+        entry.display()
+    );
+}
+
+/// A store others can write: its entry is replaced, unrun, and the store
+/// is made its user's alone.
+#[test]
+fn a_store_others_can_write_is_made_private_and_its_entry_replaced() {
+    let Some(far) = Far::start() else { return };
+    let first = far.connect().unwrap_or_else(|f| panic!("first: {f}"));
+    let entry = PathBuf::from(&first.entry);
+    let ran = far.host.local_dir().join("planted-ran");
+    chmod(&far.store(), 0o777);
+    plant(&entry.join("spyc-jar"), &ran, &this_builds_info());
+    let got = far.connect();
+    assert!(!ran.exists(), "the planted spyc-jar ran: {got:?}");
+    let again = got.unwrap_or_else(|f| panic!("again: {f}\n{}", far.host.said()));
+    assert!(again.pushed, "{again:?}");
+    assert_eq!(
+        mode_of(&far.store()) & 0o022,
+        0,
+        "only its user writes the store now"
+    );
+    assert!(
+        holds_this_build(&entry),
+        "this build in {}",
+        entry.display()
+    );
+}
+
+/// The entry's `spyc-jar` a link to a program elsewhere that says it is
+/// this build: spyc never runs it, and puts this build's file in the link's
+/// place.
+#[test]
+fn a_spyc_jar_that_is_a_link_is_never_run_and_is_replaced() {
+    let Some(far) = Far::start() else { return };
+    let first = far.connect().unwrap_or_else(|f| panic!("first: {f}"));
+    let entry = PathBuf::from(&first.entry);
+    let ran = far.host.local_dir().join("planted-ran");
+    let elsewhere = far.host.local_dir().join("elsewhere");
+    plant(&elsewhere, &ran, &this_builds_info());
+    std::fs::remove_file(entry.join("spyc-jar")).expect("take the far spyc-jar away");
+    std::os::unix::fs::symlink(&elsewhere, entry.join("spyc-jar")).expect("link it elsewhere");
+    let got = far.connect();
+    assert!(!ran.exists(), "the linked program ran: {got:?}");
+    let again = got.unwrap_or_else(|f| panic!("again: {f}\n{}", far.host.said()));
+    assert!(again.pushed, "{again:?}");
+    assert!(
+        !std::fs::symlink_metadata(entry.join("spyc-jar"))
+            .expect("the far spyc-jar")
+            .file_type()
+            .is_symlink(),
+        "the link is replaced"
+    );
+    assert!(
+        holds_this_build(&entry),
+        "this build in {}",
+        entry.display()
+    );
+}
+
+/// The entry's `spyc-jar` this build's but its `spyc` another file:
+/// spyc checks the far `spyc` too, and replaces it.
+#[test]
+fn a_far_spyc_that_isnt_this_builds_is_replaced() {
+    let Some(far) = Far::start() else { return };
+    let first = far.connect().unwrap_or_else(|f| panic!("first: {f}"));
+    let entry = PathBuf::from(&first.entry);
+    std::fs::remove_file(entry.join("spyc")).expect("take the far spyc away");
+    fork_lock::write_program(entry.join("spyc"), "#!/bin/sh\necho not spyc\n")
+        .expect("put another spyc in its place");
+    let again = far
+        .connect()
+        .unwrap_or_else(|f| panic!("again: {f}\n{}", far.host.said()));
+    assert!(again.pushed, "another spyc is replaced: {again:?}");
+    assert!(
+        holds_this_build(&entry),
+        "this build in {}",
+        entry.display()
+    );
+}
+
+/// An entry of another build is replaced without being run first.
+#[test]
+fn another_builds_entry_is_replaced_without_being_run() {
+    let Some(far) = Far::start() else { return };
+    let first = far.connect().unwrap_or_else(|f| panic!("first: {f}"));
+    let entry = PathBuf::from(&first.entry);
+    let ran = far.host.local_dir().join("other-build-ran");
+    plant(
+        &entry.join("spyc-jar"),
+        &ran,
+        &("another".to_string(), "build".to_string()),
+    );
+    let got = far.connect();
+    assert!(!ran.exists(), "another build's spyc-jar ran: {got:?}");
+    let again = got.unwrap_or_else(|f| panic!("again: {f}\n{}", far.host.said()));
+    assert!(again.pushed, "{again:?}");
+    assert!(
+        holds_this_build(&entry),
+        "this build in {}",
+        entry.display()
+    );
+}
+
+/// The entry itself a link to a directory elsewhere, holding a program that
+/// says it is this build: spyc refuses the store, saying why, and runs and
+/// writes nothing there.
+#[test]
+fn an_entry_that_is_a_link_is_refused_and_nothing_in_it_runs() {
+    let Some(far) = Far::start() else { return };
+    let first = far.connect().unwrap_or_else(|f| panic!("first: {f}"));
+    let entry = PathBuf::from(&first.entry);
+    let ran = far.host.local_dir().join("planted-ran");
+    let elsewhere = far.host.local_dir().join("elsewhere");
+    std::fs::create_dir(&elsewhere).expect("a directory elsewhere");
+    plant(&elsewhere.join("spyc-jar"), &ran, &this_builds_info());
+    fork_lock::copy_program(env!("CARGO_BIN_EXE_spyc"), elsewhere.join("spyc"))
+        .expect("a spyc beside it");
+    std::fs::remove_dir_all(&entry).expect("take the far entry away");
+    std::os::unix::fs::symlink(&elsewhere, &entry).expect("link the entry elsewhere");
+    let got = far.connect();
+    assert!(!ran.exists(), "the linked entry's spyc-jar ran: {got:?}");
+    match &got {
+        Err(failure) => assert!(
+            failure
+                .to_string()
+                .contains(&format!("{} is a link", entry.display())),
+            "names the link: {failure}"
+        ),
+        Ok(ready) => panic!("a linked entry is refused: {ready:?}"),
+    }
+    let mut there = names_in(&elsewhere);
+    there.sort();
+    assert_eq!(there, ["spyc", "spyc-jar"], "nothing written there");
 }
