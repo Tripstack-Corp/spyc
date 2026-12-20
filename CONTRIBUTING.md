@@ -416,8 +416,9 @@ clippy compiles out code behind another OS's `cfg`: Linux CI never sees
 `cfg(target_os = "macos")` code, and a Mac never sees `cfg(target_os = "linux")`
 code (`make lint-linux` checks that before a push). `make test` runs on macOS too
 (`.github/workflows/macos-test.yml`), on every version tag and on a PR that
-changes the jar or its tests: the jar's macOS-only paths are tested nowhere
-else in CI. All jobs must pass before merge. CI pins the toolchain via `rust-toolchain.toml`, so it matches your local
+changes Rust code or a Cargo file: the jar's macOS-only paths are tested
+nowhere else in CI. Its check, `Tests macOS (make test)`, reports on every
+PR, as skipped on one that changes no Rust, so it can be required. All jobs must pass before merge. CI pins the toolchain via `rust-toolchain.toml`, so it matches your local
 `make check`.
 
 **The lint job also lints the workflows themselves** (`make lint-workflows`:
