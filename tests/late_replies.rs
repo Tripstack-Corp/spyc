@@ -75,11 +75,48 @@ struct Terminal {
     dcs: bool,
     /// How long after the probe asks it answers.
     late: Duration,
-    /// It writes each late DCS or APC answer a byte at a time, 10 ms apart.
-    split: bool,
+    /// How it writes each late DCS or APC answer.
+    split: Split,
     /// It answers on time, but spyc is stopped (`SIGSTOP`) from the probe's
     /// questions until `late` has passed.
     stall: bool,
+}
+
+/// How a terminal writes a DCS or APC answer, so how spyc's reads split it.
+#[derive(Clone, Copy)]
+enum Split {
+    /// In one write.
+    Whole,
+    /// A byte at a time, 10 ms apart.
+    Bytes,
+    /// Its `ESC`, then its start and body, then the `ESC` and the `\` of its
+    /// end, `gap` apart: a busy machine's pause between a reply's reads.
+    Parts(Duration),
+}
+
+impl Split {
+    fn parts(self, answer: &[u8]) -> Vec<&[u8]> {
+        match self {
+            Self::Whole => vec![answer],
+            Self::Bytes => answer.chunks(1).collect(),
+            Self::Parts(_) => {
+                let end = answer.len() - 2;
+                vec![
+                    &answer[..1],
+                    &answer[1..end],
+                    &answer[end..=end],
+                    &answer[end + 1..],
+                ]
+            }
+        }
+    }
+
+    const fn gap(self) -> Duration {
+        match self {
+            Self::Parts(gap) => gap,
+            Self::Whole | Self::Bytes => Duration::from_millis(10),
+        }
+    }
 }
 
 impl Terminal {
@@ -221,10 +258,11 @@ impl Spyc {
                 for answer in late {
                     // A DCS or APC string, a byte at a time; a CSI answer
                     // split is crossterm's to read, not the input reader's.
-                    if terminal.split && matches!(answer, [0x1b, b'P' | b'_', ..]) {
-                        for b in answer {
-                            let _ = keys.write_all(&[*b]).and_then(|()| keys.flush());
-                            std::thread::sleep(Duration::from_millis(10));
+                    let parts = terminal.split.parts(answer);
+                    if parts.len() > 1 && matches!(answer, [0x1b, b'P' | b'_', ..]) {
+                        for part in parts {
+                            let _ = keys.write_all(part).and_then(|()| keys.flush());
+                            std::thread::sleep(terminal.split.gap());
                         }
                     } else {
                         let _ = keys.write_all(answer).and_then(|()| keys.flush());
@@ -340,7 +378,7 @@ const ON_TIME: Terminal = Terminal {
     kitty: true,
     dcs: true,
     late: Duration::ZERO,
-    split: false,
+    split: Split::Whole,
     stall: false,
 };
 
@@ -391,7 +429,7 @@ fn a_late_reply_types_no_keys() {
             kitty: true,
             dcs: true,
             late: Duration::from_millis(2500),
-            split: false,
+            split: Split::Whole,
             stall: false,
         },
     );
@@ -408,7 +446,7 @@ fn a_late_kitty_graphics_reply_types_no_keys() {
             kitty: true,
             dcs: false,
             late: Duration::from_millis(2100),
-            split: false,
+            split: Split::Whole,
             stall: false,
         },
     );
@@ -426,7 +464,26 @@ fn a_late_reply_split_across_reads_types_no_keys() {
             kitty: true,
             dcs: true,
             late: Duration::from_millis(2100),
-            split: true,
+            split: Split::Bytes,
+            stall: false,
+        },
+    );
+    only_the_typed_key(&spyc.keys_after_the_late_answers());
+}
+
+/// The same answers, late, each string's parts 450 ms apart, as a busy Mac
+/// read them (#2310): the reply is still due, so no part of it is a key,
+/// however long the next part takes within the wait for it.
+#[test]
+fn a_late_reply_whose_parts_come_far_apart_types_no_keys() {
+    let (_dir, root) = scratch();
+    let spyc = Spyc::start(
+        &root,
+        Terminal {
+            kitty: true,
+            dcs: true,
+            late: Duration::from_millis(2100),
+            split: Split::Parts(Duration::from_millis(450)),
             stall: false,
         },
     );
@@ -444,7 +501,7 @@ fn a_reply_that_waits_for_a_stalled_spyc_types_no_keys() {
             kitty: true,
             dcs: true,
             late: Duration::from_millis(2500),
-            split: false,
+            split: Split::Whole,
             stall: true,
         },
     );
@@ -461,7 +518,7 @@ fn a_reply_without_kitty_that_waits_for_a_stalled_spyc_types_no_keys() {
             kitty: false,
             dcs: true,
             late: Duration::from_millis(2500),
-            split: false,
+            split: Split::Whole,
             stall: true,
         },
     );
