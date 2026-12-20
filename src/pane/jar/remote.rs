@@ -363,12 +363,16 @@ impl Far for Link {
 
     fn reverse(&self, dir: &str, far: &str, local: &Path) -> anyhow::Result<()> {
         let (dir, far) = (word(dir)?, word(far)?);
+        // BSD `chmod` takes no `--` after its mode (it names a file `--`), so
+        // the directory must not read as an option: an absolute path never
+        // does.
+        anyhow::ensure!(dir.starts_with('/'), "{dir} isn't an absolute path");
         // A file left by an earlier forward of this spyc's, which this
         // connection hasn't made: the far sshd binds a new one only in its
         // place.
         self.run(
             &format!(
-                "umask 077 && mkdir -p -- \"{dir}\" && chmod 700 -- \"{dir}\" && rm -f -- \"{far}\""
+                "umask 077 && mkdir -p -- \"{dir}\" && chmod 700 \"{dir}\" && rm -f -- \"{far}\""
             ),
             b"",
         )?;
