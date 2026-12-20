@@ -178,6 +178,55 @@ fn masters_under(root: &Path) -> Vec<u32> {
         .collect()
 }
 
+/// `:q` with a remote tab open: once spyc has ended, so have the tab's
+/// program and its jar on the host, ended before spyc's connection there.
+#[test]
+fn quitting_spyc_ends_its_remote_tabs_on_their_host() {
+    let Some(host) = SshHost::start() else { return };
+    let (_dir, root) = scratch();
+    let spyc = Spyc::start(&root, &host);
+    spyc.wait_shown("\x1b[?2026l");
+    spyc.type_keys(b":remote connect far\r");
+    spyc.wait_shown("ready, ");
+    // The far side is this machine: the far program's pid lands here.
+    let began = root.join("began");
+    spyc.type_keys(
+        format!(
+            ":tab @far sh -c 'echo $$ > {b}.tmp && mv {b}.tmp {b}; exec cat'\r",
+            b = began.display()
+        )
+        .as_bytes(),
+    );
+    patience::until_seen(
+        "the remote tab's program to start",
+        Duration::from_millis(50),
+        || began.exists(),
+        || spyc.text(),
+    );
+    let far = host.remote_dir().display().to_string();
+    assert!(
+        !processes_naming(&far).is_empty(),
+        "premise: the tab's jar runs from the far store under {far}"
+    );
+    spyc.type_keys(b":q\r");
+    spyc.wait_shown(ENDED);
+    let program = std::fs::read_to_string(&began).expect("the far program's pid");
+    patience::until_seen(
+        "the remote tab's program and its jar to end",
+        Duration::from_millis(50),
+        || processes_naming(&far).is_empty() && !runs(program.trim()),
+        || format!("{:?}", processes_naming(&far)),
+    );
+}
+
+/// Whether the process `pid` runs.
+fn runs(pid: &str) -> bool {
+    pid.parse::<i32>()
+        .ok()
+        .and_then(rustix::process::Pid::from_raw)
+        .is_some_and(|pid| rustix::process::test_kill_process(pid).is_ok())
+}
+
 /// `:q` with a host connected: once spyc has ended, its master has too.
 #[test]
 fn quitting_spyc_ends_its_masters() {

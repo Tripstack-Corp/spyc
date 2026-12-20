@@ -714,16 +714,18 @@ pub fn nothing_runs_from(scratch: &Path) {
     }
 }
 
-/// The processes, other than this one, whose command line names a path in
-/// `dir`.
+/// The live processes, other than this one, whose command line names a
+/// path in `dir`.
 fn naming(dir: &Path) -> Vec<String> {
     let inside = format!("{}/", dir.display());
-    let me = std::process::id();
-    ps(&["-A", "-o", "pid=,args="])
+    let me = std::process::id().to_string();
+    ps(&["-A", "-ww", "-o", "pid=,stat=,args="])
         .lines()
         .filter(|line| {
             let mut fields = line.split_whitespace();
-            fields.next().and_then(|p| p.parse::<u32>().ok()) != Some(me)
+            let (pid, stat) = (fields.next(), fields.next());
+            pid != Some(me.as_str())
+                && stat.is_some_and(|s| !s.starts_with('Z'))
                 && line.contains(&inside)
         })
         .map(str::to_string)
