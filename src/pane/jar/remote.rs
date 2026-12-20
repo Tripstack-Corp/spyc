@@ -458,6 +458,15 @@ fn beside(spec: &Spec, at: RemotePlace) -> RemotePlace {
     }
 }
 
+/// Make `spec`'s jar directories, then `at`'s forwards' beside them, this
+/// user's alone: a remote tab may be the first this spyc starts or takes back.
+fn prepare(spec: &Spec, at: &RemotePlace) -> anyhow::Result<()> {
+    spec.place
+        .prepare()
+        .and_then(|()| at.prepare())
+        .context("no place here for the remote tab's forward")
+}
+
 /// A retaken tab whose jar its host says has gone: ended, nothing started.
 fn gone(jar: &RemoteJar, size: (u16, u16)) -> Jarred {
     let why = format!(
@@ -574,10 +583,7 @@ fn start(
     env: &[(String, String)],
 ) -> anyhow::Result<Jarred> {
     let place = &spec.place;
-    place
-        .prepare()
-        .and_then(|()| at.prepare())
-        .context("no place here for the remote tab's forward")?;
+    prepare(spec, at)?;
     let socket = at.socket(&spec.name);
     let forward = at.forward_of(&socket);
     let token = tokens::new()?;
@@ -660,7 +666,7 @@ pub(super) fn back(
                 let why = no_host(&jar.host);
                 return Ok(Some(stand_in(&fallback, &jar.saved(), &why, size)));
             };
-            place
+            beside(spec, place)
         };
         match asked(spec, &place, jar, size)? {
             Asked::Answer(answer) => return Ok(*answer),
@@ -708,8 +714,7 @@ fn asked(
     jar: &RemoteJar,
     size: (u16, u16),
 ) -> anyhow::Result<Asked> {
-    at.prepare()
-        .context("no place here for the remote tab's forward")?;
+    prepare(spec, at)?;
     let forward = at.forward_of(&jar.socket);
     let done = |jarred: Jarred| Ok(Asked::Answer(Box::new(Some(with_record(jar, jarred)))));
     if let Err(e) = at.far.forward(&forward, &jar.socket) {

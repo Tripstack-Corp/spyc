@@ -120,18 +120,19 @@ pub(super) fn far_env(env: &[(String, String)], far: Option<&str>) -> Vec<(Strin
 /// connection makes its own; `None` when this spyc serves no MCP.
 pub fn of_master(master: &Arc<crate::remote::ssh::Master>) -> Option<McpBack> {
     static BACKS: Mutex<Vec<(Weak<crate::remote::ssh::Master>, McpBack)>> = Mutex::new(Vec::new());
-    let local = crate::mcp::socket_path()?;
     let mut backs = BACKS.lock().unwrap_or_else(PoisonError::into_inner);
     backs.retain(|(m, _)| m.strong_count() > 0);
     let found = backs
         .iter()
         .find(|(m, _)| std::ptr::eq(m.as_ptr(), Arc::as_ptr(master)))
         .map(|(_, back)| back.clone());
-    let back = found.unwrap_or_else(|| {
-        let back = McpBack::new(local);
+    let back = if let Some(back) = found {
+        back
+    } else {
+        let back = McpBack::new(crate::mcp::socket_path()?);
         backs.push((Arc::downgrade(master), back.clone()));
         back
-    });
+    };
     drop(backs);
     Some(back)
 }

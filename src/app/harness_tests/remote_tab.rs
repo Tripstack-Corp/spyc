@@ -105,6 +105,13 @@ fn a_remote_tab_runs_on_its_host_is_taken_back_and_its_agent_reaches_spyc() {
         eventually("the connect to land", || app.apply_remote_outcomes());
         let flash = app.flash_text().unwrap_or_default().to_string();
         assert!(flash.contains("ready"), "{flash}\n{}", ssh.said());
+        // The jar's worker names this spyc's MCP socket from the state
+        // directory, which a test pins for its own thread only: the way back
+        // over this master is asked for here first, as the worker finds it.
+        let master = crate::remote::ssh::hosts()
+            .current(HOST)
+            .expect("the host's master runs");
+        assert!(crate::pane::jar::mcp_back::of_master(&master).is_some());
 
         // The far side is this machine: the test reads what the far program
         // wrote, and plays the agent there.
@@ -137,7 +144,10 @@ fn a_remote_tab_runs_on_its_host_is_taken_back_and_its_agent_reaches_spyc() {
             std::fs::read_to_string(&said).is_ok_and(|s| s.ends_with('\n'))
         });
         let line = std::fs::read_to_string(&said).unwrap();
-        let (far_sock, pane) = line.trim().split_once(' ').expect("a socket and a tab");
+        let (far_sock, pane) = line
+            .trim()
+            .split_once(' ')
+            .unwrap_or_else(|| panic!("a socket and a tab: {line:?}"));
         assert_ne!(Some(PathBuf::from(far_sock)), Some(local), "a local socket there");
         let (far_sock, pane) = (far_sock.to_string(), pane.to_string());
         let agent = std::thread::spawn(move || {
@@ -151,9 +161,7 @@ fn a_remote_tab_runs_on_its_host_is_taken_back_and_its_agent_reaches_spyc() {
 
         // The master ended: the tab's link goes with it, and the tab is taken
         // back through a new master, saying meanwhile that it is reconnecting.
-        let first = crate::remote::ssh::hosts()
-            .current(HOST)
-            .expect("the host's master runs");
+        let first = master;
         first.end();
         eventually("the tab's link to end", || {
             app.drain_pane_output();
