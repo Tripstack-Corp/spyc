@@ -120,6 +120,35 @@ mod tests {
         );
     }
 
+    /// At the fall-back, 01:30 comes twice an hour apart in Toronto: the
+    /// second is a new minute and shows its time, though the date doesn't
+    /// change. A message later in that second 01:30 shows none.
+    #[test]
+    fn a_time_an_hour_later_at_the_fall_back_still_shows() {
+        let toronto = TimeZone::get("America/Toronto").expect("the tz database's Toronto");
+        let mut times = TranscriptTimes::new(&toronto, &Theme::default());
+        let mut out = doc(&[]);
+        for (line, at) in [
+            ("edt", "2026-11-01T05:30:00Z"),
+            ("est", "2026-11-01T06:30:10Z"),
+            ("est later", "2026-11-01T06:30:50Z"),
+        ] {
+            let first = out.lines.len();
+            out.lines.push(Line::from(line));
+            times.mark(&mut out, first, Some(at));
+        }
+        assert_eq!(
+            shown(&out),
+            [
+                "── Sun 2026-11-01 ──",
+                "",
+                "edt  01:30",
+                "est  01:30",
+                "est later"
+            ]
+        );
+    }
+
     /// A date line moves the diagrams below it down with their lines.
     #[test]
     fn a_date_line_moves_the_diagrams_below_it() {
