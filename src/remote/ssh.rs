@@ -339,7 +339,7 @@ impl Master {
     }
 
     /// How the master's login went, waiting for the connect that started it
-    /// to say ([`Self::ready`]'s bound is that wait's).
+    /// to say ([`Self::wait_answering`]'s bound is that wait's).
     fn answered(&self) -> Result<(), Failure> {
         let mut answered = self.answered.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
@@ -354,7 +354,7 @@ impl Master {
     }
 
     /// Wait until the master answers on its socket, or say why it won't.
-    fn ready(&self, ssh: &Ssh) -> Result<(), Failure> {
+    fn wait_answering(&self, ssh: &Ssh) -> Result<(), Failure> {
         let until = Instant::now() + MASTER_WAIT;
         loop {
             if !self.alive() {
@@ -568,7 +568,7 @@ impl Hosts {
             return Ok(master);
         }
         let answering = Answering(&master);
-        let readied = master.ready(ssh);
+        let readied = master.wait_answering(ssh);
         master.answer(readied.clone());
         drop(answering);
         if let Err(e) = readied {

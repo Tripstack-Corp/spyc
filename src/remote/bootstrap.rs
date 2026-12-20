@@ -71,7 +71,7 @@ pub fn connect(
     sources: &(dyn Fn(Target) -> Result<Sources, Failure> + Sync),
 ) -> Result<Ready, Failure> {
     let master = hosts.master(ssh, name, alias)?;
-    let readied = ready(&master, ssh, sources);
+    let readied = ready_host(&master, ssh, sources);
     if matches!(readied, Err(Failure::Lost { .. })) && !master.alive() {
         hosts.forget(name, &master);
     }
@@ -81,7 +81,9 @@ pub fn connect(
     readied
 }
 
-fn ready(
+/// Ready the host through `master`: the bootstrap, then the push when its
+/// store lacks this build.
+fn ready_host(
     master: &Master,
     ssh: &Ssh,
     sources: &(dyn Fn(Target) -> Result<Sources, Failure> + Sync),
