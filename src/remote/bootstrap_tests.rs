@@ -135,3 +135,34 @@ fn nothing_in_an_entry_runs_before_its_hashes_match() {
         assert!(at < run, "{sha256} checked before the run: {script}");
     }
 }
+
+/// Only plain characters pass, which no shell reads: ASCII letters and
+/// digits, and `/ . _ - + , : @ =`.
+#[test]
+fn a_far_path_holding_anything_but_plain_characters_is_refused() {
+    assert_eq!(word("/home/me-2/a_b.c+d,e:f@g=h/3.0.0-ab"), Ok(()));
+    for c in [
+        '&', ';', '|', '<', '>', '(', ')', '*', '?', '[', ']', '{', '}', '#', '~', '%', '^', 'é',
+        '\t',
+    ] {
+        let path = format!("/home/a{c}b");
+        assert!(word(&path).is_err(), "{path:?}");
+    }
+}
+
+/// Every path a script names is quoted wherever the script reads it, the
+/// push's clean-up included.
+#[test]
+fn scripts_quote_every_path_they_read() {
+    let wanted = wanted();
+    for script in [found_script(&wanted), push_script(&wanted, "spyc-jar", 42)] {
+        for var in ["$s", "$r", "$e", "$t"] {
+            for (at, _) in script.match_indices(var) {
+                assert!(
+                    script[..at].ends_with('"'),
+                    "{var} unquoted at {at}: {script}"
+                );
+            }
+        }
+    }
+}

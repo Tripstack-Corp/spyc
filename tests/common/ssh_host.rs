@@ -279,8 +279,14 @@ impl SshHost {
     /// are missing, said on standard error. Fails on CI's Linux jobs instead
     /// of skipping.
     pub fn start() -> Option<Self> {
+        Self::start_far_env(&[])
+    }
+
+    /// [`Self::start`], the far side's environment also holding `vars`
+    /// (sshd's `SetEnv`), each value without a double quote.
+    pub fn start_far_env(vars: &[(&str, &str)]) -> Option<Self> {
         match find_tools() {
-            Ok(tools) => Some(Self::start_with(tools)),
+            Ok(tools) => Some(Self::start_with_far_env(tools, vars)),
             Err(missing) => match when_missing(missing, must_run_here()) {
                 Missing::Skip(why) => {
                     eprintln!("skipped, no remote host: {why}");
@@ -293,6 +299,11 @@ impl SshHost {
 
     /// A remote host run with `tools`, its connection made.
     pub fn start_with(tools: Tools) -> Self {
+        Self::start_with_far_env(tools, &[])
+    }
+
+    /// [`Self::start_with`], the far side's environment also holding `vars`.
+    pub fn start_with_far_env(tools: Tools, vars: &[(&str, &str)]) -> Self {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::Builder::new()
             .prefix("rj")
@@ -318,7 +329,16 @@ impl SshHost {
             format!("{HOST} {}", read("host_key.pub")),
         )
         .expect("write known_hosts");
-        let sshd = start_sshd(&tools, root, &said);
+        let far_env = vars.iter().fold(String::new(), |mut words, (key, value)| {
+            use std::fmt::Write as _;
+            assert!(
+                !key.contains('"') && !value.contains('"'),
+                "a far variable without a double quote: {key}={value}"
+            );
+            let _ = write!(words, " \"{key}={value}\"");
+            words
+        });
+        let sshd = start_sshd(&tools, root, &said, &far_env);
         let mut host = Self {
             tools,
             dir,
@@ -690,12 +710,13 @@ fn free_port() -> u16 {
 }
 
 /// The `sshd` of the far side, listening, and the client's configuration
-/// that reaches it, both under `root`. A port taken between its choice and
+/// that reaches it, both under `root`, the far side's environment holding
+/// `far_env`'s `SetEnv` words too. A port taken between its choice and
 /// `sshd`'s bind is chosen again.
-fn start_sshd(tools: &Tools, root: &Path, said: &Said) -> Child {
+fn start_sshd(tools: &Tools, root: &Path, said: &Said, far_env: &str) -> Child {
     loop {
         let port = free_port();
-        write_configs(root, port, &helper_paths(&tools.sshd));
+        write_configs(root, port, &helper_paths(&tools.sshd), far_env);
         let mut sshd = Command::new(&tools.sshd)
             .args(["-D", "-e", "-f"])
             .arg(root.join("sshd_config"))
@@ -761,8 +782,8 @@ fn helper_paths(sshd: &Path) -> String {
 }
 
 /// `sshd_config` and `ssh_config` under `root`, for `port`, with
-/// `helpers` (`helper_paths`).
-fn write_configs(root: &Path, port: u16, helpers: &str) {
+/// `helpers` (`helper_paths`) and `far_env` (`SetEnv` words).
+fn write_configs(root: &Path, port: u16, helpers: &str, far_env: &str) {
     let at = |name: &str| root.join(name).display().to_string();
     let sshd = format!(
         "ListenAddress 127.0.0.1\n\
@@ -778,7 +799,7 @@ fn write_configs(root: &Path, port: u16, helpers: &str) {
          AllowStreamLocalForwarding yes\n\
          StreamLocalBindUnlink yes\n\
          PermitUserRC no\n\
-         SetEnv \"HOME={home}\" \"PATH={far_bin}:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin\"\n\
+         SetEnv \"HOME={home}\" \"PATH={far_bin}:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin\"{far_env}\n\
          LogLevel VERBOSE\n\
          {helpers}",
         host_key = at("host_key"),

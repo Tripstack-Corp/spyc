@@ -49,7 +49,12 @@ struct Far {
 
 impl Far {
     fn start() -> Option<Self> {
-        let host = SshHost::start()?;
+        Self::start_far_env(&[])
+    }
+
+    /// [`Self::start`], the far side's environment also holding `vars`.
+    fn start_far_env(vars: &[(&str, &str)]) -> Option<Self> {
+        let host = SshHost::start_far_env(vars)?;
         let control = host.local_dir().join("ctl");
         std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
             .create(&control)
@@ -833,4 +838,32 @@ fn two_connects_of_one_host_at_once_both_ready_it_through_one_master() {
             far.host.said()
         );
     }
+}
+
+/// A far state directory holding a character a shell reads (`&`): spyc
+/// refuses it by name before anything runs there, and leaves alone the
+/// user's file a shell would have read part of the name as.
+#[test]
+fn a_far_path_holding_a_character_a_shell_reads_is_refused_before_anything_runs() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::Builder::new()
+        .prefix("rw")
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .expect("a directory for the far state");
+    let root = std::fs::canonicalize(dir.path()).expect("its real path");
+    let users = root.join("s");
+    fork_lock::write_file(&users, b"the user's file").expect("the user's file");
+    let state = root.join("s&x").display().to_string();
+    let Some(far) = Far::start_far_env(&[("XDG_STATE_HOME", &state)]) else {
+        return;
+    };
+    far.host.put_far("wc", "1");
+    let got = far.connect();
+    match &got {
+        Err(Failure::Other(said)) => assert!(said.contains("'&'"), "names it: {said}"),
+        other => panic!("refused: {other:?}\n{}", far.host.said()),
+    }
+    assert!(users.exists(), "the user's file is still there");
+    assert_eq!(names_in(&root), ["s"], "nothing made beside it");
 }
