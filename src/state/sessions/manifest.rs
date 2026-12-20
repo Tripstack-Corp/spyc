@@ -1308,6 +1308,58 @@ mod tests {
         assert!(running_on(others, Some(LockState::Held)));
     }
 
+    /// #2079: a live spyc of this user's whose start can't be read runs,
+    /// whatever lock a session jar going by its name left behind: a free lock
+    /// says its jar has gone, never which process ran in it, so one an
+    /// earlier spyc left says nothing of the spyc at the saved pid.
+    #[test]
+    fn a_leftover_free_lock_by_its_name_says_nothing_of_an_unconfirmed_spyc() {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        let dir = crate::pane::jar::test_dir::TestDir::new("jmf");
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let sessions = dir.path().join("s");
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&sessions)
+            .unwrap();
+        assert!(
+            crate::pane::jar::place::trusted_dir(&sessions).is_ok(),
+            "premise: the session jars' directory is one spyc reads"
+        );
+        let leftover = sessions.join("NUTMEG_CASSIA.sock");
+        std::fs::write(spyc_jar::lock::path(&leftover), b"").unwrap();
+        assert_eq!(
+            spyc_jar::lock::state(&leftover),
+            spyc_jar::lock::LockState::Free,
+            "premise: an earlier spyc's session jar left its lock, free"
+        );
+        // The session's spyc, standing in: a live process of this user's.
+        let mut spyc = std::process::Command::new("sleep")
+            .arg("600")
+            .fork_spawn()
+            .unwrap();
+        let mut m = parse_manifest(v1()).unwrap();
+        m.name = "NUTMEG_CASSIA".into();
+        m.pid = Some(spyc.id());
+        m.process_started = Some(1);
+        crate::proc_group::READ_FAILS.set(Some(rustix::io::Errno::AGAIN.raw_os_error()));
+        let saved = judged(spyc.id(), m.process_started, m.process_exact.into());
+        let running = m.running_in(&sessions, None);
+        crate::proc_group::READ_FAILS.set(None);
+        let _ = spyc.kill();
+        let _ = spyc.wait();
+        assert_eq!(
+            saved,
+            crate::proc_group::Saved::Unconfirmed,
+            "premise: the spyc is alive and this user's, its start unread"
+        );
+        assert!(
+            running,
+            "a free lock an earlier spyc left by the session's name took a live spyc whose \
+             start can't be read for gone: a restore would run the session beside itself"
+        );
+    }
+
     /// #2037: a session saved as no running spyc's is taken while the
     /// session jar going by its name holds its lock, a handover's spyc on its
     /// way, and isn't once nothing holds it, a crash's. A running spyc's is
