@@ -3,7 +3,9 @@
 //!
 //! A host's connection is a master, `ssh -N -o ControlMaster=yes`, whose
 //! control socket is `<runtime>/spyc/ssh/<hash>`, the hash of the host's
-//! name and this spyc's pid, so two spycs never share one. Every helper
+//! name and this spyc's pid, so two spycs never share one. ssh expands `%`
+//! tokens in a `ControlPath` and a `-S`, so spyc gives it that path with
+//! each `%` doubled, a runtime directory's own included. Every helper
 //! command runs through it (`ssh -S <socket>`) with [`HELPER_OPTIONS`]:
 //! `ProxyCommand=false`, so with the master gone a helper fails rather than
 //! logging in again, and no terminal, no `RemoteCommand` and none of the
@@ -25,7 +27,7 @@
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs::File;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -107,6 +109,20 @@ impl Ssh {
     }
 }
 
+/// `path` for an `ssh` that expands it, as it does a `ControlPath` and a
+/// `-S`: each `%` doubled, so ssh reads none as one of its tokens.
+fn as_ssh_path(path: &Path) -> OsString {
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    let mut bytes = Vec::with_capacity(path.as_os_str().len());
+    for &b in path.as_os_str().as_bytes() {
+        if b == b'%' {
+            bytes.push(b'%');
+        }
+        bytes.push(b);
+    }
+    OsString::from_vec(bytes)
+}
+
 /// The name of host `name`'s control socket in the spyc of `pid`: the
 /// first 8 bytes of the SHA-256 of the name's bytes then the pid's 4 bytes,
 /// little-endian, in hex.
@@ -174,7 +190,8 @@ pub const HELPER_OPTIONS: [&str; 15] = [
 /// far side (a jar's start, a probe) and the forwards it carries.
 ///
 /// `ssh` as spyc runs it (program, leading arguments, environment), the
-/// master's control socket (`None`: the ssh configuration's `ControlPath`)
+/// master's control socket (`None`: the ssh configuration's `ControlPath`),
+/// as a path, which the commands built here give ssh with each `%` doubled,
 /// and the host's alias. Its `args` end with [`HELPER_OPTIONS`], so every
 /// command built from it takes them; [`Link::command`] builds one:
 /// `ssh <args> -S <control> <alias> …`. A forward and its cancel go only
@@ -202,7 +219,7 @@ impl Link {
             };
         }
         if let Some(control) = &self.control {
-            command.arg("-S").arg(control);
+            command.arg("-S").arg(as_ssh_path(control));
         }
         command.arg(&self.alias);
         command
@@ -251,7 +268,7 @@ impl Link {
         };
         command
             .args(["-F", "/dev/null", "-S"])
-            .arg(control)
+            .arg(as_ssh_path(control))
             .args(["-O", request, flag, spec])
             .arg(&self.alias);
         Ok(command)
@@ -302,6 +319,8 @@ impl Master {
         let _ = crate::state::private::remove(&control);
         let (said, theirs) = crate::child_io::output()
             .map_err(|e| Failure::Other(format!("a file for ssh: {e}")))?;
+        let mut control_option = OsString::from("ControlPath=");
+        control_option.push(as_ssh_path(&control));
         let mut command = ssh.command();
         command
             .args(["-N", "-T", "-o", "RemoteCommand=none"])
@@ -309,7 +328,7 @@ impl Master {
             .args(["-o", "ClearAllForwardings=yes"])
             .args(["-o", "ControlMaster=yes", "-o", "ControlPersist=no"])
             .arg("-o")
-            .arg(format!("ControlPath={}", control.display()))
+            .arg(control_option)
             .arg("-o")
             .arg(format!("ServerAliveInterval={}", ssh.alive.interval_secs))
             .arg("-o")
@@ -385,7 +404,7 @@ impl Master {
         let mut command = ssh.command();
         command
             .arg("-S")
-            .arg(&self.control)
+            .arg(as_ssh_path(&self.control))
             .args(["-O", "check"])
             .arg(&self.alias)
             .stdout(Stdio::null())
