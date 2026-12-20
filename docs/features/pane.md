@@ -553,6 +553,9 @@ its own `spyc-jar` and `spyc` for that system in spyc's state directory there
   doesn't carry the host's system starts nothing there;
 - `can't write spyc's store` or `can't run there`: spyc's state directory on the host is
   read-only, or mounted `noexec`;
+- `the far side's "…" holds …, which spyc won't put in a command`: the host's `HOME`,
+  `XDG_STATE_HOME` or `XDG_RUNTIME_DIR` holds a space, a quote or another character a shell
+  reads, or a control character. Letters of any language are fine;
 - `spyc won't use its store there: … is a link` or `… is not yours`: spyc's state
   directory on the host, its `jar-bin` or the entry in it is a link or belongs to another
   user. spyc runs and writes nothing there until you remove it.
