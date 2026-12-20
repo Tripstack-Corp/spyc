@@ -128,6 +128,46 @@ fn a_start_carries_its_programs_environment() {
     );
 }
 
+/// The text after `tag` up to the end of its line, as bytes, once that line
+/// has ended.
+fn bytes_after(text: &[u8], tag: &[u8]) -> Option<Vec<u8>> {
+    let at = text.windows(tag.len()).position(|w| w == tag)? + tag.len();
+    let rest = &text[at..];
+    let end = rest.iter().position(|&b| b == b'\r' || b == b'\n')?;
+    Some(rest[..end].to_vec())
+}
+
+/// U2 (ruling 75): a start's environment is bytes, so the program gets a
+/// value that isn't UTF-8 as it was written; the pairs a start tells the jar
+/// after it are taken only when every one is UTF-8. One that isn't, and the
+/// jar holds none of them, and the start goes on.
+#[test]
+fn a_start_whose_pairs_arent_all_utf8_holds_none_and_runs_its_program() {
+    let env = b"1\0RAW=caf\xe9\0";
+    let script = "printf 'env:%s\\n' \"$RAW\"; exec cat";
+    let told = |label: &[u8]| [&env[..], b"2\0project\0p-2230\0label\0", label, b"\0"].concat();
+    let fine = started_with(&["--env"], &told(b"cafe"), &sh(script));
+    assert_eq!(
+        (described(&fine, "project"), described(&fine, "label")),
+        ("p-2230".to_string(), "cafe".to_string()),
+        "premise: a start's pairs, every one UTF-8, are held"
+    );
+    let mut jar = started_with(&["--env"], &told(b"caf\xe9"), &sh(script));
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    let seen = read_until(&mut owner, true, |s| bytes_after(&s.text, b"env:").is_some());
+    assert_eq!(
+        bytes_after(&seen.text, b"env:"),
+        Some(b"caf\xe9".to_vec()),
+        "the program's environment, its bytes as the start carried them"
+    );
+    let fields = spyc_jar::client::describe(&jar.socket).expect("describe");
+    assert!(
+        !fields.iter().any(|(k, _)| k == "project" || k == "label"),
+        "a pair that isn't UTF-8, and none of the start's pairs is held: {fields:?}"
+    );
+}
+
 /// J3: spyc reads a tab's live directory and the job in front of its program
 /// from its own process table, by the pids the jar names, and a remote jar's
 /// pids name nothing there. So the jar says them itself, read on its own

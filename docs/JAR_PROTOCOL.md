@@ -657,7 +657,11 @@ to upgrade to whatever came after (R33). Nothing else has to stay.
   for none; an exit linger of 2^64 - 1 keeps a capture's exit until an
   owner collects it), the number of the program's arguments and the
   arguments, each ended by a NUL, numbers in decimal (`spyc_jar::cli::Start`);
-  none of it on the command line, which `ps` shows. A jar reads version 1's
+  none of it on the command line, which `ps` shows. The socket and the
+  directory are bytes and need not be UTF-8; the arguments must be UTF-8, or
+  the jar refuses to start; the environment's names and values are bytes;
+  pairs that aren't UTF-8 are not taken, none of them, and the start goes on.
+  A jar reads version 1's
   flags and input as version 1 lays them out, whichever build started it.
   Version 1's flags are `--wire N`, `--ring BYTES`, `--window BYTES`,
   `--deadline-ms MS`, `--linger-ownerless-ms MS`, `--linger-ms MS`, `--env`,
