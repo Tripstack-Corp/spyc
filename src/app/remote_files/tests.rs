@@ -49,11 +49,8 @@ impl FarFiles for FarDir {
         bytes.truncate(limit);
         Ok((bytes, more))
     }
-    fn put(&self, from: &Path, to: Dest<'_>, name: &str) -> anyhow::Result<String> {
+    fn put(&self, from: &Path, id: &str, name: &str) -> anyhow::Result<String> {
         self.calls.lock().unwrap().push(format!("put {name}"));
-        let Dest::Xfer(id) = to else {
-            anyhow::bail!("not asked here");
-        };
         let dir = self.xfer.join(id);
         std::fs::create_dir_all(&dir)?;
         std::fs::copy(from, dir.join(name))?;

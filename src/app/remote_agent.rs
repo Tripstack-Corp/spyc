@@ -1,4 +1,4 @@
-//! A remote agent tab's images and transcript (#2182, slice 6), through its
+//! A remote agent tab's images and transcript (#2182), through its
 //! host's connection (`pane::jar::remote::far_files`), never this
 //! machine's files.
 //!

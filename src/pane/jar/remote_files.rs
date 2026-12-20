@@ -28,31 +28,15 @@ pub enum Kind {
     Missing,
 }
 
-/// Where [`FarFiles::put`] writes.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "no key puts into a remote tab's cwd: the far write is here, its binding is open (#2182)"
-    )
-)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Dest<'a> {
-    /// This far directory (a remote tab's cwd, for `p`).
-    Dir(&'a str),
-    /// `~/.cache/spyc/xfer/<id>/` on the far side (`^a s`), made private.
-    Xfer(&'a str),
-}
-
 /// What spyc asks of a host's files through its one connection.
 pub trait FarFiles: Send + Sync + std::fmt::Debug {
     /// What each of `paths` is, in one round trip.
     fn stat(&self, paths: &[&str]) -> anyhow::Result<Vec<Kind>>;
     /// Up to `limit` bytes of `path`, and whether there was more.
     fn read(&self, path: &str, limit: usize) -> anyhow::Result<(Vec<u8>, bool)>;
-    /// Write `from`'s bytes as `name` in `to`, never over a file already
-    /// there, and give back the far path it wrote.
-    fn put(&self, from: &Path, to: Dest<'_>, name: &str) -> anyhow::Result<String>;
+    /// Write `from`'s bytes as `name` in transfer directory `id` there
+    /// ([`write_script`]), and give back the far path it wrote.
+    fn put(&self, from: &Path, id: &str, name: &str) -> anyhow::Result<String>;
 }
 
 /// The hosts whose files spyc can reach now, by the name `[remote.hosts]`
@@ -160,6 +144,28 @@ pub fn find(
     }))
 }
 
+/// The far script that writes its standard input, `len` bytes, as `name`
+/// in `~/.cache/spyc/xfer/<id>/` there (`0700`, the file `0600`), and
+/// prints the path it wrote. spyc's one far write: it lands under a
+/// temporary name, its size checked, then is linked in, so a cut-off write
+/// leaves no file of that name, and a file already there is never written
+/// over.
+pub fn write_script(id: &str, name: &str, len: u64) -> anyhow::Result<String> {
+    let (id, name) = (word(id)?, word(name)?);
+    for part in [id, name] {
+        anyhow::ensure!(
+            !part.contains('/') && part != "." && part != "..",
+            "not a file name: {part:?}"
+        );
+    }
+    Ok(format!(
+        "umask 077 && d=\"$HOME\"/.cache/spyc/xfer/\"{id}\" && mkdir -p \"$d\" && \
+         chmod 700 \"$d\" && cd \"$d\" && t=.incoming.$ && if cat > \"$t\" && \
+         test $(($(wc -c < \"$t\"))) -eq {len} && ln \"$t\" \"{name}\"; then rm -f \"$t\" && \
+         printf \"%s\\n\" \"$PWD/{name}\"; else rm -f \"$t\"; exit 1; fi"
+    ))
+}
+
 /// Read cap for a ssh helper's small answers (a `stat`'s lines, a path).
 const SMALL: u64 = 64 * 1024;
 
@@ -203,25 +209,16 @@ impl FarFiles for Link {
         Ok((out, more))
     }
 
-    fn put(&self, from: &Path, to: Dest<'_>, name: &str) -> anyhow::Result<String> {
-        let name = word(name)?;
-        anyhow::ensure!(
-            !name.contains('/') && name != "." && name != "..",
-            "not a file name: {name:?}"
-        );
+    fn put(&self, from: &Path, id: &str, name: &str) -> anyhow::Result<String> {
         let file = std::fs::File::open(from).with_context(|| format!("open {}", from.display()))?;
-        let into = match to {
-            Dest::Dir(dir) => format!("cd \"{}\"", word(dir)?),
-            Dest::Xfer(id) => format!(
-                "umask 077 && d=\"$HOME\"/.cache/spyc/xfer/\"{}\" && mkdir -p \"$d\" && cd \"$d\"",
-                word(id)?
-            ),
-        };
-        // `set -C`: the far shell's `>` never writes over a file there.
-        let script = format!("{into} && set -C && cat > \"{name}\" && echo \"$PWD/{name}\"");
+        let len = file
+            .metadata()
+            .with_context(|| format!("read {}'s size", from.display()))?
+            .len();
+        let script = write_script(id, name, len)?;
         let out = self.run_capped(&script, file.into(), SMALL)?;
         let written = String::from_utf8_lossy(&out).trim().to_string();
-        word(&written)?;
+        word(&written).context("the far side named a path spyc won't type")?;
         Ok(written)
     }
 }

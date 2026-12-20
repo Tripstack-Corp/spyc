@@ -1,4 +1,4 @@
-//! A remote agent tab's files on its host (#2182, slice 6): what spyc reads
+//! A remote agent tab's files on its host (#2182): what spyc reads
 //! from the far side and what it puts there, all through the host's one ssh
 //! connection ([`super::remote::Link`]), never a local path.
 //!
@@ -14,10 +14,10 @@
 //!   with the tab (dropped) or the link (ssh ends), and a lost link leaves
 //!   it [`TailState::Stale`], never empty.
 //!
-//! Every far path passes [`super::remote::word`], an allow-list: a path
-//! with any other character is refused with a message, and spyc never quotes
-//! one by hand. Scripts hold no single quote and no `!`, so they read the
-//! same under any login shell.
+//! Every far path passes [`super::remote::word`] (SPYC-TRAP
+//! `remote-path-word`): a path with any other character is refused with a
+//! message. Scripts hold no single quote and no `!`, so they read the same
+//! under any login shell.
 
 use std::fmt::Debug;
 use std::io::Read;
@@ -56,7 +56,8 @@ pub trait Shell: Send + Sync + Debug {
 
 impl Shell for Link {
     fn sh(&self, script: &str, input: &[u8], cap: u64) -> anyhow::Result<Vec<u8>> {
-        self.run_capped(script, input, cap)
+        let stdin = crate::child_io::input(input).context("ssh's input")?;
+        self.run_capped(script, stdin.into(), cap)
     }
 
     fn command(&self, script: &str) -> anyhow::Result<Command> {
@@ -64,44 +65,51 @@ impl Shell for Link {
     }
 }
 
-/// The hosts spyc has a connection to, by the name `[remote.hosts]` gives
-/// them, each with how to run a script there.
-static CONNECTED: Mutex<Vec<(String, Arc<dyn Shell>)>> = Mutex::new(Vec::new());
-
-/// How spyc reaches `host` now, when it has a connection to it.
+/// How spyc reaches `host` now: through its master, when `:remote connect`
+/// reached it and the master still runs.
 pub fn connected(host: &str) -> Option<Arc<dyn Shell>> {
-    CONNECTED
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .iter()
-        .find(|(name, _)| name == host)
-        .map(|(_, shell)| Arc::clone(shell))
+    #[cfg(test)]
+    if let Some(shell) = stand_ins::find(host) {
+        return Some(shell);
+    }
+    let (link, _) = crate::remote::ssh::hosts().connected(host)?;
+    Some(Arc::new(link))
 }
 
-/// `host` is connected through `shell`, in place of any earlier connection.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "a host's ssh master (`Hosts::connected`, `Master::link`) registers its link: slice 1 of #2182"
-    )
-)]
+/// A test's hosts, each a stand-in for a master's link.
+#[cfg(test)]
+mod stand_ins {
+    use std::sync::{Arc, Mutex, PoisonError};
+
+    use super::Shell;
+
+    pub(super) static CONNECTED: Mutex<Vec<(String, Arc<dyn Shell>)>> = Mutex::new(Vec::new());
+
+    pub(super) fn find(host: &str) -> Option<Arc<dyn Shell>> {
+        CONNECTED
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .find(|(name, _)| name == host)
+            .map(|(_, shell)| Arc::clone(shell))
+    }
+}
+
+/// `host` is connected through `shell`, a test's stand-in, in place of any
+/// earlier one.
+#[cfg(test)]
 pub fn set_connected(host: &str, shell: Arc<dyn Shell>) {
-    let mut hosts = CONNECTED.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut hosts = stand_ins::CONNECTED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     hosts.retain(|(name, _)| name != host);
     hosts.push((host.to_string(), shell));
 }
 
-/// `host`'s connection has gone.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "a host's ssh master says when it ends: slice 1 of #2182"
-    )
-)]
+/// A test's stand-in for `host` has gone.
+#[cfg(test)]
 pub fn forget(host: &str) {
-    CONNECTED
+    stand_ins::CONNECTED
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .retain(|(name, _)| name != host);
@@ -109,7 +117,7 @@ pub fn forget(host: &str) {
 
 /// A name inside a far directory: a [`word`] with no `/`, not hidden.
 fn file_name(name: &str) -> anyhow::Result<&str> {
-    let name = word(name)?;
+    let name = word(name).with_context(|| format!("a far file name spyc doesn't write: {name:?}"))?;
     anyhow::ensure!(
         !name.contains('/') && !name.starts_with('.'),
         "a far file name spyc doesn't write: {name:?}"
@@ -127,18 +135,11 @@ fn printed_path(out: &[u8]) -> anyhow::Result<String> {
 }
 
 /// Put `bytes` there as `name` in `~/.cache/spyc/xfer/<id>/`, and give back
-/// its path there. Written to a temporary name, its size checked, then
-/// renamed: a cut-off push leaves no file of that name, and its temporary
-/// file is removed. The directory is `0700`, the file `0600`.
+/// its path there, through spyc's one far write ([`super::files::write_script`]).
 pub fn push(far: &dyn Shell, id: &str, name: &str, bytes: &[u8]) -> anyhow::Result<String> {
     let (id, name) = (file_name(id)?, file_name(name)?);
-    let len = bytes.len();
-    let script = format!(
-        "umask 077 && d=\"$HOME\"/.cache/spyc/xfer/{id} && mkdir -p \"$d\" && \
-         t=\"$d\"/.incoming.$$ && if cat > \"$t\" && test $(($(wc -c < \"$t\"))) -eq {len} \
-         && mv -f \"$t\" \"$d\"/{name}; then printf \"%s\\n\" \"$d\"/{name}; \
-         else rm -f \"$t\"; exit 1; fi"
-    );
+    let len = u64::try_from(bytes.len()).context("a push's size")?;
+    let script = super::files::write_script(id, name, len)?;
     let out = far
         .sh(&script, bytes, SMALL)
         .with_context(|| format!("push {name} into the far xfer directory"))?;
@@ -150,7 +151,7 @@ pub fn read(far: &dyn Shell, path: &str, cap: u64) -> anyhow::Result<Vec<u8>> {
     let path = word(path)?;
     let over = cap.saturating_add(1);
     let bytes = far
-        .sh(&format!("exec head -c {over} {path}"), b"", over)
+        .sh(&format!("exec head -c {over} \"{path}\""), b"", over)
         .with_context(|| format!("read {path} there"))?;
     anyhow::ensure!(
         (bytes.len() as u64) <= cap,
@@ -229,7 +230,7 @@ pub fn newest(far: &dyn Shell, dir: &str, suffix: &str) -> anyhow::Result<Option
     let suffix = word(suffix)?;
     let out = far
         .sh(
-            &format!("cd {dir} 2>/dev/null || exit 0; exec ls -1t"),
+            &format!("cd \"{dir}\" 2>/dev/null || exit 0; exec ls -1t"),
             b"",
             MAX_LISTING,
         )
@@ -275,7 +276,7 @@ pub fn session_transcript(
     let out = far
         .sh(
             &format!(
-                "for f in {home}/projects/*/{session}.jsonl; do \
+                "for f in \"{home}\"/projects/*/\"{session}\".jsonl; do \
                  test -f \"$f\" && printf \"%s\\n\" \"$f\"; done; exit 0"
             ),
             b"",
@@ -350,10 +351,10 @@ impl Debug for FarTail {
 /// closes, as it does when the session ends.
 fn tail_script(path: &str) -> String {
     format!(
-        "test -f {path} || {{ echo no file {path} >&2; exit 3; }}; \
-         s=$(($(wc -c < {path}))); n=$((s > {MAX_TAIL_BYTES} ? s - {MAX_TAIL_BYTES} + 1 : 1)); \
-         echo $n; exec 3<&0; {{ cat <&3; kill $$; }} >/dev/null 2>&1 & \
-         exec tail -c +$n -f {path} 0</dev/null 3<&-"
+        "test -f \"{path}\" || {{ echo no file \"{path}\" >&2; exit 3; }}; \
+         s=$(($(wc -c < \"{path}\"))); n=$((s > {MAX_TAIL_BYTES} ? s - {MAX_TAIL_BYTES} + 1 : 1)); \
+         echo $n; exec 3<&0; {{ cat <&3; kill $; }} >/dev/null 2>&1 & \
+         exec tail -c +$n -f \"{path}\" 0</dev/null 3<&-"
     )
 }
 

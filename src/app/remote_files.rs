@@ -16,7 +16,7 @@ use crossterm::event::{KeyCode, KeyEvent};
 use super::{App, Effect, Wake};
 use crate::app::effect::{PaneInput, PaneTarget};
 use crate::app::inventory_ops::{InventoryOp, YankSource};
-use crate::pane::jar::remote::files::{self, Dest, FarFiles, Found, Hosts, Kind, PathMap};
+use crate::pane::jar::remote::files::{self, FarFiles, Found, Hosts, Kind, PathMap};
 use crate::pane::pathref::PathRef;
 use crate::ui::pager::{PagerView, RemoteSource, StagedCopy};
 
@@ -217,7 +217,7 @@ pub(super) fn send(
                 .and_then(|n| n.to_str())
                 .ok_or_else(|| anyhow::anyhow!("{} has no file name", pick.path.display()))?;
             let far = far.ok_or_else(|| anyhow::anyhow!("no connection to copy to"))?;
-            far.put(&pick.path, Dest::Xfer(id), name)?
+            far.put(&pick.path, id, name)?
         };
         typed.push_str(files::word(&far_path)?);
         typed.push(' ');

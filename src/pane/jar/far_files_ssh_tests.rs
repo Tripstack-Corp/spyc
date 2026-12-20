@@ -19,13 +19,13 @@ const LOOK_AGAIN: std::time::Duration = std::time::Duration::from_millis(20);
 
 fn link(host: &SshHost) -> Link {
     let client = host.client();
-    Link {
-        program: client.program,
-        args: client.args,
-        env: client.env,
-        control: None,
-        alias: client.host.to_string(),
-    }
+    Link::helper(
+        client.program,
+        client.args,
+        client.env,
+        None,
+        client.host.to_string(),
+    )
 }
 
 /// Whether a process names `marker` on its command line; the far side is

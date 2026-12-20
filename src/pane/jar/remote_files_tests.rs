@@ -40,7 +40,7 @@ impl FarFiles for FarDir {
         bytes.truncate(limit);
         Ok((bytes, more))
     }
-    fn put(&self, _from: &Path, _to: Dest<'_>, _name: &str) -> anyhow::Result<String> {
+    fn put(&self, _from: &Path, _id: &str, _name: &str) -> anyhow::Result<String> {
         anyhow::bail!("not asked here")
     }
 }
@@ -206,8 +206,8 @@ fn a_hosts_files_are_statted_and_read_through_its_connection() {
     assert_eq!(link.read(&f, 64).unwrap(), (b"0123456789".to_vec(), false));
 }
 
-/// A local file put into the far cwd lands whole and is never written over;
-/// one put for `^a s` lands in the far user's private transfer directory.
+/// A local file put for `^a s` lands whole in the far user's private
+/// transfer directory, and is never written over.
 #[test]
 fn a_local_file_is_put_on_the_host_and_never_over_one_there() {
     use std::os::unix::fs::PermissionsExt;
@@ -217,35 +217,19 @@ fn a_local_file_is_put_on_the_host_and_never_over_one_there() {
     let here = tempfile::tempdir().unwrap();
     let from = here.path().join("notes.md");
     std::fs::write(&from, "local notes\n").unwrap();
-    let far = host.remote_dir();
-    let dir = far.display().to_string();
     let link = link(&host);
-    let put = link
-        .put(&from, Dest::Dir(&dir), "notes.md")
-        .unwrap_or_else(|e| panic!("{e:#}\n{}", host.said()));
-    assert_eq!(
-        std::fs::canonicalize(&put).unwrap(),
-        std::fs::canonicalize(far.join("notes.md")).unwrap()
-    );
-    assert_eq!(
-        std::fs::read(far.join("notes.md")).unwrap(),
-        b"local notes\n"
-    );
-    std::fs::write(&from, "changed\n").unwrap();
-    assert!(link.put(&from, Dest::Dir(&dir), "notes.md").is_err());
-    assert_eq!(
-        std::fs::read(far.join("notes.md")).unwrap(),
-        b"local notes\n"
-    );
     let sent = link
-        .put(&from, Dest::Xfer("00ff"), "notes.md")
+        .put(&from, "00ff", "notes.md")
         .unwrap_or_else(|e| panic!("{e:#}\n{}", host.said()));
     assert!(sent.ends_with("/.cache/spyc/xfer/00ff/notes.md"), "{sent}");
-    assert_eq!(std::fs::read(&sent).unwrap(), b"changed\n");
+    assert_eq!(std::fs::read(&sent).unwrap(), b"local notes\n");
+    std::fs::write(&from, "changed\n").unwrap();
+    assert!(link.put(&from, "00ff", "notes.md").is_err());
+    assert_eq!(std::fs::read(&sent).unwrap(), b"local notes\n");
     let mode = std::fs::metadata(Path::new(&sent).parent().unwrap())
         .unwrap()
         .permissions()
         .mode();
     assert_eq!(mode & 0o077, 0, "the transfer directory is open to others");
-    assert!(link.put(&from, Dest::Dir(&dir), "a b.md").is_err());
+    assert!(link.put(&from, "00ff", "a b.md").is_err());
 }

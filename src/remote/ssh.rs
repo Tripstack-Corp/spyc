@@ -224,12 +224,12 @@ impl Link {
     }
 
     /// [`Self::command`] running `script` in `/bin/sh` there. A script holds
-    /// no single quote: it goes to the far side's login shell inside one,
-    /// whichever shell that is.
+    /// no single quote and no `!`: it goes to the far side's login shell
+    /// inside single quotes, whichever shell that is, and csh reads `!` there.
     pub fn script(&self, script: &str) -> anyhow::Result<Command> {
         anyhow::ensure!(
-            !script.contains('\''),
-            "a far command with a quote: {script}"
+            !script.contains(['\'', '!']),
+            "a far command with a quote or a `!`: {script}"
         );
         let mut command = self.command();
         command.arg(format!("exec /bin/sh -c '{script}'"));
