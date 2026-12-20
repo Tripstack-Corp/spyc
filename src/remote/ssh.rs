@@ -605,7 +605,14 @@ pub fn last_line(text: &str) -> String {
 pub struct Hosts {
     masters: Mutex<HashMap<String, Arc<Master>>>,
     readied: Mutex<HashMap<String, (Link, super::Ready)>>,
+    /// How to connect each host again once its master has gone, as the
+    /// connect that readied it was made.
+    again: Mutex<HashMap<String, Again>>,
 }
+
+/// A connect to make again: it readies its host, through a new master when
+/// the old one has gone.
+pub type Again = Arc<dyn Fn() -> Result<super::Ready, Failure> + Send + Sync>;
 
 impl Hosts {
     /// The master for host `name` at `alias`, answering: the one there is
@@ -672,6 +679,36 @@ impl Hosts {
             .unwrap_or_else(PoisonError::into_inner)
             .get(name)
             .cloned()
+    }
+
+    /// Keep `again` as the way to connect host `name` again.
+    pub fn note_again(&self, name: &str, again: Again) {
+        self.again
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(name.to_string(), again);
+    }
+
+    /// Whether spyc knows how to connect host `name` again.
+    pub fn knows(&self, name: &str) -> bool {
+        self.again
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains_key(name)
+    }
+
+    /// Connect host `name` again as it was last connected, and ready it.
+    pub fn reconnect(&self, name: &str) -> Result<super::Ready, Failure> {
+        let again = self
+            .again
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(name)
+            .cloned();
+        match again {
+            Some(again) => again(),
+            None => Err(Failure::Other(format!("spyc hasn't connected {name}"))),
+        }
     }
 
     /// End `master`, and forget it when it is still `name`'s.

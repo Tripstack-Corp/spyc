@@ -111,8 +111,7 @@ pub trait Far: Send + Sync + std::fmt::Debug {
 }
 
 /// A host's connection as a remote tab needs it beyond one call: its place
-/// while the connection stands, and a new connection once it is lost. Slice
-/// 1's master builds it, once per host spyc connects (`set_host`).
+/// while the connection stands, and a new connection once it is lost.
 pub trait Host: Send + Sync {
     /// The host's place, while its connection stands.
     fn place(&self) -> Option<RemotePlace>;
@@ -121,32 +120,62 @@ pub trait Host: Send + Sync {
     fn reconnect(&self) -> anyhow::Result<RemotePlace>;
 }
 
-/// Each host spyc has connected, by its name in `[remote.hosts]`.
-static HOSTS: Mutex<Vec<(String, Arc<dyn Host>)>> = Mutex::new(Vec::new());
+/// A host as spyc's one connection to it gives it
+/// (`crate::remote::ssh::hosts`), by its name in `[remote.hosts]`.
+struct Connected(String);
 
-/// Keep `host` as the connection to the host named `name`, in place of
-/// any before it.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "a host's ssh master builds the `Link` and its `RemotePlace`: slice 1 of #2182"
-    )
-)]
-pub fn set_host(name: &str, host: Arc<dyn Host>) {
-    let mut hosts = HOSTS.lock().unwrap_or_else(PoisonError::into_inner);
-    hosts.retain(|(n, _)| n != name);
-    hosts.push((name.to_string(), host));
+impl Host for Connected {
+    fn place(&self) -> Option<RemotePlace> {
+        connected(&self.0)
+    }
+
+    fn reconnect(&self) -> anyhow::Result<RemotePlace> {
+        crate::remote::ssh::hosts()
+            .reconnect(&self.0)
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        self.place()
+            .with_context(|| format!("{} was connected again, and lost at once", self.0))
+    }
 }
 
 /// The connection to the host named `name`, when spyc has made one.
 pub fn host(name: &str) -> Option<Arc<dyn Host>> {
-    HOSTS
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .iter()
-        .find(|(n, _)| n == name)
-        .map(|(_, h)| Arc::clone(h))
+    #[cfg(test)]
+    if let Some(host) = test_hosts::find(name) {
+        return Some(host);
+    }
+    crate::remote::ssh::hosts()
+        .knows(name)
+        .then(|| Arc::new(Connected(name.to_string())) as Arc<dyn Host>)
+}
+
+/// Hosts a test stands in for spyc's connections.
+#[cfg(test)]
+mod test_hosts {
+    use super::{Arc, Host, Mutex, PoisonError};
+
+    static HOSTS: Mutex<Vec<(String, Arc<dyn Host>)>> = Mutex::new(Vec::new());
+
+    pub fn find(name: &str) -> Option<Arc<dyn Host>> {
+        HOSTS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, h)| Arc::clone(h))
+    }
+
+    pub fn set(name: &str, host: Arc<dyn Host>) {
+        let mut hosts = HOSTS.lock().unwrap_or_else(PoisonError::into_inner);
+        hosts.retain(|(n, _)| n != name);
+        hosts.push((name.to_string(), host));
+    }
+}
+
+/// Stand `host` in for spyc's connection to the host named `name`.
+#[cfg(test)]
+pub fn set_host(name: &str, host: Arc<dyn Host>) {
+    test_hosts::set(name, host);
 }
 
 /// The directories of forwards to far jars spyc has made ready
@@ -274,7 +303,10 @@ pub use crate::remote::Link;
 /// A far path as one word of a script, by spyc's one rule for far paths
 /// ([`crate::remote::word`]); the script quotes it all the same.
 fn word(path: &str) -> anyhow::Result<&str> {
-    anyhow::ensure!(!path.is_empty(), "an empty far path");
+    anyhow::ensure!(
+        !path.is_empty(),
+        "the far side's path is empty, which spyc won't put in a command"
+    );
     crate::remote::word(path).map_err(|e| anyhow::anyhow!("{e}"))?;
     Ok(path)
 }
@@ -370,29 +402,28 @@ fn gone(jar: &RemoteJar, size: (u16, u16)) -> Jarred {
 /// `spec` restoring `saved`, a remote tab's: its jar is looked for on its
 /// host, never at a local socket.
 pub(super) fn restoring(mut spec: Spec, saved: &crate::state::sessions::SavedTab) -> Spec {
-    let place = spec.remote.take().and_then(|r| r.place).or_else(|| {
-        saved
-            .remote
-            .as_ref()
-            .and_then(|r| connected(&r.host, &spec.place))
-    });
     spec.remote = Some(Box::new(Remote {
-        place,
+        place: spec.remote.take().and_then(|r| r.place),
         saved: saved.remote.clone(),
     }));
     spec
 }
 
 /// Host `host`'s place while spyc's connection to it stands
-/// (`crate::remote::ssh::hosts`), its forwards beside `place`'s jars.
-pub fn connected(host: &str, place: &super::Place) -> Option<RemotePlace> {
+/// (`crate::remote::ssh::hosts`), its forwards beside this user's jars.
+pub fn connected(host: &str) -> Option<RemotePlace> {
     let (link, ready) = crate::remote::ssh::hosts().connected(host)?;
+    let dirs = super::place::socket_dirs(
+        std::env::var_os("XDG_RUNTIME_DIR"),
+        std::env::var_os("TMPDIR"),
+        rustix::process::getuid().as_raw(),
+    );
     Some(RemotePlace {
         host: host.to_string(),
-        far: std::sync::Arc::new(link),
+        far: Arc::new(link),
         binary: ready.jar,
         sockets: ready.sockets,
-        forwards: super::place::forwards_dir(&place.dirs),
+        forwards: super::place::forwards_dir(&dirs),
     })
 }
 

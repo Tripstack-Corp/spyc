@@ -20,10 +20,47 @@ pub mod target;
 
 use std::fmt;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 pub use bootstrap::{Ready, Sources, connect, word};
 pub use ssh::{Alive, ForwardRequest, ForwardSpec, HELPER_OPTIONS, Hosts, Link, Ssh};
 pub use target::Target;
+
+/// Where this build's binaries for a target are, for a push.
+pub type SourcesOf = Arc<dyn Fn(Target) -> Result<Sources, Failure> + Send + Sync>;
+
+/// How spyc connects a host: `ssh` as it runs it, and where this build's
+/// binaries for the host's target are.
+#[derive(Clone)]
+pub struct Via {
+    pub ssh: Ssh,
+    pub sources: SourcesOf,
+}
+
+impl Via {
+    /// spyc's own: `ssh` as the user runs it, and the binaries this spyc
+    /// carries ([`binaries::for_target`]).
+    pub fn system() -> Self {
+        Self {
+            ssh: Ssh::system(Ssh::this_users_control_dir()),
+            sources: Arc::new(binaries::for_target),
+        }
+    }
+
+    /// Connect host `name` at `alias` and ready it ([`connect`]). A host
+    /// readied is kept in `hosts` with how it was connected, so a remote tab
+    /// that loses it can connect it again ([`Hosts::reconnect`]).
+    pub fn connect(self, hosts: &'static Hosts, name: &str, alias: &str) -> Result<Ready, Failure> {
+        let (host, at) = (name.to_string(), alias.to_string());
+        let again: ssh::Again =
+            Arc::new(move || connect(hosts, &self.ssh, &host, &at, &*self.sources));
+        let readied = again();
+        if readied.is_ok() {
+            hosts.note_again(name, again);
+        }
+        readied
+    }
+}
 
 /// Why a host couldn't be readied, as the user is told.
 #[derive(Debug, Clone, PartialEq, Eq)]

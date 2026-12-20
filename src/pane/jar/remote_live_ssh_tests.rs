@@ -1,5 +1,5 @@
 //! A live remote tab on a real OpenSSH host (`tests/common/ssh_host.rs`,
-//! #2182 slice 3), through each way its link fails: the far `sshd` killed
+//! #2182), through each way its link fails: the far `sshd` killed
 //! mid-output, stopped (a half-open link), and this side's master killed.
 //! Each checks the tab's end, what was typed while its host was connected
 //! again, and the take-back of the same program by its token and instance.

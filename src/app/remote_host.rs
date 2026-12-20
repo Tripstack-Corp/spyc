@@ -11,7 +11,7 @@
 
 use super::landing::spawn_worker;
 use super::{App, Effect, Wake};
-use crate::remote::{Failure, Ready, Ssh};
+use crate::remote::{Failure, Ready, Via};
 
 /// A connect for the executor to start: the host's name and ssh alias.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,19 +80,17 @@ impl App {
             .remote_results
             .sender(self.runtime.pane_wake_tx.clone(), Wake::Remote);
         let cooking = self.start_cooking();
+        let via = self.runtime.project().remote_via.clone();
         let RemoteConnect { name, alias } = op;
         let stopped = name.clone();
         spawn_worker(
             sender,
             move || {
                 let _cooking = cooking;
-                let ssh = Ssh::system(Ssh::this_users_control_dir());
-                let outcome = crate::remote::connect(
+                let outcome = via.unwrap_or_else(Via::system).connect(
                     crate::remote::ssh::hosts(),
-                    &ssh,
                     &name,
                     &alias,
-                    &crate::remote::binaries::for_target,
                 );
                 RemoteLanded { name, outcome }
             },

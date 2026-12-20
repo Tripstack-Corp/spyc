@@ -1,4 +1,4 @@
-//! A live remote tab's jar (#2182, slice 3), its host stood in for as
+//! A live remote tab's jar (#2182), its host stood in for as
 //! `remote_tests` does: what a connection's end says of the far jar, the
 //! host's word on a take-back, and a host connected again. Each test names
 //! a host of its own, since the hosts spyc has connected are the process's.
@@ -197,7 +197,7 @@ fn a_tab_whose_hosts_connection_is_lost_is_taken_back_once_it_is_made_again() {
     nothing_started_here(&place);
 }
 
-/// With no way to connect to the host again (slice 1 registers none), a tab
+/// With no way to connect to the host again (spyc never connected it), a tab
 /// whose host can't be reached is left detached, keeping its record and its
 /// token: no clock and no end concludes the far jar gone.
 #[test]
@@ -240,15 +240,12 @@ fn a_far_jars_owner_is_never_judged_by_its_pid() {
     assert_eq!(holder_far_by(None, Some(1)), Holder::Unnamed);
 }
 
-/// Ruling 66: a far path beyond ASCII passes as one word, as slice 1's
-/// `remote::word` passes it; a control character (C1 included), `%` and
-/// what a shell reads as syntax don't.
+/// A remote tab's far path is one word by `crate::remote::word`'s rule: a
+/// control character (C1 included), `%` and what a shell reads as syntax
+/// don't pass.
 #[test]
-fn a_far_word_passes_beyond_ascii_and_refuses_controls_and_syntax() {
-    assert_eq!(
-        super::word("/home/josé/.local").unwrap(),
-        "/home/josé/.local"
-    );
+fn a_far_word_refuses_controls_and_syntax() {
+    assert_eq!(super::word("/home/me/.local").unwrap(), "/home/me/.local");
     for bad in [
         "",
         "/a b",

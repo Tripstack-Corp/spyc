@@ -31,6 +31,9 @@ pub(super) struct ProjectRuntime {
     /// The hosts this project is connecting now, by name: one connect a
     /// host at a time.
     pub(super) remote_connecting: std::collections::HashSet<String>,
+    /// How this project's `:remote connect` reaches a host; `None` is
+    /// spyc's own (`crate::remote::Via::system`), a test's harness otherwise.
+    pub(super) remote_via: Option<crate::remote::Via>,
     /// Top-area overlay subprocess (`V`/`D`/`;`) — a `PtyHost`. The LEFT
     /// column's (or single / no-split / full-frame `;cmd`) editor / `$PAGER`.
     pub(super) top_overlay: Option<Pane>,
