@@ -1822,7 +1822,13 @@ setting alike: nothing decides what a build does by its version
   again, and one a spyc has taken since (a taker that has saved the session
   as its own) is owned, not offered. The pop-up says the programs still run
   only when no jar it names says its program has ended, and names each such
-  one as ended (#2050).
+  one as ended (#2050). A jar a restore left alone because it didn't answer,
+  kept saved for a later restore as the restore says, is held by the spyc
+  that restored (#2239): kept in its runtime, never offered by its look and
+  answered as held to `spyc/holds`, so the look of a spyc started meanwhile
+  keeps it too wherever the record that keeps it names that spyc, as a
+  take-over's does. No saved field records it: once that spyc has gone the
+  record's later `spyc -r` takes the jar back.
 - **A session a handover gives is its taker's at once** (#2037). `^d` and
   `:upgrade` start, or keep, the session jar going by the session's name
   before they let any jar go, and its lock is held while its spyc runs. So
