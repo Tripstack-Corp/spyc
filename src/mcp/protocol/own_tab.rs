@@ -123,8 +123,6 @@ pub(in crate::mcp) fn gate(
     pane: &RemotePane,
     cwd: impl FnOnce() -> Option<String>,
 ) -> Gate {
-    let _ = (pane, cwd);
-    return Gate::Pass(params.clone());
     let name = params["name"].as_str().unwrap_or_default();
     let host = &pane.host;
     if WORKTREE_TOOLS.contains(&name) {
@@ -207,8 +205,6 @@ pub(super) fn tools_call(
 /// An answer's frame `body` with each local path under a mapped root, in a
 /// tool's JSON result, given as the host's.
 pub(in crate::mcp) fn translated_back(body: &str, map: &PathMap) -> String {
-    let _ = map;
-    return body.to_string();
     let Ok(mut frame) = serde_json::from_str::<Value>(body) else {
         return body.to_string();
     };
