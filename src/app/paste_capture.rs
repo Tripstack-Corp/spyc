@@ -58,7 +58,7 @@ pub fn capture(snap: PasteSnapshot, key: KeyEvent) -> Capture {
         .any(|k| k.code == key.code && k.modifiers == key.modifiers);
     match (paste, snap.remote, snap.enabled) {
         (false, _, _) | (true, false, false) => Capture::None,
-        (true, true, _) => Capture::Alongside,
+        (true, true, _) => Capture::Instead,
         (true, false, true) => Capture::Alongside,
     }
 }

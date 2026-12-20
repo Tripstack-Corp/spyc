@@ -59,9 +59,6 @@ pub fn far_paste(
     op: ClipboardCaptureOp,
     read: Result<Option<ClipboardImage>, String>,
 ) -> ImageOutcome {
-    if op.tab_id.is_empty() || true {
-        return ImageOutcome::NothingCaptured;
-    }
     let Some(host) = op.far else {
         return ImageOutcome::NothingCaptured;
     };
@@ -100,9 +97,8 @@ pub fn far_paste(
 /// Index the far transcript of `op`'s tab on `host`. Runs on the detached
 /// worker.
 pub fn index_far_transcript(op: TranscriptIndexOp, host: &str) -> ImageOutcome {
-    let path = far_transcript_copy(&op, host)
-        .and_then(|_| Err::<std::path::PathBuf, _>(anyhow::anyhow!("unbuilt")))
-        .map_err(|e: anyhow::Error| format!("{}: {e:#}", op.agent_name));
+    let path =
+        far_transcript_copy(&op, host).map_err(|e| format!("{}: {host}: {e:#}", op.agent_name));
     let images = path.as_ref().map_or_else(
         |_| Vec::new(),
         |p| crate::state::transcript_images::index(p),
@@ -189,9 +185,7 @@ impl FarHud {
         host: &str,
         wake: impl Fn() + Send + 'static,
     ) -> Result<Self, Availability> {
-        let far = far_files::connected(host)
-            .filter(|_| false)
-            .ok_or(Availability::WatchFailed)?;
+        let far = far_files::connected(host).ok_or(Availability::WatchFailed)?;
         let homes = far_files::homes(&*far).map_err(|_| Availability::Unreadable)?;
         let path = far_files::session_transcript(&*far, &homes.claude, &binding.session_id)
             .map_err(|_| Availability::Unreadable)?
@@ -277,9 +271,6 @@ impl App {
     /// the tab's unsent ones. Only into the tab the user is in: one they left
     /// meanwhile, or another project's, keeps the image and is told the path.
     pub(super) fn land_far_paste(&mut self, origin: ProjectId, pushed: Pushed) -> Vec<Effect> {
-        if pushed.tab_id.is_empty() || true {
-            return Vec::new();
-        }
         let Pushed {
             tab_id,
             epoch,

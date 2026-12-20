@@ -18,10 +18,6 @@
 //! with any other character is refused with a message, and spyc never quotes
 //! one by hand. Scripts hold no single quote and no `!`, so they read the
 //! same under any login shell.
-#![expect(
-    dead_code,
-    reason = "the app's remote agent tabs call it: feat(app) of #2182 slice 6"
-)]
 
 use std::fmt::Debug;
 use std::io::Read;

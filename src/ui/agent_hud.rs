@@ -264,7 +264,7 @@ pub fn lines(
         }
     }
     let mut lines = grid(rows, measured, usize::from(width), first_column_width());
-    if view.availability == Some(Availability::Stale) && false {
+    if view.availability == Some(Availability::Stale) {
         // A remote agent whose link went: its last metrics, dimmed and said
         // stale, never an empty strip.
         for span in lines.iter_mut().flat_map(|line| line.spans.iter_mut()) {
