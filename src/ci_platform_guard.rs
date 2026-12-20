@@ -199,35 +199,205 @@ fn the_jar_tests_run_on_macos_in_ci() {
         found.iter().map(|(p, _)| p).collect::<Vec<_>>()
     );
     let (path, src) = &found[0];
-    assert!(
-        src.lines().any(|l| l.trim() == "tags: [\"v*\"]"),
-        "{}: on every version tag",
-        path.display()
-    );
-    assert!(
-        src.lines().any(|l| l.trim() == "workflow_dispatch:"),
-        "{}: by hand",
-        path.display()
-    );
-    assert!(
-        runs_on_every_pull_request(src),
-        "{}: starts on every PR, so its required check reports on each",
-        path.display()
-    );
+    let faults = macos_test_faults(src);
+    assert!(faults.is_empty(), "{}: {faults:#?}", path.display());
+}
+
+/// What is wrong with `src`, the workflow that runs `make test` on macOS:
+/// each way it misses a version tag, a run by hand, a PR, or a change to the
+/// jar. Empty when it has none.
+fn macos_test_faults(src: &str) -> Vec<String> {
+    let mut faults = Vec::new();
+    if !src.lines().any(|l| l.trim() == "tags: [\"v*\"]") {
+        faults.push("runs on no version tag".to_string());
+    }
+    if !src.lines().any(|l| l.trim() == "workflow_dispatch:") {
+        faults.push("can't be run by hand".to_string());
+    }
+    if !runs_on_every_pull_request(src) {
+        faults.push("doesn't start on every PR, so its required check can hold one".to_string());
+    }
     let paths = macos_test_paths(src);
-    assert!(
-        !paths.is_empty(),
-        "{}: names the paths a PR must change to run the tests in `MACOS_TEST_PATHS: |`",
-        path.display()
-    );
+    if paths.is_empty() {
+        faults.push("names no paths in `MACOS_TEST_PATHS: |`".to_string());
+    }
     let missed: Vec<String> = jar_changes()
         .into_iter()
         .filter(|change| !paths.iter().any(|p| glob(p, change)))
         .collect();
+    if !missed.is_empty() {
+        faults.push(format!(
+            "a PR changing these runs no macOS test: {missed:?} (paths {paths:?})"
+        ));
+    }
+    faults
+}
+
+/// The workflow that runs `make test` on macOS, as read from the tree.
+fn macos_workflow() -> String {
+    std::fs::read_to_string(repo().join(".github/workflows/macos-test.yml"))
+        .expect("read macos-test.yml")
+}
+
+/// `src` with the first `from` made `to`, which it must have.
+fn edited(src: &str, from: &str, to: &str) -> String {
+    assert!(src.contains(from), "premise: the workflow has {from:?}");
+    src.replacen(from, to, 1)
+}
+
+/// A `**` not next to a `/` stays within a directory in git's `:(glob)`, the
+/// matching the workflow's `changes` step does, so a list of `**.rs` runs no
+/// test on a change to the jar's nested Rust files, and the guard says so.
+#[test]
+fn a_double_star_off_a_slash_covers_no_nested_rust_file() {
+    let src = macos_workflow();
     assert!(
-        missed.is_empty(),
-        "{}: a PR changing these runs no macOS test: {missed:?} (paths {paths:?})",
-        path.display()
+        macos_test_faults(&src).is_empty(),
+        "premise: the shipped list passes"
+    );
+    let star_star = edited(&src, "        *.rs\n        **/*.rs\n", "        **.rs\n");
+    let faults = macos_test_faults(&star_star);
+    assert!(
+        faults
+            .iter()
+            .any(|f| f.contains("crates/spyc-jar/src/jar/accept.rs")),
+        "{faults:#?}"
+    );
+}
+
+/// A filter under `pull_request:`, of event types or of branches, stops the
+/// workflow starting on some PRs, so its required check never reports there.
+#[test]
+fn a_filter_under_pull_request_is_a_fault() {
+    let src = macos_workflow();
+    for filter in [
+        "    types: [opened, reopened]\n",
+        "    branches: [main]\n",
+        "    branches-ignore: [\"release/**\"]\n",
+    ] {
+        let filtered = edited(
+            &src,
+            "  pull_request:\n",
+            &format!("  pull_request:\n{filter}"),
+        );
+        assert!(!macos_test_faults(&filtered).is_empty(), "{filter}");
+    }
+}
+
+/// The `changes` step reads each line of `MACOS_TEST_PATHS` whole, so a
+/// trailing space is part of its pathspec and matches no file: each line of
+/// the list, given one, is a fault.
+#[test]
+fn a_trailing_space_on_a_path_is_a_fault() {
+    let src = macos_workflow();
+    let paths = macos_test_paths(&src);
+    assert!(paths.len() > 3, "premise: the list is read ({paths:?})");
+    for path in &paths {
+        let line = format!("        {path}\n");
+        let spaced = edited(&src, &line, &format!("        {path} \n"));
+        assert!(
+            !macos_test_faults(&spaced).is_empty(),
+            "{path:?} with a trailing space"
+        );
+    }
+}
+
+/// Each path pattern matches the files a `git diff --name-only` with its
+/// `:(glob)` pathspec lists, as the workflow's `changes` step runs it, over a
+/// scratch repo whose one commit adds jar-like paths.
+#[test]
+fn a_path_matches_as_the_steps_git_diff_matches_it() {
+    let files = [
+        "build.rs",
+        "lib.rs.orig",
+        "tools.rs/notes.txt",
+        "Cargo.toml",
+        "Cargo.lock",
+        "src/lib.rs",
+        "src/pane/jarless.rs",
+        "src/pane/jar/take.rs",
+        "crates/spyc-jar/Cargo.toml",
+        "crates/spyc-jar/src/jar/accept.rs",
+        "tests/jar_attach.rs",
+        "tests/jar_process/upgrade.rs",
+        ".github/workflows/macos-test.yml",
+    ];
+    let patterns = [
+        "*.rs",
+        "**.rs",
+        "**/*.rs",
+        "***.rs",
+        "src/**.rs",
+        "src/**/*.rs",
+        "src/**/take.rs",
+        "src**",
+        "src***",
+        "src**/lib.rs",
+        "src**/*.rs",
+        "src/pa**",
+        "*/pa**",
+        "src/*a**",
+        "tests/jar**",
+        "src",
+        "src*",
+        "src/pane",
+        "src/pane/jar*",
+        "s?c/lib.rs",
+        "?.rs",
+        "src/**",
+        "src/***/take.rs",
+        "**/jar/**",
+        "**/jar",
+        "crates/spyc-jar/**",
+        "crates/**/Cargo.toml",
+        "**/Cargo.toml",
+        "Cargo.*",
+        "tests/jar_*.rs",
+        "tests/**/upgrade.rs",
+        "**",
+        ".github/workflows/macos-test.yml",
+    ];
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let repo = tmp.path();
+    let git = |args: &[&str]| crate::git::test_support::run_git(repo, args);
+    git(&["init", "-q"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "base"]);
+    for file in files {
+        let path = repo.join(file);
+        std::fs::create_dir_all(path.parent().expect("a file has a parent")).expect("mkdir");
+        std::fs::write(path, "").expect("write");
+    }
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "change"]);
+    assert_eq!(
+        git(&["diff", "--name-only", "HEAD^1", "HEAD"])
+            .lines()
+            .count(),
+        files.len(),
+        "premise: the commit changes every file"
+    );
+    let differ: Vec<(&str, Vec<&str>, Vec<&str>)> = patterns
+        .into_iter()
+        .filter_map(|pattern| {
+            let ours: Vec<&str> = files.into_iter().filter(|f| glob(pattern, f)).collect();
+            let listed = git(&[
+                "diff",
+                "--name-only",
+                "HEAD^1",
+                "HEAD",
+                "--",
+                &format!(":(glob){pattern}"),
+            ]);
+            let gits: Vec<&str> = files
+                .into_iter()
+                .filter(|f| listed.lines().any(|l| l == *f))
+                .collect();
+            (ours != gits).then_some((pattern, ours, gits))
+        })
+        .collect();
+    assert!(
+        differ.is_empty(),
+        "(pattern, the guard's, git's): {differ:#?}"
     );
 }
 
