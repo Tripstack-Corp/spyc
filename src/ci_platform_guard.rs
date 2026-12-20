@@ -71,55 +71,91 @@ fn runs_make_test_on_macos(src: &str) -> bool {
 }
 
 /// Whether `src` starts on every pull request: a `pull_request` trigger with
-/// no path filter, so a check of it reports on each PR (a required check that
-/// never reports holds its PR forever).
+/// nothing under it, so a check of it reports on each PR (a required check
+/// that never reports holds its PR forever). Any key there narrows it:
+/// `paths` and `branches` to some PRs, `types` to some of a PR's events.
 fn runs_on_every_pull_request(src: &str) -> bool {
     let lines: Vec<&str> = src.lines().collect();
     let Some(on) = block(&lines, 0, "on") else {
         return false;
     };
-    let Some(pr) = on
-        .iter()
-        .position(|l| indent(l) == 2 && l.trim() == "pull_request:")
-    else {
-        return false;
-    };
-    let filter = |l: &&str| {
-        let key = l.trim().split(':').next().unwrap_or_default();
-        key == "paths" || key == "paths-ignore"
-    };
-    !on[pr + 1..]
-        .iter()
-        .take_while(|l| l.trim().is_empty() || indent(l) > 2)
-        .any(filter)
+    block(&on, 2, "pull_request").is_some_and(|keys| {
+        keys.iter()
+            .all(|l| l.trim().is_empty() || l.trim().starts_with('#'))
+    })
 }
 
 /// The paths a pull request must change to run `src`'s tests: the lines of
-/// its `MACOS_TEST_PATHS: |` block.
+/// its `MACOS_TEST_PATHS: |` block as the workflow's step reads them, less
+/// the block's indent and nothing else.
 fn macos_test_paths(src: &str) -> Vec<String> {
     let lines: Vec<&str> = src.lines().collect();
     let Some(at) = lines.iter().position(|l| l.trim() == "MACOS_TEST_PATHS: |") else {
         return Vec::new();
     };
-    lines[at + 1..]
+    let list: Vec<&str> = lines[at + 1..]
         .iter()
         .take_while(|l| !l.trim().is_empty() && indent(l) > indent(lines[at]))
-        .map(|l| l.trim().to_string())
+        .copied()
+        .collect();
+    let margin = list.first().map_or(0, |l| indent(l));
+    list.iter()
+        .map(|l| l[indent(l).min(margin)..].to_string())
         .collect()
 }
 
-/// Whether `path` matches the glob `pattern`: `*` within a segment, `**`
-/// across them.
+/// Whether `path` matches the glob `pattern` as git's `:(glob)` pathspec
+/// does, the matching the workflow's `changes` step uses. Git compares the
+/// pattern's head, up to its first wildcard, as text, and a pattern with no
+/// wildcard matches its path and everything under it. The rest it matches
+/// from where the head ends: `*` and `?` within a directory, and `**` across
+/// directories only where it starts that rest or a segment and ends at a `/`
+/// or the end (so `**/*.rs` and `src/**` and `src**`, never `**.rs`), and as
+/// `*` anywhere else. A `[` or `\` matches nothing here, so what such a
+/// pattern covers reads as missed.
 fn glob(pattern: &str, path: &str) -> bool {
-    match pattern.strip_prefix("**") {
-        Some(rest) => (0..=path.len()).any(|i| path.is_char_boundary(i) && glob(rest, &path[i..])),
-        None => match pattern.chars().next() {
-            None => path.is_empty(),
-            Some('*') => (0..=path.len())
-                .take_while(|i| !path[..*i].contains('/'))
-                .any(|i| path.is_char_boundary(i) && glob(&pattern[1..], &path[i..])),
-            Some(c) => path.starts_with(c) && glob(&pattern[c.len_utf8()..], &path[c.len_utf8()..]),
-        },
+    if pattern.contains(['[', '\\']) {
+        return false;
+    }
+    let head = pattern.find(['*', '?']).unwrap_or(pattern.len());
+    let Some(rest) = path.strip_prefix(&pattern[..head]) else {
+        return false;
+    };
+    if head == pattern.len() {
+        return rest.is_empty() || rest.starts_with('/') || pattern.ends_with('/');
+    }
+    glob_from(&pattern[head..], rest, true)
+}
+
+/// [`glob`]'s matching past the head, with `segment_start` saying whether
+/// `pattern` starts the rest or a segment.
+fn glob_from(pattern: &str, path: &str, segment_start: bool) -> bool {
+    let rest = pattern.trim_start_matches('*');
+    let stars = pattern.len() - rest.len();
+    if stars >= 2 && segment_start && (rest.is_empty() || rest.starts_with('/')) {
+        return match rest.strip_prefix('/') {
+            None => true,
+            Some(after) => std::iter::once(0)
+                .chain(path.match_indices('/').map(|(i, _)| i + 1))
+                .any(|i| glob_from(after, &path[i..], true)),
+        };
+    }
+    if stars > 0 {
+        let segment_end = path.find('/').unwrap_or(path.len());
+        return (0..=segment_end)
+            .filter(|i| path.is_char_boundary(*i))
+            .any(|i| glob_from(rest, &path[i..], false));
+    }
+    match pattern.chars().next() {
+        None => path.is_empty(),
+        Some('?') => path
+            .chars()
+            .next()
+            .is_some_and(|c| c != '/' && glob_from(&pattern[1..], &path[c.len_utf8()..], false)),
+        Some(c) => {
+            path.starts_with(c)
+                && glob_from(&pattern[c.len_utf8()..], &path[c.len_utf8()..], c == '/')
+        }
     }
 }
 
@@ -220,6 +256,12 @@ fn macos_test_faults(src: &str) -> Vec<String> {
     let paths = macos_test_paths(src);
     if paths.is_empty() {
         faults.push("names no paths in `MACOS_TEST_PATHS: |`".to_string());
+    }
+    let spaced: Vec<&String> = paths.iter().filter(|p| p.trim() != p.as_str()).collect();
+    if !spaced.is_empty() {
+        faults.push(format!(
+            "these paths carry spaces into their pathspecs, so match no file: {spaced:?}"
+        ));
     }
     let missed: Vec<String> = jar_changes()
         .into_iter()
