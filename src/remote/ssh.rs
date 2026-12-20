@@ -100,18 +100,22 @@ impl Ssh {
 
     /// The control socket of host `name` for this spyc.
     fn control_path(&self, name: &str) -> PathBuf {
-        use sha2::{Digest, Sha256};
-        let mut hasher = Sha256::new();
-        hasher.update(name.as_bytes());
-        hasher.update(std::process::id().to_le_bytes());
-        let hash = hasher.finalize();
-        let hex = hash.iter().take(8).fold(String::new(), |mut s, b| {
-            use std::fmt::Write as _;
-            let _ = write!(s, "{b:02x}");
-            s
-        });
-        self.control_dir.join(hex)
+        self.control_dir
+            .join(control_name(name, std::process::id()))
     }
+}
+
+/// The name of host `name`'s control socket in the spyc of `pid`: the
+/// first 8 bytes of the SHA-256 of the name's bytes then the pid's 4 bytes,
+/// little-endian, in hex.
+fn control_name(name: &str, pid: u32) -> String {
+    use sha2::{Digest, Sha256};
+    let hash = Sha256::digest([name.as_bytes(), pid.to_le_bytes().as_slice()].concat());
+    hash.iter().take(8).fold(String::new(), |mut s, b| {
+        use std::fmt::Write as _;
+        let _ = write!(s, "{b:02x}");
+        s
+    })
 }
 
 /// How long a new master has to answer: past ssh's own `ConnectTimeout`,
@@ -668,6 +672,29 @@ mod tests {
         assert_ne!(ssh.control_path("a"), ssh.control_path("b"));
         let name = ssh.control_path("a");
         assert_eq!(name.file_name().map(std::ffi::OsStr::len), Some(16));
+    }
+
+    /// A control socket's name is the one the incremental hash that named it
+    /// before gave, so a host's socket is where it was: one value pinned,
+    /// and the name agrees with the name's bytes and the pid's hashed in two
+    /// updates.
+    #[test]
+    fn a_control_sockets_name_is_the_hash_of_the_host_and_the_pid() {
+        use sha2::{Digest, Sha256};
+        use std::fmt::Write as _;
+        assert_eq!(control_name("far", 1234), "5ec13042d5820d6b");
+        let mut hasher = Sha256::new();
+        hasher.update(b"buildbox");
+        hasher.update(4_000_000u32.to_le_bytes());
+        let hex = hasher
+            .finalize()
+            .iter()
+            .take(8)
+            .fold(String::new(), |mut s, b| {
+                let _ = write!(s, "{b:02x}");
+                s
+            });
+        assert_eq!(control_name("buildbox", 4_000_000), hex);
     }
 
     /// A forward's request is `ssh` with no configuration, through the
