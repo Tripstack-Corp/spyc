@@ -923,9 +923,9 @@ Each part of the upgrade is placed by where its code runs (decision L):
    is served, has 30 seconds; the parked one has 5. The new binary's copy
    and the validator's first start have 30 seconds of their own, before the
    first validation's; the parked validator's start, and the holder's, are
-   inside their deadlines. A copy or a start held by a file system that
-   hangs makes the upgrade busy (reason 5), and while it still runs, every
-   request is busy and starts nothing. Running out of time makes the
+   inside their deadlines. One a file system that hangs holds makes the
+   upgrade busy (reason 5), and while it still runs, every request is busy
+   and starts nothing. Running out of time makes the
    upgrade busy (reason 5), never rejected.
 5. **One deadline for the flush.** A connection's last frames before the
    handover get one deadline for the whole flush, not one for each write.
@@ -1125,7 +1125,7 @@ two gone with their owner. `tests/jar_process/describe.rs` pins them.
 **Not frozen:** which of its version's flags a start passes after `--wire`,
 and their values (the token, 16 bytes or more, is on standard input, which
 then closes); the optional fields a later build appends after the last
-argument, which a version-1 jar reads past; where spyc keeps tokens; and the
+argument, which a version-1 jar ignores; where spyc keeps tokens; and the
 wording of a description's other values and of a refusal's text, which are
 for people to read.
 
