@@ -232,7 +232,7 @@ pub enum Wake {
     Makefile,
     /// A remote host's connect (`Effect::RemoteConnect`) landed on
     /// the asking project's `remote_results`. Payloadless, as `Makefile`;
-    /// `apply_remote_outcomes` drains it in the pre-recv scan.
+    /// `apply_remote_outcomes` drains every project's in the pre-recv scan.
     Remote,
     /// An off-thread inventory op (`Effect::Inventory`) finished.
     Inventory,

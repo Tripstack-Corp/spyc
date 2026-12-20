@@ -640,21 +640,11 @@ impl Runtime {
             .filter_map(|(id, project)| Some((*id, project.pane_tabs.as_mut()?)))
     }
 
-    /// Every open project's landed `:remote connect`s, taken, by project.
-    pub(super) fn take_remote_landings(
+    /// Every open project's runtime, by project.
+    pub(super) fn every_project_mut(
         &mut self,
-    ) -> Vec<(super::state::ProjectId, super::remote_host::RemoteLanded)> {
-        self.projects
-            .iter_mut()
-            .flat_map(|(id, project)| {
-                let id = *id;
-                project
-                    .remote_results
-                    .drain()
-                    .into_iter()
-                    .map(move |landed| (id, landed))
-            })
-            .collect()
+    ) -> impl Iterator<Item = (super::state::ProjectId, &mut ProjectRuntime)> {
+        self.projects.iter_mut().map(|(id, p)| (*id, p))
     }
 
     /// The project holding the live tab `pane_id`, whichever one that is.

@@ -4,7 +4,8 @@
 //! (`crate::remote`). All of it runs on a worker: the command returns
 //! `Effect::RemoteConnect`, the executor starts the worker, and its outcome
 //! lands on the asking project's `remote_results` with a `Wake::Remote`;
-//! [`App::apply_remote_outcomes`] flashes it in the project that asked, which
+//! [`App::apply_remote_outcomes`], in the loop's drain phase, drains every
+//! project's and flashes each in the project that asked, which
 //! `:events` keeps. A host a project is connecting already is asked once.
 //! The masters are the process's (`crate::remote::ssh::hosts`) and end with
 //! spyc ([`App::end_remote_hosts`]).
@@ -103,10 +104,14 @@ impl App {
         );
     }
 
-    /// Pre-recv drain: flash each landed connect in the project that asked.
-    /// Whether any landed.
+    /// Pre-recv drain: flash each landed connect, every open project's, in
+    /// the project that asked. Whether any landed.
     pub(super) fn apply_remote_outcomes(&mut self) -> bool {
-        let landed = self.runtime.take_remote_landings();
+        let mut landed = Vec::new();
+        for (origin, project) in self.runtime.every_project_mut() {
+            let drained = project.remote_results.drain();
+            landed.extend(drained.into_iter().map(|outcome| (origin, outcome)));
+        }
         let any = !landed.is_empty();
         for (origin, landed) in landed {
             self.land_in(origin, |app| app.apply_remote_outcome(landed));
