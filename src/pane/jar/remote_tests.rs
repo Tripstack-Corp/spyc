@@ -18,6 +18,10 @@ use crate::state::sessions::SavedRemote;
 
 const HOST: &str = "buildbox";
 
+/// How long a take-back holds the program's repaint, as the other jar tests
+/// do: long enough for one under load.
+const REPAINT_HOLD: Duration = Duration::from_secs(2);
+
 /// A far side on this machine: starts this build's jar, relays forwards,
 /// and answers probes from a list.
 #[derive(Debug, Default)]
@@ -108,7 +112,7 @@ fn places(dir: &Path, far: Arc<FarHere>) -> (Place, RemotePlace) {
         dirs: vec![dir.join("spyc"), dir.join("spyc").join("jars")],
         tokens: dir.join("tokens"),
         hold: HOLD,
-        repaint_hold: Duration::from_secs(2),
+        repaint_hold: REPAINT_HOLD,
     };
     place.prepare().unwrap();
     let sockets = dir.join("far");

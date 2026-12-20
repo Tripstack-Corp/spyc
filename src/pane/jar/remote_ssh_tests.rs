@@ -17,6 +17,9 @@ use super::super::{Jarred, Spec, spawn, tokens};
 use super::{Link, Probe, Remote};
 use ssh_host::SshHost;
 
+/// How often the test looks again at the far jar's owner.
+const LOOK_AGAIN: Duration = Duration::from_millis(20);
+
 /// This spyc's place in `dir`, and `host`'s, whose jars' sockets are in
 /// `dir/far`: the far side is this machine, so the test's end finds them.
 fn places(dir: &Path, host: &SshHost) -> (Place, RemotePlace) {
@@ -121,7 +124,7 @@ fn a_remote_jar_starts_through_the_master_and_is_taken_back_through_the_forward(
     let mut patience = crate::patience::Patience::new("the jar to hear its owner go");
     while field(far, "owner").is_some_and(|o| o.starts_with("connected")) {
         patience.tick(|| host.said());
-        std::thread::sleep(Duration::from_millis(20));
+        std::thread::sleep(LOOK_AGAIN);
     }
     let back = started(&spec(place, at, Some(jar.saved())), dir.path())
         .unwrap_or_else(|e| panic!("the take-back: {e:#}\n{}", host.said()));
