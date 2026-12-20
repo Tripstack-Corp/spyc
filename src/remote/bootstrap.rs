@@ -389,8 +389,9 @@ fn found_script(wanted: &Wanted) -> String {
     )
 }
 
-/// The script that runs the far `spyc-jar` at `jar` with `args` (script
-/// text, its far paths quoted) from inside its directory, once that
+/// The script that runs the far `spyc-jar` at `jar` from inside its directory.
+///
+/// It runs it with `args` (script text, its far paths quoted) once that
 /// directory and the file pass the local store's rules and the file hashes
 /// as `sha256`: what is checked is what runs, whatever happens meanwhile to
 /// a directory above it. Otherwise it says `failed <why>` and runs nothing.
