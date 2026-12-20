@@ -633,8 +633,10 @@ fn a_new_image_slower_than_the_holders_old_limit_keeps_every_connection() {
 /// taking over nor ending its holder, keeps the holder while it runs; once
 /// that process goes there is nothing left to hold the sockets for, and the
 /// holder goes too. It learns of that end from an event, not by looking
-/// for it now and then: with a debug build's look set to an hour, longer
-/// than the test's hang guard, it still goes.
+/// for it now and then: a holder that looked every hour (the red commit's
+/// debug knob) failed here at the hang guard, and the guard
+/// `an_upgrades_holder_waits_on_an_event_never_a_clock` keeps any such
+/// look out.
 #[test]
 fn a_holder_ends_when_the_jar_does() {
     let (mut jar, mut owner, mut seen) = counting();
@@ -645,7 +647,7 @@ fn a_holder_ends_when_the_jar_does() {
         jar.dir.path(),
         "jar-hung-resume",
         &format!(
-            "hold-handover) echo $$ > {holder}; export SPYC_JAR_PARENT_CHECK_MS=3600000;;\n\
+            "hold-handover) echo $$ > {holder};;\n\
              resume-handover) sleep 3; kill -0 \"$(cat {holder})\" && touch {stayed}; \
              touch {looked}; exec sleep 300;;",
             holder = holder_pid.display(),

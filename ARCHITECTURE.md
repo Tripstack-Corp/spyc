@@ -927,13 +927,34 @@ was slower than that, and one that let go after ten minutes did the same to
 a new image stopped that long, leaving a jar whose lock and socket file
 said it lived and whose sockets were gone (#2077). Nothing the holder can
 see tells a late new image from one that never comes, and one that never
-comes is the jar's process itself: the holder goes when it does. The holder
+comes is the jar's process itself: the holder goes when it does, and a new
+image that hangs, neither taking its descriptors nor ending the holder,
+keeps it for as long as that process lives.
+
+The holder learns of that end as it happens, not by asking for its parent
+on a clock, which noticed late and woke it ten times a second for nothing.
+It watches the jar's process through the kernel: a kqueue's `EVFILT_PROC`
+with `NOTE_EXIT` on macOS, a pidfd that polls readable at the exit on Linux
+(5.3 and later), both safe calls with no `unsafe` of ours (nix's
+`Kqueue::kevent`, rustix's `pidfd_open`). Each names the process, not its
+image, so the jar's own `exec` doesn't set it off, and each is the
+holder's alone. The other way, a pipe whose write end only the jar's
+process holds, kept across its `exec` so the holder reads end-of-file once
+that process goes, was not taken: that end would have to stay open, and
+not close at an `exec`, in a jar that starts a program, validators and
+later holders, each of which would keep it open unless every start closed
+it; and it is the old jar that would make the pipe, which no version-1 jar
+does. The watch is set before the holder takes anything, and one that
+can't set it goes before it answers: busy for want of a descriptor or
+memory (`HOLDER_BUSY`), failed otherwise (a kernel without pidfds, or a
+sandbox that refuses them, among
+them), with the jar running on as it was. The holder
 runs in a process group of its own, and one
 that doesn't take the blob and answer within 5 s, with the jar parked, is
 ended with everything it started, which would otherwise keep the sockets
 in flight, and the upgrade is busy. A holder that goes before it answers
 fails the upgrade (reason 7), unless it exits 71 (`HOLDER_BUSY`: the
-machine couldn't give it a thread) or a signal ends it, as an
+machine couldn't give it a thread or its watch) or a signal ends it, as an
 out-of-memory killer's does (#2070): then the upgrade is busy (reason 5).
 A new binary that crashes as it holds is answered busy as well, and spyc
 asks again later.
