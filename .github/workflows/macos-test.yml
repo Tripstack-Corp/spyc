@@ -76,7 +76,7 @@ jobs:
           [ "${#specs[@]}" -gt 0 ]
           git rev-parse --verify --quiet HEAD^2 > /dev/null
           changed=$(git diff --name-only HEAD^1 HEAD -- "${specs[@]}")
-          printf 'Changed, of MACOS_TEST_PATHS:\n%s\n' "${changed:-(none)}"
+          printf 'Changed files in MACOS_TEST_PATHS:\n%s\n' "${changed:-(none)}"
           if [ -n "$changed" ]; then
             echo "rust=true" >> "$GITHUB_OUTPUT"
           else
