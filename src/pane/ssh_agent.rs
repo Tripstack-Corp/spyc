@@ -198,6 +198,122 @@ mod tests {
         assert!(err.contains("another user could replace"), "{err}");
     }
 
+    /// A directory `len` bytes long under a private one, each part this
+    /// user's alone, for links whose paths near a socket's limit.
+    fn dir_of_length(root: &Path, len: usize) -> PathBuf {
+        let mut dir = root.to_path_buf();
+        while dir.as_os_str().len() < len {
+            let left = len - dir.as_os_str().len();
+            let part = "d".repeat(if left > 41 { 20 } else { left - 1 });
+            dir.push(part);
+            std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(&dir)
+                .unwrap();
+        }
+        assert_eq!(
+            dir.as_os_str().len(),
+            len,
+            "premise: the directory's length"
+        );
+        dir
+    }
+
+    /// #2301, point 1: a link's path is a socket's address, so it must fit
+    /// `sun_path` (104 bytes on macOS, 108 on Linux, the NUL among them).
+    /// A tab's id where its link would be too long gives way to a shorter
+    /// name, and the program reaches the agent through it; a directory too
+    /// long for even that is refused, saying why.
+    #[test]
+    fn a_tab_link_is_short_enough_to_reach_the_agent_through() {
+        let agents = private_dir();
+        let agent = agents.path().join("a.sock");
+        let _l = std::os::unix::net::UnixListener::bind(&agent).unwrap();
+        let root = private_dir();
+        // `<dir>/<a v7 UUID>` is over 108 bytes, `<dir>/` and 16 bytes under 104.
+        let dir = dir_of_length(root.path(), 66).join("ssh-agents");
+        let id = "0193d6a8-7c2e-7b4a-9f10-2e5c4a1b9d07";
+        let link = tab_link(&dir, id);
+        point(&link, &checked(&agent).unwrap()).unwrap();
+        std::os::unix::net::UnixStream::connect(&link)
+            .unwrap_or_else(|e| panic!("no agent through {} bytes: {e}", link.as_os_str().len()));
+        let other = tab_link(&dir, "0193d6a8-7c2e-7b4a-9f10-2e5c4a1b9d08");
+        assert_ne!(link, other, "two tabs share a link");
+        let deep = dir_of_length(root.path(), 100).join("ssh-agents");
+        let err = point(&tab_link(&deep, id), &checked(&agent).unwrap())
+            .expect_err("a link no socket's path can be is made");
+        assert!(
+            format!("{err:#}").contains("longer than a socket's path can be"),
+            "{err:#}"
+        );
+    }
+
+    /// #2301, point 2: whoever can write in any directory above the agent
+    /// can put another directory, and another agent, in its place: each from
+    /// the agent's up to the root is this user's or root's, and closed to
+    /// others' writes unless sticky.
+    #[test]
+    fn an_agent_under_any_directory_others_can_write_in_is_refused() {
+        let open = private_dir();
+        std::fs::set_permissions(open.path(), std::fs::Permissions::from_mode(0o777)).unwrap();
+        let own = open.path().join("agent");
+        std::fs::DirBuilder::new().mode(0o700).create(&own).unwrap();
+        let sock = own.join("a.sock");
+        let _l = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let err = checked(&sock).expect_err("an agent under a directory open to others");
+        assert!(
+            err.to_string().contains("another user could replace"),
+            "{err:#}"
+        );
+        // A sticky one, as `/tmp` is, is no such opening.
+        std::fs::set_permissions(open.path(), std::fs::Permissions::from_mode(0o1777)).unwrap();
+        assert!(checked(&sock).is_ok(), "an agent under a sticky directory");
+    }
+
+    /// #2301, point 3: a link is made under a temporary name and moved into
+    /// place; two repoints at once, as a terminal's attach and a tab's start
+    /// make, each have a name of their own, and both land.
+    #[test]
+    fn links_repointed_at_once_all_land() {
+        let agents = private_dir();
+        let (a, b) = (agents.path().join("a.sock"), agents.path().join("b.sock"));
+        let _la = std::os::unix::net::UnixListener::bind(&a).unwrap();
+        let _lb = std::os::unix::net::UnixListener::bind(&b).unwrap();
+        let (a, b) = (checked(&a).unwrap(), checked(&b).unwrap());
+        let links = private_dir();
+        let dir = links.path().join("ssh-agents");
+        let link = tab_link(&dir, "pane-1");
+        let start = std::sync::Barrier::new(8);
+        let failed: Vec<String> = std::thread::scope(|s| {
+            let runs: Vec<_> = (0..8)
+                .map(|_| {
+                    s.spawn(|| {
+                        start.wait();
+                        (0..200)
+                            .filter_map(|i| {
+                                let agent = if i % 2 == 0 { &a } else { &b };
+                                point(&link, agent).err().map(|e| format!("{e:#}"))
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            runs.into_iter().flat_map(|r| r.join().unwrap()).collect()
+        });
+        assert!(
+            failed.is_empty(),
+            "{} repoints failed: {:?}",
+            failed.len(),
+            failed.first()
+        );
+        let left: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["pane-1"], "temporary names left behind");
+    }
+
     #[test]
     fn a_links_directory_others_can_read_is_refused() {
         let base = private_dir();

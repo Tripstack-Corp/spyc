@@ -584,6 +584,7 @@ mod second_commander;
 mod send_selection;
 mod sessions_elsewhere;
 mod setenv;
+mod ssh_agent_links;
 mod startup_commands;
 mod tab_completion;
 mod tab_cwd;
