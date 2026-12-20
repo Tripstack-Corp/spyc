@@ -331,6 +331,11 @@ impl App {
                 .collect();
         }
         self.record_open_roots();
+        // The flash says what didn't answer is kept saved for a later
+        // restore: this spyc holds it for that restore (#2239).
+        if judged.taken.is_none() {
+            self.keep_for_a_later_restore(judged.unanswered.iter().cloned());
+        }
         self.flash_restored(manifest, judged, &others);
         effects
     }
