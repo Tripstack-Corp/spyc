@@ -40,8 +40,8 @@ impl App {
 
     /// The answer for `host`, remembered; `y` wires its agents on a worker.
     pub(super) fn answer_remote_wiring(&mut self, host: &str, yes: bool) {
-        let _ = yes;
-        if true {
+        wiring_consent::set_remote(host, Some(yes));
+        if yes {
             self.start_remote_wiring(host);
         } else {
             self.state.flash_info(format!(

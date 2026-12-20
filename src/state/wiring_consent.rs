@@ -70,8 +70,6 @@ const REMOTE: &str = "remote";
 /// far spyc: `None` when never given.
 #[must_use]
 pub fn remote_answer(host: &str) -> Option<bool> {
-    let _ = host;
-    return None;
     load().get(REMOTE)?.get(host)?.as_bool()
 }
 

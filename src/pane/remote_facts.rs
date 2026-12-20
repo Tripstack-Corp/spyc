@@ -20,8 +20,6 @@ pub struct RemoteFacts {
 impl RemoteFacts {
     /// The facts in a `describe`'s `fields`; an empty or missing one is none.
     pub fn from_described(fields: &[(String, String)]) -> Self {
-        let _ = fields;
-        return Self::default();
         let field = |key: &str| {
             fields
                 .iter()
