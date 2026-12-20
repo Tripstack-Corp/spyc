@@ -122,7 +122,9 @@ pub struct TranscriptSpec {
     /// back to the default.
     /// `show_tool_calls` keeps the agent's tool-use / tool-result lines
     /// (`t` toggles them in the scrollback) — `false` renders prose only.
-    pub render: fn(&Path, &Theme, Option<usize>, bool) -> crate::state::TranscriptDoc,
+    /// `tz` is the zone the times beside each message are shown in.
+    pub render:
+        fn(&Path, &Theme, Option<usize>, bool, &jiff::tz::TimeZone) -> crate::state::TranscriptDoc,
     /// Config key gating the view; `None` = always-on (codex).
     pub config_key: Option<&'static str>,
     /// Default when the config key is unset.

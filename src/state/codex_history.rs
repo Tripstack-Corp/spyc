@@ -165,6 +165,7 @@ mod tests {
             &crate::ui::theme::Theme::default(),
             None,
             true,
+            &jiff::tz::TimeZone::UTC,
         )
         .lines;
         let text: String = lines
@@ -205,6 +206,7 @@ mod tests {
             &crate::ui::theme::Theme::default(),
             None,
             false,
+            &jiff::tz::TimeZone::UTC,
         )
         .lines;
         let text: String = lines

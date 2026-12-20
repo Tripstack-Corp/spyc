@@ -84,14 +84,16 @@ pub fn render_thinking_history(
     path: &Path,
     theme: &Theme,
     width: Option<usize>,
+    tz: &jiff::tz::TimeZone,
 ) -> crate::state::TranscriptDoc {
-    render(path, theme, width, LIMITS)
+    render(path, theme, width, tz, LIMITS)
 }
 
 fn render(
     path: &Path,
     theme: &Theme,
     width: Option<usize>,
+    _tz: &jiff::tz::TimeZone,
     limits: Limits,
 ) -> crate::state::TranscriptDoc {
     let Some((mut thoughts, mut omitted)) = collect(path, limits) else {
@@ -289,7 +291,16 @@ mod tests {
     }
 
     fn shown(path: &Path, limits: Limits) -> String {
-        flatten(&render(path, &Theme::default(), None, limits).lines)
+        flatten(
+            &render(
+                path,
+                &Theme::default(),
+                None,
+                &jiff::tz::TimeZone::UTC,
+                limits,
+            )
+            .lines,
+        )
     }
 
     #[test]
@@ -322,6 +333,45 @@ mod tests {
         assert!(prompt < first && first < second, "{rendered}");
         assert!(!rendered.contains("<truncated"), "{rendered}");
         assert!(!rendered.contains("omitted"), "{rendered}");
+    }
+
+    /// Each prompt and thought shows the local time its record was written,
+    /// only where the minute changes, under a date line where the day does.
+    #[test]
+    fn each_prompt_and_thought_shows_when_it_was_written_in_local_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let compact = transcript(
+            dir.path(),
+            &[
+                r#"{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"2026-12-18T22:58:10Z","content":"<USER_REQUEST>first prompt</USER_REQUEST>"}"#,
+                r#"{"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-12-18T22:58:40Z","thinking":"A first thought."}"#,
+                r#"{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-12-18T23:01:05Z","thinking":"A later thought."}"#,
+                r#"{"step_index":4,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"2026-12-19T14:30:00Z","content":"<USER_REQUEST>next morning</USER_REQUEST>"}"#,
+                r#"{"step_index":5,"source":"MODEL","type":"PLANNER_RESPONSE","thinking":"A thought with no time."}"#,
+            ],
+            &[],
+        );
+        let toronto = jiff::tz::TimeZone::fixed(jiff::tz::Offset::from_hours(-5).unwrap());
+        let rendered = flatten(&render(&compact, &Theme::default(), None, &toronto, LIMITS).lines);
+        assert_eq!(
+            rendered,
+            [
+                "── Fri 2026-12-18 ──",
+                "",
+                "❯ first prompt  17:58",
+                "",
+                "A first thought.",
+                "",
+                "A later thought.  18:01",
+                "",
+                "── Sat 2026-12-19 ──",
+                "",
+                "❯ next morning  09:30",
+                "",
+                "A thought with no time.",
+            ]
+            .join("\n")
+        );
     }
 
     #[test]
@@ -483,9 +533,20 @@ mod tests {
     #[test]
     fn a_path_that_is_no_regular_file_has_no_history() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(render_thinking_history(dir.path(), &Theme::default(), None).is_empty());
+        assert!(
+            render_thinking_history(
+                dir.path(),
+                &Theme::default(),
+                None,
+                &jiff::tz::TimeZone::UTC
+            )
+            .is_empty()
+        );
         let missing = dir.path().join("transcript.jsonl");
-        assert!(render_thinking_history(&missing, &Theme::default(), None).is_empty());
+        assert!(
+            render_thinking_history(&missing, &Theme::default(), None, &jiff::tz::TimeZone::UTC)
+                .is_empty()
+        );
     }
 
     /// A thought's diagram is reported where the thinking view shows it, under
@@ -503,7 +564,13 @@ mod tests {
         let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
         let compact = transcript(dir.path(), &rows, &[]);
 
-        let doc = render(&compact, &Theme::default(), None, LIMITS);
+        let doc = render(
+            &compact,
+            &Theme::default(),
+            None,
+            &jiff::tz::TimeZone::UTC,
+            LIMITS,
+        );
         let [block] = doc.mermaid_blocks.as_slice() else {
             panic!("one diagram: {:?}", doc.mermaid_blocks);
         };

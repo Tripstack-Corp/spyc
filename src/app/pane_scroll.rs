@@ -406,8 +406,12 @@ impl App {
                             codex_home: codex_home.as_deref(),
                             claude_home: claude_home.as_deref(),
                         };
-                        let doc = resolve(query)
-                            .map_or_default(|path| render(&path, &theme, width, show_tool_calls));
+                        // The local zone is read here, on the worker, as the
+                        // transcript is.
+                        let tz = jiff::tz::TimeZone::system();
+                        let doc = resolve(query).map_or_default(|path| {
+                            render(&path, &theme, width, show_tool_calls, &tz)
+                        });
                         let _ = tx.send(doc);
                     },
                     |id, rx| Box::new(TranscriptStream { id, rx, miss }),
@@ -606,9 +610,13 @@ impl App {
                     codex_home: None,
                     claude_home: None,
                 };
+                // The local zone is read here, on the worker, as the rest is.
+                let tz = jiff::tz::TimeZone::system();
                 let doc = crate::state::agy_transcript::resolve_active_jsonl(query).map_or_default(
                     |path| {
-                        crate::state::agy_transcript::render_thinking_history(&path, &theme, width)
+                        crate::state::agy_transcript::render_thinking_history(
+                            &path, &theme, width, &tz,
+                        )
                     },
                 );
                 let _ = tx.send(doc);

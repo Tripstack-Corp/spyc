@@ -65,6 +65,7 @@ pub fn render_transcript_doc(
     theme: &Theme,
     width: Option<usize>,
     show_tool_calls: bool,
+    _tz: &jiff::tz::TimeZone,
 ) -> crate::state::TranscriptDoc {
     let Some(file) = open_regular_file(path) else {
         return crate::state::TranscriptDoc::default();
@@ -931,7 +932,14 @@ mod tests {
         width: Option<usize>,
         show_tool_calls: bool,
     ) -> Vec<Line<'static>> {
-        render_transcript_doc(path, theme, width, show_tool_calls).lines
+        render_transcript_doc(
+            path,
+            theme,
+            width,
+            show_tool_calls,
+            &jiff::tz::TimeZone::UTC,
+        )
+        .lines
     }
 
     #[test]
@@ -1036,6 +1044,46 @@ mod tests {
         let hidden = flatten(&render_transcript(f.path(), &Theme::default(), None, false));
         assert!(hidden.contains("sure thing"), "model prose kept");
         assert!(!hidden.contains("read_file"), "tool call hidden");
+    }
+
+    /// Each prompt, reply and tool call shows the local time its record was
+    /// written, only where the minute changes, under a date line where the
+    /// day does; a record with no time shows none.
+    #[test]
+    fn each_message_shows_when_it_was_written_in_local_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("transcript.jsonl");
+        let rows = [
+            r#"{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"2026-12-18T22:58:10Z","content":"<USER_REQUEST>first prompt</USER_REQUEST>"}"#,
+            r#"{"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-12-18T22:58:40Z","content":"A reply.","tool_calls":[{"name":"read_file"}]}"#,
+            r#"{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-12-18T23:01:05Z","tool_calls":[{"name":"list_dir"}]}"#,
+            r#"{"step_index":4,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"2026-12-19T14:30:00Z","content":"<USER_REQUEST>next morning</USER_REQUEST>"}"#,
+            r#"{"step_index":5,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"<USER_REQUEST>no time on this one</USER_REQUEST>"}"#,
+        ];
+        std::fs::write(&path, rows.join("\n") + "\n").unwrap();
+        let toronto = jiff::tz::TimeZone::fixed(jiff::tz::Offset::from_hours(-5).unwrap());
+        let text =
+            flatten(&render_transcript_doc(&path, &Theme::default(), None, true, &toronto).lines);
+        assert_eq!(
+            text,
+            [
+                "── Fri 2026-12-18 ──",
+                "",
+                "❯ first prompt  17:58",
+                "",
+                "A reply.",
+                "",
+                "\u{2699} read_file",
+                "\u{2699} list_dir  18:01",
+                "",
+                "── Sat 2026-12-19 ──",
+                "",
+                "❯ next morning  09:30",
+                "",
+                "❯ no time on this one",
+            ]
+            .join("\n")
+        );
     }
 
     #[test]
@@ -1948,7 +1996,13 @@ mod tests {
             + "\n";
         std::fs::write(&path, body).unwrap();
 
-        let doc = render_transcript_doc(&path, &Theme::default(), None, true);
+        let doc = render_transcript_doc(
+            &path,
+            &Theme::default(),
+            None,
+            true,
+            &jiff::tz::TimeZone::UTC,
+        );
         let [block] = doc.mermaid_blocks.as_slice() else {
             panic!("one diagram: {:?}", doc.mermaid_blocks);
         };
