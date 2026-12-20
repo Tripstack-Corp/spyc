@@ -7,9 +7,9 @@ Everything spyc reads at runtime, with examples. Two surfaces:
 - **`~/.config/spyc/`** — Lua: `map KEY lua <name>` scripts and an optional
   `init.lua` for keybinds, `:` commands, and event hooks.
 
-Seven sections have their own page under `docs/config/`: the keymap DSL, Lua,
-the mouse, notifications, the agent HUD, per-project files and remote
-checkouts. Each keeps a summary here.
+Seven sections have a page under `docs/config/`: the keymap DSL, Lua,
+the mouse, notifications, the agent HUD, per-project files and
+[remote hosts](docs/config/remote.md).
 
 `spyc --print-config` prints every option at its default, commented out:
 

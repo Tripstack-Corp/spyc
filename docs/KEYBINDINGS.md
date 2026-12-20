@@ -163,8 +163,9 @@ file view.
 | `Shift-Esc` | In a Claude tab, a plain `Esc` past the vim-mode `Esc` guard, on a terminal that reports Shift ([details](features/agents.md#claudes-vim-mode-and-esc)) |
 | `^a !` | Go to the agent that needs you, in any project (as `Space !`) |
 | `^a g` | Image-gallery popup: what the agent received + what you've pasted but not sent (`j`/`k` move, `Enter` view, `q` close) |
-| `gf` | Jump to file path in pane output |
+| `gf` | Jump to file path in pane output; in a remote tab, open the host's file read-only ([details](features/pane.md#a-remote-tabs-paths-and-files)) |
 | `gF` | Jump to file + open at referenced line |
+| `yy` / `yf` / `yd` (remote view) | Take a copy into the inventory / copy `host:path` / copy `host:dir`; `v` is refused |
 
 ## Pager
 

@@ -626,6 +626,38 @@ The host's files are not this machine's, so some tools answer differently there:
   as the host's. Without a map the tools are refused with a message naming it, and a path
   outside every mapped directory is refused naming the directories that are.
 
+### A remote tab's paths and files
+
+A tab whose program runs on another host prints that host's paths, so spyc
+shows them as `host:path`: the divider reads `buildbox:/home/me/src/app`,
+and messages name a far file the same way. `gf` and `gF` on a path in its
+output find it on the host and open it read-only in the pager, titled
+`buildbox:/home/me/src/app/main.rs (remote, read-only)`, `gF` at the line
+the output named. The file list stays where it was. `J` offers the path as
+`host:path`. A far directory isn't opened, and says so. The view holds the
+first 4 MiB of a larger file and says so in its title.
+
+In a remote view, `v` is refused (the file is the host's), and `y` waits
+for a second key: `yy` takes a copy of the file into the inventory, named
+`host:path` (`p` in a column puts it as any other item), `yf` copies
+`host:path` and `yd` the file's directory as `host:dir`. `Y` copies what
+the view shows.
+
+`^a s` with picks, in a remote tab, copies each picked file to the host,
+into `~/.cache/spyc/xfer/<id>/` there (private to you, never over a file
+already there), and types the far paths. A picked directory isn't copied,
+and says so.
+
+With a `map` for the host (see
+[Remote hosts](../config/remote.md)), a far
+path under a mapped root is the local checkout's file: `gf` and `gF` go to
+it in the file list as for a local tab, and `^a s` types a local pick's far
+path instead of copying it.
+
+spyc passes another host only plain paths: letters, digits and `/._-+@%:,=`.
+A path with anything else (a space, a quote, `$`, `~`) is refused, saying
+so, and nothing is sent for it.
+
 ## Quick Select — labelled overlay picker
 
 Borrowed from [WezTerm's Quick Select][wezterm-qs]. Press **`^a u`**
