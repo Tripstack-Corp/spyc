@@ -41,15 +41,25 @@ pub fn extract_path_ref(lines: &[String], resolve_base: &Path) -> Option<PathRef
 /// before the row's own tokens, since a wrapped path's tail alone can name
 /// some other file under an earlier base.
 pub fn extract_path_ref_under<P: AsRef<Path>>(lines: &[String], bases: &[P]) -> Option<PathRef> {
+    extract_path_ref_where(lines, bases, &|p: &Path| p.exists())
+}
+
+/// [`extract_path_ref_under`], where `exists` says whether a path is there:
+/// a remote tab's paths are another host's, so its caller asks that host.
+pub fn extract_path_ref_where<P: AsRef<Path>>(
+    lines: &[String],
+    bases: &[P],
+    exists: &dyn Fn(&Path) -> bool,
+) -> Option<PathRef> {
     // Scan bottom-to-top: most recent output is most relevant.
     (0..lines.len()).rev().find_map(|i| {
         bases
             .iter()
-            .find_map(|base| wrapped_ref(&lines[..=i], base.as_ref()))
+            .find_map(|base| wrapped_ref(&lines[..=i], base.as_ref(), exists))
             .or_else(|| {
                 bases
                     .iter()
-                    .find_map(|base| extract_from_line(&lines[i], base.as_ref()))
+                    .find_map(|base| from_line(&lines[i], base.as_ref(), exists))
             })
     })
 }
@@ -63,7 +73,11 @@ const MAX_WRAPPED_ROWS: usize = 4;
 /// and its tail alone can resolve to some other file (`src/main.rs` under
 /// the pane's cwd). The tail is this row's first token, prefixed by the last
 /// token of each row above for as long as that row held nothing else.
-fn wrapped_ref(rows: &[String], resolve_base: &Path) -> Option<PathRef> {
+fn wrapped_ref(
+    rows: &[String],
+    resolve_base: &Path,
+    exists: &dyn Fn(&Path) -> bool,
+) -> Option<PathRef> {
     let (last, above) = rows.split_last()?;
     let mut joined = strip_ansi(last).split_whitespace().next()?.to_string();
     for row in above.iter().rev().take(MAX_WRAPPED_ROWS - 1) {
@@ -73,7 +87,7 @@ fn wrapped_ref(rows: &[String], resolve_base: &Path) -> Option<PathRef> {
             break;
         };
         joined.insert_str(0, head);
-        if let Some(pr) = resolve_candidate(strip_decorations(&joined), resolve_base) {
+        if let Some(pr) = resolve_candidate(strip_decorations(&joined), resolve_base, exists) {
             return Some(pr);
         }
         if tokens.next().is_some() {
@@ -87,20 +101,30 @@ fn wrapped_ref(rows: &[String], resolve_base: &Path) -> Option<PathRef> {
 ///
 /// Tries each candidate token on the line and returns the first one
 /// that resolves to an existing file or directory.
+#[cfg(test)]
 pub fn extract_from_line(line: &str, resolve_base: &Path) -> Option<PathRef> {
-    candidates(line)
-        .iter()
-        .find_map(|candidate| resolve_candidate(candidate, resolve_base))
+    from_line(line, resolve_base, &|p: &Path| p.exists())
 }
 
-/// `candidate` as a reference, if it looks like a path and one exists there.
-fn resolve_candidate(candidate: &str, resolve_base: &Path) -> Option<PathRef> {
+fn from_line(line: &str, resolve_base: &Path, exists: &dyn Fn(&Path) -> bool) -> Option<PathRef> {
+    candidates(line)
+        .iter()
+        .find_map(|candidate| resolve_candidate(candidate, resolve_base, exists))
+}
+
+/// `candidate` as a reference, if it looks like a path and `exists` says
+/// one is there.
+fn resolve_candidate(
+    candidate: &str,
+    resolve_base: &Path,
+    exists: &dyn Fn(&Path) -> bool,
+) -> Option<PathRef> {
     let (raw_path, line_num) = split_path_line(candidate);
     if raw_path.is_empty() || !looks_like_path(raw_path) {
         return None;
     }
     let resolved = resolve_path(raw_path, resolve_base);
-    resolved.exists().then_some(PathRef {
+    exists(&resolved).then_some(PathRef {
         path: resolved,
         line: line_num,
     })

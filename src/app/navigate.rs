@@ -160,7 +160,16 @@ impl App {
             pathref.path.display(),
             pathref.line
         );
+        self.navigate_to_ref(pathref, open_at_line);
+    }
 
+    /// The navigation half of `gf` / `gF` once a path reference is found:
+    /// chdir and focus it, and for `gF` open it at its line.
+    pub(super) fn navigate_to_ref(
+        &mut self,
+        pathref: crate::pane::pathref::PathRef,
+        open_at_line: bool,
+    ) {
         let path = pathref.path;
         let line = pathref.line;
 
