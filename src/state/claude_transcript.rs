@@ -568,6 +568,47 @@ mod tests {
         );
     }
 
+    /// A reply that opens with a code block, a table or a diagram shows its
+    /// time on its first line of text, not on the block's rule, border or
+    /// banner; and the diagram's range still starts at its banner.
+    #[test]
+    fn a_time_goes_on_a_replys_first_line_of_text() {
+        let text = |text: &str| reply(serde_json::json!({"type": "text", "text": text}));
+        let file = timed_transcript(&[
+            ("2026-12-18T09:00:00Z", text("```\nlet x = 1;\n```")),
+            (
+                "2026-12-18T09:01:00Z",
+                text("| Name | Age |\n|---|---|\n| Ann | 3 |"),
+            ),
+            ("2026-12-18T09:02:00Z", text("```mermaid\ngraph TD\n```")),
+        ]);
+        let doc = render_transcript_doc(
+            file.path(),
+            &Theme::default(),
+            None,
+            true,
+            &jiff::tz::TimeZone::UTC,
+        );
+        let flat: Vec<String> = doc.lines.iter().map(ToString::to_string).collect();
+        for (time, line) in [
+            ("09:00", "let x = 1;"),
+            ("09:01", "│ Name"),
+            ("09:02", "graph TD"),
+        ] {
+            assert!(
+                flat.iter()
+                    .any(|l| l.starts_with(line) && l.ends_with(time)),
+                "{time} isn't on the line starting {line}: {flat:#?}"
+            );
+        }
+        let diagram = doc.mermaid_blocks.first().expect("the diagram");
+        assert!(
+            flat[diagram.line_range.start].starts_with("▣ mermaid diagram"),
+            "{:?}: {flat:#?}",
+            diagram.line_range
+        );
+    }
+
     #[test]
     fn renders_user_string_and_assistant_blocks() {
         let flat = render_to_flat(concat!(
