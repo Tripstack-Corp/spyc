@@ -123,15 +123,53 @@ fn an_entrys_answer_is_read() {
 }
 
 /// An entry that isn't this build's, or that the local store's rules don't
-/// trust, is read as one to replace; a directory spyc won't use, as refused
-/// with why; a far side with no SHA-256 program, as one.
+/// trust, is read as one to replace; a far side with no SHA-256 program, as
+/// one.
 #[test]
-fn an_untrusted_or_refused_entry_is_read() {
+fn an_untrusted_entry_is_read() {
     assert_eq!(parse_found("untrusted\n"), Found::Untrusted);
     assert_eq!(parse_found("nohash\n"), Found::NoHash);
+}
+
+/// A directory spyc won't use is known by the script's status, 7, whatever
+/// the far side's words, its last line saying why. Status 0 is what the
+/// entry holds, a far side with no SHA-256 program said as one, and any
+/// other status a far side that couldn't look.
+#[test]
+fn a_store_spyc_wont_use_is_known_by_the_status_not_the_words() {
+    let ran = |code, out: &str| Ran {
+        code,
+        out: out.into(),
+        err: "sh: ls: not found\n".into(),
+    };
+    let entry = "/h/.local/state/spyc/jar-bin/3.0.0-ab";
+    for why in [
+        "/h/.local/state/spyc/jar-bin is a link",
+        "/h/.local/state/spyc is not yours",
+        "any words at all",
+    ] {
+        assert_eq!(
+            read_found(&ran(Some(7), &format!("{why}\n")), entry),
+            Err(Failure::Untrusted(why.into())),
+            "{why}"
+        );
+    }
     assert_eq!(
-        parse_found("refuse /h/.local/state/spyc/jar-bin is a link\n"),
-        Found::Refused("/h/.local/state/spyc/jar-bin is a link".into())
+        read_found(&ran(Some(0), "untrusted\n"), entry),
+        Ok(Found::Untrusted)
+    );
+    let Err(Failure::Other(no_hash)) = read_found(&ran(Some(0), "nohash\n"), entry) else {
+        panic!("no SHA-256 program is a failure");
+    };
+    assert!(
+        no_hash.contains("neither sha256sum nor shasum"),
+        "{no_hash}"
+    );
+    assert_eq!(
+        read_found(&ran(Some(3), ""), entry),
+        Err(Failure::Other(format!(
+            "the far side couldn't look in {entry} (sh: ls: not found)"
+        )))
     );
 }
 

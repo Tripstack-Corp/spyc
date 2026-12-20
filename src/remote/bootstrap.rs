@@ -30,7 +30,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::ssh::{Hosts, Master, Ssh};
+use super::ssh::{Hosts, Master, Ran, Ssh};
 use super::{Failure, Target};
 
 /// This build's binaries for a target, and the build its `spyc-jar` says
@@ -140,7 +140,7 @@ fn ready(
             entry,
             said: "its files aren't the ones spyc sent".into(),
         }),
-        Found::Absent | Found::NoHash | Found::Refused(_) => Err(Failure::Other(format!(
+        Found::Absent | Found::NoHash => Err(Failure::Other(format!(
             "{entry} wasn't there after the push"
         ))),
     }
@@ -321,9 +321,6 @@ enum Found {
     /// above it up to spyc's state directory is one others can write: never
     /// run, and replaced.
     Untrusted,
-    /// spyc's state directory, its store or the entry is a link or isn't
-    /// this user's: why. Nothing in it is run or written.
-    Refused(String),
     /// The far side has no `sha256sum` or `shasum` to check the files with.
     NoHash,
     /// Both this build's, and `spyc-jar build-info` said this.
@@ -334,11 +331,11 @@ enum Found {
 
 /// The far side's `ck`, given one of spyc's directories: when it exists,
 /// one that is a link or isn't this user's (`$u`) ends the script with
-/// `refuse <why>` and status 7, and one others can write sets `x`. The
-/// rules of the local store (`pane::jar::store`), read from `ls -ldn`.
-const CHECK_DIR: &str = "ck() { test -L \"$1\" && { echo \"refuse $1 is a link\"; exit 7; }; \
+/// status 7, its last line saying why, and one others can write sets `x`.
+/// The rules of the local store (`pane::jar::store`), read from `ls -ldn`.
+const CHECK_DIR: &str = "ck() { test -L \"$1\" && { echo \"$1 is a link\"; exit 7; }; \
     test -e \"$1\" || return 0; set -- \"$1\" $(ls -ldn \"$1\"); \
-    test \"$4\" = \"$u\" || { echo \"refuse $1 is not yours\"; exit 7; }; \
+    test \"$4\" = \"$u\" || { echo \"$1 is not yours\"; exit 7; }; \
     case \"$2\" in ?????w*|????????w*) x=lax;; esac; }";
 
 /// The far side's `fk`, given a file of an entry: one that is a link,
@@ -385,9 +382,6 @@ fn parse_found(said: &str) -> Found {
         Some("nohash") => return Found::NoHash,
         _ => {}
     }
-    if let Some(why) = lines.last().and_then(|l| l.strip_prefix("refuse ")) {
-        return Found::Refused(why.to_string());
-    }
     match lines.split_last() {
         Some((last, rest)) if *last == "rc=0" && rest.len() >= 2 => {
             Found::Build((rest[0].to_string(), rest[1].to_string()))
@@ -414,16 +408,26 @@ fn found(
     step: &'static str,
 ) -> Result<Found, Failure> {
     let ran = master.run(ssh, &found_script(wanted), None, step)?;
-    match (ran.code, parse_found(&ran.out)) {
-        (Some(7), Found::Refused(why)) => Err(Failure::Untrusted(why)),
-        (Some(0), Found::NoHash) => Err(Failure::Other(
-            "the far side has neither sha256sum nor shasum, so spyc can't check its build there"
-                .into(),
-        )),
-        (Some(0), found) => Ok(found),
+    read_found(&ran, &wanted.entry)
+}
+
+/// [`found_script`]'s answer about `entry`, by its status: 7 is a
+/// directory spyc won't use, whatever the far side's words, its last line
+/// saying why; 0 is what the entry holds ([`parse_found`]); any other is a
+/// far side that couldn't look.
+fn read_found(ran: &Ran, entry: &str) -> Result<Found, Failure> {
+    match ran.code {
+        Some(7) => Err(Failure::Untrusted(super::ssh::last_line(&ran.out))),
+        Some(0) => match parse_found(&ran.out) {
+            Found::NoHash => Err(Failure::Other(
+                "the far side has neither sha256sum nor shasum, so spyc can't check its build \
+                 there"
+                    .into(),
+            )),
+            found => Ok(found),
+        },
         _ => Err(Failure::Other(format!(
-            "the far side couldn't look in {} ({})",
-            wanted.entry,
+            "the far side couldn't look in {entry} ({})",
             super::ssh::last_line(&ran.err)
         ))),
     }
@@ -483,12 +487,7 @@ fn push(
             dir: wanted.store.clone(),
             said: super::ssh::last_line(&ran.err),
         }),
-        Some(7) => {
-            let said = super::ssh::last_line(&ran.out);
-            Err(Failure::Untrusted(
-                said.strip_prefix("refuse ").unwrap_or(&said).to_string(),
-            ))
-        }
+        Some(7) => Err(Failure::Untrusted(super::ssh::last_line(&ran.out))),
         code => Err(Failure::Other(format!(
             "the far side didn't take {name} whole ({code:?}: {})",
             super::ssh::last_line(&ran.err)
