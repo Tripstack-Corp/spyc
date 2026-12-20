@@ -353,7 +353,7 @@ fn tail_script(path: &str) -> String {
     format!(
         "test -f \"{path}\" || {{ echo no file \"{path}\" >&2; exit 3; }}; \
          s=$(($(wc -c < \"{path}\"))); n=$((s > {MAX_TAIL_BYTES} ? s - {MAX_TAIL_BYTES} + 1 : 1)); \
-         echo $n; exec 3<&0; {{ cat <&3; kill $; }} >/dev/null 2>&1 & \
+         echo $n; exec 3<&0; {{ cat <&3; kill $$; }} >/dev/null 2>&1 & \
          exec tail -c +$n -f \"{path}\" 0</dev/null 3<&-"
     )
 }

@@ -160,7 +160,7 @@ pub fn write_script(id: &str, name: &str, len: u64) -> anyhow::Result<String> {
     }
     Ok(format!(
         "umask 077 && d=\"$HOME\"/.cache/spyc/xfer/\"{id}\" && mkdir -p \"$d\" && \
-         chmod 700 \"$d\" && cd \"$d\" && t=.incoming.$ && if cat > \"$t\" && \
+         chmod 700 \"$d\" && cd \"$d\" && t=.incoming.$$ && if cat > \"$t\" && \
          test $(($(wc -c < \"$t\"))) -eq {len} && ln \"$t\" \"{name}\"; then rm -f \"$t\" && \
          printf \"%s\\n\" \"$PWD/{name}\"; else rm -f \"$t\"; exit 1; fi"
     ))
