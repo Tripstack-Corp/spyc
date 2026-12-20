@@ -32,9 +32,12 @@ pub mod reason {
     pub const VERSION_NOT_SERVED: u16 = 3;
     /// A request this connection's role may not make.
     pub const ROLE_NOT_PERMITTED: u16 = 4;
-    /// An upgrade that can't start or finish now: one is under way, the jar
-    /// couldn't reach a safe point, the check didn't finish in time, or the
-    /// machine couldn't copy or start it now. Worth asking again.
+    /// An upgrade that can't start or finish now: one is under way, or a
+    /// step an earlier one gave up on still runs; the program hasn't
+    /// started; the jar has more connections than a handover carries; no
+    /// safe point was reached; the check or the holder didn't finish in
+    /// time; or the machine couldn't copy or start it now. Worth asking
+    /// again.
     pub const UPGRADE_BUSY: u16 = 5;
     /// The new binary is missing or rejected the handover; the jar runs on.
     pub const UPGRADE_REJECTED: u16 = 6;
