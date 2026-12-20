@@ -145,9 +145,8 @@ pub(super) struct Runtime {
     /// signal thread, and how many the loop has taken the terminal back for.
     pub(super) continues: std::sync::Arc<std::sync::atomic::AtomicU64>,
     pub(super) continues_seen: u64,
-    /// The SSH agent this spyc's tabs reach through their links: its
-    /// terminal's (`pane::ssh_agent`).
-    pub(super) ssh_agent: Option<std::path::PathBuf>,
+    /// The SSH agent this spyc's tabs reach, and where their links to it are.
+    pub(super) ssh: TabAgent,
     /// The session's event log has a terminal attached that hasn't left.
     pub(super) terminal_noted: bool,
     /// A `^d` in spyc's own jar, for the loop to carry out with the terminal.
@@ -465,14 +464,28 @@ pub(super) struct Runtime {
         Option<crate::agent::tail::watch::Subscription<super::state::StderrSnapshot>>,
 }
 
-/// The SSH agent this spyc's tabs reach through it, from its environment.
-/// Not a unit test's: its tabs would link into this user's own runtime
-/// directory.
-fn ssh_agent_here() -> Option<std::path::PathBuf> {
-    if cfg!(test) {
-        None
-    } else {
-        crate::pane::ssh_agent::from_env().and_then(Result::ok)
+/// The SSH agent a spyc's tabs reach through links of their own
+/// (`pane::ssh_agent`).
+#[derive(Default)]
+pub(super) struct TabAgent {
+    /// The agent the links point at: this spyc's terminal's.
+    pub(super) agent: Option<std::path::PathBuf>,
+    /// The directory the links are in (`pane::ssh_agent::links_dir`).
+    pub(super) links: Option<std::path::PathBuf>,
+}
+
+impl TabAgent {
+    /// This spyc's, from its environment. Not a unit test's: its tabs would
+    /// link into this user's own runtime directory.
+    fn here() -> Self {
+        if cfg!(test) {
+            Self::default()
+        } else {
+            Self {
+                agent: crate::pane::ssh_agent::from_env().and_then(Result::ok),
+                links: crate::pane::ssh_agent::links_dir(),
+            }
+        }
     }
 }
 
@@ -498,7 +511,7 @@ impl Runtime {
             attaches_seen: 0,
             continues: std::sync::Arc::default(),
             continues_seen: 0,
-            ssh_agent: ssh_agent_here(),
+            ssh: TabAgent::here(),
             terminal_noted: false,
             detach_pending: false,
             inputs_read: std::sync::Arc::default(),

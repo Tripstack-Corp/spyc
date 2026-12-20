@@ -142,8 +142,9 @@ impl App {
         tabs.switch_to(index);
         tabs.active().host.sever_jar();
         handover_fault::reached(Point::MoveTabReleased);
-        // Severed first, so what closing the tab sends its jar goes nowhere.
-        self.close_active_tab_now();
+        // Severed first, so what closing the tab sends its jar goes nowhere;
+        // its SSH-agent link stays, its program reaching the agent through it.
+        self.drop_active_tab();
         if let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut()
             && let Some(back) = tabs.tabs().iter().position(|e| e.info.id == users)
         {

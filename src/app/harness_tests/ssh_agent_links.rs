@@ -1,0 +1,162 @@
+//! #2301, point 4: a tab's SSH-agent link (`pane::ssh_agent`) goes with the
+//! tab. Closed, the tab's link is removed; at a spyc's start, a link a tab
+//! that is gone left behind is removed, and a live tab's is kept, as is
+//! one just given to a tab whose jar is still starting.
+
+use super::jar_orphans::look;
+use super::jar_start::{built_jar, jar_app, live_tab, short_dir, tabs};
+use super::*;
+use crate::pane::ssh_agent;
+use std::path::{Path, PathBuf};
+
+/// A spyc with jars in `dir`, whose tabs reach the agent at `agent` through
+/// links in `dir/spyc/ssh-agents`: that directory.
+fn linking_app(dir: &Path, agent: &Path) -> (App, PathBuf) {
+    let mut app = jar_app(dir, built_jar(), crate::pane::jar::place::HOLD);
+    let links = dir.join("spyc").join("ssh-agents");
+    app.runtime.ssh.agent = Some(ssh_agent::checked(agent).unwrap());
+    app.runtime.ssh.links = Some(links.clone());
+    (app, links)
+}
+
+/// An agent's socket, listening, in a directory of this user's alone.
+fn agent_in(dir: &tempfile::TempDir) -> (PathBuf, std::os::unix::net::UnixListener) {
+    let agent = dir.path().join("a.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&agent).unwrap();
+    (agent, listener)
+}
+
+fn private_tmp() -> tempfile::TempDir {
+    use std::os::unix::fs::PermissionsExt;
+    tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir_in("/tmp")
+        .unwrap()
+}
+
+fn active_id(app: &mut App) -> String {
+    tabs(app).active_info().id.clone()
+}
+
+/// A closed tab's program has ended, and nothing reaches the agent through
+/// its link again: the link goes.
+#[test]
+fn a_closed_tabs_link_is_removed() {
+    let dir = short_dir();
+    let agents = private_tmp();
+    let (agent, _l) = agent_in(&agents);
+    crate::state::with_state_root(dir.path(), || {
+        let (mut app, links) = linking_app(dir.path(), &agent);
+        live_tab(&mut app, dir.path());
+        let link = ssh_agent::tab_link(&links, &active_id(&mut app));
+        assert!(
+            link.symlink_metadata().is_ok(),
+            "premise: the tab has a link"
+        );
+        app.close_active_tab_now();
+        assert!(
+            link.symlink_metadata().is_err(),
+            "a closed tab's link is left behind"
+        );
+    });
+}
+
+/// A link whose tab's jar is gone, left by a spyc that crashed or quit, is
+/// removed once a spyc's start settles; a live tab's link and a session's
+/// link (`spyc attach`'s) are kept.
+#[test]
+fn a_link_left_by_a_gone_tab_is_removed_at_start() {
+    let dir = short_dir();
+    let agents = private_tmp();
+    let (agent, _l) = agent_in(&agents);
+    crate::state::with_state_root(dir.path(), || {
+        let (mut app, links) = linking_app(dir.path(), &agent);
+        let real = ssh_agent::checked(&agent).unwrap();
+        let gone = ssh_agent::tab_link(&links, "0193d6a8-7c2e-7b4a-9f10-2e5c4a1b9d07");
+        ssh_agent::point(&gone, &real).unwrap();
+        let session = ssh_agent::session_link(&links, "WORK");
+        ssh_agent::point(&session, &real).unwrap();
+        // Made long before this start, as a crashed spyc's link was.
+        for made in [&gone, &session] {
+            let then = rustix::fs::Timespec {
+                tv_sec: 1_000_000_000,
+                tv_nsec: 0,
+            };
+            rustix::fs::utimensat(
+                rustix::fs::CWD,
+                made,
+                &rustix::fs::Timestamps {
+                    last_access: then,
+                    last_modification: then,
+                },
+                rustix::fs::AtFlags::SYMLINK_NOFOLLOW,
+            )
+            .unwrap();
+        }
+        live_tab(&mut app, dir.path());
+        let live = ssh_agent::tab_link(&links, &active_id(&mut app));
+        look(&mut app);
+        assert!(
+            gone.symlink_metadata().is_err(),
+            "a gone tab's link is left at start"
+        );
+        assert!(live.symlink_metadata().is_ok(), "a live tab's link removed");
+        assert!(
+            session.symlink_metadata().is_ok(),
+            "a session's link removed"
+        );
+        app.close_active_tab_now();
+    });
+}
+
+/// A restarted or restored tab keeps its id and its agent, so its link
+/// names that agent already, and may be old. Given to the tab again, while
+/// its jar is still starting, the link is young: another spyc's start,
+/// sweeping then, leaves it for the program it was just given to (#2301,
+/// the refuter's F1 and F2).
+#[test]
+fn a_link_given_again_to_a_starting_tab_outlives_another_spycs_sweep() {
+    let dir = short_dir();
+    let agents = private_tmp();
+    let (agent, _l) = agent_in(&agents);
+    crate::state::with_state_root(dir.path(), || {
+        let (mut starting, links) = linking_app(dir.path(), &agent);
+        let id = "0193d6a8-7c2e-7b4a-9f10-2e5c4a1b9d07";
+        let link = ssh_agent::tab_link(&links, id);
+        ssh_agent::point(&link, &ssh_agent::checked(&agent).unwrap()).unwrap();
+        // Made by the tab's last run, long before this start.
+        let then = rustix::fs::Timespec {
+            tv_sec: 1_000_000_000,
+            tv_nsec: 0,
+        };
+        rustix::fs::utimensat(
+            rustix::fs::CWD,
+            &link,
+            &rustix::fs::Timestamps {
+                last_access: then,
+                last_modification: then,
+            },
+            rustix::fs::AtFlags::SYMLINK_NOFOLLOW,
+        )
+        .unwrap();
+        assert_eq!(
+            starting.tab_ssh_agent(id),
+            Some(link.clone()),
+            "premise: the tab is given its link"
+        );
+        let place = starting.runtime.jar_place.as_ref().unwrap();
+        let jar = place
+            .sockets()
+            .join(format!("{}.sock", crate::pane::jar::place::short_name(id)));
+        assert!(
+            jar.symlink_metadata().is_err(),
+            "premise: the tab's jar hasn't started"
+        );
+        let (mut other, _) = linking_app(dir.path(), &agent);
+        look(&mut other);
+        assert!(
+            link.symlink_metadata().is_ok(),
+            "a link just given to a starting tab is swept"
+        );
+    });
+}

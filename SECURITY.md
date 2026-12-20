@@ -293,7 +293,11 @@ choosing it takes each tab's program back, still running, in a new spyc.
 When you attach from a terminal with an SSH agent, as over `ssh -A`, every
 tab of the session uses that agent while you stay attached. Any program in
 any tab, an agent among them, can ask it to sign. Attach without agent
-forwarding when you don't want that.
+forwarding when you don't want that. spyc points the tabs only at an agent
+whose socket is yours, and every directory above it, up to `/`, yours or
+root's and closed to other users' writes, a sticky one such as `/tmp`
+aside: whoever can write in any of them could put another agent in its
+place.
 
 ### Control requests
 

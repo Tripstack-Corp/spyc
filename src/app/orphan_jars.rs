@@ -20,6 +20,9 @@
 //! discarded here; given up, it is offered as any other. A spyc that answers
 //! nothing, stopped past its lease, keeps it.
 //!
+//! The look removes, first, the SSH-agent links of tabs whose jars are gone
+//! (`pane::ssh_agent`), as a crash or a quit leaves them.
+//!
 //! A jar a handover gives is never offered (#1965): one a session saved as no
 //! running spyc's names, handed to the spyc that takes that session
 //! (`:detach`, `^d`, `:upgrade`, `:attach`). It says it has no owner for a
@@ -71,6 +74,7 @@ impl App {
         }
         self.runtime.orphan_jars.looked = true;
         let place = self.runtime.jar_place.clone();
+        let links = self.runtime.ssh.links.clone();
         let sessions = crate::state::sessions::sessions_dir();
         let results = self
             .runtime
@@ -79,6 +83,9 @@ impl App {
         spawn_worker(
             results,
             move || {
+                if let Some(links) = &links {
+                    remove_gone_links(links, place.as_ref());
+                }
                 let found = crate::pane::jar::orphans::find(place);
                 let saved = sessions
                     .as_deref()
@@ -421,6 +428,27 @@ impl App {
                 )
             });
         }
+    }
+}
+
+/// Remove the SSH-agent links in `links` whose tabs are gone
+/// (`pane::ssh_agent::remove_gone`): each whose jar, in `place` (this
+/// user's when `None`), is gone on its lock's evidence, the link older than
+/// a jar takes to start, so a tab another spyc is starting keeps its own:
+/// `ssh_agent::point` makes a tab's link anew each time it is given, so a
+/// restarted or restored tab's link is as young as its start.
+fn remove_gone_links(links: &Path, place: Option<&crate::pane::jar::Place>) {
+    use crate::pane::jar::place::{SocketState, socket_state, this_users_sockets};
+    let sockets = place.map_or_else(this_users_sockets, |p| p.sockets().to_path_buf());
+    let removed =
+        crate::pane::ssh_agent::remove_gone(links, crate::pane::jar::place::HOLD, |jar| {
+            matches!(
+                socket_state(&sockets.join(format!("{jar}.sock"))),
+                SocketState::Stale | SocketState::Missing
+            )
+        });
+    for link in removed {
+        crate::spyc_debug!("ssh agent: removed {}, its tab gone", link.display());
     }
 }
 

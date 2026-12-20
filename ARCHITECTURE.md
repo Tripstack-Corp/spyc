@@ -3219,10 +3219,17 @@ environment, and each keeps its name and its meaning for as long as a program
 a 3.0.0 spyc started may run:
 
 - **`SSH_AUTH_SOCK`** (`src/pane/launch.rs`): the tab's own link,
-  `<runtime>/spyc/ssh-agents/<pane id>` (`pane::ssh_agent`). A later spyc
-  keeps each tab's link at that path and points it at the agent of the
-  terminal it has now; a link that moved would leave a running program's
-  `git push` with no agent.
+  `<runtime>/spyc/ssh-agents/<pane id>` (`pane::ssh_agent`), or, where that
+  path is too long for a socket's (104 bytes on macOS, 108 on Linux, the
+  NUL among them), `<runtime>/spyc/ssh-agents/<16 hex digits>`, named as
+  the tab's jar's socket is. A later spyc keeps each tab's link at that
+  path and points it at the agent of the terminal it has now; a link that
+  moved would leave a running program's `git push` with no agent. A link
+  too long for a socket's path never reached an agent, so its shorter name
+  moves no working link. The link goes when its tab closes, and once a
+  spyc's start settles when its tab's jar is gone and the link is older
+  than a jar takes to start. A link is made anew each time a tab is given
+  it, so a restarted or restored tab's is as young as its start.
 - **`SPYC_PANE_ID`** (`src/app/pane_tabs.rs`): the tab's id, which a
   restore, a handover, an upgrade and a project's move keep. A later spyc
   binds a connection whose `initialize` names it to that tab, and counts a
