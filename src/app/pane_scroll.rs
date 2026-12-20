@@ -1201,3 +1201,183 @@ mod transcript_yank_tests {
         assert_eq!(view.visible_yank_text(false), "❯ first prompt\n\na reply");
     }
 }
+
+/// A transcript as the scrollback draws it, and as a copy and a search see
+/// it, with each message's time against the same transcript with none.
+#[cfg(test)]
+mod transcript_layout_tests {
+    use super::{DrainOutcome, PagerStream, PagerView, RenderCtx, TranscriptStream};
+
+    fn prompt(text: &str) -> serde_json::Value {
+        serde_json::json!({"type": "user", "message": {"role": "user", "content": text}})
+    }
+
+    fn reply(text: &str) -> serde_json::Value {
+        serde_json::json!({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}})
+    }
+
+    fn tool(description: &str) -> serde_json::Value {
+        serde_json::json!({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "name": "Bash", "input": {"description": description}}]}})
+    }
+
+    /// `^a v`'s view of a Claude transcript of `records` at `width` columns,
+    /// tabs 4 wide. When `timed`, record `i` was written at 09:0`i`, so each
+    /// shows its time; otherwise none carries one.
+    fn view_of(records: &[serde_json::Value], timed: bool, width: u16) -> PagerView {
+        let mut jsonl = String::new();
+        for (i, record) in records.iter().enumerate() {
+            let mut record = record.clone();
+            if timed {
+                record["timestamp"] = format!("2026-12-18T09:{i:02}:00Z").into();
+            }
+            jsonl.push_str(&record.to_string());
+            jsonl.push('\n');
+        }
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), jsonl).unwrap();
+        let theme = crate::ui::theme::Theme::default();
+        let doc = crate::state::claude_transcript::render_transcript_doc(
+            file.path(),
+            &theme,
+            Some(usize::from(width)),
+            true,
+            &jiff::tz::TimeZone::UTC,
+        );
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(doc).unwrap();
+        let mut stream = TranscriptStream {
+            id: 1,
+            rx,
+            miss: String::new(),
+        };
+        let mut view = PagerView::new_plain("transcript", Vec::<String>::new());
+        view.mount = crate::ui::pager::Mount::LowerPane;
+        view.wrap = true;
+        view.tab_width = 4;
+        view.show_line_numbers = false;
+        let ctx = RenderCtx {
+            theme,
+            full_width: true,
+            tab_width: 4,
+            intraline: crate::config::Intraline::default(),
+        };
+        assert!(matches!(
+            stream.drain(&mut view, &ctx),
+            DrainOutcome::Finished
+        ));
+        view
+    }
+
+    /// The rows `view` draws in a `width` by 30 lower pane, trailing blanks
+    /// trimmed.
+    fn screen(view: &PagerView, width: u16) -> Vec<String> {
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 30)).unwrap();
+        let theme = crate::ui::theme::Theme::default();
+        terminal
+            .draw(|f| {
+                crate::ui::pager::render(
+                    f,
+                    ratatui::layout::Rect::new(0, 0, width, 30),
+                    view,
+                    &theme,
+                );
+            })
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        (0..buf.area.height)
+            .map(|y| {
+                (0..buf.area.width)
+                    .map(|x| buf.cell((x, y)).map_or(" ", |c| c.symbol()))
+                    .collect::<String>()
+                    .trim_end()
+                    .to_owned()
+            })
+            .collect()
+    }
+
+    /// The screen row showing `time`, which must show it whole.
+    fn row_with_time<'a>(rows: &'a [String], time: &str) -> &'a str {
+        rows.iter()
+            .find(|row| row.contains(time))
+            .unwrap_or_else(|| panic!("no row shows {time} whole: {rows:#?}"))
+    }
+
+    /// A prompt, a tool call's label and a code line, each about the width:
+    /// a copy of the whole view, and a `V` over it, take what the same
+    /// transcript with no times gives, each line whole.
+    #[test]
+    fn a_copy_of_a_timed_transcript_is_the_copy_of_it_untimed() {
+        let records = [
+            prompt("please check src/ui/pager/selection.rs ok and then the wrap"),
+            tool("Find where the pager wraps the long rows"),
+            reply("```\nlet value = compute(alpha, beta, gamma);\n```"),
+        ];
+        let copies = |timed: bool| {
+            let mut view = view_of(&records, timed, 40);
+            let whole = view.visible_yank_text(false);
+            view.enter_visual();
+            view.visual_move(1000, 30);
+            let (visual, ..) = view.visual_yank_text(false).expect("a selection");
+            (whole, visual)
+        };
+        let (timed, untimed) = (copies(true), copies(false));
+        assert!(
+            timed
+                .0
+                .contains("❯ please check src/ui/pager/selection.rs ok and then the wrap"),
+            "{timed:#?}"
+        );
+        assert_eq!(timed, untimed);
+    }
+
+    /// `/` finds a phrase on a timed prompt about the width, as it does on the
+    /// same prompt with no time.
+    #[test]
+    fn a_search_finds_a_phrase_on_a_timed_line() {
+        let records = [prompt("please check src/ui/pager/selection.rs ok")];
+        for timed in [false, true] {
+            let mut view = view_of(&records, timed, 40);
+            view.begin_search();
+            for c in "check src/ui".chars() {
+                view.search_push_char(c);
+            }
+            assert!(view.commit_search(20), "timed: {timed}");
+        }
+    }
+
+    /// A CJK prompt wider than the view shows its time on the row its text
+    /// starts on, not on a row of its own above it.
+    #[test]
+    fn a_cjk_prompt_shows_its_time_beside_its_text() {
+        let view = view_of(&[prompt(&"漢".repeat(30))], true, 40);
+        let rows = screen(&view, 40);
+        let row = row_with_time(&rows, "09:00");
+        assert!(row.contains("❯") && row.contains('漢'), "{rows:#?}");
+    }
+
+    /// A code line indented by a tab, which draws 4 columns wide, keeps its
+    /// time whole and beside its text.
+    #[test]
+    fn a_tab_indented_code_line_keeps_its_time_beside_it() {
+        let view = view_of(
+            &[reply("```\n\tlet value = compute(alpha, bb);\n```")],
+            true,
+            40,
+        );
+        let rows = screen(&view, 40);
+        let row = row_with_time(&rows, "09:00");
+        assert!(row.contains("let value"), "{rows:#?}");
+    }
+
+    /// With line numbers on, a prompt that fits the width shows its time
+    /// whole on its first row, with its line number.
+    #[test]
+    fn with_line_numbers_on_the_time_stays_whole_beside_its_number() {
+        let mut view = view_of(&[prompt(&"x".repeat(30))], true, 40);
+        view.show_line_numbers = true;
+        let rows = screen(&view, 40);
+        let row = row_with_time(&rows, "09:00");
+        assert!(row.contains("❯ xxx") && row.contains('3'), "{rows:#?}");
+    }
+}
