@@ -837,6 +837,9 @@ mod private_state_guard;
 mod knob_guard;
 
 #[cfg(test)]
+mod ssh_guard;
+
+#[cfg(test)]
 mod pages_artifact_guards {
     use std::path::{Path, PathBuf};
 

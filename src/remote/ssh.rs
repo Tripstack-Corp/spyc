@@ -374,6 +374,22 @@ impl Master {
         let _ = crate::state::private::remove(&control);
         let (said, theirs) = crate::child_io::output()
             .map_err(|e| Failure::Other(format!("a file for ssh: {e}")))?;
+        let mut command = Self::command(ssh, alias, &control);
+        command.stdout(Stdio::null()).stderr(theirs);
+        let child = crate::fork_lock::forking(|| command.spawn())
+            .map_err(|e| Failure::CantConnect(format!("run {}: {e}", ssh.program.display())))?;
+        Ok(Self {
+            alias: alias.to_string(),
+            control,
+            child: Mutex::new(Some(child)),
+            said: Mutex::new(said),
+            answered: Mutex::new(None),
+            answered_cv: Condvar::new(),
+        })
+    }
+
+    /// The master's `ssh` for `alias`, its control socket `control`.
+    fn command(ssh: &Ssh, alias: &str, control: &std::path::Path) -> Command {
         let mut command = ssh.command();
         command
             .args(["-N", "-T", "-o", "RemoteCommand=none"])
@@ -389,19 +405,8 @@ impl Master {
             .arg(format!("ConnectTimeout={CONNECT_TIMEOUT_SECS}"))
             .args(["-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes"])
             .args(["-o", "StreamLocalBindUnlink=yes"])
-            .arg(alias)
-            .stdout(Stdio::null())
-            .stderr(theirs);
-        let child = crate::fork_lock::forking(|| command.spawn())
-            .map_err(|e| Failure::CantConnect(format!("run {}: {e}", ssh.program.display())))?;
-        Ok(Self {
-            alias: alias.to_string(),
-            control,
-            child: Mutex::new(Some(child)),
-            said: Mutex::new(said),
-            answered: Mutex::new(None),
-            answered_cv: Condvar::new(),
-        })
+            .arg(alias);
+        command
     }
 
     /// Say how the master's login went, once: to every connect waiting in
@@ -841,6 +846,60 @@ mod tests {
         link.control = None;
         let refused = link.forward_command(ForwardRequest::Forward, ForwardSpec::Local("1:h:2"));
         assert!(refused.is_err(), "no socket, no guess");
+    }
+
+    /// Every `ssh` spyc runs, whatever it is for, asks for no agent and no
+    /// X11 forwarding before anything else on its command line: ssh keeps an
+    /// option's first value, so neither the user's ssh configuration (here a
+    /// `-F` naming one that says `ForwardAgent yes`) nor a later argument
+    /// turns either on.
+    #[test]
+    fn every_ssh_spyc_runs_forwards_no_agent_and_no_x11() {
+        let ssh = Ssh {
+            program: PathBuf::from("/usr/bin/ssh"),
+            args: vec!["-F".into(), "/home/me/.ssh/forwards-agent".into()],
+            env: Vec::new(),
+            control_dir: PathBuf::from("/run/user/1/spyc/ssh"),
+            alive: Alive::default(),
+        };
+        let control = ssh.control_path("buildbox");
+        let link = Link::helper(
+            ssh.program.clone(),
+            ssh.args.clone(),
+            Vec::new(),
+            Some(control.clone()),
+            "buildbox".into(),
+        );
+        let commands = [
+            ("the master", Master::command(&ssh, "buildbox", &control)),
+            ("a check of the master", ssh.command()),
+            ("a helper", link.command()),
+            (
+                "a far script",
+                link.script("exec true").expect("a plain script"),
+            ),
+            (
+                "a forward",
+                link.forward_command(ForwardRequest::Forward, ForwardSpec::Remote("/f:/n"))
+                    .expect("a link with a socket"),
+            ),
+            (
+                "a forward's cancel",
+                link.forward_command(ForwardRequest::Cancel, ForwardSpec::Local("/n:/f"))
+                    .expect("a link with a socket"),
+            ),
+        ];
+        for (what, command) in commands {
+            let args: Vec<String> = command
+                .get_args()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect();
+            assert_eq!(
+                args.get(..4),
+                Some(&["-o", "ForwardAgent=no", "-o", "ForwardX11=no"].map(String::from)[..]),
+                "{what}: {args:?}"
+            );
+        }
     }
 
     /// The last line that says something is what a failure shows.

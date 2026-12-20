@@ -571,6 +571,28 @@ fn a_remote_program_reaches_this_spycs_mcp_through_the_forward_back() {
     assert_eq!(far.reversed.load(SeqCst), 1, "a forward back per tab");
 }
 
+/// A far program is never handed this machine's SSH agent link: the
+/// `SSH_AUTH_SOCK` a tab gets here (`pane::ssh_agent`) names a socket of
+/// this machine's, which on another host reaches nothing, or someone else's.
+#[test]
+fn a_far_programs_environment_names_no_local_ssh_agent() {
+    let here = [
+        (
+            "SSH_AUTH_SOCK".to_string(),
+            "/run/user/1000/spyc/ssh-agents/p1".to_string(),
+        ),
+        ("SPYC_PANE_ID".to_string(), "p1".to_string()),
+    ];
+    for far in [None, Some("/run/u/spyc/mcp-1/mcp.sock")] {
+        let env = super::super::mcp_back::far_env(&here, far);
+        assert!(
+            env.iter().all(|(k, _)| k != "SSH_AUTH_SOCK"),
+            "this machine's agent link crossed: {env:?}"
+        );
+        assert!(env.contains(&("SPYC_PANE_ID".to_string(), "p1".to_string())));
+    }
+}
+
 /// A far program's environment names the forward back in place of this
 /// spyc's own socket, and no file of this host's.
 #[test]

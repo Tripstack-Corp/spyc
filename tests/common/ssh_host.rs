@@ -4,8 +4,9 @@
 //! an unprivileged `sshd` on `127.0.0.1` with its own configuration, host
 //! key and `AuthorizedKeysFile`, a throwaway client key, a `known_hosts`
 //! naming that host key alone, and a `HOME` for each side. No root, no second
-//! account, no agent: the far side is this user with a `HOME` of its own,
-//! and reads none of the account's own files: `PermitUserRC no` keeps
+//! account, no agent unless a test asks for one
+//! ([`SshHost::agent_forwarding_client`]): the far side is this user with a
+//! `HOME` of its own, and reads none of the account's own files: `PermitUserRC no` keeps
 //! `~/.ssh/rc` from running, and the account's shell starts with the far
 //! side's `HOME` (`SetEnv`), so the start-up files it reads are under it.
 //!
@@ -206,6 +207,9 @@ pub struct SshHost {
     master: Option<Child>,
     forwards: Vec<Forward>,
     said: Said,
+    /// The throwaway `ssh-agent` [`SshHost::agent_forwarding_client`]
+    /// started, ended with the host.
+    agent: Option<Child>,
 }
 
 /// How a client reaches the far side ([`SshHost::client`]): its program,
@@ -357,6 +361,7 @@ impl SshHost {
             master: None,
             forwards: Vec::new(),
             said,
+            agent: None,
         };
         host.connect();
         host
@@ -428,6 +433,56 @@ impl SshHost {
             ],
             host: HOST,
         }
+    }
+
+    /// A client as [`Self::client`] gives, but whose configuration says
+    /// `ForwardAgent` for the host, naming a throwaway `ssh-agent` this
+    /// starts in the scratch directory, holding the client's key: what a
+    /// user with agent forwarding on in their own `~/.ssh/config` hands
+    /// spyc. The agent ends with the host.
+    pub fn agent_forwarding_client(&mut self) -> Client {
+        let root = self.dir.path().to_path_buf();
+        let socket = root.join("agent.sock");
+        if self.agent.is_none() {
+            let agent = Command::new(on_path("ssh-agent").expect("ssh-agent on PATH"))
+                .arg("-D")
+                .arg("-a")
+                .arg(&socket)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .fork_spawn()
+                .expect("start ssh-agent");
+            self.agent = Some(agent);
+            let mut patience = Patience::new("ssh-agent to listen");
+            while !socket.exists() {
+                patience.tick(|| self.said());
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let added = Command::new(on_path("ssh-add").expect("ssh-add on PATH"))
+                .arg(root.join("client_key"))
+                .env("SSH_AUTH_SOCK", &socket)
+                .stdin(Stdio::null())
+                .fork_output()
+                .expect("run ssh-add");
+            assert!(
+                added.status.success(),
+                "ssh-add: {}",
+                String::from_utf8_lossy(&added.stderr)
+            );
+        }
+        let config = std::fs::read_to_string(root.join("ssh_config"))
+            .expect("read the client's configuration")
+            .replace(
+                "ForwardAgent no",
+                &format!("ForwardAgent {}", socket.display()),
+            );
+        assert!(config.contains("ForwardAgent /"), "premise: {config}");
+        let forwarding = root.join("ssh_config_agent");
+        std::fs::write(&forwarding, config).expect("write the forwarding configuration");
+        let mut client = self.client();
+        client.args = vec![OsString::from("-F"), forwarding.into_os_string()];
+        client
     }
 
     /// Put `name` on the far side's `PATH`, a program that prints `line`
@@ -683,6 +738,10 @@ impl SshHost {
 impl Drop for SshHost {
     fn drop(&mut self) {
         self.end_master();
+        if let Some(mut agent) = self.agent.take() {
+            let _ = agent.kill();
+            let _ = agent.wait();
+        }
         let far = self.far_end_pids();
         let _ = self.sshd.kill();
         let _ = self.sshd.wait();

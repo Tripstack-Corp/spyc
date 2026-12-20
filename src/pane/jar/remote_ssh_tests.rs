@@ -314,3 +314,111 @@ fn the_far_spyc_wires_its_agents_through_the_master() {
         "--install-agents=all\n"
     );
 }
+
+/// A remote tab's start, through `at`'s link, of a program that prints the
+/// `SSH_AUTH_SOCK` it was given to `said` and goes on running; `env` is the
+/// tab's own environment here.
+fn printing_its_agent(
+    place: Place,
+    at: RemotePlace,
+    dir: &Path,
+    env: &[(String, String)],
+    said: &Path,
+) -> Jarred {
+    spawn(
+        &spec(place, at, None),
+        "sh",
+        &[
+            "sh".into(),
+            "-c".into(),
+            format!(
+                "printf '%s.' \"${{SSH_AUTH_SOCK-unset}}\" > {}; exec cat",
+                said.display()
+            ),
+        ],
+        dir,
+        (24, 80),
+        env,
+        (
+            crate::pane::earlier::Earlier::None,
+            &crate::pane::earlier::Forget::default(),
+        ),
+    )
+    .unwrap_or_else(|e| panic!("the remote start: {e:#}"))
+}
+
+/// Whether an agent holding a key answers at `socket`.
+fn an_agent_answers(socket: &str) -> bool {
+    use crate::fork_lock::Fork as _;
+    std::process::Command::new("ssh-add")
+        .arg("-l")
+        .env("SSH_AUTH_SOCK", socket)
+        .stdin(std::process::Stdio::null())
+        .fork_output()
+        .is_ok_and(|out| out.status.success())
+}
+
+/// A user whose own ssh configuration says `ForwardAgent` for the host,
+/// with an agent running here: spyc's master and the start through it
+/// forward no agent, so the far program has no `SSH_AUTH_SOCK` and no
+/// agent to reach.
+#[test]
+fn a_remote_program_gets_no_agent_when_the_users_ssh_config_forwards_one() {
+    let Some(mut host) = SshHost::start() else {
+        return;
+    };
+    let client = host.agent_forwarding_client();
+    let dir = TestDir::new("rsf");
+    let (place, at) = places(dir.path(), &host);
+    let ssh = crate::remote::Ssh {
+        program: client.program,
+        args: client.args,
+        env: client.env,
+        control_dir: dir.path().join("ctl"),
+        alive: crate::remote::Alive::default(),
+    };
+    // spyc's own master, as `:remote connect` makes it, ended before the
+    // host checks that nothing it started still runs.
+    let hosts = crate::remote::Hosts::default();
+    let master = hosts
+        .master(&ssh, "buildbox", client.host)
+        .unwrap_or_else(|e| panic!("spyc's master: {e}\n{}", host.said()));
+    let at = RemotePlace {
+        far: Arc::new(master.link(&ssh)),
+        ..at
+    };
+    let said = dir.path().join("said");
+    let _jarred = printing_its_agent(place, at, dir.path(), &[], &said);
+    let seen = super::tests::written(&said);
+    assert_eq!(
+        seen,
+        "unset",
+        "the far program was given an agent (one answers there: {})\n{}",
+        an_agent_answers(&seen),
+        host.said()
+    );
+}
+
+/// The `SSH_AUTH_SOCK` a tab gets here (`pane::ssh_agent`'s link) names a
+/// socket of this machine's: a remote tab's program never sees it.
+#[test]
+fn a_remote_program_never_sees_this_machines_agent_link() {
+    let Some(host) = SshHost::start() else {
+        return;
+    };
+    let dir = TestDir::new("rsl");
+    let (place, at) = places(dir.path(), &host);
+    let link = dir.path().join("ssh-agents").join("remote-tab");
+    let said = dir.path().join("said");
+    // What `Pane::launch` gives every tab while spyc has an agent.
+    let env = [("SSH_AUTH_SOCK".to_string(), link.display().to_string())];
+    let _jarred = printing_its_agent(place, at, dir.path(), &env, &said);
+    let seen = super::tests::written(&said);
+    assert_ne!(
+        seen,
+        link.display().to_string(),
+        "this machine's agent link reached the far program\n{}",
+        host.said()
+    );
+    assert_eq!(seen, "unset", "SSH_AUTH_SOCK\n{}", host.said());
+}
