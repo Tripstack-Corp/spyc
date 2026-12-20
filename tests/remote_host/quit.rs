@@ -1,7 +1,8 @@
 //! `:q` ends spyc's masters. spyc runs on a PTY of its own, a host named
 //! in its `[remote.hosts]`, started by a shell that keeps the terminal after
 //! it as a user's shell does, so no hangup of the terminal ends a master for
-//! spyc. Each master is counted by its pid.
+//! spyc. Each master is counted by its pid, and one a test leaves is ended
+//! by its pid.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -39,6 +40,12 @@ impl Spyc {
     /// under `root`; its `ssh` the harness's, with the harness's
     /// configuration.
     fn start(root: &Path, host: &SshHost) -> Self {
+        Self::start_with_config(root, host, "")
+    }
+
+    /// [`Self::start`], the host's entry in the ssh configuration also
+    /// holding `lines`, as the user's own `~/.ssh/config` may.
+    fn start_with_config(root: &Path, host: &SshHost, lines: &str) -> Self {
         let home = root.join("home");
         std::fs::create_dir_all(&home).expect("spyc's home");
         fork_lock::write_file(
@@ -46,7 +53,22 @@ impl Spyc {
             "[remote.hosts]\nfar = \"spyc-test-remote\"\n",
         )
         .expect("spyc's configuration");
-        let client = host.client();
+        let mut client = host.client();
+        if !lines.is_empty() {
+            let at = client
+                .args
+                .iter()
+                .position(|a| a == "-F")
+                .expect("the harness names its configuration")
+                + 1;
+            let text = std::fs::read_to_string(&client.args[at])
+                .expect("read the harness's configuration");
+            let (first, rest) = text.split_once('\n').expect("its Host line first");
+            let changed = root.join("ssh_config_of_the_user");
+            fork_lock::write_file(&changed, format!("{first}\n{lines}{rest}"))
+                .expect("write the configuration");
+            client.args[at] = changed.into_os_string();
+        }
         let bin = root.join("bin");
         std::fs::create_dir_all(&bin).expect("a directory for ssh");
         fork_lock::write_program(
@@ -178,6 +200,28 @@ fn masters_under(root: &Path) -> Vec<u32> {
         .collect()
 }
 
+/// End each of `pids` by its pid.
+fn end_by_pid(pids: &[u32]) {
+    for &pid in pids {
+        if let Some(pid) = i32::try_from(pid)
+            .ok()
+            .and_then(rustix::process::Pid::from_raw)
+        {
+            let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+        }
+    }
+}
+
+/// Ends, when dropped, each master spyc made under its directory that still
+/// runs, so a test that fails leaves none.
+struct EndsMasters<'a>(&'a Path);
+
+impl Drop for EndsMasters<'_> {
+    fn drop(&mut self) {
+        end_by_pid(&masters_under(self.0));
+    }
+}
+
 /// `:q` with a host connected: once spyc has ended, its master has too.
 #[test]
 fn quitting_spyc_ends_its_masters() {
@@ -197,13 +241,30 @@ fn quitting_spyc_ends_its_masters() {
         .into_iter()
         .filter(|pid| masters.contains(pid))
         .collect();
-    for &pid in &left {
-        if let Some(pid) = i32::try_from(pid)
-            .ok()
-            .and_then(rustix::process::Pid::from_raw)
-        {
-            let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
-        }
-    }
+    end_by_pid(&left);
+    assert_eq!(left, Vec::<u32>::new(), "masters left once spyc ended");
+}
+
+/// A user's ssh configuration that sends ssh to the background once it has
+/// logged in (`ForkAfterAuthentication yes`): spyc's master stays the
+/// child spyc started, so the host is readied, and `:q` ends that master,
+/// counted by its pid.
+#[test]
+fn a_master_the_users_config_would_fork_is_readied_and_ended_by_quitting() {
+    let Some(host) = SshHost::start() else { return };
+    let (_dir, root) = scratch();
+    let _ends = EndsMasters(&root);
+    let spyc = Spyc::start_with_config(&root, &host, "  ForkAfterAuthentication yes\n");
+    spyc.wait_shown("\x1b[?2026l");
+    spyc.type_keys(b":remote connect far\r");
+    spyc.wait_shown("ready, ");
+    let masters = masters_under(&root);
+    assert_eq!(masters.len(), 1, "premise: spyc's one master: {masters:?}");
+    spyc.type_keys(b":q\r");
+    spyc.wait_shown(ENDED);
+    let left: Vec<u32> = masters_under(&root)
+        .into_iter()
+        .filter(|pid| masters.contains(pid))
+        .collect();
     assert_eq!(left, Vec::<u32>::new(), "masters left once spyc ended");
 }
