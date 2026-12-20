@@ -553,14 +553,17 @@ const PING_EVERY: Duration = Duration::from_secs(2);
 /// upgrade.
 pub const WRITE_STALL: Duration = Duration::from_secs(20);
 
-/// Whether a wait on a jar outlasts the longest it can be silent, so a busy
-/// jar is never taken for a gone one (finding 7).
+/// Whether a wait on a jar outlasts the longest it can be silent, so giving
+/// up on a busy jar never ends a connection, leaves a tab detached or fails a
+/// start (finding 7). Whether a jar has gone is its lock's to say, never a
+/// wait's.
 const fn outwaits_a_parked_jar(wait: Duration) -> bool {
     wait.as_millis() > spyc_jar::limits::PARKED_AT_MOST.as_millis()
 }
 
-// SPYC-TRAP(jar-outwait): a wait whose end takes a jar for gone outlasts the
-// jar's longest silence; an owner is heard from inside the jar's deadline.
+// SPYC-TRAP(jar-outwait): a wait whose end gives up on a jar (ends a
+// connection, leaves a tab detached, fails a start) outlasts the jar's longest
+// silence; an owner is heard from inside the jar's deadline.
 const _: () = {
     assert!(outwaits_a_parked_jar(ADOPT_WAIT));
     assert!(outwaits_a_parked_jar(END_HELD_WAIT));
