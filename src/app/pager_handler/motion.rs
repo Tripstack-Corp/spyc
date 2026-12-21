@@ -293,7 +293,7 @@ impl App {
                 // borrow ends at the guard.)
                 self.toggle_scrollback_tool_calls();
             }
-            KeyCode::Char('c') if view.pane_scroll => view.toggle_times_saying_so(),
+            KeyCode::Char('c') if view.pane_scroll => self.toggle_scrollback_times(),
             KeyCode::Char('T') if view.pane_scroll => {
                 // Flip this scrollback between the terminal capture and the
                 // agent's transcript. Capital `T` beside lowercase `t`: both are
@@ -524,6 +524,18 @@ impl App {
             self.view.needs_full_repaint = true;
         }
     }
+
+    /// `c` in a scrollback: show or hide its times, and keep the choice for
+    /// every scrollback mounted after it, a reload's included. A view with no
+    /// times has no choice to keep: one reopened after `v` shows the default.
+    fn toggle_scrollback_times(&mut self) {
+        if let Some(view) = active_pager_mut!(self) {
+            view.toggle_times_saying_so();
+            if view.display_only.has_times() {
+                self.view.transcript_show_times = view.show_times;
+            }
+        }
+    }
 }
 
 /// Scroll `view` down by `delta` and report whether it actually moved.
@@ -645,6 +657,72 @@ mod tests {
             assert_eq!(shown(&app), (false, Some("times: off".to_owned())));
             app.handle_pager_motion(c, 10);
             assert_eq!(shown(&app), (true, Some("times: on".to_owned())));
+        });
+    }
+
+    /// **`c`'s choice holds when the scrollback is rebuilt** (#2292): `r` and
+    /// `t` mount a fresh view, and it shows the times only if `c` last left
+    /// them showing.
+    #[test]
+    fn c_holds_across_a_rebuilt_scrollback() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let dir = tmp.path().join("work");
+            std::fs::create_dir(&dir).unwrap();
+            let mut app = App::test_app(dir);
+            let c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE);
+            // What `r` and `t` do once the worker has read the transcript
+            // again: mount a fresh view and fill it with timed lines.
+            let rebuild = |app: &mut App| {
+                app.install_lower_pane_scroll_view(
+                    " claude (transcript)".to_owned(),
+                    fifty_lines(),
+                    None,
+                );
+                app.view
+                    .project_mut()
+                    .scroll_pager
+                    .as_mut()
+                    .expect("the view")
+                    .display_only
+                    .set_time(0, "09:00".to_owned());
+            };
+            let shown = |app: &App| {
+                app.view
+                    .project()
+                    .scroll_pager
+                    .as_ref()
+                    .expect("the view")
+                    .show_times
+            };
+
+            rebuild(&mut app);
+            assert!(shown(&app), "times show by default");
+            app.handle_pager_motion(c, 10);
+            rebuild(&mut app);
+            assert!(!shown(&app), "a rebuild keeps the times hidden");
+            app.handle_pager_motion(c, 10);
+            rebuild(&mut app);
+            assert!(
+                shown(&app),
+                "and keeps them shown once `c` shows them again"
+            );
+
+            // `c` hides them again; then, on a scrollback with no times (as
+            // one reopened after `v` is), it has nothing to toggle, and a
+            // rebuild still keeps them hidden.
+            app.handle_pager_motion(c, 10);
+            let mut untimed =
+                crate::ui::pager::PagerView::new_styled("doc".to_owned(), fifty_lines());
+            untimed.mount = crate::ui::pager::Mount::LowerPane;
+            untimed.pane_scroll = true;
+            app.view.project_mut().scroll_pager = Some(untimed);
+            app.handle_pager_motion(c, 10);
+            rebuild(&mut app);
+            assert!(
+                !shown(&app),
+                "a `c` with no times to toggle changes nothing"
+            );
         });
     }
 }

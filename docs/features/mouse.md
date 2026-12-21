@@ -174,9 +174,11 @@ takes, or keeps the hints for good, or turns them off
   marker and never reaches the clipboard.
 - **Drag in a pager to select text; release copies it** and the pager title
   reports the line count. Works the same full-screen or popped-up, and copies
-  the content only — never the line-number gutter, the whitespace/line-break
-  markers, or the border. In a Markdown view `m` chooses what you get: rendered
-  prose, or the raw source. A click that doesn't move stays a click.
+  the content only — never the line-number or time gutter, the
+  whitespace/line-break markers, or the border. Letting go over a gutter
+  selects to the start of that row, as letting go left of the pager does. In
+  a Markdown view `m` chooses what you get: rendered prose, or the raw source.
+  A click that doesn't move stays a click.
 
 ## Clicking and scrolling
 
