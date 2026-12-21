@@ -339,6 +339,59 @@ fn a_look_while_a_start_is_held_past_its_jars_spawn_leaves_the_jar() {
     starting.crash();
 }
 
+/// #2387, SPYC-TRAP `jar-start-marked-first`: a start held past its jar's
+/// spawn (the `jar-spawned` pause point) while its spyc's first autosave,
+/// held at the `autosave` pause point until then, runs. The save lists the
+/// jar the start asked for and takes the start's mark, as a save that lists
+/// a jar does (#1793): the jar is that running spyc's by its session.
+/// Another spyc's look then leaves the jar to it, and offers it neither to
+/// restore nor to discard.
+#[test]
+fn a_look_after_a_held_starts_save_lists_its_jar_leaves_the_jar() {
+    let dirs = dirs();
+    let mut left = Leftovers(Vec::new());
+    let pauses = pause_dir(&dirs, &["jar-spawned", "autosave"]);
+    let (starting, socket, held) =
+        held_past_its_jars_spawn_pausing(&dirs, &pauses, "jar-spawned,autosave", &mut left);
+    drop(held_at(&starting, &pauses, "autosave"));
+    starting.eventually(
+        "its save lists the held start's jar and takes its mark",
+        || {
+            saved_jar_sockets(&dirs.state)
+                .iter()
+                .any(|s| Path::new(s).file_name() == socket.file_name())
+                && !marked(&dirs)
+        },
+    );
+    std::fs::write(dirs.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
+    let other = Spyc::start_env(&dirs, &[], &[("SPYC_DEBUG", "1".as_ref())]);
+    left.0.push(other.pid());
+    other.eventually("the look, done", || {
+        other.shows("no spyc owns") || debug_says(&dirs, LOOK_OFFERS)
+    });
+    assert!(
+        include_str!("../../src/app/orphan_jars.rs")
+            .contains(&format!("\"{LOOK_OFFERS} {{offered}}\"")),
+        "src/app/orphan_jars.rs no longer logs {LOOK_OFFERS:?}: change both together"
+    );
+    assert!(
+        debug_says(&dirs, &format!("{LOOK_OFFERS} 0")) && !other.shows("no spyc owns"),
+        "a spyc offered, as a jar no spyc owns, the jar a held start runs, which a save \
+         of its spyc's session lists:\n{}",
+        debug_lines(&dirs, "orphan")
+    );
+    other.crash();
+    drop(held);
+    starting.eventually("the held start's tab runs", || {
+        described(&socket, "owner_pid") == Some(starting.pid().to_string())
+    });
+    starting.crash();
+}
+
+/// What a spyc's debug log says at the end of its look: how many jars it
+/// offers.
+const LOOK_OFFERS: &str = "orphan jars: the look offers";
+
 /// SPYC-TRAP `jar-look-reads-sessions-last`: a look held between its two
 /// reads (the `orphans-between-reads` pause point) while the spyc starting a
 /// jar takes it, saves it and stops past its lease. Having asked the jars
@@ -1012,8 +1065,19 @@ fn held_past_its_jars_spawn(
     pauses: &Path,
     left: &mut Leftovers,
 ) -> (Spyc, PathBuf, spyc_jar::pause::Gate) {
+    held_past_its_jars_spawn_pausing(dirs, pauses, "jar-spawned", left)
+}
+
+/// [`held_past_its_jars_spawn`], the spyc asked to stop at each of the pause
+/// points `names` (comma-separated, `jar-spawned` among them).
+fn held_past_its_jars_spawn_pausing(
+    dirs: &Dirs,
+    pauses: &Path,
+    names: &str,
+    left: &mut Leftovers,
+) -> (Spyc, PathBuf, spyc_jar::pause::Gate) {
     let env = [
-        ("SPYC_PAUSE", "jar-spawned".as_ref()),
+        ("SPYC_PAUSE", names.as_ref()),
         ("SPYC_PAUSE_DIR", pauses.as_os_str()),
     ];
     let starting = Spyc::start_env(dirs, &[], &env);
@@ -1074,6 +1138,24 @@ fn debug_says(dirs: &Dirs, needle: &str) -> bool {
         .flatten()
         .filter(|e| e.file_name().to_string_lossy().starts_with("spyc-debug-"))
         .any(|e| std::fs::read_to_string(e.path()).is_ok_and(|l| l.contains(needle)))
+}
+
+/// The lines of the debug logs under `dirs` that hold `needle`.
+fn debug_lines(dirs: &Dirs, needle: &str) -> String {
+    std::fs::read_dir(dirs.state.join("spyc"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("spyc-debug-"))
+        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .flat_map(|log| {
+            log.lines()
+                .filter(|l| l.contains(needle))
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Whether any jar's start or take-back is marked under `dirs`.
