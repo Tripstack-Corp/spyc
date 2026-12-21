@@ -41,6 +41,8 @@ impl App {
                 (Taken::SessionJar, _) => "which its own jar's spyc is taking".to_owned(),
                 (Taken::HandingOver, _) => "which its spyc is handing to its own jar".to_owned(),
                 (Taken::JarsHeld, _) => "a jar of which another process owns".to_owned(),
+                (Taken::Claimed, _) => (others.taken_by.clone())
+                    .unwrap_or_else(|| "which another spyc took first".to_owned()),
             };
             format!("restored a copy of {name}, {whose} — its agents start fresh here")
         } else if !others.unopened.is_empty() {

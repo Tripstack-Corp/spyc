@@ -246,6 +246,11 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   whole and takes its jars back. A jar that still names a spyc that has
   ended as its owner is taken back once it says that spyc has gone; its tab
   says so meanwhile.
+- **Two restores at once** — when two spycs restore the same session at
+  the same moment, only one takes it as its own. The other restores a copy,
+  as of a running session (above): your shell starts, and your agents
+  fresh, but no other program of its tabs, and it says which spyc took the
+  session.
 - **Checking a session's jars** — the picker asks each session's jars as it
   opens, and a row says `checking` until they answer; picking it then waits
   for them, saying so, while the picker stays drawn. A jar slow to answer,
