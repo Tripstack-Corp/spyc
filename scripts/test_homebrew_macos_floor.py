@@ -4,7 +4,8 @@ spyc-jar beside spyc.
 `.cargo/config.toml` sets `MACOSX_DEPLOYMENT_TARGET`, and
 `.github/workflows/homebrew.yml` writes `depends_on macos: :$MACOS_MIN` into
 the tap's formula on each release. These tests keep the two naming the same
-macOS, and run the workflow's rewrite step on a formula shaped like the tap's.
+macOS, and run the workflow's rewrite step on a formula shaped like the tap's
+at 2.4.0, which named one universal macOS tarball for both Macs.
 """
 
 from pathlib import Path
@@ -23,20 +24,25 @@ MACOS_NAMES = {"11": "big_sur", "12": "monterey", "13": "ventura", "14": "sonoma
 FORMULA = """\
 class Spyc < Formula
   desc "Terminal workspace for coding agents, built around a shared file commander"
+  homepage "https://example.invalid/spyc"
   version "2.4.0"
+  license "BSD-3-Clause"
 
+  # `brew install --HEAD spyc` builds the CURRENT stream (main) from source.
   head do
     url "https://example.invalid/spyc.git", branch: "main"
     depends_on "rust" => :build
   end
 
   on_macos do
+    # One universal binary (arm64 + x86_64) serves both Macs. Both arch blocks
+    # name it because `on_macos` itself may not carry a url/sha256 (brew audit).
     on_arm do
-      url "https://example.invalid/v#{version}/spyc-v#{version}-macos-aarch64.tar.gz"
+      url "https://example.invalid/v#{version}/spyc-v#{version}-macos-universal.tar.gz"
       sha256 "0000000000000000000000000000000000000000000000000000000000000001"
     end
     on_intel do
-      url "https://example.invalid/v#{version}/spyc-v#{version}-macos-aarch64.tar.gz"
+      url "https://example.invalid/v#{version}/spyc-v#{version}-macos-universal.tar.gz"
       sha256 "0000000000000000000000000000000000000000000000000000000000000001"
     end
   end
@@ -58,6 +64,10 @@ class Spyc < Formula
     else
       bin.install "spyc"
     end
+  end
+
+  test do
+    assert_match(/\\d+\\.\\d+\\.\\d+/, shell_output("#{bin}/spyc --version"))
   end
 end
 """
@@ -121,6 +131,32 @@ class HomebrewMacosFloor(unittest.TestCase):
                 self.assertIn("on_linux do\n    on_intel do\n", out)
                 self.assertIn('  version "2.5.0"', out)
             self.assertIn('depends_on "rust" => :build', out)
+
+    def test_the_rewrite_moves_the_universal_macos_tarball_to_aarch64(self):
+        # spyc ships no universal macOS tarball from 3.0 on: the tap's url
+        # moves to the arm64 one and takes its sha256, and the comment about
+        # the universal binary goes with it.
+        macos, script = rewrite_step()
+        script = script.replace("${{ steps.ver.outputs.version }}", "2.5.0")
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "tap/Formula").mkdir(parents=True)
+            formula = Path(d, "tap/Formula/spyc.rb")
+            formula.write_text(FORMULA, encoding="utf-8")
+            write_sums(d)
+            for run in (1, 2):
+                r = subprocess.run(["bash", "-c", script], cwd=d, env={"MACOS_MIN": macos, "PATH": "/usr/bin:/bin"},
+                                   capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, f"run {run}: {r.stdout}{r.stderr}")
+                out = formula.read_text(encoding="utf-8")
+                self.assertNotIn("universal", out, f"run {run}")
+                mac = out.split("  on_macos do\n", 1)[1].split("\n  end\n", 1)[0]
+                self.assertIn(
+                    '    on_arm do\n'
+                    '      url "https://example.invalid/v#{version}/spyc-v#{version}-macos-aarch64.tar.gz"\n'
+                    f'      sha256 "{"a" * 64}"\n'
+                    '    end', mac, f"run {run}")
+                self.assertEqual(out.count("-macos-aarch64.tar.gz"), 1, f"run {run}")
+                self.assertIn('shell_output("#{bin}/spyc --version")', out)
 
     def test_the_rewrite_installs_spyc_jar_beside_spyc_once(self):
         macos, script = rewrite_step()
