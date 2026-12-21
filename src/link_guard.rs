@@ -382,35 +382,12 @@ fn every_section_reference_resolves() {
         .iter()
         .filter_map(read)
         .collect();
-    let sources = crate::guard_support::repo_files(root, &["md", "rs", "toml", "yml", "sh"]);
-    let mut checked = 0;
-    let mut broken = Vec::new();
-    for (from, text) in sources
-        .iter()
-        .filter(|f| !REFS_NOT_SCANNED.iter().any(|s| f.starts_with(s)))
-        .filter_map(read)
-    {
-        let markdown = Path::new(&from)
-            .extension()
-            .is_some_and(|x| x.eq_ignore_ascii_case("md"));
-        let lines: Vec<(usize, &str)> = if markdown {
-            prose_lines(&text)
-        } else {
-            text.lines().enumerate().map(|(i, l)| (i + 1, l)).collect()
-        };
-        for (n, line) in lines {
-            for (doc, section) in section_refs(line) {
-                checked += 1;
-                match resolve_doc(&from, &doc, &docs) {
-                    None => broken.push(format!("{from}:{n}: `{doc}` names no doc")),
-                    Some(target) if !has_section(&docs[&target], &section) => {
-                        broken.push(format!("{from}:{n}: `{doc}` has no section {section}"));
-                    }
-                    Some(_) => {}
-                }
-            }
-        }
-    }
+    let sources: BTreeMap<String, String> =
+        crate::guard_support::repo_files(root, &["md", "rs", "toml", "yml", "sh"])
+            .iter()
+            .filter_map(read)
+            .collect();
+    let (checked, broken) = section_findings(&docs, &sources);
     assert!(
         checked > 40,
         "checked only {checked} references; the reader is broken"
@@ -422,6 +399,84 @@ fn every_section_reference_resolves() {
         broken.len(),
         broken.join("\n")
     );
+}
+
+/// Every section reference in `sources` (path → contents), checked against
+/// `docs`: how many it read, and the ones that name nothing.
+fn section_findings(
+    docs: &BTreeMap<String, String>,
+    sources: &BTreeMap<String, String>,
+) -> (usize, Vec<String>) {
+    let mut checked = 0;
+    let mut broken = Vec::new();
+    for (from, text) in sources
+        .iter()
+        .filter(|(f, _)| !REFS_NOT_SCANNED.iter().any(|s| f.starts_with(s)))
+    {
+        let markdown = Path::new(from)
+            .extension()
+            .is_some_and(|x| x.eq_ignore_ascii_case("md"));
+        let lines: Vec<(usize, &str)> = if markdown {
+            prose_lines(text)
+        } else {
+            text.lines().enumerate().map(|(i, l)| (i + 1, l)).collect()
+        };
+        for (n, line) in lines {
+            for (doc, section) in section_refs(line) {
+                checked += 1;
+                match resolve_doc(from, &doc, docs) {
+                    None => broken.push(format!("{from}:{n}: `{doc}` names no doc")),
+                    Some(target) if !has_section(&docs[&target], &section) => {
+                        broken.push(format!("{from}:{n}: `{doc}` has no section {section}"));
+                    }
+                    Some(_) => {}
+                }
+            }
+        }
+    }
+    (checked, broken)
+}
+
+/// A reference into a `docs/architecture/` page is checked against that
+/// page, and one into ARCHITECTURE.md for a section a page holds says where
+/// the section went.
+#[test]
+fn a_reference_into_an_architecture_page_is_checked_against_that_page() {
+    let pages = docs(&[
+        ("ARCHITECTURE.md", "# Hub\n## Stays\n"),
+        ("docs/architecture/jar.md", "# Jar\n## A jar holds a lock\n"),
+    ]);
+    let sources = docs(&[(
+        "src/a.rs",
+        "// docs/architecture/jar.md → \"A jar holds a lock\"\n// docs/architecture/jar.md → \"Stays\"\n// ARCHITECTURE.md → \"A jar holds a lock\"\n",
+    )]);
+    let (checked, broken) = section_findings(&pages, &sources);
+    assert_eq!(checked, 3);
+    assert_eq!(broken.len(), 2, "{broken:#?}");
+    assert!(broken[0].starts_with("src/a.rs:2:"), "{broken:#?}");
+    assert!(
+        broken[1].starts_with("src/a.rs:3:") && broken[1].contains("docs/architecture/jar.md has it"),
+        "{broken:#?}"
+    );
+}
+
+/// A reference that wraps onto the next line, in a comment, a continued
+/// string or a paragraph, is read across the break, from the line it starts on.
+#[test]
+fn a_reference_wrapped_across_lines_is_read() {
+    let pages = docs(&[("ARCHITECTURE.md", "## Keys for a program\n")]);
+    let sources = docs(&[
+        (
+            "src/a.rs",
+            "//! See ARCHITECTURE.md → \"Keys for a\n//! program\". More.\n/// ARCHITECTURE.md\n/// → \"Gone\".\nlet s = \"ARCHITECTURE.md → \\\"Keys \\\n    for a program\\\"\";\n",
+        ),
+        ("docs/x.md", "See `ARCHITECTURE.md` → \"Keys\nfor a program\" and\nARCHITECTURE.md → \"Also gone\".\n"),
+    ]);
+    let (checked, broken) = section_findings(&pages, &sources);
+    assert_eq!(broken.len(), 2, "{broken:#?}");
+    assert!(broken[0].starts_with("docs/x.md:3:") && broken[0].contains("Also gone"), "{broken:#?}");
+    assert!(broken[1].starts_with("src/a.rs:3:") && broken[1].contains("Gone"), "{broken:#?}");
+    assert_eq!(checked, 5);
 }
 
 #[test]
