@@ -263,6 +263,64 @@ fn a_copy_of_a_session_saved_elsewhere_starts_its_shell_and_agent_but_no_command
     });
 }
 
+/// #1997: a copy of a session another spyc on this machine still runs holds
+/// its tabs as a copy of one saved elsewhere does (the owner's ruling of
+/// 2026-12-13 on #1848): it starts the user's shell, and its agents fresh,
+/// but no tab's own program, which runs on in the original. That tab says
+/// so, and that `^a R` starts it.
+#[test]
+fn a_copy_of_a_session_running_here_starts_its_shell_and_agent_but_no_command() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let ran = dir.join("ran");
+        let codex = fake_agent(&dir, "codex");
+        let saved = elsewhere::save_here(
+            1,
+            "COPY_HERE_TEST",
+            crate_root(),
+            vec![
+                elsewhere::built_tab("sh", &dir),
+                elsewhere::plain_tab(&format!("sh -c 'touch {}; exec cat'", ran.display()), &dir),
+                crate::state::sessions::SavedTab {
+                    built_by_spyc: true,
+                    ..elsewhere::codex_tab(&codex, &dir, CONVERSATION)
+                },
+            ],
+        );
+        let live = std::os::unix::process::parent_id();
+        elsewhere::set(&saved, "pid", live.into());
+        let started = super::manifest_v2::started_at(live);
+        elsewhere::set(&saved, "process_started", started.into());
+        let mut app = App::test_app(dir.clone());
+        app.show_session_picker();
+        press(&mut app, KeyCode::Enter);
+        assert!(restored(&app), "premise: the session was restored");
+        assert_ne!(app.state.session_id, Some(1), "premise: it is a copy");
+        assert_eq!(
+            super::jar_start::tabs(&mut app).len(),
+            3,
+            "premise: every tab opened"
+        );
+        assert!(!unstarted(&mut app, 0), "the shell didn't start");
+        assert!(
+            unstarted(&mut app, 1),
+            "the command started again beside the original's"
+        );
+        assert!(!unstarted(&mut app, 2), "the agent didn't start");
+        assert!(
+            !agent_argv(&dir, "codex")
+                .iter()
+                .any(|arg| arg == CONVERSATION),
+            "the agent resumed the conversation the original is in"
+        );
+        super::jar_start::tabs(&mut app).switch_to(1);
+        super::jar_start::shows(&mut app, "this is a copy");
+        super::jar_start::shows(&mut app, &format!("may still run on {}", elsewhere::HERE));
+        super::jar_start::shows(&mut app, "^a R starts it");
+    });
+}
+
 /// `^a R` starts the program a copy of a session saved elsewhere left
 /// unstarted (#1848), in its own tab, asking nothing first: no program runs
 /// there to lose.
