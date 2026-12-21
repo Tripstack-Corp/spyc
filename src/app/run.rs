@@ -580,6 +580,8 @@ impl App {
             }
         }
         if ends_jars {
+            // Ruling 93: a tab still starting is ended too, once it lands.
+            self.end_starts_in_flight();
             self.send_each_jar_its_queue(&mut std::io::stderr());
         }
         // Released jars no quit let go: a loop that ended another way. With

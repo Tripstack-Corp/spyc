@@ -25,7 +25,8 @@
 //! What's typed into a starting tab is dropped: nothing runs to read it, and
 //! keys held back would reach a program that has drawn a prompt they weren't
 //! typed for. A tab closed or restarted while it starts takes nothing: the
-//! pane that lands for it is ended at once. A landing lands only on the
+//! pane that lands for it is ended at once. A quit waits for every start in
+//! flight and ends what it started (`in_flight`, ruling 93). A landing lands only on the
 //! stand-in of the start that launched it, never on a later start that took
 //! the tab's id back, as a restore does (#1792).
 
@@ -42,6 +43,7 @@ use super::{App, Pane, Wake};
 
 mod codex;
 mod held;
+mod in_flight;
 mod unseen;
 
 pub(super) use codex::note_codex_launch;
@@ -640,7 +642,7 @@ impl App {
         let results = self
             .runtime
             .pane_starts
-            .sender_waking(self.loop_waker(Wake::PaneStart));
+            .sender_awaited(self.loop_waker(Wake::PaneStart));
         let place = self.runtime.jar_place.clone();
         let (tab, again) = (tab.to_string(), tab.to_string());
         let socket_again = socket.clone();
