@@ -257,6 +257,9 @@ impl App {
         manifest: &Manifest,
         judged: &crate::state::sessions::Judged,
     ) -> Vec<Effect> {
+        // A test holds a restore here, its session read, while another spyc
+        // restores the same session (#1882).
+        crate::pause::at("restore.read");
         // A session saved elsewhere comes back as a copy, as a running one's
         // does: the other spyc's file and tab ids stay its own (#1848). So
         // does a session a handover gives to its own jar's spyc, which takes

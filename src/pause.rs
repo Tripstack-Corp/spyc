@@ -24,7 +24,8 @@
 //! connected and not yet sent, and `upgrade.connected`, its upgrade asked
 //! the same way (#1991); and `capture.jar-started`, a `!` capture's jar
 //! owned and its program running, its host not yet landed on the loop
-//! (#2230). They are the jar's mechanism (`spyc_jar::pause`),
+//! (#2230); `restore.read`, a restore with its session read, before it
+//! acts on it (#1882). They are the jar's mechanism (`spyc_jar::pause`),
 //! asked for by spyc's own variables: spyc stops at a point named in
 //! `SPYC_PAUSE` (comma-separated), once per process, when the test has made
 //! a FIFO named after it in `SPYC_PAUSE_DIR`, until the test writes it a

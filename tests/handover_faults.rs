@@ -69,6 +69,9 @@ mod foreground;
 #[path = "handover_faults/kept_for_later.rs"]
 mod kept_for_later;
 
+#[path = "handover_faults/two_restores.rs"]
+mod two_restores;
+
 /// How long one look for an event waits before the wait's patience is told.
 const READ_POLL: Duration = Duration::from_millis(200);
 
