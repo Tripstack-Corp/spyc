@@ -286,6 +286,15 @@ impl App {
         saved
     }
 
+    /// Save now, as the autosave does once its debounce has run, and count
+    /// this save as the autosave's last. A restore that kept a jar for a
+    /// later restore saves so before it says it did (#2340).
+    pub(super) fn autosave_now(&mut self) {
+        self.autosave_session();
+        self.runtime.autosave_last_saved_fp = Some(self.session_fingerprint());
+        self.runtime.autosave_due = None;
+    }
+
     /// Whether this spyc's session is no longer its own to save: let go to
     /// another spyc, or saved for `^d`'s session jar while it starts, whose
     /// spyc restores the session as saved. A save then would name this spyc
@@ -624,9 +633,7 @@ impl App {
                 // A test holds the save here, a jar being taken back not yet
                 // listed (#1793).
                 crate::pause::at("autosave");
-                self.autosave_session();
-                self.runtime.autosave_last_saved_fp = Some(self.session_fingerprint());
-                self.runtime.autosave_due = None;
+                self.autosave_now();
                 ctx.scheduler.disarm(Deadline::Autosave);
             }
         }

@@ -1195,7 +1195,8 @@ impl MidBlob {
         });
         let held = pause.reached("holder-blob");
         // The jar `exec`s the new image only once the holder has answered:
-        // a holder stopped or killed before then fails the upgrade instead.
+        // a holder stopped or killed before then makes the upgrade busy
+        // instead, or failed if it crashed.
         eventually("the new image to have started", || resumed.exists());
         let holder = std::fs::read_to_string(&pid_at)
             .ok()

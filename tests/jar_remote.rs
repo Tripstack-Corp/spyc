@@ -668,3 +668,74 @@ fn a_dropped_reverse_forward_takes_no_connection() {
         "the link went with the forward"
     );
 }
+
+#[path = "../src/pane/jar/owner_word.rs"]
+mod owner_word;
+
+/// Owner ruling 77 (B6), through a forward: the word an owner names itself
+/// by to a far jar (`owner_spyc`), read through the forward as spyc reads
+/// it (`src/pane/jar/owner_word.rs`), tells two spycs with one pid and one
+/// host apart by their instance, where the pid the jar gives for its owner
+/// is the far side's `sshd`'s. This spyc's own word is this spyc's, and a
+/// `PID@HOST` word from a spyc before the ruling is known by its pid and
+/// host.
+#[test]
+fn a_far_owner_with_this_pid_and_host_but_another_instance_is_another_spyc() {
+    use owner_word::{Read, Spyc, read};
+    let Some(mut host) = SshHost::start() else {
+        return;
+    };
+    let jar = Jar::start(&host, &[], "exec cat");
+    let near = host.local_dir().join("j.sock");
+    host.forward(&near, &jar.socket);
+    let name = rustix::system::uname()
+        .nodename()
+        .to_string_lossy()
+        .trim()
+        .to_owned();
+    let me = Spyc {
+        pid: std::process::id(),
+        instance: 0x5eed_0000_0000_0b06,
+        host: &name,
+    };
+    let another = Spyc {
+        instance: 0x0000_0000_0000_00b6,
+        ..me
+    };
+    let cases = [
+        (
+            another.word(),
+            Read::Another(Some(me.pid)),
+            "another instance",
+        ),
+        (me.word(), Read::Me, "this spyc's own word"),
+        (
+            format!("{}@{}", me.pid, me.host),
+            Read::Me,
+            "this pid and host, from before the instance",
+        ),
+    ];
+    for (word, want, what) in cases {
+        let (mut owner, _) = connect(&near, Role::Owner);
+        owner
+            .send(&Msg::SetInfo {
+                key: "owner_spyc".into(),
+                value: word.clone(),
+            })
+            .unwrap();
+        owner.send(&Msg::Ping { n: 77 }).unwrap();
+        let mut patience = Patience::new("the jar to answer the owner's ping");
+        while !matches!(
+            owner.recv(Duration::from_millis(200)),
+            Ok(Some(Msg::Pong { n: 77 }))
+        ) {
+            patience.tick(|| "no pong".to_string());
+        }
+        jar.wait_owned_through(&host);
+        let said = described(&near, "owner_spyc").unwrap_or_default();
+        assert_eq!(said, word, "{what}: the word through the forward");
+        assert_eq!(read(&said, me), want, "{what}: {said:?}");
+        drop(owner);
+        jar.wait_ownerless();
+    }
+}

@@ -1074,3 +1074,41 @@ fn a_multi_column_pager_past_the_buffer_edge_draws_only_what_fits() {
             .unwrap();
     }
 }
+
+/// The position a bordered pager shows after `c` hides its time gutter is
+/// measured at the width the text now has, on the same frame (#2292): a view
+/// whose text fits once the gutter is gone reads `All`, not `Top`.
+#[test]
+fn the_position_after_c_is_measured_at_the_new_width() {
+    let theme = Theme::default();
+    let area = Rect::new(0, 0, 60, 14);
+    let footer = |view: &PagerView| {
+        let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+        terminal
+            .draw(|f| super::render(f, area, view, &theme))
+            .unwrap();
+        let buf = terminal.backend().buffer().clone();
+        let inner = pager_inner_area(area, view);
+        let bottom = inner.y + inner.height - 1;
+        (0..area.width)
+            .map(|x| buf.cell((x, bottom)).map_or(" ", |c| c.symbol()))
+            .collect::<String>()
+    };
+    let mut view = PagerView::new_plain("transcript", vec!["x".into()]);
+    view.show_line_numbers = false;
+    view.display_only.set_time(0, "09:00".to_owned());
+    footer(&view);
+    let timed_w = usize::from(view.last_body_w.get());
+    let rows = usize::from(view.last_viewport_h.get());
+    // Each line wraps beside the gutter and fits a row without it, so the
+    // view overflows with the times and fits without them.
+    view.lines = (0..rows - 1)
+        .map(|_| Line::from("y".repeat(timed_w + 3)))
+        .collect();
+    assert!(footer(&view).contains(" Top "), "{}", footer(&view));
+
+    assert!(view.toggle_times());
+
+    let shown = footer(&view);
+    assert!(shown.contains(" All "), "{shown}");
+}

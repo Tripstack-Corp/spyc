@@ -1401,7 +1401,7 @@ fn jars_opened_by(world: &World, pid: i32) -> Vec<PathBuf> {
 }
 
 /// The jars of the tabs the sessions spyc `pid` saved keep, unopened.
-fn jars_kept_unopened_by(world: &World, pid: i32) -> Vec<PathBuf> {
+pub fn jars_kept_unopened_by(world: &World, pid: i32) -> Vec<PathBuf> {
     world
         .saved()
         .into_iter()

@@ -6,12 +6,15 @@
 use std::io::{Read, Write};
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixStream;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, bail};
+use anyhow::{Context, anyhow, bail};
 
 use crate::handover;
-use crate::upgrade::HOLDER_BUSY;
+use crate::proto::reason;
+use crate::upgrade::{HOLDER_ANSWER, HOLDER_BUSY};
+use crate::validation::a_crash;
 
 /// The largest blob a holder or a new image takes.
 const MAX_BLOB: u64 = 1 << 30;
@@ -259,10 +262,15 @@ fn holder_fault(writer: std::thread::JoinHandle<()>) {
 fn holder_fault(_: std::thread::JoinHandle<()>) {}
 
 /// How a holder whose socket ended before it answered went.
+#[derive(Clone, Copy)]
 pub enum HolderWent {
-    /// It exited [`HOLDER_BUSY`]: the machine couldn't give it what it needs;
-    /// or a signal ended it, as an out-of-memory killer's does (#2070).
+    /// It exited [`HOLDER_BUSY`]: the machine couldn't give it what it needs.
     Busy,
+    /// A signal other than a crash's ended it, as an out-of-memory killer's
+    /// does: the machine's doing (#2070, owner ruling 76.6).
+    Ended(i32),
+    /// It crashed: a signal [`a_crash`] names ended it (owner ruling 76.6).
+    Crashed(i32),
     /// It exited otherwise, or its status can't be read.
     Failed,
     /// It hadn't gone by its deadline.
@@ -277,18 +285,63 @@ pub fn holder_went(holder: &std::process::Child, until: Instant) -> HolderWent {
     let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
     loop {
         match rustix::process::waitid(WaitId::Pid(pid), options) {
-            Ok(Some(s))
-                if s.exit_status() == Some(HOLDER_BUSY) || s.terminating_signal().is_some() =>
-            {
-                return HolderWent::Busy;
-            }
+            Ok(Some(s)) => return how_it_went(&s),
             Ok(None) | Err(rustix::io::Errno::INTR) => {}
-            Ok(Some(_)) | Err(_) => return HolderWent::Failed,
+            Err(_) => return HolderWent::Failed,
         }
         if Instant::now() >= until {
             return HolderWent::NotYet;
         }
         std::thread::sleep(HOLDER_POLL);
+    }
+}
+
+/// How a holder that has gone went, by its exit status.
+fn how_it_went(s: &rustix::process::WaitIdStatus) -> HolderWent {
+    match (s.exit_status(), s.terminating_signal()) {
+        (Some(HOLDER_BUSY), _) => HolderWent::Busy,
+        (_, Some(signal)) if a_crash(signal) => HolderWent::Crashed(signal),
+        (_, Some(signal)) => HolderWent::Ended(signal),
+        _ => HolderWent::Failed,
+    }
+}
+
+/// What the jar answers for a holder of `binary` that went as `went` before
+/// it answered, its socket ended by `e`: busy (reason 5) when the machine
+/// couldn't give it what it needs, or a signal other than a crash's ended it,
+/// or it ran past its deadline; failed (reason 7) when it crashed or exited
+/// otherwise.
+pub fn unanswered(
+    binary: &Path,
+    went: HolderWent,
+    e: &dyn std::fmt::Display,
+) -> (u16, anyhow::Error) {
+    let binary = binary.display();
+    match went {
+        HolderWent::Busy => (
+            reason::UPGRADE_BUSY,
+            anyhow!("{binary} couldn't hold the handover now"),
+        ),
+        HolderWent::Ended(signal) => (
+            reason::UPGRADE_BUSY,
+            anyhow!(
+                "{binary} was ended by signal {signal} before it held the handover, no crash of its own; the upgrade can be tried again"
+            ),
+        ),
+        HolderWent::Crashed(signal) => (
+            reason::UPGRADE_FAILED,
+            anyhow!("{binary} crashed (signal {signal}) before it held the handover"),
+        ),
+        // Not gone by its deadline: it ran out of it, as one that never
+        // answers does, whatever it would have exited with.
+        HolderWent::NotYet => (
+            reason::UPGRADE_BUSY,
+            anyhow!("{binary} didn't say it held the handover within {HOLDER_ANSWER:?}"),
+        ),
+        HolderWent::Failed => (
+            reason::UPGRADE_FAILED,
+            anyhow!("{binary} didn't hold the handover: no word from the holder: {e}"),
+        ),
     }
 }
 
@@ -318,4 +371,59 @@ pub fn write_until(sock: &UnixStream, bytes: &[u8], until: Instant) -> std::io::
     };
     let _ = sock.set_nonblocking(false);
     written
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What the jar answers for a holder that ends itself by `signal` (its
+    /// name, as `kill` takes it) before it answers, its socket ended. Its
+    /// status is read once it has gone, before it is reaped, as the jar
+    /// reads it; it dumps no core.
+    fn answer_when_ended_by(signal: &str) -> u16 {
+        use rustix::process::{WaitId, WaitIdOptions};
+        let mut holder = std::process::Command::new("/bin/sh")
+            .args(["-c", &format!("ulimit -c 0; kill -{signal} $$")])
+            .spawn()
+            .unwrap();
+        let pid = rustix::process::Pid::from_child(&holder);
+        let options = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
+        let status = rustix::process::waitid(WaitId::Pid(pid), options)
+            .unwrap()
+            .unwrap();
+        holder.wait().unwrap();
+        let went = how_it_went(&status);
+        let (why, e) = unanswered(Path::new("/x/spyc-jar"), went, &"the socket ended");
+        eprintln!("SIG{signal}: reason {why}: {e:#}");
+        why
+    }
+
+    /// Owner ruling 76.6: a holder that crashes (`SIGSEGV`, `SIGBUS`,
+    /// `SIGILL`, `SIGABRT`, `SIGFPE`, `SIGSYS`, `SIGTRAP`) before it answers
+    /// failed by its own doing, and fails the upgrade (7).
+    #[test]
+    fn a_holder_that_crashes_fails_the_upgrade() {
+        let wrong: Vec<String> = ["SEGV", "BUS", "ILL", "ABRT", "FPE", "SYS", "TRAP"]
+            .into_iter()
+            .map(|s| (s, answer_when_ended_by(s)))
+            .filter(|&(_, why)| why != reason::UPGRADE_FAILED)
+            .map(|(s, why)| format!("SIG{s} answered {why}"))
+            .collect();
+        assert!(wrong.is_empty(), "a crash fails the upgrade (7): {wrong:?}");
+    }
+
+    /// Owner ruling 76.6: any other signal that ends a holder before it
+    /// answers, named (`SIGTERM`, `SIGKILL`, an out-of-memory killer's) or
+    /// not (`SIGUSR1`), is the machine's doing, and the upgrade is busy (5).
+    #[test]
+    fn a_holder_any_other_signal_ends_is_busy() {
+        for s in ["TERM", "KILL", "USR1"] {
+            assert_eq!(
+                answer_when_ended_by(s),
+                reason::UPGRADE_BUSY,
+                "SIG{s} is busy (5)"
+            );
+        }
+    }
 }

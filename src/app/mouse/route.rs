@@ -916,9 +916,11 @@ pub const fn region_at(layout: &FrameLayout, col: u16, row: u16) -> Option<Regio
 
 // ── wiring: the impure half ───────────────────────────────────────────────
 
-/// Clamp `(col, row)` into `view`'s last-rendered content rect, so a pointer
-/// beyond any edge — including past the top/bottom, which the caller scrolls
-/// toward — still names the nearest character instead of naming none.
+/// Clamp `(col, row)` into `view`'s last-rendered text, so a pointer beyond
+/// any edge — including past the top/bottom, which the caller scrolls toward —
+/// still names the nearest character instead of naming none. A pointer over
+/// the time or line-number gutter clamps to the row's first text column, as
+/// one left of the box does.
 ///
 /// `None` only when the view has never rendered (`last_content_area` is
 /// zero-sized) — there is no edge to clamp to.
@@ -927,7 +929,10 @@ pub fn clamp_to_area(view: &crate::ui::pager::PagerView, col: u16, row: u16) -> 
     if area.width == 0 || area.height == 0 {
         return None;
     }
-    let col = col.clamp(area.x, area.x + area.width - 1);
+    let right = area.x + area.width - 1;
+    let gutter = u16::try_from(view.gutter_width()).unwrap_or(u16::MAX);
+    let left = area.x.saturating_add(gutter).min(right);
+    let col = col.clamp(left, right);
     let row = row.clamp(area.y, area.y + area.height - 1);
     Some((col, row))
 }

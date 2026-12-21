@@ -982,11 +982,12 @@ runs in a process group of its own, and one
 that doesn't take the blob and answer within 5 s, with the jar parked, is
 ended with everything it started, which would otherwise keep the sockets
 in flight, and the upgrade is busy. A holder that goes before it answers
-fails the upgrade (reason 7), unless it exits 71 (`HOLDER_BUSY`: the
-machine couldn't give it a thread or its watch) or a signal ends it, as an
-out-of-memory killer's does (#2070): then the upgrade is busy (reason 5).
-A new binary that crashes as it holds is answered busy as well, and spyc
-asks again later.
+fails the upgrade (reason 7), a crash among them (an end by `SIGSEGV`,
+`SIGBUS`, `SIGILL`, `SIGABRT`, `SIGFPE`, `SIGSYS` or `SIGTRAP`), unless it
+exits 71 (`HOLDER_BUSY`: the machine couldn't give it a thread or its
+watch) or any other signal, named or not, ends it, as an out-of-memory
+killer's does (#2070): then the upgrade is busy (reason 5), and spyc asks
+again later.
 
 Removing the holder passes on Linux and on a quiet Mac. The spike measured it
 on macOS (`docs/drafts/PANE_JAR_SPIKE.md`): with a loop closing socketpairs in
@@ -1269,11 +1270,14 @@ Its exit and its output share one deadline, and it runs in a process group
 of its own, which is ended with it. Each deadline is sized by what running
 out costs: the first validation, with the program still served, has a 30 s
 backstop; the parked one has 5 s, its binary's first run already paid. Only
-what the binary did rejects it (reason 6); running out of time makes the
-upgrade busy (reason 5), as do a signal that ends the validator or the
-holder and an `exec` the machine refuses for now (`ENOMEM`, `EAGAIN`;
-#2070), so a loaded machine defers an upgrade and never fails a good
-binary. A binary whose interpreter can't be run (`ELIBBAD`) is its own
+what the binary did rejects it (reason 6). A crash of the validator (an
+end by `SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGABRT`, `SIGFPE`, `SIGSYS` or
+`SIGTRAP`) is the binary's doing and rejects it, as a holder's crash fails
+the upgrade (reason 7). Running out of time
+makes the upgrade busy (reason 5), as do any other signal, named or not,
+that ends the validator or the holder and an `exec` the machine refuses for
+now (`ENOMEM`, `EAGAIN`; #2070), so a loaded machine defers an upgrade and
+never fails a good binary. A binary whose interpreter can't be run (`ELIBBAD`) is its own
 fault: at its validator's start it rejects the upgrade (reason 6), as a
 binary that is missing or can't be run does there, and only at its `exec`
 does it fail the upgrade (reason 7; #2070). The `swap`, `fake` and validator tests in
@@ -1831,10 +1835,18 @@ setting alike: nothing decides what a build does by its version
   spyc's saves list the jar with no new saved field: the look of a spyc
   started meanwhile finds it named by a running spyc's session and asks that
   spyc, as for any such jar (#2326), and a handover's save gives the tab to
-  the session's taker, whose restore takes the jar back (#2325). Until that
-  spyc's first save after the restore, a look elsewhere finds the jar in no
-  running spyc's session. Once that spyc has gone, a later `spyc -r` of
-  either record takes the jar back.
+  the session's taker, whose restore takes the jar back (#2325). A restore
+  that keeps such a tab saves the session at once, through the autosave's
+  own save and in the same loop step, before it sets the flash that says it
+  kept the jar, and so before that spyc draws it or answers any look's
+  `spyc/holds` (#2340). Until then only the crashed spyc's record names
+  the jar, so a look elsewhere offers it if it answers: the window left runs
+  from the restore's ask that found the jar silent to that save, which is
+  the hop of the asks' result to the loop (none when the restore asks on the
+  loop) and the restore's work before its save. No debounce or clock widens
+  it. A restore that keeps nothing leaves its save to the autosave, as
+  before. Once that spyc has gone, a later `spyc -r` of either record takes
+  the jar back.
 - **A session a handover gives is its taker's at once** (#2037). `^d` and
   `:upgrade` start, or keep, the session jar going by the session's name
   before they let any jar go, and its lock is held while its spyc runs. So
@@ -3726,10 +3738,7 @@ needs an `unsafe` sysctl), so `left_of`'s boot check there still reads
 forward past its start reads as a boot after it, and the look counts
 nothing it left; a program that still runs as saved passes it. macOS's
 stored start is the wall clock at the fork, so a step back between a
-program's fork and a survivor's can misorder them past the slack. A step
-also still moves what `spyc attach`'s `replaced_since` compares, a start
-with a file's modification time, so it can ask an older spyc for an upgrade
-that wasn't due.
+program's fork and a survivor's can misorder them past the slack.
 
 <!-- SPYC-TRAP: restore-skips-held-conversations -->
 ### A restore never resumes into a conversation another spyc runs

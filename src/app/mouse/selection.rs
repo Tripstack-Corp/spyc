@@ -115,8 +115,8 @@ impl super::super::App {
     /// (**"full priority" while it's open**) instead of freezing once the pointer
     /// leaves its rect, which read as the pager handing the drag off to whatever
     /// is on screen below it. `clamp_to_area` folds a horizontal miss (left/right
-    /// of the box, or before the first render) into the same treatment: extend to
-    /// the nearest edge rather than doing nothing.
+    /// of the box, or over a gutter) into the same treatment: extend to the
+    /// nearest text cell rather than doing nothing.
     pub(super) fn extend_pager_selection(&mut self, ev: MouseEvent) -> Vec<Effect> {
         let Some(MouseDragTarget::Pager(slot)) = self.view.mouse_selection else {
             return Vec::new();
@@ -873,6 +873,55 @@ mod tests {
             .and_then(|v| v.visual)
             .expect("selection must survive the copy, unlike the keyboard `y` contract");
         assert_eq!(sel.kind, VisualKind::Char);
+    }
+
+    /// [`mounted_pager`] with a transcript's time gutter, so its text starts
+    /// `TIME_GUTTER_COLS` cells right of the content rect's left edge.
+    fn timed_pager() -> PagerView {
+        let mut view = mounted_pager();
+        view.last_content_area.set(Rect::new(0, 0, 20, 2));
+        view.display_only.set_time(0, "09:00".to_owned());
+        view
+    }
+
+    /// The text column `n` cells into a [`timed_pager`]'s body.
+    fn text_col(n: u16) -> u16 {
+        u16::try_from(crate::ui::pager::TIME_GUTTER_COLS).expect("a narrow gutter") + n
+    }
+
+    /// A release over the time gutter selects to the start of that row, as
+    /// one left of the box does, rather than stopping at the last text cell
+    /// the pointer crossed (#2292).
+    #[test]
+    fn a_drag_released_over_the_time_gutter_reaches_that_rows_first_character() {
+        let mut app = app_with_pager(timed_pager());
+        app.begin_pager_selection(left_down(text_col(2), 0), PagerSlot::Modal);
+
+        let effects = app.finish_pager_selection(left_up(2, 1));
+
+        let [Effect::CopyToPagerClipboard { text, .. }] = effects.as_slice() else {
+            panic!("the drag selected text, so its release copies it: {effects:?}");
+        };
+        assert_eq!(text, "ne0\nl");
+    }
+
+    /// A drag that moves over the time gutter extends the selection to the
+    /// start of the row it is on.
+    #[test]
+    fn a_drag_over_the_time_gutter_extends_to_that_rows_first_character() {
+        let mut app = app_with_pager(timed_pager());
+        app.begin_pager_selection(left_down(text_col(2), 0), PagerSlot::Modal);
+
+        app.extend_pager_selection(left_drag(1, 1));
+
+        let sel = app
+            .view
+            .project()
+            .pager
+            .as_ref()
+            .and_then(|v| v.visual)
+            .expect("still selecting");
+        assert_eq!((sel.cursor, sel.cursor_col), (1, 0));
     }
 
     /// A press that never moves is a plain click: no copy, and no stray
