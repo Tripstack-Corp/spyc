@@ -658,3 +658,71 @@ fn a_discard_ends_no_jar_a_pick_kept_while_its_question_stood() {
         "C's refusal names the spyc that holds the jar: {said}"
     );
 }
+
+/// #2380, owner ruling 92: a `-r` spyc's picker (D) asks a crashed
+/// session's jars as it opens; the first tab's jar, stopped, doesn't answer,
+/// and its row says `no answer`. The jar then answers while the picker is
+/// open, and a spyc started meanwhile (C) offers it as a jar no spyc owns.
+/// Before any pick, C's user types `d` then `Y`, and C ends its program: no
+/// spyc holds it, as a listing is not a claim. D's user then picks the row.
+/// The pick says the program was ended elsewhere, naming it as the offer
+/// did, and never that it kept the jar, which has gone, for a later restore.
+#[test]
+fn a_pick_says_a_jar_ended_since_its_picker_asked_was_ended_elsewhere() {
+    let _turn = Turn::take();
+    let (world, name, jars) = crashed_plain();
+    let program = answered_pid(&jars[0], "program_pid");
+    let stopped = Stopped::jars(&jars[..1]);
+    let (d, status, number) = spyc_r_row_in(&world, &name, "hd");
+    assert!(
+        squeezed(&status).starts_with("noanswer"),
+        "premise: the picker's row of the session whose jar is stopped says no answer: \
+         {status:?}"
+    );
+    drop(stopped);
+    eventually(
+        "the stopped jar answers again, with no owner",
+        || described(&jars[0], "pid").is_some() && ownerless(&jars[0]),
+        String::new,
+    );
+    let c = another_spyc(&world, "hc", "gamma");
+    eventually(
+        "C offers the jar that answered as one no spyc owns",
+        || squeezed(&c.text()).contains("nospycowns"),
+        || c.tail(),
+    );
+    let offered = c.text().len();
+    answer(
+        &world,
+        &c,
+        b"d",
+        "C asks whether to end the programs",
+        || squeezed(c.text().get(offered..).unwrap_or_default()).contains("endtheirprograms?"),
+    );
+    answer(&world, &c, b"Y", "C ends the program", || !alive(program));
+    eventually(
+        "premise: the ended jar's socket has gone",
+        || !jars[0].exists(),
+        || c.tail(),
+    );
+    drop(c);
+    let asked = d.text().len();
+    spyc_r_picks(&world, &d, number);
+    let said = || squeezed(d.text().get(asked..).unwrap_or_default());
+    eventually(
+        "D's pick says what it restored",
+        || said().contains("restored"),
+        || d.tail(),
+    );
+    assert!(
+        !said().contains("keptsavedforalaterrestore"),
+        "D's pick says it kept the jar C ended since the picker asked, for a later \
+         restore: {}",
+        d.tail()
+    );
+    assert!(
+        said().contains("sh(inalpha)endedelsewhere"),
+        "D's pick says the program was ended elsewhere, named as the offer named it: {}",
+        d.tail()
+    );
+}
