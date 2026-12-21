@@ -1,9 +1,87 @@
 //! What a session's restore came to, in one flash: whether it was a copy and
-//! why, then what it left out, kept unopened or couldn't open.
+//! why, then what it left out, kept unopened or couldn't open, or found ended
+//! since its jars were asked.
+//!
+//! A `spyc -r` pick acts on what its picker asked as it opened, and another
+//! spyc may have ended a jar that was silent then: a listing in an open
+//! picker is not a claim (#2380, owner ruling 92). The restore looks at each
+//! such jar again first ([`ended_since_asked`]); one gone is neither kept for
+//! a later restore nor said to be, its tab is restored as one whose jar has
+//! gone, and the flash says its program was ended elsewhere, naming it as the
+//! offer of jars no spyc owns names it.
+
+use std::path::Path;
 
 use super::RestoreOutcome;
 use crate::app::App;
-use crate::state::sessions::{Judged, Manifest, Taken};
+use crate::state::sessions::{Judged, Manifest, SavedProject, SavedTab, Taken};
+
+/// What `judged` said of `manifest`'s jars, without the tabs' and tasks'
+/// jars that didn't answer then and have gone since, by the evidence a judge
+/// takes as gone (`place::socket_state`: a free lock, or no socket and no
+/// lock held; never a refused connection, SPYC-TRAP `jar-gone-on-evidence`),
+/// with how each is named. A copy of a session another spyc has keeps no
+/// jar, so nothing is looked at.
+pub(super) fn ended_since_asked(manifest: &Manifest, judged: &Judged) -> (Judged, Vec<String>) {
+    use crate::pane::jar::place::{SocketState, socket_state};
+    if judged.taken.is_some() || judged.unanswered.is_empty() {
+        return (judged.clone(), Vec::new());
+    }
+    let gone = |s: &Path| {
+        judged.unanswered.contains(s)
+            && matches!(socket_state(s), SocketState::Stale | SocketState::Missing)
+    };
+    let mut ended = Vec::new();
+    let mut names = Vec::new();
+    for project in &manifest.projects {
+        for tab in &project.tabs {
+            if let Some(socket) = tab.jar_socket.as_deref().filter(|s| gone(s)) {
+                ended.push(socket.to_path_buf());
+                names.push(saved_tab_named(tab, project));
+            }
+        }
+    }
+    for task in manifest.tasks.iter().filter(|t| gone(&t.jar_socket)) {
+        ended.push(task.jar_socket.clone());
+        let title = if task.title.is_empty() {
+            &task.cmd_display
+        } else {
+            &task.title
+        };
+        names.push(format!("{} (task)", spyc_jar::clean::shown_name(title)));
+    }
+    let mut judged = judged.clone();
+    judged.unanswered.retain(|s| !ended.contains(s));
+    (judged, names)
+}
+
+/// A saved tab of `project` named as the look names an orphan's jar: by its
+/// label, else its command, else where it started, and the project it was
+/// in.
+fn saved_tab_named(tab: &SavedTab, project: &SavedProject) -> String {
+    let project_label = if project.label.is_empty() {
+        crate::state::sessions::label_of(project.anchor())
+    } else {
+        project.label.clone()
+    };
+    let label = if tab.label.is_empty() {
+        &tab.command
+    } else {
+        &tab.label
+    };
+    if label.is_empty() {
+        return format!(
+            "{} (in {})",
+            spyc_jar::clean::shown_path(&tab.cwd.to_string_lossy(), spyc_jar::clean::NAME_AT_MOST),
+            spyc_jar::clean::shown_name(&project_label)
+        );
+    }
+    format!(
+        "{} (in {})",
+        spyc_jar::clean::shown_name(label),
+        spyc_jar::clean::shown_name(&project_label)
+    )
+}
 
 impl App {
     /// What the restore came to, in one flash: whether it was a copy and why,
@@ -75,6 +153,15 @@ impl App {
         if let Some(unanswered) = unanswered.filter(|_| !others.unopened.is_empty()) {
             parts.push(unanswered);
         }
+        // Never said as kept: its jar has gone (#2380).
+        match others.ended.as_slice() {
+            [] => {}
+            [one] => parts.push(format!("{one} ended elsewhere after its jar was asked")),
+            many => parts.push(format!(
+                "{} ended elsewhere after their jars were asked",
+                crate::app::orphan_jars::some_of(many)
+            )),
+        }
         if !others.held.is_empty() {
             parts.push(format!(
                 "{} tab(s) start fresh: another spyc has their conversations",
@@ -104,5 +191,42 @@ fn saved_by_2x(version: Option<u32>) -> Option<&'static str> {
     match version? {
         1 => Some("spyc 2.2 or older"),
         _ => Some("spyc 2.x"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #2380, owner ruling 92: of the jars that didn't answer when the
+    /// picker asked, one whose socket has gone since, with no lock held, was
+    /// ended elsewhere: the restore doesn't keep it and names it as the
+    /// offer would. One still answering at its socket stays unanswered.
+    #[test]
+    fn a_jar_gone_since_it_was_asked_is_named_ended_not_kept() {
+        let dir = tempfile::tempdir().expect("a directory for the jars");
+        let gone = dir.path().join("gone.sock");
+        let live = dir.path().join("live.sock");
+        let _listening = std::os::unix::net::UnixListener::bind(&live).expect("bind a jar");
+        let tab = |socket: &Path, label: &str| -> SavedTab {
+            serde_json::from_value(serde_json::json!({
+                "command": "sh", "label": label, "cwd": "/", "jar_socket": socket
+            }))
+            .unwrap()
+        };
+        let manifest = Manifest::one_project(
+            1,
+            0,
+            "SAGE",
+            "/work/alpha",
+            vec![tab(&gone, "sh"), tab(&live, "make")],
+        );
+        let judged = Judged {
+            unanswered: [gone, live.clone()].into_iter().collect(),
+            ..Judged::default()
+        };
+        let (now, ended) = ended_since_asked(&manifest, &judged);
+        assert_eq!(ended, vec!["sh (in alpha)".to_owned()]);
+        assert_eq!(now.unanswered, std::iter::once(live).collect());
     }
 }

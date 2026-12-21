@@ -631,10 +631,15 @@ fn a_discard_ends_no_jar_a_pick_kept_while_its_question_stood() {
     );
     let asked = d.text().len();
     spyc_r_picks(&world, &d, number);
-    assert!(
-        squeezed(d.text().get(asked..).unwrap_or_default()).contains("keptsavedforalaterrestore"),
-        "premise: the pick keeps the jar that didn't answer for a later restore; {}",
-        d.tail()
+    // The restore saves before it says what it kept (#2340), so the flash
+    // may come a frame after the save.
+    eventually(
+        "premise: the pick keeps the jar that didn't answer for a later restore",
+        || {
+            squeezed(d.text().get(asked..).unwrap_or_default())
+                .contains("keptsavedforalaterrestore")
+        },
+        || d.tail(),
     );
     let shown = c.text().len();
     let refused = || squeezed(c.text().get(shown..).unwrap_or_default()).contains("notended");
