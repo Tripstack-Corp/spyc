@@ -438,12 +438,18 @@ mod checks {
 
     /// Waits on a pane's end written inline in `src/app`, by file and the
     /// function they are in, with what running out costs.
-    const INLINE: [(&str, &str, &str); 2] = [
+    const INLINE: [(&str, &str, &str); 3] = [
         (
             "src/app/run.rs",
             "run_teardown",
             "quitting's grace for each tab's program to end on a terminate before it is \
              killed, through its jar for a jarred one: running out kills it, as quitting means to",
+        ),
+        (
+            "src/app/pane_starts/in_flight.rs",
+            "end_landed_start",
+            "quitting's grace for the program of a tab whose start landed after the quit, \
+             as `run_teardown` gives each tab: running out kills it, as quitting means to",
         ),
         (
             "src/app/projects.rs",

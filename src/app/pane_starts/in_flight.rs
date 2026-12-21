@@ -11,13 +11,7 @@
 //! included. A pane that lands is ended as a landed tab's is, and its jar is
 //! sent what spyc queued for it.
 
-use std::time::Duration;
-
 use super::{App, Pane, PaneStart, ProjectId};
-
-/// How long a tab's program has to end on a quit's `SIGTERM`: the
-/// teardown's grace for every tab.
-const QUIT_GRACE: Duration = Duration::from_millis(250);
 
 impl App {
     /// End the program of every tab whose start was in flight at the quit,
@@ -60,7 +54,9 @@ impl App {
         let mut pane = start.pane.ok()?;
         let label = self.starting_label(start.project, &start.tab);
         let pid = pane.process_id();
-        pane.shutdown_reporting(QUIT_GRACE, || match pid {
+        // The teardown's grace for every tab (`run_teardown`).
+        let grace = std::time::Duration::from_millis(250);
+        pane.shutdown_reporting(grace, || match pid {
             Some(p) => eprintln!("spyc: waiting for {label} (pid {p}) to exit…"),
             None => eprintln!("spyc: waiting for {label} to exit…"),
         });

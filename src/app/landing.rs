@@ -63,7 +63,7 @@ impl<T> Landing<T> {
     /// every value comes from such a worker.
     pub fn sender_awaited(&self, wake: Arc<dyn Fn() + Send + Sync>) -> WakingSender<T> {
         self.awaited.set(self.awaited.get() + 1);
-        self.sender_waking(wake)
+        WakingSender::new(self.tx.clone(), wake)
     }
 
     /// How many awaited values have yet to be drained.
