@@ -5,7 +5,7 @@ name = "spyc-jar"
 version = "2.5.0-CURRENT"
 edition = "2024"
 rust-version = "1.100"
-description = "The process that holds one spyc pane's program and its PTY, and outlives spyc"
+description = "Internal to spyc, with no stability promise: the process that holds one spyc pane's program and its PTY, and outlives spyc"
 license = "BSD-3-Clause"
 repository = "https://github.com/Tripstack-Corp/spyc"
 # Published, and before spyc: spyc's package depends on it for its `spyc-jar`
