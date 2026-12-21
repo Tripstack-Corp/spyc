@@ -67,7 +67,8 @@ impl App {
 
     /// Why `:upgrade` can't start now, as [`Self::upgrade`] would find: no
     /// newer spyc installed, or, outside a session jar of its own, a tab or
-    /// task outside a jar or a session with no name.
+    /// task outside a jar, a tab whose jar is still starting, or a session
+    /// with no name.
     fn upgrade_refusal(&self) -> Option<String> {
         let (newer, now) = self.newer_install();
         if !newer {
@@ -80,7 +81,7 @@ impl App {
         if self.runtime.own_jar.is_none()
             && let Some(what) = self.unjarred()
         {
-            return Some(format!("{what} runs outside a jar and would end with spyc"));
+            return Some(what.said(" and would end with spyc", "; try again in a moment"));
         }
         None
     }
