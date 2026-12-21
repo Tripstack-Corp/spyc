@@ -129,7 +129,7 @@ stays out of the jar for good.
 | R1 | Spawn with argv, environment, working directory and starting size, in a new session with the PTY as controlling terminal | v1 | The minimum. Spawn options travel as an extensible map. | all |
 | R2 | Report the exit: code or signal, and keep it until a client acknowledges it | v1 | A program that exits while nobody is connected must still be reported. The hold counts from the later of the exit and the owner's going, so a program that ends long after spyc crashed keeps its exit. An acknowledgement is taken from the connection that holds the lease, or, while none holds it, from the owner's connection the exit was sent to as it held the lease (a client that acknowledges and closes can lose its lease on the jar's next write before the jar reads the acknowledgement); the jar decides under one lock, and a new owner taking the lease clears whom the exit went to, so an earlier owner's acknowledgement is refused after. A known limit: an upgrade that lands between a client's acknowledgement and the jar's reading of it, its lease already gone, carries no owner's connection, and the exit then lingers its exit linger. | U2, U3, U10 |
 | R3 | Deliver a signal to the program or its process group: `SIGINT`, `SIGSTOP`, `SIGCONT`, `SIGKILL` | v1 | `^z` sends `SIGSTOP` today, and closing a pane kills its group. | all |
-| R4 | Answer "which process group is in the foreground" (`tcgetpgrp`) and "what are the terminal settings" | v1 | spyc reads `tcgetpgrp` on the PTY master today (`PtyHost::foreground_pgrp`), and only the master's holder can. | U1, U2 |
+| R4 | Answer "which process group is in the foreground" (`tcgetpgrp`). The terminal's settings (echo, canonical mode) are not answered in version 1 | v1 | spyc reads `tcgetpgrp` on the PTY master today (`PtyHost::foreground_pgrp`), and only the master's holder can. | U1, U2 |
 | R5 | Restart a program that exits | never | Policy. spyc spawns a new jar. | — |
 | R6 | Several programs in one jar | never | A jar's life and its program's are the same thing. | — |
 
@@ -678,6 +678,12 @@ to upgrade to whatever came after (R33). Nothing else has to stay.
   and the pairs a start tells the jar (#2182, #2230), both below. A field
   the jar must understand, or a new flag, names a later version, and a
   starter whose jar exits with 75 may start it again with version 1's.
+  Three rules keep the protocol able to grow: a restriction on what a
+  connection may do comes as a new role or kind, never as a capability,
+  since a jar refuses a role or kind it doesn't know but would go on
+  without a capability it doesn't know; a new kind is laid out so it can
+  grow at its end; and use from another host rides SSH, so the jar has no
+  transport of its own to grow.
 - **The frame:** `len` (u32), `kind` (u8), `flags` (u8), the payload. `len`
   counts `kind`, `flags` and the payload, and is at most 16 MiB. Integers are
   big-endian and text is UTF-8. A path a client sends (`upgrade`'s binary) is
@@ -1030,7 +1036,10 @@ only for a change no capability can express.
   holds its terminal: on Linux such a process keeps the terminal open, and
   the signal goes to every process group of the program's session that
   holds it. The program's `exited` is sent once it is reaped and its
-  terminal has nothing left to read, without waiting for end-of-file.
+  terminal has nothing left to read, without waiting for end-of-file. A
+  signal's number, in `exited`, in a description's `exit` (`signal N`) and
+  in the record, is the jar host's own: one signal can have another number
+  on another system.
 
 | Kind | Name | Payload |
 |---|---|---|
@@ -1083,7 +1092,8 @@ its exit code or the signal that ended it and whether that dumped core; a
 jar that ends well removes it; its lines are in "A jar's record" below),
 `exit_linger` (how long an ended program's output and exit wait for an
 owner: `<N> ms`, or `until read` for a capture's), `owner`,
-`owner_pid` (the owner's process, when there is one), `log`, `snapshots`, and
+`owner_pid` (the process at the owner's end of the socket, when there is one;
+over a forwarded socket, the forwarding process), `log`, `snapshots`, and
 `exit` once its program has ended, then every pair its owner set (spyc's `is`,
 `command`, `pane_id`, `label`, `agent`, `project`, `project_home`,
 `owner_mcp` and `owner_spyc`). A jar of #2182's build or later also gives,
