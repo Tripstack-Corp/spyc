@@ -235,7 +235,11 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   spyc, as is one `:detach project` or `:detach tab` moves out. Restoring it makes a copy with its own
   file and name, whose agents start fresh rather than resuming the
   conversations that spyc still has open, and which leaves that spyc's
-  scope claims alone. A session whose spyc died while it moved a project
+  scope claims alone. The copy starts your shell, and a tab whose command
+  spyc built itself, but no other tab's program, which still runs in that
+  spyc: such a tab says this is a copy and where the original may still
+  run, and `^a R` starts it, as in a copy of a session saved on another
+  machine (below). A session whose spyc died while it moved a project
   or tab out comes back without what moved, which the new session's spyc
   has. A `running` row is checked again when you pick it: if the spyc that
   had the session has ended since the picker opened, the session comes back
