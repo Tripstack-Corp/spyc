@@ -1853,14 +1853,21 @@ setting alike: nothing decides what a build does by its version
   kept the jar, and so before that spyc draws it or answers any look's
   `spyc/holds` (#2340). Until then only the crashed spyc's record names
   the jar, so a look elsewhere offers it if it answers: the window left runs
-  from the restore's ask that found the jar silent to that save, which is
-  the hop of the asks' result to the loop (none when the restore asks on the
-  loop) and the restore's work before its save. No debounce or clock widens
-  it. A restore that keeps no jar leaves its save to the autosave, unless
-  it claimed the session and left a project of it: that one saves at once
-  too, before its claim goes (`one-restore-adopts`, #1882). Once that spyc
-  has gone, a later `spyc -r` of either record takes
-  the jar back.
+  from the restore's ask that found the jar silent to that save. For a
+  take-over, and a restore that asks on the loop, that is the hop of the
+  asks' result to the loop (none when the restore asks on the loop) and the
+  restore's work before its save, and no debounce or clock widens it. A
+  `spyc -r` pick acts on what the jars said when its picker opened, so for
+  a pick the window starts at the picker's ask and runs as long as the
+  picker stays open (#2380). So `d`'s `Y` asks again before it ends
+  anything: it reads the saved sessions again and asks each running spyc
+  whose session lists the jar, as the look does, and leaves running a jar
+  one of them holds, by its answer or its silence, saying which. A `Y`
+  answered between the pick and its save still ends the jar. A restore that
+  keeps no jar leaves its save to the autosave, unless it claimed the session
+  and left a project of it: that one saves at once too, before its claim goes
+  (`one-restore-adopts`, #1882). Once that spyc has gone, a later `spyc -r` of
+  either record takes the jar back.
 - **A session a handover gives is its taker's at once** (#2037). `^d` and
   `:upgrade` start, or keep, the session jar going by the session's name
   before they let any jar go, and its lock is held while its spyc runs. So
