@@ -48,6 +48,10 @@ pub struct Orphan {
     pub held_by: Option<u32>,
     /// That spyc answered that it holds the jar; else it said nothing of it.
     pub holder_answered: bool,
+    /// A saved session of a spyc that has gone lists it, which a `spyc -r`
+    /// may be restoring: a pick there acts on what the jar said when its
+    /// picker opened, and keeps a jar that didn't answer then (#2380).
+    pub session_saved: bool,
 }
 
 /// The jars in `place` (this user's when `None`) that no spyc owns. Waits
@@ -242,6 +246,7 @@ fn orphan(place: &Place, socket: PathBuf) -> Option<Orphan> {
         ended: fields.iter().any(|(k, _)| k == "exit"),
         held_by: None,
         holder_answered: false,
+        session_saved: false,
     })
 }
 

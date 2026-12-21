@@ -23,6 +23,13 @@
 //! discarded here; given up, it is offered as any other. A spyc that answers
 //! nothing, stopped past its lease, keeps it.
 //!
+//! `d` refuses, and says why, while a jar it would end is named by a saved
+//! session of a spyc that has gone (#2380). A `spyc -r` may be restoring
+//! that session, and its pick acts on what the session's jars said when its
+//! picker opened: it keeps a jar that didn't answer then, though the jar
+//! answers this spyc's look now. Nothing here can see that verdict, so no
+//! such jar is ended from here; `r` and `Esc` still answer.
+//!
 //! The look removes, first, the SSH-agent links of tabs whose jars are gone
 //! (`pane::ssh_agent`), as a crash or a quit leaves them.
 //!
@@ -411,6 +418,14 @@ impl App {
                     .flash_info(format!("jars: taking back {n} no spyc owned"));
             }
             KeyCode::Char('d') => {
+                if let Some(refused) = discard_refused(&self.runtime.orphan_jars.found) {
+                    let offer = offer_text(
+                        &self.runtime.orphan_jars.found,
+                        &self.runtime.orphan_jars.held,
+                    );
+                    self.ask_about_orphans(PromptKind::OrphanJars, format!("{offer} {refused}"));
+                    return Vec::new();
+                }
                 let (asks, text) = discard_text(&self.runtime.orphan_jars.found);
                 self.ask_about_orphans(PromptKind::OrphanJarsDiscard { asks }, text);
             }
@@ -563,10 +578,25 @@ fn offered(
     ownerless: impl Fn(&Path) -> bool,
 ) -> Vec<Orphan> {
     let held = held_by_sessions(saved);
+    let gone = saved_by_gone_spycs(saved);
     found
         .into_iter()
         .filter(|o| !kept.iter().any(|k| same_jar(k, &o.socket)))
         .filter(|o| o.held_by.is_some() || (!held.contains(&o.socket) && ownerless(&o.socket)))
+        .map(|mut o| {
+            o.session_saved = gone.iter().any(|g| same_jar(g, &o.socket));
+            o
+        })
+        .collect()
+}
+
+/// The jars the sessions in `saved` of spycs that have gone name: a crash's,
+/// which a `spyc -r` may be restoring (#2380).
+fn saved_by_gone_spycs(saved: &[Manifest]) -> Vec<PathBuf> {
+    saved
+        .iter()
+        .filter(|m| m.pid.is_some() && !m.running())
+        .flat_map(|m| m.jar_sockets().map(Path::to_path_buf).collect::<Vec<_>>())
         .collect()
 }
 
@@ -620,6 +650,27 @@ fn offer_text(found: &[Orphan], held: &[Orphan]) -> String {
         found.len(),
         names.join(", ")
     )
+}
+
+/// Why `d` asks nothing about `found`, when a jar of it is named by a saved
+/// session of a spyc that has gone (#2380): a `spyc -r` may be restoring
+/// that session, and a pick there keeps a jar that didn't answer when its
+/// picker opened, though it answers now. `r` and `Esc` still answer.
+fn discard_refused(found: &[Orphan]) -> Option<String> {
+    let saved: Vec<String> = found
+        .iter()
+        .filter(|o| o.session_saved)
+        .map(named)
+        .collect();
+    if saved.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "Not discarded: {}: its session is saved, and a spyc -r may be restoring it, which \
+         keeps a jar its picker found silent, so it may be another spyc's. r restores them; \
+         Esc leaves them.",
+        saved.join(", ")
+    ))
 }
 
 /// The question whether to discard `found`, and what it asks, for its title:
@@ -880,9 +931,35 @@ mod tests {
             offered(found(), &saved, &[], |_| false).is_empty(),
             "taken since"
         );
-        assert_eq!(offered(found(), &saved, &[], |_| true), found(), "no owner");
+        let sockets = |o: Vec<Orphan>| o.into_iter().map(|o| o.socket).collect::<Vec<_>>();
+        assert_eq!(
+            sockets(offered(found(), &saved, &[], |_| true)),
+            sockets(found()),
+            "no owner"
+        );
         let one = offered(found(), &saved, &[], |s| s == Path::new("/j/task.sock"));
-        assert_eq!(one, found_at(&["/j/task.sock"]));
+        assert_eq!(sockets(one), sockets(found_at(&["/j/task.sock"])));
+    }
+
+    /// #2380: a jar a saved session of a spyc that has gone names is offered
+    /// marked so, as a `spyc -r` may be keeping it, and one no session names
+    /// isn't.
+    #[test]
+    fn a_jar_a_gone_spycs_session_names_is_offered_marked() {
+        let saved = [saved_by(Some(4242), "/j/tab.sock", "/j/task.sock")];
+        let found = found_at(&["/j/tab.sock", "/j/task.sock", "/j/other.sock"]);
+        let marked: Vec<(PathBuf, bool)> = offered(found, &saved, &[], |_| true)
+            .into_iter()
+            .map(|o| (o.socket, o.session_saved))
+            .collect();
+        assert_eq!(
+            marked,
+            [
+                (PathBuf::from("/j/tab.sock"), true),
+                (PathBuf::from("/j/task.sock"), true),
+                (PathBuf::from("/j/other.sock"), false),
+            ]
+        );
     }
 
     /// #2239: a jar a restore here kept for a later restore of its session
@@ -927,6 +1004,7 @@ mod tests {
             ended: false,
             held_by: None,
             holder_answered: false,
+            session_saved: false,
         };
         assert_eq!(saved_tab(orphan).cwd, home.path());
     }
@@ -949,6 +1027,7 @@ mod tests {
             ended: false,
             held_by: None,
             holder_answered: false,
+            session_saved: false,
         }
     }
 

@@ -93,6 +93,7 @@ fn reported(dir: &Path, name: &str, ended: bool) -> crate::pane::jar::orphans::O
         ended,
         held_by: None,
         holder_answered: false,
+        session_saved: false,
     }
 }
 
@@ -797,6 +798,7 @@ fn a_jar_a_stopped_spyc_holds_is_named_and_never_ended() {
             ended: false,
             held_by,
             holder_answered: false,
+            session_saved: false,
         };
         let asked = |app: &App| {
             if let Mode::Prompting(p) = &app.state.mode {
@@ -849,6 +851,7 @@ fn a_jar_a_stopped_spyc_holds_is_named_and_never_ended() {
         // answering (#2037).
         let said_so = Orphan {
             holder_answered: true,
+            session_saved: false,
             ..orphan("said", Some(4243))
         };
         app.runtime.orphan_results.land(vec![said_so]);
