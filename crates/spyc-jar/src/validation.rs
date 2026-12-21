@@ -352,7 +352,7 @@ fn proved(
 pub fn proves(line: &str, instance: u64, len: usize) -> bool {
     let mut f = line.split_whitespace();
     f.next() == Some(PROOF)
-        && f.next() == Some(format!("{instance:016x}").as_str())
+        && f.next() == Some(crate::cli::instance_word(instance).as_str())
         && f.next() == Some(len.to_string().as_str())
 }
 
@@ -365,7 +365,11 @@ pub fn validate_stdin() -> anyhow::Result<()> {
         .read_to_end(&mut blob)
         .context("read the blob")?;
     let h = crate::handover::decode(&blob)?;
-    println!("{PROOF} {:016x} {}", h.cfg.instance, blob.len());
+    println!(
+        "{PROOF} {} {}",
+        crate::cli::instance_word(h.cfg.instance),
+        blob.len()
+    );
     Ok(())
 }
 

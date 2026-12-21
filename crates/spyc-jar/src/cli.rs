@@ -443,8 +443,9 @@ fn say_ready(instance: u64) -> anyhow::Result<()> {
     rustix::stdio::dup2_stderr(&null).context("stderr to /dev/null")?;
     writeln!(
         std::fs::File::from(ready),
-        "ready {} {instance:016x}",
-        std::process::id()
+        "ready {} {}",
+        std::process::id(),
+        instance_word(instance)
     )
     .context("say the jar is ready")
 }
@@ -934,9 +935,20 @@ fn instance() -> u64 {
     h.finish()
 }
 
+/// An instance as the jar writes it, in its description, its `ready` line
+/// and its proof line: 16 lowercase hex digits, frozen in v1.
+pub(crate) fn instance_word(instance: u64) -> String {
+    format!("{instance:016x}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_instance_is_written_as_16_lowercase_hex_digits() {
+        assert_eq!(instance_word(0x10f2), "00000000000010f2");
+    }
 
     fn start(argv: &[&str]) -> Start {
         Start {
