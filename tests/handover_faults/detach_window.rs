@@ -476,7 +476,7 @@ fn a_spyc_started_mid_upgrade_offers_none_of_its_jars() {
 }
 
 /// Kill `s`, as a crash ends a spyc, and wait for its end.
-fn crash(s: &mut Spyc) {
+pub fn crash(s: &mut Spyc) {
     let pid = s.pid();
     let p = rustix::process::Pid::from_raw(pid).expect("a pid");
     rustix::process::kill_process(p, rustix::process::Signal::KILL).expect("kill -KILL");
