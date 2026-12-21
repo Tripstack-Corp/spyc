@@ -107,6 +107,52 @@ fn an_idle_spyc_ends_when_its_terminal_closes_with_nothing_to_draw() {
     );
 }
 
+/// An idle spyc whose tabs run in jars, its terminal closed with no `SIGHUP`
+/// and nothing to draw, leaves them as a hangup does: once spyc has ended,
+/// each tab's program still runs in its jar, and `spyc -r` takes each back,
+/// the same program. Its end is a lost terminal's, never a quit's, which
+/// would end every tab's program.
+#[test]
+fn an_idle_spyc_whose_terminal_closes_leaves_every_jar_running() {
+    let _turn = Turn::take();
+    let world = World::new();
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    // macOS scans a new executable on its first run: not inside the waits.
+    let _ = std::process::Command::new(spyc)
+        .arg("--version")
+        .fork_output();
+    let home = world.home("hj", TABS);
+    let dir = world.project("jarred");
+    let mut a = Spyc::start_closable(&world, spyc, (&home, &dir));
+    a.wait_drawn("jarred-files.txt");
+    let pid = a.spyc_pid();
+    let before = running(&world, &[(pid, TABS)]);
+    a.close_terminal();
+    eventually(
+        "spyc ends, its terminal closed and nothing drawn",
+        || !alive(pid),
+        || format!("spyc {pid} still runs"),
+    );
+    let status = a.exit();
+    assert!(
+        status.exit_code() != 101 && status.exit_code() < 128,
+        "spyc crashed as its terminal closed: {status:?}; {}",
+        a.tail()
+    );
+    nothing_lost(
+        &world,
+        &before,
+        "an idle spyc's closed terminal leaves the tabs' jars running",
+    );
+    let _back = bring_back(&world, &before, Back::Restore);
+    nothing_lost(
+        &world,
+        &before,
+        "back after the idle spyc's terminal closed",
+    );
+}
+
 /// The CPU time `pid` has used, as `ps` gives it.
 #[cfg(target_os = "macos")]
 fn cpu_time(pid: i32) -> String {
