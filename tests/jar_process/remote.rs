@@ -413,12 +413,16 @@ const IN_FLIGHT_AT_MOST: std::time::Duration = std::time::Duration::from_secs(2)
 
 /// A process another thread starts, held between its fork and its exec, so
 /// it keeps a copy of every descriptor this test process had open at its
-/// fork, until [`ForkInFlight::release`] or [`IN_FLIGHT_AT_MOST`].
+/// fork, until [`ForkInFlight::release_on_cue`]'s release or
+/// [`IN_FLIGHT_AT_MOST`].
 struct ForkInFlight {
     go: std::os::unix::net::UnixStream,
-    /// Where the process says `f` once forked and `e` as it goes to exec.
+    /// Where the process says `f` once forked and, as it goes to exec, what
+    /// ended its hold: `r` its release, `t` [`IN_FLIGHT_AT_MOST`].
     said: std::os::unix::net::UnixStream,
     thread: std::thread::JoinHandle<std::io::Result<Child>>,
+    /// The thread that releases the process on its cue.
+    releaser: Option<std::thread::JoinHandle<()>>,
 }
 
 impl ForkInFlight {
@@ -451,8 +455,12 @@ impl ForkInFlight {
                         &wait,
                         rustix::event::PollFlags::IN,
                     )];
-                    let _ = rustix::event::poll(&mut fds, Some(&at_most));
-                    let _ = rustix::io::write(said, b"e");
+                    let ended = match rustix::event::poll(&mut fds, Some(&at_most)) {
+                        Ok(0) => b"t",
+                        Ok(_) => b"r",
+                        Err(_) => b"?",
+                    };
+                    let _ = rustix::io::write(said, ended);
                     Ok(())
                 });
             }
@@ -468,27 +476,44 @@ impl ForkInFlight {
             go,
             said: ready_read,
             thread,
+            releaser: None,
         }
     }
 
-    /// Whether the process has left its hold for its exec, asked without
-    /// waiting.
-    fn gone_to_exec(&self) -> bool {
+    /// What ended the process's hold as it left for its exec (`r` or `t`),
+    /// or `None` while it holds, asked without waiting.
+    fn left_hold(&self) -> Option<u8> {
         self.said
             .set_nonblocking(true)
             .expect("ask the process in flight without waiting");
         let mut said = [0u8];
         match (&self.said).read(&mut said) {
-            Ok(1) => said == *b"e",
-            Ok(_) => false,
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => false,
+            Ok(1) => Some(said[0]),
+            Ok(_) => None,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => None,
             Err(e) => panic!("ask the process in flight: {e}"),
         }
     }
 
-    /// Let the process exec, and wait for its end.
-    fn release(self) {
-        let _ = (&self.go).write_all(b"g");
+    /// A cue on which another thread lets the process exec: a byte written
+    /// to it, or its drop.
+    fn release_on_cue(&mut self) -> std::os::unix::net::UnixStream {
+        let (cue, heard) = UnixStream::pair().expect("a cue pair");
+        let go = self.go.try_clone().expect("a release for the releaser");
+        self.releaser = Some(std::thread::spawn(move || {
+            let _ = (&heard).read(&mut [0u8]);
+            (&go)
+                .write_all(b"g")
+                .expect("release the process in flight");
+        }));
+        cue
+    }
+
+    /// Wait for the process's end.
+    fn end(self) {
+        if let Some(releaser) = self.releaser {
+            releaser.join().expect("the releasing thread");
+        }
         let mut child = self
             .thread
             .join()
@@ -500,7 +525,8 @@ impl ForkInFlight {
 
 /// A detached start whose reader goes once its jar holds its lock exits 1
 /// and never panics; with `fork_across`, a [`ForkInFlight`] forked before
-/// the reader goes is released only once the start has exited.
+/// the reader goes is released as the reader's close begins, so the close
+/// waits for it to leave for its exec.
 fn reader_gone_exits_1(fork_across: bool) {
     let pause = Pause::new(&["lock-taken"]);
     let dir = socket_dir();
@@ -535,16 +561,31 @@ fn reader_gone_exits_1(fork_across: bool) {
         other => panic!("the jar holds its lock: {other:?}"),
     };
     let _end = EndByPid(vec![jar]);
-    let in_flight = fork_across.then(ForkInFlight::start);
+    let mut in_flight = fork_across.then(ForkInFlight::start);
+    // Released by another thread as the close begins, so its hold ends at
+    // the release and never at its bound; it still holds the reader until
+    // its exec, which the close waits for.
+    if let Some(in_flight) = &mut in_flight {
+        (&in_flight.release_on_cue())
+            .write_all(b"c")
+            .expect("cue the release");
+    }
     // The reader's end of the start's output gone before its line, closed
     // while no process forks: one another thread forks holds a copy until it
     // execs, and the line would find that reader (#2337).
     fork_lock::close_unforked(reader);
     if let Some(in_flight) = &in_flight {
-        assert!(
-            in_flight.gone_to_exec(),
-            "the reader closed while a process another thread started had yet to exec"
-        );
+        match in_flight.left_hold() {
+            Some(b'r') => {}
+            Some(b't') => panic!(
+                "the process in flight left for its exec at its {IN_FLIGHT_AT_MOST:?} bound, \
+                 not at its release"
+            ),
+            said => panic!(
+                "the reader closed while a process another thread started had yet to exec: \
+                 it said {said:?}"
+            ),
+        }
     }
     // A process that execs still holds the reader a moment after its start
     // returns on macOS (see `close_unforked`), so the jar goes on only once
@@ -557,7 +598,7 @@ fn reader_gone_exits_1(fork_across: bool) {
     let _ = stderr.read_to_string(&mut errors);
     let status = started.wait().expect("wait for the detached start");
     if let Some(in_flight) = in_flight {
-        in_flight.release();
+        in_flight.end();
     }
     let program: u32 = spyc_jar::client::describe(&socket).map_or(0, |fields| {
         field(&fields, "program_pid").parse().unwrap_or(0)
