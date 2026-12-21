@@ -535,4 +535,240 @@ mod checks {
         );
         assert_eq!(held, Some(Holder::Other(Some(next))), "{another}");
     }
+
+    /// The pid of a spyc this one took a session from, in the B6 probe
+    /// below: above macOS's pid limit, so never the test's own, and named
+    /// by no other test, since `took_over_from` lasts for the process.
+    const PREDECESSOR: u32 = 4_190_001;
+
+    /// This spyc took a session from the spyc `PREDECESSOR`, as that spyc
+    /// handed it over.
+    fn took_over_from_the_predecessor() {
+        super::super::take::took_over_from(PREDECESSOR);
+    }
+
+    /// A jar a spyc owns, by its word `word`, until it lets go for a moment
+    /// (as an `:upgrade` in place does, its `exec` closing its connection):
+    /// from the third lookup on, the jar names no owner and takes the next
+    /// owner that asks. Each owner refused as taken, each one taken, and
+    /// each signal a taker sends, is counted.
+    struct HeldByJar {
+        socket: PathBuf,
+        refused: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        taken: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        signals: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        thread: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl HeldByJar {
+        fn at(socket: &Path, word: &str) -> Self {
+            use std::sync::Arc;
+            use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+            let word = word.to_string();
+            let listener = UnixListener::bind(socket).unwrap();
+            let counter = || Arc::new(AtomicUsize::new(0));
+            let (refused, taken, signals, lookups) = (counter(), counter(), counter(), counter());
+            let stop = Arc::new(AtomicBool::new(false));
+            let (r, t, g, stopped) = (
+                refused.clone(),
+                taken.clone(),
+                signals.clone(),
+                stop.clone(),
+            );
+            let thread = std::thread::spawn(move || {
+                for conn in listener.incoming() {
+                    if stopped.load(SeqCst) {
+                        break;
+                    }
+                    let Ok(mut conn) = conn else { continue };
+                    let _ = conn.set_read_timeout(Some(WAIT));
+                    let Ok(Some(Msg::Hello { role, .. })) = proto::read_msg(&mut conn) else {
+                        continue;
+                    };
+                    let held = lookups.load(SeqCst) < 3;
+                    let welcome = Msg::Welcome {
+                        version: proto::VERSION,
+                        child_pid: 0,
+                        head: 0,
+                        base: 0,
+                        rows: 24,
+                        cols: 80,
+                    };
+                    if role == Role::Owner {
+                        if held {
+                            r.fetch_add(1, SeqCst);
+                            let refused = Msg::Refused {
+                                reason: proto::reason::OWNER_PRESENT,
+                                why: "the jar already has an owner".into(),
+                            };
+                            let _ = proto::write_msg(&mut conn, &refused);
+                            continue;
+                        }
+                        t.fetch_add(1, SeqCst);
+                        if proto::write_msg(&mut conn, &welcome).is_err() {
+                            continue;
+                        }
+                        if let Ok(Some(Msg::Signal { .. })) = proto::read_msg(&mut conn) {
+                            g.fetch_add(1, SeqCst);
+                        }
+                        continue;
+                    }
+                    lookups.fetch_add(1, SeqCst);
+                    if proto::write_msg(&mut conn, &welcome).is_err()
+                        || !matches!(proto::read_msg(&mut conn), Ok(Some(Msg::Describe)))
+                    {
+                        continue;
+                    }
+                    let fields = since_2182(&[
+                        ("owner", if held { "connected" } else { "none" }),
+                        ("owner_pid", "1"),
+                        ("owner_spyc", if held { word.as_str() } else { "" }),
+                    ])
+                    .into_iter()
+                    .map(|(k, v)| (k.to_string(), v.to_string()))
+                    .collect();
+                    let _ = proto::write_msg(&mut conn, &Msg::Description { fields });
+                }
+            });
+            Self {
+                socket: socket.to_path_buf(),
+                refused,
+                taken,
+                signals,
+                stop,
+                thread: Some(thread),
+            }
+        }
+
+        fn count(of: &std::sync::atomic::AtomicUsize) -> usize {
+            of.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    impl Drop for HeldByJar {
+        fn drop(&mut self) {
+            self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            let _ = UnixStream::connect(&self.socket);
+            if let Some(thread) = self.thread.take() {
+                let _ = thread.join();
+            }
+        }
+    }
+
+    /// Owner ruling 83 (B6 probe): this spyc took a session from the spyc
+    /// with pid `PREDECESSOR`. A jar whose owner's word names that pid and
+    /// this host but another instance is another spyc's (owner ruling 77:
+    /// one pid on one host's name is two spycs by their instance), to a
+    /// take-back (`holder`) and to a judge of a saved session (`owned`),
+    /// never the predecessor's.
+    #[test]
+    fn b6_a_predecessors_pid_with_another_instance_is_another_spyc() {
+        use super::super::take::{Holder, Owned};
+        let (_, host) = pid_and_host();
+        assert_ne!(PREDECESSOR, std::process::id(), "premise");
+        took_over_from_the_predecessor();
+        let other = format!("{PREDECESSOR}#00000000000000b6@{host}");
+        let fields = since_2182(&[
+            ("owner", "connected"),
+            ("owner_pid", "1"),
+            ("owner_spyc", other.as_str()),
+        ]);
+        let take_back = held_by("jb6", &fields);
+        let dir = TestDir::new("jb6o");
+        let place = place_in(dir.path());
+        place.prepare().unwrap();
+        let socket = place.socket("jb6o");
+        let _jar = DescribingJar::at(&socket, &fields);
+        assert_eq!(
+            (take_back, super::super::owned(&socket)),
+            (
+                Some(Holder::Other(Some(PREDECESSOR))),
+                Owned::ByAnother(Some(PREDECESSOR))
+            ),
+            "(a take-back, a saved session's judge) for the predecessor's pid and host, \
+             another instance: {other}"
+        );
+    }
+
+    /// Owner ruling 83 (B6 probe), run: `^a R` on a tab whose jar another
+    /// live spyc owns, by the predecessor's pid and host but another
+    /// instance, is refused at once (`OwnedElsewhere`) and sends no signal,
+    /// as for any other spyc's jar: it never waits for that spyc to let go
+    /// and then ends its program.
+    #[test]
+    fn b6_a_restart_never_ends_the_program_of_a_spyc_with_the_predecessors_pid() {
+        use super::super::take::OwnedElsewhere;
+        let (_, host) = pid_and_host();
+        took_over_from_the_predecessor();
+        let other = format!("{PREDECESSOR}#00000000000000b6@{host}");
+        let dir = TestDir::new("jb6e");
+        let place = place_in(dir.path());
+        place.prepare().unwrap();
+        let socket = place.socket("jb6e");
+        super::super::tokens::save(&place, &socket, b"t").unwrap();
+        let jar = HeldByJar::at(&socket, &other);
+        let ended = super::super::end_held(&place, &socket, None, None, None);
+        let counts = (
+            HeldByJar::count(&jar.refused),
+            HeldByJar::count(&jar.taken),
+            HeldByJar::count(&jar.signals),
+        );
+        assert_eq!(
+            counts,
+            (1, 0, 0),
+            "(owners refused, taken, signals sent) for {other}: {ended:?}"
+        );
+        assert!(
+            ended
+                .as_ref()
+                .is_err_and(|e| e.downcast_ref::<OwnedElsewhere>().is_some()),
+            "the restart wasn't refused as another spyc's: {ended:?}"
+        );
+    }
+
+    /// Owner ruling 83 (B6 probe), run: a retake of a tab whose jar another
+    /// live spyc owns, by the predecessor's pid and host but another
+    /// instance, leaves the tab detached at once, never waiting for that
+    /// spyc to let go and then taking the jar's lease from it.
+    #[test]
+    fn b6_a_retake_never_takes_the_lease_of_a_spyc_with_the_predecessors_pid() {
+        let (_, host) = pid_and_host();
+        took_over_from_the_predecessor();
+        let other = format!("{PREDECESSOR}#00000000000000b6@{host}");
+        let dir = TestDir::new("jb6r");
+        let place = place_in(dir.path());
+        place.prepare().unwrap();
+        let socket = place.socket("jb6r");
+        super::super::tokens::save(&place, &socket, b"t").unwrap();
+        let jar = HeldByJar::at(&socket, &other);
+        let (stand_in, watch) = super::super::starting_watched("", None, (24, 80));
+        let spec = super::super::Spec {
+            place,
+            name: "jb6r".into(),
+            adopt: Some(socket.clone()),
+            adopt_process: None,
+            retake: true,
+            replay_from: None,
+            exit_linger: None,
+            watch: Some(watch),
+            info: Vec::new(),
+        };
+        let retake = std::thread::spawn(move || {
+            let _ = super::super::take::back(&spec, &socket, (24, 80));
+        });
+        let mut patience =
+            crate::patience::Patience::new("the retake to leave its tab or take the jar");
+        while !retake.is_finished() && HeldByJar::count(&jar.taken) == 0 {
+            patience.tick(|| format!("refused {}", HeldByJar::count(&jar.refused)));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        drop(stand_in);
+        retake.join().expect("the retake ends with its tab");
+        assert_eq!(
+            (HeldByJar::count(&jar.refused), HeldByJar::count(&jar.taken)),
+            (1, 0),
+            "(owners refused, taken) for {other}: the retake waited and took the lease"
+        );
+    }
 }
