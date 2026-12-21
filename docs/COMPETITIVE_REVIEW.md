@@ -15,7 +15,8 @@ brought to that standard on 2026-11-03.
 §1h covers Orca, the Electron "agent IDE" that is now the largest tool in the
 category, added 2026-11-23. §1i covers cmux, the macOS terminal whose attention
 features set the bar, added 2026-12-12. §1j covers iTerm2, the incumbent Mac
-terminal, which added agent status in 2026, added 2026-12-20.
+terminal, which added agent status in 2026, added 2026-12-20. §1k covers
+novadeck, an Electron app whose inbox answers agents' prompts, added 2026-12-21.
 
 > **Method.** Two deep-research passes. The first (v1) drew only on vendor
 > primary sources (GitHub READMEs, changelogs, marketing pages) and produced a
@@ -60,6 +61,14 @@ terminal, which added agent status in 2026, added 2026-12-20.
 >
 > **Eighth pass (2026-12-20)** added §1j (iTerm2) on the same standard, and a
 > row for it in §1.
+>
+> **Ninth pass (2026-12-21)** added dated updates to §1f (a Rex user's agent
+> board, and raptorpack) and §1h (Orca's chat view and Anthropic's login rules),
+> a boards update to §3's need 2 listing #2424 to #2429, and an objection to §4.
+> It also added §1k (novadeck) and a row for it in §1, on the project's own
+> text and code, without user voices. Reddit refuses automated fetches, so its
+> quotes were copied from the pages by the owner on 2026-12-21; the r/Jetbrains
+> thread's link was not found.
 
 ---
 
@@ -107,6 +116,7 @@ lane** is where spyc lives — and it already has occupants.
 | **Orca** | GUI · **cross-plat** + phones | **134k★** (2026-11-23) · Electron/TypeScript · MIT · Stably AI, YC. Calls itself "the agent IDE" and is the largest tool here by far: agents as a CLI or a chat, worktrees, review notes sent back to the agent, a coordinator that starts workers, SSH hosts and cloud VMs behind a local UI, a phone app, and bots asked from Slack. Users praise remote and mobile; the tracker shows the weight of an Electron app (multi-GB memory, freezes) and an `orca` CLI that lets any agent type into any terminal. No file manager, no vim mode. See §1h. |
 | **cmux** | GUI · macOS | **29k★** (2026-12-12) · Swift/libghostty · GPL-3.0 app, BUSL server parts · Manaflow, YC. Users love its notification rings and vertical tabs. The 80 GB OOM of 0.64.8 and the wrapper that enabled bypass mode were each fixed the same day (WebKit memory growth is still open); what lasts is lost sessions on restart, status dots users don't trust, and no Linux GUI (its most-reacted issue). `cmux ssh` (March) runs agents on a host behind the Mac UI. Work has moved to cmux NEXT, whose `cmux server`, like the separate cmux TUI, runs on Linux. A file explorer and a diff viewer, but no keyboard file commander. See §1i. |
 | **iTerm2** | GUI · macOS | **18.4k★** (2026-12-20) · Objective-C/Swift · GPL v2 or later · one maintainer (94% of 2026's commits), donations. The incumbent Mac terminal, and one that spyc's Mac users run spyc in. 3.7 (September) added agent status on each tab from Claude Code hooks, the Cockpit and Workgroups with Diff and Code Review peers; point releases added OSC 7501 (3.7.5), a "background" status (3.7.8) and an offer to resume each agent's conversation after a reboot (3.7.10). Its hooks run on every tool call, and the tracker shows the cost (WindowServer exhaustion, timeouts). No file manager or worktrees; no MCP. See §1j. |
+| **novadeck** | GUI · **cross-plat** + server | **104★** (2026-12-21) · Electron/TypeScript · GPL-3.0-or-later · one author (1,486 of 1,520 commits), three months old, several releases a day. Agent CLIs in real terminals with its own plugin (hooks and MCP); an **Inbox** that answers permission prompts, plans and questions from one place; agents that message each other by handle; a worktree per agent with its PR and checks; a live Files tree marking which agent is writing each file. A headless Linux server and phone pairing. No account, no telemetry. See §1k. |
 | **supacode** | GUI · macOS 26 | Worktree command-center; beta, single-maintainer (~1,574 commits by one person), "Other" license, macOS-26-only floor, ~1k Homebrew installs/qtr. |
 | **Conductor** | GUI · macOS | Cloud/GitHub-OAuth model triggered a trust backlash ("keys for the kingdom"); "silicon only." Announced it is joining Meta (2026-11-04); its announcement now says it will still be developed. Users moving off it name Orca (§1h). |
 | **Superset** | GUI · macOS | "Run 10 parallel agents"; surfaced the review-bottleneck and DB-isolation debates. |
@@ -929,6 +939,51 @@ that asks, so for spyc it is a second self-report channel beside its hooks, one
 that needs no wiring and also lights shell tabs running any program that speaks
 it. Next to watch: Rex's licence and price at its first stable release.
 
+### Update (2026-12-21): boards built on Rex
+
+Two things built on Rex show where users take its status: a board of every
+agent, and a set of extensions. Neither is Superlogical's.
+
+- **A "mission control" board.** A Rex user posted one on r/Ghostty
+  ([thread](https://www.reddit.com/r/Ghostty/comments/1yojhoy/rex_i_made_a_board_that_shows_which_of_my_coding/),
+  about 2026-12-19, 62 points), written in Python with Textual and not
+  published. One tab groups every agent: **needs you** (a permission, a
+  question, an error, or a finished turn not yet looked at), **working** (with
+  background shells and helpers, and a parallel run's "0/3 merged"), **quiet**
+  (finished and seen), a small **planned / done** task list, and an **activity**
+  timeline. Enter goes to the agent; `s` marks it seen, `<` puts it off for
+  later. Its status comes only from OSC 7501, read through
+  `rex events --all --json`, with a full refresh every 15 seconds.
+- **raptorpack** ([repo](https://github.com/evgeny-golubev/raptorpack), MIT,
+  93★, created 2026-10-31, v2.0.0-beta.4 on 2026-12-21; Lua) is a set of Rex
+  extensions: a sidecar pane per tab with its agents, the files they changed and
+  the user's Google Tasks or Reminders; a "crab pond" strip with every agent,
+  subagent, background job and program as a pixel crab, servers with their
+  ports; `rex-resume`, which restarts Codex, agy, Pi, OpenCode, Cursor and nvim
+  after a restart; and `rex-flow`, where one agent starts another in a pane you
+  can watch and a tab's agents talk in a chat that is typed into an idle agent's
+  pane. An Agent Dashboard float lists every agent by tab, the ones that need
+  you first.
+
+The thread's comments place the board in the category:
+
+> "Any agent that finished its turn stays under "Needs you" until I've looked at
+> it, so plaintext questions show up there too. The tradeoff is that a plaintext
+> question looks the same as "finished, your move", while permission prompts and
+> ask tool questions show as blocked." — Honest-Sorbet4847, the board's author
+
+> "genuine question - why? I have this in herdr as well, obviously, because as
+> you said in another comment you just build whatever you want and i guess we
+> wanted the same "mission control" view :p" — tomgis
+
+> "Looks rly nice! The industry is rly loving the email inbox method for
+> managing agents." — JhinRamen
+
+**What it means for spyc.** A board of every agent, grouped by what it needs, is
+now expected: a herdr user says herdr has one, iTerm2 has its Cockpit (§1j), and
+Rex users build their own. spyc has the order and the data (`Space !`) but not
+the board; §3, need 2, lists what to take, filed as #2424 to #2429.
+
 ---
 
 ## 1g. tuios — a multiplexer that grew an agent inbox (2026-11-03)
@@ -1276,6 +1331,67 @@ remote shape its users praise; spyc's stated direction, remote that rides SSH
 **Watch conditions.** Orca's performance work ([#43246](https://github.com/stablyai/orca/issues/43246)) landing would weaken
 the weight argument; a keyboard-modal mode or a terminal client would move it
 onto spyc's ground; a fix for [#23835](https://github.com/stablyai/orca/issues/23835) would close the security gap above.
+
+### Update (2026-12-21): whose login runs the agent
+
+An r/Jetbrains thread, "How is Orca doing it but JetBrains can't?" (2026-12-21,
+36 points), asked how Orca lets users run Claude Code on their own subscription
+when JetBrains says Anthropic's policies don't allow it in its IDEs. The answer
+turns on which of Orca's two views a user means.
+
+- **Orca's terminal view** runs the `claude` CLI as published, in a terminal.
+  Anthropic's Claude Code legal page allows that when the user signs in: its
+  credential rules do not "prevent an end user from signing in to the unmodified
+  Claude Code binary with their own Claude subscription"
+  ([legal and compliance](https://code.claude.com/docs/en/legal-and-compliance)).
+- **Orca's chat view** is built on the Claude Agent SDK
+  (`@anthropic-ai/claude-agent-sdk` in its `package.json`). The SDK's page
+  says: "Unless previously approved, Anthropic does not allow third party
+  developers to offer claude.ai login or rate limits for their products,
+  including agents built on the Claude Agent SDK"
+  ([overview](https://code.claude.com/docs/en/agent-sdk/overview)). Orca's code
+  shows the chat view runs the user's own installed `claude` under the SDK, on
+  the same login as the terminal (`src/main/claude/`). Whether Anthropic
+  approved that is not public.
+- **Orca also manages Claude accounts itself**, in either view: it relays the
+  sign-in link and pasted code between a remote user and the local `claude`,
+  and keeps a Claude Code home per account, pointing each launch at the one
+  selected and writing its credentials when that account signs in again
+  (`src/main/claude-accounts/`). The legal page says developers "may not
+  collect, store, or intermediate Claude.ai credentials or session tokens —
+  sign-in to a Claude account must complete through Anthropic's own flow". That
+  code was read only in outline, so this marks a question, not a finding.
+
+Users are split, and worried about their accounts:
+
+> "all it does is attaching some hooks into official claude code. Claude
+> subscription does not leave official claude code to orca or any other
+> harness." — santhastyle
+
+> "They start Claude in SDK mode for the Chat part, which would mandate API key
+> use." — lppedd
+
+> "And people are getting suspended left and right for using such tools." —
+> cocotheape (a claim, not checked)
+
+> "One way to do it without breaking Anthrophic ToS is to let users run their
+> own Claude Code TUI normally inside that app, but expose app's tools to it." —
+> pietrzm
+
+**What it means for spyc.** pietrzm's "one way" is spyc's design: the
+unmodified `claude` in a pty, signed in through Anthropic's own flow, with
+spyc's tools reached over MCP and its status over hooks (set in Claude Code's
+own settings) and OSC 7501. Outside its tabs, the only `claude` spyc runs is
+`claude mcp add-json` and `claude mcp remove`, to register that server; it
+never starts `claude -p` or the Agent SDK, and never stores or relays a Claude
+login or session token. From Claude Code's config it keeps only the
+organization name, and its status hook, which runs in Claude Code's
+environment, works out which kind of credential a session uses, comparing an
+approved key's last 20 characters inside the hook, which reports only the kind.
+That is now an answer to give users (§4, objections), and a line to hold: a
+chat view, a headless run on the user's login, or a usage gauge that runs
+`claude` for the user would each move spyc into the grey area Orca's chat view
+raises.
 
 ---
 
@@ -1878,6 +1994,101 @@ installer. A Linux build is not expected: iTerm2 is an AppKit app.
 
 ---
 
+## 1k. novadeck — the inbox that answers for you (2026-12-21)
+
+[novadeck](https://github.com/novadeck-org/novadeck) ([novadeck.dev](https://novadeck.dev))
+is "Run a bunch of coding agents at once, and actually keep up with them": an
+Electron app for macOS, Windows and Linux, plus a headless Linux server. It is
+**GPL-3.0-or-later**, with a CLA for contributions, and one person's work: on
+2026-12-21 it has **104★**, 6 forks, and 1,486 of its 1,520 commits from its
+author (the rest from Dependabot and one contributor), in three months
+(created 2026-09-19). It ships several releases a day (v1.27.16 on
+2026-12-21). It came up in the r/Jetbrains thread of §1h's update, as an example
+of a tool an agent reaches over a CLI or MCP.
+
+> **Provenance.** Counts from the GitHub API on 2026-12-21
+> (`repos/novadeck-org/novadeck`, contributors, releases, languages). The README
+> and `dev-docs/agent-messaging.md`, `agent-workspace.md`,
+> `harness-coverage.md` and `server.md` read, and the Claude Code adapter's
+> `harnesses/claude/src/dialogs.ts` and `startup.ts` read for how it answers
+> and signs in. **GPL: ideas only, no code reused.** It is too new for user
+> voices: none were looked for, and the section rests on the project's own text
+> and code.
+
+### What it is
+
+- **Real terminals, its own plugin.** It runs Claude Code, Codex, Antigravity,
+  OpenCode and Pi "on your own accounts": the interactive TUI in a pty, with a
+  plugin it installs (hooks, and an MCP server agents call). Each terminal says
+  working, asking, failed or done, in Focus, Canvas or Grid views. Nothing in
+  its dependencies is the Agent SDK, but its usage display starts
+  `claude -p` in stream-json mode on the user's login, with no prompt, to ask
+  for the plan's limits, every few minutes while a session reports limits
+  (`harnesses/claude/src/usage.ts`).
+- **An Inbox that answers.** "Permission prompts, plans, questions. They all
+  land in the Inbox. I answer from there, usually in one click". It reads the
+  dialog from the agent's screen, checks it against what the hook said the
+  request asks (the command, the file, the options), and types the answer's
+  keys; anything it can't match "reads as undefined".
+- **Agents that message each other.** By handle, across harnesses and projects
+  on one machine, and a lead agent can start teammates and answer their
+  questions. Its design rules: "Agents never speak as the person": another
+  agent's text reaches a model only through a hook, wrapped and attributed, and
+  the only thing its messaging types is a constant "doorbell" line, after it has
+  seen the screen is quiet.
+- **A worktree per agent**, with a Worktrees panel showing each one's pull
+  request, checks and agent, cleaned up after the merge.
+- **A live Files tree**: "all their changes in one tree, live, each file marked
+  with who's on it. Two of them going for the same file? I know before git
+  does."
+- **A companion pane** beside each terminal for what the agent made: a page, a
+  diff, an image, a video, a PDF, a 3D model, a CSV or a folder.
+- **Machines.** Phones and browsers pair by QR code through its relay, end to
+  end encrypted, or directly; a headless Linux server keeps agents running with
+  the laptop shut. "Free and open source, no sign-up", and "no account, no
+  telemetry".
+
+### Strategic read
+
+**What it shows.** novadeck is the attention board (§3, need 2) taken one step
+further: it doesn't only say who needs you, it answers for you from one place,
+as tuios's Inbox does in a terminal (§1g). Its terminals stay within
+Anthropic's rules as §1h's update reads them: the unmodified CLI, signed in by
+the user, with hooks and MCP. Its usage display does not: a headless
+`claude -p` on the user's login is the kind of run §1h says spyc should not
+make. In shape it is
+spyc's closest GUI relative after cmux, and like Orca it is an Electron app.
+
+**Where it beats spyc:** answering prompts without going to the tab; agents
+that message each other, with a careful design for it; the live Files tree with
+who is writing what; the companion pane; and phones and a server.
+
+**Where spyc wins:** a terminal program that runs anywhere, including over SSH;
+a keyboard file commander and in-process git review; one native binary against
+an Electron app; jars that keep programs through a crash, a closed terminal or
+a detach; no tool that types into a pane; and no headless run on the user's
+login.
+
+**Take, don't chase.** Worth taking:
+- **Answering from the board** (not filed; it would build on #2424's board and
+  #2425's reasons): a permission, a plan or a
+  question answered from the list, which spyc would do as the user's own input,
+  with novadeck's rule that what is typed must match what the hook said is
+  asked.
+- **Who is on this file**: spyc's file view could mark a file an agent has
+  claimed (`register_scope`) or is changing, and flag two agents on one file
+  before they collide.
+- **novadeck's messaging rules**, if spyc ever lets agents talk: never as the
+  person, through a hook, attributed, with nothing typed but a fixed line.
+
+Not worth chasing: the Canvas, the 3D and video viewers, phone pairing and the
+relay.
+
+**Watch conditions.** A terminal client, or users: at 104★ it has neither a
+community nor a second maintainer yet.
+
+---
+
 ## 2. What users love — validated
 
 These features are actively praised and are now table stakes; spyc should match
@@ -1967,6 +2178,23 @@ report first, then the program's escape sequences and the transcript, screen
 rules near last (§1g). "Reliably" is no longer a differentiator by itself; what
 remains is execution, such as a held `waiting` that outlives a Stop and nothing
 polled at idle (tuios polls each pane's foreground process every two seconds).
+
+**Boards update (2026-12-21):** a board of every agent is the shape the category
+has settled on. A herdr user says herdr has one (§1f), iTerm2's Cockpit and
+Session Status tool are one (§1j), Orca has a bell that holds unread
+notifications across worktrees (§1h), tuios (§1g) and novadeck (§1k) have
+inboxes that answer, and Rex users build their own (§1f). spyc already orders
+agents for `Space !` and rolls them up per project; what it lacks is the board.
+Filed for 3.1:
+- a board of every agent in every project, grouped by what it needs (#2424);
+- why an agent needs you: a permission, a question, an error or a finished turn
+  (#2425);
+- seen and later keys, so a turn can be dismissed or put off without visiting
+  it (#2426);
+- an agent's background work while it waits, from `background_tasks` (#2427);
+- a timeline of agent turns from the events log (#2428);
+- the progress of a run of worktrees, such as 2 of 3 merged, which needs a
+  design first (#2429).
 
 ### 3. The review loop — diff & merge across worktrees *(demand: high · effort: low, already built · asset: in-house gix diff/show/blame)*
 
@@ -2191,6 +2419,18 @@ owner's decision.
 
   *Answer:* spyc isn't another layer — it's the file/process manager you'd run
   anyway, that also manages agents. "One tool you already live in."
+
+- **"Will it get my Claude account banned?"**
+  > "And people are getting suspended left and right for using such tools." —
+  > cocotheape, r/Jetbrains, 2026-12-21 (§1h's update)
+
+  *Answer:* spyc runs the unmodified `claude` you signed in to, in a terminal,
+  and adds hooks, a status-line wrapper and an MCP server through Claude Code's
+  own settings, after a `[Y/n]`. Anthropic's Claude Code legal page says its
+  credential rules do not "prevent an end user from signing in to the unmodified
+  Claude Code binary with their own Claude subscription". spyc never runs
+  `claude -p` or the Agent SDK on your login, and never stores or relays a
+  Claude login or session token. Say this plainly, and keep it true.
 
 - **Scope discipline.**
   > "My two cents — don't do it. There's plenty of terminal editors … You will
@@ -2464,6 +2704,25 @@ Primary sources, all fetched and verified:
   [kyungseo](https://kyungseo.github.io/en/posts/sessioncue-iterm2-integration/).
   [iterm2-discuss](https://groups.google.com/g/iterm2-discuss/c/GTtAjNve1MI)
   (Glen Mailer). Reddit refused automated fetches and is not used.
+
+- **Boards and logins (§1f, §1h, §3 and §4 updates, 2026-12-21):** the
+  r/Ghostty [thread](https://www.reddit.com/r/Ghostty/comments/1yojhoy/rex_i_made_a_board_that_shows_which_of_my_coding/)
+  and the r/Jetbrains thread "How is Orca doing it but JetBrains can't?", both
+  copied from the page by the owner (Reddit refuses automated fetches; the
+  second's link was not found) ·
+  [raptorpack](https://github.com/evgeny-golubev/raptorpack) README,
+  `CHANGELOG.md`, `LICENSE` (MIT; the API reports NOASSERTION) and counts via
+  the GitHub API — **ideas only, no code reused** · Orca's `package.json`,
+  `src/main/claude/` and `src/main/claude-accounts/` via the GitHub API · Anthropic's [Claude Code legal and compliance](https://code.claude.com/docs/en/legal-and-compliance)
+  and [Agent SDK overview](https://code.claude.com/docs/en/agent-sdk/overview)
+  pages, fetched 2026-12-21 · spyc's `src/agent/claude_credential.rs`,
+  `src/agent/claude_metrics/account.rs` and `src/wiring/claude.rs`.
+- **novadeck (§1k, added 2026-12-21):** [repo](https://github.com/novadeck-org/novadeck)
+  · its README, `dev-docs/agent-messaging.md`, `agent-workspace.md`,
+  `harness-coverage.md` and `server.md`, and `harnesses/claude/src/dialogs.ts`,
+  `startup.ts` and `usage.ts` · counts via the GitHub API
+  (`repos/novadeck-org/novadeck`, contributors, releases, languages) —
+  **GPL-3.0-or-later; ideas only, no code reused.**
 
 **Verification caveats.** Six mined quotes were discarded because the text was
 real but credited to the wrong author (e.g. a comment by the cmux dev attributed
