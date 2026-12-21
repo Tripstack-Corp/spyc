@@ -55,7 +55,7 @@ use anyhow::{Context, anyhow, bail};
 use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage};
 
 use crate::handover;
-use crate::holder::{HolderWent, holder_went, write_until};
+use crate::holder::{holder_went, unanswered, write_until};
 use crate::jar::{Conn, Shared, Who};
 use crate::proto::{Msg, Role, reason};
 use crate::state::ConnState;
@@ -72,12 +72,13 @@ pub(crate) const HOLDER_ANSWER: Duration = Duration::from_secs(5);
 ///
 /// It goes before it answers (no thread, review finding A2, or no watch on
 /// the jar's process for want of a descriptor or memory), and the upgrade
-/// is busy (reason 5) rather than failed. A signal that ends the holder
-/// before it answers, as an out-of-memory killer's does, makes it busy too
-/// (#2070); any other exit before the answer is the binary's failure
-/// (reason 7). No other exit of the binary gives it, `cli::WIRE_NOT_SERVED`
-/// (an unknown subcommand) above all: a jar reads this status for its whole
-/// life, so it is `EX_OSERR`, the binary's alone.
+/// is busy (reason 5) rather than failed. A signal other than a crash's
+/// (`validation::a_crash`) that ends the holder before it answers, as an
+/// out-of-memory killer's does, makes it busy too (#2070, owner ruling
+/// 76.6); any other exit before the answer, a crash among them, is the
+/// binary's failure (reason 7). No other exit of the binary gives it,
+/// `cli::WIRE_NOT_SERVED` (an unknown subcommand) above all: a jar reads
+/// this status for its whole life, so it is `EX_OSERR`, the binary's alone.
 pub const HOLDER_BUSY: i32 = 71;
 /// How long the connections have to take their last frames before the
 /// handover, all of them together.
@@ -799,28 +800,7 @@ fn ended_unanswered(
 ) -> (u16, anyhow::Error) {
     let went = holder_went(child.child(), until);
     child.end();
-    match went {
-        HolderWent::Busy => (
-            reason::UPGRADE_BUSY,
-            anyhow!("{} couldn't hold the handover now", binary.display()),
-        ),
-        // Not gone by its deadline: it ran out of it, as one that never
-        // answers does, whatever it would have exited with.
-        HolderWent::NotYet => (
-            reason::UPGRADE_BUSY,
-            anyhow!(
-                "{} didn't say it held the handover within {HOLDER_ANSWER:?}",
-                binary.display()
-            ),
-        ),
-        HolderWent::Failed => (
-            reason::UPGRADE_FAILED,
-            anyhow!(
-                "{} didn't hold the handover: no word from the holder: {e}",
-                binary.display()
-            ),
-        ),
-    }
+    unanswered(binary, went, e)
 }
 
 /// What [`start_by`] starts: the subcommand, the debug pause point before it
