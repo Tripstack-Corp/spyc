@@ -1113,8 +1113,10 @@ pane back reads it rather than take the group in front for their owner
 it until the program next changes its flags.
 
 The keys spyc reads from a description freeze with the grammar of their
-values (review H9): `owner` (`connected`, `none`, or `none for N s`),
-`owner_pid` and `program_pid` (a pid in decimal; `owner_pid` empty with no
+values (review H9): `instance` (the jar's own, 16 lowercase hex digits:
+a spyc that runs in its own jar takes it as its own instance, the one its
+`owner_spyc` names it by, in `src/pane/jar/take.rs`, `in_own_jar`), `owner`
+(`connected`, `none`, or `none for N s`), `owner_pid` and `program_pid` (a pid in decimal; `owner_pid` empty with no
 owner), `pid` (the jar's own, in decimal), `created` (when the jar started,
 in whole seconds since the epoch, in decimal), `exit` (the code in
 decimal, or `signal N`),
@@ -1129,7 +1131,8 @@ are there (a jar that gives all four forgets `owner_spyc` with its owner,
 so spyc takes it at its word), and the pairs spyc sets and reads back as
 set: `is`, `label`, `command`, `agent`, `project`, `project_home`,
 `pane_id`, `terminal`, `owner_mcp` and `owner_spyc` (`PID#INSTANCE@HOST`:
-the owner's pid in decimal, its instance in hex, its host last; or
+the owner's pid in decimal, its instance as 16 lowercase hex digits, its
+host last; or
 `PID@HOST` from a spyc before owner ruling 77), the last two gone with their
 owner. `tests/jar_process/describe.rs` pins them.
 
