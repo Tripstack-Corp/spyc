@@ -4,7 +4,8 @@
 //! on a 6), A3 (the copy step takes only a regular file, without blocking,
 //! and removes what it refused) and A9 (a validator's process group ends
 //! with it, whatever the outcome). A machine that ends a validator with a
-//! signal, or refuses an upgrade's `exec` for now, is busy too, and a binary
+//! signal other than a crash's (owner ruling 76.6), or refuses an upgrade's
+//! `exec` for now, is busy too, and a binary
 //! whose interpreter can't be run (`ELIBBAD`) is rejected at its validator's
 //! start and fails the upgrade only at its `exec` (#2070).
 
@@ -468,8 +469,9 @@ fn a_holder_that_doesnt_know_its_subcommand_fails_the_upgrade() {
     recv_matching(&mut owner, |m| matches!(m, Msg::Pong { n: 8 }));
 }
 
-/// #2070: a validator ended by a signal (the kernel's out-of-memory killer,
-/// macOS's jetsam) is the machine's doing, not the binary's: the upgrade is
+/// #2070: a validator ended by a signal other than a crash's (the kernel's
+/// out-of-memory killer, macOS's jetsam) is the machine's doing, not the
+/// binary's (owner ruling 76.6): the upgrade is
 /// busy (5), never rejected (6), and the next one runs. The first
 /// validation is killed with `SIGKILL`, and in a second jar the parked one
 /// is ended with `SIGTERM`.
@@ -526,9 +528,9 @@ fn an_exec_the_machine_refuses_for_now_is_busy_and_the_next_upgrade_runs() {
     }
 }
 
-/// #2070, the holder: one ended by a signal before it answers (an
-/// out-of-memory killer's) is the machine's doing, so busy (5), not failed
-/// (7), and the next upgrade runs.
+/// #2070, the holder: one ended by a signal other than a crash's before it
+/// answers (an out-of-memory killer's) is the machine's doing, so busy (5),
+/// not failed (7), and the next upgrade runs (owner ruling 76.6).
 #[test]
 fn a_holder_ended_by_a_signal_is_busy_and_the_next_upgrade_runs() {
     let mut jar = Jar::start(&[], &sh("cat"));
@@ -547,7 +549,7 @@ fn a_holder_ended_by_a_signal_is_busy_and_the_next_upgrade_runs() {
 
 /// #2070, made by run on Linux, where `/proc` shows what a busy answer
 /// left and the kernel's own `exec` errors can be had at will: a holder
-/// ended by a signal other than `SIGKILL`, the jar's real `exec` refused
+/// ended by `SIGUSR1` and one that crashes, the jar's real `exec` refused
 /// `ETXTBSY`, and a binary whose interpreter can't be run (`ELIBBAD`).
 #[cfg(target_os = "linux")]
 mod linux {
@@ -586,7 +588,7 @@ mod linux {
             .collect()
     }
 
-    /// After a busy answer: at most the one kept copy, nothing of the binary
+    /// After a refusal: at most the one kept copy, nothing of the binary
     /// left running, and the program still served.
     fn nothing_left(jar: &Jar, owner: &mut Client, marker: &str, n: u64) {
         assert!(
@@ -601,24 +603,29 @@ mod linux {
         recv_matching(owner, |m| matches!(m, Msg::Pong { n: got } if *got == n));
     }
 
-    /// A holder that exits 71, then is ended by `SIGSEGV`, then holds: busy,
-    /// busy, then upgraded to that same binary. Any signal is the machine's,
-    /// not `SIGKILL` alone.
+    /// A holder that exits 71, then is ended by `SIGUSR1`, then crashes
+    /// (`SIGSEGV`), then holds: busy, busy, failed, then upgraded to that
+    /// same binary. Any signal but a crash's is the machine's, not `SIGKILL`
+    /// alone, and a crash is the holder's own (owner ruling 76.6).
     #[test]
-    fn a_holder_that_exits_71_then_crashes_is_busy_twice_then_upgrades() {
+    fn a_holder_that_exits_71_then_is_signalled_then_crashes_is_busy_twice_then_failed() {
         let (jar, mut owner) = started();
         let holder = script(
             &jar,
             "jar-h71",
-            "hold-handover)\n  n=$(cat \"$DIR/h\" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > \"$DIR/h\"\n  [ $n != 1 ] || exit 71\n  [ $n != 2 ] || kill -SEGV $$\n  exec \"$REAL\" \"$@\" ;;",
+            "hold-handover)\n  n=$(cat \"$DIR/h\" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > \"$DIR/h\"\n  [ $n != 1 ] || exit 71\n  [ $n != 2 ] || kill -USR1 $$\n  [ $n != 3 ] || kill -SEGV $$\n  exec \"$REAL\" \"$@\" ;;",
         );
-        for round in 1..=2u64 {
+        for (round, want) in [
+            (1u64, reason::UPGRADE_BUSY),
+            (2, reason::UPGRADE_BUSY),
+            (3, reason::UPGRADE_FAILED),
+        ] {
             let (r, why) = refused(&upgrade_to(&mut owner, &holder));
-            assert_eq!(r, reason::UPGRADE_BUSY, "holder round {round}: {why}");
+            assert_eq!(r, want, "holder round {round}: {why}");
             nothing_left(&jar, &mut owner, "jar-h71", 10 + round);
         }
-        let third = upgrade_to(&mut owner, &holder);
-        assert!(matches!(third, Msg::Upgraded { .. }), "third: {third:?}");
+        let fourth = upgrade_to(&mut owner, &holder);
+        assert!(matches!(fourth, Msg::Upgraded { .. }), "fourth: {fourth:?}");
     }
 
     /// The holder keeps the jar's copy of the binary open for writing, so
