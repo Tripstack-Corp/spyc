@@ -332,6 +332,8 @@ impl App {
                 .collect();
         }
         self.record_open_roots();
+        // Saved before it says what it kept (#2340).
+        self.save_what_a_restore_kept();
         self.flash_restored(manifest, judged, &others);
         effects
     }
