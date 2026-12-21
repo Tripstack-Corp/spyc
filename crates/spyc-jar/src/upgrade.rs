@@ -72,12 +72,13 @@ pub(crate) const HOLDER_ANSWER: Duration = Duration::from_secs(5);
 ///
 /// It goes before it answers (no thread, review finding A2, or no watch on
 /// the jar's process for want of a descriptor or memory), and the upgrade
-/// is busy (reason 5) rather than failed. A signal that ends the holder
-/// before it answers, as an out-of-memory killer's does, makes it busy too
-/// (#2070); any other exit before the answer is the binary's failure
-/// (reason 7). No other exit of the binary gives it, `cli::WIRE_NOT_SERVED`
-/// (an unknown subcommand) above all: a jar reads this status for its whole
-/// life, so it is `EX_OSERR`, the binary's alone.
+/// is busy (reason 5) rather than failed. A signal other than a crash's
+/// (`validation::a_crash`) that ends the holder before it answers, as an
+/// out-of-memory killer's does, makes it busy too (#2070, owner ruling
+/// 76.6); any other exit before the answer, a crash among them, is the
+/// binary's failure (reason 7). No other exit of the binary gives it,
+/// `cli::WIRE_NOT_SERVED` (an unknown subcommand) above all: a jar reads
+/// this status for its whole life, so it is `EX_OSERR`, the binary's alone.
 pub const HOLDER_BUSY: i32 = 71;
 /// How long the connections have to take their last frames before the
 /// handover, all of them together.
