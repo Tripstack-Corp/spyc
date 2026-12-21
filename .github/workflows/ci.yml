@@ -113,6 +113,10 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y -qq zsh openssh-server openssh-client
       - name: Tests
         run: make test
+      # scripts/test_vt_sys_version.py compares crates/spyc-vt-sys with the
+      # newest release tag, and the checkout fetched none.
+      - name: Release tags
+        run: git fetch --no-tags --depth=1 origin '+refs/tags/v*:refs/tags/v*'
       - name: Build-directory script tests
         run: make test-scripts
       # Every release's spyc and spyc-jar (3.0.0-rc.1 on, rcs included), Linux's

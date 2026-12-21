@@ -258,7 +258,7 @@ drops a dependency's `path`, so spyc's published manifest resolves each from
 the registry by its `version`. That gives two requirements, and the first
 release carrying `spyc-vt-sys` needed both fixed (#490):
 
-- **The dependency carries a version.** `spyc-vt-sys = { version = "0.2.0",
+- **The dependency carries a version.** `spyc-vt-sys = { version = "0.3.0",
   path = "crates/spyc-vt-sys" }`. Without it `cargo package` refuses outright
   (*"all dependencies must have a version requirement specified when
   packaging"*). Bump the requirement whenever the crate's own version moves;
@@ -332,6 +332,12 @@ most of the first number.
 
 `spyc-vt-sys` is versioned independently of spyc and only moves when the pin or
 the bindings move. A spyc release that changes neither republishes nothing.
+A change to any file the crate publishes moves its version before the next
+tag, or crates.io keeps the old copy and `cargo install spyc` builds against
+it while every build here uses the new one (0.2.0 stayed 0.2.0 through the
+libghostty-vt 1.0.1 pin and its archives; 0.3.0 carries them).
+`scripts/test_vt_sys_version.py` fails CI while a published file differs from
+the newest release tag and the version doesn't.
 
 ## 6. Maintenance: Errata & Security (EN / SA)
 
