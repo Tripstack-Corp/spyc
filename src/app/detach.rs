@@ -32,6 +32,8 @@
 //! has for its address, is refused, so `spyc attach NAME` means one.
 
 mod adopted_name;
+mod handed;
+pub(super) use handed::{handover_argv, handover_env};
 
 use anyhow::Context;
 
@@ -44,7 +46,6 @@ use super::tasks::TaskStatus;
 use crate::Tui;
 use crate::handover_fault::{self, Point};
 use crate::pane::jar::session::Program;
-use crate::ui::color_depth::handed_on_env;
 use start_notes::HandoverNotes;
 
 /// A handover, left for `lib.rs` once the loop ends: the session is saved
@@ -233,7 +234,7 @@ impl App {
                 let started = crate::pane::jar::session::start_noting(
                     place,
                     &named,
-                    Program(handover_argv(&at, Some(kept.id())), handed_on_env(depth)),
+                    Program(handover_argv(&at, Some(kept.id())), handover_env(depth)),
                     &cwd,
                     size,
                     notes,
@@ -556,6 +557,7 @@ impl App {
             crate::pause::at("upgrade.exec");
             let err = std::process::Command::new(exe)
                 .args(upgrade_args(spyc_jar::knobs::args_os().into_iter().skip(1)))
+                .env_remove(crate::pane::jar::HANDED_OVER_INSTANCE)
                 .env(
                     crate::stderr_capture::UPGRADED_IN_PLACE,
                     std::process::id().to_string(),
@@ -945,7 +947,8 @@ impl App {
 
 /// The flag that tells the spyc a `^d` or a `:detach` starts in a session's
 /// own jar which spyc it takes the session from
-/// (`pane::jar::take::took_over_from`).
+/// (`pane::jar::take::took_over_from`), by its pid; its instance goes in
+/// `pane::jar::HANDED_OVER_INSTANCE` ([`handover_env`]).
 pub const HANDED_OVER_BY: &str = "--handed-over-by";
 
 /// The flag that tells that spyc the id of the save it restores.
@@ -970,20 +973,6 @@ fn own_session_save(
         .filter(|m| handed.map_or(m.name == name || m.name == address, |id| m.id == id))
         .filter(|m| !running(m))
         .max_by_key(|m| m.epoch_secs)
-}
-
-/// The command line of the spyc a `^d` or a `:detach` starts in a session's
-/// own jar: the binary installed, handed a debug build's knobs
-/// (`spyc_jar::knobs`), told this spyc's pid, whose jars it waits for, and
-/// the id of the save it restores when there is one.
-pub(super) fn handover_argv(exe: &std::path::Path, saved: Option<u64>) -> Vec<String> {
-    let mut argv = vec![exe.display().to_string()];
-    argv.extend(spyc_jar::knobs::spyc_args());
-    argv.extend([HANDED_OVER_BY.to_string(), std::process::id().to_string()]);
-    if let Some(saved) = saved {
-        argv.extend([HANDED_OVER_SESSION.to_string(), saved.to_string()]);
-    }
-    argv
 }
 
 /// What a `^d` that stays says.
@@ -1477,6 +1466,51 @@ mod tests {
             upgrade_args(joined.into_iter()),
             ["-r"].map(std::ffi::OsString::from)
         );
+    }
+
+    /// Owner ruling 88, (b): the image an `:upgrade` in place `exec`s keeps
+    /// the environment of the spyc a handover started, the variable naming
+    /// that spyc's predecessor with it, and ignores it: its command line
+    /// names no predecessor. The `exec` also takes the variable out.
+    #[test]
+    fn a_spyc_after_an_upgrade_in_place_ignores_the_handed_over_instance() {
+        use clap::Parser as _;
+        let inherited = "4190021#00000000000000a1";
+        let handed = ["-r", HANDED_OVER_BY, "4190021", HANDED_OVER_SESSION, "7"]
+            .map(std::ffi::OsString::from);
+        let upgraded = upgrade_args(handed.into_iter());
+        let cli = crate::Cli::try_parse_from(
+            std::iter::once(std::ffi::OsString::from("spyc")).chain(upgraded),
+        )
+        .expect("spyc parses its command line");
+        crate::pane::jar::took_over_at_start(
+            cli.handed_over_by,
+            Some(std::ffi::OsStr::new(inherited)),
+        );
+        assert!(
+            !crate::pane::jar::taken_for_a_predecessors(inherited),
+            "after an upgrade in place, {inherited} was taken for a predecessor"
+        );
+    }
+
+    /// Owner ruling 88: the spyc a `^d` or a `:detach` starts in a session's
+    /// own jar is told this spyc's pid and instance, as this spyc names
+    /// itself to its jars, beside the depth it draws in.
+    #[test]
+    fn a_handover_names_this_spyc_by_its_pid_and_instance() {
+        let env = handover_env(crate::ui::color_depth::ColorDepth::TrueColor);
+        let named = env
+            .iter()
+            .find(|(k, _)| *k == crate::pane::jar::HANDED_OVER_INSTANCE)
+            .map(|(_, v)| v.clone())
+            .expect("the handover names this spyc");
+        let word = crate::pane::jar::owner_word_of_this_spyc();
+        assert_eq!(
+            word.split_once('@').map(|(named, _)| named),
+            Some(named.as_str()),
+            "the variable is this spyc's word, less its host"
+        );
+        assert!(env.contains(&("COLORTERM", "truecolor".to_string())));
     }
 
     /// The spyc a `^d` starts in the session's jar is handed a debug build's

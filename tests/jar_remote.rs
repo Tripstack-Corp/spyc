@@ -681,7 +681,7 @@ mod owner_word;
 /// host.
 #[test]
 fn a_far_owner_with_this_pid_and_host_but_another_instance_is_another_spyc() {
-    use owner_word::{Read, Spyc, read};
+    use owner_word::{Instance, Read, Spyc, read};
     let Some(mut host) = SshHost::start() else {
         return;
     };
@@ -705,7 +705,7 @@ fn a_far_owner_with_this_pid_and_host_but_another_instance_is_another_spyc() {
     let cases = [
         (
             another.word(),
-            Read::Another(Some(me.pid)),
+            Read::Another(Some(me.pid), Instance::Named(another.instance)),
             "another instance",
         ),
         (me.word(), Read::Me, "this spyc's own word"),

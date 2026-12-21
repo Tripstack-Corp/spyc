@@ -83,6 +83,8 @@ mod fake_tests;
 #[cfg(test)]
 mod guard_tests;
 #[cfg(test)]
+mod handed_over_tests;
+#[cfg(test)]
 mod input_tests;
 #[cfg(test)]
 mod input_upgrade_tests;
@@ -138,10 +140,19 @@ pub use place::Place;
 use session::LINK_WAIT;
 pub use snapshots::{SnapshotSink, Snapshotter};
 pub use spec::{Spec, spec_for};
+#[cfg(test)]
+pub use take::taken_for_a_predecessors;
 pub use take::{
-    ASK_AGAIN_EVERY, ASK_AGAIN_FOR, NoJarToTake, NoToken, OtherSpyc, Owned, OwnedElsewhere,
-    held_says, may_answer_later, owned, owned_elsewhere_now, take_back_found_ended, took_over_from,
+    ASK_AGAIN_EVERY, ASK_AGAIN_FOR, HANDED_OVER_INSTANCE, NoJarToTake, NoToken, OtherSpyc, Owned,
+    OwnedElsewhere, handing_over, held_says, may_answer_later, owned, owned_elsewhere_now,
+    passed_on, take_back_found_ended, took_over_at_start, took_over_from,
 };
+
+/// This spyc's word for itself to the jars it owns (`owner_spyc`).
+#[cfg(test)]
+pub fn owner_word_of_this_spyc() -> &'static str {
+    take::own_spyc()
+}
 pub use tokens::{
     give_back_all as give_back_tokens, known as token_known, take_notes as take_token_notes,
     take_over as take_over_token,

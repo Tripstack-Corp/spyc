@@ -31,6 +31,7 @@ pub struct Spawn {
     arg0: Option<OsString>,
     args: Vec<OsString>,
     env: Vec<(OsString, OsString)>,
+    unset: Vec<OsString>,
     stdio: [Option<OwnedFd>; 3],
 }
 
@@ -47,6 +48,7 @@ impl Spawn {
                 .into_iter()
                 .map(|(k, v)| (k.into(), v))
                 .collect(),
+            unset: Vec::new(),
             stdio: [None, None, None],
         }
     }
@@ -78,6 +80,16 @@ impl Spawn {
         self.env.retain(|(k, _)| k != key.as_ref());
         self.env
             .push((key.as_ref().to_os_string(), value.as_ref().to_os_string()));
+        self.unset.retain(|k| k != key.as_ref());
+        self
+    }
+
+    /// `key` kept out of the child's environment: neither inherited from
+    /// this process nor given it before.
+    #[must_use]
+    pub fn env_remove(mut self, key: impl AsRef<OsStr>) -> Self {
+        self.env.retain(|(k, _)| k != key.as_ref());
+        self.unset.push(key.as_ref().to_os_string());
         self
     }
 
@@ -213,6 +225,7 @@ mod imp {
         }
         let mut env: Vec<(OsString, OsString)> = std::env::vars_os()
             .filter(|(k, _)| !spawn.env.iter().any(|(set, _)| set == k))
+            .filter(|(k, _)| !spawn.unset.contains(k))
             .filter(|(k, _)| crate::knobs::passed_on(k))
             .collect();
         env.append(&mut spawn.env);
@@ -296,6 +309,9 @@ mod imp {
             cmd.arg0(arg0);
         }
         crate::knobs::scrub(&mut cmd);
+        for key in &spawn.unset {
+            cmd.env_remove(key);
+        }
         cmd.args(&spawn.args)
             .envs(spawn.env.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::from(stdin))

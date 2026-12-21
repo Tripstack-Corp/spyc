@@ -267,6 +267,7 @@ pub fn start_program(earlier: Earlier, forget: &Forget, how: How<'_>) -> anyhow:
             Ok(binary) => {
                 let cmd = jar.env.iter().fold(
                     spyc_jar::spawn::Spawn::new(&binary)
+                        .env_remove(super::jar::HANDED_OVER_INSTANCE)
                         .arg0(jar.arg0)
                         .args(jar.args)
                         .stdin(jar.stdin),

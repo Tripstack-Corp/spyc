@@ -28,30 +28,52 @@ pub enum Read {
     /// `:upgrade` in place from such a build leaves the word on the jars its
     /// earlier image still holds.
     Me,
-    /// Another spyc on its host, by its pid when the word gives one: one
-    /// with another pid, or with its pid and another instance.
-    Another(Option<u32>),
+    /// Another spyc on its host, by its pid when the word gives one, and its
+    /// instance: one with another pid, or with its pid and another instance.
+    Another(Option<u32>, Instance),
     /// A spyc on another host, or a word that names no host.
     Elsewhere,
 }
 
+/// The instance a spyc's word, or a handover, names (owner ruling 77).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Instance {
+    /// None: a word from before owner ruling 77, `PID@HOST`, or a
+    /// predecessor that passed none (a build before owner ruling 88).
+    Unnamed,
+    /// This one, read from its hex.
+    Named(u64),
+    /// One that isn't hex: no spyc's.
+    Unreadable,
+}
+
+/// A spyc's `PID#INSTANCE`, or `PID` from before owner ruling 77: its pid,
+/// when it is one, and its instance.
+pub fn named(named: &str) -> (Option<u32>, Instance) {
+    let (pid, instance) = match named.split_once('#') {
+        Some((pid, instance)) => (
+            pid,
+            u64::from_str_radix(instance, 16).map_or(Instance::Unreadable, Instance::Named),
+        ),
+        None => (named, Instance::Unnamed),
+    };
+    (pid.parse::<u32>().ok(), instance)
+}
+
 /// What `word` says of its owner to `me`.
 pub fn read(word: &str, me: Spyc<'_>) -> Read {
-    let Some((named, host)) = word.split_once('@') else {
+    let Some((spyc, host)) = word.split_once('@') else {
         return Read::Elsewhere;
     };
     if host != me.host {
         return Read::Elsewhere;
     }
-    let (pid, instance) = match named.split_once('#') {
-        Some((pid, instance)) => (pid, Some(u64::from_str_radix(instance, 16).ok())),
-        None => (named, None),
-    };
-    let pid = pid.parse::<u32>().ok();
-    let same_instance = instance.is_none_or(|i| i == Some(me.instance));
+    let (pid, instance) = named(spyc);
+    let same_instance =
+        matches!(instance, Instance::Unnamed) || instance == Instance::Named(me.instance);
     if pid == Some(me.pid) && same_instance {
         Read::Me
     } else {
-        Read::Another(pid)
+        Read::Another(pid, instance)
     }
 }

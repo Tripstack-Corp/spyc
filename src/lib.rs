@@ -575,9 +575,10 @@ pub fn run() -> Result<()> {
     if let Some(p) = key_trace::init(cli.key_trace) {
         eprintln!("spyc: key trace → {p}");
     }
-    if let Some(pid) = cli.handed_over_by {
-        pane::jar::took_over_from(pid);
-    }
+    pane::jar::took_over_at_start(
+        cli.handed_over_by,
+        std::env::var_os(pane::jar::HANDED_OVER_INSTANCE).as_deref(),
+    );
     if cli.status_trace {
         mcp::start_status_trace();
     }

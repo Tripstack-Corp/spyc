@@ -541,10 +541,14 @@ mod checks {
     /// by no other test, since `took_over_from` lasts for the process.
     const PREDECESSOR: u32 = 4_190_001;
 
+    /// The instance of the spyc `PREDECESSOR`: not the `…b6` the B6 probe's
+    /// other spyc names itself by.
+    const PREDECESSORS_INSTANCE: u64 = 0x0000_0000_0000_00a6;
+
     /// This spyc took a session from the spyc `PREDECESSOR`, as that spyc
-    /// handed it over.
+    /// handed it over, naming its instance (owner ruling 88).
     fn took_over_from_the_predecessor() {
-        super::super::take::took_over_from(PREDECESSOR);
+        super::super::take::took_over_from(PREDECESSOR, Some(PREDECESSORS_INSTANCE));
     }
 
     /// A jar a spyc owns, by its word `word`, until it lets go for a moment

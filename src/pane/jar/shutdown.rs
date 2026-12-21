@@ -121,6 +121,16 @@ pub fn program_pid(socket: &Path) -> Option<i32> {
         .ok()
 }
 
+/// The spyc a session's jar runs, by one description of the jar: its pid,
+/// and the jar's instance, which that spyc names itself by
+/// (`take::in_own_jar`), when the jar gives one in hex.
+pub fn program_spyc(socket: &Path) -> Option<(u32, Option<u64>)> {
+    let said = super::place::describe(socket).ok()?;
+    let pid = field(&said, "program_pid")?.parse().ok()?;
+    let instance = field(&said, "instance").and_then(|i| u64::from_str_radix(i, 16).ok());
+    Some((pid, instance))
+}
+
 /// The tabs spyc `pid` owns: each pane jar whose owner it is, by what the jar
 /// says it holds.
 fn tabs_of(pid: i32) -> Vec<String> {

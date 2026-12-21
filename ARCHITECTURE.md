@@ -1658,12 +1658,21 @@ untouched. Waiting for that spyc's word would need a reply the session jar
 doesn't carry. A `report_status` that lands while the jar starts reaches this
 spyc after the save the jar's spyc restores, so that spyc shows the status
 saved at `^d` until the agent reports again; refusing the report would lose
-it as surely. And the spyc in the jar keeps the pid of the spyc it took the
-session from (`--handed-over-by`, `TOOK_OVER_FROM` in `pane::jar::take`) for
-its whole life: a jar whose owner has that pid is waited for, on the jar's
-word, rather than named as another spyc's. Once that spyc has gone, this
-matters only if its pid comes back as another spyc's that owns a jar, and
-then the tab waits instead of saying who owns it. The spyc a `:detach` leaves
+it as surely. And the spyc in the jar keeps the spyc it took the session
+from (`--handed-over-by`, `TOOK_OVER_FROM` in `pane::jar::take`) for its
+whole life, by its pid and its instance (owner ruling 88): a jar whose owner
+names that pid and that instance, or that pid and no instance, is waited for,
+on the jar's word, rather than named as another spyc's; one with that pid and
+another instance is another spyc's, as one that got the pid once that spyc
+had gone is. The handover passes its instance in `SPYC_HANDED_OVER_INSTANCE`,
+`PID#INSTANCE`, a variable since an older spyc installed exits on an argument
+it doesn't know and ignores a variable. A program inherits it, so it counts
+only beside `--handed-over-by` naming the same pid, which no shell passes and
+`:upgrade` in place strips, and no tab's program is given it. An `:attach`
+reads the instance from the session jar's description. Pid reuse still
+matters for a jar from before #2182, which names its owner by pid alone, and
+for a predecessor of a build before the ruling, which names no instance: then
+the tab waits instead of saying who owns it. The spyc a `:detach` leaves
 runs on, and owns a moved jar again only through an `:attach`, which has the
 moved spyc let its jars go first.
 

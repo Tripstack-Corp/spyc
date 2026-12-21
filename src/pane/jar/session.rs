@@ -471,7 +471,7 @@ impl<F: FnMut()> StartNotes for F {
 
 /// What a session's own jar runs: its command line, and the variables set
 /// for the jar, and so for its program, over what it inherits from spyc.
-pub struct Program(pub Vec<String>, pub Vec<(&'static str, &'static str)>);
+pub struct Program(pub Vec<String>, pub Vec<(&'static str, String)>);
 
 /// [`start`], telling `notes` what the start waits for, so the user can be
 /// told, and asking it whether the user still waits.

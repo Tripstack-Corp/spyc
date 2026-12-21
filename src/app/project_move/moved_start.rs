@@ -124,7 +124,7 @@ impl App {
             move || {
                 let _step = crate::handover_fault::step();
                 let argv = super::super::detach::handover_argv(&exe, None);
-                let env = crate::ui::color_depth::handed_on_env(depth);
+                let env = super::super::detach::handover_env(depth);
                 let program = crate::pane::jar::session::Program(argv, env);
                 crate::pause::at("move.jar-starting");
                 let started = crate::pane::jar::session::start_noting(

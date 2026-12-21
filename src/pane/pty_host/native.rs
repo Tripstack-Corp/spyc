@@ -90,7 +90,7 @@ pub(in crate::pane) fn spawn(
 ) -> anyhow::Result<std::process::Child> {
     let program = argv.first().context("no program to start")?;
     let mut vars: Vec<(OsString, OsString)> = std::env::vars_os()
-        .filter(|(k, _)| spyc_jar::knobs::passed_on(k))
+        .filter(|(k, _)| crate::pane::jar::passed_on(k))
         .collect();
     vars.extend(env.iter().map(|(k, v)| (k.into(), v.into())));
     if !vars.iter().any(|(k, _)| k == "SHELL") {

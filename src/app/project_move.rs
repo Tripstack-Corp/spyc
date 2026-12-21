@@ -698,14 +698,14 @@ impl App {
 /// Ask the spyc session jar `socket` runs to let its session go: the file it
 /// saved.
 fn release(socket: &std::path::Path) -> Result<u64, String> {
-    let pid = crate::pane::jar::shutdown::program_pid(socket)
-        .and_then(|p| u32::try_from(p).ok())
-        .ok_or("its jar names no spyc")?;
+    let (pid, instance) =
+        crate::pane::jar::shutdown::program_spyc(socket).ok_or("its jar names no spyc")?;
     let token =
         crate::pane::jar::session::token_of(socket).ok_or("no token is kept for it here")?;
     // Its jars may still name it a moment after it answers: they are waited
-    // for, not taken for another spyc's (#1549).
-    crate::pane::jar::took_over_from(pid);
+    // for, not taken for another spyc's (#1549). That spyc names itself by
+    // its jar's instance (`take::in_own_jar`).
+    crate::pane::jar::took_over_from(pid, instance);
     crate::mcp::ask_release(pid, &token).map_err(|e| format!("{e:#}"))
 }
 

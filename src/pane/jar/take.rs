@@ -12,10 +12,12 @@
 //!
 //! A spyc a `^d` or a `:detach` started in a session's own jar, and one an
 //! `:attach` gives a session to, is told which spyc it took the session from
-//! (`took_over_from`). That spyc lets its jars go as it hands the session
-//! over, and a jar says so only once it has seen the connection close, so a
-//! jar that still names it is waited for in the same way: on the jar's own
-//! word that it has gone, never taken for another spyc's (#1549).
+//! (`took_over_from`), by its pid and instance (owner ruling 88). That spyc
+//! lets its jars go as it hands the session over, and a jar says so only
+//! once it has seen the connection close, so a jar that still names it is
+//! waited for in the same way: on the jar's own word that it has gone, never
+//! taken for another spyc's (#1549). A spyc with its pid and another
+//! instance is another spyc.
 //!
 //! A restart of a tab whose jar runs ends the program there first: that is
 //! `end_held`'s.
@@ -29,7 +31,7 @@ use spyc_jar::proto::{Msg, Role, reason};
 
 use super::confirmed::confirmed;
 use super::link::{self, Watch};
-use super::owner_word::{self, Read, Spyc};
+use super::owner_word::{self, Instance, Read, Spyc};
 use super::place::{SocketState, socket_state};
 use super::{
     ADOPT_WAIT, Adoption, JarProcess, Jarred, Place, ReplayGate, Resume, Spec, choose, connect,
@@ -138,27 +140,94 @@ fn by_pid(pid: Option<u32>) -> String {
     pid.map_or_else(String::new, |p| format!(" (pid {p})"))
 }
 
-/// The spycs this one took a session from: by a `^d`'s handover or a
-/// `:detach`, at the start, and by each `:attach`.
-static TOOK_OVER_FROM: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+/// The spycs this one took a session from, each by its pid and its instance
+/// (owner ruling 88): by a `^d`'s handover or a `:detach`, at the start, and
+/// by each `:attach`.
+static TOOK_OVER_FROM: std::sync::Mutex<Vec<(u32, Instance)>> = std::sync::Mutex::new(Vec::new());
 
-/// Say this spyc took a session from the spyc `pid`, whose jars it waits
-/// for as that spyc lets them go.
-pub fn took_over_from(pid: u32) {
+/// Say this spyc took a session from the spyc `pid` whose instance is
+/// `instance`, whose jars it waits for as that spyc lets them go. With no
+/// instance, as from a spyc of a build before owner ruling 88, any spyc with
+/// that pid on this host is that one.
+pub fn took_over_from(pid: u32, instance: Option<u64>) {
+    let spyc = (pid, instance.map_or(Instance::Unnamed, Instance::Named));
     let mut from = TOOK_OVER_FROM
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if !from.contains(&pid) {
-        from.push(pid);
+    if !from.contains(&spyc) {
+        from.push(spyc);
     }
 }
 
-/// Whether this spyc took a session from the spyc `pid`.
-fn took_over_from_pid(pid: u32) -> bool {
+/// Whether this spyc took a session from the spyc on this host with pid
+/// `pid` and instance `instance`: one it recorded with that pid and that
+/// instance, or with either naming none.
+fn took_over_from_spyc(pid: u32, instance: Instance) -> bool {
     TOOK_OVER_FROM
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .contains(&pid)
+        .iter()
+        .any(|&(p, i)| p == pid && may_be(i, instance))
+}
+
+/// Whether a spyc named with instance `a` may be the one named with `b`,
+/// both by one pid on one host: the same instance, or either names none
+/// (owner ruling 88). An unreadable one is no spyc's.
+const fn may_be(a: Instance, b: Instance) -> bool {
+    match (a, b) {
+        (Instance::Unreadable, _) | (_, Instance::Unreadable) => false,
+        (Instance::Unnamed, _) | (_, Instance::Unnamed) => true,
+        (Instance::Named(a), Instance::Named(b)) => a == b,
+    }
+}
+
+/// The variable a `^d`'s or a `:detach`'s handover sets for the spyc it
+/// starts in a session's own jar: `PID#INSTANCE`, the handing spyc's pid in
+/// decimal and its instance in hex. Not an argument: an older spyc installed
+/// exits on an argument it doesn't know, and ignores a variable. A program
+/// that spyc starts inherits it, so it is honoured only with
+/// `--handed-over-by` naming the same pid ([`took_over_at_start`]), which
+/// no shell passes and an `:upgrade` in place strips, and it is kept from
+/// every tab's program ([`passed_on`]).
+pub const HANDED_OVER_INSTANCE: &str = "SPYC_HANDED_OVER_INSTANCE";
+
+/// What [`HANDED_OVER_INSTANCE`] is set to for the spyc this one hands a
+/// session to.
+pub fn handing_over() -> String {
+    format!("{}#{:016x}", std::process::id(), own_instance())
+}
+
+/// At this spyc's start: it took its session from the spyc `by`, when
+/// `--handed-over-by` names one, with the instance [`HANDED_OVER_INSTANCE`]
+/// (`value`) names, when that names the same pid. Without the flag the
+/// variable names no spyc this one took anything from.
+pub fn took_over_at_start(by: Option<u32>, value: Option<&std::ffi::OsStr>) {
+    let Some(by) = by else {
+        return;
+    };
+    let named = value
+        .and_then(std::ffi::OsStr::to_str)
+        .map(owner_word::named);
+    let instance = match named {
+        Some((Some(pid), Instance::Named(instance))) if pid == by => Some(instance),
+        _ => None,
+    };
+    took_over_from(by, instance);
+}
+
+/// Whether a jar whose owner names itself `PID#INSTANCE` (`named`) on this
+/// host is taken for the jar of a spyc this one took a session from.
+#[cfg(test)]
+pub fn taken_for_a_predecessors(named: &str) -> bool {
+    let word = format!("{named}@{}", own_host());
+    matches!(holder_by(Some(&word), None), Holder::Predecessor(_))
+}
+
+/// Whether a program spyc starts in a tab is given the variable `key` of
+/// spyc's own environment: never [`HANDED_OVER_INSTANCE`], which names
+/// the spyc that handed this one its session, nor a debug knob.
+pub fn passed_on(key: &std::ffi::OsStr) -> bool {
+    key != HANDED_OVER_INSTANCE && spyc_jar::knobs::passed_on(key)
 }
 
 /// Who owns a jar, as the jar says.
@@ -303,21 +372,22 @@ const SINCE_OWNER_SPYC: [&str; 4] = [
 /// `owner_spyc`, when it gave one (#2182), else by the pid the jar gives
 /// for it. A spyc on another host is never this one, nor one this spyc took
 /// a session from; nor is one with this pid on this host but another
-/// instance this one (owner ruling 77).
+/// instance this one (owner ruling 77), nor one with the pid of a spyc this
+/// one took a session from but another instance that one (owner ruling 88).
 fn holder_by(owner_spyc: Option<&str>, owner_pid: Option<u32>) -> Holder {
-    let pid = match owner_spyc.map(|word| owner_word::read(word, me())) {
+    let (pid, instance) = match owner_spyc.map(|word| owner_word::read(word, me())) {
         Some(Read::Me) => return Holder::This,
         Some(Read::Elsewhere) => return Holder::Other(None),
-        Some(Read::Another(Some(p))) if p == std::process::id() => {
+        Some(Read::Another(Some(p), _)) if p == std::process::id() => {
             return Holder::Other(Some(p));
         }
-        Some(Read::Another(pid)) => pid,
-        None => owner_pid,
+        Some(Read::Another(pid, instance)) => (pid, instance),
+        None => (owner_pid, Instance::Unnamed),
     };
     match pid {
         None => Holder::Unnamed,
         Some(p) if p == std::process::id() => Holder::This,
-        Some(p) if took_over_from_pid(p) => Holder::Predecessor(p),
+        Some(p) if took_over_from_spyc(p, instance) => Holder::Predecessor(p),
         Some(p) => Holder::Other(Some(p)),
     }
 }
