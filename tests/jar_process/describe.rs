@@ -146,14 +146,25 @@ fn says_no_owner(value: &str) -> bool {
 }
 
 /// Send `msg`, then a ping, and wait for its pong: the jar reads an owner's
-/// frames in order, so what came before the ping has been taken in.
-fn taken_in(owner: &mut Client, msg: &Msg, n: u64) {
+/// frames in order, so what came before the ping has been taken in. What
+/// the owner is sent meanwhile goes into `seen`.
+fn taken_in(owner: &mut Client, seen: &mut Seen, msg: &Msg, n: u64) {
     owner.send(msg).expect("send to the jar");
     owner.send(&Msg::Ping { n }).expect("ping the jar");
     loop {
         match next_msg(owner) {
             Ok(Some(Msg::Pong { n: got })) if got == n => return,
-            Ok(Some(_)) => {}
+            Ok(Some(m)) => seen.take(m),
+            other => panic!("the owner's connection ended: {other:?}"),
+        }
+    }
+}
+
+/// Read what the owner is sent into `seen` until `done` holds.
+fn read_on(owner: &mut Client, seen: &mut Seen, done: impl Fn(&Seen) -> bool) {
+    while !done(seen) {
+        match next_msg(owner) {
+            Ok(Some(m)) => seen.take(m),
             other => panic!("the owner's connection ended: {other:?}"),
         }
     }
@@ -164,10 +175,19 @@ fn taken_in(owner: &mut Client, msg: &Msg, n: u64) {
 /// attached, once its program has exited, and once that owner has gone. A
 /// later spyc reads these from a version-1 jar for as long as it runs, so a
 /// key renamed, or a value spelled another way, is a new version.
+///
+/// Issue #2352: the program's start is slow, so the jar writes its start
+/// notice into the terminal before the program prints a byte. The jar's
+/// start is held (`program-start`) past the notice's bound, here 200 ms (a
+/// debug build's `SPYC_JAR_START_NOTICE_MS`), until the owner has the
+/// notice.
 #[test]
 fn every_describe_key_spyc_reads_keeps_its_grammar() {
     // The program pushes kitty keyboard flags, so the jar names their owner.
     let argv = ["/bin/sh", "-c", "printf '\\033[>1u'; read line; exit 3"];
+    let pause = Pause::new(&["program-start"]);
+    let mut env = pause.env().to_vec();
+    env.push(("SPYC_JAR_START_NOTICE_MS", std::path::Path::new("200")));
     let since_epoch = || {
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -180,20 +200,22 @@ fn every_describe_key_spyc_reads_keeps_its_grammar() {
             socket: None,
             cwd: Some("prog".into()),
         },
-        (None, &[]),
+        (None, &env),
         None,
         &[],
         &argv,
         Some(spyc_jar::cli::UNTIL_READ),
     );
     let mut owner = jar.connect(Role::Owner);
-    taken_in(&mut owner, &Msg::Replay { from: 0 }, 0);
+    let held = pause.reached("program-start");
+    let mut seen = Seen::default();
+    taken_in(&mut owner, &mut seen, &Msg::Replay { from: 0 }, 0);
     for (n, (key, value)) in (1..).zip(TOLD) {
         let told = Msg::SetInfo {
             key: (*key).to_string(),
             value: (*value).to_string(),
         };
-        taken_in(&mut owner, &told, n);
+        taken_in(&mut owner, &mut seen, &told, n);
     }
     // spyc's own socket, which the pane's hooks follow (R30a), and what kind
     // of terminal an attached client is (R18).
@@ -208,8 +230,10 @@ fn every_describe_key_spyc_reads_keeps_its_grammar() {
             key: key.to_string(),
             value: value.to_string(),
         };
-        taken_in(&mut owner, &told, n);
+        taken_in(&mut owner, &mut seen, &told, n);
     }
+    read_on(&mut owner, &mut seen, |s| s.contains("hasn't started"));
+    drop(held);
 
     // Until the jar has read the program's push, its first 5 bytes, which the
     // jar notes before it logs them. The wait doesn't name `kitty_owner`, so
