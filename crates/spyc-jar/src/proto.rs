@@ -32,20 +32,31 @@ pub mod reason {
     pub const VERSION_NOT_SERVED: u16 = 3;
     /// A request this connection's role may not make.
     pub const ROLE_NOT_PERMITTED: u16 = 4;
-    /// An upgrade that can't start or finish now: one is under way, the jar
-    /// couldn't reach a safe point, or the new binary didn't answer in time.
-    /// Worth asking again.
+    /// An upgrade that can't start or finish now; worth asking again.
+    ///
+    /// One is under way, or a step an earlier one gave up on still runs; the
+    /// program hasn't started; the jar has more connections than a handover
+    /// carries; no safe point was reached, the program hasn't read the input
+    /// it was sent, or an owner couldn't take its last frames in time; the
+    /// check or the holder didn't finish in time; or the machine couldn't
+    /// copy or start it now, a validator or a holder a signal ended and a
+    /// holder that exited 71 among them. `JAR_PROTOCOL.md`'s reason table
+    /// names each cause.
     pub const UPGRADE_BUSY: u16 = 5;
     /// The new binary is missing or rejected the handover; the jar runs on.
     pub const UPGRADE_REJECTED: u16 = 6;
-    /// The upgrade failed after the new binary accepted the handover: the jar
-    /// runs on, or, when the new image took over and couldn't resume, holds
-    /// its program and serves nothing else (`held.rs`).
+    /// The upgrade failed; the jar runs on, or holds its program.
+    ///
+    /// It failed after the new binary accepted the handover, or by a fault of
+    /// the jar's own, a panic in an upgrade step among them, written to its
+    /// record. When the new image took over and couldn't resume, the jar
+    /// holds its program and serves nothing else (`held.rs`).
     pub const UPGRADE_FAILED: u16 = 7;
     /// A request this jar can't act on: no `hello` first, a value out of
     /// range, or a kind a client doesn't send.
     pub const INVALID: u16 = 8;
-    /// A signal for a program that has already ended.
+    /// A signal for a program that has ended, with nothing left on its
+    /// terminal.
     pub const PROGRAM_EXITED: u16 = 9;
 }
 

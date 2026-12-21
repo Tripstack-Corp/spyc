@@ -161,6 +161,10 @@ Each jar listens on a Unix socket in your runtime directory:
   spyc owns, an agent's MCP connection following its tab's jar, and the
   directory of links each tab's `SSH_AUTH_SOCK` names. A jar whose socket a
   cleaner deleted listens again only in such a directory.
+- Nothing in version 1 proves to a client that it reached a jar: a process
+  running as you can put its own socket at a jar's path, pass each
+  connection on to the jar and read every frame, the token in each
+  `hello` included.
 
 **The shared `/tmp` case.** On Linux with neither `XDG_RUNTIME_DIR` nor
 `TMPDIR` set, as in a login without systemd-logind, after `su`, in some
