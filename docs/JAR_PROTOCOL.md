@@ -87,9 +87,10 @@ stages measured, once they had all reported:
   face another user or a network. Sharing with anyone else goes through a
   separate gateway that is a client of the jars ([Sharing](#sharing)). A jar
   on another host (#2182) is still that host's user's and local to it: spyc
-  reaches it over an ssh forward, and starts one there only from a binary
-  spyc put in that host's store of jar binaries, never a `spyc-jar` found
-  on its path.
+  reaches it over an ssh forward, and starts one there only from that
+  host's store of jar binaries, each entry checked to hold the bytes of one
+  of spyc's own builds; never a `spyc-jar` by name from the host's path.
+  How the bytes reach the store is not frozen.
 - **The jar ships inside spyc, not as a tool of its own** (decision C). Its
   protocol is private: versioned, with no stability promise to anything but
   spyc.
