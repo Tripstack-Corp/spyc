@@ -332,20 +332,42 @@ mod guard_tests {
     }
 
     /// A trap named in prose outside `src/` and the jar's crate (a test's
-    /// doc, a script, the release workflow, the documents) names one
-    /// ARCHITECTURE.md keeps: `SPYC-TRAP \`slug\``, `(SPYC-TRAP slug)`,
-    /// `ARCHITECTURE.md, slug` and `the \`slug\` trap anchor` all count. The
-    /// code anchors are `traps_resolve_against_architecture_anchors`'s.
+    /// doc, a script, the release workflow, the documents) names one the trap
+    /// store keeps: `SPYC-TRAP \`slug\``, `(SPYC-TRAP slug)`,
+    /// `ARCHITECTURE.md, slug` and `the \`slug\` trap anchor` all count, and
+    /// `docs/architecture/<page>.md, slug` too. A file named before a slug
+    /// must be the one that holds it. The code anchors are
+    /// `traps_resolve_against_architecture_anchors`'s.
     #[test]
     fn traps_named_in_prose_resolve() {
-        let sigil = format!("{}{}", "SPYC-", "TRAP");
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let arch = std::fs::read_to_string(root.join("ARCHITECTURE.md")).expect("ARCHITECTURE.md");
-        let store = slugs_between(&arch, &format!("<!-- {sigil}: "), " -->");
+        let (named, unknown) = prose_trap_names(root);
+        assert!(
+            unknown.is_empty(),
+            "these name a trap that ARCHITECTURE.md and its docs/architecture/ pages don't \
+             keep, or the wrong file for it:\n  {}",
+            unknown.join("\n  ")
+        );
+        assert!(
+            named.len() >= 6,
+            "found only {} prose names of traps: {named:?}",
+            named.len()
+        );
+    }
+
+    /// The traps named in the prose of the repo at `root`: those that resolve,
+    /// and, each with its file, those that don't.
+    fn prose_trap_names(root: &std::path::Path) -> (Vec<String>, Vec<String>) {
+        let sigil = format!("{}{}", "SPYC-", "TRAP");
+        let store = match trap_store(root) {
+            Ok(store) => store,
+            Err(e) => return (Vec::new(), vec![e]),
+        };
         const SKIP: &[&str] = &[
             "src/",
             "crates/spyc-jar/src/",
             "ARCHITECTURE.md",
+            ARCH_PAGES,
             "CHANGELOG.md",
             "docs/archive/",
             "docs/drafts/",
@@ -365,6 +387,10 @@ mod guard_tests {
                 && before != Some('/'))
             .then_some(word)
         };
+        // A file named before a slug: the slug must be in that file.
+        let store_file =
+            regex::Regex::new(r"ARCHITECTURE\.md|docs/architecture/[A-Za-z0-9_-]+\.md")
+                .expect("regex");
         let (mut named, mut unknown) = (Vec::new(), Vec::new());
         for path in crate::guard_support::tracked_files(root) {
             let rel = path
@@ -382,7 +408,7 @@ mod guard_tests {
             let Ok(text) = std::fs::read_to_string(&path) else {
                 continue;
             };
-            let mut found = Vec::new();
+            let mut found: Vec<(String, Option<&str>)> = Vec::new();
             for (at, _) in text.match_indices(&sigil) {
                 let after = &text[at + sigil.len()..];
                 // Up to the slug: backticks, a parenthesis, a comment's leader.
@@ -390,17 +416,17 @@ mod guard_tests {
                     .find(|c: char| !(c.is_whitespace() || "`(:#-/".contains(c)))
                     .unwrap_or(after.len());
                 if gap <= 12 {
-                    found.extend(slug_at(&after[gap..]));
+                    found.extend(slug_at(&after[gap..]).map(|s| (s, None)));
                 }
             }
-            for (at, _) in text.match_indices("ARCHITECTURE.md") {
-                let after = &text[at + "ARCHITECTURE.md".len()..];
+            for m in store_file.find_iter(&text) {
+                let after = &text[m.end()..];
                 let lead: String = after
                     .chars()
                     .take_while(|c| ",( \n#`".contains(*c))
                     .collect();
                 if lead.contains(',') || lead.contains('(') {
-                    found.extend(slug_at(&after[lead.len()..]));
+                    found.extend(slug_at(&after[lead.len()..]).map(|s| (s, Some(m.as_str()))));
                 }
             }
             for (at, _) in text.match_indices("trap anchor") {
@@ -411,27 +437,26 @@ mod guard_tests {
                 if let Some(inner) = before.strip_suffix('`')
                     && let Some(open) = inner.rfind('`')
                 {
-                    found.extend(slug_at(&inner[open + 1..]));
+                    found.extend(slug_at(&inner[open + 1..]).map(|s| (s, None)));
                 }
             }
-            for slug in found {
-                if store.contains(&slug) {
-                    named.push(slug);
-                } else {
-                    unknown.push(format!("{rel}: {slug}"));
+            for (slug, file) in found {
+                let holders: Vec<&str> = store
+                    .iter()
+                    .filter(|(s, _)| *s == slug)
+                    .map(|(_, f)| f.as_str())
+                    .collect();
+                match file {
+                    _ if holders.is_empty() => unknown.push(format!("{rel}: {slug}")),
+                    Some(file) if !holders.contains(&file) => unknown.push(format!(
+                        "{rel}: `{file}, {slug}` names the wrong file: {slug} is in {}",
+                        holders.join(", ")
+                    )),
+                    _ => named.push(slug),
                 }
             }
         }
-        assert!(
-            unknown.is_empty(),
-            "these name a trap ARCHITECTURE.md doesn't keep:\n  {}",
-            unknown.join("\n  ")
-        );
-        assert!(
-            named.len() >= 6,
-            "found only {} prose names of traps: {named:?}",
-            named.len()
-        );
+        (named, unknown)
     }
 
     /// A project's `left` / `right` name a SPECIFIC column. Everywhere else a
@@ -893,24 +918,35 @@ mod guard_tests {
     /// crashes only over SSH" — the kind a future edit destroys without
     /// noticing, and which is *harder*, not easier, to find buried in the
     /// comment flood. The terse code anchor derefs to the full rationale in
-    /// ARCHITECTURE.md, keyed by the slug — a stable join that survives the doc
-    /// being reworded (the heading text is deliberately NOT the key).
+    /// ARCHITECTURE.md or one of its `docs/architecture/` pages, keyed by the
+    /// slug — a stable join that survives the doc being reworded or moved (the
+    /// heading text and the file are deliberately NOT the key).
     ///
     /// This guard pins BOTH ends against the slug so a reference can't rot
     /// green: every `SPYC-TRAP(<slug>)` in `src/` or `crates/spyc-jar/src/`
-    /// must resolve to a `<!-- SPYC-TRAP: <slug> -->` marker in ARCHITECTURE.md
-    /// (no dangling code→doc ref), AND every marker must have at least one code
+    /// must resolve to a `<!-- SPYC-TRAP: <slug> -->` marker in the store, one
+    /// marker across all its files (no dangling code→doc ref, no slug marked
+    /// twice), AND every marker must have at least one code
     /// referrer (no orphan store entry). See AGENTS.md → "Load-bearing trap
     /// anchors".
     #[test]
     fn traps_resolve_against_architecture_anchors() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let problems = trap_anchor_problems(root);
+        assert!(
+            problems.is_empty(),
+            "{}\nSee AGENTS.md → \"Load-bearing trap anchors\".",
+            problems.join("\n")
+        );
+    }
+
+    /// What `traps_resolve_against_architecture_anchors` finds wrong in the
+    /// repo at `root`: a slug marked twice, a code anchor with no marker, a
+    /// marker with no code anchor.
+    fn trap_anchor_problems(root: &std::path::Path) -> Vec<String> {
         // Assemble the sigil so this guard's own source (already skipped by
         // `scan_rs`) can never register as an anchor.
-        let sigil = format!("{}{}", "SPYC-", "TRAP");
-        let code_open = format!("{sigil}(");
-        let store_open = format!("<!-- {sigil}: ");
-
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let code_open = format!("{}{}(", "SPYC-", "TRAP");
 
         // Code side: `SPYC-TRAP(<slug>)` across production src/ and the jar's
         // crate.
@@ -928,53 +964,266 @@ mod guard_tests {
         scan_rs(&root.join("src"), &mut collect);
         scan_rs(&root.join("crates/spyc-jar/src"), &mut collect);
 
-        // Store side: `<!-- SPYC-TRAP: <slug> -->` in ARCHITECTURE.md.
-        let arch =
-            std::fs::read_to_string(root.join("ARCHITECTURE.md")).expect("read ARCHITECTURE.md");
-        let store = slugs_between(&arch, &store_open, " -->");
+        let store = match trap_store(root) {
+            Ok(store) => store,
+            Err(e) => return vec![e],
+        };
+        let mut problems = Vec::new();
 
-        // No duplicate store entries — an ambiguous deref target.
-        let mut dupes: Vec<&String> = store
-            .iter()
-            .filter(|s| store.iter().filter(|x| x == s).count() > 1)
-            .collect();
-        dupes.sort();
-        dupes.dedup();
-        assert!(
-            dupes.is_empty(),
-            "duplicate SPYC-TRAP markers in ARCHITECTURE.md: {dupes:?}. \
-             Each slug names one rationale section — merge or rename."
-        );
+        // No slug marked twice: an ambiguous deref target.
+        let mut marked: std::collections::BTreeMap<&str, Vec<&str>> =
+            std::collections::BTreeMap::new();
+        for (slug, file) in &store {
+            marked.entry(slug).or_default().push(file);
+        }
+        for (slug, files) in marked.iter().filter(|(_, f)| f.len() > 1) {
+            problems.push(format!(
+                "`{slug}` is marked {} times, in {}: each slug names one rationale; merge or rename",
+                files.len(),
+                files.join(", ")
+            ));
+        }
 
         // Forward: every code anchor resolves to a store marker.
         let mut dangling: Vec<String> = code
             .iter()
-            .filter(|(slug, _)| !store.contains(slug))
+            .filter(|(slug, _)| !marked.contains_key(slug.as_str()))
             .map(|(slug, file)| format!("{slug} ({file})"))
             .collect();
         dangling.sort();
         dangling.dedup();
-        assert!(
-            dangling.is_empty(),
-            "SPYC-TRAP anchor(s) with no matching `<!-- SPYC-TRAP: <slug> -->` \
-             section in ARCHITECTURE.md: {dangling:?}. Add the rationale section \
-             (keyed by the slug) in the same commit. See AGENTS.md → \"Load-bearing trap anchors\"."
-        );
+        if !dangling.is_empty() {
+            problems.push(format!(
+                "SPYC-TRAP anchor(s) with no `<!-- SPYC-TRAP: <slug> -->` marker in \
+                 {TRAP_STORE_NAMES}: {dangling:?}. Add the rationale, keyed by the slug, in \
+                 the same commit."
+            ));
+        }
 
         // Reverse: every store marker has at least one code referrer.
         let mut orphans: Vec<String> = store
             .iter()
-            .filter(|slug| !code.iter().any(|(s, _)| s == *slug))
-            .cloned()
+            .filter(|(slug, _)| !code.iter().any(|(s, _)| s == slug))
+            .map(|(slug, file)| format!("{slug} ({file})"))
             .collect();
         orphans.sort();
         orphans.dedup();
+        if !orphans.is_empty() {
+            problems.push(format!(
+                "orphan SPYC-TRAP marker(s), with no `SPYC-TRAP(<slug>)` referrer in src/: \
+                 {orphans:?}. The code site went away: drop the rationale, or restore the anchor."
+            ));
+        }
+        problems
+    }
+
+    /// Where the trap store lives, as a message names it.
+    const TRAP_STORE_NAMES: &str = "ARCHITECTURE.md or a docs/architecture/ page";
+
+    /// The directory of ARCHITECTURE.md's pages.
+    const ARCH_PAGES: &str = "docs/architecture/";
+
+    /// The trap store: each `<!-- SPYC-TRAP: <slug> -->` marker, with the file
+    /// that holds it, in ARCHITECTURE.md and every `docs/architecture/*.md`
+    /// page the repo tracks (a page not yet added anchors nothing, as in a
+    /// clean clone). It fails closed: a page ARCHITECTURE.md names that the
+    /// repo doesn't hold, or the directory named with no page in it, is an
+    /// error, where reading the hub alone would pass with the pages unread.
+    fn trap_store(root: &std::path::Path) -> Result<Vec<(String, String)>, String> {
+        let open = format!("<!-- {}{}: ", "SPYC-", "TRAP");
+        let read =
+            |rel: &str| std::fs::read_to_string(root.join(rel)).map_err(|e| format!("{rel}: {e}"));
+        let hub = read("ARCHITECTURE.md")?;
+        let pages: Vec<String> = crate::guard_support::markdown_files(root)
+            .into_iter()
+            .filter(|f| {
+                f.strip_prefix(ARCH_PAGES)
+                    .is_some_and(|name| !name.contains('/'))
+            })
+            .collect();
+        let named = regex::Regex::new(r"docs/architecture/(?:[A-Za-z0-9_-]+\.md)?").expect("regex");
+        let mut missing: Vec<&str> = named
+            .find_iter(&hub)
+            .map(|m| m.as_str())
+            .filter(|p| match *p {
+                ARCH_PAGES => pages.is_empty(),
+                page => !pages.iter().any(|q| q == page),
+            })
+            .collect();
+        missing.sort_unstable();
+        missing.dedup();
+        if !missing.is_empty() {
+            return Err(format!(
+                "ARCHITECTURE.md names {missing:?}, which the repo doesn't hold, so the trap \
+                 guards would read the hub alone: add the page, or fix the name"
+            ));
+        }
+        let mut store = Vec::new();
+        for file in std::iter::once("ARCHITECTURE.md".to_string()).chain(pages) {
+            let text = if file == "ARCHITECTURE.md" {
+                hub.clone()
+            } else {
+                read(&file)?
+            };
+            store.extend(
+                slugs_between(&text, &open, " -->")
+                    .into_iter()
+                    .map(|slug| (slug, file.clone())),
+            );
+        }
+        Ok(store)
+    }
+
+    /// A repo in a temp dir holding `files`, with the code directories the
+    /// trap guards walk; `@T` in a file's text is the trap sigil.
+    fn trap_fixture(files: &[(&str, &str)]) -> tempfile::TempDir {
+        let sigil = format!("{}{}", "SPYC-", "TRAP");
+        let tmp = tempfile::tempdir().expect("tempdir");
+        for dir in ["src", "crates/spyc-jar/src"] {
+            std::fs::create_dir_all(tmp.path().join(dir)).expect("mkdir");
+        }
+        for (path, text) in files {
+            let path = tmp.path().join(path);
+            std::fs::create_dir_all(path.parent().expect("a parent")).expect("mkdir");
+            std::fs::write(path, text.replace("@T", &sigil)).expect("write");
+        }
+        tmp
+    }
+
+    const TRAP_HUB: &str =
+        "# Hub\nPages: [jar](docs/architecture/jar.md).\n<!-- @T: hub-trap -->\n## Hub trap\n";
+    const TRAP_PAGE: &str = "# Jar\n<!-- @T: jar-trap -->\n## Jar trap\n";
+    const TRAP_CODE: &str = "// @T(hub-trap): one.\n// @T(jar-trap): two.\n";
+
+    #[test]
+    fn a_trap_marked_on_an_architecture_page_resolves() {
+        let repo = trap_fixture(&[
+            ("ARCHITECTURE.md", TRAP_HUB),
+            ("docs/architecture/jar.md", TRAP_PAGE),
+            ("src/a.rs", TRAP_CODE),
+        ]);
+        let problems = trap_anchor_problems(repo.path());
+        assert!(problems.is_empty(), "{problems:#?}");
+    }
+
+    #[test]
+    fn a_slug_marked_on_two_pages_names_both() {
+        let repo = trap_fixture(&[
+            (
+                "ARCHITECTURE.md",
+                "# Hub\n[jar](docs/architecture/jar.md) [mcp](docs/architecture/mcp.md)\n<!-- @T: hub-trap -->\n## Hub trap\n",
+            ),
+            ("docs/architecture/jar.md", TRAP_PAGE),
+            ("docs/architecture/mcp.md", TRAP_PAGE),
+            ("src/a.rs", TRAP_CODE),
+        ]);
+        let problems = trap_anchor_problems(repo.path());
+        assert_eq!(problems.len(), 1, "{problems:#?}");
         assert!(
-            orphans.is_empty(),
-            "orphan SPYC-TRAP section(s) in ARCHITECTURE.md (no `SPYC-TRAP(<slug>)` \
-             referrer in src/): {orphans:?}. The code site went away — drop the \
-             section, or restore the anchor. See AGENTS.md → \"Load-bearing trap anchors\"."
+            problems[0].contains("`jar-trap` is marked 2 times")
+                && problems[0].contains("docs/architecture/jar.md")
+                && problems[0].contains("docs/architecture/mcp.md"),
+            "{problems:#?}"
         );
+    }
+
+    /// The store fails closed: a page the hub names that the repo doesn't
+    /// hold would leave the guard reading the hub alone.
+    #[test]
+    fn a_page_the_hub_names_must_be_there() {
+        let repo = trap_fixture(&[
+            ("ARCHITECTURE.md", TRAP_HUB),
+            ("src/a.rs", "// @T(hub-trap): one.\n"),
+        ]);
+        let problems = trap_anchor_problems(repo.path());
+        assert_eq!(problems.len(), 1, "{problems:#?}");
+        assert!(
+            problems[0].contains("docs/architecture/jar.md"),
+            "{problems:#?}"
+        );
+        let (_, unknown) = prose_trap_names(repo.path());
+        assert!(
+            unknown
+                .iter()
+                .any(|u| u.contains("docs/architecture/jar.md")),
+            "{unknown:#?}"
+        );
+    }
+
+    /// With no pages, and none named, ARCHITECTURE.md is the whole store.
+    #[test]
+    fn with_no_pages_the_hub_is_the_store() {
+        let hub = "# Hub\n<!-- @T: hub-trap -->\n## Hub trap\n";
+        let repo = trap_fixture(&[("ARCHITECTURE.md", hub), ("src/a.rs", TRAP_CODE)]);
+        let problems = trap_anchor_problems(repo.path());
+        assert_eq!(problems.len(), 1, "{problems:#?}");
+        assert!(problems[0].contains("jar-trap (a.rs)"), "{problems:#?}");
+        let repo = trap_fixture(&[
+            ("ARCHITECTURE.md", hub),
+            ("src/a.rs", "// @T(hub-trap): one.\n"),
+        ]);
+        let problems = trap_anchor_problems(repo.path());
+        assert!(problems.is_empty(), "{problems:#?}");
+    }
+
+    /// A page the repo doesn't track anchors nothing, as in a clean clone.
+    #[test]
+    fn an_untracked_page_anchors_nothing() {
+        use crate::git::test_support::run_git;
+        let repo = trap_fixture(&[
+            (
+                "ARCHITECTURE.md",
+                "# Hub\n<!-- @T: hub-trap -->\n## Hub trap\n",
+            ),
+            ("docs/architecture/jar.md", TRAP_PAGE),
+            ("src/a.rs", TRAP_CODE),
+        ]);
+        run_git(repo.path(), &["init", "-q", "--initial-branch=main"]);
+        run_git(repo.path(), &["add", "ARCHITECTURE.md", "src"]);
+        let problems = trap_anchor_problems(repo.path());
+        assert_eq!(problems.len(), 1, "{problems:#?}");
+        assert!(problems[0].contains("jar-trap (a.rs)"), "{problems:#?}");
+    }
+
+    /// `<page>.md, slug` names the page that holds the slug: a reference
+    /// naming another page, or the hub, for a trap kept elsewhere fails.
+    #[test]
+    fn a_page_reference_names_the_page_that_holds_the_trap() {
+        let repo = trap_fixture(&[
+            ("ARCHITECTURE.md", TRAP_HUB),
+            ("docs/architecture/jar.md", TRAP_PAGE),
+            ("docs/architecture/build.md", "# Build\n"),
+            (
+                "scripts/ok.sh",
+                "# docs/architecture/jar.md, jar-trap\n# ARCHITECTURE.md, hub-trap\n# @T `jar-trap`\n",
+            ),
+            (
+                "scripts/wrong.sh",
+                "# ARCHITECTURE.md, jar-trap\n# docs/architecture/build.md, jar-trap\n",
+            ),
+        ]);
+        let (named, unknown) = prose_trap_names(repo.path());
+        assert!(
+            unknown.iter().all(|u| u.starts_with("scripts/wrong.sh")),
+            "{unknown:#?}"
+        );
+        assert_eq!(unknown.len(), 2, "{unknown:#?}");
+        assert_eq!(named.len(), 3, "{named:#?}");
+    }
+
+    /// A page is the store, as ARCHITECTURE.md is: its text isn't read as
+    /// prose naming a trap.
+    #[test]
+    fn a_pages_text_is_not_prose() {
+        let repo = trap_fixture(&[
+            ("ARCHITECTURE.md", TRAP_HUB),
+            (
+                "docs/architecture/jar.md",
+                "# Jar\n<!-- @T: jar-trap -->\n## Jar trap\nLike @T `not-a-trap`.\n",
+            ),
+        ]);
+        let (_, unknown) = prose_trap_names(repo.path());
+        assert!(unknown.is_empty(), "{unknown:#?}");
     }
 
     /// Every `<slug>` framed by `open`…`close`, where a slug is a run of
