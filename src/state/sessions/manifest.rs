@@ -466,8 +466,10 @@ impl Manifest {
     /// `:detach`, `:attach`) saves it so before it lets any jar go, and
     /// before its session jar runs. A crash leaves its jars with no owner and
     /// the lock free, or the jar holding only its spyc's exit: `spyc -r` takes
-    /// the session whole. This spyc's own session, by its own session jar's
-    /// name, is its to take whoever holds the jars meanwhile. A jar that may
+    /// the session whole. So does one whose jars still name, as their owner,
+    /// a spyc this process table shows gone, before they have read its
+    /// connection's close (#2225). This spyc's own session, by its own
+    /// session jar's name, is its to take whoever holds the jars meanwhile. A jar that may
     /// be live and doesn't answer in time says nothing: it is left alone.
     ///
     /// Every jar it names is asked, so this runs off spyc's loop: a jar

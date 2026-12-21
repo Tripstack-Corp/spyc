@@ -1109,7 +1109,13 @@ session back. A jar token records the table of the spyc that wrote it
 (`jar-token-owners/`), and one another table keeps is never replaced or
 forgotten unless the person took its session over. An older spyc's record
 says nothing of where it ran and is judged by its pid as before, so a home
-shared with a machine still on an older build isn't protected.
+shared with a machine still on an older build isn't protected. A jar's owner
+is judged by the same rule (#2225): a spyc of this host, by its own word
+(`owner_spyc`), whose pid no process here has is gone, whatever instance
+the word names, so a restore takes
+the jar back once the jar reads that spyc's close, never leaving it to a
+copy. The pid a jar gives with no word may be another host's, over an ssh
+forward, and is never judged gone.
 
 <!-- SPYC-TRAP: jar-sweep-keeps-the-fact -->
 Any spyc's first jar start sweeps the jar place: the restoring spyc's own,
