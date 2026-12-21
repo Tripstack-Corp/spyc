@@ -282,6 +282,10 @@ impl App {
         // does a session a handover gives to its own jar's spyc, which takes
         // none of its jars (#2037), and one another spyc claimed first (#1882).
         let running = manifest.saved_elsewhere() || judged.taken.is_some();
+        // A jar that didn't answer when asked and has gone since was ended
+        // elsewhere: it isn't kept, and the restore says so (#2380).
+        let (judged, ended) = flash::ended_since_asked(manifest, judged);
+        let judged = &judged;
         // What a running spyc's session names and that spyc holds, which a
         // handover gave it before this session's spyc died, stays its own;
         // a jar that didn't answer is left alone, never taken as no one's or
@@ -334,6 +338,7 @@ impl App {
         let mut others = self.restore_other_projects(manifest, project, running, &held);
         others.held.extend(held_here);
         others.taken_by.clone_from(&claimed.by);
+        others.ended = ended;
         let adopt = !running && others.unopened.is_empty() && judged.unanswered.is_empty();
         if adopt {
             // Read before any save rewrites the file (owner ruling 92).
@@ -840,6 +845,9 @@ struct RestoreOutcome {
     /// (`sessions::saved_for_2x`): this spyc's next save rewrites it.
     saved_for_2x: Option<u32>,
     taken_by: Option<String>,
+    /// The tabs and tasks whose jars didn't answer when asked and have gone
+    /// since, as named ([`flash::ended_since_asked`]).
+    ended: Vec<String>,
 }
 
 /// A project [`App::restore_out_of_view`] opened: its id, what went wrong
