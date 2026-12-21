@@ -1621,3 +1621,52 @@ fn a_take_overs_kept_jar_is_held_and_never_offered() {
         );
     });
 }
+
+/// #2325, #2326: the jar a take-over kept for a later restore stays in this
+/// spyc's saves with its tab, unopened: a spyc started meanwhile finds it
+/// listed by this spyc's session and asks it, and a handover's save gives it
+/// to the spyc that takes the session, which takes it back. The other tab,
+/// whose jar answered, is saved opened.
+#[test]
+fn a_take_overs_kept_jar_is_saved_with_its_tab_unopened() {
+    let dir = super::jar_start::short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let (_first, jars) = crashed_jars(dir.path(), 2);
+        let mut app = super::jar_start::jar_app(
+            dir.path(),
+            super::jar_start::built_jar(),
+            crate::pane::jar::place::HOLD,
+        );
+        let saved: Vec<_> = jars
+            .iter()
+            .map(|(id, s, _)| elsewhere::tab("cat", crate_root(), id, s))
+            .collect();
+        elsewhere::save_with(1, "ELSEWHERE_TEST", crate_root(), saved);
+        send_signal(jars[0].2, rustix::process::Signal::STOP);
+        app.show_session_picker();
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('t'));
+        settle_pick(&mut app);
+        let said = app.flash_text().map_or_default(str::to_string);
+        send_signal(jars[0].2, rustix::process::Signal::CONT);
+        settle_tabs(&mut app);
+        assert!(
+            said.contains("kept saved for a later restore"),
+            "premise: the take-over says it kept the jar that didn't answer: {said:?}"
+        );
+        let manifest = app.build_manifest();
+        let tabs: Vec<(Option<std::path::PathBuf>, bool)> = (manifest.projects.iter())
+            .flat_map(|p| &p.tabs)
+            .map(|t| (t.jar_socket.clone(), t.unopened))
+            .collect();
+        assert!(
+            tabs.contains(&(Some(jars[0].1.clone()), true)),
+            "this spyc's save doesn't list the jar it kept for a later restore with its \
+             tab, unopened: {tabs:?}"
+        );
+        assert!(
+            tabs.contains(&(Some(jars[1].1.clone()), false)),
+            "premise: the jar that answered is taken back, its tab opened: {tabs:?}"
+        );
+    });
+}

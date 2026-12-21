@@ -56,11 +56,12 @@ impl App {
         } else {
             "session restored".to_owned()
         };
-        let unopened: usize = self
-            .state
-            .open_projects()
-            .map(|p| p.deferred_tabs.len())
-            .sum();
+        // A tab kept for a later restore is said with the jars that didn't
+        // answer.
+        let unopened = (self.state.open_projects())
+            .flat_map(|p| &p.deferred_tabs)
+            .filter(|d| !self.keeps_for_a_later_restore(&d.tab))
+            .count();
         let mut parts = self.restored_parts(headline, &manifest.name);
         if let Some(unanswered) = unanswered.filter(|_| !others.unopened.is_empty()) {
             parts.push(unanswered);
