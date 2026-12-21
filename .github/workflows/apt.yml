@@ -126,9 +126,11 @@ jobs:
           fi
           mode=$(scripts/release-channel-mode.sh "$TAG" "$pre" "$DRY_RUN")
           echo "::notice::apt: $mode for $TAG"
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
-          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          {
+            echo "tag=$TAG"
+            echo "version=${TAG#v}"
+            echo "mode=$mode"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Install apt tooling
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends dpkg-dev apt-utils gnupg
