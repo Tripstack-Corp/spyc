@@ -187,7 +187,16 @@ fn every_describe_key_spyc_reads_keeps_its_grammar() {
         Some(spyc_jar::cli::UNTIL_READ),
     );
     let mut owner = jar.connect(Role::Owner);
-    taken_in(&mut owner, &Msg::Replay { from: 0 }, 0);
+    // Until the owner has the program's push itself, its first 5 bytes, which
+    // the jar notes before it logs them. A count of what the jar has printed
+    // takes in the jar's own start notice, which a start slower than the
+    // notice's bound puts in the terminal first (#2352). The wait doesn't
+    // name `kitty_owner`, so a rename of the key fails below, naming it.
+    const PUSH: &[u8] = b"\x1b[>1u";
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    read_until(&mut owner, false, |s| {
+        s.text.windows(PUSH.len()).any(|w| w == PUSH)
+    });
     for (n, (key, value)) in (1..).zip(TOLD) {
         let told = Msg::SetInfo {
             key: (*key).to_string(),
@@ -211,18 +220,6 @@ fn every_describe_key_spyc_reads_keeps_its_grammar() {
         taken_in(&mut owner, &told, n);
     }
 
-    // Until the jar has read the program's push, its first 5 bytes, which the
-    // jar notes before it logs them. The wait doesn't name `kitty_owner`, so
-    // a rename of the key fails below, naming it.
-    eventually("the jar to read the program's push", || {
-        spyc_jar::client::describe(&jar.socket).is_ok_and(|f| {
-            pair(&f, "log")
-                .and_then(|log| log.split(", ").nth(1))
-                .and_then(|n| n.strip_suffix(" printed"))
-                .and_then(|n| n.parse::<u64>().ok())
-                .is_some_and(|n| n >= 5)
-        })
-    });
     let fields = spyc_jar::client::describe(&jar.socket).expect("describe");
     let program = jar.program.expect("the welcome names the program");
     assert_eq!(pair(&fields, "owner"), Some("connected"), "{fields:?}");
