@@ -1091,10 +1091,13 @@ after `size`, where its program is now and what runs in front of it:
 `foreground_command` and `foreground_cwd` (that group's leader's command line
 and directory), each empty when unknown, as it is everywhere but Linux and
 macOS.
-`owner_spyc` is which spyc owns the jar in that spyc's own word, `PID@HOST`:
-over an ssh forward the jar's peer is sshd, so `owner_pid` names no spyc, and a
-spyc goes by `owner_spyc` when the owner gave one and the jar gives #2182's
-keys (an older jar keeps the word after its owner goes). The jar forgets
+`owner_spyc` is which spyc owns the jar in that spyc's own word,
+`PID#INSTANCE@HOST`: over an ssh forward the jar's peer is sshd, so
+`owner_pid` names no spyc, and a spyc goes by `owner_spyc` when the owner
+gave one and the jar gives #2182's keys (an older jar keeps the word after
+its owner goes). Two spycs with one pid on one host are two owners by their
+instance (owner ruling 77); a word from a spyc before that ruling,
+`PID@HOST`, is known by its pid and host. The jar forgets
 `owner_mcp` and `owner_spyc` when its owner goes. What each gives a process without the token, and what spyc does
 with it, is in `SECURITY.md`, "What a jar tells anyone who asks". Among them the
 jar sets `owner_left` as its owner leaves, before it closes the connection:
@@ -1124,8 +1127,10 @@ decimal, absent when no kitty keyboard flags are on), whether
 are there (a jar that gives all four forgets `owner_spyc` with its owner,
 so spyc takes it at its word), and the pairs spyc sets and reads back as
 set: `is`, `label`, `command`, `agent`, `project`, `project_home`,
-`pane_id`, `terminal`, `owner_mcp` and `owner_spyc` (`PID@HOST`), the last
-two gone with their owner. `tests/jar_process/describe.rs` pins them.
+`pane_id`, `terminal`, `owner_mcp` and `owner_spyc` (`PID#INSTANCE@HOST`:
+the owner's pid in decimal, its instance in hex, its host last; or
+`PID@HOST` from a spyc before owner ruling 77), the last two gone with their
+owner. `tests/jar_process/describe.rs` pins them.
 
 **Not frozen:** which of its version's flags a start passes after `--wire`,
 and their values (the token, 16 bytes or more, is on standard input, which
