@@ -682,7 +682,7 @@ impl App {
     /// What would end, or not come along, if this spyc let its session go.
     fn what_cant_be_released(&mut self) -> Option<String> {
         if let Some(what) = self.unjarred() {
-            return Some(format!("{what} runs outside a jar"));
+            return Some(what.said("", ""));
         }
         // Collected first: each look goes into its project, which needs `self`.
         let ids: Vec<ProjectId> = self.state.open_projects().map(|p| p.id).collect();
