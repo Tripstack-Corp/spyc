@@ -2,10 +2,11 @@
 //! runs", part 2): the new binary is run as `validate-handover` with the blob
 //! on its standard input, and must print the proof line for it within a
 //! deadline. What its failures answer: only what the binary did rejects it
-//! (reason 6); the machine's shortages, a signal that ends the validator and
-//! running out of time are busy (reason 5), review finding A2 and #2070, as
-//! is an `exec` of the new binary the machine refuses for now. Its process
-//! group ends with it, whatever the outcome (finding A9).
+//! (reason 6), a crash of the validator ([`a_crash`]) among them; the
+//! machine's shortages, any other signal that ends the validator and running
+//! out of time are busy (reason 5), review finding A2, #2070 and owner ruling
+//! 76.6, as is an `exec` of the new binary the machine refuses for now. Its
+//! process group ends with it, whatever the outcome (finding A9).
 
 use std::io::{BufRead, Read, Write};
 use std::os::fd::OwnedFd;
@@ -95,6 +96,27 @@ const fn cant_run_here(_errno: i32) -> bool {
     false
 }
 
+/// Whether `signal`, which ended a validator or a holder, is its own crash
+/// (`SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGABRT`, `SIGFPE`, `SIGSYS`,
+/// `SIGTRAP`): the binary's fault, which rejects the upgrade at the
+/// validator (reason 6) and fails it at the holder (reason 7). Any other
+/// signal, named or not, came from outside it (an out-of-memory killer's, a
+/// person's), and only defers the upgrade (reason 5): owner ruling 76.6.
+pub fn a_crash(signal: i32) -> bool {
+    use rustix::process::Signal;
+    [
+        Signal::SEGV,
+        Signal::BUS,
+        Signal::ILL,
+        Signal::ABORT,
+        Signal::FPE,
+        Signal::SYS,
+        Signal::TRAP,
+    ]
+    .iter()
+    .any(|s| s.as_raw() == signal)
+}
+
 /// What an upgrade whose `exec` of `binary` failed answers, the jar running
 /// on: the binary's own fault ([`the_binarys_fault`]) fails it (reason 7),
 /// and the machine's refusal for now only defers it (reason 5), as the
@@ -141,11 +163,12 @@ pub const fn exec_fault() -> Option<std::io::Error> {
 /// `EPIPE`, never `SIGPIPE`.
 ///
 /// Only what the binary did rejects it (reason 6): it isn't there or can't
-/// run, it exits non-zero, or it exits 0 without the proof. Running out of
-/// time, its proof included, a validator the machine can't start now, and
-/// one a signal ends (an out-of-memory killer's, #2070), make the upgrade
-/// busy (reason 5): a loaded machine defers an upgrade and never fails a
-/// good binary (review finding A2). Whatever the outcome, the
+/// run, it exits non-zero, it crashes ([`a_crash`]), or it exits 0 without
+/// the proof. Running out of time, its proof included, a validator the
+/// machine can't start now, and one any other signal ends (an out-of-memory
+/// killer's, #2070), make the upgrade busy (reason 5): a loaded machine
+/// defers an upgrade and never fails a good binary (review finding A2, owner
+/// ruling 76.6). Whatever the outcome, the
 /// validator's whole process group is ended (finding A9): a child it left
 /// would hold a copy of the blob for as long as it lives.
 pub fn validate(
@@ -236,12 +259,7 @@ pub fn validate(
     let answer = if status.exit_status() == Some(0) {
         proved(binary, &line_rx, left(), (instance, blob.len()))
     } else if let Some(signal) = status.terminating_signal() {
-        // Ended by a signal: the machine's (an out-of-memory killer), never
-        // the jar's, which ends it only once the answer is decided (#2070).
-        Err(busy(anyhow!(
-            "{} was ended by signal {signal} as it checked the handover; the upgrade can be tried again",
-            binary.display()
-        )))
+        Err(ended_by(binary, signal))
     } else {
         // Its reason, if it has gone with it: a child of the validator may
         // keep the stream open.
@@ -257,6 +275,26 @@ pub fn validate(
     child.end();
     drop(ends);
     answer
+}
+
+/// What a validator of `binary` that `signal` ended answers: its own crash
+/// ([`a_crash`]) rejects the upgrade (reason 6). Any other signal is the
+/// machine's (an out-of-memory killer's), never the jar's, which ends it
+/// only once the answer is decided (#2070), and the upgrade is busy
+/// (reason 5).
+fn ended_by(binary: &Path, signal: i32) -> (u16, anyhow::Error) {
+    if a_crash(signal) {
+        let e = anyhow!(
+            "{} crashed (signal {signal}) as it checked the handover",
+            binary.display()
+        );
+        return (reason::UPGRADE_REJECTED, e);
+    }
+    let e = anyhow!(
+        "{} was ended by signal {signal} as it checked the handover, no crash of its own; the upgrade can be tried again",
+        binary.display()
+    );
+    (reason::UPGRADE_BUSY, e)
 }
 
 /// The jar's ends of a validator's standard input, output and error, each
