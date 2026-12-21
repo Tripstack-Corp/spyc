@@ -108,20 +108,20 @@ ignore = [
     { id = "RUSTSEC-2026-0194", reason = "quick-xml XML-DoS; unreachable (win-only notify + trusted-theme syntect); no upgrade path < 0.41" },
     { id = "RUSTSEC-2026-0195", reason = "quick-xml XML-DoS; unreachable (win-only notify + trusted-theme syntect); no upgrade path < 0.41" },
 ]
-# cargo-deny's native "unmaintained" source (separate from the RUSTSEC
-# advisory-db) reports a maintainer EOL declaration with the synthetic id
-# RUSTSEC-0000-0000, so it can't be silenced per-crate in `ignore` above
-# (that array's `{ crate = … }` form targets the *yanked* check). Scope it to
-# our own workspace crates: spyc still fails if IT goes unmaintained, but a
-# transitive font/parsing dep we can't upgrade doesn't break CI. The trigger
-# was ttf-parser 0.25.1 (author declared EOL, recommends skrifa) — transitive
-# via resvg/fontdb for the mermaid SVG→PNG render only, no runtime untrusted
-# font input, and no safe upgrade in the resvg 0.46 tree. This scope covers the
-# RUSTSEC-db unmaintained advisories too, so a transitive one needs no `ignore`
-# entry — yaml-rust 0.4.5 (RUSTSEC-2024-0320) and bincode 1.3.3
-# (RUSTSEC-2025-0141) are still in the tree via syntect and go unreported here.
-# Vulnerability advisories are a different class and stay enforced tree-wide.
-unmaintained = "workspace"
+# Unmaintained-crate advisories: every crate in the graph is checked, and none
+# fails the gate (owner ruling 90). In cargo-deny 0.19 `unmaintained` is a
+# scope, not a lint level: it picks which crates are checked, and each one it
+# picks is an error unless the command line says `--warn unmaintained`. `make
+# deny` says so, and `scripts/record-unmaintained.sh` writes each notice (crate,
+# version, advisory id) to `audit.yml`'s job summary, so an unmaintained crate
+# is recorded and never holds a release. A bare `cargo deny check` with this
+# file fails on them: run `make deny`.
+# Vulnerability advisories are a different class and fail tree-wide, as do
+# `notice` advisories, which have no setting.
+# `unsound` and `yanked` keep cargo-deny's defaults: an unsound advisory fails
+# for a direct dependency of a workspace crate and goes unreported for a deeper
+# one; a yanked crate is a warning.
+unmaintained = "all"
 # If this is true, then cargo deny will use the git executable to fetch advisory database.
 # If this is false, then it uses a built-in git library.
 # Setting this to true can be helpful if you have special authentication requirements that cargo-deny does not support.

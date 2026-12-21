@@ -353,7 +353,11 @@ and **Security Advisories**. spyc's equivalents:
   Deliberately **not** in `ci.yml`'s PR gate (the fetch made commits
   network-dependent and segfaulted a runner mid-check). **Dispatch it before
   cutting a release**, and after merging anything that moves `Cargo.lock`;
-  optionally Dependabot for the Actions themselves.
+  optionally Dependabot for the Actions themselves. **Before a release:** a
+  vulnerability advisory holds the release, as does a ban, a licence or a
+  source failure; an unmaintained-crate notice doesn't. It is recorded instead:
+  `make deny` prints it as `warning[unmaintained]`, and the run's job summary
+  lists each one by crate, version and advisory id (owner ruling 90).
 
 ## 7. Support & EOL policy
 
@@ -465,8 +469,10 @@ are the source of truth — Actions *call them* so local and CI never drift.
   labelled "testing only."
 
 ### `audit.yml` — supply-chain drift (schedule) — **IMPLEMENTED**
-- Weekly `cargo deny check advisories` (fresh RUSTSEC DB) + `cargo outdated` +
-  `cargo tree --duplicates` (Mon 06:00 UTC + manual dispatch). Ported from the
+- Weekly `make deny` (fresh RUSTSEC DB; advisories, bans, licences, sources) +
+  `cargo outdated` + `cargo tree --duplicates` (Mon 06:00 UTC + manual
+  dispatch). A vulnerability fails the run; an unmaintained crate is a warning
+  that `scripts/record-unmaintained.sh` lists in the job summary. Ported from the
   retired Bitbucket `weekly-deps` pipeline. The old Bitbucket→Slack failure
   notification does *not* carry over — add a GitHub-issue/Slack step if wanted.
 

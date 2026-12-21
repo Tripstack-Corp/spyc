@@ -13,6 +13,13 @@
 # (`workflow_dispatch`, or `gh workflow run audit.yml`) after merging anything
 # that moves `Cargo.toml` / `Cargo.lock`, and before cutting a release.
 #
+# What fails the job: a vulnerability advisory, a ban, a licence, a source.
+# What doesn't: an unmaintained-crate advisory (owner ruling 90). `make deny`
+# prints it as `warning[unmaintained]`, and the step after it records each one
+# (crate, version, advisory id) in the log and the job summary, so it is kept
+# without holding a release. `unsound` and `yanked` are unchanged:
+# `.config/deny.toml` says how each is treated.
+#
 # `cargo outdated` / `cargo tree --duplicates` are soft signals (never fail).
 #
 # NOTE: the Bitbucket version lit up a Bitbucket→Slack integration on failure;
@@ -50,14 +57,22 @@ jobs:
             install -m 0755 "/tmp/${CARGO_DENY_DIR}/cargo-deny" "$HOME/.cargo/bin/cargo-deny"
           fi
       - run: cargo install cargo-outdated --locked
-      # `make deny` = `cargo deny --all-features check --config .config/deny.toml` — advisories, bans,
-      # licenses AND sources. Previously only `advisories` ran here and the other
-      # three rode on ci.yml; now that ci.yml doesn't run deny, this has to be the
-      # full check or bans/licenses/sources would go unchecked entirely. Via the
-      # Makefile target so there is one definition of what "the supply-chain
-      # gate" means.
-      - name: Supply chain — advisories, bans, licenses, sources (hard fail)
+      # `make deny` = `cargo deny --all-features check --config .config/deny.toml
+      # --warn unmaintained` — advisories, bans, licences AND sources, with an
+      # unmaintained crate a warning, not an error. Previously only `advisories`
+      # ran here and the other three rode on ci.yml; now that ci.yml doesn't run
+      # deny, this has to be the full check or bans/licences/sources would go
+      # unchecked entirely. Via the Makefile target so there is one definition
+      # of what "the supply-chain gate" means.
+      - name: Supply chain — vulnerabilities, bans, licences, sources (hard fail)
         run: make deny
+      # Runs even when the gate failed, so a red run still lists them, and reads
+      # the database the gate fetched. `continue-on-error`: recording never
+      # fails the job; a report it can't read shows as a failed step, not "none".
+      - name: Unmaintained crates — recorded in the log and job summary (never fails)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: scripts/record-unmaintained.sh
       - name: Outdated direct deps (soft)
         run: cargo outdated --root-deps-only || true
       - name: Duplicate deps (soft)
