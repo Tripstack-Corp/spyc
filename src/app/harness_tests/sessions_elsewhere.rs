@@ -1670,3 +1670,101 @@ fn a_take_overs_kept_jar_is_saved_with_its_tab_unopened() {
         );
     });
 }
+
+/// The tabs of every session saved on disk now, each its jar and whether
+/// it is kept unopened.
+fn tabs_on_disk() -> Vec<(Option<std::path::PathBuf>, bool)> {
+    let saved = crate::state::sessions::load_manifests();
+    (saved.iter())
+        .flat_map(|m| &m.projects)
+        .flat_map(|p| &p.tabs)
+        .map(|t| (t.jar_socket.clone(), t.unopened))
+        .collect()
+}
+
+/// Every file in the sessions directory, with what it holds.
+fn sessions_on_disk() -> Vec<(std::path::PathBuf, Vec<u8>)> {
+    let dir = crate::state::sessions::sessions_dir().expect("a state root");
+    let mut all: Vec<_> = (std::fs::read_dir(dir).into_iter().flatten().flatten())
+        .map(|e| (e.path(), std::fs::read(e.path()).unwrap_or_default()))
+        .collect();
+    all.sort();
+    all
+}
+
+/// #2340: a restore that keeps a jar for a later restore has saved it, its
+/// tab unopened, by the time it says so, though no autosave has run: from
+/// then on another spyc's look finds the jar listed by this spyc's session.
+#[test]
+fn a_restore_that_keeps_a_jar_has_saved_it_when_it_says_so() {
+    let dir = super::jar_start::short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let (_first, jars) = crashed_jars(dir.path(), 2);
+        let mut app = super::jar_start::jar_app(
+            dir.path(),
+            super::jar_start::built_jar(),
+            crate::pane::jar::place::HOLD,
+        );
+        let saved: Vec<_> = jars
+            .iter()
+            .map(|(id, s, _)| elsewhere::tab("cat", crate_root(), id, s))
+            .collect();
+        elsewhere::save_with(1, "ELSEWHERE_TEST", crate_root(), saved);
+        send_signal(jars[0].2, rustix::process::Signal::STOP);
+        app.show_session_picker();
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('t'));
+        settle_pick(&mut app);
+        let said = app.flash_text().map_or_default(str::to_string);
+        let on_disk = tabs_on_disk();
+        send_signal(jars[0].2, rustix::process::Signal::CONT);
+        settle_tabs(&mut app);
+        assert!(
+            said.contains("kept saved for a later restore"),
+            "premise: the take-over says it kept the jar that didn't answer: {said:?}"
+        );
+        assert!(
+            on_disk.contains(&(Some(jars[0].1.clone()), true)),
+            "the restore said it kept a jar for a later restore before any save listed it with \
+             its tab, unopened: on disk then {on_disk:?}"
+        );
+    });
+}
+
+/// #2340: a restore that keeps nothing saves no sooner than before: what it
+/// restored is the autosave's to save, after its debounce.
+#[test]
+fn a_restore_that_keeps_nothing_leaves_its_save_to_the_autosave() {
+    let dir = super::jar_start::short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let (_first, jars) = crashed_jars(dir.path(), 2);
+        let mut app = super::jar_start::jar_app(
+            dir.path(),
+            super::jar_start::built_jar(),
+            crate::pane::jar::place::HOLD,
+        );
+        let saved: Vec<_> = jars
+            .iter()
+            .map(|(id, s, _)| elsewhere::tab("cat", crate_root(), id, s))
+            .collect();
+        elsewhere::save_with(1, "ELSEWHERE_TEST", crate_root(), saved);
+        app.show_session_picker();
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('t'));
+        let taken = sessions_on_disk();
+        settle_pick(&mut app);
+        let said = app.flash_text().map_or_default(str::to_string);
+        let after = sessions_on_disk();
+        settle_tabs(&mut app);
+        assert!(
+            said.contains("restored") && !said.contains("kept saved for a later restore"),
+            "premise: the take-over restored the session, every jar answering: {said:?}"
+        );
+        assert!(
+            taken == after,
+            "a restore that kept nothing saved before the autosave's debounce: {:?} became {:?}",
+            taken.iter().map(|(p, _)| p).collect::<Vec<_>>(),
+            after.iter().map(|(p, _)| p).collect::<Vec<_>>()
+        );
+    });
+}
