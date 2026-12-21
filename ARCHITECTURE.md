@@ -982,11 +982,12 @@ runs in a process group of its own, and one
 that doesn't take the blob and answer within 5 s, with the jar parked, is
 ended with everything it started, which would otherwise keep the sockets
 in flight, and the upgrade is busy. A holder that goes before it answers
-fails the upgrade (reason 7), unless it exits 71 (`HOLDER_BUSY`: the
-machine couldn't give it a thread or its watch) or a signal ends it, as an
-out-of-memory killer's does (#2070): then the upgrade is busy (reason 5).
-A new binary that crashes as it holds is answered busy as well, and spyc
-asks again later.
+fails the upgrade (reason 7), a crash among them (an end by `SIGSEGV`,
+`SIGBUS`, `SIGILL`, `SIGABRT`, `SIGFPE`, `SIGSYS` or `SIGTRAP`), unless it
+exits 71 (`HOLDER_BUSY`: the machine couldn't give it a thread or its
+watch) or any other signal, named or not, ends it, as an out-of-memory
+killer's does (#2070): then the upgrade is busy (reason 5), and spyc asks
+again later.
 
 Removing the holder passes on Linux and on a quiet Mac. The spike measured it
 on macOS (`docs/drafts/PANE_JAR_SPIKE.md`): with a loop closing socketpairs in
@@ -1269,11 +1270,14 @@ Its exit and its output share one deadline, and it runs in a process group
 of its own, which is ended with it. Each deadline is sized by what running
 out costs: the first validation, with the program still served, has a 30 s
 backstop; the parked one has 5 s, its binary's first run already paid. Only
-what the binary did rejects it (reason 6); running out of time makes the
-upgrade busy (reason 5), as do a signal that ends the validator or the
-holder and an `exec` the machine refuses for now (`ENOMEM`, `EAGAIN`;
-#2070), so a loaded machine defers an upgrade and never fails a good
-binary. A binary whose interpreter can't be run (`ELIBBAD`) is its own
+what the binary did rejects it (reason 6). A crash of the validator (an
+end by `SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGABRT`, `SIGFPE`, `SIGSYS` or
+`SIGTRAP`) is the binary's doing and rejects it, as a holder's crash fails
+the upgrade (reason 7). Running out of time
+makes the upgrade busy (reason 5), as do any other signal, named or not,
+that ends the validator or the holder and an `exec` the machine refuses for
+now (`ENOMEM`, `EAGAIN`; #2070), so a loaded machine defers an upgrade and
+never fails a good binary. A binary whose interpreter can't be run (`ELIBBAD`) is its own
 fault: at its validator's start it rejects the upgrade (reason 6), as a
 binary that is missing or can't be run does there, and only at its `exec`
 does it fail the upgrade (reason 7; #2070). The `swap`, `fake` and validator tests in
