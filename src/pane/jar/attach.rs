@@ -2023,6 +2023,119 @@ mod tests {
         assert!(!runs_from(&program, here));
     }
 
+    /// The installed spyc as `spyc attach` finds it in a test: the test's
+    /// own binary.
+    fn installed_here() -> PathBuf {
+        crate::paths::installed_spyc().expect("premise: the test binary's path")
+    }
+
+    /// What `behind` offers for a session whose jar runs the spyc `pid`,
+    /// with `program` as its command line when there is one, and whose spyc
+    /// answers `spyc/behind` with `answer`.
+    fn offered(
+        pid: u32,
+        program: Option<&str>,
+        answer: serde_json::Value,
+    ) -> Option<(u32, PathBuf)> {
+        let dir = super::super::test_dir::TestDir::new("bp");
+        crate::state::with_state_root(dir.path(), || {
+            spyc_replying(dir.path(), pid, "result", answer);
+            let mut fields = runs(pid);
+            if let Some(program) = program {
+                fields.push(("program".to_string(), program.to_string()));
+            }
+            let jar = LaterSession::start(vec![fields; 16]);
+            behind(&jar.running.socket).expect("an answer, with no wait")
+        })
+    }
+
+    /// Owner ruling 77 (a2): a session's spyc that answers it is behind,
+    /// running from the installed spyc's file by another path (a link to
+    /// it), is offered the upgrade, whatever its jar's command line says.
+    #[test]
+    #[ignore = "red until owner ruling 77, spyc attach goes by the session jar's command line, not the path its spyc answers"]
+    fn a_session_whose_spyc_answers_the_installed_file_by_a_link_is_offered_the_upgrade() {
+        let here = installed_here();
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("my tools/spyc");
+        std::fs::create_dir(dir.path().join("my tools")).unwrap();
+        std::os::unix::fs::symlink(&here, &link).unwrap();
+        let answer = serde_json::json!({ "behind": true, "path": link.to_str().unwrap() });
+        for program in [None, Some("/elsewhere/spyc --handed-over-by 4242")] {
+            assert_eq!(
+                offered(999_020, program, answer.clone()),
+                Some((999_020, here.clone())),
+                "its jar's command line: {program:?}"
+            );
+        }
+    }
+
+    /// Owner ruling 77 (a2): a session's spyc whose answer names no path is
+    /// offered nothing, though its jar's command line runs the installed
+    /// spyc: a spyc that can't say where it runs from, as one whose path
+    /// isn't UTF-8 can't, can't be told to run from here.
+    #[test]
+    #[ignore = "red until owner ruling 77, spyc attach goes by the session jar's command line, not the path its spyc answers"]
+    fn a_session_whose_spyc_answers_no_path_is_offered_nothing() {
+        let here = installed_here();
+        let program = format!("{} --handed-over-by 4242", here.display());
+        let offer = offered(
+            999_021,
+            Some(&program),
+            serde_json::json!({ "behind": true }),
+        );
+        assert_eq!(offer, None);
+    }
+
+    /// Owner ruling 77 (a2): a session's spyc that answers it runs from
+    /// another file is offered nothing, though its jar's command line runs
+    /// the installed spyc.
+    #[test]
+    #[ignore = "red until owner ruling 77, spyc attach goes by the session jar's command line, not the path its spyc answers"]
+    fn a_session_whose_spyc_answers_another_file_is_offered_nothing() {
+        let here = installed_here();
+        let dir = tempfile::tempdir().unwrap();
+        let other = dir.path().join("spyc");
+        std::fs::write(&other, b"").unwrap();
+        let program = format!("{} --handed-over-by 4242", here.display());
+        let answer = serde_json::json!({ "behind": true, "path": other.to_str().unwrap() });
+        assert_eq!(offered(999_022, Some(&program), answer), None);
+    }
+
+    /// Owner ruling 77 (a2): a spyc that predates the question is offered
+    /// nothing, though its jar's command line runs the installed spyc and
+    /// its start came before that file was written: pid 1 started before
+    /// the test binary was built.
+    #[test]
+    #[ignore = "red until owner ruling 77, a spyc that predates the question is judged by its start time"]
+    fn a_session_whose_spyc_predates_the_question_is_offered_nothing() {
+        let here = installed_here();
+        let program = format!("{} --handed-over-by 4242", here.display());
+        let dir = super::super::test_dir::TestDir::new("bq");
+        let offer = crate::state::with_state_root(dir.path(), || {
+            spyc_answering(
+                dir.path(),
+                1,
+                serde_json::json!({ "code": -32601, "message": "Method not found: spyc/behind" }),
+            );
+            let mut fields = runs(1);
+            fields.push(("program".to_string(), program));
+            let jar = LaterSession::start(vec![fields; 16]);
+            behind(&jar.running.socket).expect("an answer, with no wait")
+        });
+        assert_eq!(offer, None);
+    }
+
+    /// A session's spyc that answers it isn't behind is offered nothing,
+    /// running from the installed spyc's own file.
+    #[test]
+    fn a_session_whose_spyc_isnt_behind_is_offered_nothing() {
+        let here = installed_here();
+        let answer = serde_json::json!({ "behind": false, "path": here.to_str().unwrap() });
+        let program = here.display().to_string();
+        assert_eq!(offered(999_023, Some(&program), answer), None);
+    }
+
     #[test]
     fn a_file_replaced_after_the_start_is_an_install_not_taken() {
         assert!(replaced_since(1_000, 1_100));
