@@ -650,6 +650,11 @@ impl App {
             move || {
                 before_launch(&tab);
                 let pane = launch.run(&tab, place, &taking, program, &watch, wake);
+                // A test holds a start here, its jar owned and its program
+                // running, the pane not yet landed on the loop.
+                if !retake && pane.is_ok() {
+                    crate::pause::at("tab.jar-started");
+                }
                 PaneStart {
                     project,
                     tab,
