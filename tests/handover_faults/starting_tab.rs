@@ -1,0 +1,147 @@
+//! `^d` while a tab's jar is still starting: the tab's start stands on its
+//! worker (`tab.jar-started`), its jar owned and its program running, its
+//! pane not yet landed on the loop. spyc refuses the `^d` and says the jar
+//! is still starting, and a second `^d` once the tab has landed detaches,
+//! losing nothing.
+
+use super::*;
+
+/// What spyc draws when a `^d` meets a tab whose jar is still starting,
+/// words run together: each startup tab runs `sh`.
+const STILL_STARTING: &str = "can'tdetach:thetabsh'sjarisstillstarting;press^dagaininamoment";
+
+/// What spyc drew after its first `at` bytes (`seen`, all it drew), words
+/// run together.
+fn drawn_since(seen: &Mutex<Vec<u8>>, at: usize) -> String {
+    let seen = seen.lock().unwrap();
+    squeezed(&String::from_utf8_lossy(&seen[at.min(seen.len())..]))
+}
+
+/// How many of spyc `pid`'s tabs have landed having started their program.
+fn tabs_started(world: &World, pid: i32) -> usize {
+    noted_by(world, pid)
+        .iter()
+        .filter(|l| l.contains("tab started: "))
+        .count()
+}
+
+/// A plain spyc running [`TABS`] startup tabs, one of whose starts stands at
+/// `tab.jar-started` (`landing`, its FIFO): the spyc, the gate that holds
+/// the start there, and every jar with its program.
+fn one_tab_starting(world: &World, landing: &Path) -> (Spyc, Gate, Before) {
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    // macOS scans a new executable on its first run: not inside the waits.
+    let _ = std::process::Command::new(spyc)
+        .arg("--version")
+        .fork_output();
+    let (a, jars) = plain(world, spyc, ("ha", "alpha"), Runs::Tabs, None);
+    let pid = a.pid();
+    let mut held = None;
+    eventually(
+        "a tab's start stands on its worker, not yet landed",
+        || {
+            held = held.take().or_else(|| opened_to_write(landing));
+            held.is_some()
+        },
+        || a.tail(),
+    );
+    eventually(
+        "every tab's program runs in a jar spyc owns",
+        || {
+            world.starts().len() == jars
+                && world.jars().len() == jars
+                && world
+                    .jars()
+                    .iter()
+                    .all(|s| pid_of(s, "owner_pid") == Some(pid))
+        },
+        || {
+            format!(
+                "jars {:?}, starts {:?}\n{}",
+                world.jars(),
+                world.starts(),
+                a.tail()
+            )
+        },
+    );
+    let every = world
+        .jars()
+        .into_iter()
+        .map(|s| {
+            let program = answered_pid(&s, "program_pid");
+            (s, program)
+        })
+        .collect();
+    let mut starts = world.starts();
+    starts.sort();
+    let before = Before {
+        jars: every,
+        starts,
+        owners: Vec::new(),
+    };
+    (a, held.expect("the held start's gate"), before)
+}
+
+/// Ruling 89: a `^d` that meets a tab whose jar is still starting is
+/// refused, and the refusal says so and to press `^d` again, never that the
+/// tab runs outside a jar. A second `^d`, once the tab has landed,
+/// detaches: the session's own jar runs its spyc, which takes back both
+/// tabs' jars, each program the one that ran before.
+#[test]
+fn a_detach_while_a_tabs_jar_starts_says_so_and_a_second_detaches() {
+    let _turn = Turn::take();
+    let (world, landing) = World::pausing_spyc_at("tab.jar-started");
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let (mut a, held, before) = one_tab_starting(&world, &landing);
+    let pid = a.pid();
+    let at = a.seen.lock().unwrap().len();
+    let seen = Arc::clone(&a.seen);
+    a.type_keys(b"\x04");
+    eventually(
+        "spyc answers the ^d",
+        || {
+            drawn_since(&a.seen, at).contains("can'tdetach")
+                || a.child.try_wait().unwrap().is_some()
+        },
+        || {
+            format!(
+                "drawn since the ^d, words run together: {}",
+                drawn_since(&seen, at)
+            )
+        },
+    );
+    let said = drawn_since(&seen, at);
+    assert!(
+        said.contains(STILL_STARTING),
+        "a ^d while a tab's jar starts doesn't say the jar is still starting, words run \
+         together: {said:?}"
+    );
+    assert!(
+        a.child.try_wait().unwrap().is_none(),
+        "spyc left on a ^d while a tab's jar starts: {}",
+        a.tail()
+    );
+    assert!(
+        tabs_started(&world, pid) < TABS,
+        "the held tab landed before its start was let go: {:?}",
+        noted_by(&world, pid)
+    );
+    drop(held);
+    eventually(
+        "the held tab lands",
+        || tabs_started(&world, pid) == TABS,
+        || format!("{:?}", noted_by(&world, pid)),
+    );
+    a.type_keys(b"\x04");
+    assert!(a.exit().success(), "the second ^d failed: {}", a.tail());
+    eventually(
+        "the session's jar runs its spyc",
+        || world.sessions().len() == 1 && pid_of(&world.sessions()[0], "program_pid").is_some(),
+        || format!("{:?}", world.sessions()),
+    );
+    let own = answered_pid(&world.sessions()[0], "program_pid");
+    let jars: Vec<PathBuf> = before.jars.keys().cloned().collect();
+    wait_owned(&world, &jars, own);
+    nothing_lost(&world, &before, "a second ^d once the tab landed");
+    no_check_fired(&world, "a second ^d once the tab landed");
+}
