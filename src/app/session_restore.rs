@@ -308,6 +308,8 @@ impl App {
         others.held.extend(held_here);
         let adopt = !running && others.unopened.is_empty() && judged.unanswered.is_empty();
         if adopt {
+            // Read before any save rewrites the file (owner ruling 92).
+            others.saved_for_2x = crate::state::sessions::saved_for_2x(manifest.id);
             self.adopt_session(manifest);
         }
         // A running session's captures and tasks are its spyc's.
@@ -808,6 +810,9 @@ struct RestoreOutcome {
     unopened: Vec<String>,
     problems: Vec<String>,
     held: Vec<String>,
+    /// The version of the adopted file, when spyc 2.x restores it
+    /// (`sessions::saved_for_2x`): this spyc's next save rewrites it.
+    saved_for_2x: Option<u32>,
 }
 
 /// A project [`App::restore_out_of_view`] opened: its id, what went wrong
