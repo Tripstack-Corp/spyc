@@ -85,14 +85,15 @@ impl App {
         None
     }
 
-    /// Note the binary spyc runs from, at its start, and publish how the
-    /// socket thread tells whether a newer one is installed there since: it
-    /// answers `spyc/behind` itself, so a loop that waits on a foreground
-    /// child still answers it (#1991, B5).
+    /// Note the binary spyc runs from, at its start, and publish its path and
+    /// how the socket thread tells whether a newer one is installed there
+    /// since: it answers `spyc/behind` itself, so a loop that waits on a
+    /// foreground child still answers it (#1991, B5).
     pub(in crate::app) fn note_started_from(&mut self) {
         let started = BinaryStamp::installed();
         let published = started.clone();
-        crate::mcp::publish_behind(move || newer_than(published.as_ref()).0);
+        let runs_from = started.as_ref().map(|s| s.path.clone());
+        crate::mcp::publish_behind(runs_from, move || newer_than(published.as_ref()).0);
         self.runtime.started_from = started;
     }
 

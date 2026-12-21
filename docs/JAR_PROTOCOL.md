@@ -1112,8 +1112,8 @@ The keys spyc reads from a description freeze with the grammar of their
 values (review H9): `owner` (`connected`, `none`, or `none for N s`),
 `owner_pid` and `program_pid` (a pid in decimal; `owner_pid` empty with no
 owner), `pid` (the jar's own, in decimal), `created` (when the jar started,
-in whole seconds since the epoch, in decimal), `program` (its arguments
-joined by single spaces), `exit` (the code in decimal, or `signal N`),
+in whole seconds since the epoch, in decimal), `exit` (the code in
+decimal, or `signal N`),
 `build` (one store entry's name, or empty), `owner_left` (`closed`,
 `detached` or `silent`), `cwd` (the program's directory as started),
 `linger` (`until an owner returns`, or `N ms`), `record` (the path of the
@@ -1131,8 +1131,9 @@ two gone with their owner. `tests/jar_process/describe.rs` pins them.
 and their values (the token, 16 bytes or more, is on standard input, which
 then closes); the optional fields a later build appends after the last
 argument, which a version-1 jar ignores; where spyc keeps tokens; and the
-wording of a description's other values and of a refusal's text, which are
-for people to read.
+wording of a description's other values, `program` among them (the
+program's arguments joined by spaces, which spyc shows and decides nothing
+by: owner ruling 77), and of a refusal's text, which are for people to read.
 
 Version 1's start flags from #2182, for a jar started on another host through
 `ssh host spyc-jar …`:

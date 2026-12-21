@@ -14,15 +14,18 @@
 //! time (`take_over`): a pid read before a question may be another
 //! process's by its answer.
 //!
-//! A session whose spyc runs from the path this one does, and finds a newer
-//! spyc installed there, as `:upgrade` would, runs an install it hasn't
-//! taken: `spyc attach` asks it (`spyc/behind`) and offers to have it
+//! A session whose spyc finds a newer spyc installed where it runs from, as
+//! `:upgrade` would, and runs from the file this one does, runs an install
+//! it hasn't taken: `spyc attach` asks it (`spyc/behind`), which answers
+//! with the path it runs from, compared and never run, and offers to have it
 //! `:upgrade` first, by a request on its MCP socket, which it answers before
 //! anything starts: a refusal, with why, is said and the terminal attaches
 //! at once. No answer in time is no refusal: the session may be upgrading,
-//! so `spyc attach` says it got none and leaves without attaching. Its start
-//! time can't say, since an upgrade in place keeps the pid; it is only the
-//! answer for a spyc that predates the question.
+//! so `spyc attach` says it got none and leaves without attaching. A spyc
+//! that predates the question, or answers no path, is offered nothing, and
+//! the terminal attaches; the session's own `:upgrade` still takes an
+//! install. Its jar's command line (`program`) decides nothing: it is text
+//! for people to read (owner ruling 77).
 //!
 //! A session whose spyc can't be reached at its MCP socket while its jar
 //! runs it may be between images, an upgrade in place having removed the
@@ -312,24 +315,23 @@ fn follow_this_agent(address: &str) {
     }
 }
 
-/// The pid of the session's spyc and the path it runs from, when the file there
-/// was replaced after it started: an install it hasn't taken. Only for one
-/// that runs from where this spyc does. A session's spyc that can't be
-/// asked at its MCP socket, or doesn't answer there, while its jar runs it
-/// is waited for first, whatever it runs from ([`after_restart`]): an error
-/// when that wait runs out, before any takeover, so an attached client is
-/// left be (#1991).
+/// The pid of the session's spyc and the path this spyc runs from, when that
+/// spyc answers that the file it runs from was replaced after it started (an
+/// install it hasn't taken), and names a path that is this spyc's file now
+/// ([`same_file`]). A spyc that predates the question, or names no path, is
+/// offered nothing. A session's spyc that can't be asked at its MCP socket,
+/// or doesn't answer there, while its jar runs it is waited for first,
+/// whatever it runs from ([`after_restart`]): an error when that wait runs
+/// out, before any takeover, so an attached client is left be (#1991).
 fn behind(socket: &Path) -> anyhow::Result<Option<(u32, PathBuf)>> {
     let Ok(fields) = super::place::describe(socket) else {
         return Ok(None);
     };
-    let field = |key: &str| {
-        fields
-            .iter()
-            .find(|(k, _)| k == key)
-            .map(|(_, v)| v.as_str())
-    };
-    let Some(pid) = field("program_pid").and_then(|p| p.parse::<u32>().ok()) else {
+    let pid = fields
+        .iter()
+        .find(|(k, _)| k == "program_pid")
+        .and_then(|(_, v)| v.parse::<u32>().ok());
+    let Some(pid) = pid else {
         return Ok(None);
     };
     // The spyc knows what it runs: an upgrade in place keeps its pid, and so
@@ -345,47 +347,20 @@ fn behind(socket: &Path) -> anyhow::Result<Option<(u32, PathBuf)>> {
     let Ok(here) = crate::paths::installed_spyc() else {
         return Ok(None);
     };
-    if !field("program").is_some_and(|program| runs_from(program, &here)) {
-        return Ok(None);
+    let offer = answer.is_some_and(|a| a.behind && same_file(&a.runs_from, &here));
+    Ok(offer.then_some((pid, here)))
+}
+
+/// Whether `answered`, the path a session's spyc says it runs from, and
+/// `here`, this spyc's, are one file now: one device and inode, each path's
+/// links followed. Not their text: a link and the file it names are one
+/// install, and two paths that show alike can be two. Neither is run.
+fn same_file(answered: &Path, here: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    match (std::fs::metadata(answered), std::fs::metadata(here)) {
+        (Ok(a), Ok(h)) => (a.dev(), a.ino()) == (h.dev(), h.ino()),
+        _ => false,
     }
-    // A spyc that predates the question: its start time is the best there is.
-    let behind = answer
-        .or_else(|| started_before(pid, &here))
-        .unwrap_or(false);
-    Ok(behind.then_some((pid, here)))
-}
-
-/// Whether the spyc `pid` started before the file at `here` was last
-/// replaced; `None` when either time can't be read.
-fn started_before(pid: u32, here: &Path) -> Option<bool> {
-    let started = crate::proc_group::started_epoch_secs(pid)?;
-    // The later of its modification and inode change times: a copy can carry
-    // the source's modification time, and a new file's inode changes when it
-    // is made.
-    let installed = {
-        use std::os::unix::fs::MetadataExt;
-        let meta = std::fs::metadata(here).ok()?;
-        u64::try_from(meta.mtime().max(meta.ctime())).ok()?
-    };
-    Some(replaced_since(started, installed))
-}
-
-/// Whether a session jar's `program`, its command line joined by spaces,
-/// runs the spyc at `here`: that binary alone, or with the arguments a `^d`
-/// or a `:detach` gives it (`--handed-over-by`).
-fn runs_from(program: &str, here: &Path) -> bool {
-    let here = here.display().to_string();
-    program == here
-        || program
-            .strip_prefix(&here)
-            .is_some_and(|rest| rest.starts_with(' '))
-}
-
-/// Whether a file modified at `installed` came after a process started at
-/// `started`, both in epoch seconds, past the second a start time is rounded
-/// to.
-const fn replaced_since(started: u64, installed: u64) -> bool {
-    installed > started.saturating_add(1)
 }
 
 /// Have the session's spyc `:upgrade`, and wait for the new one before the
@@ -1923,55 +1898,62 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_session_runs_the_installed_spyc_with_or_without_a_handovers_arguments() {
-        let here = Path::new("/home/u/.local/bin/spyc");
-        assert!(runs_from("/home/u/.local/bin/spyc", here));
-        assert!(runs_from(
-            "/home/u/.local/bin/spyc --handed-over-by 4242",
-            here
-        ));
-        assert!(!runs_from("/home/u/.local/bin/spyc-old", here));
-        assert!(!runs_from("/opt/spyc --handed-over-by 4242", here));
+    /// Files at `paths` under a folder of their own, each made with its
+    /// folders: what a session's spyc and `spyc attach` might run from.
+    fn files(paths: &[&str]) -> (tempfile::TempDir, Vec<PathBuf>) {
+        let dir = tempfile::tempdir().unwrap();
+        let made = paths
+            .iter()
+            .map(|p| {
+                let path = dir.path().join(p);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(&path, p.as_bytes()).unwrap();
+                path
+            })
+            .collect();
+        (dir, made)
     }
 
+    /// Owner ruling 77 (a2) makes the handover's arguments moot: the answer
+    /// is a path, never a command line, so this tests that the installed
+    /// file is the installed file, and that a path with the arguments after
+    /// it, a `-old` sibling and another folder's spyc aren't.
+    #[test]
+    fn a_session_runs_the_installed_spyc_with_or_without_a_handovers_arguments() {
+        let (_dir, made) = files(&[".local/bin/spyc", ".local/bin/spyc-old", "opt/spyc"]);
+        let here = &made[0];
+        assert!(same_file(here, here));
+        let with_args = PathBuf::from(format!("{} --handed-over-by 4242", here.display()));
+        assert!(!same_file(&with_args, here), "a command line names no file");
+        assert!(!same_file(&made[1], here));
+        assert!(!same_file(&made[2], here));
+    }
+
+    /// Owner ruling 77 (a2): a path with a space is compared whole; its
+    /// first word, and a `-old` sibling, are other files.
     #[test]
     fn a_session_runs_the_installed_spyc_from_a_path_with_a_space() {
-        let here = Path::new("/Users/u/my tools/spyc");
-        assert!(runs_from("/Users/u/my tools/spyc", here));
-        assert!(runs_from(
-            "/Users/u/my tools/spyc --handed-over-by 4242",
-            here
-        ));
-        assert!(runs_from(
-            "/Users/u/my tools/spyc --handed-over-by 4242 --handed-over-session 7",
-            here
-        ));
-        assert!(!runs_from(
-            "/Users/u/my tools/spyc-old --handed-over-by 4242",
-            here
-        ));
-        assert!(!runs_from("/Users/u/my --handed-over-by 4242", here));
+        let (dir, made) = files(&["my tools/spyc", "my tools/spyc-old", "my"]);
+        let here = &made[0];
+        assert!(same_file(&dir.path().join("my tools/spyc"), here));
+        assert!(!same_file(&made[1], here));
+        assert!(!same_file(&made[2], here), "the path's first word");
     }
 
     #[test]
     fn a_session_whose_spyc_path_shares_the_installed_ones_start_runs_another() {
-        let here = Path::new("/x/spyc");
-        assert!(!runs_from("/x/spyc2/spyc --handed-over-by 4242", here));
-        assert!(!runs_from("/x/spyc.d/spyc", here));
-        let here = Path::new("/x/spyc 2/spyc");
-        assert!(!runs_from("/x/spyc --handed-over-by 4242", here));
-        assert!(!runs_from("/x/spyc", here));
+        let (_dir, made) = files(&["x/spyc", "x/spyc2/spyc", "x/spyc.d/spyc", "x/spyc 2/spyc"]);
+        assert!(!same_file(&made[1], &made[0]));
+        assert!(!same_file(&made[2], &made[0]));
+        assert!(!same_file(&made[0], &made[3]), "the other way round");
     }
 
     /// The installed spyc's path followed by a space and more of a path, as
     /// `/x/spyc` and a copy at `/x/spyc 2/spyc` give.
     #[test]
-    #[ignore = "red until owner ruling 76.5, the text after the installed path's space is read as arguments, so a spyc in a folder whose name begins with it matches"]
     fn a_session_whose_spyc_path_continues_the_installed_one_after_a_space_runs_another() {
-        let here = Path::new("/x/spyc");
-        assert!(!runs_from("/x/spyc 2/spyc", here));
-        assert!(!runs_from("/x/spyc 2/spyc --handed-over-by 4242", here));
+        let (_dir, made) = files(&["x/spyc", "x/spyc 2/spyc"]);
+        assert!(!same_file(&made[1], &made[0]));
     }
 
     /// An installed spyc at `versions/1/spyc` and a link to it at
@@ -1994,33 +1976,81 @@ mod tests {
     /// A session's spyc started through the link, and `spyc attach` run
     /// from the file it names: one install.
     #[test]
-    #[ignore = "red until owner ruling 76.5, runs_from compares text, so a link and the file it names are two installs"]
     fn a_session_started_through_a_link_runs_the_spyc_it_names() {
         let (_dir, link, target) = installed_behind_a_link();
-        let program = format!("{} --handed-over-by 4242", link.display());
-        assert!(runs_from(&program, &target));
+        assert!(same_file(&link, &target));
     }
 
     /// A session's spyc started from the file, and `spyc attach` run
     /// through the link to it: one install.
     #[test]
-    #[ignore = "red until owner ruling 76.5, runs_from compares text, so a link and the file it names are two installs"]
     fn a_session_started_from_the_file_a_link_names_runs_the_spyc_behind_the_link() {
         let (_dir, link, target) = installed_behind_a_link();
-        let program = format!("{} --handed-over-by 4242", target.display());
-        assert!(runs_from(&program, &link));
+        assert!(same_file(&target, &link));
+    }
+
+    /// Owner ruling 77: a link into a versioned folder, `bin/spyc` naming
+    /// `versions/2.4.0/spyc`, moved to `versions/3.0.0/spyc` by the next
+    /// install. A session's spyc started through the link runs from the
+    /// link's path, as macOS's `current_exe` keeps it: that path is the new
+    /// file now, the one `spyc attach` runs, so the session is behind and is
+    /// offered the upgrade. One whose path was read with the link followed,
+    /// as Linux reads `/proc/self/exe`, runs from `versions/2.4.0/spyc`,
+    /// which the install left as it was: another file than `spyc attach`'s,
+    /// and no newer one there, so it is offered nothing (its own stamp, in
+    /// `app::detach`'s tests, finds nothing newer either).
+    #[test]
+    fn a_link_into_a_versioned_folder_moved_to_the_next_version() {
+        let (dir, made) = files(&["versions/2.4.0/spyc", "versions/3.0.0/spyc"]);
+        let (old, new) = (&made[0], &made[1]);
+        let link = dir.path().join("bin/spyc");
+        std::fs::create_dir(dir.path().join("bin")).unwrap();
+        std::os::unix::fs::symlink(old, &link).unwrap();
+        let followed = std::fs::canonicalize(&link).unwrap();
+        assert!(same_file(&link, old), "premise: the link names 2.4.0");
+
+        let moved = dir.path().join("bin/spyc.new");
+        std::os::unix::fs::symlink(new, &moved).unwrap();
+        std::fs::rename(&moved, &link).unwrap();
+
+        // `spyc attach` run through the link: its own path kept (macOS) or
+        // followed (Linux).
+        for here in [&link, new] {
+            assert!(
+                same_file(&link, here),
+                "started through the link: {}",
+                here.display()
+            );
+            assert!(
+                !same_file(&followed, here),
+                "started from 2.4.0's file: {}",
+                here.display()
+            );
+        }
     }
 
     /// Two paths that differ only in bytes that aren't UTF-8, each shown with
-    /// U+FFFD in their place.
+    /// U+FFFD in their place, are two files. Owner ruling 77: such a path
+    /// isn't sent at all (`mcp::behind`), so a session's spyc that runs from
+    /// one is offered nothing; and they are compared as files, never as shown.
+    /// Made where the file system takes such names (Linux; macOS's APFS
+    /// refuses them, so no spyc runs from one there).
     #[test]
-    #[ignore = "red until owner ruling 76.5, a path that isn't UTF-8 is compared as shown, and two such paths can show alike"]
     fn a_session_whose_spyc_path_differs_in_bytes_that_arent_utf8_runs_another() {
         use std::os::unix::ffi::OsStrExt as _;
-        let here = Path::new(std::ffi::OsStr::from_bytes(b"/x/\xfe/spyc"));
-        let started = Path::new(std::ffi::OsStr::from_bytes(b"/x/\xff/spyc"));
-        let program = format!("{} --handed-over-by 4242", started.display());
-        assert!(!runs_from(&program, here));
+        let dir = tempfile::tempdir().unwrap();
+        let here = dir.path().join(std::ffi::OsStr::from_bytes(b"\xfe"));
+        let started = dir.path().join(std::ffi::OsStr::from_bytes(b"\xff"));
+        assert_eq!(
+            here.display().to_string(),
+            started.display().to_string(),
+            "premise: the two show alike"
+        );
+        let made = std::fs::write(&here, b"").is_ok() && std::fs::write(&started, b"").is_ok();
+        assert!(!same_file(&started, &here), "made: {made}");
+        if made {
+            assert!(same_file(&here, &here));
+        }
     }
 
     /// The installed spyc as `spyc attach` finds it in a test: the test's
@@ -2053,7 +2083,6 @@ mod tests {
     /// running from the installed spyc's file by another path (a link to
     /// it), is offered the upgrade, whatever its jar's command line says.
     #[test]
-    #[ignore = "red until owner ruling 77, spyc attach goes by the session jar's command line, not the path its spyc answers"]
     fn a_session_whose_spyc_answers_the_installed_file_by_a_link_is_offered_the_upgrade() {
         let here = installed_here();
         let dir = tempfile::tempdir().unwrap();
@@ -2075,7 +2104,6 @@ mod tests {
     /// spyc: a spyc that can't say where it runs from, as one whose path
     /// isn't UTF-8 can't, can't be told to run from here.
     #[test]
-    #[ignore = "red until owner ruling 77, spyc attach goes by the session jar's command line, not the path its spyc answers"]
     fn a_session_whose_spyc_answers_no_path_is_offered_nothing() {
         let here = installed_here();
         let program = format!("{} --handed-over-by 4242", here.display());
@@ -2091,7 +2119,6 @@ mod tests {
     /// another file is offered nothing, though its jar's command line runs
     /// the installed spyc.
     #[test]
-    #[ignore = "red until owner ruling 77, spyc attach goes by the session jar's command line, not the path its spyc answers"]
     fn a_session_whose_spyc_answers_another_file_is_offered_nothing() {
         let here = installed_here();
         let dir = tempfile::tempdir().unwrap();
@@ -2107,7 +2134,6 @@ mod tests {
     /// its start came before that file was written: pid 1 started before
     /// the test binary was built.
     #[test]
-    #[ignore = "red until owner ruling 77, a spyc that predates the question is judged by its start time"]
     fn a_session_whose_spyc_predates_the_question_is_offered_nothing() {
         let here = installed_here();
         let program = format!("{} --handed-over-by 4242", here.display());
@@ -2134,13 +2160,6 @@ mod tests {
         let answer = serde_json::json!({ "behind": false, "path": here.to_str().unwrap() });
         let program = here.display().to_string();
         assert_eq!(offered(999_023, Some(&program), answer), None);
-    }
-
-    #[test]
-    fn a_file_replaced_after_the_start_is_an_install_not_taken() {
-        assert!(replaced_since(1_000, 1_100));
-        assert!(!replaced_since(1_000, 900));
-        assert!(!replaced_since(1_000, 1_001), "within the start's rounding");
     }
 
     #[test]

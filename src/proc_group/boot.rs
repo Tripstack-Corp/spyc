@@ -26,11 +26,9 @@
 //! on stderr (`:stderr`).
 //!
 //! What a step still moves: a start saved by an older spyc, which counted
-//! from `btime` as it read then, until that boot ends; `spyc attach`'s
-//! `replaced_since`, which compares a start with a file's modification
-//! time; and, on macOS, `kern.boottime`, so `left_of`'s boot check for a
-//! program already gone can read a step forward past its start as a boot
-//! after it.
+//! from `btime` as it read then, until that boot ends; and, on macOS,
+//! `kern.boottime`, so `left_of`'s boot check for a program already gone
+//! can read a step forward past its start as a boot after it.
 
 use std::path::Path;
 
