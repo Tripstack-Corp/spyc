@@ -1,7 +1,7 @@
 //! Keys for a program that asks for the kitty keyboard protocol (#1176): which
 //! process group owns the flags in force, and whether a key goes to the
-//! program by them or the legacy way. ARCHITECTURE.md → "Keys for a program
-//! that asks for the kitty keyboard protocol".
+//! program by them or the legacy way.
+//! ARCHITECTURE.md → "Keys for a program that asks for the kitty keyboard protocol".
 
 use super::{Pane, engine};
 
