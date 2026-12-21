@@ -13,10 +13,14 @@
 //! take-over, and when that spyc hands its session on (`^d`, `:upgrade`),
 //! the spyc that takes the session takes the jar back: neither its look nor
 //! that of a spyc started afterwards offers it.
+//!
+//! #2340: the spyc that kept the jar has saved its session, naming it, by
+//! the time its restore says it kept it, so a spyc started at once finds the
+//! jar listed by a running spyc's session.
 
 use super::detach_window::{
-    LOOKED, Stopped, crashed_plain, hold, listed, made_elsewhere, ownerless, signal, spyc_r_picks,
-    spyc_r_row_in,
+    LOOKED, Stopped, crashed_plain, hold, jars_kept_unopened_by, listed, made_elsewhere, ownerless,
+    signal, spyc_r_picks, spyc_r_row_in,
 };
 use super::*;
 
@@ -427,4 +431,121 @@ fn a_picks_kept_jar_stays_kept_across_spycs_and_an_upgrade() {
 #[test]
 fn a_take_overs_kept_jar_stays_kept_across_spycs_and_an_upgrade() {
     a_kept_jar_stays_kept_across_spycs_and_a_handover(true, By::Upgrade);
+}
+
+/// The point a spyc's debounced autosave stands at before it writes.
+const AUTOSAVE: &str = "autosave";
+
+/// A pause point's FIFO in [`pauses`], held open to read and write by the
+/// test: a spyc that reaches the point opens it at once and waits there for
+/// the byte [`Held::go`] writes, whenever it comes there, and one that
+/// never does waits for nothing.
+struct Held(std::fs::File);
+
+impl Held {
+    fn at(world: &World, point: &str) -> Self {
+        let dir = pauses(world);
+        std::fs::create_dir_all(&dir).unwrap();
+        let fifo = dir.join(point);
+        let made = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .fork_status()
+            .unwrap();
+        assert!(made.success(), "mkfifo {}", fifo.display());
+        let end = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&fifo)
+            .unwrap_or_else(|e| panic!("open {}: {e}", fifo.display()));
+        Self(end)
+    }
+
+    /// Let the spyc at the point, or the one that comes to it, go on.
+    fn go(&mut self) {
+        use std::io::Write as _;
+        self.0.write_all(b"!").expect("the pause point's byte");
+    }
+}
+
+/// A `-r` spyc in home `home`, logging its look (`SPYC_DEBUG`), whose
+/// debounced autosave stands before it writes until the test lets it go
+/// ([`Held`] at [`AUTOSAVE`]).
+fn spyc_r_saving_late(world: &World, home: &str) -> Spyc {
+    let home = world.home(home, 0);
+    let pauses = pauses(world);
+    Spyc::start_with(
+        world,
+        Path::new(env!("CARGO_BIN_EXE_spyc")),
+        (&home, &world.root),
+        &["-r"],
+        &[
+            ("SPYC_DEBUG", "1"),
+            ("SPYC_PAUSE", AUTOSAVE),
+            ("SPYC_PAUSE_DIR", pauses.to_str().unwrap()),
+        ],
+    )
+}
+
+/// #2340: a crashed spyc's session, the jar of its first tab stopped, which
+/// a `-r` spyc (K) restores by its pick, keeping the stopped jar for a later
+/// restore. K's debounced autosave stands held before it writes, so only a
+/// save the restore itself makes is on disk: once K says it kept the jar,
+/// K's saved session lists it, its tab unopened. Then the jar answers again
+/// and a spyc started at that point finds it listed by K's session, asks K,
+/// and offers nothing; the program runs on.
+#[test]
+fn a_picks_kept_jar_is_saved_by_the_time_the_restore_says_so() {
+    let _turn = Turn::take();
+    let (world, name, jars) = crashed_plain();
+    let program = answered_pid(&jars[0], "program_pid");
+    let mut autosave = Held::at(&world, AUTOSAVE);
+    let stopped = Stopped::jars(&jars[..1]);
+    let k = spyc_r_saving_late(&world, "hd");
+    let number = listed(&k, &name);
+    let asked = k.text().len();
+    let after = |k: &Spyc| squeezed(k.text().get(asked..).unwrap_or_default());
+    k.type_keys(&[number]);
+    eventually(
+        "K says it kept the jar that didn't answer for a later restore",
+        || after(&k).contains("keptsavedforalaterrestore"),
+        || k.tail(),
+    );
+    let unopened = jars_kept_unopened_by(&world, k.pid());
+    assert!(
+        unopened.contains(&jars[0]),
+        "K's restore said it kept {} for a later restore before any save of K's listed it: \
+         until one does, a look in another spyc finds the jar in no running spyc's session \
+         and offers it, and d then Y there ends its program; K's saves keep unopened \
+         {unopened:?}; {}",
+        jars[0].display(),
+        k.tail()
+    );
+    autosave.go();
+    drop(stopped);
+    eventually(
+        "the kept jar answers again",
+        || described(&jars[0], "pid").is_some(),
+        String::new,
+    );
+    assert!(
+        ownerless(&jars[0]),
+        "premise: the kept jar has no owner; {}",
+        k.tail()
+    );
+    looks_landed(&world, 1, &k);
+    let c = another_spyc(&world, "hc", "gamma");
+    let said = looks_landed(&world, 2, &c);
+    assert!(
+        said.iter().all(|l| *l == format!("{LOOKED}0")),
+        "a spyc started once K said it kept the jar offered it, which d then Y there would \
+         end: {said:?}; {}",
+        c.tail()
+    );
+    assert!(
+        !squeezed(&c.text()).contains("nospycowns"),
+        "the spyc started then offered jars no spyc owns: {}",
+        c.tail()
+    );
+    assert!(alive(program), "the kept jar's program was ended");
+    drop(c);
 }

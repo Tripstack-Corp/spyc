@@ -1831,10 +1831,18 @@ setting alike: nothing decides what a build does by its version
   spyc's saves list the jar with no new saved field: the look of a spyc
   started meanwhile finds it named by a running spyc's session and asks that
   spyc, as for any such jar (#2326), and a handover's save gives the tab to
-  the session's taker, whose restore takes the jar back (#2325). Until that
-  spyc's first save after the restore, a look elsewhere finds the jar in no
-  running spyc's session. Once that spyc has gone, a later `spyc -r` of
-  either record takes the jar back.
+  the session's taker, whose restore takes the jar back (#2325). A restore
+  that keeps such a tab saves the session at once, through the autosave's
+  own save and in the same loop step, before it sets the flash that says it
+  kept the jar, and so before that spyc draws it or answers any look's
+  `spyc/holds` (#2340). Until then only the crashed spyc's record names
+  the jar, so a look elsewhere offers it if it answers: the window left runs
+  from the restore's ask that found the jar silent to that save, which is
+  the hop of the asks' result to the loop (none when the restore asks on the
+  loop) and the restore's work before its save. No debounce or clock widens
+  it. A restore that keeps nothing leaves its save to the autosave, as
+  before. Once that spyc has gone, a later `spyc -r` of either record takes
+  the jar back.
 - **A session a handover gives is its taker's at once** (#2037). `^d` and
   `:upgrade` start, or keep, the session jar going by the session's name
   before they let any jar go, and its lock is held while its spyc runs. So
