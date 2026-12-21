@@ -98,7 +98,12 @@ class SpycVtSysVersionMoves(unittest.TestCase):
 
     def test_a_crate_that_changed_since_the_last_release_has_a_new_version(self):
         tag = last_release(git("tag", "-l", "v*").split())
-        self.assertIsNotNone(tag, "no release tag in this checkout: fetch them (`git fetch --tags`)")
+        self.assertIsNotNone(
+            tag,
+            "no release tag in this checkout, so there is nothing to compare spyc-vt-sys with. "
+            "Fetch the tags, then run this again: `git fetch --tags origin`; in a clone "
+            "without that remote, `git fetch <a clone that has them> 'refs/tags/v*:refs/tags/v*'`",
+        )
         then = manifest_at(tag)
         if then is None:
             return  # the crate is newer than the release, so nothing of it was published then
