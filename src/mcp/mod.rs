@@ -172,12 +172,25 @@ pub fn ask_shutdown(pid: i32, token: &[u8]) -> anyhow::Result<()> {
 /// `spyc/behind` from what the loop publishes (`behind`).
 const SHUTDOWN_ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// Whether the spyc of `pid` finds a newer spyc installed where it runs from,
-/// as `:upgrade` would. `Ok(None)` when it can't say, a spyc that predates
-/// the question; an error when none answers, saying why: its socket not
-/// reached, or [`NoAnswer`], which its socket thread's word that the loop
-/// didn't answer is too, never a spyc that predates the question (#1991).
-pub fn ask_behind(pid: u32) -> anyhow::Result<Option<bool>> {
+/// A spyc's answer to `spyc/behind` (owner ruling 77).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Behind {
+    /// Whether it finds a newer spyc installed where it runs from, as
+    /// `:upgrade` would.
+    pub behind: bool,
+    /// The path it runs from, as it read it at its start: compared, never
+    /// run.
+    pub runs_from: PathBuf,
+}
+
+/// The answer of the spyc of `pid` to whether a newer spyc is installed
+/// where it runs from, and that path. `Ok(None)` when it can't say: a spyc
+/// that predates the question, or whose answer names no path (one that
+/// predates the path, or runs from a path that isn't UTF-8). An error when
+/// none answers, saying why: its socket not reached, or [`NoAnswer`], which
+/// its socket thread's word that the loop didn't answer is too, never a spyc
+/// that predates the question (#1991).
+pub fn ask_behind(pid: u32) -> anyhow::Result<Option<Behind>> {
     use anyhow::Context as _;
     let sock = socket_path_for(pid).context("no state directory for spyc's socket")?;
     let reply = request(&sock, protocol::BEHIND_METHOD, &serde_json::Value::Null)?;
@@ -187,7 +200,14 @@ pub fn ask_behind(pid: u32) -> anyhow::Result<Option<bool>> {
             .unwrap_or("its loop didn't answer");
         return Err(anyhow::anyhow!("{why}")).context(NoAnswer(protocol::BEHIND_METHOD.to_owned()));
     }
-    Ok(reply["result"]["behind"].as_bool())
+    let answer = &reply["result"];
+    Ok(answer["behind"]
+        .as_bool()
+        .zip(answer["path"].as_str())
+        .map(|(behind, path)| Behind {
+            behind,
+            runs_from: PathBuf::from(path),
+        }))
 }
 
 /// Whether the running spyc of `pid` holds each of the jars at `sockets`,

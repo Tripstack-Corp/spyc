@@ -30,14 +30,14 @@ pub(super) fn waited_for_restart(socket: &Path) -> anyhow::Result<bool> {
 /// between images (#1991), have lost its socket (#2052), or have a loop
 /// that answers nothing, which nothing here tells apart. Waited for up to
 /// [`UPGRADE_WAIT`], saying so, however it stays out of reach. `Ok(None)`
-/// when it can't say, or its jar no longer runs it, the session's end for
+/// when it can't say (`mcp::ask_behind`), or its jar no longer runs it, the session's end for
 /// the attach to find. An error when the wait runs out: the clock bounds the
 /// wait and decides nothing, so nothing attaches.
 pub(super) fn after_restart(
     socket: &Path,
     pid: u32,
     mut how: OutOfReach,
-) -> anyhow::Result<Option<bool>> {
+) -> anyhow::Result<Option<crate::mcp::Behind>> {
     eprintln!("spyc: the session's spyc {how}, and may be restarting: waiting for it");
     // The deadline is read after each look, so an attach stopped past it
     // still looks once before it ends.

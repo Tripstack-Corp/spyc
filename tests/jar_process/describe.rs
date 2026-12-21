@@ -231,11 +231,8 @@ fn every_describe_key_spyc_reads_keeps_its_grammar() {
         Some(std::process::id().to_string().as_str()),
         "the owner's pid, in decimal: {fields:?}"
     );
-    assert_eq!(
-        pair(&fields, "program"),
-        Some(argv.join(" ").as_str()),
-        "the program's arguments, joined by single spaces: {fields:?}"
-    );
+    // `program` isn't pinned: its value is for people to read, and spyc
+    // decides nothing by it (owner ruling 77).
     assert_eq!(
         pair(&fields, "program_pid"),
         Some(program.to_string().as_str()),

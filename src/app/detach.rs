@@ -1389,6 +1389,30 @@ mod tests {
         assert!(then.replaced_by(&BinaryStamp::of(&path).unwrap()));
     }
 
+    /// Owner ruling 77: a link into a versioned folder moved to the next
+    /// version's file. A spyc that runs from the link's path finds a new
+    /// install there; one that runs from the old version's file finds none,
+    /// the install having left that file as it was.
+    #[test]
+    fn a_link_moved_to_the_next_version_is_an_install_only_at_the_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("2.4.0/spyc");
+        let new = dir.path().join("3.0.0/spyc");
+        for (path, text) in [(&old, "2.4.0"), (&new, "3.0.0")] {
+            std::fs::create_dir(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let link = dir.path().join("spyc");
+        std::os::unix::fs::symlink(&old, &link).unwrap();
+        let at_link = BinaryStamp::of(&link).unwrap();
+        let at_old = BinaryStamp::of(&old).unwrap();
+        let moved = dir.path().join("spyc.new");
+        std::os::unix::fs::symlink(&new, &moved).unwrap();
+        std::fs::rename(&moved, &link).unwrap();
+        assert!(at_link.replaced_by(&BinaryStamp::of(&link).unwrap()));
+        assert!(!at_old.replaced_by(&BinaryStamp::of(&old).unwrap()));
+    }
+
     /// #1424: a `!` capture running outside a jar would end with spyc, as a
     /// tab would: `^d` is refused while one runs.
     #[test]
