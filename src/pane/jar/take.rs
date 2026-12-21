@@ -29,6 +29,7 @@ use spyc_jar::proto::{Msg, Role, reason};
 
 use super::confirmed::confirmed;
 use super::link::{self, Watch};
+use super::owner_word::{self, Read, Spyc};
 use super::place::{SocketState, socket_state};
 use super::{
     ADOPT_WAIT, Adoption, JarProcess, Jarred, Place, ReplayGate, Resume, Spec, choose, connect,
@@ -184,13 +185,52 @@ pub(super) enum Holder {
 pub(super) const OWNER_SPYC: &str = "owner_spyc";
 
 /// This spyc as it names itself to each jar it takes (`owner_spyc`):
-/// `PID@HOST`. Over an ssh forward the jar's peer is sshd, so the pid the
-/// jar gives for its owner names no spyc. The pid stays across an
-/// `:upgrade` in place, an `exec`, as a jar's lease on a connection that
-/// `exec` closed does until the jar sees it gone.
+/// `PID#INSTANCE@HOST` ([`super::owner_word`]), its instance
+/// [`own_instance`]. Over an ssh forward the jar's peer is sshd, so the pid
+/// the jar gives for its owner names no spyc; and two spycs with one pid on
+/// one host are two owners by their instance (owner ruling 77). The pid and
+/// the instance stay across an `:upgrade` in place, an `exec`, as a jar's
+/// lease on a connection that `exec` closed does until the jar sees it gone.
 pub(super) fn own_spyc() -> &'static str {
     static OWN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    OWN.get_or_init(|| format!("{}@{}", std::process::id(), own_host()))
+    OWN.get_or_init(|| me().word())
+}
+
+/// This spyc, as its word names it.
+fn me() -> Spyc<'static> {
+    Spyc {
+        pid: std::process::id(),
+        instance: own_instance(),
+        host: own_host(),
+    }
+}
+
+/// This spyc's instance: the instance of the session jar it runs in, which
+/// it reads as it links to that jar ([`in_own_jar`]) and which an
+/// `:upgrade` in place, an `exec` in that same jar, reads again; else, for a
+/// plain spyc, whose `:upgrade` is a `^d`'s handover to another process,
+/// one drawn at random for this process.
+fn own_instance() -> u64 {
+    *OWN_INSTANCE.get_or_init(|| {
+        use std::hash::{BuildHasher, Hasher};
+        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+        h.write_u32(std::process::id());
+        h.finish()
+    })
+}
+
+static OWN_INSTANCE: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+
+/// This spyc runs in the session jar whose instance is `instance`, as that
+/// jar describes itself (`instance`, in hex): spyc's own from here.
+pub(super) fn in_own_jar(instance: &str) {
+    match u64::from_str_radix(instance, 16) {
+        Ok(read) if OWN_INSTANCE.set(read).is_ok() || OWN_INSTANCE.get() == Some(&read) => {}
+        Ok(read) => crate::spyc_debug!(
+            "own jar: its instance {read:016x} came after this spyc named itself by another"
+        ),
+        Err(e) => crate::spyc_debug!("own jar: its instance {instance:?} isn't hex: {e}"),
+    }
 }
 
 /// This host's name as this spyc first read it, the host of its word: a
@@ -224,10 +264,14 @@ thread_local! {
 
 /// Who owns the jar at `socket`; `None` when it doesn't answer.
 pub(super) fn holder(socket: &Path) -> Option<Holder> {
-    let fields = match super::place::describe(socket) {
-        Ok(fields) => fields,
-        Err(e) => return spyc_jar::client::met_in(&e).map(Holder::Met),
-    };
+    match super::place::describe(socket) {
+        Ok(fields) => Some(holder_in(&fields)),
+        Err(e) => spyc_jar::client::met_in(&e).map(Holder::Met),
+    }
+}
+
+/// Who owns a jar that describes itself as `fields`.
+fn holder_in(fields: &[(String, String)]) -> Holder {
     let field = |key: &str| {
         fields
             .iter()
@@ -235,15 +279,15 @@ pub(super) fn holder(socket: &Path) -> Option<Holder> {
             .map(|(_, v)| v.as_str())
     };
     if !field("owner").is_some_and(|o| o.starts_with("connected")) {
-        return Some(Holder::Nobody);
+        return Holder::Nobody;
     }
     // A jar from before #2182 keeps `owner_spyc` once its owner has gone,
     // so only a jar that describes itself by #2182's keys is taken at it.
     let forgets = SINCE_OWNER_SPYC.iter().all(|key| field(key).is_some());
-    Some(holder_by(
+    holder_by(
         field(OWNER_SPYC).filter(|s| forgets && !s.is_empty()),
         field("owner_pid").and_then(|p| p.parse::<u32>().ok()),
-    ))
+    )
 }
 
 /// The keys a jar describes itself by since it forgets `owner_spyc` with
@@ -258,11 +302,16 @@ const SINCE_OWNER_SPYC: [&str; 4] = [
 /// Who owns a jar whose owner is connected: by that owner's own word,
 /// `owner_spyc`, when it gave one (#2182), else by the pid the jar gives
 /// for it. A spyc on another host is never this one, nor one this spyc took
-/// a session from.
+/// a session from; nor is one with this pid on this host but another
+/// instance this one (owner ruling 77).
 fn holder_by(owner_spyc: Option<&str>, owner_pid: Option<u32>) -> Holder {
-    let pid = match owner_spyc.map(|s| s.split_once('@')) {
-        Some(Some((pid, host))) if host == own_host() => pid.parse::<u32>().ok(),
-        Some(_) => return Holder::Other(None),
+    let pid = match owner_spyc.map(|word| owner_word::read(word, me())) {
+        Some(Read::Me) => return Holder::This,
+        Some(Read::Elsewhere) => return Holder::Other(None),
+        Some(Read::Another(Some(p))) if p == std::process::id() => {
+            return Holder::Other(Some(p));
+        }
+        Some(Read::Another(pid)) => pid,
         None => owner_pid,
     };
     match pid {
@@ -711,22 +760,16 @@ impl std::error::Error for NoToken {}
 pub struct OtherSpyc(pub Option<u32>);
 
 /// Another spyc that owns the jar at `socket`, as the jar says within
-/// `wait`; `None` when the jar names this spyc, no one, an owner it gives
-/// no pid for, or doesn't answer in time.
+/// `wait`, read as a take-back reads it ([`holder_in`]); `None` when the
+/// jar names this spyc, no one, an owner it gives no pid for, or doesn't
+/// answer in time.
 pub fn owned_elsewhere_now(socket: &Path, wait: Duration) -> Option<OtherSpyc> {
     let fields = spyc_jar::client::describe_within(socket, wait).ok()?;
-    let field = |key: &str| {
-        fields
-            .iter()
-            .find(|(k, _)| k == key)
-            .map(|(_, v)| v.as_str())
-    };
-    if !field("owner").is_some_and(|o| o.starts_with("connected")) {
-        return None;
+    match holder_in(&fields) {
+        Holder::Other(pid) => Some(OtherSpyc(pid)),
+        Holder::Predecessor(pid) => Some(OtherSpyc(Some(pid))),
+        Holder::This | Holder::Unnamed | Holder::Nobody | Holder::Met(_) => None,
     }
-    // An owner the jar names no pid for can't be told from this spyc's.
-    let pid = field("owner_pid").and_then(|p| p.parse::<u32>().ok())?;
-    (pid != std::process::id()).then_some(OtherSpyc(Some(pid)))
 }
 
 /// A jar that welcomed this spyc as its owner, taken: its snapshot chosen
