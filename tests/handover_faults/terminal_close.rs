@@ -67,11 +67,10 @@ fn a_closed_terminal_is_a_crash_not_a_quit_and_leaves_every_jar_running() {
 }
 
 /// An idle spyc, its terminal closed with no `SIGHUP` and nothing to draw,
-/// ends as a lost terminal does: on its own, never a crash. On macOS a
-/// closed terminal reads as an end of file, which crossterm reads again for
-/// ever rather than report, so there spyc spun at full CPU and never ended
-/// (#2242).
-#[cfg(target_os = "macos")]
+/// ends as a lost terminal does: on its own, never a crash. On macOS and on
+/// Linux a closed terminal reads as an end of file, which crossterm reads
+/// again for ever rather than report, so there spyc spun at full CPU and
+/// never ended (#2242).
 #[test]
 fn an_idle_spyc_ends_when_its_terminal_closes_with_nothing_to_draw() {
     let _turn = Turn::take();
@@ -154,7 +153,7 @@ fn an_idle_spyc_whose_terminal_closes_leaves_every_jar_running() {
 }
 
 /// The CPU time `pid` has used, as `ps` gives it.
-#[cfg(target_os = "macos")]
+#[cfg(not(target_os = "linux"))]
 fn cpu_time(pid: i32) -> String {
     let out = std::process::Command::new("ps")
         .args(["-o", "time=", "-p", &pid.to_string()])
@@ -163,12 +162,30 @@ fn cpu_time(pid: i32) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 
+/// The CPU time `pid` has used, in clock ticks, as `/proc` gives it.
+#[cfg(target_os = "linux")]
+fn cpu_time(pid: i32) -> String {
+    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+        return "unknown, as it has ended".to_string();
+    };
+    // After the command's closing parenthesis, `utime` and `stime`, fields
+    // 14 and 15, are the 12th and 13th.
+    let rest = stat.rsplit_once(')').map_or("", |(_, rest)| rest);
+    let ticks: u64 = rest
+        .split_whitespace()
+        .skip(11)
+        .take(2)
+        .filter_map(|n| n.parse::<u64>().ok())
+        .sum();
+    format!("{ticks} ticks")
+}
+
 /// Wait for `a`, its terminal closed, to exit, spyc (`pid`) and its shell
 /// both, adding a file to `dir`, the folder it shows, at each look, so that
 /// it draws: a closed terminal reads as an end of file, on Linux as on
 /// macOS, which crossterm never reports, and spyc learns of the close from
-/// the frame its terminal refuses, or on macOS from its watch of the
-/// terminal (#2242), whichever comes first. The files only bring frames; the
+/// the frame its terminal refuses, or from its watch of the terminal
+/// (#2242), whichever comes first. The files only bring frames; the
 /// exit is the wait's answer.
 fn exit_drawing(a: &mut Spyc, pid: i32, dir: &Path) -> portable_pty::ExitStatus {
     let drawn = std::cell::Cell::new(0);
