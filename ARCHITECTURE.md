@@ -3726,10 +3726,7 @@ needs an `unsafe` sysctl), so `left_of`'s boot check there still reads
 forward past its start reads as a boot after it, and the look counts
 nothing it left; a program that still runs as saved passes it. macOS's
 stored start is the wall clock at the fork, so a step back between a
-program's fork and a survivor's can misorder them past the slack. A step
-also still moves what `spyc attach`'s `replaced_since` compares, a start
-with a file's modification time, so it can ask an older spyc for an upgrade
-that wasn't due.
+program's fork and a survivor's can misorder them past the slack.
 
 <!-- SPYC-TRAP: restore-skips-held-conversations -->
 ### A restore never resumes into a conversation another spyc runs
