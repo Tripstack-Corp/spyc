@@ -416,6 +416,8 @@ const IN_FLIGHT_AT_MOST: std::time::Duration = std::time::Duration::from_secs(2)
 /// fork, until [`ForkInFlight::release`] or [`IN_FLIGHT_AT_MOST`].
 struct ForkInFlight {
     go: std::os::unix::net::UnixStream,
+    /// Where the process says `f` once forked and `e` as it goes to exec.
+    said: std::os::unix::net::UnixStream,
     thread: std::thread::JoinHandle<std::io::Result<Child>>,
 }
 
@@ -450,6 +452,7 @@ impl ForkInFlight {
                         rustix::event::PollFlags::IN,
                     )];
                     let _ = rustix::event::poll(&mut fds, Some(&at_most));
+                    let _ = rustix::io::write(said, b"e");
                     Ok(())
                 });
             }
@@ -461,7 +464,26 @@ impl ForkInFlight {
         (&ready_read)
             .read_exact(&mut forked)
             .expect("the process in flight forked");
-        Self { go, thread }
+        Self {
+            go,
+            said: ready_read,
+            thread,
+        }
+    }
+
+    /// Whether the process has left its hold for its exec, asked without
+    /// waiting.
+    fn gone_to_exec(&self) -> bool {
+        self.said
+            .set_nonblocking(true)
+            .expect("ask the process in flight without waiting");
+        let mut said = [0u8];
+        match (&self.said).read(&mut said) {
+            Ok(1) => said == *b"e",
+            Ok(_) => false,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => false,
+            Err(e) => panic!("ask the process in flight: {e}"),
+        }
     }
 
     /// Let the process exec, and wait for its end.
@@ -491,6 +513,8 @@ fn reader_gone_exits_1(fork_across: bool) {
     // Pipes that no process another thread starts can keep (#2337).
     let (reader, writer) = fork_lock::pipe_unforked().expect("a pipe for its line");
     let (mut stderr, errors_writer) = fork_lock::pipe_unforked().expect("a pipe for its errors");
+    // A writer of the line's pipe, which learns when its last reader goes.
+    let line = writer.try_clone().expect("a second writer for the line");
     let mut command = Command::new(binary);
     test_jars::tie(&mut command);
     let mut started = command
@@ -516,6 +540,18 @@ fn reader_gone_exits_1(fork_across: bool) {
     // while no process forks: one another thread forks holds a copy until it
     // execs, and the line would find that reader (#2337).
     fork_lock::close_unforked(reader);
+    if let Some(in_flight) = &in_flight {
+        assert!(
+            in_flight.gone_to_exec(),
+            "the reader closed while a process another thread started had yet to exec"
+        );
+    }
+    // A process that execs still holds the reader a moment after its start
+    // returns on macOS (see `close_unforked`), so the jar goes on only once
+    // a write finds no reader at all.
+    eventually("every copy of the start's reader to close", || {
+        rustix::io::write(&line, b"-") == Err(rustix::io::Errno::PIPE)
+    });
     drop(held);
     let mut errors = String::new();
     let _ = stderr.read_to_string(&mut errors);

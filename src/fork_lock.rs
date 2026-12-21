@@ -153,6 +153,13 @@ pub fn write_program(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> io::
 
 /// Close `held`, a descriptor a process forked meanwhile would keep open
 /// until it execs, while no process forks.
+///
+/// Its last copy may still close a moment after this returns, on macOS. A
+/// process that execs there closes its close-on-exec descriptors one at a
+/// time, the highest first, and std's start returns, freeing the lock, once
+/// the exec has closed std's own pipe, which is newer than `held`. A test
+/// that needs `held` gone at every end waits for that, as the pipe's last
+/// writer does: its write fails with `EPIPE` (#2337).
 #[cfg(test)]
 pub fn close_unforked<T>(held: T) {
     writing(|| drop(held));
