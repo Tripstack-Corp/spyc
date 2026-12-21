@@ -411,7 +411,7 @@ fn handle_initialize(
     }
     // A 3.0.0 proxy asks for 2024-11-05 when it follows its jar here, and
     // waits on the budgets in `_meta`:
-    // ARCHITECTURE.md → "What a running proxy relies on from a later spyc".
+    // docs/architecture/mcp.md → "What a running proxy relies on from a later spyc".
     send_result(
         w,
         id,
