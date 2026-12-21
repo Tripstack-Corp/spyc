@@ -676,9 +676,9 @@ to upgrade to whatever came after (R33). Nothing else has to stay.
   | 2 | the jar has an owner |
   | 3 | no version this jar speaks |
   | 4 | not for this connection's role |
-  | 5 | an upgrade can't start or finish now (one is under way, no safe point was reached, the new binary didn't answer in time, or the machine couldn't copy or start it now); worth asking again |
-  | 6 | the new binary is missing or rejected the handover; the jar runs on |
-  | 7 | the upgrade failed after the new binary accepted: the jar runs on, or, when the new image took over and couldn't resume, holds its program and serves nothing else |
+  | 5 | an upgrade can't start or finish now (one is under way, no safe point was reached, the new binary didn't answer in time, the machine couldn't copy or start it now, or a signal other than a crash's ended its validator or holder); worth asking again |
+  | 6 | the new binary is missing or rejected the handover, its validator's crash (`SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGABRT`, `SIGFPE`, `SIGSYS` or `SIGTRAP`) among them; the jar runs on |
+  | 7 | the upgrade failed after the new binary accepted, its holder's crash among them: the jar runs on, or, when the new image took over and couldn't resume, holds its program and serves nothing else |
   | 8 | invalid: no `hello` first, a value out of range, or a kind a client doesn't send |
   | 9 | a signal for a program that has ended, with nothing left on its terminal |
 
@@ -717,9 +717,11 @@ to upgrade to whatever came after (R33). Nothing else has to stay.
     fields, each after a space; a version-1 jar matches the prefix and the
     first two fields and ignores the rest. Exiting 0 without the line, or with
     values that aren't the blob's, is a refusal (reason 6), as is a non-zero
-    exit. Running out of time is not, a proof line not there by the deadline
-    included: the upgrade is busy (reason 5), since a loaded machine defers
-    an upgrade and never fails a good binary. Whatever the answer, the
+    exit, and a crash: an end by `SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGABRT`,
+    `SIGFPE`, `SIGSYS` or `SIGTRAP`. Running out of time is not, a proof line
+    not there by the deadline included, nor is an end by any other signal,
+    named or not: the upgrade is busy (reason 5), since a loaded machine
+    defers an upgrade and never fails a good binary. Whatever the answer, the
     validator's process group is ended with it.
     **What the proof covers:** it refuses a binary that isn't a jar, and one
     that stops parsing partway. It doesn't refuse a jar that validates and
@@ -739,8 +741,10 @@ to upgrade to whatever came after (R33). Nothing else has to stay.
     take the blob and answer, as one deadline, and a holder that runs out
     of it is ended with its process group and makes the upgrade busy
     (reason 5). A holder that goes before it answers fails the upgrade
-    (reason 7), unless it exits 71: the machine couldn't give it what it
-    needs now (a thread), and the upgrade is busy (reason 5). No other exit
+    (reason 7), a crash by one of the signals above among them, unless it exits
+    71: the machine couldn't give it what it needs now (a thread), and the
+    upgrade is busy (reason 5), as it is when any other signal, named or not,
+    ends the holder. No other exit
     of `spyc-jar` gives 71; an unknown subcommand exits 75, which fails it.
   - `BINARY resume-handover PREVIOUS`, by `exec`: `PREVIOUS` is the absolute
     path of the image that `exec`ed it, a store entry (decision L), which the
