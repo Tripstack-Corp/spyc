@@ -142,10 +142,27 @@ fn read_on_macos(
     if pid == 0 {
         return String::new();
     }
-    let pid = sysinfo::Pid::from_u32(pid);
-    let mut system = sysinfo::System::new();
+    // A read that can't start is a read that can't be made: empty, as for a
+    // gone process.
+    read_with_sysinfo(sysinfo::Pid::from_u32(pid), kind, read).unwrap_or_default()
+}
+
+/// [`read_on_macos`]'s read of a pid other than 0, or why sysinfo couldn't
+/// start it.
+#[cfg(target_os = "macos")]
+fn read_with_sysinfo(
+    pid: sysinfo::Pid,
+    kind: sysinfo::ProcessRefreshKind,
+    read: impl Fn(&sysinfo::Process) -> String,
+) -> anyhow::Result<String> {
+    use anyhow::Context as _;
+    // sysinfo 0.40's `System::new` fails only on a system sysinfo doesn't
+    // support. macOS is one it does: there it asks only for the host's Mach
+    // port, and can't fail.
+    let mut system =
+        sysinfo::System::new().context("sysinfo couldn't start reading the process table")?;
     system.refresh_processes_specifics(sysinfo::ProcessesToUpdate::Some(&[pid]), true, kind);
-    system.process(pid).map_or_else(String::new, read)
+    Ok(system.process(pid).map_or_else(String::new, read))
 }
 
 /// The command line process `pid` runs: as [`cwd_of`], this platform's
