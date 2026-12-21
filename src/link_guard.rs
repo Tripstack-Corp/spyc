@@ -248,20 +248,66 @@ impl std::fmt::Display for Section {
 /// The section references on `line`: `FILE.md → "Name"` (the quotes may be
 /// escaped, as in a Rust string) and `FILE.md §N` / `§N.M`.
 fn section_refs(line: &str) -> Vec<(String, Section)> {
+    section_ref_spans(line)
+        .into_iter()
+        .map(|(_, doc, section)| (doc, section))
+        .collect()
+}
+
+/// [`section_refs`], each with the byte range it spans on `line`.
+fn section_ref_spans(line: &str) -> Vec<(std::ops::Range<usize>, String, Section)> {
     static NAMED: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"`?([A-Za-z0-9_./-]+\.md)`?\s*→\s*\\?["“]([^"”\\]+)\\?["”]"#).expect("regex")
     });
     static NUMBERED: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"`?([A-Za-z0-9_./-]+\.md)`?\s*(?:→\s*)?§\s*(\d+)(?:\.(\d+))?").expect("regex")
     });
+    let span = |c: &regex::Captures<'_>| c.get(0).map_or(0..0, |m| m.range());
     let named = NAMED
         .captures_iter(line)
-        .map(|c| (c[1].to_string(), Section::Named(c[2].to_string())));
+        .map(|c| (span(&c), c[1].to_string(), Section::Named(c[2].to_string())));
     let numbered = NUMBERED.captures_iter(line).map(|c| {
         let item = c.get(3).map(|m| m.as_str().to_string());
-        (c[1].to_string(), Section::Numbered(c[2].to_string(), item))
+        (
+            span(&c),
+            c[1].to_string(),
+            Section::Numbered(c[2].to_string(), item),
+        )
     });
     named.chain(numbered).collect()
+}
+
+/// What a line that carries on a wrapped reference adds: the line without its
+/// indent and its comment or quote leader.
+fn continuation(line: &str) -> &str {
+    let t = line.trim_start();
+    ["//!", "///", "//", "#", "*", ">", "--"]
+        .iter()
+        .find_map(|leader| t.strip_prefix(leader))
+        .unwrap_or(t)
+        .trim_start()
+}
+
+/// The section references on `lines`, each with the number of the line it
+/// starts on. One that wraps onto the next line, in a comment, a string
+/// continued with `\`, or a paragraph, is read across the break.
+fn line_section_refs(lines: &[(usize, &str)]) -> Vec<(usize, String, Section)> {
+    let mut out = Vec::new();
+    for (k, &(n, line)) in lines.iter().enumerate() {
+        out.extend(section_refs(line).into_iter().map(|(d, s)| (n, d, s)));
+        let Some(&(_, next)) = lines.get(k + 1).filter(|(m, _)| *m == n + 1) else {
+            continue;
+        };
+        let head = line.trim_end().trim_end_matches('\\').trim_end();
+        let joined = format!("{head} {}", continuation(next));
+        out.extend(
+            section_ref_spans(&joined)
+                .into_iter()
+                .filter(|(span, ..)| span.start < head.len() && span.end > head.len())
+                .map(|(_, d, s)| (n, d, s)),
+        );
+    }
+    out
 }
 
 /// A heading or rule name as a reference spells it: no code or bold marks,
@@ -421,20 +467,39 @@ fn section_findings(
         } else {
             text.lines().enumerate().map(|(i, l)| (i + 1, l)).collect()
         };
-        for (n, line) in lines {
-            for (doc, section) in section_refs(line) {
-                checked += 1;
-                match resolve_doc(from, &doc, docs) {
-                    None => broken.push(format!("{from}:{n}: `{doc}` names no doc")),
-                    Some(target) if !has_section(&docs[&target], &section) => {
-                        broken.push(format!("{from}:{n}: `{doc}` has no section {section}"));
-                    }
-                    Some(_) => {}
+        for (n, doc, section) in line_section_refs(&lines) {
+            checked += 1;
+            match resolve_doc(from, &doc, docs) {
+                None => broken.push(format!("{from}:{n}: `{doc}` names no doc")),
+                Some(target) if !has_section(&docs[&target], &section) => {
+                    broken.push(format!(
+                        "{from}:{n}: `{doc}` has no section {section}{}",
+                        moved_to(&target, &section, docs)
+                    ));
                 }
+                Some(_) => {}
             }
         }
     }
     (checked, broken)
+}
+
+/// Where a section ARCHITECTURE.md doesn't have went: the `docs/architecture/`
+/// pages that have it, as a note for the reference's message.
+fn moved_to(target: &str, section: &Section, docs: &BTreeMap<String, String>) -> String {
+    if target != "ARCHITECTURE.md" {
+        return String::new();
+    }
+    let pages: Vec<&str> = docs
+        .iter()
+        .filter(|(p, t)| p.starts_with("docs/architecture/") && has_section(t, section))
+        .map(|(p, _)| p.as_str())
+        .collect();
+    if pages.is_empty() {
+        String::new()
+    } else {
+        format!("; {} has it", pages.join(", "))
+    }
 }
 
 /// A reference into a `docs/architecture/` page is checked against that
@@ -455,7 +520,8 @@ fn a_reference_into_an_architecture_page_is_checked_against_that_page() {
     assert_eq!(broken.len(), 2, "{broken:#?}");
     assert!(broken[0].starts_with("src/a.rs:2:"), "{broken:#?}");
     assert!(
-        broken[1].starts_with("src/a.rs:3:") && broken[1].contains("docs/architecture/jar.md has it"),
+        broken[1].starts_with("src/a.rs:3:")
+            && broken[1].contains("docs/architecture/jar.md has it"),
         "{broken:#?}"
     );
 }
@@ -470,12 +536,21 @@ fn a_reference_wrapped_across_lines_is_read() {
             "src/a.rs",
             "//! See ARCHITECTURE.md → \"Keys for a\n//! program\". More.\n/// ARCHITECTURE.md\n/// → \"Gone\".\nlet s = \"ARCHITECTURE.md → \\\"Keys \\\n    for a program\\\"\";\n",
         ),
-        ("docs/x.md", "See `ARCHITECTURE.md` → \"Keys\nfor a program\" and\nARCHITECTURE.md → \"Also gone\".\n"),
+        (
+            "docs/x.md",
+            "See `ARCHITECTURE.md` → \"Keys\nfor a program\" and\nARCHITECTURE.md → \"Also gone\".\n",
+        ),
     ]);
     let (checked, broken) = section_findings(&pages, &sources);
     assert_eq!(broken.len(), 2, "{broken:#?}");
-    assert!(broken[0].starts_with("docs/x.md:3:") && broken[0].contains("Also gone"), "{broken:#?}");
-    assert!(broken[1].starts_with("src/a.rs:3:") && broken[1].contains("Gone"), "{broken:#?}");
+    assert!(
+        broken[0].starts_with("docs/x.md:3:") && broken[0].contains("Also gone"),
+        "{broken:#?}"
+    );
+    assert!(
+        broken[1].starts_with("src/a.rs:3:") && broken[1].contains("Gone"),
+        "{broken:#?}"
+    );
     assert_eq!(checked, 5);
 }
 
