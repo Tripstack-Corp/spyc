@@ -549,3 +549,112 @@ fn a_picks_kept_jar_is_saved_by_the_time_the_restore_says_so() {
     assert!(alive(program), "the kept jar's program was ended");
     drop(c);
 }
+
+/// The line a spyc's debug log gives a key a pop-up about jars no spyc owns
+/// dropped, read before the frame that drew it was written.
+const DROPPED: &str = "orphan jars: key dropped: read before the pop-up was drawn";
+
+/// Type `key` at `at`'s pop-up about jars no spyc owns until `done` holds,
+/// typing it again once for each key the pop-up logs it dropped
+/// ([`DROPPED`]), so one key is in flight at a time.
+fn answer(world: &World, at: &Spyc, key: &[u8], what: &str, done: impl Fn() -> bool) {
+    assert!(
+        include_str!("../../src/app/orphan_jars.rs")
+            .contains(&format!("spyc_debug!(\"{DROPPED}\")")),
+        "src/app/orphan_jars.rs no longer logs {DROPPED:?}, which this test counts"
+    );
+    let dropped = || -> usize {
+        let logs = std::fs::read_dir(world.state().join("spyc"));
+        (logs.into_iter().flatten().flatten())
+            .filter(|e| e.file_name().to_string_lossy().starts_with("spyc-debug-"))
+            .map(|e| std::fs::read_to_string(e.path()).unwrap_or_default())
+            .map(|log| log.matches(DROPPED).count())
+            .sum()
+    };
+    let (before, typed) = (dropped(), std::cell::Cell::new(1));
+    at.type_keys(key);
+    eventually(
+        what,
+        || {
+            if done() {
+                return true;
+            }
+            if dropped() - before >= typed.get() {
+                typed.set(typed.get() + 1);
+                at.type_keys(key);
+            }
+            false
+        },
+        || at.tail(),
+    );
+}
+
+/// #2380: a `-r` spyc's picker (D) asks a crashed session's jars as it
+/// opens; the first tab's jar, stopped, doesn't answer, and its row says
+/// `no answer`. The jar then answers while the picker is open, and a spyc
+/// started meanwhile (C) offers it as a jar no spyc owns. C's user types
+/// `d`; D's user picks the row, and D's restore keeps the jar saved for a
+/// later restore on the picker's old verdict and saves. C's user types `Y`:
+/// the discard reads the saved sessions again and asks the spyc whose
+/// session lists the jar, which holds it, so it ends nothing and says why.
+#[test]
+fn a_discard_ends_no_jar_a_pick_kept_while_its_question_stood() {
+    let _turn = Turn::take();
+    let (world, name, jars) = crashed_plain();
+    let program = answered_pid(&jars[0], "program_pid");
+    let stopped = Stopped::jars(&jars[..1]);
+    let (d, status, number) = spyc_r_row_in(&world, &name, "hd");
+    assert!(
+        squeezed(&status).starts_with("noanswer"),
+        "premise: the picker's row of the session whose jar is stopped says no answer: \
+         {status:?}"
+    );
+    drop(stopped);
+    eventually(
+        "the stopped jar answers again, with no owner",
+        || described(&jars[0], "pid").is_some() && ownerless(&jars[0]),
+        String::new,
+    );
+    let c = another_spyc(&world, "hc", "gamma");
+    eventually(
+        "C offers the jar that answered as one no spyc owns",
+        || squeezed(&c.text()).contains("nospycowns"),
+        || c.tail(),
+    );
+    let offered = c.text().len();
+    answer(
+        &world,
+        &c,
+        b"d",
+        "C asks whether to end the programs",
+        || squeezed(c.text().get(offered..).unwrap_or_default()).contains("endtheirprograms?"),
+    );
+    let asked = d.text().len();
+    spyc_r_picks(&world, &d, number);
+    assert!(
+        squeezed(d.text().get(asked..).unwrap_or_default()).contains("keptsavedforalaterrestore"),
+        "premise: the pick keeps the jar that didn't answer for a later restore; {}",
+        d.tail()
+    );
+    let shown = c.text().len();
+    let refused = || squeezed(c.text().get(shown..).unwrap_or_default()).contains("notended");
+    answer(
+        &world,
+        &c,
+        b"Y",
+        "C ends the program or says why not",
+        || !alive(program) || refused(),
+    );
+    assert!(
+        alive(program),
+        "d then Y in C ended the program of the jar D's pick said it kept saved for a \
+         later restore; C: {}",
+        c.tail()
+    );
+    eventually("C says why it ended nothing", refused, || c.tail());
+    let said = squeezed(c.text().get(shown..).unwrap_or_default());
+    assert!(
+        said.contains(&format!("heldbyspyc{}", d.pid())),
+        "C's refusal names the spyc that holds the jar: {said}"
+    );
+}
