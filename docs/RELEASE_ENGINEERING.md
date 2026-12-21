@@ -354,10 +354,12 @@ and **Security Advisories**. spyc's equivalents:
   network-dependent and segfaulted a runner mid-check). **Dispatch it before
   cutting a release**, and after merging anything that moves `Cargo.lock`;
   optionally Dependabot for the Actions themselves. **Before a release:** a
-  vulnerability advisory holds the release, as does a ban, a licence or a
-  source failure; an unmaintained-crate notice doesn't. It is recorded instead:
-  `make deny` prints it as `warning[unmaintained]`, and the run's job summary
-  lists each one by crate, version and advisory id (owner ruling 90).
+  vulnerability advisory holds the release, as does a licence not on the allow
+  list; an unmaintained-crate notice doesn't. It is recorded instead: `make
+  deny` prints it as `warning[unmaintained]`, and the run's job summary lists
+  each one by crate, version and advisory id (owner ruling 90). A git or
+  registry source not on the allow list is a warning too, and `[bans]` as
+  configured (`deny = []`, `multiple-versions = "warn"`) fails nothing.
 
 ## 7. Support & EOL policy
 

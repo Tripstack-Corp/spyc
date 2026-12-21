@@ -233,14 +233,16 @@ vendor-ghostty: ## Rebuild spyc-vt-sys's vendored libghostty-vt archives at the 
 vendor-ghostty-container: ## Run vendor-ghostty in a Linux container (podman or docker), e.g. from a Mac
 	scripts/vendor-ghostty-container.sh
 
-# The supply-chain gate. A vulnerability, a ban, a licence or a source fails it;
-# an unmaintained-crate advisory is printed as `warning[unmaintained]` and
-# doesn't (owner ruling 90). cargo-deny 0.19 has no config key for that: its
-# `unmaintained` setting only picks which crates are checked, and every one it
-# checks is an error unless the command line says `--warn unmaintained`.
+# The supply-chain gate. A vulnerability or a licence not on the allow list
+# fails it. A git or registry source not on the allow list is a warning, and
+# `[bans]` as configured fails nothing. An unmaintained-crate advisory is
+# printed as `warning[unmaintained]` and doesn't fail it (owner ruling 90).
+# cargo-deny 0.19 has no config key for that: its `unmaintained` setting only
+# picks which crates are checked, and every one it checks is an error unless
+# the command line says `--warn unmaintained`.
 # `scripts/record-unmaintained.sh` keeps the notices in `audit.yml`'s job summary.
 .PHONY: deny
-deny: ## Supply-chain gate: vulnerabilities, bans, licences, sources fail; unmaintained crates only warn (cargo-deny)
+deny: ## Supply-chain gate: vulnerabilities and licences fail; sources and unmaintained crates warn (cargo-deny)
 	@command -v cargo-deny >/dev/null 2>&1 || { \
 		echo "cargo-deny not found — install with: cargo install cargo-deny --locked"; \
 		exit 1; \

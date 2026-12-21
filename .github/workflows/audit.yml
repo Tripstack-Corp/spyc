@@ -13,12 +13,15 @@
 # (`workflow_dispatch`, or `gh workflow run audit.yml`) after merging anything
 # that moves `Cargo.toml` / `Cargo.lock`, and before cutting a release.
 #
-# What fails the job: a vulnerability advisory, a ban, a licence, a source.
-# What doesn't: an unmaintained-crate advisory (owner ruling 90). `make deny`
-# prints it as `warning[unmaintained]`, and the step after it records each one
-# (crate, version, advisory id) in the log and the job summary, so it is kept
-# without holding a release. `unsound` and `yanked` are unchanged:
-# `.config/deny.toml` says how each is treated.
+# What fails the job: a vulnerability advisory, or a licence not on the allow
+# list. What only warns: a git or registry source not on the allow list
+# (`unknown-git` and `unknown-registry` are "warn"), and an unmaintained-crate
+# advisory (owner ruling 90). Bans are checked, but as configured (`[bans]
+# deny = []`, `multiple-versions = "warn"`) none can fail the job. `make deny`
+# prints an unmaintained crate as `warning[unmaintained]`, and the step after
+# it records each one (crate, version, advisory id) in the log and the job
+# summary, so it is kept without holding a release. `unsound` and `yanked` are
+# unchanged: `.config/deny.toml` says how each is treated.
 #
 # `cargo outdated` / `cargo tree --duplicates` are soft signals (never fail).
 #
@@ -64,11 +67,12 @@ jobs:
       # deny, this has to be the full check or bans/licences/sources would go
       # unchecked entirely. Via the Makefile target so there is one definition
       # of what "the supply-chain gate" means.
-      - name: Supply chain — vulnerabilities, bans, licences, sources (hard fail)
+      - name: Supply chain — vulnerabilities and licences fail; sources and unmaintained crates warn
         run: make deny
       # Runs even when the gate failed, so a red run still lists them, and reads
       # the database the gate fetched. `continue-on-error`: recording never
-      # fails the job; a report it can't read shows as a failed step, not "none".
+      # fails the job. A report it can't read shows as a passed step with an
+      # error annotation and "not recorded" in the job summary, never "None".
       - name: Unmaintained crates — recorded in the log and job summary (never fails)
         if: ${{ !cancelled() }}
         continue-on-error: true

@@ -11,7 +11,9 @@
 # usage: record-unmaintained.sh [cargo-deny global option...]
 #   e.g. record-unmaintained.sh --manifest-path other/Cargo.toml
 # Exit status: 0 once the report is read, whatever it lists; 1 when cargo-deny
-# produced no report (missing tool or database), so the step shows it.
+# produced no report (missing tool or database): in `audit.yml`, whose step
+# has `continue-on-error`, that is an error annotation on a passed step, and
+# the job summary says "not recorded".
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -26,7 +28,8 @@ cargo deny --format json "$@" --all-features check --disable-fetch \
   2>"$report" >/dev/null || true
 
 # Fail closed: no summary line means the check never ran, not "none found".
-if ! jq -R 'fromjson? | select(.type == "summary")' "$report" | grep -q .; then
+# `jq -e` exits non-zero when nothing matches; no pipe, so no SIGPIPE race.
+if ! jq -eR 'fromjson? | select(.type == "summary")' "$report" >/dev/null; then
   echo "cargo-deny produced no advisories report; unmaintained crates not recorded:" >&2
   cat "$report" >&2
   echo "Unmaintained crates: **not recorded** (cargo-deny produced no advisories report)." >>"$summary"
