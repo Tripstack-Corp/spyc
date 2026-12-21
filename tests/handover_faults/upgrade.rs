@@ -47,10 +47,10 @@ fn upgraded_to(
     eventually(
         "spyc draws on the attached terminal",
         || terminal.text().contains("alpha-files.txt"),
-        || terminal.text(),
+        || terminal.seen(),
     );
     terminal.type_keys(b":upgrade\r");
-    eventually("the stand-in runs", || said.exists(), || terminal.text());
+    eventually("the stand-in runs", || said.exists(), || terminal.seen());
     eventually(
         "the stand-in says how it ran",
         || std::fs::read_to_string(&said).is_ok_and(|s| s.ends_with('\n')),
@@ -249,7 +249,7 @@ fn an_upgrade_in_place_keeps_the_owners_word() {
     eventually(
         "spyc draws on the attached terminal",
         || terminal.text().contains("alpha-files.txt"),
-        || terminal.text(),
+        || terminal.seen(),
     );
     terminal.type_keys(b":upgrade\r");
     let name = socket.file_stem().unwrap().to_string_lossy().into_owned();
@@ -261,7 +261,7 @@ fn an_upgrade_in_place_keeps_the_owners_word() {
             std::fs::read_to_string(&log)
                 .is_ok_and(|text| text.matches(started.as_str()).count() >= 2)
         },
-        || terminal.text(),
+        || terminal.seen(),
     );
     drop(terminal);
     let after = words_once_owned(&world, &jars, own);

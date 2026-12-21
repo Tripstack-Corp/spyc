@@ -14,6 +14,9 @@ use std::time::Duration;
 
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
+#[path = "common/last_seen.rs"]
+mod last_seen;
+
 #[path = "../src/patience.rs"]
 mod patience;
 #[path = "../src/test_jars.rs"]
@@ -33,6 +36,10 @@ const ANSWERS: &[(&[u8], &[u8])] = &[
     (b"\x1b[0c", b"\x1b[?62;22c"),
 ];
 
+/// The size of spyc's terminal.
+const ROWS: u16 = 30;
+const COLS: u16 = 120;
+
 /// spyc on a PTY, its home and state in `root`, and `vars` set.
 struct Spyc {
     child: Box<dyn portable_pty::Child + Send + Sync>,
@@ -48,8 +55,8 @@ impl Spyc {
     fn start_with(root: &Path, vars: &[(&str, &str)]) -> Self {
         let pair = native_pty_system()
             .openpty(PtySize {
-                rows: 30,
-                cols: 120,
+                rows: ROWS,
+                cols: COLS,
                 pixel_width: 0,
                 pixel_height: 0,
             })
@@ -112,17 +119,28 @@ impl Spyc {
         String::from_utf8_lossy(&self.seen.lock().unwrap()).into_owned()
     }
 
+    /// All it wrote, then the whole screen it shows and the tail of its
+    /// debug log, for a hang guard (owner ruling 90).
+    fn seen(&self) -> String {
+        let seen = self.seen.lock().unwrap().clone();
+        format!(
+            "{:?}\n{}",
+            String::from_utf8_lossy(&seen),
+            last_seen::screen_and_log(&seen, ROWS.into(), COLS.into())
+        )
+    }
+
     /// Type `key` until spyc has exited, its screen drawn first.
     fn press_until_it_ends(&mut self, key: &[u8]) {
         patience::until_seen(
             "spyc to draw",
             Duration::from_millis(50),
             || self.text().contains("\x1b[?1049h"),
-            || format!("{:?}", self.text()),
+            || self.seen(),
         );
         let mut waiting = patience::Patience::new("spyc to end");
         while self.child.try_wait().unwrap().is_none() {
-            waiting.tick(|| format!("{:?}", self.text()));
+            waiting.tick(|| self.seen());
             let _ = self.keys.lock().unwrap().write_all(key);
             std::thread::sleep(Duration::from_millis(100));
         }
@@ -145,7 +163,7 @@ impl Spyc {
             &format!("spyc to show {needle:?}"),
             Duration::from_millis(50),
             || self.text().contains(needle),
-            || format!("{:?}", self.text()),
+            || self.seen(),
         );
     }
 }
@@ -239,7 +257,7 @@ fn keys_typed_while_spyc_starts_reach_it() {
             spyc.type_keys(b"?");
             asked_help = true;
         }
-        waiting.tick(|| format!("{:?}", spyc.text()));
+        waiting.tick(|| spyc.seen());
         std::thread::sleep(Duration::from_millis(50));
     }
 }
@@ -281,7 +299,7 @@ fn standing_at_pause(spyc: &Spyc, fifo: &Path) -> spyc_jar::pause::Gate {
             "spyc went past app.new without stopping there: {:?}",
             spyc.text()
         );
-        waiting.tick(|| format!("{:?}", spyc.text()));
+        waiting.tick(|| spyc.seen());
         std::thread::sleep(Duration::from_millis(20));
     }
 }

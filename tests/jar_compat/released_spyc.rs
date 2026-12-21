@@ -19,12 +19,18 @@ use spyc_jar::proto::{self, Msg, Role, reason};
 
 use super::{OLD_SPYC, OldJar, patience};
 
+#[path = "../common/last_seen.rs"]
+mod last_seen;
 #[path = "../common/saved_sessions.rs"]
 mod saved_sessions;
 use crate::fork_lock::{Fork, spawn_on};
 
 /// How long one look for an event waits before the wait's patience is told.
 const POLL: Duration = Duration::from_millis(50);
+
+/// The size of every terminal the test gives a spyc.
+const ROWS: u16 = 30;
+const COLS: u16 = 100;
 
 /// The released spyc, `SPYC_OLD_BIN`, else this build's.
 fn released_spyc() -> PathBuf {
@@ -65,8 +71,8 @@ impl Spyc {
         warm(binary);
         let pair = native_pty_system()
             .openpty(PtySize {
-                rows: 30,
-                cols: 100,
+                rows: ROWS,
+                cols: COLS,
                 pixel_width: 0,
                 pixel_height: 0,
             })
@@ -143,7 +149,10 @@ impl Spyc {
                 .flatten()
                 .map(|e| std::fs::read_to_string(e.path()).unwrap_or_default())
                 .collect();
-            format!("spyc's standard error:\n{logs}\nspyc last drew:\n{tail}")
+            format!(
+                "spyc's standard error:\n{logs}\nspyc last drew:\n{tail}\n{}",
+                last_seen::screen_and_log(&lock(&self.seen), ROWS.into(), COLS.into())
+            )
         });
     }
 

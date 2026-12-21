@@ -16,6 +16,9 @@ use std::time::Duration;
 use spyc_jar::client::{Client, Sender};
 use spyc_jar::proto::{Msg, Role};
 
+#[path = "common/last_seen.rs"]
+mod last_seen;
+
 #[path = "../src/patience.rs"]
 mod patience;
 #[path = "../src/test_jars.rs"]
@@ -167,6 +170,9 @@ impl Dirs {
     }
 }
 
+/// The rows and columns a [`Jar`] starts its spyc at.
+const JAR_SIZE: (u16, u16) = (24, 80);
+
 /// A jar at `socket` running spyc, started as spyc starts one. Its program
 /// and the jar are ended when it drops, however the test ended.
 struct Jar {
@@ -214,8 +220,8 @@ impl Jar {
             token: TOKEN.to_vec(),
             socket: socket.clone(),
             cwd: Some(dirs.project.clone()),
-            rows: 24,
-            cols: 80,
+            rows: JAR_SIZE.0,
+            cols: JAR_SIZE.1,
             hold: None,
             exit_linger: None,
             argv: vec![spyc.display().to_string()],
@@ -294,6 +300,8 @@ struct Terminal {
     /// Each query answered, with the jar offset of the frame it ended in, for
     /// a failure to say (#1457).
     answered: Arc<Mutex<Vec<String>>>,
+    /// Its rows and columns.
+    size: (u16, u16),
 }
 
 impl Terminal {
@@ -368,7 +376,15 @@ impl Terminal {
             exited,
             tx,
             answered,
+            size: (rows, cols),
         }
+    }
+
+    /// The whole screen it shows and the tail of the debug log its spyc
+    /// named on it, for a hang guard (owner ruling 90).
+    fn screen_and_log(&self) -> String {
+        let (rows, cols) = self.size;
+        last_seen::screen_and_log(&self.seen.lock().unwrap(), rows.into(), cols.into())
     }
 
     /// The queries answered so far, and in which frame.
@@ -395,7 +411,13 @@ impl Terminal {
             what,
             Duration::from_millis(50),
             || self.text().contains(needle),
-            || format!("the terminal was sent:\n{:?}", self.text()),
+            || {
+                format!(
+                    "the terminal was sent:\n{:?}\n{}",
+                    self.text(),
+                    self.screen_and_log()
+                )
+            },
         );
     }
 
@@ -474,12 +496,13 @@ fn eventually(what: &str, done: impl FnMut() -> bool) {
 
 /// Quit with `:q`, as the user would: spyc quits at once with nothing to
 /// lose, and otherwise asks once, which a `y` answers. `quit` says it has
-/// gone.
+/// gone, and `seen` what the terminal shows, for the hang guard.
 fn quit_with_q(
     what: &str,
     mut type_keys: impl FnMut(&[u8]),
     mut asked: impl FnMut() -> bool,
     mut quit: impl FnMut() -> bool,
+    seen: impl Fn() -> String,
 ) {
     type_keys(b":q\r");
     let mut patience = patience::Patience::new(what);
@@ -489,7 +512,7 @@ fn quit_with_q(
             type_keys(b"y");
             answered = true;
         }
-        patience.tick(|| format!("never: {what}"));
+        patience.tick(|| format!("never: {what}; {}", seen()));
         std::thread::sleep(Duration::from_millis(50));
     }
 }
@@ -684,13 +707,26 @@ impl Attached {
         String::from_utf8_lossy(&self.seen.lock().unwrap()).into_owned()
     }
 
+    /// The whole screen its terminal shows, at the size it has now, and the
+    /// tail of the debug log its spyc named there, for a hang guard (owner
+    /// ruling 90).
+    fn screen_and_log(&self) -> String {
+        attached_screen(&self.seen, &self.master)
+    }
+
     /// Once it has exited, wait for its terminal's reader to read the PTY to
     /// its end (EOF, or EIO on Linux): a process can exit with what it wrote
     /// still in its PTY, unread (#1493).
     fn read_to_the_end(&self) {
         let mut patience = patience::Patience::new("spyc's terminal's reader to reach its end");
         while self.read_out.recv_timeout(READ_POLL) == Err(mpsc::RecvTimeoutError::Timeout) {
-            patience.tick(|| holding(self.tty.as_deref()));
+            patience.tick(|| {
+                format!(
+                    "{}; {}",
+                    holding(self.tty.as_deref()),
+                    self.screen_and_log()
+                )
+            });
         }
     }
 
@@ -701,7 +737,13 @@ impl Attached {
             what,
             Duration::from_millis(50),
             || self.text().contains(needle),
-            || format!("the terminal showed:\n{:?}", self.text()),
+            || {
+                format!(
+                    "the terminal showed:\n{:?}\n{}",
+                    self.text(),
+                    self.screen_and_log()
+                )
+            },
         );
     }
 
@@ -718,7 +760,12 @@ impl Attached {
             {
                 return;
             }
-            patience.tick(|| format!("never drew {name}; the terminal showed:\n{text:?}"));
+            patience.tick(|| {
+                format!(
+                    "never drew {name}; the terminal showed:\n{text:?}\n{}",
+                    self.screen_and_log()
+                )
+            });
             std::thread::sleep(Duration::from_millis(50));
         }
     }
@@ -737,7 +784,13 @@ impl Attached {
                 self.read_to_the_end();
                 return status;
             }
-            patience.tick(|| format!("never exited; the terminal showed:\n{:?}", self.text()));
+            patience.tick(|| {
+                format!(
+                    "never exited; the terminal showed:\n{:?}\n{}",
+                    self.text(),
+                    self.screen_and_log()
+                )
+            });
             std::thread::sleep(Duration::from_millis(50));
         }
     }
@@ -746,6 +799,7 @@ impl Attached {
     fn quit_spyc(&mut self) {
         let keys = Arc::clone(&self.keys);
         let seen = Arc::clone(&self.seen);
+        let master = Arc::clone(&self.master);
         let child = &mut self.child;
         let mut status = None;
         quit_with_q(
@@ -760,6 +814,7 @@ impl Attached {
                 status = child.try_wait().unwrap();
                 status.is_some()
             },
+            || attached_screen(&seen, &master),
         );
         self.read_to_the_end();
         assert!(status.is_some_and(|s| s.success()), "{:?}", self.text());
@@ -770,6 +825,16 @@ impl Drop for Attached {
     fn drop(&mut self) {
         let _ = self.child.kill();
     }
+}
+
+/// [`Attached::screen_and_log`], from its parts: what its terminal was sent
+/// and its PTY, whose size is the screen's.
+fn attached_screen(
+    seen: &Mutex<Vec<u8>>,
+    master: &Mutex<Box<dyn portable_pty::MasterPty + Send>>,
+) -> String {
+    let size = master.lock().unwrap().get_size().unwrap();
+    last_seen::screen_and_log(&seen.lock().unwrap(), size.rows.into(), size.cols.into())
 }
 
 /// Whether the session's spyc is still running.
@@ -814,7 +879,13 @@ fn an_attached_session_lives_through_every_size_up_to_4x12() {
         "the frame drawn again at 30x100",
         Duration::from_millis(50),
         || term.text().get(mark..).is_some_and(|t| t.contains(NAME)),
-        || format!("the terminal showed:\n{:?}", term.text().get(mark..)),
+        || {
+            format!(
+                "the terminal showed:\n{:?}\n{}",
+                term.text().get(mark..),
+                term.screen_and_log()
+            )
+        },
     );
     term.quit_spyc();
 }
@@ -996,7 +1067,8 @@ fn session_sockets(dirs: &Dirs) -> Vec<PathBuf> {
 /// Wait until `spyc` has exited or said `said`; whether it exited.
 fn exited_or_said(spyc: &mut Attached, said: &str) -> bool {
     let seen = Arc::clone(&spyc.seen);
-    let text = move || String::from_utf8_lossy(&seen.lock().unwrap()).into_owned();
+    let master = Arc::clone(&spyc.master);
+    let text = || String::from_utf8_lossy(&seen.lock().unwrap()).into_owned();
     let child = &mut spyc.child;
     let mut exited = false;
     patience::until_seen(
@@ -1006,7 +1078,13 @@ fn exited_or_said(spyc: &mut Attached, said: &str) -> bool {
             exited = child.try_wait().unwrap().is_some();
             exited || text().contains(said)
         },
-        || format!("the terminal showed:\n{:?}", text()),
+        || {
+            format!(
+                "the terminal showed:\n{:?}\n{}",
+                text(),
+                attached_screen(&seen, &master)
+            )
+        },
     );
     exited
 }
@@ -1472,6 +1550,7 @@ fn each_terminal_that_attaches_to_spycs_own_jar_is_set_up_probed_and_drawn_on() 
         |typed| second.type_keys(typed),
         || second.text().contains(QUIT_ASKS),
         || *second.exited.lock().unwrap(),
+        || second.screen_and_log(),
     );
 }
 
@@ -1501,6 +1580,7 @@ fn a_name_too_long_for_a_socket_is_refused_in_the_sessions_own_jar() {
         |typed| term.type_keys(typed),
         || term.text().contains(QUIT_ASKS),
         || *term.exited.lock().unwrap(),
+        || term.screen_and_log(),
     );
 }
 
@@ -1576,7 +1656,14 @@ fn ready_to_attach(jar: &Jar, dirs: &Dirs) {
         "spyc's first frame",
         Duration::from_millis(50),
         || jar.log_text().contains(&dirs.mark()),
-        || format!("spyc printed {:?}", jar.log_text()),
+        || {
+            let text = jar.log_text();
+            let (rows, cols) = JAR_SIZE;
+            format!(
+                "spyc printed {text:?}\n{}",
+                last_seen::screen_and_log(text.as_bytes(), rows.into(), cols.into())
+            )
+        },
     );
 }
 
@@ -1681,6 +1768,7 @@ fn a_session_quit_by_its_own_spyc_forgets_its_token() {
         |keys| terminal.type_keys(keys),
         || terminal.text().contains(QUIT_ASKS),
         || jar.described("exit").is_some() || !jar.socket.exists(),
+        || terminal.screen_and_log(),
     );
     assert!(
         !token_file(&dirs, NAME).exists(),

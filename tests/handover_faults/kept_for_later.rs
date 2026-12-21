@@ -374,7 +374,7 @@ fn a_kept_jar_stays_kept_across_spycs_and_a_handover(take_over: bool, by: By) {
     let socket = world.sessions().remove(0);
     let taker = answered_pid(&socket, "program_pid");
     let terminal = Terminal::attach(&world, &socket);
-    looks_landed_while(&world, 3, || terminal.text());
+    looks_landed_while(&world, 3, || terminal.seen());
     offered.push(("K', in the session's jar", offering(&world)));
     let c = another_spyc(&world, "hc2", "delta");
     looks_landed(&world, 4, &c);
@@ -393,7 +393,7 @@ fn a_kept_jar_stays_kept_across_spycs_and_a_handover(take_over: bool, by: By) {
     eventually(
         "K' takes the kept jar back",
         || answered_owner(&jars[0]) == Some(taker),
-        || terminal.text(),
+        || terminal.seen(),
     );
     assert_eq!(
         (
