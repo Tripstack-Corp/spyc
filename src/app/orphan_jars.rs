@@ -23,6 +23,14 @@
 //! discarded here; given up, it is offered as any other. A spyc that answers
 //! nothing, stopped past its lease, keeps it.
 //!
+//! `Y` asks again before it ends anything (#2380). A `spyc -r` pick acts on
+//! what its session's jars said when its picker opened, so it may keep a jar
+//! that didn't answer then and that this spyc's look found with no owner
+//! since, and its save lists that jar. The discard reads the saved sessions
+//! again and asks each running spyc whose session lists the jar, as the look
+//! does: a jar one of them holds, by its answer or its silence, is left
+//! running, and the discard says which spyc holds it.
+//!
 //! The look removes, first, the SSH-agent links of tabs whose jars are gone
 //! (`pane::ssh_agent`), as a crash or a quit leaves them.
 //!
@@ -456,7 +464,9 @@ impl App {
 
     /// End the jars no spyc owns at `sockets`, and their programs, on a
     /// worker, as the executor runs it; each that couldn't be ended is said
-    /// when the worker lands (C11), never dropped.
+    /// when the worker lands (C11), never dropped. Each is asked again first,
+    /// and one a spyc holds since the look offered it is left to that spyc,
+    /// and said (#2380).
     pub(super) fn discard_orphans(&self, sockets: Vec<PathBuf>) {
         let place = self.runtime.jar_place.clone();
         let results = self
@@ -469,6 +479,9 @@ impl App {
                 sockets
                     .iter()
                     .filter_map(|socket| {
+                        if let Some((pid, answered)) = crate::pane::jar::orphans::held_now(socket) {
+                            return Some(refused_discard(socket, pid, answered));
+                        }
                         crate::pane::jar::orphans::discard(place.clone(), socket)
                             .err()
                             .map(|e| failed_discard(socket, &e))
@@ -762,6 +775,17 @@ fn failed_discard(socket: &Path, e: &anyhow::Error) -> String {
         SocketState::Unknown => "can't tell whether it still runs",
     };
     format!("{e:#}; {now}")
+}
+
+/// What a discard that left the jar at `socket` alone says, the running spyc
+/// `pid` holding it since the look offered it (#2380), `answered` when it
+/// said so: which spyc, and that the program runs on.
+fn refused_discard(socket: &Path, pid: u32, answered: bool) -> String {
+    format!(
+        "{} left running: {}, whose saved session lists it",
+        socket.display(),
+        holder(pid, answered)
+    )
 }
 
 /// A tab to restore around an orphan's jar, as a saved session would have it.
