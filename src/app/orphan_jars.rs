@@ -314,7 +314,7 @@ impl App {
             .every_tab_set()
             .flat_map(|(_, tabs)| tabs.tabs().iter())
             .filter(|e| e.pane.detached())
-            .filter_map(|e| e.pane.jar_socket())
+            .filter_map(super::session::listed_jar)
             .collect();
         let held: Vec<PathBuf> = self
             .held_jar_sockets()
@@ -328,13 +328,15 @@ impl App {
             .collect()
     }
 
-    /// The jar sockets this spyc's tabs, capture and tasks hold.
+    /// The jar sockets this spyc's tabs, capture and tasks hold: each that a
+    /// save of this spyc's lists, a tab's start that hasn't landed included
+    /// (#2387).
     fn held_jar_sockets(&self) -> Vec<PathBuf> {
         let tabs: Vec<PathBuf> = self
             .runtime
             .every_tab_set()
             .flat_map(|(_, tabs)| tabs.tabs().iter())
-            .filter_map(|e| e.pane.jar_socket().map(Path::to_path_buf))
+            .filter_map(|e| super::session::listed_jar(e).map(Path::to_path_buf))
             .collect();
         let capture = self
             .runtime
