@@ -606,7 +606,7 @@ fn a_ctrl_d_restores_its_own_save_not_a_newer_crashed_one_under_its_name() {
 
 /// What the `-r` picker draws on session `name`'s row just after the
 /// name, squeezed: its status column, `running` or blank, then its age.
-fn picker_status(text: &str, name: &str) -> String {
+pub fn picker_status(text: &str, name: &str) -> String {
     let Some(at) = text.rfind(name).map(|at| at + name.len()) else {
         return String::new();
     };
