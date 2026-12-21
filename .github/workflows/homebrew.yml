@@ -82,9 +82,11 @@ jobs:
           fi
           mode=$(spyc/scripts/release-channel-mode.sh "$TAG" "$pre" "$DRY_RUN")
           echo "::notice::homebrew: $mode for $TAG"
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
-          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          {
+            echo "tag=$TAG"
+            echo "version=${TAG#v}"
+            echo "mode=$mode"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Check the App credentials
         run: |
