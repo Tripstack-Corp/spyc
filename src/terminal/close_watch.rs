@@ -10,9 +10,12 @@
 use std::io;
 use std::io::IsTerminal as _;
 use std::net::Shutdown;
-use std::os::fd::{AsFd as _, AsRawFd, FromRawFd as _, OwnedFd, RawFd};
-use std::os::unix::fs::OpenOptionsExt as _;
+use std::os::fd::{AsFd as _, AsRawFd as _, OwnedFd};
 use std::os::unix::net::UnixStream;
+
+use rustix::buffer::{Buffer, spare_capacity};
+use rustix::event::kqueue::{self, Event, EventFilter, EventFlags};
+use rustix::io::{Errno, FdFlags};
 
 /// A watch on the terminal for its close, which ends when it drops.
 pub struct CloseWatch {
@@ -26,118 +29,104 @@ impl Drop for CloseWatch {
     }
 }
 
-/// Watch the terminal crossterm reads, standard input when it is one and
-/// `/dev/tty` otherwise, calling `closed` once it closes.
+/// Watch the terminal crossterm reads, standard input, calling `closed` once
+/// it closes. With no terminal on standard input there is no watch: crossterm
+/// then reads `/dev/tty`, which macOS's kqueue refuses, so spyc never reads a
+/// key, and never idles on a terminal that could close under it.
 pub fn watch(closed: impl FnOnce() + Send + 'static) -> io::Result<CloseWatch> {
-    watch_fd(terminal_fd()?, closed)
-}
-
-/// A descriptor of the terminal crossterm reads, the watch's own.
-fn terminal_fd() -> io::Result<OwnedFd> {
     let stdin = io::stdin();
-    if stdin.is_terminal() {
-        return stdin.as_fd().try_clone_to_owned();
+    if !stdin.is_terminal() {
+        return Err(io::Error::other("standard input is not a terminal"));
     }
-    let tty = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOCTTY)
-        .open("/dev/tty")?;
-    Ok(tty.into())
+    watch_fd(stdin.as_fd().try_clone_to_owned()?, closed)
 }
 
 /// Watch `tty`, calling `closed` once it reads as its end of file.
 fn watch_fd(tty: OwnedFd, closed: impl FnOnce() + Send + 'static) -> io::Result<CloseWatch> {
-    let queue = new_queue()?;
     let (stop, stopped) = UnixStream::pair()?;
-    register(&queue, &[tty.as_raw_fd(), stopped.as_raw_fd()])?;
+    let watching = Watching::new(tty, stopped)?;
     std::thread::Builder::new()
         .name("spyc-close-watch".to_string())
         .spawn(move || {
-            if closes(&queue, &tty, &stopped) {
+            if watching.closes() {
                 closed();
             }
         })?;
     Ok(CloseWatch { stop })
 }
 
-fn new_queue() -> io::Result<OwnedFd> {
-    // SAFETY: kqueue returns a new descriptor owned solely by its caller.
-    let raw = unsafe { libc::kqueue() };
-    if raw < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: successful kqueue returned a valid, uniquely owned descriptor.
-    let queue = unsafe { OwnedFd::from_raw_fd(raw) };
-    // SAFETY: the descriptor is valid; F_SETFD changes only its inheritance flag.
-    if unsafe { libc::fcntl(raw, libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(queue)
+/// A kqueue, with the two descriptors it watches, owned beside it so they
+/// stay open as long as it does.
+struct Watching {
+    // First, so that it closes first: fields drop in order.
+    queue: OwnedFd,
+    tty: OwnedFd,
+    stopped: UnixStream,
 }
 
-/// Arm each of `fds` for reading, edge-triggered.
-fn register(queue: &OwnedFd, fds: &[RawFd; 2]) -> io::Result<()> {
-    let changes = fds.map(|fd| libc::kevent {
-        ident: fd as libc::uintptr_t,
-        filter: libc::EVFILT_READ,
-        flags: libc::EV_ADD | libc::EV_CLEAR,
-        fflags: 0,
-        data: 0,
-        udata: std::ptr::null_mut(),
-    });
-    // SAFETY: the queue and the armed descriptors are live. Two initialized
-    // changes are supplied; no output events or timeout are dereferenced.
-    let armed = unsafe {
-        libc::kevent(
-            queue.as_raw_fd(),
-            changes.as_ptr(),
-            2,
-            std::ptr::null_mut(),
-            0,
-            std::ptr::null(),
-        )
-    };
-    if armed < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
-}
-
-/// Wait until `tty` reads as its end of file, true, or `stopped` does, or the
-/// queue fails, false. A failed watch leaves the close to a refused frame or
-/// a `SIGHUP`, as without one.
-fn closes(queue: &OwnedFd, tty: &OwnedFd, stopped: &UnixStream) -> bool {
-    loop {
-        // SAFETY: zero is valid for every scalar/pointer field. kevent initializes
-        // exactly the returned number of entries before they are inspected.
-        let mut events: [libc::kevent; 2] = unsafe { std::mem::zeroed() };
-        // SAFETY: the event buffer holds two entries and remains live for the
-        // syscall. A null timeout blocks until a kernel event, never on a timer.
-        let count = unsafe {
-            libc::kevent(
-                queue.as_raw_fd(),
-                std::ptr::null(),
-                0,
-                events.as_mut_ptr(),
-                2,
-                std::ptr::null(),
+impl Watching {
+    /// A new kqueue watching `tty` and `stopped` for reading, edge-triggered.
+    fn new(tty: OwnedFd, stopped: UnixStream) -> io::Result<Self> {
+        let queue = kqueue::kqueue()?;
+        rustix::io::fcntl_setfd(&queue, FdFlags::CLOEXEC)?;
+        let watching = Self {
+            queue,
+            tty,
+            stopped,
+        };
+        let armed = |fd| {
+            Event::new(
+                EventFilter::Read(fd),
+                EventFlags::ADD | EventFlags::CLEAR,
+                std::ptr::null_mut(),
             )
         };
-        let Ok(count) = usize::try_from(count) else {
-            if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
-                continue;
+        let changes = [
+            armed(watching.tty.as_raw_fd()),
+            armed(watching.stopped.as_raw_fd()),
+        ];
+        // With no room for an event, this arms them and never waits.
+        watching.kevent(&changes, &mut [] as &mut [Event])?;
+        Ok(watching)
+    }
+
+    /// Make `changes`, then, if `events` has room, wait with no timeout for
+    /// events to fill it.
+    fn kevent(&self, changes: &[Event], events: impl Buffer<Event>) -> rustix::io::Result<()> {
+        // SAFETY: rustix asks that every descriptor an event names stays open
+        // as long as the queue does. The queue only ever watches `tty` and
+        // `stopped`, which `self` owns beside it and closes after it.
+        unsafe { kqueue::kevent(&self.queue, changes, events, None) }?;
+        Ok(())
+    }
+
+    /// Wait until `tty` reads as its end of file, true, or `stopped` does, or
+    /// the queue fails, false. A failed watch leaves the close to a refused
+    /// frame or a `SIGHUP`, as without one.
+    fn closes(&self) -> bool {
+        let mut events = Vec::with_capacity(2);
+        loop {
+            events.clear();
+            // Its capacity is the room: a `&mut Vec` offers its length.
+            match self.kevent(&[], spare_capacity(&mut events)) {
+                Ok(()) => {}
+                Err(Errno::INTR) => continue,
+                Err(_) => return false,
             }
-            return false;
-        };
-        for event in &events[..count] {
-            if event.ident == stopped.as_raw_fd() as libc::uintptr_t
-                || event.flags & libc::EV_ERROR != 0
-            {
-                return false;
-            }
-            if event.ident == tty.as_raw_fd() as libc::uintptr_t && event.flags & libc::EV_EOF != 0
-            {
-                return true;
+            for event in &events {
+                if event.flags().contains(EventFlags::ERROR) {
+                    return false;
+                }
+                match event.filter() {
+                    EventFilter::Read(fd) if fd == self.stopped.as_raw_fd() => return false,
+                    EventFilter::Read(fd)
+                        if fd == self.tty.as_raw_fd()
+                            && event.flags().contains(EventFlags::EOF) =>
+                    {
+                        return true;
+                    }
+                    _ => {}
+                }
             }
         }
     }
