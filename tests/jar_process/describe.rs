@@ -201,7 +201,7 @@ fn every_describe_key_spyc_reads_keeps_its_grammar() {
         ("owner_mcp", "/tmp/spyc/mcp-4242.sock"),
         ("terminal", "ssh"),
         // Which spyc owns the jar, in its own word (#2182).
-        ("owner_spyc", "4242@host-a"),
+        ("owner_spyc", "4242#00000000000010f2@host-a"),
     ];
     for (n, (key, value)) in (100..).zip(kinds) {
         let told = Msg::SetInfo {
@@ -299,8 +299,12 @@ fn every_describe_key_spyc_reads_keeps_its_grammar() {
     let spyc = pair(&fields, "owner_spyc").expect("the owner's own word");
     assert!(
         spyc.split_once('@')
-            .is_some_and(|(pid, host)| is_count(pid) && !host.is_empty()),
-        "`owner_spyc` is `PID@HOST`: {spyc:?}"
+            .and_then(|(named, host)| Some((named.split_once('#')?, host)))
+            .is_some_and(|((pid, instance), host)| is_count(pid)
+                && !instance.is_empty()
+                && instance.chars().all(|c| c.is_ascii_hexdigit())
+                && !host.is_empty()),
+        "`owner_spyc` is `PID#INSTANCE@HOST`: {spyc:?}"
     );
     // A jar that gives all four forgets `owner_spyc` with its owner, so spyc
     // takes it at its word (`pane/jar/take.rs`).
