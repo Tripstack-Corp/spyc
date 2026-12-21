@@ -55,8 +55,7 @@ impl App {
         let label = self.starting_label(start.project, &start.tab);
         let pid = pane.process_id();
         // The teardown's grace for every tab (`run_teardown`).
-        let grace = std::time::Duration::from_millis(250);
-        pane.shutdown_reporting(grace, || match pid {
+        pane.shutdown_reporting(std::time::Duration::from_millis(250), || match pid {
             Some(p) => eprintln!("spyc: waiting for {label} (pid {p}) to exit…"),
             None => eprintln!("spyc: waiting for {label} to exit…"),
         });
