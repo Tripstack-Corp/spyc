@@ -57,7 +57,7 @@ pub use jar_snapshot::snapshot_decodes;
 mod replies;
 
 /// DEC mode 2027 — grapheme clustering. See `GhosttyEngine::new` for why spyc
-/// turns it on, and ARCHITECTURE.md → "Grapheme clustering (DEC mode 2027)".
+/// turns it on, and docs/architecture/panes.md → "Grapheme clustering (DEC mode 2027)".
 const MODE_GRAPHEME_CLUSTER: u16 = 2027;
 
 /// DEC mode 2026 — synchronized output.

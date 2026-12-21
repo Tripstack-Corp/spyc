@@ -1,0 +1,288 @@
+# Architecture: Handover
+
+Part of [ARCHITECTURE.md](../../ARCHITECTURE.md): `^d`, `:upgrade`, `:detach`, `:attach`, `spyc attach`, and a crash.
+
+## A control request carries the session's token
+
+Every process of the user reaches spyc's MCP socket, a hosted agent's shell
+included, and three of its methods act on the whole session: `spyc/shutdown`
+ends spyc and every tab, `spyc/release` lets the session go, and
+`spyc/upgrade` hands spyc over to a newer install. Each carries
+`params.token`, and the socket thread asks the loop (`McpCommand::Authorize`)
+before it acts: a spyc in no session jar of its own takes none, and the loop
+names its session jar, which the socket thread then asks, as a reader with
+that token, whether the token is its own (`session::admits`). The jar holds
+the only copy that counts and compares it as it compares any `hello`'s;
+spyc never compares with the token file, which any process of the user's
+can rewrite (the 3.0 review, E1, and its refuter). The callers, `spyc shutdown`,
+`spyc attach` and `:attach project`, read that token where `spyc attach`
+does. There is no prompt in the TUI: a detached spyc has no one to ask. A
+refusal is answered with why, and flashed and logged in the session. All
+three are requests: `spyc/upgrade` is answered before anything starts, once
+spyc has checked what `:upgrade` needs (a newer install, a named session,
+every tab in a jar), so `spyc attach` says a refusal and attaches at once
+(H7). Its wait for the new spyc's socket then only bounds the wait.
+
+## spyc knows its own jar by where it is
+
+<!-- SPYC-TRAP: own-jar-by-place -->
+spyc can run as the program of its session's own jar, which lets it outlive
+the terminal it started in (`src/pane/jar/session.rs`). That jar is a jar
+like a pane's, and `SPYC_JAR_SOCKET` names it, but every pane's program has a
+`SPYC_JAR_SOCKET` too, naming its own jar. A pane tab whose command is `spyc`
+makes that spyc the pane jar's program, so the jar's pid check alone would
+accept it. spyc therefore counts a jar as its own only when the socket is in
+the sessions directory, `<runtime>/spyc/sessions/<ADDRESS>.sock`, and the
+jar accepts it as its program. The address is the name the session started
+as and never changes, since the jar holds its socket's path for its life;
+`:name` keeps the name the session goes by under spyc's state,
+`session-names/<ADDRESS>`, not beside the socket, where macOS's `$TMPDIR`
+cleanup removes it after three days unread (#1572). `spyc attach` matches
+it as well as the address, and a spyc restarted in the jar reads it back. Getting this wrong fails silently: a spyc in a
+pane would set the pane's terminal up again whenever its spyc attached to that
+pane, and take the pane jar's name for its session's.
+
+<!-- SPYC-TRAP: own-jar-at-given-path -->
+The comparison above resolves both paths, so that a link anywhere in them
+counts alike; the connection does not. spyc links to its own jar at the path
+in `SPYC_JAR_SOCKET`, the one the jar was bound at, because a resolved path
+can be longer than a socket's path may be: `/tmp` is `/private/tmp` on
+macOS, and a runtime directory reached through a link can resolve anywhere.
+Connecting at the resolved path once failed for every such session (D1 of
+the 3.0 review): the spyc in the session's jar ran as another session, owned
+none of its tabs and offered them as jars no spyc owns. The same limit is why
+a session name whose socket couldn't be bound is refused when it is given
+(`session::socket_in`), and why `session::start` checks it before it starts
+anything.
+
+<!-- SPYC-TRAP: takeover-signals-the-client-now -->
+`spyc attach` takes a session over from the terminal attached to it by
+sending that terminal's client SIGTERM (`src/pane/jar/attach.rs`). The pid is
+the one the session's jar names as its owner, and it is read after any
+question `spyc attach` asks, not when it lists the sessions: a question can
+wait for minutes, the client it listed can leave meanwhile, and its pid can
+then be any process of the user's (D3 of the 3.0 review). A pid names the
+jar's client only while the jar names it, so the jar is asked on each side of
+reading the pid's start time, and the start time is read again just before
+the signal; a process gone by then is not signalled. A client the jar still
+names `TERM_GRACE` after its SIGTERM is sent SIGKILL by the same check: the
+session is taken back from a client that doesn't let go (#2189).
+
+<!-- SPYC-TRAP: move-saved-before-release -->
+`:detach project` (`src/app/project_move.rs`) saves the project it moves as a
+session of its own, synced to disk, before it ends its connection to any of
+the project's jars; `:detach tab` does the same for its one tab, and
+`:attach` saves the session taking them before it removes the file that held
+them. The jars run on either way, but only that file says where
+they are and whose they are now: the spike let them go first, so a spyc that
+died between the two left every jar running for no spyc to find (finding 6). A
+save that fails stops the move with nothing let go. `spyc/release` saves the
+session it gives up the same way before it answers, and lets no jar go until
+its socket thread says it wrote the answer (#1943): without that word (the
+write failed, or hadn't begun within the asker's own wait) it keeps the
+session, saved as its own again, its token kept and every jar still its own,
+so a later quit or save is its own and hands nothing over. The end of that
+wait cancels the write only if it hasn't begun, under the lock the socket
+thread begins it with, so one of the two wins (#1947): a cancel closes the
+asking connection and the write never starts, and a write that has begun
+decides. No clock of the loop's bounds it: the socket's 20 s write timeout
+bounds each write call that makes no progress, not the whole write. Had the
+wait's end kept a session whose answer had gone, both spycs would hold it, and
+the giver's next quit would end programs the asker then starts again. A write
+that fails, part of the answer sent or none, closes the connection too, so the
+asker takes nothing from part of an answer. A panic in the socket thread while
+it writes is caught and judged by the bytes that went: the answer was written
+if its last byte was, and otherwise the write failed, so a panic after the
+whole answer went never leaves the loop without its word and keeping a session
+the asker took. A release the socket thread has already given up on when the loop takes
+it (it stopped waiting for the loop) is refused before anything is saved.
+
+<!-- SPYC-TRAP: handover-ready-before-release -->
+`^d` in a plain spyc and `:upgrade` (`src/app/detach.rs`) do the same before
+they let a jar go: the session is saved as no running spyc's, synced to disk
+and with each tab's last status report, and for `^d` the session's own jar is
+started, on a worker so the loop runs on while a slow `spyc-jar` starts
+(`jar-off-the-loop`). Meanwhile keys and what a Lua script asks for are dropped, nothing saves the session as
+this spyc's again (the autosave, an `:attach` landing), and a quit, `spyc
+shutdown`, MCP `release` and each MCP call that changes what the session keeps
+(`McpCommand::changes_the_session`) are refused: the spyc in the jar restores
+the session as saved, and a quit would end the tabs' programs under it; only
+then does spyc leave the loop, end its connection to every jar, and end (or
+`exec` the new binary). When the save or the jar's start fails, spyc stays in
+its loop with its tabs, saves the session as its own again, and says why. The
+spyc in the session's jar runs at once, so it meets jars this spyc still
+holds: it is started with `--handed-over-by PID` and takes each jar back once
+the jar says that spyc has let it go (`pane::jar::take`, `Holder::Predecessor`),
+the rule a retake follows for this spyc's own old connection. It waits on the
+jar's word, never on a clock: if the old spyc dies first, the jar drops it at
+its owner deadline. `:detach project` and `:detach tab` start the moved
+session's spyc with the same command line (#2133): the spyc a tab leaves runs
+on, but it has ended its connection to each moved jar before that spyc
+starts, so the jar lets it go as it would a `^d`'s. Started without the pid,
+the moved spyc read a jar that still named the spyc the tab left as another
+spyc's, and left the tab detached for good. The handover used to let the
+jars go before the jar had started, or whether or not the save had worked
+(D2, D6 and P3-9 of the 3.0 review): a session whose jar couldn't start left every tab with no owner,
+quitting with a message that its tabs ran on in their jars, and one whose
+save failed came back empty beside jars no spyc owned. `release_jars` takes a
+`SavedReleased`, which only a successful `save_released` makes, so letting
+the jars go before that save doesn't compile. `:detach project` and `:detach
+tab` (`src/app/project_move.rs`) keep the same order (#2037): the moved
+session saved, its own jar started with its spyc told `--handed-over-by PID`,
+keys and the rest held meanwhile as for `^d`, and only once that jar runs is
+each moved jar let go and this session saved without what moved. A jar that
+doesn't start lets nothing go, and the moved session's file is removed, so
+`spyc -r` offers no copy of it beside the spyc that kept its jars
+(`move.kept`). They used to let the jars go first and start the jar after:
+in between, nothing on disk told the moved session from a crash's, and a
+`spyc -r` then took it whole, the moved jars with it, as its jar's spyc came
+up to take them too.
+
+Three edges of that window are decisions, not defects (#1395). The session's
+jar counts as started once it has bound its socket, not once the spyc in it
+runs: a spyc there that dies at once still gets every jar let go, and each
+comes back through the next spyc's offer of jars no spyc owns, its program
+untouched. Waiting for that spyc's word would need a reply the session jar
+doesn't carry. A `report_status` that lands while the jar starts reaches this
+spyc after the save the jar's spyc restores, so that spyc shows the status
+saved at `^d` until the agent reports again; refusing the report would lose
+it as surely. And the spyc in the jar keeps the pid of the spyc it took the
+session from (`--handed-over-by`, `TOOK_OVER_FROM` in `pane::jar::take`) for
+its whole life: a jar whose owner has that pid is waited for, on the jar's
+word, rather than named as another spyc's. Once that spyc has gone, this
+matters only if its pid comes back as another spyc's that owns a jar, and
+then the tab waits instead of saying who owns it. The spyc a `:detach` leaves
+runs on, and owns a moved jar again only through an `:attach`, which has the
+moved spyc let its jars go first.
+
+<!-- SPYC-TRAP: session-bound-by-its-own-jar -->
+A session goes by a name once its own jar is bound at `sessions/<NAME>.sock`
+(#1742), so `session::start` counts a start as its own only when the jar
+holding the name's lock is, by pid and start, the one this start spawned
+(`F_GETLK` names the holder), and the jar it reaches there is, by the
+kernel's peer pid, that one. Whose jar holds a name is told from facts, never
+from a clock (the owner's ruling): the start's own jar exited means it didn't
+start, said with how it exited; a live holder that isn't its jar means taken;
+a holder that can't be read means it can't tell, and refuses without taking
+another name. A jar that never answers is waited for with no time limit:
+after a few seconds `^d` says so, and `^d` again ends the start's own jar by
+its pid. Read from a clock instead, a slow welcome, or a jar that bound and
+died before its welcome, was called another session's, and `^d` renamed away
+for nothing. Every start in a sessions
+directory holds `starting.lock`, a `flock`, from its look at the
+name until then. Two `^d` under one name at once each found the name free,
+each saved its token over the other's, and each took the jar that bound first
+for its own: one spyc let its tabs go into a session that wasn't its own. A
+start whose jar isn't the one bound is `NameTaken`: it ends its jar, and while
+the token file still holds the token it saved, puts back what the file held
+before, which a starter that skipped the lock may have kept for the jar bound
+there. `^d` then takes another name and starts again, going back to its first
+name once eight have been refused. A session that leaves a name another goes by
+leaves that name's event log too: its lines stay where both sessions wrote
+them. A `^d` trying another name writes that name's log from what the session
+holds, which the spyc in its jar reads back; when the try fails, what it noted
+meanwhile goes to the log it had, and the tried name's log goes. Read back
+from a shared log, the session's own lines came twice, and its try's lines
+stayed in a log no session went by. Who holds a name's lock is asked as a
+reader would ask (`F_RDLCK`), so a process only reading it (`lock::state`,
+as every spyc's launch reads every session's) is never taken for a jar.
+spyc's own check before a start removes nothing at the name, whether the
+name's lock is free or its lock file is missing (a crash's, whose lock file a
+cleaner of `$TMPDIR` took, or a jar's from before the lock). A socket there
+that refuses a connection (`ECONNREFUSED`) is a dead jar's: the start goes
+on, and its jar removes the socket once it holds the name's lock, only a
+socket, never through a link, in its own private directory, and without
+opening the lock file again, since closing any descriptor of it lets go of
+an `fcntl` lock. Only the lock's holder removes, so another spyc's check
+never removes a socket a jar has bound, nor anything a link at the name
+leads to. With the lock free, spyc's check doesn't connect: a jar ending
+lets go of its lock a moment before its socket closes, so a dead jar's
+socket may still answer then, and a start right after it was refused as
+taken. Anything else at the name (a link, a file that isn't a socket, a
+directory open to others, with no lock file any answer but a refusal) can't
+be told, and the refusal names the path. macOS refuses a full backlog too, so there a jar from before the
+lock that isn't accepting reads as dead; every jar since R32b has its lock
+file, kept fresh while it lives. Once its own jar holds the name's lock, a
+start connects to the socket at the name without waiting, and tries again
+until the connection is made, its jar ends or the person stops the start
+(`^d`): a listener whose backlog is full, bound there by another after the
+start began, takes a blocking connect on Linux for ever. No count of tries
+and no clock gives that connection up; a clock only paces the tries. The spyc a `^d` starts restores the save that `^d` made, by its id
+(`--handed-over-session`), not the newest under the name, which the other
+`^d` saved under too. Nothing reports a wrong answer here: each spyc
+believes it has detached.
+
+Both orders are checked by crashing spyc, not by reading the code: a debug
+build ends itself with `SIGKILL` at a named point after each write and each
+jar let go in these handovers when `SPYC_HANDOVER_FAULT` names it
+(`src/handover_fault.rs`, which lists the points). `tests/handover_faults.rs`
+crashes spyc at every point and finds each program still in its jar, none
+started twice, and the session back on the same jars by `spyc -r`, or by the
+spyc in the session's own jar. A guard keeps a new write or release from going
+in without a point.
+
+## A panic is a crash, not a quit
+
+<!-- SPYC-TRAP: panic-severs-jars -->
+The owner's rule (#1875): a panic is a crash, not a quit, and it leaves the
+tabs' jars running. A jar's program outlives spyc, and a crash is when that
+matters most. Only a panic that ends spyc is a crash.
+spyc's release build unwinds on a panic rather than aborting (a pane parser's
+panic is caught and its parser rebuilt), so a panic on the UI thread drops the
+whole `App`, and with it every `PtyHost`. A host's drop asks its jar to kill
+the program, which a quit relies on for a task or a `!` capture it never
+shuts down; done as a panic unwinds, that would end every tab's program,
+where a `kill -9` of spyc leaves them all for `spyc -r`. So a jarred host
+dropped while a panic that ends spyc unwinds ends its jar's connection as a
+crash would (`PtyHost::sever_jar`) and tells it nothing. The sever is what
+keeps the program: a Kill queued before it goes with the connection
+(`pty_host`'s `a_kill_queued_before_a_crash_goes_with_the_connection`). A host
+without a jar is still killed: its program can't outlive spyc's PTY. Setting
+`panic = "abort"` would leave the jars too, but loses the parser's recovery.
+A panic spyc outlives is no crash. A tab's start, or a `^a R`, that panics
+on its worker is caught there (`app::landing::spawn_worker`), and spyc runs
+on; severed, its program would run on in a jar no spyc knows. So the drop
+keys on the thread, not on `std::thread::panicking()` alone: the UI thread is
+marked as it installs the panic hook (`terminal::this_thread_runs_the_tui`),
+and a host dropped by any other thread's panic, caught or not, has its jar
+kill the program, as on a start that failed any other way. Such a start, if
+it started the jar, also forgets the jar, its token and its start's mark
+(`jar::start_mark::Unfinished`, #2050): its own spyc's look would otherwise
+offer it as a jar no spyc owns once the jar had let its owner go. That start had
+run, so its tab names no program (#1792): `^a R` refuses on it, saying so,
+and `^a x` closes it.
+The input reader's panic doesn't unwind the loop: its thread's death ends
+the loop with a `ReaderPanicked` error, and `App::end_loop` then severs every
+tab's, task's and capture's jar where a quit runs `run_teardown`.
+A closed terminal is a crash too (the owner's ruling on #2075), however spyc
+sees it first. `SIGHUP` restores the terminal and `_exit`s, leaving every jar;
+a failed read of the terminal, or a frame it refused, ends the loop with a
+`TerminalLost` error (`app::proc::ending`), and `end_loop` severs every jar as
+for the reader's panic, whichever comes first. A closed terminal reads as an
+end of file, on Linux as on macOS (Linux's hung-up terminal returns 0 from a
+read and `EIO` from a write), and crossterm 0.29 reads again for ever rather
+than report it, as it does a failed read, so the reader never stops: spyc
+learns of the close from a refused frame, and lets the reader go unjoined
+(`ReaderHandle::let_go`) rather than wait on it until a `SIGHUP`. `tests/handover_faults/terminal_close.rs` closes
+a plain spyc's terminal while its session's leader holds the `SIGHUP` back.
+
+A saved session names no capture, so `spyc -r` takes back
+the tabs and tasks, and the capture's jar is among the jars no spyc owns that
+the next spyc offers back. In a session's own jar (`spyc attach`) the
+owner's ruling for 3.0: the session's jar ends with its spyc's panic, and
+nothing starts spyc again, but its tabs' jars run on, and the attach client,
+the terminal given back, says `spyc -r` when the session's saved tabs still
+run (`pane::jar::attach`'s `ended_hint`). `tests/handover_faults/panics.rs` panics each: the UI
+thread (`a_panic_is_a_crash_not_a_quit_and_leaves_every_jar_running`,
+`SPYC_PANIC_AT=tui.command`), the input reader with tabs, a task and a
+capture (`an_input_reader_panic_is_a_crash_not_a_quit`,
+`an_input_reader_panic_leaves_a_tasks_jar_running`,
+`an_input_reader_panic_leaves_a_captures_jar_running`, `tui.input`), the UI
+thread of the spyc in a session's own jar
+(`a_panic_in_the_sessions_own_jar_is_a_crash_not_a_quit`,
+`a_panic_in_an_attached_session_gives_the_terminal_back_and_names_spyc_r`,
+`a_panic_in_an_attached_session_restarts_nothing`), and a tab's start
+and a restart on their worker
+(`a_start_that_panics_on_its_worker_leaves_no_program_running`,
+`a_restart_that_panics_on_its_worker_leaves_no_second_copy`, `tui.start`);
+`a_quit_ends_every_tabs_program` is the control.

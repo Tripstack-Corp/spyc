@@ -289,10 +289,14 @@ fn agents_md_stays_slim() {
     );
 }
 
-/// FEATURES.md and CONFIGURATION.md are overviews that link out to their pages;
-/// one that takes its pages' detail back stops being an overview, as FEATURES.md
-/// had at 109 KB.
-const HUB_BYTES: &[(&str, usize)] = &[("CONFIGURATION.md", 26_000), ("FEATURES.md", 14_000)];
+/// ARCHITECTURE.md, FEATURES.md and CONFIGURATION.md are overviews that link out
+/// to their pages; one that takes its pages' detail back stops being an overview,
+/// as FEATURES.md had at 109 KB.
+const HUB_BYTES: &[(&str, usize)] = &[
+    ("ARCHITECTURE.md", 16_000),
+    ("CONFIGURATION.md", 26_000),
+    ("FEATURES.md", 14_000),
+];
 
 #[test]
 fn hub_pages_stay_overviews() {
@@ -304,7 +308,8 @@ fn hub_pages_stay_overviews() {
         assert!(
             bytes <= cap,
             "{hub} is {bytes} bytes, over its {cap}-byte cap. Put the detail on its \
-             docs/features/ or docs/config/ page and keep a summary here; don't raise the cap."
+             docs/architecture/, docs/features/ or docs/config/ page and keep a summary \
+             here; don't raise the cap."
         );
     }
 }

@@ -51,7 +51,7 @@ jobs:
       - name: Build the arm64 binary
         run: make release-macos
       # The binary takes the C library functions in vendor/LIBC_SYMBOLS from
-      # libSystem, none from the vendored archive (ARCHITECTURE.md,
+      # libSystem, none from the vendored archive (docs/architecture/build.md,
       # vendored-libc-symbols).
       - name: Check the artifact's libSystem bindings
         run: scripts/check-libsystem-binding.sh dist/spyc-macos-aarch64

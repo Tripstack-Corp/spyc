@@ -1,0 +1,115 @@
+# Architecture: Archives
+
+Part of [ARCHITECTURE.md](../../ARCHITECTURE.md): archive mounts.
+
+## Archive mounts
+
+`src/archive/` is the pure core; `src/app/archive*.rs` is the app glue. A mount
+is an **index, not a directory**: entering a multi-gigabyte zip writes zero
+bytes, and a member is materialized only when something reads it.
+
+The mount table is the process's, shared by every project (#99). A worker's
+outcome lands in the project that started it, as other background work does
+(see "MCP server"). An archive op that outcome starts runs for that project
+too. Anything guarding the table (eviction, `:archive unmount`) counts every
+open project's columns.
+
+<!-- SPYC-TRAP: mount-path-canonical -->
+**A mount path has one form**, `paths::canonical_mount_path`'s: the deepest
+existing directory canonicalized, the archive file and what follows it
+normalized lexically. `Mounts` compares paths literally, and a listing row's
+path is already in that form, because `chdir` canonicalizes. So the key is
+formed in it (`request_mount_then`), and so is the path a `chdir` looks a
+mount up by (`chdir_side`). An archive mounted under another spelling, a
+symlinked directory or a `..`, failed silently: the climb out lost the
+cursor, the row lost its `~`, and `Enter` mounted the archive a second time
+with a clean journal while the first held the user's changes out of sight.
+
+**Containment is decided against the filesystem, never against the name.**
+Names are only half the problem — `index` normalization makes a zip-slip *name*
+structurally impossible by rejecting unsafe names on the way in, but a member is
+also free to be a symlink, and a link relocates where a *later* member lands. No
+per-name check can see that composition. So:
+
+- **Extraction never traverses a symlink.** `contained_dest` walks the
+  destination one component at a time and refuses if any existing component is a
+  link. Each look and each write goes through `state::private`, from the handle
+  of the state root spyc's start checked, a folder at a time, so a link swapped in
+  for the root since then sends no member elsewhere.
+- **A link target is judged the same way, and never folded on paper.**
+  Cancelling `..` against the preceding component is a paper operation and is
+  wrong the moment that component is itself a link: `d/link1/../x` reads as
+  `d/x` lexically while `open()` follows `link1` first and climbs out of the
+  mount. `link_target_contained` follows link components and applies `..` to the
+  real directory reached.
+- **A `..` behind a component that doesn't exist yet is refused outright**, since
+  a later member could create it as a link. That is what makes the verdict
+  independent of member order — the property the whole design rests on.
+
+**Staging carries spyc's permissions, the index carries the archive's.** A
+staged copy is owner-rw so spyc can read and rewrite its own cache; the mode a
+repack writes back comes from the index, never off disk.
+
+**A staged copy is reached through the held state root, never by its path**
+(`state::private`). The staging tree is under the state directory, and a link
+swapped in for the root after spyc's start must lead nowhere: the repack, the
+check of a late edit and the clean-up of an addition look, read, move and
+remove through the held handle; the pager reads a member at
+`state::private::member_path`, which on Linux names it through
+`/proc/<pid>/fd/<fd>`; and an editor is handed a copy in a new private
+folder under the state root, `edits/<pid>-<unique>`, named as the pager names
+a member (`App::editor_target`). spyc holds that folder open
+(`state::private::HeldFolder`) and reads a save back only through its handle,
+and only a plain file of the user's with one link, at most 256 MiB (it is
+read whole on the loop's thread): a folder swapped in for it, or a link or a
+FIFO planted as the copy, is never read. A save is put back through the held
+root at the next check for changes when its bytes differ from the staged
+copy's (`App::put_back_edits`). On macOS, which has no `/proc`, the
+pager, `$PAGER`, a jar's upgrade and a program run from the store get the
+path where the held root is now (`F_GETPATH`), once no folder above it is
+one another user could change (`state::private::run::loose_folder`).
+
+**Seekable vs streamed.** A zip or plain tar is indexed only and materialized
+per entry. A compressed tar cannot be listed without decompressing it, so it
+extracts as it streams under `[archive] extract_budget_mb` — the budget counts
+bytes that *arrive*, not bytes a header declares. What a mount records as
+spyc's own, each staged copy's size and modification time, is read on the
+worker as its read finishes, so the event loop never stats every member.
+
+**A mount's staging tree is watched** (`app/archive/edits.rs`), so a check for
+changes stats only the members the watch named, not every member spyc
+recorded, which for a compressed tar is all of them. The worker starts the
+watch before it records the tree, so an edit after the record is one the
+watch names. A mount whose watch can't start, as when inotify runs out of
+watches, or that drops events or fails, is checked by statting every recorded
+member again, as before. A copy spyc never recorded is not an edit, so the
+watch seeing spyc extract a member changes nothing.
+
+**One read of an archive at a time** (`app/archive/reads.rs`). Every read of an
+archive stages into the same tree, so a second read of a compressed tar would
+land after the first and rewrite every member, an edit saved in between
+included, while the edit still read as pending. A request for an archive whose
+read is running, from any column or project, or while a write is re-read,
+joins that read instead and is served once it lands; a read that ends without
+a mount lets its joiners go. **A write in flight owns its archive**
+(`app/archive/writes.rs`): it lands by clearing the journal and re-reading
+from an emptied tree, so a second write, a delete, rename or put into that
+archive, a discard, an unmount and a mount of an archive inside it are refused
+until it has landed, and an archive with one mounted inside it is not written.
+An edit saved to an extracted copy can't be refused, so one saved after the
+write was planned is held aside by the re-read, on its worker just before it
+empties the tree, and put back, pending, once the archive is mounted again. **A read-only mount refuses an edit when it
+is made**, with its capability's reason: at the key through
+`AppState::mount_refusal`, which the entry menu filters on, and at the effect
+screen, which every change the journal records passes through. An edit saved
+to an extracted copy outside spyc can't be refused, so it stays pending and
+`:archive write` refuses it. **A
+clean-up takes only the tree it was handed**: it runs on its own thread, so
+the unmount or eviction that asks for it first moves the tree aside, and a
+read of the same archive starting at once gets a fresh tree at its path.
+
+**The write-back** (`write`) plans repack steps, writes a temp file beside the
+original, carries untouched members across without recompressing, **verifies by
+reading the result back**, then renames atomically — so a failed write leaves
+the original byte-identical. The verification re-read of a compressed tar is
+bounded by the same extract budget the mount used.

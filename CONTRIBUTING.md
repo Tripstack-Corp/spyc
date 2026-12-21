@@ -272,7 +272,7 @@ all four.
 Moving or splitting a doc? `every_relative_markdown_link_resolves`
 (`src/link_guard.rs`) fails on any relative link or `#anchor` left
 pointing at nothing, and `every_section_reference_resolves` does the same
-for a prose reference to a section (`ARCHITECTURE.md → "MCP server"`,
+for a prose reference to a section (`docs/architecture/mcp.md → "MCP server"`,
 `RELEASE_ENGINEERING.md §8`), as long as the section's name is in quotes.
 
 The other guards on documents: hub links (`every_feature_and_config_page_is_linked_from_its_hub`), `:` commands (`every_command_is_documented_for_users`), default key bindings in `docs/KEYBINDINGS.md` and the `?` overlay (`every_default_binding_is_in_the_keymap_reference`, `every_default_binding_is_in_the_help_overlay`), module docs (`every_module_opens_with_a_module_doc`) and hub size (`hub_pages_stay_overviews`).
