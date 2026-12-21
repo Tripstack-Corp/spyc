@@ -2,10 +2,15 @@
 //! question `-r` asks of it, the claim only one spyc wins
 //! (`state::sessions::claim`), and making the record and its jars' tokens
 //! this table's.
+//!
+//! A restore that takes a session saved here as its own takes the same
+//! claim first (#1882, [`claimed`]): of two spycs restoring one session at
+//! once, one wins and takes it; the other restores a copy, which starts no
+//! tab's own program, and names the spyc that took it.
 
 use crate::app::{App, Effect, Mode, Prompt, PromptKind};
-use crate::state::sessions::Manifest;
 use crate::state::sessions::claim::{self, Shown};
+use crate::state::sessions::{Judged, Manifest, Taken};
 
 /// How a session is named to a person: its name came off disk, perhaps
 /// another machine's, so through the one cleaner (#1868).
@@ -157,4 +162,98 @@ impl App {
         }
         Ok(manifest)
     }
+}
+
+/// A restore's claim on the session it takes as its own, given up as it
+/// drops unless [`Holding::keep`] keeps it: a restore that stops before it
+/// acts leaves the session for another.
+pub(super) struct Holding(Option<claim::Claim>);
+
+impl Holding {
+    /// Keep the claim: the restore acted on the session. A spyc's own claim
+    /// never refuses it (`claim`), and the next save of the session as this
+    /// spyc's is a generation of its own.
+    pub(super) fn keep(mut self) {
+        let _kept = self.0.take();
+    }
+}
+
+impl Drop for Holding {
+    fn drop(&mut self) {
+        if let Some(claim) = self.0.take() {
+            claim.give_up();
+        }
+    }
+}
+
+/// What a restore of a session goes on with (#1882).
+pub(super) struct Claimed {
+    /// What its jars said, taken by another spyc when one claimed it first.
+    pub(super) judged: Judged,
+    /// The words that name that spyc.
+    pub(super) by: Option<String>,
+    /// The claim this restore holds while it takes the session as its own.
+    pub(super) claim: Holding,
+}
+
+/// `judged`, the session `read` as its jars said, claimed when the restore
+/// would take it as its own: one no other spyc has, saved on this table.
+///
+/// SPYC-TRAP(one-restore-adopts): two restores that read one session both
+/// took it as their own, its file and every tab's program, and nothing said
+/// so. The claim is the take-over's one-winner `link(2)` on the record's
+/// generation, and the winner reads the record again: one saved since is
+/// another spyc's. A loser's restore is a copy, `Taken::Claimed`.
+pub(super) fn claimed(read: &Manifest, judged: &Judged) -> Claimed {
+    let ours = !read.saved_elsewhere() && judged.taken.is_none();
+    let (claim, by) = match ours.then(|| claim_to_restore(read)) {
+        None => (Holding(None), None),
+        Some(Ok(claim)) => (claim, None),
+        Some(Err(by)) => (Holding(None), Some(by)),
+    };
+    let taken = by.is_some().then_some(Taken::Claimed).or(judged.taken);
+    Claimed {
+        judged: Judged {
+            taken,
+            ..judged.clone()
+        },
+        by,
+        claim,
+    }
+}
+
+/// Claim `read` for a restore that takes it as its own, then read it again:
+/// the claim, or the words that name the spyc that has it. A spyc with no
+/// sessions directory saves nothing another could read, and claims nothing;
+/// a claim of its own doesn't refuse it, as one loop restores one session at
+/// a time.
+fn claim_to_restore(read: &Manifest) -> Result<Holding, String> {
+    if crate::state::sessions::sessions_dir().is_none() {
+        return Ok(Holding(None));
+    }
+    let claim = match claim::claim_session(read, &Shown::default()) {
+        Ok(Ok(claim)) => claim,
+        Ok(Err(refused)) if is_this_spyc(&refused.who) => return Ok(Holding(None)),
+        Ok(Err(refused)) => return Err(format!("which {} took first", refused.who.named())),
+        Err(e) => return Err(format!("as no claim on it could be made: {e:#}")),
+    };
+    let now = crate::state::sessions::load_manifests()
+        .into_iter()
+        .find(|m| m.id == read.id);
+    match now {
+        Some(now) if claim::generation(&now) != claim::generation(read) => {
+            claim.give_up();
+            Err(now.pid.map_or_else(
+                || "which another spyc saved since it was read".to_owned(),
+                |pid| format!("which the spyc in pid {pid} saved since it was read"),
+            ))
+        }
+        _ => Ok(Holding(Some(claim))),
+    }
+}
+
+/// Whether `who` is this spyc: its pid and start.
+fn is_this_spyc(who: &claim::Claimant) -> bool {
+    let me = claim::Claimant::this_spyc();
+    who.pid == me.pid && who.process_started == me.process_started
 }

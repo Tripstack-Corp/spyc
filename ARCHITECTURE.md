@@ -3673,6 +3673,19 @@ still runs would otherwise run twice. "Running" means the recorded pid is
 alive with the recorded start time: a crashed spyc's pid soon belongs to
 another process, and a pid alone would mark its manifest running forever.
 
+<!-- SPYC-TRAP: one-restore-adopts -->
+Two `spyc -r` that read one session whose spyc has gone would each take it as
+their own: both adopt its file and start every tab's program, and nothing says
+so (#1882). So a restore that would take a session saved here as its own first
+claims the record's generation, as a take-over does (`state::sessions::claim`:
+one `link(2)` wins), and the winner reads the record again, since one saved
+since is another spyc's (`session_restore::take::claimed`). The loser restores
+a copy (`Taken::Claimed`), which starts no tab's own program, and names the
+spyc that took the session. A claim stays while its spyc lives, so a restore
+that read the record before that spyc's first save of it is refused too; a
+restore that stops before it acts gives its claim up, and a claim whose spyc
+has gone is passed. A spyc's own claim never refuses it.
+
 <!-- SPYC-TRAP: start-counts-from-a-kept-boot -->
 That start time is compared with one saved hours or a reboot earlier, so it
 must read the same for as long as its process runs (#1697). macOS keeps the
