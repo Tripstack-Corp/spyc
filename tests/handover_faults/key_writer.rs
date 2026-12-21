@@ -2,7 +2,8 @@
 //! into the terminal. portable-pty's `take_writer` gives a writer that, as it
 //! drops, writes a newline and the terminal's end-of-file character (`^D`),
 //! and spyc reads that `^D` as Detach: a test that closes spyc's terminal
-//! while spyc still reads could start a handover.
+//! while spyc still reads could start a handover. The harness types through
+//! [`pty_keys::keys`] instead.
 
 use super::*;
 
@@ -11,7 +12,7 @@ use super::*;
 /// typed.
 const MARK: &[u8] = b"#";
 
-/// A key writer taken as [`Spyc::spawn`] takes it, dropped with the terminal
+/// A key writer made as [`Spyc::spawn`] makes it, dropped with the terminal
 /// in raw mode, as spyc keeps it: its program reads nothing from the drop.
 #[test]
 fn dropping_the_key_writer_types_nothing_into_the_terminal() {
@@ -29,10 +30,8 @@ fn dropping_the_key_writer_types_nothing_into_the_terminal() {
     let mut modes = rustix::termios::tcgetattr(&program).unwrap();
     modes.make_raw();
     rustix::termios::tcsetattr(&program, rustix::termios::OptionalActions::Now, &modes).unwrap();
-    drop(pair.master.take_writer().unwrap());
-    std::fs::File::from(master_copy(&*pair.master))
-        .write_all(MARK)
-        .unwrap();
+    drop(pty_keys::keys(&*pair.master));
+    pty_keys::keys(&*pair.master).write_all(MARK).unwrap();
     let mut read = Vec::new();
     let mut buf = [0u8; 64];
     while !read.ends_with(MARK) {
@@ -45,13 +44,4 @@ fn dropping_the_key_writer_types_nothing_into_the_terminal() {
         typed.is_empty(),
         "dropping the key writer typed {typed:02x?} into the terminal"
     );
-}
-
-/// A copy of `master`'s descriptor, this test's own.
-fn master_copy(master: &dyn portable_pty::MasterPty) -> std::os::fd::OwnedFd {
-    let fd = master.as_raw_fd().expect("the PTY master's descriptor");
-    // SAFETY: `fd` is the master's, open for as long as `master` is borrowed
-    // here.
-    rustix::io::fcntl_dupfd_cloexec(unsafe { std::os::fd::BorrowedFd::borrow_raw(fd) }, 0)
-        .expect("a copy of the PTY master's descriptor")
 }

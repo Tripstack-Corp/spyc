@@ -26,6 +26,9 @@ mod test_programs;
 #[path = "common/saved_sessions.rs"]
 mod saved_sessions;
 
+#[path = "common/pty_keys.rs"]
+mod pty_keys;
+
 #[path = "../src/fork_lock.rs"]
 mod fork_lock;
 use fork_lock::{Fork, spawn_on};
@@ -614,7 +617,7 @@ impl Attached {
         let child = spawn_on(&*pair.slave, cmd).unwrap();
         drop(pair.slave);
         let keys: Arc<Mutex<Box<dyn Write + Send>>> =
-            Arc::new(Mutex::new(pair.master.take_writer().unwrap()));
+            Arc::new(Mutex::new(pty_keys::keys(&*pair.master)));
         let seen = Arc::new(Mutex::new(Vec::new()));
         let (reading, read_out) = mpsc::channel::<()>();
         let tty = pair.master.tty_name();

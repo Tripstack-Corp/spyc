@@ -25,6 +25,9 @@ mod patience;
 #[path = "../src/test_jars.rs"]
 mod test_jars;
 
+#[path = "common/pty_keys.rs"]
+mod pty_keys;
+
 #[path = "../src/fork_lock.rs"]
 mod fork_lock;
 use fork_lock::{Fork, spawn_on};
@@ -78,7 +81,7 @@ impl Shell {
         let child = spawn_on(&*pair.slave, cmd).unwrap();
         drop(pair.slave);
         let keys: Arc<Mutex<Box<dyn Write + Send>>> =
-            Arc::new(Mutex::new(pair.master.take_writer().unwrap()));
+            Arc::new(Mutex::new(pty_keys::keys(&*pair.master)));
         let seen = Arc::new(Mutex::new(Vec::new()));
         let mut reader = pair.master.try_clone_reader().unwrap();
         {

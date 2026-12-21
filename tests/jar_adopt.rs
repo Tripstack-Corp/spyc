@@ -26,6 +26,9 @@ mod test_jars;
 #[path = "../src/test_programs.rs"]
 mod test_programs;
 
+#[path = "common/pty_keys.rs"]
+mod pty_keys;
+
 #[path = "../src/fork_lock.rs"]
 mod fork_lock;
 use fork_lock::{Fork, append_file, copy_program, spawn_on, write_program};
@@ -153,7 +156,7 @@ impl Spyc {
         let child = spawn_on(&*pair.slave, cmd).unwrap();
         drop(pair.slave);
         let keys: Arc<Mutex<Box<dyn Write + Send>>> =
-            Arc::new(Mutex::new(pair.master.take_writer().unwrap()));
+            Arc::new(Mutex::new(pty_keys::keys(&*pair.master)));
         let seen = Arc::new(Mutex::new(Vec::new()));
         let slow = Arc::new(AtomicBool::new(false));
         let (reading, read_out) = mpsc::channel::<()>();

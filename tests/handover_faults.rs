@@ -31,6 +31,9 @@ mod test_programs;
 mod fork_lock;
 use fork_lock::{Fork, copy_program, spawn_on, write_program};
 
+#[path = "common/pty_keys.rs"]
+mod pty_keys;
+
 #[path = "handover_faults/panics.rs"]
 mod panics;
 
@@ -586,13 +589,7 @@ fn terminal_reader(
         let mut reader = master.try_clone_reader().unwrap();
         return Box::new(move |buf| reader.read(buf));
     };
-    let fd = master.as_raw_fd().expect("the PTY master's descriptor");
-    // SAFETY: `fd` is the master's, open for as long as `master` is borrowed
-    // here; the copy is this reader's own, closed on exec so that no process
-    // the test starts holds the master open.
-    let own =
-        rustix::io::fcntl_dupfd_cloexec(unsafe { std::os::fd::BorrowedFd::borrow_raw(fd) }, 0)
-            .unwrap();
+    let own = pty_keys::own_copy(master);
     let timeout = rustix::event::Timespec::try_from(READ_POLL).unwrap();
     Box::new(move |buf| {
         loop {
@@ -680,7 +677,7 @@ impl Spyc {
         let child = spawn_on(&*pair.slave, cmd).unwrap();
         drop(pair.slave);
         let keys: Arc<Mutex<Box<dyn Write + Send>>> =
-            Arc::new(Mutex::new(pair.master.take_writer().unwrap()));
+            Arc::new(Mutex::new(pty_keys::keys(&*pair.master)));
         let seen = Arc::new(Mutex::new(Vec::new()));
         let (reading, read_out) = mpsc::channel::<()>();
         let tty = pair.master.tty_name();
