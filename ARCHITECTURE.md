@@ -1846,8 +1846,15 @@ setting alike: nothing decides what a build does by its version
   picker stays open (#2380). So `d`'s `Y` asks again before it ends
   anything: it reads the saved sessions again and asks each running spyc
   whose session lists the jar, as the look does, and leaves running a jar
-  one of them holds, by its answer or its silence, saying which. A `Y`
-  answered between the pick and its save still ends the jar. A restore that
+  one of them holds, by its answer or its silence, saying which, the
+  jars asked side by side. A `Y` answered before the pick, or between the
+  pick and its save, still ends the jar: a listing in an open picker is not
+  a claim (owner ruling 92). The pick then finds the jar gone, by the
+  evidence a judge takes (`socket_state`: a free lock, or no socket and no
+  lock held), so it neither keeps the jar nor says it did: it says the
+  program was ended elsewhere, and restores the tab as one whose jar has
+  gone. That check sits in the restore (`ended_since_asked`), so a
+  take-over and any restore that acts on an earlier ask make it too. A restore that
   keeps nothing leaves its save to the autosave, as before. Once that spyc
   has gone, a later `spyc -r` of either record takes the jar back.
 - **A session a handover gives is its taker's at once** (#2037). `^d` and
