@@ -17,6 +17,9 @@ use std::time::Duration;
 
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
+#[path = "common/last_seen.rs"]
+mod last_seen;
+
 #[path = "../src/patience.rs"]
 mod patience;
 #[path = "../src/test_jars.rs"]
@@ -35,6 +38,10 @@ const ANSWERS: &[(&[u8], &[u8])] = &[
     (b"\x1b[c", b"\x1b[?62;22c"),
     (b"\x1b[0c", b"\x1b[?62;22c"),
 ];
+
+/// The size of spyc's terminal.
+const ROWS: u16 = 30;
+const COLS: u16 = 120;
 
 /// DECRQSS for SGR: the pen's attributes, asked.
 const DECRQSS_SGR: &[u8] = b"\x1bP$qm\x1b\\";
@@ -129,8 +136,8 @@ impl Spyc {
     fn start_args(root: &Path, kind: Kind, vars: &[(&str, &str)], args: &[&str]) -> Self {
         let pair = native_pty_system()
             .openpty(PtySize {
-                rows: 30,
-                cols: 120,
+                rows: ROWS,
+                cols: COLS,
                 pixel_width: 0,
                 pixel_height: 0,
             })
@@ -227,7 +234,13 @@ impl Spyc {
             "spyc to draw its first frame",
             Duration::from_millis(50),
             || frame(&self.text()).is_some(),
-            || format!("{:?}", self.text()),
+            || {
+                format!(
+                    "{:?}\n{}",
+                    self.text(),
+                    last_seen::screen_and_log(&self.seen.lock().unwrap(), ROWS.into(), COLS.into())
+                )
+            },
         );
         let frame = frame(&self.text()).unwrap();
         let rgb = frame.contains("\x1b[38;2;") || frame.contains("\x1b[48;2;");

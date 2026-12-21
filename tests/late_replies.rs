@@ -29,6 +29,13 @@ mod test_jars;
 mod fork_lock;
 use fork_lock::spawn_on;
 
+#[path = "common/last_seen.rs"]
+mod last_seen;
+
+/// The size of spyc's terminal.
+const ROWS: u16 = 30;
+const COLS: u16 = 120;
+
 /// The queries the terminal answers before the probe, at once.
 const AT_ONCE: &[(&[u8], &[u8])] = &[
     (b"\x1b[6n", b"\x1b[1;1R"),
@@ -159,14 +166,16 @@ struct Spyc {
     /// Set once the terminal has written every late answer.
     answered: Arc<AtomicBool>,
     state: PathBuf,
+    /// Everything spyc wrote to its terminal, for a hang guard.
+    shown: Arc<Mutex<Vec<u8>>>,
 }
 
 impl Spyc {
     fn start(root: &Path, terminal: Terminal) -> Self {
         let pair = native_pty_system()
             .openpty(PtySize {
-                rows: 30,
-                cols: 120,
+                rows: ROWS,
+                cols: COLS,
                 pixel_width: 0,
                 pixel_height: 0,
             })
@@ -194,6 +203,11 @@ impl Spyc {
         if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
             cmd.env("LLVM_PROFILE_FILE", profile);
         }
+        // A run that sets `SPYC_DEBUG` gives spyc a debug log, whose tail a
+        // hang guard shows.
+        if let Some(debug) = std::env::var_os("SPYC_DEBUG") {
+            cmd.env("SPYC_DEBUG", debug);
+        }
         let child = spawn_on(&*pair.slave, cmd).unwrap();
         let pid = i32::try_from(child.process_id().unwrap()).unwrap();
         let pid = rustix::process::Pid::from_raw(pid).unwrap();
@@ -203,8 +217,9 @@ impl Spyc {
         let answered = Arc::new(AtomicBool::new(false));
         let mut reader = pair.master.try_clone_reader().unwrap();
         let late = Arc::new(Mutex::new(Vec::<&'static [u8]>::new()));
+        let shown = Arc::new(Mutex::new(Vec::new()));
         {
-            let (keys, late) = (Arc::clone(&keys), Arc::clone(&late));
+            let (keys, late, shown) = (Arc::clone(&keys), Arc::clone(&late), Arc::clone(&shown));
             std::thread::spawn(move || {
                 let _master = pair.master;
                 let mut seen = Vec::new();
@@ -215,6 +230,7 @@ impl Spyc {
                         break;
                     }
                     seen.extend_from_slice(&buf[..n]);
+                    shown.lock().unwrap().extend_from_slice(&buf[..n]);
                     // Before the probe, its first query (the kitty graphics
                     // one, else the cell size) unseen: answered at once.
                     let probe_at = [KITTY_QUERY, b"\x1b[16t".as_slice()]
@@ -239,15 +255,22 @@ impl Spyc {
             });
         }
         {
-            let (keys, late, answered) =
-                (Arc::clone(&keys), Arc::clone(&late), Arc::clone(&answered));
+            let (keys, late, answered, shown) = (
+                Arc::clone(&keys),
+                Arc::clone(&late),
+                Arc::clone(&answered),
+                Arc::clone(&shown),
+            );
             std::thread::spawn(move || {
                 use rustix::process::{Signal, kill_process};
                 // The probe's queries go in one write, DA1 last: once DA1's
                 // answer is queued, every answer is.
-                patience::until("the probe to ask", Duration::from_millis(10), || {
-                    late.lock().unwrap().last() == Some(&&b"\x1b[?62;22c"[..])
-                });
+                patience::until_seen(
+                    "the probe to ask",
+                    Duration::from_millis(10),
+                    || late.lock().unwrap().last() == Some(&&b"\x1b[?62;22c"[..]),
+                    || dump(&shown),
+                );
                 if terminal.stall {
                     kill_process(pid, Signal::STOP).unwrap();
                 } else {
@@ -281,7 +304,14 @@ impl Spyc {
             keys,
             answered,
             state: root.join("state"),
+            shown,
         }
+    }
+
+    /// What spyc showed, for a hang guard: the last of what it wrote, the
+    /// whole screen and the tail of its debug log (owner ruling 90).
+    fn seen(&self) -> String {
+        dump(&self.shown)
     }
 
     /// Every key spyc's trace has taken in.
@@ -309,21 +339,30 @@ impl Spyc {
     /// Once the late answers are written, type Down; once spyc has taken a
     /// key in, every key it took.
     fn keys_after_the_late_answers(&self) -> Vec<String> {
-        patience::until(
+        patience::until_seen(
             "the terminal's late answers",
             Duration::from_millis(50),
             || self.answered.load(Ordering::SeqCst),
+            || self.seen(),
         );
         {
             let mut w = self.keys.lock().unwrap();
             w.write_all(b"\x1b[B").unwrap();
             w.flush().unwrap();
         }
-        patience::until("spyc to take a key in", Duration::from_millis(50), || {
-            !self.traced_keys().is_empty()
-        });
+        patience::until_seen(
+            "spyc to take a key in",
+            Duration::from_millis(50),
+            || !self.traced_keys().is_empty(),
+            || self.seen(),
+        );
         self.traced_keys()
     }
+}
+
+/// [`last_seen::dump`] of what a spyc wrote to its terminal.
+fn dump(shown: &Mutex<Vec<u8>>) -> String {
+    last_seen::dump(&shown.lock().unwrap(), ROWS.into(), COLS.into())
 }
 
 impl Drop for Spyc {
@@ -354,20 +393,29 @@ impl Spyc {
     /// Once the terminal has answered, type Down and wait for spyc to take it
     /// in: its input reader is reading.
     fn reading(&self) {
-        patience::until("the terminal's answers", Duration::from_millis(50), || {
-            self.answered.load(Ordering::SeqCst)
-        });
+        patience::until_seen(
+            "the terminal's answers",
+            Duration::from_millis(50),
+            || self.answered.load(Ordering::SeqCst),
+            || self.seen(),
+        );
         self.type_bytes(b"\x1b[B");
-        patience::until("spyc to take Down in", Duration::from_millis(5), || {
-            !self.traced_keys().is_empty()
-        });
+        patience::until_seen(
+            "spyc to take Down in",
+            Duration::from_millis(5),
+            || !self.traced_keys().is_empty(),
+            || self.seen(),
+        );
     }
 
     /// Once spyc has taken `n` keys in, every key it took.
     fn keys_once_it_took(&self, n: usize) -> Vec<String> {
-        patience::until("spyc to take the keys in", Duration::from_millis(5), || {
-            self.traced_keys().len() >= n
-        });
+        patience::until_seen(
+            "spyc to take the keys in",
+            Duration::from_millis(5),
+            || self.traced_keys().len() >= n,
+            || self.seen(),
+        );
         self.traced_keys()
     }
 }

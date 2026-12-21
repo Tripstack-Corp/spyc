@@ -27,6 +27,9 @@ mod test_jars;
 #[path = "../src/test_programs.rs"]
 mod test_programs;
 
+#[path = "common/last_seen.rs"]
+mod last_seen;
+
 #[path = "../src/fork_lock.rs"]
 mod fork_lock;
 use fork_lock::{Fork, copy_program, spawn_on, write_program};
@@ -101,6 +104,10 @@ const ANSWERS: &[(&[u8], &[u8])] = &[
 ];
 
 const ALT_SCREEN: &str = "\x1b[?1049h";
+
+/// The size of every terminal the test gives a spyc.
+const ROWS: u16 = 30;
+const COLS: u16 = 120;
 
 /// The tabs a session under test runs.
 const TABS: usize = 2;
@@ -354,6 +361,10 @@ impl World {
             ("TERM", "xterm-256color".into()),
         ];
         env.extend(profile_file().map(|f| ("LLVM_PROFILE_FILE", f)));
+        // A run that sets `SPYC_DEBUG` gives every spyc here a debug log,
+        // whose tail a hang guard shows (`Spyc::tail`). Off by default: some
+        // cases read the one spyc's log they turn on.
+        env.extend(std::env::var_os("SPYC_DEBUG").map(|v| ("SPYC_DEBUG", v)));
         if let Some(point) = self.pausing {
             env.push(("SPYC_JAR_PAUSE", point.into()));
             env.push(("SPYC_JAR_PAUSE_DIR", at("p")));
@@ -651,8 +662,8 @@ impl Spyc {
     ) -> Self {
         let pair = native_pty_system()
             .openpty(PtySize {
-                rows: 30,
-                cols: 120,
+                rows: ROWS,
+                cols: COLS,
                 pixel_width: 0,
                 pixel_height: 0,
             })
@@ -747,14 +758,10 @@ impl Spyc {
         String::from_utf8_lossy(&self.seen.lock().unwrap()).into_owned()
     }
 
-    /// The last of what it showed.
+    /// What it showed: the last of what it wrote, the whole screen it
+    /// shows, and the tail of its debug log (owner ruling 90).
     fn tail(&self) -> String {
-        let text = self.text();
-        let at = text.len().saturating_sub(2000);
-        let at = (at..text.len())
-            .find(|&i| text.is_char_boundary(i))
-            .unwrap_or(0);
-        format!("the terminal last showed:\n{:?}", &text[at..])
+        last_seen::dump(&self.seen.lock().unwrap(), ROWS.into(), COLS.into())
     }
 
     fn type_keys(&self, keys: &[u8]) {
@@ -787,14 +794,7 @@ impl Spyc {
                 status = child.try_wait().unwrap();
                 status.is_some()
             },
-            || {
-                let text = String::from_utf8_lossy(&seen.lock().unwrap()).into_owned();
-                let at = text.len().saturating_sub(2000);
-                let at = (at..text.len())
-                    .find(|&i| text.is_char_boundary(i))
-                    .unwrap_or(0);
-                format!("the terminal last showed:\n{:?}", &text[at..])
-            },
+            || last_seen::dump(&seen.lock().unwrap(), ROWS.into(), COLS.into()),
         );
         self.read_to_end();
         status.unwrap()
@@ -806,7 +806,7 @@ impl Spyc {
     fn read_to_end(&self) {
         let mut patience = patience::Patience::new("spyc's terminal's reader to reach its end");
         while self.read_out.recv_timeout(READ_POLL) == Err(mpsc::RecvTimeoutError::Timeout) {
-            patience.tick(|| holding(self.tty.as_deref()));
+            patience.tick(|| format!("{}; {}", holding(self.tty.as_deref()), self.tail()));
         }
     }
 
@@ -855,8 +855,8 @@ impl Terminal {
         let (mut rx, tx) = client.split();
         tx.send(&Msg::Replay { from: head }).unwrap();
         tx.send(&Msg::Resize {
-            rows: 30,
-            cols: 120,
+            rows: ROWS,
+            cols: COLS,
             px_w: 0,
             px_h: 0,
         })
@@ -895,6 +895,17 @@ impl Terminal {
 
     fn text(&self) -> String {
         String::from_utf8_lossy(&self.seen.lock().unwrap()).into_owned()
+    }
+
+    /// The whole screen it shows and the tail of the debug log its spyc
+    /// named on it, for a hang guard (owner ruling 90).
+    fn screen_and_log(&self) -> String {
+        last_seen::screen_and_log(&self.seen.lock().unwrap(), ROWS.into(), COLS.into())
+    }
+
+    /// All it was sent, then [`Self::screen_and_log`].
+    fn seen(&self) -> String {
+        format!("{}\n{}", self.text(), self.screen_and_log())
     }
 
     fn type_keys(&self, keys: &[u8]) {
@@ -1725,7 +1736,7 @@ fn crash_upgrade(world: &World, case: &Case) -> (Before, Vec<Spyc>) {
     eventually(
         "spyc draws on the attached terminal",
         || terminal.text().contains("alpha-files.txt"),
-        || terminal.text(),
+        || terminal.seen(),
     );
     let before = if case.runs == Runs::Capture {
         let started = world.starts().len();
@@ -1739,7 +1750,7 @@ fn crash_upgrade(world: &World, case: &Case) -> (Before, Vec<Spyc>) {
         eventually(
             "the capture's program starts",
             || world.starts().len() > started,
-            || terminal.text(),
+            || terminal.seen(),
         );
         let before = running(world, &[(own, jars.len() + 1)]);
         let name = socket
@@ -1776,7 +1787,7 @@ fn crash_upgrade(world: &World, case: &Case) -> (Before, Vec<Spyc>) {
                 std::fs::read_to_string(&log)
                     .is_ok_and(|text| text.matches(started.as_str()).count() >= 2)
             },
-            || terminal.text(),
+            || terminal.seen(),
         );
         // The upgraded spyc takes every jar back; the test's own attached
         // client goes first, so no `spyc attach` takes over (and signals) it.
@@ -1790,7 +1801,7 @@ fn crash_upgrade(world: &World, case: &Case) -> (Before, Vec<Spyc>) {
     eventually(
         &format!("the session's spyc dies at {}", case.point),
         || !alive(own),
-        || terminal.text(),
+        || terminal.seen(),
     );
     assert!(
         world.fault_said(own, case.point, &terminal.text()),

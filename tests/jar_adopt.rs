@@ -19,6 +19,9 @@ use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 mod saved_sessions;
 use saved_sessions::{saved_jar_socket, saved_jar_sockets, saved_pids, saved_session_files};
 
+#[path = "common/last_seen.rs"]
+mod last_seen;
+
 #[path = "../src/patience.rs"]
 mod patience;
 #[path = "../src/test_jars.rs"]
@@ -33,13 +36,17 @@ use fork_lock::{Fork, append_file, copy_program, spawn_on, write_program};
 /// Wait for a terminal's reader to read its PTY to the end (EOF, or EIO on
 /// Linux), its sender dropped then. A process can exit with what it wrote
 /// still in its PTY, unread (#1493), and Linux's PTY doesn't hold the exit
-/// for it as macOS's does.
-fn read_to_the_end(read_out: &mpsc::Receiver<()>, tty: Option<&Path>) {
+/// for it as macOS's does. `seen` says what the terminal shows.
+fn read_to_the_end(read_out: &mpsc::Receiver<()>, tty: Option<&Path>, seen: impl Fn() -> String) {
     let mut patience = patience::Patience::new("spyc's terminal's reader to reach its end");
     while read_out.recv_timeout(READ_POLL) == Err(mpsc::RecvTimeoutError::Timeout) {
-        patience.tick(|| holding(tty));
+        patience.tick(|| format!("{}; {}", holding(tty), seen()));
     }
 }
+
+/// The size of every terminal the test gives a spyc.
+const ROWS: u16 = 30;
+const COLS: u16 = 100;
 
 /// How long one look for an event waits before the wait's patience is told.
 const READ_POLL: Duration = Duration::from_millis(200);
@@ -133,8 +140,8 @@ impl Spyc {
         warm(binary);
         let pair = native_pty_system()
             .openpty(PtySize {
-                rows: 30,
-                cols: 100,
+                rows: ROWS,
+                cols: COLS,
                 pixel_width: 0,
                 pixel_height: 0,
             })
@@ -231,11 +238,18 @@ impl Spyc {
             let logs = read(&self.stderr, "");
             let debug = self.stderr.parent().map(|d| read(d, "spyc-debug-"));
             format!(
-                "spyc's standard error:\n{logs}\nits debug log:\n{}\nspyc last drew:\n{}",
+                "spyc's standard error:\n{logs}\nits debug log:\n{}\nspyc last drew:\n{}\n{}",
                 debug.unwrap_or_default(),
-                &seen[at..]
+                &seen[at..],
+                self.screen_and_log()
             )
         });
+    }
+
+    /// The whole screen its terminal shows and the tail of the debug log it
+    /// named there, for a hang guard (owner ruling 90).
+    fn screen_and_log(&self) -> String {
+        last_seen::screen_and_log(&self.seen.lock().unwrap(), ROWS.into(), COLS.into())
     }
 
     fn shows(&self, needle: &str) -> bool {
@@ -253,7 +267,9 @@ impl Spyc {
         if self.child.try_wait().unwrap().is_none() {
             return false;
         }
-        read_to_the_end(&self.read_out, self.tty.as_deref());
+        read_to_the_end(&self.read_out, self.tty.as_deref(), || {
+            self.screen_and_log()
+        });
         true
     }
 

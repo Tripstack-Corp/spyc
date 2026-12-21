@@ -20,6 +20,9 @@ use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 mod saved_sessions;
 use saved_sessions::saved_session_files;
 
+#[path = "common/last_seen.rs"]
+mod last_seen;
+
 #[path = "../src/patience.rs"]
 mod patience;
 #[path = "../src/test_jars.rs"]
@@ -39,6 +42,10 @@ const ANSWERS: &[(&[u8], &[u8])] = &[
     (b"\x1b[0c", b"\x1b[?62;22c"),
 ];
 
+/// The size of the shell's terminal.
+const ROWS: u16 = 30;
+const COLS: u16 = 100;
+
 /// An interactive shell on a PTY: everything it and its jobs print, kept,
 /// and spyc's queries answered as a terminal would.
 struct Shell {
@@ -51,8 +58,8 @@ impl Shell {
     fn start(home: &Path, project: &Path, runtime: &Path) -> Self {
         let pair = native_pty_system()
             .openpty(PtySize {
-                rows: 30,
-                cols: 100,
+                rows: ROWS,
+                cols: COLS,
                 pixel_width: 0,
                 pixel_height: 0,
             })
@@ -132,9 +139,19 @@ impl Shell {
                 let at = (at..seen.len())
                     .find(|&i| seen.is_char_boundary(i))
                     .unwrap_or(0);
-                format!("the terminal last showed:\n{}", &seen[at..])
+                format!(
+                    "the terminal last showed:\n{}\n{}",
+                    &seen[at..],
+                    self.screen_and_log()
+                )
             },
         );
+    }
+
+    /// The whole screen its terminal shows and the tail of the debug log
+    /// spyc named on it, for a hang guard (owner ruling 90).
+    fn screen_and_log(&self) -> String {
+        last_seen::screen_and_log(&self.seen.lock().unwrap(), ROWS.into(), COLS.into())
     }
 }
 
@@ -158,7 +175,7 @@ fn job_of(shell: &Shell) -> String {
         if !found.is_empty() {
             return found.lines().next().unwrap().to_string();
         }
-        patience.tick(|| "the shell started nothing".to_string());
+        patience.tick(|| format!("the shell started nothing; {}", shell.screen_and_log()));
         std::thread::sleep(Duration::from_millis(50));
     }
 }
@@ -340,8 +357,9 @@ fn a_short_stop_and_continue_leaves_every_jarred_tab_its_link() {
         }
         patience.tick(|| {
             format!(
-                "never: spyc owns its {TABS} tabs' jars; it owns {owned} of {:?}",
-                jars.0
+                "never: spyc owns its {TABS} tabs' jars; it owns {owned} of {:?}; {}",
+                jars.0,
+                shell.screen_and_log()
             )
         });
         std::thread::sleep(Duration::from_millis(50));
@@ -365,7 +383,13 @@ fn a_short_stop_and_continue_leaves_every_jarred_tab_its_link() {
             .all(|s| described(s, "owner_pid").as_deref() == Some(job.as_str()))
     };
     while !owned(&jars) {
-        patience.tick(|| format!("a stop of spyc lost it a jar: {}", debug_log(&state)));
+        patience.tick(|| {
+            format!(
+                "a stop of spyc lost it a jar: {}\n{}",
+                debug_log(&state),
+                shell.screen_and_log()
+            )
+        });
         std::thread::sleep(Duration::from_millis(50));
     }
     let ended: Vec<String> = debug_log(&state)

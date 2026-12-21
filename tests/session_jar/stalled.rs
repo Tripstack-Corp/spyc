@@ -193,7 +193,7 @@ fn taken_over(term: &Attached) {
         {
             return;
         }
-        patience.tick(|| format!("the terminal showed:\n{text:?}"));
+        patience.tick(|| format!("the terminal showed:\n{text:?}\n{}", term.screen_and_log()));
         std::thread::sleep(Duration::from_millis(50));
     }
 }

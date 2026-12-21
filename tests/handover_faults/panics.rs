@@ -314,13 +314,25 @@ fn a_panic_in_the_sessions_own_jar_is_a_crash_not_a_quit() {
     eventually(
         "the session's spyc draws on the attached terminal",
         || terminal.text().contains("alpha-files.txt"),
-        || format!("{:?}", squeezed(&terminal.text())),
+        || {
+            format!(
+                "{:?}\n{}",
+                squeezed(&terminal.text()),
+                terminal.screen_and_log()
+            )
+        },
     );
     terminal.type_keys(b":panic-here\r");
     eventually(
         "every jar hears the session's crashed spyc go",
         || jars.iter().all(|s| answered_owner(s).is_none()),
-        || format!("{:?}", squeezed(&terminal.text())),
+        || {
+            format!(
+                "{:?}\n{}",
+                squeezed(&terminal.text()),
+                terminal.screen_and_log()
+            )
+        },
     );
     // `spyc -r` comes once the crashed spyc has ended, as it does for a user
     // whose terminal the crash gives back: the session of a spyc not yet
@@ -328,7 +340,13 @@ fn a_panic_in_the_sessions_own_jar_is_a_crash_not_a_quit() {
     eventually(
         "the session's crashed spyc ends",
         || !alive(spyc),
-        || format!("{:?}", squeezed(&terminal.text())),
+        || {
+            format!(
+                "{:?}\n{}",
+                squeezed(&terminal.text()),
+                terminal.screen_and_log()
+            )
+        },
     );
     nothing_lost(
         &world,
@@ -370,13 +388,25 @@ fn a_restore_on_a_loaded_machine_takes_back_jars_slow_to_answer() {
     eventually(
         "the session's spyc draws on the attached terminal",
         || terminal.text().contains("alpha-files.txt"),
-        || format!("{:?}", squeezed(&terminal.text())),
+        || {
+            format!(
+                "{:?}\n{}",
+                squeezed(&terminal.text()),
+                terminal.screen_and_log()
+            )
+        },
     );
     terminal.type_keys(b":panic-here\r");
     eventually(
         "every jar hears the session's crashed spyc go",
         || jars.iter().all(|s| answered_owner(s).is_none()),
-        || format!("{:?}", squeezed(&terminal.text())),
+        || {
+            format!(
+                "{:?}\n{}",
+                squeezed(&terminal.text()),
+                terminal.screen_and_log()
+            )
+        },
     );
     // `spyc -r` comes once the crashed spyc has ended, as it does for a user
     // whose terminal the crash gives back: the session of a spyc not yet
@@ -384,7 +414,13 @@ fn a_restore_on_a_loaded_machine_takes_back_jars_slow_to_answer() {
     eventually(
         "the session's crashed spyc ends",
         || !alive(spyc),
-        || format!("{:?}", squeezed(&terminal.text())),
+        || {
+            format!(
+                "{:?}\n{}",
+                squeezed(&terminal.text()),
+                terminal.screen_and_log()
+            )
+        },
     );
     nothing_lost(&world, &before, "the session's spyc panicked");
     let saved = world.saved();

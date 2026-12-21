@@ -455,7 +455,7 @@ fn a_spyc_started_mid_upgrade_offers_none_of_its_jars() {
     eventually(
         "spyc draws on the attached terminal",
         || terminal.text().contains("alpha-files.txt"),
-        || terminal.text(),
+        || terminal.seen(),
     );
     terminal.type_keys(b":upgrade\r");
     let gate = hold(&go, "the upgraded image stands at app.new");
@@ -583,7 +583,7 @@ fn a_ctrl_d_restores_its_own_save_not_a_newer_crashed_one_under_its_name() {
                 .iter()
                 .any(|f| t.contains(f))
         },
-        || terminal.text(),
+        || terminal.seen(),
     );
     let t = terminal.text();
     assert!(
@@ -760,7 +760,7 @@ fn spyc_r_mid_upgrade_restores_only_a_copy() {
     eventually(
         "spyc draws on the attached terminal",
         || terminal.text().contains("alpha-files.txt"),
-        || terminal.text(),
+        || terminal.seen(),
     );
     terminal.type_keys(b":upgrade\r");
     let gate = hold(&go, "the upgraded image stands at app.new");
@@ -935,7 +935,7 @@ fn a_detach_lets_nothing_go_until_its_sessions_jar_runs() {
             let shown = squeezed(&term.text());
             shown.contains(waits) || shown.contains(elsewhere)
         },
-        || term.text(),
+        || term.seen(),
     );
     assert!(
         squeezed(&term.text()).contains(waits),
@@ -1256,7 +1256,7 @@ fn jars_a_running_session_names_and_no_spyc_owns_are_offered() {
     eventually(
         "the moved session's spyc draws its project",
         || squeezed(&term.text()).contains("alpha-files.txt"),
-        || term.text(),
+        || term.seen(),
     );
     assert!(
         squeezed(&term.text()).contains("[1]"),
@@ -1278,7 +1278,7 @@ fn jars_a_running_session_names_and_no_spyc_owns_are_offered() {
     eventually(
         "premise: the moved session's spyc says its tabs run for another spyc",
         || squeezed(&term.text()).contains("foranotherspyc"),
-        || term.text(),
+        || term.seen(),
     );
     let d_pid = d.pid();
     let killed = std::process::Command::new("kill")
