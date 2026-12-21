@@ -16,6 +16,8 @@ mod flash;
 pub(super) mod shell_tab;
 mod take;
 
+use shell_tab::{CopyOf, copy_of, unstarted_in_a_copy, waits_in_a_copy};
+
 impl App {
     /// Restore's spawn: [`Self::spawn_tab_for`], as the saved tab's
     /// agent hint, taking back its saved `pane_id` (see `TabInfo::id`) unless
@@ -138,7 +140,7 @@ impl App {
         command: &str,
         cwd: &std::path::Path,
         tab: &crate::state::sessions::SavedTab,
-        copy_of: Option<&str>,
+        copy_of: Option<&CopyOf>,
     ) -> bool {
         // A tab a copy left unstarted stays so at every later restore of the
         // copy's record, whichever path brings it back (#1848).
@@ -146,14 +148,17 @@ impl App {
         let here = shell.as_deref().unwrap_or_default();
         let start = match (tab.copy_of.as_deref(), copy_of) {
             (Some(host), _) => Err(host),
-            (None, Some(host)) if waits_in_a_copy(tab, shell.as_deref()) => Err(host),
-            // What a copy starts by itself is found here, never on the PATH
-            // its project saved, and runs through this machine's `$SHELL` in
-            // this machine's environment (#1848).
-            (None, Some(host)) => shell_tab::started_here(command, tab, shell.as_deref())
-                .map(|command| (command, StartEnv::Here(here.to_owned())))
-                .ok_or(host),
-            (None, None) => Ok((command.to_owned(), StartEnv::Project)),
+            (None, Some(copy)) if waits_in_a_copy(tab, shell.as_deref()) => Err(copy.host.as_str()),
+            // What a copy of a session saved elsewhere starts by itself is
+            // found here, never on the PATH its project saved, and runs
+            // through this machine's `$SHELL` in this machine's environment
+            // (#1848).
+            (None, Some(copy)) if copy.elsewhere => {
+                shell_tab::started_here(command, tab, shell.as_deref())
+                    .map(|command| (command, StartEnv::Here(here.to_owned())))
+                    .ok_or(copy.host.as_str())
+            }
+            (None, _) => Ok((command.to_owned(), StartEnv::Project)),
         };
         let (command, start) = match start {
             Ok(start) => start,
@@ -235,7 +240,9 @@ impl App {
     /// agents start fresh. So does any tab that would resume into a
     /// conversation another running spyc is in, whichever file saved it
     /// ([`restore_plans`]): a copy leaves its file's pid behind, and restoring
-    /// that file again would resume the conversations the copy runs.
+    /// that file again would resume the conversations the copy runs. A copy,
+    /// of either kind, starts no tab's own program, which may still run in
+    /// the original ([`waits_in_a_copy`], #1997).
     ///
     /// Its jars are asked here, on the caller's thread; the `-r` picker and a
     /// take-over ask them off the loop, through [`Self::restore_session_judged`].
@@ -278,7 +285,7 @@ impl App {
                 .flash_error(format!("session dir gone: {}", active.anchor().display()));
             return Vec::new();
         };
-        let copy_of = copy_of(manifest);
+        let copy_of = copy_of(manifest, running);
         let held = Held::by_running(&crate::state::sessions::load_manifests());
         let TabPlans {
             tabs: saved_tabs,
@@ -303,7 +310,7 @@ impl App {
         let Some(effects) = self.restore_column_a(project, true) else {
             return Vec::new();
         };
-        self.restore_project(project, &saved_tabs, plans, copy_of.as_deref());
+        self.restore_project(project, &saved_tabs, plans, copy_of.as_ref());
         let mut others = self.restore_other_projects(manifest, project, running, &held);
         others.held.extend(held_here);
         let adopt = !running && others.unopened.is_empty() && judged.unanswered.is_empty();
@@ -340,15 +347,14 @@ impl App {
 
     /// Bring the active project back as `project` saved it: its settings, its
     /// tabs, any it can't open, or whose jar it keeps for a later restore,
-    /// kept saved, unopened, and its split. A copy of
-    /// a session saved on `copy_of`, another machine, starts no tab's own
-    /// program ([`waits_in_a_copy`]).
+    /// kept saved, unopened, and its split. A copy (`copy_of`) starts no
+    /// tab's own program ([`waits_in_a_copy`]).
     fn restore_project(
         &mut self,
         project: &SavedProject,
         saved_tabs: &[SavedTab],
         plans: Vec<crate::agent::RestorePlan>,
-        copy_of: Option<&str>,
+        copy_of: Option<&CopyOf>,
     ) {
         self.restore_project_settings(project, copy_of);
         if !saved_tabs.is_empty() {
@@ -363,7 +369,7 @@ impl App {
                 let anchor = project.anchor();
                 self.restore_tab(index, tab, plan, anchor, copy_of, &mut restored);
             }
-            if copy_of.is_some() {
+            if copy_of.is_some_and(|copy| copy.elsewhere) {
                 self.keep_the_saved_env_for_held_tabs(project);
             }
             if let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut() {
@@ -391,8 +397,8 @@ impl App {
     ) -> RestoreOutcome {
         let mut order = Vec::new();
         let mut others = RestoreOutcome::default();
-        let copy = copy_of(manifest);
-        let copy = copy.as_deref();
+        let copy = copy_of(manifest, running);
+        let copy = copy.as_ref();
         for saved in &manifest.projects {
             if std::ptr::eq(saved, active) {
                 order.push(self.state.active);
@@ -427,13 +433,12 @@ impl App {
         self.restore_out_of_view_as(saved, running, None, held)
     }
 
-    /// [`Self::restore_out_of_view`], for a copy of a session saved on
-    /// `copy_of`, another machine, when it is one.
+    /// [`Self::restore_out_of_view`], for a copy (`copy_of`), when it is one.
     fn restore_out_of_view_as(
         &mut self,
         saved: &SavedProject,
         running: bool,
-        copy_of: Option<&str>,
+        copy_of: Option<&CopyOf>,
         held: &Held,
     ) -> Option<OutOfView> {
         let at = std::fs::canonicalize(opens_at(saved)?).ok()?;
@@ -561,8 +566,8 @@ impl App {
     }
 
     /// Spawn one saved tab by its plan, or keep it saved, unopened, when the
-    /// plan refuses it or the spawn fails. In a copy of a session saved on
-    /// `copy_of`, a tab that [`waits_in_a_copy`] opens on a stand-in instead,
+    /// plan refuses it or the spawn fails. In a copy (`copy_of`), a tab that
+    /// [`waits_in_a_copy`] opens on a stand-in instead,
     /// as one an earlier copy left unstarted (`SavedTab::copy_of`) does in
     /// any restore.
     fn restore_tab(
@@ -571,7 +576,7 @@ impl App {
         tab: &SavedTab,
         plan: crate::agent::RestorePlan,
         anchor: &std::path::Path,
-        copy_of: Option<&str>,
+        copy_of: Option<&CopyOf>,
         restored: &mut Vec<usize>,
     ) {
         if let ResumeAction::Refuse { reason } = &plan.resume {
@@ -676,7 +681,7 @@ impl App {
     }
 
     /// The restored project's own settings apart from its tabs and split.
-    fn restore_project_settings(&mut self, project: &SavedProject, copy_of: Option<&str>) {
+    fn restore_project_settings(&mut self, project: &SavedProject, copy_of: Option<&CopyOf>) {
         let restored = self.state.active_project_mut();
         restored.deferred_tabs.clear();
         restored.home = project.home.clone().filter(|p| p.is_dir());
@@ -684,7 +689,7 @@ impl App {
         // Before its tabs start, so they get them. A copy of a session saved
         // elsewhere has this machine's environment, which no `:setenv` here
         // has added to yet: only its held tabs keep what was saved (#1848).
-        restored.env = if copy_of.is_some() {
+        restored.env = if copy_of.is_some_and(|copy| copy.elsewhere) {
             crate::envset::ProjectEnv::default()
         } else {
             crate::envset::ProjectEnv::restored(&project.env)
@@ -868,42 +873,6 @@ pub(super) fn saved_label(project: &SavedProject) -> String {
         project.anchor().display().to_string()
     } else {
         project.label.clone()
-    }
-}
-
-/// The machine a restore of `manifest` is a copy from, as a person is told
-/// it, when it was saved on another process table (#1848).
-fn copy_of(manifest: &Manifest) -> Option<String> {
-    manifest
-        .saved_elsewhere()
-        .then(|| manifest.process_table.named())
-}
-
-/// Whether a copy of a session saved elsewhere leaves `tab` unstarted (the
-/// owner's rulings of 2026-12-14, #1848): every tab whose record doesn't say
-/// spyc built its command (`SavedTab::built_by_spyc`), since what it runs
-/// may still run where it was saved, except the person's own shell: a
-/// command exactly `shell`, this machine's `$SHELL`, or its bare name
-/// ([`shell_tab::is_the_users_shell`]). spyc reads no command's arguments.
-fn waits_in_a_copy(tab: &SavedTab, shell: Option<&str>) -> bool {
-    !tab.built_by_spyc && !shell_tab::is_the_users_shell(&tab.command, shell)
-}
-
-/// What a tab [`waits_in_a_copy`] says, of a session saved on `host`. An
-/// `agent`'s says what `^a R` does: it starts the saved command as it is.
-fn unstarted_in_a_copy(host: &str, agent: bool) -> String {
-    if agent {
-        format!(
-            "spyc: this is a copy, so this tab's agent wasn't started.\n\
-             The original may still run on {host}.\n\n\
-             ^a R starts it as saved, which continues a conversation\n\
-             the original may still be using. A fresh agent is a new tab.\n"
-        )
-    } else {
-        format!(
-            "spyc: this is a copy, so this tab's program wasn't started.\n\
-             The original may still run on {host}.\n\n^a R starts it.\n"
-        )
     }
 }
 

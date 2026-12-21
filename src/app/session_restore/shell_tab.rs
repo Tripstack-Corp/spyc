@@ -14,6 +14,72 @@
 //! project starts with none of them, and a held tab alone keeps them
 //! ([`start_env`]). It runs through this machine's `$SHELL` ([`wrapper`]),
 //! which is also its `SHELL`.
+//!
+//! A copy of a session another spyc on this process table still has holds
+//! the same tabs (#1997), since their programs run on in the original, but
+//! starts what it does start as any restore does, in the environment its
+//! project saved here ([`CopyOf::elsewhere`]).
+
+use crate::state::sessions::{Manifest, SavedTab};
+
+/// What a restore is a copy of: where the original may still run, as a
+/// person is told it, and whether that is another process table.
+pub(super) struct CopyOf {
+    pub(super) host: String,
+    /// Saved on another process table (#1848): what the copy starts runs in
+    /// this machine's environment, not the one saved there.
+    pub(super) elsewhere: bool,
+}
+
+/// What a restore of `manifest` is a copy of, when it is one: a session
+/// saved on another process table (#1848), or one another spyc here has, as
+/// `running` says (#1997), named by the host its record gives, else this
+/// one's.
+pub(super) fn copy_of(manifest: &Manifest, running: bool) -> Option<CopyOf> {
+    use crate::proc_group::table;
+    if manifest.saved_elsewhere() {
+        return Some(CopyOf {
+            host: manifest.process_table.named(),
+            elsewhere: true,
+        });
+    }
+    running.then(|| CopyOf {
+        host: (manifest.process_table.host.clone())
+            .or_else(|| table::here().host.map(|host| table::shown_host(&host)))
+            .unwrap_or_else(|| "this machine".to_owned()),
+        elsewhere: false,
+    })
+}
+
+/// Whether a copy leaves `tab` unstarted (the owner's rulings of 2026-12-14,
+/// #1848, which #1997 applies to a copy of a session running here): every
+/// tab whose record doesn't say spyc built its command
+/// (`SavedTab::built_by_spyc`), since what it runs may still run in the
+/// original, except the person's own shell: a command exactly `shell`, this
+/// machine's `$SHELL`, or its bare name ([`is_the_users_shell`]).
+/// spyc reads no command's arguments.
+pub(super) fn waits_in_a_copy(tab: &SavedTab, shell: Option<&str>) -> bool {
+    !tab.built_by_spyc && !is_the_users_shell(&tab.command, shell)
+}
+
+/// What a tab [`waits_in_a_copy`] says, of a session whose original may run
+/// on `host`. An `agent`'s says what `^a R` does: it starts the saved
+/// command as it is.
+pub(super) fn unstarted_in_a_copy(host: &str, agent: bool) -> String {
+    if agent {
+        format!(
+            "spyc: this is a copy, so this tab's agent wasn't started.\n\
+             The original may still run on {host}.\n\n\
+             ^a R starts it as saved, which continues a conversation\n\
+             the original may still be using. A fresh agent is a new tab.\n"
+        )
+    } else {
+        format!(
+            "spyc: this is a copy, so this tab's program wasn't started.\n\
+             The original may still run on {host}.\n\n^a R starts it.\n"
+        )
+    }
+}
 
 /// `$SHELL` as spyc's own environment has it on the machine the copy opens
 /// on. Never a project's `:setenv` (`crate::envset::var`): a restored
