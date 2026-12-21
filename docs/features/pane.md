@@ -441,7 +441,10 @@ program last showed and how it exited (`[exited N]`), where `^a R` starts it
 again (an ended `!` capture or task comes back as a background task, with its
 output and how it exited), and `d` asks to end only the programs still
 running, naming the ended ones apart; when none still runs, `d` asks whether
-to discard their jars, which again only `Y` does. A tab whose jar `spyc -r` kept for a later restore
+to discard their jars, which again only `Y` does. `Y` checks again before it
+ends anything: a jar another running spyc has saved in its session since the
+pop-up came up, as a `spyc -r` pick does when it keeps a jar for a later
+restore, is left running, and spyc names the spyc that holds it. A tab whose jar `spyc -r` kept for a later restore
 stays in the session, unopened (`:session` info names it and why), so `^d`
 and `:upgrade` hand it on with the rest, and the spyc that takes the session
 takes the jar back as that tab. A jar that
