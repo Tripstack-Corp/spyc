@@ -76,6 +76,9 @@ mod starting_tab;
 mod ready;
 use ready::running;
 
+#[path = "handover_faults/dead_owner.rs"]
+mod dead_owner;
+
 /// How long one look for an event waits before the wait's patience is told.
 const READ_POLL: Duration = Duration::from_millis(200);
 
