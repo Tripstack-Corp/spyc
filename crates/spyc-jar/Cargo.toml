@@ -51,10 +51,11 @@ signal-hook = "0.4"
 
 # On macOS, another process's directory and command line for `describe`
 # (#2182): `proc_pidinfo` and `sysctl`, which need `unsafe` this crate
-# forbids, made by sysinfo, which spyc already builds (`src/proc_cwd.rs`).
+# forbids, made by sysinfo, which spyc also builds (`src/proc_cwd.rs`), at
+# its own version.
 # `libproc` reads neither there.
 [target.'cfg(target_os = "macos")'.dependencies]
-sysinfo = { version = "0.33", default-features = false, features = ["system"] }
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 
 [lints.rust]
 # The jar holds a live PTY for a program spyc no longer owns; `#![forbid]` in
