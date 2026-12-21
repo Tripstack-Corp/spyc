@@ -4,7 +4,10 @@
 # SHA256SUMS and rewrites Tripstack-Corp/homebrew-tap's Formula/spyc.rb —
 # `version` plus the three per-artifact sha256s (macOS arm64, linux
 # x86_64, linux aarch64). The formula's URLs are `#{version}`-interpolated, so
-# nothing else changes, apart from the macOS requirement: the rewrite puts
+# nothing else changes, apart from the macOS block. The tap named one
+# `-macos-universal.tar.gz` for both Macs up to 2.4.0, and spyc ships no
+# universal build since: the rewrite moves that URL to `-macos-aarch64.tar.gz`
+# and drops the comment about the universal binary. It also puts
 # `depends_on macos: :$MACOS_MIN` and `depends_on arch: :arm64` at the top of
 # the `on_macos` block, replacing any there, and drops any `on_intel` block
 # under it — spyc ships no Intel macOS tarball, so an Intel Mac sees
@@ -104,7 +107,9 @@ jobs:
           # so the formula's arch-block shape is free to change. The macOS block
           # keeps no `on_intel` counterpart any more — spyc ships no Intel macOS
           # tarball — so this strips one out if the tap still carries it, and
-          # `depends_on arch: :arm64` is what an Intel Mac sees instead. awk
+          # `depends_on arch: :arm64` is what an Intel Mac sees instead. A
+          # `-macos-universal` url (the tap's up to 2.4.0) becomes the arm64
+          # one, and the comment that named the universal binary goes. awk
           # writes to `out` so its stdout stays free for diagnostics; anything
           # it can't attribute is fatal.
           awk -v v="$V" -v m="$MAC" -v x="$LX" -v a="$LA" -v macos="$MACOS_MIN" -v out="$f.new" '
@@ -113,6 +118,9 @@ jobs:
             in_macos && /^    on_intel do$/      { skip = 1; next }
             /^ *depends_on macos: /              { next }
             /^ *depends_on arch: /               { next }
+            in_macos && /^    # One universal binary / { next }
+            in_macos && /^    # name it because .on_macos. itself / { next }
+            /url ".*-macos-universal\.tar\.gz"/ { sub(/-macos-universal\.tar\.gz"/, "-macos-aarch64.tar.gz\"") }
             /^  version "/                       { sub(/"[^"]*"/, "\"" v "\""); vseen = 1 }
             /^ *bin\.install "spyc"$/            { sub(/"spyc"$/, "\"spyc\", \"spyc-jar\"") }
             /^ *bin\.install "spyc", "spyc-jar"$/ { jseen = 1 }
