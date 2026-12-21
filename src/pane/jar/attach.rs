@@ -1572,11 +1572,8 @@ mod tests {
                 made_private(dir.path());
                 let pid = 999_006;
                 if stale {
-                    drop(
-                        std::os::unix::net::UnixListener::bind(
-                            dir.path().join(format!("mcp-{pid}.sock")),
-                        )
-                        .unwrap(),
+                    super::super::test_dir::dead_socket(
+                        &dir.path().join(format!("mcp-{pid}.sock")),
                     );
                 }
                 let jar = jar_running(pid);
