@@ -180,16 +180,18 @@ fn a_quit_while_a_tabs_jar_starts_ends_that_tabs_program_too() {
     assert!(a.exit().success(), "the quit failed: {}", a.tail());
     eventually(
         "every tab's program and jar ends, the one starting at the quit's too",
-        || {
-            before.jars.values().all(|p| !alive(*p))
-                && jars.iter().all(|(_, jar)| !alive(*jar))
-        },
+        || before.jars.values().all(|p| !alive(*p)) && jars.iter().all(|(_, jar)| !alive(*jar)),
         || {
             let left: Vec<_> = jars
                 .iter()
                 .map(|(s, jar)| {
                     let program = before.jars[s];
-                    (s.display().to_string(), program, alive(program), alive(*jar))
+                    (
+                        s.display().to_string(),
+                        program,
+                        alive(program),
+                        alive(*jar),
+                    )
                 })
                 .filter(|(_, _, program, jar)| *program || *jar)
                 .collect();
