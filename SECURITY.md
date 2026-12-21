@@ -336,8 +336,9 @@ environment spyc gives its tabs. That is a speed bump, not a boundary: a
 program can clear its environment and run either anyway.
 
 Three other requests need no token: `spyc/behind` says whether a newer
-spyc is installed (its socket thread answers it from what spyc read at its
-start, so a spyc waiting on a subshell or an editor answers too, and
+spyc is installed, and the path spyc runs from, which `spyc attach`
+compares with its own and never runs (its socket thread answers it from
+what spyc read at its start, so a spyc waiting on a subshell or an editor answers too, and
 answers nothing once it is leaving to upgrade), `spyc/statusline` lets any process of yours set the
 figures a tab's status line shows, and `spyc/disconnected` makes spyc show
 a message naming a process id.

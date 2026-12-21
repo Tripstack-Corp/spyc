@@ -497,7 +497,7 @@ impl PagerView {
 
     /// The time and line-number gutters' width in cells, as `render.rs`
     /// draws them.
-    fn gutter_width(&self) -> usize {
+    pub fn gutter_width(&self) -> usize {
         let basis = self.lines.len().max(self.line_count_hint.unwrap_or(0));
         let (times, numbers) = self.gutter_widths(basis);
         times + numbers

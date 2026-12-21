@@ -713,9 +713,9 @@ to upgrade to whatever came after (R33). Nothing else has to stay.
   | 2 | the jar has an owner |
   | 3 | no version this jar speaks |
   | 4 | not for this connection's role |
-  | 5 | an upgrade can't start or finish now (one is under way, or a step an earlier one gave up on still runs; the program hasn't started, its start holding it for a first owner; the jar has more connections than a handover carries; no safe point was reached, the program hasn't read the input it was sent, or an owner couldn't take its last frames in time; the check didn't finish in time, or the holder didn't answer in time; or the machine couldn't copy or start it now: no thread, process, descriptor, room or memory, a copy a file system that hangs holds past its time, a validator or a holder killed by a signal, a holder that exits 71, a wait for the validator that the system fails, an `exec` the system refuses for now); worth asking again |
-  | 6 | the new binary is missing or rejected the handover; the jar runs on |
-  | 7 | the upgrade failed: after the new binary accepted, or by a fault of the jar's own (written to its record). The jar runs on, or, when the new image took over and couldn't resume, holds its program and serves nothing else |
+  | 5 | an upgrade can't start or finish now (one is under way, or a step an earlier one gave up on still runs; the program hasn't started, its start holding it for a first owner; the jar has more connections than a handover carries; no safe point was reached, the program hasn't read the input it was sent, or an owner couldn't take its last frames in time; the check didn't finish in time, or the holder didn't answer in time; or the machine couldn't copy or start it now: no thread, process, descriptor, room or memory, a copy a file system that hangs holds past its time, a validator or a holder ended by a signal other than a crash's, a holder that exits 71, a wait for the validator that the system fails, an `exec` the system refuses for now); worth asking again |
+  | 6 | the new binary is missing or rejected the handover, its validator's crash (`SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGABRT`, `SIGFPE`, `SIGSYS` or `SIGTRAP`) among them; the jar runs on |
+  | 7 | the upgrade failed: after the new binary accepted, its holder's crash among them, or by a fault of the jar's own (written to its record). The jar runs on, or, when the new image took over and couldn't resume, holds its program and serves nothing else |
   | 8 | invalid: no `hello` first, a value out of range, or a kind a client doesn't send |
   | 9 | a signal for a program that has ended, with nothing left on its terminal |
 
@@ -771,13 +771,14 @@ to upgrade to whatever came after (R33). Nothing else has to stay.
     refusal (reason 6). The line may run on past 4,096 bytes with fields a
     later validator adds. Exiting 0 without the line, or with
     values that aren't the blob's, is a refusal (reason 6), as is a non-zero
-    exit. Running out of time is not, a proof line not there by the deadline
-    included: the upgrade is busy (reason 5), since a loaded machine defers
-    an upgrade and never fails a good binary. Nor is an end by a signal: the
-    jar ends the validator only once the answer is decided, so a signal
-    before then is the machine's (an out-of-memory killer's), and the upgrade
-    is busy (reason 5), as it is when the system fails the jar's wait for the
-    validator's end. Whatever the answer, the
+    exit, and a crash: an end by `SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGABRT`,
+    `SIGFPE`, `SIGSYS` or `SIGTRAP`. Running out of time is not, a proof line
+    not there by the deadline included: the upgrade is busy (reason 5), since a
+    loaded machine defers an upgrade and never fails a good binary. Nor is an
+    end by any other signal, named or not: the jar ends the validator only once
+    the answer is decided, so such a signal before then is the machine's (an
+    out-of-memory killer's), and the upgrade is busy (reason 5), as it is when
+    the system fails the jar's wait for the validator's end. Whatever the answer, the
     validator's process group is ended with it.
     **What the proof covers:** it refuses a binary that isn't a jar, and one
     that stops parsing partway. It doesn't refuse a jar that validates and
@@ -797,10 +798,11 @@ to upgrade to whatever came after (R33). Nothing else has to stay.
     take the blob and answer, as one deadline, and a holder that runs out
     of it is ended with its process group and makes the upgrade busy
     (reason 5). A holder that goes before it answers fails the upgrade
-    (reason 7), unless it exits 71 or is killed by a signal: the machine
-    couldn't give it what it needs now (a thread, a descriptor or memory for
-    its watch on the jar's process, or memory when an out-of-memory killer
-    ends it), and the upgrade is busy (reason 5). No other exit
+    (reason 7), a crash by one of the signals above among them, unless it exits
+    71 or any other signal, named or not, ends it: the machine couldn't give it
+    what it needs now (a thread, a descriptor or memory for its watch on the
+    jar's process, or memory when an out-of-memory killer ends it), and the
+    upgrade is busy (reason 5). No other exit
     of `spyc-jar` gives 71; an unknown subcommand exits 75, which fails it.
   - `BINARY resume-handover PREVIOUS`, by `exec`: `PREVIOUS` is the absolute
     path of the image that `exec`ed it, a store entry (decision L), which the
@@ -1092,10 +1094,13 @@ after `size`, where its program is now and what runs in front of it:
 `foreground_command` and `foreground_cwd` (that group's leader's command line
 and directory), each empty when unknown, as it is everywhere but Linux and
 macOS.
-`owner_spyc` is which spyc owns the jar in that spyc's own word, `PID@HOST`:
-over an ssh forward the jar's peer is sshd, so `owner_pid` names no spyc, and a
-spyc goes by `owner_spyc` when the owner gave one and the jar gives #2182's
-keys (an older jar keeps the word after its owner goes). The jar forgets
+`owner_spyc` is which spyc owns the jar in that spyc's own word,
+`PID#INSTANCE@HOST`: over an ssh forward the jar's peer is sshd, so
+`owner_pid` names no spyc, and a spyc goes by `owner_spyc` when the owner
+gave one and the jar gives #2182's keys (an older jar keeps the word after
+its owner goes). Two spycs with one pid on one host are two owners by their
+instance (owner ruling 77); a word from a spyc before that ruling,
+`PID@HOST`, is known by its pid and host. The jar forgets
 `owner_mcp` and `owner_spyc` when its owner goes. What each gives a process without the token, and what spyc does
 with it, is in `SECURITY.md`, "What a jar tells anyone who asks". Among them the
 jar sets `owner_left` as its owner leaves, before it closes the connection:
@@ -1113,8 +1118,8 @@ The keys spyc reads from a description freeze with the grammar of their
 values (review H9): `owner` (`connected`, `none`, or `none for N s`),
 `owner_pid` and `program_pid` (a pid in decimal; `owner_pid` empty with no
 owner), `pid` (the jar's own, in decimal), `created` (when the jar started,
-in whole seconds since the epoch, in decimal), `program` (its arguments
-joined by single spaces), `exit` (the code in decimal, or `signal N`),
+in whole seconds since the epoch, in decimal), `exit` (the code in
+decimal, or `signal N`),
 `build` (one store entry's name, or empty), `owner_left` (`closed`,
 `detached` or `silent`), `cwd` (the program's directory as started),
 `linger` (`until an owner returns`, or `N ms`), `record` (the path of the
@@ -1125,15 +1130,18 @@ decimal, absent when no kitty keyboard flags are on), whether
 are there (a jar that gives all four forgets `owner_spyc` with its owner,
 so spyc takes it at its word), and the pairs spyc sets and reads back as
 set: `is`, `label`, `command`, `agent`, `project`, `project_home`,
-`pane_id`, `terminal`, `owner_mcp` and `owner_spyc` (`PID@HOST`), the last
-two gone with their owner. `tests/jar_process/describe.rs` pins them.
+`pane_id`, `terminal`, `owner_mcp` and `owner_spyc` (`PID#INSTANCE@HOST`:
+the owner's pid in decimal, its instance in hex, its host last; or
+`PID@HOST` from a spyc before owner ruling 77), the last two gone with their
+owner. `tests/jar_process/describe.rs` pins them.
 
 **Not frozen:** which of its version's flags a start passes after `--wire`,
 and their values (the token, 16 bytes or more, is on standard input, which
 then closes); the optional fields a later build appends after the last
 argument, which a version-1 jar ignores; where spyc keeps tokens; and the
-wording of a description's other values and of a refusal's text, which are
-for people to read.
+wording of a description's other values, `program` among them (the
+program's arguments joined by spaces, which spyc shows and decides nothing
+by: owner ruling 77), and of a refusal's text, which are for people to read.
 
 Version 1's start flags from #2182, for a jar started on another host through
 `ssh host spyc-jar …`:

@@ -197,7 +197,10 @@ clipboard writes. How it answers:
     would with no times, and a yank (`V`, `^v`, `y`, `Y`) and `s` leave
     the date lines out too. With line numbers on (`l`), the times stay
     leftmost and the numbers sit between them and the text. `c` hides
-    the time column and shows it again.
+    the time column and shows it again, and the choice holds for the
+    scrollbacks you open after it, a reload's (`r`, `t`) included. The
+    text keeps the width it has beside the times either way, so showing
+    them again never re-wraps it.
 
     Tool calls are
     labelled with their salient argument — `⚙ Bash(Find foo call

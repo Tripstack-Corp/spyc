@@ -33,7 +33,8 @@
 //! spyc holds it, as it holds a tab's jar: its look never offers it, to
 //! restore or to discard, even once it answers again, and it answers
 //! another spyc's look that it holds it. The restore keeps the jar's tab
-//! saved, unopened, as it keeps a tab it can't open, so this spyc's saves
+//! saved, unopened, as it keeps a tab it can't open, and saves the session
+//! at once, before it says it kept the jar (#2340), so this spyc's saves
 //! list the jar: the look of a spyc started while this one runs finds it
 //! listed by a running spyc's session, asks, and leaves it to this spyc
 //! (#2326), and a handover (`^d`, `:upgrade`) gives it with the session to
@@ -275,6 +276,21 @@ impl App {
                 reason: "its jar didn't answer: kept for a later restore, which takes it back"
                     .into(),
             });
+    }
+
+    /// Save the session at once when a restore here has kept a tab's jar
+    /// for a later restore, not at the autosave's debounce (#2340). Until a
+    /// save of this spyc's lists the jar, only the record of the spyc that
+    /// crashed does, and the look of a spyc started meanwhile that finds the
+    /// jar answering offers it as no running spyc's. A restore that kept
+    /// nothing leaves its save to the autosave.
+    pub(super) fn save_what_a_restore_kept(&mut self) {
+        let kept = (self.state.open_projects())
+            .flat_map(|p| &p.deferred_tabs)
+            .any(|d| self.keeps_for_a_later_restore(&d.tab));
+        if kept {
+            self.autosave_now();
+        }
     }
 
     /// A save of this spyc's session listed the jars in `manifest`: the

@@ -673,6 +673,8 @@ impl App {
         view.tab_width = pager_config.tab_width;
         // `[pager] scrollback_line_numbers` (default off); `l` toggles.
         view.show_line_numbers = pager_config.scrollback_line_numbers;
+        // `c`'s last choice, so a reload doesn't bring hidden times back.
+        view.show_times = self.view.transcript_show_times;
         view.no_history = true;
         view.wrap = true;
         // `s` writes the history to a file, as scroll mode's `s` does.
@@ -769,7 +771,9 @@ impl App {
 
 /// The width a transcript view on a `term_w`-column terminal wraps its prose
 /// at: the full-width lower pane, less the block's two border columns and the
-/// time gutter. Line numbers, off by default here, narrow it further.
+/// time gutter. Line numbers, off by default here, narrow it further. The
+/// gutter is left whether or not `c` shows the times, so showing them again
+/// never pushes a line onto a second row.
 fn transcript_width(term_w: u16) -> usize {
     usize::from(term_w)
         .saturating_sub(2)

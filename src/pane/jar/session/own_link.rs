@@ -225,6 +225,11 @@ pub(super) fn link(socket: &Path) -> anyhow::Result<OwnJar> {
             Some(Msg::Detached) => attached = false,
             Some(Msg::Description { fields }) => {
                 attached |= fields.iter().any(|(k, v)| k == "owner" && v == "connected");
+                // Its jar's instance is this spyc's, and the next image's
+                // after an `:upgrade` in place (owner ruling 77).
+                if let Some((_, instance)) = fields.iter().find(|(k, _)| k == "instance") {
+                    super::super::take::in_own_jar(instance);
+                }
                 break;
             }
             None if alive() => {}
