@@ -514,7 +514,8 @@ one, then fails without ending the agent's connection.
 
 A session saved by this version isn't one spyc 2.4.0 or older restores: going back to 2.4.0
 never starts a program a second time beside the jar that still runs it. `spyc -r` in this
-version still restores a session an older one saved. A tab restored from a session an older spyc
+version still restores a session an older one saved, and says when 2.x can no longer restore it
+(`saved by spyc 2.x: 2.x can no longer restore it`). A tab restored from a session an older spyc
 saved, 2.x's included, isn't checked for anything of its program that still runs: it starts as it
 did then.
 

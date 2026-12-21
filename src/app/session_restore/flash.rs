@@ -51,6 +51,13 @@ impl App {
             )
         } else if let Some(unanswered) = &unanswered {
             format!("restored {name} as a copy: {unanswered}")
+        } else if let Some(saved_by) = saved_by_2x(others.saved_for_2x) {
+            let projects = if total > 1 {
+                format!(" ({total} projects)")
+            } else {
+                String::new()
+            };
+            format!("restored {name}{projects}, saved by {saved_by}: 2.x can no longer restore it")
         } else if total > 1 {
             format!("session restored: {total} projects")
         } else {
@@ -84,5 +91,16 @@ impl App {
         } else {
             self.state.flash_info(text);
         }
+    }
+}
+
+/// Which spyc saved the file a restore adopted, from the version it was
+/// saved at when spyc 2.x restores it: the restore's next save rewrites it
+/// as this version, which 2.x skips (owner ruling 92). A copy adopts no
+/// file, so it says nothing of 2.x.
+fn saved_by_2x(version: Option<u32>) -> Option<&'static str> {
+    match version? {
+        1 => Some("spyc 2.2 or older"),
+        _ => Some("spyc 2.x"),
     }
 }

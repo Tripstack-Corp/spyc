@@ -877,6 +877,17 @@ pub fn parse_manifest(value: serde_json::Value) -> Option<Manifest> {
     }
 }
 
+/// The version of a saved file that spyc 2.x restores, as
+/// [`parse_manifest`] reads it: 1 for one with no `version`, 2 for version 2.
+/// `None` for this version's file, which 2.x skips, and any other.
+pub fn version_2x_restores(value: &serde_json::Value) -> Option<u32> {
+    match value.get("version") {
+        None => Some(1),
+        Some(version) if version.as_u64() == Some(u64::from(BEFORE_JARS)) => Some(BEFORE_JARS),
+        Some(_) => None,
+    }
+}
+
 /// Several projects as one picker cell: `spyc (3 tabs) · web (1) · api`. The
 /// first count names its unit; a project with no tabs shows none.
 pub fn project_list_label(projects: &[SavedProject]) -> String {
@@ -1134,6 +1145,22 @@ mod tests {
             serde_json::to_value(&m).unwrap()["version"],
             json!(MANIFEST_VERSION)
         );
+    }
+
+    /// The files 2.x restores are the ones with no `version` and version 2,
+    /// pinned from 2.4.0's `parse_manifest`; this version's and a newer one
+    /// are not.
+    #[test]
+    fn the_files_2_x_restores_are_versions_1_and_2() {
+        assert_eq!(version_2x_restores(&v1()), Some(1));
+        let mut text = serde_json::to_value(parse_manifest(v1()).unwrap()).unwrap();
+        assert_eq!(version_2x_restores(&text), None, "this version's own save");
+        text["version"] = json!(2);
+        assert_eq!(version_2x_restores(&text), Some(2));
+        text["version"] = json!(MANIFEST_VERSION + 1);
+        assert_eq!(version_2x_restores(&text), None);
+        text["version"] = json!("2");
+        assert_eq!(version_2x_restores(&text), None, "2.4.0 skips a string");
     }
 
     /// A file from a newer spyc is skipped, not misread.
