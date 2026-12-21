@@ -235,18 +235,12 @@ fn every_describe_key_spyc_reads_keeps_its_grammar() {
     read_on(&mut owner, &mut seen, |s| s.contains("hasn't started"));
     drop(held);
 
-    // Until the jar has read the program's push, its first 5 bytes, which the
-    // jar notes before it logs them. The wait doesn't name `kitty_owner`, so
-    // a rename of the key fails below, naming it.
-    eventually("the jar to read the program's push", || {
-        spyc_jar::client::describe(&jar.socket).is_ok_and(|f| {
-            pair(&f, "log")
-                .and_then(|log| log.split(", ").nth(1))
-                .and_then(|n| n.strip_suffix(" printed"))
-                .and_then(|n| n.parse::<u64>().ok())
-                .is_some_and(|n| n >= 5)
-        })
-    });
+    // Until the owner has the program's push: the jar notes a push before it
+    // logs it, and sends its owner only what it has logged. The jar's start
+    // notice is in the terminal too, so the wait is on the push's own bytes,
+    // never on a count of bytes. It doesn't name `kitty_owner`, so a rename
+    // of the key fails below, naming it.
+    read_on(&mut owner, &mut seen, |s| s.contains("\x1b[>1u"));
     let fields = spyc_jar::client::describe(&jar.socket).expect("describe");
     let program = jar.program.expect("the welcome names the program");
     assert_eq!(pair(&fields, "owner"), Some("connected"), "{fields:?}");
