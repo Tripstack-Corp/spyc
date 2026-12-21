@@ -30,12 +30,19 @@ fn tabs_started(world: &World, pid: i32) -> usize {
 /// `tab.jar-started` (`landing`, its FIFO): the spyc, the gate that holds
 /// the start there, and every jar with its program.
 fn one_tab_starting(world: &World, landing: &Path) -> (Spyc, Gate, Before) {
+    one_tab_starting_in(world, landing, &world.home("ha", TABS))
+}
+
+/// [`one_tab_starting`], its tabs those `home` opens.
+fn one_tab_starting_in(world: &World, landing: &Path, home: &Path) -> (Spyc, Gate, Before) {
     let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
     // macOS scans a new executable on its first run: not inside the waits.
     let _ = std::process::Command::new(spyc)
         .arg("--version")
         .fork_output();
-    let (a, jars) = plain(world, spyc, ("ha", "alpha"), Runs::Tabs, None);
+    let a = Spyc::start(world, spyc, (home, &world.project("alpha")), &[], None);
+    a.wait_drawn("alpha-files.txt");
+    let jars = TABS;
     let pid = a.pid();
     let mut held = None;
     eventually(
@@ -150,13 +157,16 @@ fn a_detach_while_a_tabs_jar_starts_says_so_and_a_second_detaches() {
 /// Ruling 93: a `:q` while a tab's jar starts ends that tab's program too,
 /// as it ends a landed tab's. spyc waits for the held start to land, then
 /// ends its program and its jar, and the next spyc's look for jars no spyc
-/// owns offers none.
+/// owns offers none. Each program answers a poke: one that answers a poke
+/// written after its jar let its owner go ran on with no Kill, which fails
+/// the test at once (`panics::ran_on_unowned`).
 #[test]
 fn a_quit_while_a_tabs_jar_starts_ends_that_tabs_program_too() {
     let _turn = Turn::take();
     let (world, landing) = World::pausing_spyc_at("tab.jar-started");
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
-    let (mut a, held, before) = one_tab_starting(&world, &landing);
+    let home = super::panics::answering_home(&world, TABS);
+    let (mut a, held, before) = one_tab_starting_in(&world, &landing, &home);
     let jars: Vec<(PathBuf, i32)> = before
         .jars
         .keys()
@@ -178,9 +188,15 @@ fn a_quit_while_a_tabs_jar_starts_ends_that_tabs_program_too() {
     );
     drop(held);
     assert!(a.exit().success(), "the quit failed: {}", a.tail());
+    let mut poked = Vec::new();
     eventually(
         "every tab's program and jar ends, the one starting at the quit's too",
-        || before.jars.values().all(|p| !alive(*p)) && jars.iter().all(|(_, jar)| !alive(*jar)),
+        || {
+            if let Some(fact) = super::panics::ran_on_unowned(&world, &mut poked) {
+                panic!("{fact}");
+            }
+            before.jars.values().all(|p| !alive(*p)) && jars.iter().all(|(_, jar)| !alive(*jar))
+        },
         || {
             let left: Vec<_> = jars
                 .iter()

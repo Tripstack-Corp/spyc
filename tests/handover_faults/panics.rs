@@ -450,7 +450,7 @@ fn held_programs(world: &World, owner: i32) -> Vec<(i32, bool)> {
 /// (`test_programs::answers_pokes_at`): each marks its start as
 /// `World::home`'s do, and adds each line written to its FIFO,
 /// `pokes/<pid>`, to `pokes/<pid>.heard`.
-fn answering_home(world: &World, tabs: usize) -> PathBuf {
+pub fn answering_home(world: &World, tabs: usize) -> PathBuf {
     let pokes = world.root.join("pokes");
     std::fs::create_dir(&pokes).unwrap();
     let tab = format!(
@@ -488,7 +488,7 @@ fn poke(world: &World, pid: i32) -> bool {
 /// program sent a Kill runs nothing more, so the answer is the verdict, never
 /// a clock. Each such program is poked until a line goes, its pid then in
 /// `poked`.
-fn ran_on_unowned(world: &World, poked: &mut Vec<i32>) -> Option<String> {
+pub fn ran_on_unowned(world: &World, poked: &mut Vec<i32>) -> Option<String> {
     for socket in world.jars() {
         let Ok(fields) = spyc_jar::client::describe(&socket) else {
             continue;
