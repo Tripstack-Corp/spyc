@@ -1,6 +1,6 @@
-# Publish spyc's signed apt repository on a release (rc or stable).
+# Publish spyc's signed apt repository on a stable release.
 #
-# On any published GitHub Release (or manual dispatch) this:
+# On a published stable GitHub Release (or manual dispatch) this:
 #   1. works out which versions the archive should hold (the policy in
 #      `scripts/prune-apt-repo.sh`),
 #   2. downloads each one's Linux tarballs from its GitHub Release,
@@ -43,10 +43,20 @@
 # The signing key lives in the `apt-publish` protected Environment (only this
 # job, on a `v*` tag or `main`, can read it); operator setup is in
 # RELEASE_ENGINEERING.md §8. A missing key fails the job: a skip would leave
-# the archive behind on a green run. Prereleases publish too — the deb version
-# uses a tilde (`2.0.0~rc.4`), which dpkg sorts BELOW the final `2.0.0`, so an
-# rc never blocks the stable upgrade (the Makefile's `DEB_VERSION` does the
-# `-`→`~`).
+# the archive behind on a green run.
+#
+# ## An rc publishes nothing
+#
+# The archive carries stable releases only; an rc reaches its testers as a
+# GitHub pre-release. A published prerelease skips this workflow, a dispatch
+# for an rc tag fails (`scripts/release-channel-mode.sh`), and the prune
+# policy keeps every rc out of the archive a stable release publishes.
+#
+# `dry_run` does everything but publish, for any tag, an rc's included: it
+# builds and signs the archive the tag would publish, adding the tag's own
+# debs when it is an rc, and uploads it as the `apt-archive-dry-run` workflow
+# artifact instead of deploying it. An rc's deb version is tilde-formed
+# (`3.0.0~rc.1`; the Makefile's `DEB_VERSION` does the `-`→`~`).
 name: apt
 
 on:
@@ -57,6 +67,10 @@ on:
       tag:
         description: "Release tag to publish (e.g. v2.0.0)"
         required: true
+      dry_run:
+        description: "Build and sign the archive, upload it as an artifact, deploy nothing (takes an rc tag)"
+        type: boolean
+        default: false
 
 concurrency:
   group: apt-publish
@@ -71,8 +85,13 @@ jobs:
   build:
     name: Build .debs + sign the apt index
     runs-on: ubuntu-latest
+    # A published prerelease updates nothing; the mode step refuses a
+    # dispatched rc that isn't a dry run.
+    if: github.event_name != 'release' || !(github.event.release.prerelease || contains(github.event.release.tag_name, '-'))
     # Scopes the signing-key secrets to this job (and to `v*` / `main` refs).
     environment: apt-publish
+    outputs:
+      mode: ${{ steps.ver.outputs.mode }}
     env:
       APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
       APT_GPG_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
@@ -85,13 +104,6 @@ jobs:
             exit 1
           fi
 
-      - name: Resolve tag + version
-        id: ver
-        run: |
-          TAG="${{ github.event.release.tag_name || inputs.tag }}"
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
-
       - name: Checkout spyc (for the Makefile + the prune policy)
         # main, not the release tag: the .deb target just wraps the prebuilt
         # binary (release-agnostic), and older tags predate `make deb`.
@@ -99,11 +111,33 @@ jobs:
         with:
           ref: main
 
+      - name: Resolve tag, version + mode
+        id: ver
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          EVENT_PRERELEASE: ${{ github.event.release.prerelease }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = release ]; then
+            pre="$EVENT_PRERELEASE"
+          else
+            pre=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isPrerelease --jq .isPrerelease)
+          fi
+          mode=$(scripts/release-channel-mode.sh "$TAG" "$pre" "$DRY_RUN")
+          echo "::notice::apt: $mode for $TAG"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+
       - name: Install apt tooling
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends dpkg-dev apt-utils gnupg
 
       - name: Decide which versions the archive holds
         id: plan
+        env:
+          TAG: ${{ steps.ver.outputs.tag }}
+          MODE: ${{ steps.ver.outputs.mode }}
         run: |
           set -euo pipefail
           # Every published release, newest first. Drafts are not public, so an
@@ -145,6 +179,13 @@ jobs:
             dv=$(basename "$f" | sed -n 's/^spyc_\(.*\)_amd64\.deb$/\1/p')
             echo "v${dv//$tilde/-}" >> build-tags.txt
           done
+          # A dry run for an rc builds the rc's own debs too, which the policy
+          # keeps out of a published archive: its packaging is what an rc's
+          # dry run is for.
+          if [ "$MODE" = dry-run ] && ! grep -qxF "$TAG" build-tags.txt; then
+            echo "$TAG" >> build-tags.txt
+            echo "::notice::dry run: $TAG's debs are added, which a publish leaves out"
+          fi
           echo "::notice::apt archive will hold $(wc -l < build-tags.txt) version(s)"
           cat build-tags.txt
 
@@ -270,6 +311,7 @@ jobs:
           echo "archive OK: ${#debs[@]} deb(s), index verifies"
 
       - name: Upload the archive as the Pages artifact
+        if: steps.ver.outputs.mode == 'publish'
         uses: actions/upload-pages-artifact@v5
         with:
           path: aptrepo
@@ -279,9 +321,19 @@ jobs:
           # degraded live archive, and Pages has no rollback.
           include-hidden-files: true
 
+      - name: Upload the dry run's archive
+        if: steps.ver.outputs.mode == 'dry-run'
+        uses: actions/upload-artifact@v7
+        with:
+          name: apt-archive-dry-run
+          path: aptrepo
+          include-hidden-files: true
+          if-no-files-found: error
+
   deploy:
     name: Deploy the apt repo to Pages
     needs: build
+    if: needs.build.outputs.mode == 'publish'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
