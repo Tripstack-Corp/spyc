@@ -1,6 +1,8 @@
 //! `:upgrade` from a spyc that `^d` moved into its session's own jar: the
 //! binary installed is replaced by a stand-in that says how it ran, and the
-//! upgrade runs it knowing none of this spyc's flags and given no knob.
+//! upgrade runs it knowing none of this spyc's flags and given no knob; or
+//! by this build itself, which names itself to its jars after the upgrade
+//! as the image before it did.
 
 use super::*;
 
@@ -167,5 +169,104 @@ fn an_upgrade_hands_the_new_binary_no_knob() {
     assert!(
         knobs.is_empty(),
         "the upgrade handed the new binary knobs in its environment: {knobs:?}"
+    );
+}
+
+/// What each of `jars` gives as its owner's word (`owner_spyc`) once spyc
+/// `owner` owns them all and has named itself to each.
+fn words_once_owned(world: &World, jars: &[PathBuf], owner: i32) -> Vec<String> {
+    let words = std::cell::RefCell::new(Vec::new());
+    eventually(
+        &format!("spyc {owner} names itself to {jars:?}"),
+        || {
+            let now: Vec<String> = jars
+                .iter()
+                .filter(|s| pid_of(s, "owner_pid") == Some(owner))
+                .filter_map(|s| described(s, "owner_spyc").filter(|w| !w.is_empty()))
+                .collect();
+            let all = now.len() == jars.len();
+            *words.borrow_mut() = now;
+            all
+        },
+        || format!("words {:?}; jars now {:?}", words.borrow(), world.jars()),
+    );
+    words.into_inner()
+}
+
+/// Owner ruling 77 (B6): a spyc names itself to its jars as
+/// `PID#INSTANCE@HOST`, and `:upgrade` in place, which keeps the pid,
+/// keeps the instance too: the image it `exec`s names itself to the jars it
+/// takes back in the word the one before it gave, so a jar whose last
+/// connection from the earlier image lingers is never taken for another
+/// spyc's.
+#[test]
+fn an_upgrade_in_place_keeps_the_owners_word() {
+    let _turn = Turn::take();
+    let world = World::new();
+    let bin = world.root.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let installed = bin.join("spyc");
+    copy_program(env!("CARGO_BIN_EXE_spyc"), &installed).unwrap();
+    copy_program(env!("CARGO_BIN_EXE_spyc-jar"), bin.join("spyc-jar")).unwrap();
+    let _ = std::process::Command::new(&installed)
+        .arg("--version")
+        .fork_output();
+    let (mut a, jars) = plain(&world, &installed, ("ha", "alpha"), Runs::Tabs, None);
+    let before = running(&world, &[(a.pid(), jars)]);
+    a.type_keys(b"\x04");
+    assert!(a.exit().success(), "the ^d failed: {}", a.tail());
+    eventually(
+        "the session's jar runs",
+        || world.sessions().len() == 1,
+        String::new,
+    );
+    let socket = world.sessions().remove(0);
+    let own = answered_pid(&socket, "program_pid");
+    let jars: Vec<PathBuf> = before.jars.keys().cloned().collect();
+    let words = words_once_owned(&world, &jars, own);
+    let word = words[0].clone();
+    assert!(
+        words.iter().all(|w| *w == word),
+        "one spyc, one word: {words:?}"
+    );
+    let named = word
+        .split_once('@')
+        .and_then(|(named, host)| Some((named.split_once('#')?, host)));
+    assert!(
+        named.is_some_and(|((pid, instance), host)| {
+            pid == own.to_string()
+                && !instance.is_empty()
+                && instance.chars().all(|c| c.is_ascii_hexdigit())
+                && !host.is_empty()
+        }),
+        "the owner's word is `PID#INSTANCE@HOST`, its pid {own}'s: {word:?}"
+    );
+    // A newer install: another file at the path spyc runs from.
+    let file = std::fs::File::open(&installed).unwrap();
+    file.set_modified(std::time::SystemTime::now() + Duration::from_secs(3600))
+        .unwrap();
+    let terminal = Terminal::attach(&world, &socket);
+    eventually(
+        "spyc draws on the attached terminal",
+        || terminal.text().contains("alpha-files.txt"),
+        || terminal.text(),
+    );
+    terminal.type_keys(b":upgrade\r");
+    let name = socket.file_stem().unwrap().to_string_lossy().into_owned();
+    let log = world.state().join(format!("spyc/events/{name}.log"));
+    let started = format!("started, pid {own}");
+    eventually(
+        "the upgraded spyc starts in the session's jar",
+        || {
+            std::fs::read_to_string(&log)
+                .is_ok_and(|text| text.matches(started.as_str()).count() >= 2)
+        },
+        || terminal.text(),
+    );
+    drop(terminal);
+    let after = words_once_owned(&world, &jars, own);
+    assert!(
+        after.iter().all(|w| *w == word),
+        "the upgraded spyc, pid {own} still, named itself otherwise: {after:?}, not {word:?}"
     );
 }

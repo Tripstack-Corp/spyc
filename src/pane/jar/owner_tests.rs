@@ -307,13 +307,17 @@ mod checks {
         }
     }
 
-    /// This spyc as it names itself to a jar: its pid and its host.
+    /// This spyc as it names itself to a jar.
     fn this_spyc() -> String {
+        super::super::take::own_spyc().to_string()
+    }
+
+    /// This process's pid, and its host as `uname` names it.
+    fn pid_and_host() -> (u32, String) {
         let host = rustix::system::uname();
-        format!(
-            "{}@{}",
+        (
             std::process::id(),
-            host.nodename().to_string_lossy().trim()
+            host.nodename().to_string_lossy().trim().to_owned(),
         )
     }
 
@@ -344,7 +348,7 @@ mod checks {
 
     /// #2182: over an ssh forward a jar's peer is sshd, so the pid the jar
     /// gives for its owner (`owner_pid`) names no spyc. The owner's own
-    /// word (`owner_spyc`, `PID@HOST`) says which spyc owns the jar: this
+    /// word (`owner_spyc`) says which spyc owns the jar: this
     /// one, whatever pid the jar gives, and another one, even when the jar
     /// gives this spyc's pid.
     #[test]
@@ -394,7 +398,7 @@ mod checks {
     }
 
     /// #2182: a spyc names itself to its jars as it is when it first does,
-    /// `PID@HOST`, and knows that word for its own after its host is
+    /// `PID#INSTANCE@HOST`, and knows that word for its own after its host is
     /// renamed (macOS renames a host with no `HostName` set when it joins
     /// another network), so its own jar is never taken for another host's.
     #[test]
@@ -440,5 +444,95 @@ mod checks {
             Some(Holder::Other(Some(4242))),
             "an older jar's word of a gone owner, under another"
         );
+    }
+
+    /// Owner ruling 77 (B6): a spyc names itself to a jar as
+    /// `PID#INSTANCE@HOST`, its pid in decimal and its instance in hex, so
+    /// two spycs with one pid on one host (two pid namespaces under one
+    /// host's name) are two owners. A word that names this spyc's pid and
+    /// host but another instance is another spyc's, to a take-back
+    /// (`holder`) and to `^a R`'s ask (`owned_elsewhere_now`), whatever pid
+    /// the jar gives; this spyc's own word is this spyc's.
+    #[test]
+    fn a_spyc_with_this_pid_and_host_but_another_instance_is_another_owner() {
+        use super::super::take::{Holder, OtherSpyc, owned_elsewhere_now};
+        let (pid, host) = pid_and_host();
+        let mine = pid.to_string();
+        // An instance spyc draws at random matches this one once in 2^64.
+        let other = format!("{pid}#00000000000000b6@{host}");
+        let fields = since_2182(&[
+            ("owner", "connected"),
+            ("owner_pid", mine.as_str()),
+            ("owner_spyc", other.as_str()),
+        ]);
+        assert_eq!(
+            held_by("ji", &fields),
+            Some(Holder::Other(Some(pid))),
+            "this pid and host, another instance: {other}"
+        );
+        let dir = TestDir::new("jk");
+        let place = place_in(dir.path());
+        place.prepare().unwrap();
+        let socket = place.socket("jk");
+        let jar = DescribingJar::at(&socket, &fields);
+        assert_eq!(
+            owned_elsewhere_now(&socket, WAIT),
+            Some(OtherSpyc(Some(pid))),
+            "`^a R`'s ask, this pid and host, another instance: {other}"
+        );
+        drop(jar);
+        let word = this_spyc();
+        let named = word
+            .split_once('@')
+            .and_then(|(named, h)| Some((named.split_once('#')?, h)));
+        assert!(
+            named.is_some_and(|((p, instance), h)| p == mine
+                && h == host
+                && instance.len() == 16
+                && u64::from_str_radix(instance, 16).is_ok()),
+            "this spyc names itself `PID#INSTANCE@HOST`: {word:?}"
+        );
+        let fields = since_2182(&[
+            ("owner", "connected"),
+            ("owner_pid", "1"),
+            ("owner_spyc", word.as_str()),
+        ]);
+        assert_eq!(held_by("jl", &fields), Some(Holder::This), "{word}");
+        let socket = place.socket("jm");
+        let _jar = DescribingJar::at(&socket, &fields);
+        assert_eq!(owned_elsewhere_now(&socket, WAIT), None, "{word}");
+    }
+
+    /// Owner ruling 77 (B6): a spyc from before the ruling named itself to a
+    /// jar `PID@HOST`, no instance, and an `:upgrade` in place from such a
+    /// build leaves that word on a jar until the jar sees the earlier
+    /// image's connection gone. Such a word is known by its pid and host, as
+    /// before: this spyc's pid on this host is this spyc, any other pid
+    /// another spyc.
+    #[test]
+    fn a_word_from_before_the_instance_is_known_by_its_pid_and_host() {
+        use super::super::take::Holder;
+        let (pid, host) = pid_and_host();
+        let old = format!("{pid}@{host}");
+        let held = held_by(
+            "jq",
+            &since_2182(&[
+                ("owner", "connected"),
+                ("owner_pid", "1"),
+                ("owner_spyc", old.as_str()),
+            ]),
+        );
+        assert_eq!(held, Some(Holder::This), "{old}");
+        let next = pid.wrapping_add(1);
+        let another = format!("{next}@{host}");
+        let held = held_by(
+            "js",
+            &since_2182(&[
+                ("owner", "connected"),
+                ("owner_pid", "1"),
+                ("owner_spyc", another.as_str()),
+            ]),
+        );
+        assert_eq!(held, Some(Holder::Other(Some(next))), "{another}");
     }
 }
