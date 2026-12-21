@@ -827,7 +827,7 @@ so we don't re-litigate them. Full history in CHANGELOG.md.
 | `docs/archive/V1_60_PLAN.md` | Archived design — CounterTop multi-instance hub. Parked as an architecture; the multi-project goal it targeted is reopened for 2.3 on the monolith route (see the decisions log). |
 | `docs/archive/V1_70_PLAN.md` | Archived design — Mise en Place typed addressability + crate split. Speculative; MCP already covers the basics. |
 | `docs/archive/engagements/` | Engagement briefs and deliverables (the review-remediation and cleanup rounds) — which PR closed which finding. |
-| `docs/COMPETITIVE_REVIEW.md` | Consolidated competitive review + GTM: the AI coding-agent-manager category (§1–§1c: herdr, psmux, claude-code-ide.el), the TUI file-manager lane (§1d: Yazi, folded 2026-07-02; §1e: lf), and the session layer beneath both (§1f: Superlogical, zmx). Refresh on a competitor's next major. (Standalone Yazi original archived at `docs/archive/YAZI_COMPETITIVE_REVIEW.md`.) |
+| `docs/COMPETITIVE_REVIEW.md` | Competitive review + GTM, the hub: the landscape, what users love, unmet needs, positioning, go-to-market and next moves. Each tool has its own page under `docs/competitive/` (§1a herdr to §1k novadeck: the agent managers, the file-manager lane's Yazi and lf, and the session layer). Refresh a page on its tool's next major. (Standalone Yazi original archived at `docs/archive/YAZI_COMPETITIVE_REVIEW.md`.) |
 | `docs/archive/` | Shipped plans, kept as historical record. |
 
 > **Note on pending plans:** `PATH_HANDOFF_PLAN` predates the MVU
