@@ -38,7 +38,7 @@ pub(super) struct ReaderHandle {
     pub(super) handle: Option<std::thread::JoinHandle<()>>,
     /// The watch that tells of the terminal's close in the reader's stead
     /// (#2242), `None` where it couldn't start; it ends with the handle.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     _close_watch: Option<crate::terminal::close_watch::CloseWatch>,
 }
 
@@ -191,7 +191,7 @@ pub(super) fn spawn_input_reader(
     let acked = Arc::new(AtomicBool::new(false));
     let reader_done = Arc::new(AtomicBool::new(false));
     let (err_tx, read_err) = std::sync::mpsc::channel();
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     let close_watch = watch_for_close(&err_tx, &reader_done, &tx);
 
     let handle = {
@@ -217,17 +217,17 @@ pub(super) fn spawn_input_reader(
         reader_done,
         read_err,
         handle: Some(handle),
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         _close_watch: close_watch,
     }
 }
 
 /// Watch the terminal for its close, which ends the loop as a failed read
-/// does: the error, then the flag, then the wake. On macOS the reader can't
-/// say so itself, held in crossterm's reads of the end of file (#2242); its
-/// flag then says only that the reader has nothing more to give, and
-/// [`ReaderHandle::let_go`] lets it be.
-#[cfg(target_os = "macos")]
+/// does: the error, then the flag, then the wake. On macOS and on Linux the
+/// reader can't say so itself, held in crossterm's reads of the end of file
+/// (#2242); its flag then says only that the reader has nothing more to
+/// give, and [`ReaderHandle::let_go`] lets it be.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn watch_for_close(
     err_tx: &std::sync::mpsc::Sender<std::io::Error>,
     done: &std::sync::Arc<std::sync::atomic::AtomicBool>,
