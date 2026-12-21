@@ -24,6 +24,23 @@ fn restore_noted(world: &World, r: &Spyc) -> String {
     restored.expect("found above")
 }
 
+/// Wait for spyc `s` to note each of its [`TABS`] tabs started in its jar.
+/// A jar names its owner before that spyc's loop has the tab, and a `^d`
+/// typed between the two is refused, the tab still starting.
+fn every_tab_started(world: &World, s: &Spyc) {
+    let started = || {
+        noted_by(world, s.pid())
+            .iter()
+            .filter(|l| l.contains("tab started:"))
+            .count()
+    };
+    eventually(
+        &format!("spyc {} notes its {TABS} tabs started", s.pid()),
+        || started() >= TABS,
+        || format!("noted {:?}; {}", noted_by(world, s.pid()), s.tail()),
+    );
+}
+
 /// `spyc` `r` owns every jar in `before`, each holding the program it held.
 fn taken_back_whole(world: &World, before: &Before, r: &Spyc) {
     let jars: Vec<PathBuf> = before.jars.keys().cloned().collect();
@@ -54,6 +71,7 @@ fn a_restore_takes_back_jars_whose_named_owner_has_died() {
     let point = "session.token-saved";
     let (mut a, n) = plain(&world, spyc, ("ha", "alpha"), Runs::Tabs, Some(point));
     let before = running(&world, &[(a.pid(), n)]);
+    every_tab_started(&world, &a);
     let killed = a.pid();
     let jars: Vec<PathBuf> = before.jars.keys().cloned().collect();
     let fifo = world.pause_fifo();
@@ -123,6 +141,7 @@ fn a_pick_made_once_the_handing_spyc_died_restores_the_session_whole() {
         .fork_output();
     let (mut a, n) = plain(&world, spyc, ("ha", "alpha"), Runs::Tabs, None);
     let before = running(&world, &[(a.pid(), n)]);
+    every_tab_started(&world, &a);
     a.type_keys(b"\x04");
     let gate = hold(&go, "the ^d worker stands before the session's jar starts");
     let name = world
