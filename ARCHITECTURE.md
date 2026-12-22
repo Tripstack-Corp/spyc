@@ -1871,12 +1871,15 @@ setting alike: nothing decides what a build does by its version
   spyc that has gone (#2225), or didn't answer, or held the session back
   as another spyc's, so the pick asked again and acts on that second
   answer: the picker's first finding is kept for this look
-  (`Judged::asked`). So it neither keeps the
+  (`Judged::asked`). A verdict given without asking the jars, as the
+  session's spyc runs, looks which are still there by the same evidence,
+  since that spyc keeps the tab of a program that has ended and its saves go
+  on naming the jar. So the pick neither keeps the
   jar nor says it did: it says the program ended after its jar was asked,
   not by this spyc, and restores the tab as one whose jar has gone. A jar with no owner also ends once its program
   does, leaving the same evidence, so the pick can't tell which ended it,
-  and its words are true of both. A jar already gone when the picker asked
-  is a crash's, and the pick says nothing of it. That check sits in the restore (`ended_since_asked`), so a
+  and its words are true of both. A jar already gone when the picker judged
+  its row ended before, and the pick says nothing of it, whatever the row said. That check sits in the restore (`ended_since_asked`), so a
   take-over and any restore that acts on an earlier ask make it too. A restore that
   keeps no jar leaves its save to the autosave, unless it claimed the session
   and left a project of it: that one saves at once too, before its claim goes

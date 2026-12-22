@@ -117,31 +117,48 @@ pub struct Judged {
     /// no running spyc's saved session names: on their way to another
     /// spyc, so they hold the session (`Taken::JarsHeld`).
     pub on_its_way: HashSet<PathBuf>,
+    /// For a verdict given without asking the jars one by one, those already
+    /// gone then, or never looked at ([`Manifest::jars_not_there`]).
+    pub not_there: HashSet<PathBuf>,
 }
 
 impl Judged {
     /// The jars of `manifest` this verdict found there as it was given: held,
-    /// on their way, unanswered or answered. One given without asking them,
-    /// as the session's spyc or its session jar's spyc runs, found them all
-    /// that spyc's: one that ended before was gone from the file the picker
-    /// read, or that spyc has saved since, and a restore of a session saved
-    /// since it was read is a copy (#1882). A jar found gone isn't here.
+    /// on their way, unanswered or answered; or, where the session's spyc or
+    /// its session jar's spyc runs and no jar was asked, every one that was
+    /// still there. A jar already gone isn't here, whatever the verdict: a
+    /// spyc keeps a tab whose program has ended, and its saves go on naming
+    /// that tab's jar (#2380).
     pub fn asked(&self, manifest: &Manifest) -> HashSet<PathBuf> {
-        if matches!(self.taken, Some(Taken::Running | Taken::SessionJar)) {
-            return manifest.jar_sockets().map(Path::to_path_buf).collect();
-        }
-        (self.held.iter())
-            .chain(&self.on_its_way)
-            .chain(&self.unanswered)
-            .chain(&self.answered)
-            .cloned()
-            .collect()
+        let mut found: HashSet<PathBuf> =
+            if matches!(self.taken, Some(Taken::Running | Taken::SessionJar)) {
+                manifest.jar_sockets().map(Path::to_path_buf).collect()
+            } else {
+                (self.held.iter())
+                    .chain(&self.on_its_way)
+                    .chain(&self.unanswered)
+                    .chain(&self.answered)
+                    .cloned()
+                    .collect()
+            };
+        found.retain(|s| !self.not_there.contains(s));
+        found
     }
 
-    /// A session whose spyc runs.
-    pub fn running() -> Self {
+    /// `manifest`, a session whose spyc runs.
+    pub fn running(manifest: &Manifest) -> Self {
         Self {
             taken: Some(Taken::Running),
+            not_there: manifest.jars_not_there(),
+            ..Self::default()
+        }
+    }
+
+    /// `manifest`, none of whose jars could be asked: each is unanswered.
+    pub fn none_asked(manifest: &Manifest) -> Self {
+        Self {
+            unanswered: manifest.jar_sockets().map(Path::to_path_buf).collect(),
+            not_there: manifest.jars_not_there(),
             ..Self::default()
         }
     }
@@ -409,6 +426,18 @@ impl Manifest {
             .chain(self.tasks.iter().map(|t| t.jar_socket.as_path()))
     }
 
+    /// The jars it names that aren't there: gone, by their files alone
+    /// (`place::gone`, which connects to none, so spyc's loop may ask), or
+    /// every one of a session another machine saved, whose paths say nothing
+    /// here and aren't looked at.
+    fn jars_not_there(&self) -> HashSet<PathBuf> {
+        let elsewhere = self.saved_elsewhere();
+        self.jar_sockets()
+            .filter(|s| elsewhere || crate::pane::jar::place::gone(s))
+            .map(Path::to_path_buf)
+            .collect()
+    }
+
     /// The project to restore: the one the user was in, else the first.
     pub fn active(&self) -> Option<&SavedProject> {
         self.active_project
@@ -525,7 +554,7 @@ impl Manifest {
             all,
         } = around;
         if self.running_in(sessions, own) {
-            return Judged::running();
+            return Judged::running(self);
         }
         if self.pid.is_none() {
             use crate::pane::jar::session::{SpycNamed, runs_spyc_named};
@@ -533,17 +562,16 @@ impl Manifest {
                 SpycNamed::Runs => {
                     return Judged {
                         taken: Some(Taken::SessionJar),
+                        not_there: self.jars_not_there(),
                         ..Judged::default()
                     };
                 }
                 // Whether its spyc runs isn't known, so neither is whether
                 // that spyc is taking the jars: each is left alone (#2225).
                 SpycNamed::Unanswered(socket) => {
-                    let jars = self.jar_sockets().map(Path::to_path_buf);
-                    return Judged {
-                        unanswered: std::iter::once(socket).chain(jars).collect(),
-                        ..Judged::default()
-                    };
+                    let mut judged = Judged::none_asked(self);
+                    judged.unanswered.insert(socket);
+                    return judged;
                 }
                 SpycNamed::RunsNone => {}
             }
@@ -616,7 +644,7 @@ impl Manifest {
     /// its lock. `None` when a jar must be asked, off spyc's loop.
     pub fn judged_without_asking(&self, sessions: &Path, own: Option<&Path>) -> Option<Judged> {
         if self.running_in(sessions, own) {
-            return Some(Judged::running());
+            return Some(Judged::running(self));
         }
         let no_jar = !self.jar_sockets().any(|s| s.symlink_metadata().is_ok());
         let no_session_jar =

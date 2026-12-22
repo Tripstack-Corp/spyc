@@ -221,15 +221,7 @@ impl App {
             .sessions_judged
             .landed
             .sender_waking(self.loop_waker(Wake::SessionsJudged));
-        // A worker that stopped asked nothing: every jar is unanswered.
-        let stopped = Judged {
-            unanswered: manifest
-                .jar_sockets()
-                .map(std::path::Path::to_path_buf)
-                .collect(),
-            ..Judged::default()
-        };
-        let manifest = manifest.clone();
+        let (manifest, stopped) = (manifest.clone(), manifest.clone());
         spawn_worker(
             results,
             move || {
@@ -241,7 +233,8 @@ impl App {
                 };
                 (generation, row, manifest.judge_asking_again(around))
             },
-            move |_| (generation, row, stopped),
+            // A worker that stopped asked nothing.
+            move |_| (generation, row, Judged::none_asked(&stopped)),
         );
     }
 

@@ -432,6 +432,18 @@ pub fn socket_state(socket: &Path) -> SocketState {
     }
 }
 
+/// Whether the jar at `socket` has gone, on [`socket_state`]'s evidence for
+/// `Stale` or `Missing`, read from its files alone: no jar is connected to,
+/// so spyc's loop may ask it of each jar a session names.
+pub fn gone(socket: &Path) -> bool {
+    use spyc_jar::lock::LockState;
+    match spyc_jar::lock::state(socket) {
+        LockState::Held => false,
+        LockState::Free => true,
+        LockState::Unknown => socket.symlink_metadata().is_err(),
+    }
+}
+
 /// How long each look waits for a jar whose connection ended to describe
 /// itself, as only a live one can.
 const ENDING_LOOK: std::time::Duration = std::time::Duration::from_millis(200);
