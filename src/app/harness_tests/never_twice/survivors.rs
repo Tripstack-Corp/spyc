@@ -11,7 +11,7 @@ use crate::state::sessions::{SavedProgramState, SavedTab};
 /// `^a R` on the active tab, answering `y` where it asks: what the tab and
 /// the flash say once it has started a copy past the `before` started
 /// already, or refused; watched a moment more for a copy too many.
-fn restart_shows(app: &mut App, dir: &Path, before: usize) -> String {
+pub(super) fn restart_shows(app: &mut App, dir: &Path, before: usize) -> String {
     app.state.flash = None;
     app.restart_active_tab();
     if restart_asked(app) {
@@ -37,7 +37,7 @@ fn restart_shows(app: &mut App, dir: &Path, before: usize) -> String {
 }
 
 /// Kill `pid` and wait until it has gone.
-fn end_it(pid: i32) {
+pub(super) fn end_it(pid: i32) {
     let _ = rustix::process::kill_process(
         rustix::process::Pid::from_raw(pid).unwrap(),
         rustix::process::Signal::KILL,
@@ -47,7 +47,7 @@ fn end_it(pid: i32) {
 
 /// `^a R` starts the active tab, once: `first`, its only copy so far, has
 /// gone.
-fn starts_one_copy(app: &mut App, dir: &Path, first: i32) {
+pub(super) fn starts_one_copy(app: &mut App, dir: &Path, first: i32) {
     let shown = restart_shows(app, dir, 1);
     let all = starts(dir);
     let _started = Ends(all.clone());
@@ -117,7 +117,7 @@ fn outlived_its_spyc_and_jar(app: &mut App, dir: &Path, program: &str) -> (i32, 
 
 /// A crash of spyc's with the active tab's program running nowhere of its:
 /// the tab's save, the tab gone.
-fn saved_and_crashed(app: &mut App) -> SavedTab {
+pub(super) fn saved_and_crashed(app: &mut App) -> SavedTab {
     let saved = saved_now(app);
     std::mem::forget(app.runtime.project_mut().pane_tabs.take());
     saved

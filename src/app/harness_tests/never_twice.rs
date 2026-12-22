@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 mod earlier;
+mod failed_first;
 mod files_gone;
 mod landed;
 mod refuted;

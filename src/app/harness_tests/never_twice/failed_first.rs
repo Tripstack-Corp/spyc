@@ -1,0 +1,287 @@
+//! A start that fails before it looks for the program its tab had has started
+//! nothing, and seen nothing end (#2494): its stand-in keeps that program, so
+//! the next start looks for it, and a save made meanwhile names it. Every test
+//! counts the starts of one program that outlives its spyc, or its jar.
+
+use super::saved::{restored, saved_now};
+use super::survivors::{end_it, restart_shows, saved_and_crashed, starts_one_copy};
+use super::*;
+use crate::state::sessions::{SavedProgramState, SavedTab};
+
+/// `f`, while no jar has a place: a start of a tab in a jar fails before it
+/// looks for anything.
+fn with_no_place<T>(app: &mut App, dir: &Path, f: impl FnOnce(&mut App) -> T) -> T {
+    let nowhere = vec![dir.join("missing").join("spyc")];
+    let place = app.runtime.jar_place.as_mut().unwrap();
+    let dirs = std::mem::replace(&mut place.dirs, nowhere);
+    let done = f(app);
+    app.runtime.jar_place.as_mut().unwrap().dirs = dirs;
+    done
+}
+
+/// A program of a tab that ran without a jar, outliving its spyc: its pid and
+/// the tab's save. What this spyc starts from here on, it starts in jars.
+fn outlived_its_spyc(app: &mut App, dir: &Path) -> (i32, SavedTab) {
+    app.state.active_project_mut().config.pane.jars = false;
+    assert!(app.open_pane_tab_in(&hup_ignoring(dir), dir));
+    eventually("its program started", || !starts(dir).is_empty());
+    let first = starts(dir)[0];
+    let saved = saved_and_crashed(app);
+    assert!(
+        saved.jar_socket.is_none() && saved.jar_program.is_some(),
+        "premise: the save names the program, and no jar"
+    );
+    app.state.active_project_mut().config.pane.jars = true;
+    (first, saved)
+}
+
+/// The tab's start failed for want of a place, starting nothing beside
+/// `first`: what the tab shows.
+fn failed_beside(app: &mut App, dir: &Path, first: i32) -> String {
+    let shown = held_text(app).replace('\n', "");
+    assert!(shown.contains("no place for the tab's jar"), "{shown}");
+    assert_eq!(starts(dir), vec![first], "premise: nothing started");
+    assert!(runs(first), "premise: the program runs");
+    shown
+}
+
+/// Restore `saved` with no place for its jar.
+fn restore_fails(app: &mut App, dir: &Path, saved: &SavedTab, first: i32) -> String {
+    with_no_place(app, dir, |app| restored(app, dir, saved, 1));
+    failed_beside(app, dir, first)
+}
+
+/// `^a R` on the active tab with no place for its jar, once it has failed.
+fn restart_fails(app: &mut App, dir: &Path) {
+    with_no_place(app, dir, |app| {
+        app.restart_active_tab();
+        if restart_asked(app) {
+            app.handle_key(key('y')).unwrap();
+        }
+        assert!(tabs(app).active().starting(), "premise: a start began");
+        eventually("the restart to settle", || {
+            app.apply_pane_starts();
+            !tabs(app).active().starting()
+        });
+    });
+    let shown = held_text(app).replace('\n', "");
+    assert!(shown.contains("no place for the tab's jar"), "{shown}");
+}
+
+/// Nothing started beside `first`, which runs on; `shown` says what did.
+fn still_one_copy(dir: &Path, first: i32, shown: &str) {
+    let all = starts(dir);
+    let _started = Ends(all.clone());
+    let now: Vec<i32> = all.iter().copied().filter(|p| runs(*p)).collect();
+    assert_eq!(
+        (all, now),
+        (vec![first], vec![first]),
+        "a second copy started beside the program (started, running): {shown}"
+    );
+}
+
+/// `^a R` starts nothing beside `first` and names it, and starts the tab, one
+/// copy, once it has gone.
+fn looks_first(app: &mut App, dir: &Path, first: i32) {
+    let shown = restart_shows(app, dir, 1);
+    still_one_copy(dir, first, &shown);
+    assert!(
+        shown.contains(&format!("kill {first}")),
+        "the refusal doesn't name the program: {shown}"
+    );
+    end_it(first);
+    starts_one_copy(app, dir, first);
+}
+
+/// A restore that failed before it looked, then `failing` restarts that did.
+fn fails_then_looks(failing: usize) {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (first, saved) = outlived_its_spyc(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        let mut said = restore_fails(&mut app, dir.path(), &saved, first);
+        for _ in 0..failing {
+            restart_fails(&mut app, dir.path());
+            said = failed_beside(&mut app, dir.path(), first);
+        }
+        looks_first(&mut app, dir.path(), first);
+        assert!(
+            said.contains("once the program this tab had has ended"),
+            "the tab promised a start its program holds up: {said}"
+        );
+    });
+}
+
+#[test]
+fn a_restart_after_a_restore_that_failed_first_looks_for_the_program() {
+    fails_then_looks(0);
+}
+
+/// The restart's own start fails too, and its stand-in keeps the program.
+#[test]
+fn a_restart_after_a_restart_that_failed_first_looks_for_the_program() {
+    fails_then_looks(1);
+}
+
+/// `y` to running tabs without jars starts the failed tab again on a PTY of
+/// spyc's: it looks first too.
+#[test]
+fn the_offer_to_run_without_jars_looks_for_a_failed_tabs_program() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (first, saved) = outlived_its_spyc(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        restore_fails(&mut app, dir.path(), &saved, first);
+        let tab = tabs(&mut app).active_info().id.clone();
+        app.tab_has_no_usable_jar(app.state.active, tab, (None, None), "none here");
+        app.handle_key(key('y')).unwrap();
+        app.run_tabs_without_jars();
+        eventually("the tab to start or refuse", || {
+            starts(dir.path()).len() > 1
+                || held_text(&mut app)
+                    .replace('\n', "")
+                    .contains("nothing was started")
+        });
+        let shown = held_text(&mut app).replace('\n', "");
+        still_one_copy(dir.path(), first, &shown);
+        looks_first(&mut app, dir.path(), first);
+    });
+}
+
+/// A save of the failed tab names the program, and a kill gone to it, so a
+/// restore of it looks.
+fn a_failed_tabs_save_names_its_program(state: SavedProgramState) {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (first, mut saved) = outlived_its_spyc(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        saved.program_state = state;
+        restore_fails(&mut app, dir.path(), &saved, first);
+        let again = saved_and_crashed(&mut app);
+        let shown = restored(&mut app, dir.path(), &again, 1);
+        still_one_copy(dir.path(), first, &shown);
+        assert_eq!(
+            (again.jar_program, again.program_state),
+            (saved.jar_program, state)
+        );
+        looks_first(&mut app, dir.path(), first);
+    });
+}
+
+#[test]
+fn a_save_of_a_tab_whose_start_failed_first_names_its_program() {
+    a_failed_tabs_save_names_its_program(SavedProgramState::Running);
+}
+
+#[test]
+fn a_save_of_a_told_tab_whose_start_failed_first_says_it_was_told() {
+    a_failed_tabs_save_names_its_program(SavedProgramState::ToldToEnd);
+}
+
+/// A save that names nobody spyc can look for refuses the tab at a restore,
+/// and still does once that restore failed before it looked: `^a R` starts
+/// nothing, and a save of the tab doesn't say its program ended.
+fn names_nobody_after_a_failed_start(edit: impl FnOnce(&mut SavedTab)) {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (first, mut saved) = outlived_its_spyc(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        edit(&mut saved);
+        let said = restore_fails(&mut app, dir.path(), &saved, first);
+        let state = saved_now(&mut app).program_state;
+        let shown = restart_shows(&mut app, dir.path(), 1);
+        still_one_copy(dir.path(), first, &shown);
+        assert_ne!(state, SavedProgramState::Ended);
+        for text in [&said, &shown] {
+            assert!(
+                text.contains("can't be restarted") && text.contains("^a x"),
+                "{text}"
+            );
+        }
+    });
+}
+
+#[test]
+fn a_mid_start_save_whose_restore_failed_first_never_restarts() {
+    names_nobody_after_a_failed_start(|saved| saved.program_state = SavedProgramState::Starting);
+}
+
+#[test]
+fn a_save_naming_no_program_whose_restore_failed_first_never_restarts() {
+    names_nobody_after_a_failed_start(|saved| saved.jar_program = None);
+}
+
+/// A restored tab's jar runs as the restore asks it and has gone by the time
+/// its start fails, the program outliving it: that jar may have run a program
+/// started since the save, so nothing names it, and `^a R` starts nothing.
+#[test]
+fn a_restore_whose_jar_went_before_it_failed_starts_no_copy() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (first, socket, jar) = hup_tab(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        let saved = saved_now(&mut app);
+        crash_away(&mut app, &socket);
+        let jar_goes = Box::new(move || {
+            panics_away(&socket, jar);
+            eventually("the jar to have gone", || {
+                !runs(jar.as_raw_nonzero().get())
+                    && crate::pane::jar::held(Some(&socket), None).is_none()
+            });
+        });
+        crate::app::pane_starts::BEFORE_LAUNCH
+            .lock()
+            .unwrap()
+            .push((saved.pane_id.clone(), jar_goes));
+        restore_fails(&mut app, dir.path(), &saved, first);
+        let shown = restart_shows(&mut app, dir.path(), 1);
+        still_one_copy(dir.path(), first, &shown);
+        assert!(
+            !shown.contains("kill") && shown.contains("can't be restarted"),
+            "the refusal goes by the save's program: {shown}"
+        );
+    });
+}
+
+/// A restart that found the program ended in its jar and then failed has
+/// nothing left to look for, whatever the tab knew of that program: `^a R`
+/// starts it.
+#[test]
+fn a_restart_that_failed_once_it_found_the_program_ended_starts_again() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (first, _socket) = left_in_its_jar_with_jars_off(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        app.state.active_project_mut().config.pane.jars = true;
+        end_it(first);
+        restart_fails(&mut app, dir.path());
+        starts_one_copy(&mut app, dir.path(), first);
+    });
+}
+
+/// A new tab whose start failed had no program, so `^a R` starts it.
+#[test]
+fn a_new_tab_whose_start_failed_starts_at_the_next_restart() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        with_no_place(&mut app, dir.path(), |app| {
+            assert!(app.open_pane_tab_in(&hup_ignoring(dir.path()), dir.path()));
+            eventually("the start to fail", || {
+                app.apply_pane_starts();
+                !tabs(app).active().starting()
+            });
+        });
+        assert!(starts(dir.path()).is_empty(), "premise: nothing started");
+        let shown = restart_shows(&mut app, dir.path(), 0);
+        let all = starts(dir.path());
+        let _started = Ends(all.clone());
+        assert_eq!(all.len(), 1, "{shown}");
+    });
+}
