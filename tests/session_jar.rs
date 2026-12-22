@@ -2604,5 +2604,7 @@ fn a_session_jar_killed_while_its_spyc_waits_starts_nothing_twice() {
     drop(held);
 }
 
+#[path = "session_jar/late_reply.rs"]
+mod late_reply;
 #[path = "session_jar/stalled.rs"]
 mod stalled;
