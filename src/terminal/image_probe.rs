@@ -1,6 +1,7 @@
-//! The image-protocol probe: which graphics protocol the terminal speaks and
-//! its cell size in pixels, asked on the caller's thread; and, when asked for,
-//! whether it draws 24-bit colour (#2185).
+//! The terminal probe: which graphics protocol the terminal speaks and its
+//! cell size in pixels, asked on the caller's thread; whether it takes the
+//! kitty keyboard flags; and, when asked for, whether it draws 24-bit colour
+//! (#2185).
 //!
 //! It sends its queries with DA1 (`CSI c`) last. A terminal answers in order,
 //! so the DA1 reply ends the probe holding every answer it will get, and
@@ -38,6 +39,8 @@ pub struct Steer {
 /// What the terminal answered.
 pub struct Probed {
     pub picker: Picker,
+    /// It told its kitty keyboard flags, so it takes them.
+    pub keyboard: bool,
     /// It has `RGB` or `Tc`, or kept the 24-bit colour it was asked about.
     pub truecolor: bool,
     /// The DCS and APC questions whose answers may still come, after the
@@ -108,6 +111,7 @@ pub fn probe(
     }
     Ok(Probed {
         picker: picker(&replies.responses, steer, window_cell(&*output)),
+        keyboard: replies.keyboard,
         truecolor: replies.truecolor,
         owed: if answered {
             0
@@ -126,7 +130,13 @@ fn strings_asked(steer: Steer) -> usize {
     usize::from(!steer.no_kitty_or_sixel) + truecolor
 }
 
-/// The queries, DA1 last.
+/// Which kitty keyboard flags are set: only a terminal that has them answers.
+const KEYBOARD_QUERY: &str = "\x1b[?u";
+
+/// The queries, DA1 last. The keyboard's goes to the terminal spyc is in, tmux
+/// itself when that is tmux, since that one sends the keys. It has no wait of
+/// its own: crossterm's check for it waits on DA1 with no bound once the
+/// keyboard has answered (#2254).
 fn query(steer: Steer) -> String {
     let (start, esc, end) = Parser::tmux_start_escape_end(steer.tmux);
     let kitty = if steer.no_kitty_or_sixel {
@@ -142,7 +152,7 @@ fn query(steer: Steer) -> String {
     } else {
         ""
     };
-    format!("{start}{kitty}{esc}[16t{truecolor}{esc}[c{end}")
+    format!("{KEYBOARD_QUERY}{start}{kitty}{esc}[16t{truecolor}{esc}[c{end}")
 }
 
 /// Whether `fd` has a byte to read within `wait`.
@@ -161,8 +171,7 @@ fn readable(fd: impl AsFd, wait: Duration) -> bool {
 /// Whether `poll_once`, which waits at most the time it is given, finds a
 /// byte to read within `wait`. A signal that interrupts it (`EINTR`) doesn't
 /// end the wait: the `SIGWINCH` of a terminal resized as it attaches arrives
-/// mid-probe, and a probe ended there left its answers for the kitty
-/// keyboard check, which read the DA1 reply as no kitty support.
+/// mid-probe, and a probe ended there loses the answers still to come.
 fn wait_readable(
     wait: Duration,
     mut poll_once: impl FnMut(Duration) -> rustix::io::Result<bool>,
@@ -189,6 +198,8 @@ struct Replies {
     /// An XTGETTCAP reply had `RGB` or `Tc`, or a DECRQSS reply kept the
     /// truecolor query's colour.
     truecolor: bool,
+    /// The kitty keyboard flags were told.
+    keyboard: bool,
     /// Where the reply being read stands.
     open: Open,
     /// How many strings (DCS, APC, OSC, PM, SOS) have ended.
@@ -244,7 +255,8 @@ impl Replies {
         if self.seq.len() > 64 {
             self.seq.clear();
         }
-        is_da1_reply(&self.seq)
+        self.keyboard |= is_private_csi(&self.seq, b'u');
+        is_private_csi(&self.seq, b'c')
     }
 }
 
@@ -304,10 +316,11 @@ fn keeps_rgb(body: &[u8]) -> bool {
             .any(|w| w[..2] == ["38", "2"] && w[2..] == PROBE_RGB)
 }
 
-/// `ESC [ ? <params> c`.
-fn is_da1_reply(seq: &[u8]) -> bool {
+/// `ESC [ ? <params>` then `end`: DA1's reply ends in `c`, the kitty keyboard
+/// flags' in `u`.
+fn is_private_csi(seq: &[u8], end: u8) -> bool {
     seq.strip_prefix(b"\x1b[?")
-        .and_then(|rest| rest.strip_suffix(b"c"))
+        .and_then(|rest| rest.strip_suffix(&[end]))
         .is_some_and(|params| params.iter().all(|b| b.is_ascii_digit() || *b == b';'))
 }
 
@@ -428,7 +441,7 @@ mod tests {
 
     /// A signal that interrupts the wait (`EINTR`), as the `SIGWINCH` of a
     /// terminal resized while it attaches does, doesn't end it: ended, the
-    /// probe lost its answers to the kitty keyboard check that followed.
+    /// probe lost the answers still to come.
     #[test]
     fn an_interrupted_wait_goes_on_waiting() {
         let mut calls = 0;
@@ -471,19 +484,19 @@ mod tests {
     #[test]
     fn the_queries_end_with_da1() {
         let q = query(Steer::default());
-        assert!(q.starts_with("\x1b_Gi=31"), "{q:?}");
+        assert!(q.starts_with("\x1b[?u\x1b_Gi=31"), "{q:?}");
         assert!(q.ends_with("\x1b[16t\x1b[c"), "{q:?}");
         let q = query(Steer {
             no_kitty_or_sixel: true,
             ..Steer::default()
         });
-        assert_eq!(q, "\x1b[16t\x1b[c");
+        assert_eq!(q, "\x1b[?u\x1b[16t\x1b[c");
         let q = query(Steer {
             tmux: true,
             no_kitty_or_sixel: true,
             ..Steer::default()
         });
-        assert_eq!(q, "\x1bPtmux;\x1b\x1b[16t\x1b\x1b[c\x1b\\");
+        assert_eq!(q, "\x1b[?u\x1bPtmux;\x1b\x1b[16t\x1b\x1b[c\x1b\\");
     }
 
     /// #2185: the truecolor query asks for `RGB` and `Tc`, sets a 24-bit
@@ -498,7 +511,7 @@ mod tests {
         });
         assert_eq!(
             q,
-            "\x1b[16t\x1bP+q524742\x1b\\\x1bP+q5463\x1b\\\x1b[38;2;1;2;3m\x1bP$qm\x1b\\\x1b[m\x1b[c",
+            "\x1b[?u\x1b[16t\x1bP+q524742\x1b\\\x1bP+q5463\x1b\\\x1b[38;2;1;2;3m\x1bP$qm\x1b\\\x1b[m\x1b[c",
             "{q:?}"
         );
     }
@@ -608,6 +621,22 @@ mod tests {
                 .responses
                 .contains(&Response::CellSize(Some((7, 15))))
         );
+    }
+
+    /// #2254: the kitty keyboard flags, told before DA1 or by a terminal that
+    /// never answers DA1, say the keyboard takes them; DA1 alone doesn't.
+    #[test]
+    fn the_keyboard_flags_are_heard_with_or_without_da1() {
+        for (answers, keyboard) in [
+            (&b"\x1b[?0u"[..], true),
+            (b"\x1b[?1u\x1b[6;15;7t\x1b[?62;22c", true),
+            (b"\x1b[6;15;7t\x1b[?62;22c", false),
+            (b"\x1b[13;2u\x1b[?62c", false),
+        ] {
+            let mut replies = Replies::default();
+            read_all(&mut replies, answers);
+            assert_eq!(replies.keyboard, keyboard, "{answers:?}");
+        }
     }
 
     #[test]

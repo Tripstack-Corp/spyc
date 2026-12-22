@@ -389,7 +389,11 @@ and on each attach, with the reader parked**, so nothing races it. Fixed 1.58.8.
 thread, a byte at a time, and stops at the reply to DA1 (`ESC[c`), which it
 sends last: a terminal answers in order, so nothing it will answer comes after
 that. A 2 s timer (`BACKSTOP`) ends it for a terminal that answers nothing or
-answers late, and a reply that comes after goes to the input reader. It replaced
+answers late, and a reply that comes after goes to the input reader. It is
+the only thing spyc asks its terminal, the kitty keyboard flags (`CSI ? u`)
+included. crossterm's own check for those waits on DA1 with no bound once the
+flags have come, so a terminal that answers them and never DA1 got no first
+frame (#2254): never call it. It replaced
 `ratatui-image`'s `Picker::from_query_stdio`, which reads on a thread of its
 own and gives up on a timer, leaving that thread blocked on stdin. In the jar
 spike's stage 2b, a spyc started with no terminal attached lost the first keys

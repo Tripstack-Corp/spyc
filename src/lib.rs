@@ -451,7 +451,7 @@ fn take_terminal() -> Result<(Tui, Option<pane::jar::session::OwnJar>, bool)> {
     let probe = own_jar
         .as_ref()
         .is_none_or(pane::jar::session::OwnJar::attached);
-    Ok((terminal_or_why(setup_terminal(probe))?, own_jar, probe))
+    Ok((terminal_or_why(setup_terminal())?, own_jar, probe))
 }
 
 /// The terminal `setup` took, or why spyc couldn't take one: with none

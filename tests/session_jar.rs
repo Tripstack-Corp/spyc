@@ -1466,7 +1466,7 @@ fn each_terminal_that_attaches_to_spycs_own_jar_is_set_up_probed_and_drawn_on() 
         second.text()
     );
 
-    // Keys reach spyc after both probes: none were taken by them.
+    // Keys reach spyc after the probe: none were taken by it.
     quit_with_q(
         "spyc quits when told to",
         |typed| second.type_keys(typed),
