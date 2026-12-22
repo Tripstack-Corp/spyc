@@ -463,8 +463,9 @@ fn a_detached_start_whose_reader_has_gone_exits_1() {
         other => panic!("the jar holds its lock: {other:?}"),
     };
     let _end = EndByPid(vec![jar]);
-    // The reader's end of the start's output gone before its line.
-    drop(started.stdout.take());
+    // The reader's end of the start's output gone before its line, with no
+    // copy in a process another test is starting.
+    crate::fork_lock::close_unforked(started.stdout.take());
     drop(held);
     let mut errors = String::new();
     let mut stderr = started.stderr.take().expect("its errors");

@@ -459,7 +459,7 @@ restore, is left running, and spyc names the spyc that holds it. A `spyc -r` pic
 a session whose jars were ended this way while its picker was open names
 each program as ended, not by this spyc, as the pop-up named it, and starts
 its tab again. A tab whose jar `spyc -r` kept for a later restore
-stays in the session, unopened (`:session` info names it and why), so `^d`
+stays in the session, unopened (session info, `Space s`, names it and why), so `^d`
 and `:upgrade` hand it on with the rest, and the spyc that takes the session
 takes the jar back as that tab. A jar that
 another running spyc has saved in its session is offered only once spyc has
@@ -607,9 +607,9 @@ match is overlaid with a 1- or 2-letter label.
     yank with a flash hint
 - **`q` / `Esc`** — exit without action
 
-Scroll mode just works: scroll up to a Claude reply, hit `^a u`,
-the URLs in *that* reply get labels (the picker scans exactly the
-visible viewport at the user's scroll position). At the bottom of a
+`^a u` labels the live pane, so leave the `^a v` scrollback with
+`Esc` first. In an agent that scrolls its own full-screen view,
+scroll there and press `^a u`. At the bottom of a
 codex or agy pane it leaves out the agent's input box and footer, and an
 approval dialog on screen, so a draft you're typing gets no labels.
 
@@ -618,10 +618,10 @@ Custom patterns in `.spycrc.toml`:
 ```toml
 [[scan.patterns]]
 name = "jira"
-regex = '[A-Z]+-\\d+'
+regex = '[A-Z]+-\d+'
 url = "https://example.atlassian.net/browse/{}"   # optional
 ```
 
 Without `url`, uppercase falls back to yank+hint. Bad regexes are
-dropped at config load and noted in the debug log; a typo never
+dropped at config load with a warning; a typo never
 prevents spyc from starting.

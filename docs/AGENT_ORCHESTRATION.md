@@ -15,9 +15,8 @@ Two halves:
   *wait* on a conflicting merge, so a fleet of agents serializes instead of
   racing (the merge-train problem).
 
-Everything is **single-process, in-memory, MCP-driven** — no daemon, no second
-runtime. Every agent pane in one spyc shares that spyc's MCP socket, so one
-in-memory view coordinates them all.
+Coordination is in one spyc's memory, driven by MCP. Every agent pane in one
+spyc shares that spyc's MCP socket, so one in-memory view coordinates them all.
 
 ---
 
@@ -373,12 +372,12 @@ rather than reporting the output-timing fallback as if it were the answer.
 
 ## 2. Notifications — the ping when an agent needs you
 
-On a tab's transition to **blocked** or **done**, spyc fires a desktop
+On a tab's transition to **blocked**, **error** or **done**, spyc fires a desktop
 notification naming the tab, and its project when several are open — so you can
 alt-tab away and get pulled back to the *right* pane. Configured under `[notify]` (see
 [`CONFIGURATION.md`](../CONFIGURATION.md)):
 
-- **Desktop ping** — on by default, on both blocked/done. Over SSH it routes as
+- **Desktop ping** — on by default, for all three. Over SSH it routes as
   an OSC-9 terminal escape (reaches your *client* terminal); locally it uses the
   OS notifier.
 - **Visual bell** (a spice-heat border pulse) — on by default; **terminal bell**
@@ -461,8 +460,10 @@ several panes come up together), the vertical split, **and the scope registry**
 is still running restores as a copy whose agents start fresh, without that
 spyc's scope claims, which still belong to its live agents.
 
-Restored panes are **fresh shells + resumed conversations**, not PID-preserved
-live processes (spyc is single-process by design; no detach/reattach daemon).
+A tab whose program still runs in its jar comes back with that program,
+untouched, unless another running spyc has it: then it stays there. Most other tabs start afresh: an agent resumes its conversation, and a
+shell is a new shell. A tab spyc can't bring back safely stays saved and
+unopened, and spyc says why.
 
 ---
 
@@ -524,8 +525,8 @@ rebasing. Non-overlapping merges proceed in parallel untouched.
   each other.
 - **No cross-instance registry** — coordination is within one spyc (its shared
   socket). Agents in *separate* spyc processes don't see each other's claims.
-- **No detach/reattach daemon, no many-pane grid** — spyc stays a single-process
-  file+agent manager, not a multiplexer.
+- **No many-pane grid** — spyc is a file and agent manager, not a multiplexer.
+  It does detach (`^d`) and reattach (`spyc attach`).
 
 ---
 

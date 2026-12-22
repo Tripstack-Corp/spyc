@@ -179,9 +179,8 @@ reference, since no target name holds one.
   matcher, built in. Walks the
   focused commander's worktree root (its repo root, else
   `PROJECT_HOME`, else current dir) honouring `.gitignore`, smart-case
-  by default. Results stream into a pager as `path:line:col: text`,
-  so `gf`/`gF` jump from a hit to the file in-place. Capped at 5000
-  matches; refine the pattern if you hit it. Power users: `! rg foo`
+  by default. Results stream into a pager as `path:line:col: text`.
+  Capped at 5000 matches; refine the pattern if you hit it. Power users: `! rg foo`
   still works for ripgrep's full flag surface.
 - **`:stderr`** — what spyc's own stderr received this run, in the pager
   (see spyc's stderr, below)
@@ -258,8 +257,8 @@ a capture runs, as it is for a tab.
   never learned it (lavender). When the pane is hidden, falls back to a status-bar
   `bg:N●` suffix, N running, then the finished ones by how they ended:
   `bg:0●2✓1✗1?` is two that exited cleanly, one that failed and one with
-  no exit to judge by (a count of 0 is left out). The `A` overlay counts
-  them the same way. A click on the tags (or on `bg:`) opens the task
+  no exit to judge by (a count of 0 is left out). The activity monitor
+  (`:activity`) counts them the same way. A click on the tags (or on `bg:`) opens the task
   viewer, as `gB` does; a right-click lists each task with the `:fg N`
   that brings it back, and a click on one brings it back.
 - **`:fg`** resumes the most-recently-backgrounded task; **`:fg N`**
@@ -300,8 +299,8 @@ a capture runs, as it is for a tab.
   promoted; `:fg` shows its output instead. The tab keeps the
   task's `TERM=dumb`, so plain shells and colour output work but a
   full-screen program still won't.
-- **`:pane-to-task`** is the symmetric inverse — moves the active
-  pane tab into the background-task list without killing the
+- **`:pane-to-task [N]`** is the symmetric inverse — moves the active
+  pane tab, or tab N, into the background-task list without killing the
   child, which carries on as the same process. The task's buffer
   starts empty, as after vim's `^z`: what was on screen isn't
   carried over. A tab suspended with `^z` stays stopped and becomes a
