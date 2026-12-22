@@ -149,7 +149,9 @@ class ReleaseChecksTheJarsVersion(unittest.TestCase):
     def publish(self, d, tag, spyc, jar):
         """Run the Publish step for `tag` with stand-ins: `cargo metadata`
         reports the versions, crates.io has none of them, and `cargo publish`
-        writes down what it would publish."""
+        writes down what it would publish. Like cargo under this repository's
+        `global-min-publish-age`, it refuses spyc, whose jar was published
+        minutes before, unless the step lets a new version through."""
         bin_dir = Path(d, "bin")
         bin_dir.mkdir()
         published = Path(d, "published")
@@ -160,7 +162,11 @@ class ReleaseChecksTheJarsVersion(unittest.TestCase):
             'case "$1" in\n'
             f'  metadata) echo \'{{"packages":[{{"name":"spyc","version":"{spyc}"}},'
             f'{{"name":"spyc-jar","version":"{jar}"}},{{"name":"spyc-vt-sys","version":"0.2.0"}}]}}\' ;;\n'
-            f'  publish) echo "$4" >> "{published}" ;;\n'
+            '  publish)\n'
+            '    if [ "$4" = spyc ] && [ "$CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE" != allow ]; then\n'
+            '      echo "spyc-jar is too new" >&2; exit 101\n'
+            '    fi\n'
+            f'    echo "$4" >> "{published}" ;;\n'
             "  *) exit 2 ;;\n"
             "esac\n", encoding="utf-8")
         curl = bin_dir / "curl"
@@ -177,6 +183,34 @@ class ReleaseChecksTheJarsVersion(unittest.TestCase):
             r, published = self.publish(d, "v9.9.9-rc.1", "9.9.9-rc.1", "9.9.9-rc.1")
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertEqual(published, ["spyc-vt-sys", "spyc-jar", "spyc"], "in dependency order")
+
+    def test_the_crates_job_waits_for_the_github_release(self):
+        text = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        job = re.search(r"^  crates:\n((?:    .*\n|\n)+)", text, re.M)
+        self.assertTrue(job, "premise: release.yml has a crates job")
+        self.assertRegex(job.group(1), r"(?m)^    needs: publish$",
+                         "a version on crates.io can't be taken back, so it goes last")
+
+    def test_nothing_after_the_release_can_hold_the_crates(self):
+        """What follows the release is in a job of its own, so its failure
+        doesn't skip the crates; and a re-run passes over a release that is
+        out, which GitHub won't make again."""
+        text = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        jobs = dict(re.findall(r"^  ([a-z-]+):\n((?:    .*\n|\n|  #.*\n)+)", text.split("\njobs:\n", 1)[1], re.M))
+        self.assertEqual(re.findall(r"- name: (.*)", jobs["publish"])[-1], "Publish GitHub Release")
+        self.assertRegex(jobs["after-release"], r"(?m)^    needs: publish$")
+        step = re.search(r"      - name: Publish GitHub Release\n(?:        (?!run:).*\n)*        run: \|\n((?:          .*\n|\n)+)", text)
+        script = "\n".join(line[10:] for line in step.group(1).splitlines())
+        for draft, created in (("false", False), ("true", True), ("", True)):
+            with self.subTest(draft=draft), tempfile.TemporaryDirectory() as d:
+                gh = Path(d, "gh")
+                gh.write_text(f'#!/bin/sh\ncase "$2" in view) echo "{draft}"; [ -n "{draft}" ] ;; '
+                              f'create) touch "{d}/created" ;; *) exit 2 ;; esac\n', encoding="utf-8")
+                gh.chmod(0o755)
+                r = subprocess.run(["bash", "-eo", "pipefail", "-c", script], cwd=d, capture_output=True, text=True,
+                                   env={"GITHUB_REF_NAME": "v9.9.9-rc.1", "PATH": f"{d}:/usr/bin:/bin"})
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(Path(d, "created").exists(), created)
 
     @unittest.skipUnless(shutil.which("jq"), "needs jq")
     def test_the_crates_job_refuses_a_jar_at_another_version(self):
