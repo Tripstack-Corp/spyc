@@ -14,8 +14,8 @@
 //! (`mcp::panes_moved`): an agent's call from then until spyc exits is
 //! answered "not run", never as a call of a project that has closed, and its
 //! proxy follows the jar to the spyc that takes it (#2155).
-//! The spyc the jar starts restores the session by its name and takes each jar
-//! back once this spyc has let it go (`restore_own_session`,
+//! The spyc the jar starts restores the save this one made, by its id, and
+//! takes each jar back once this spyc has let it go (`restore_own_session`,
 //! `pane::jar::take`): until then it waits on each jar, never taking one for
 //! another spyc's.
 //!

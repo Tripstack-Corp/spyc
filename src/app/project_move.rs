@@ -6,8 +6,8 @@
 //! `handover-ready-before-release`), it starts the session's own jar with a
 //! spyc in it at once, keys dropped meanwhile; only once that jar runs does it
 //! end its connection to each of the project's jars as a crash would and drop
-//! the project without signalling a program. That spyc restores the session
-//! by its name and takes each jar back as this spyc lets it go
+//! the project without signalling a program. That spyc restores the save made
+//! here, by its id, and takes each jar back as this spyc lets it go
 //! (`detach::restore_own_session`, `pane::jar::take`), and `spyc attach
 //! NAME` reaches it. It is started as a `^d`'s is (`detach::handover_argv`),
 //! told this spyc's pid: a jar that still names this spyc, which has ended its
