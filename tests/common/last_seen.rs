@@ -8,11 +8,13 @@
 //! [`screen`] replays the whole stream onto a grid, as a terminal would,
 //! and says what each row shows.
 //!
-//! A spyc keeps a debug log only when its run sets `SPYC_DEBUG`, and it says
-//! where on its terminal as it starts (`spyc: debug log → PATH`), before it
-//! takes the screen: [`debug_log_tail`] reads that line, so the log is this
-//! spyc's own, never a neighbour's in the same state directory. Two spycs
-//! started in the same second share one file.
+//! A spyc keeps a debug log only when the test gives it `SPYC_DEBUG`, and it
+//! says where on its terminal as it starts (`spyc: debug log → PATH`), before
+//! it takes the screen: [`debug_log_tail`] reads that line, so the log is
+//! this spyc's own, never a neighbour's in the same state directory. Two
+//! spycs started in the same second share one file. A harness clears the
+//! environment and doesn't pass the test run's own `SPYC_DEBUG` on: cases
+//! that read "the one spyc's log" they turn on would read the others' too.
 //!
 //! Include it with `#[path = "common/last_seen.rs"] mod last_seen;` beside
 //! the test crate's root.
@@ -81,8 +83,8 @@ pub fn screen(bytes: &[u8], rows: usize, cols: usize) -> String {
 pub fn debug_log_tail(text: &str, lines: usize) -> String {
     let Some(at) = text.rfind(DEBUG_LOG_SAID) else {
         return "its debug log: none named on its terminal (a spyc names it as it \
-                starts, when its run sets `SPYC_DEBUG`; a terminal attached later \
-                doesn't see that)"
+                starts, when the test gives it `SPYC_DEBUG`; a terminal attached \
+                later doesn't see that)"
             .to_string();
     };
     let rest = &text[at + DEBUG_LOG_SAID.len()..];
@@ -421,6 +423,10 @@ mod tests {
         let said = format!("spyc: debug log → {}\r\n\x1b[?1049h", log.display());
         let tail = debug_log_tail(&said, 3);
         assert!(tail.ends_with("line 48\nline 49\nline 50"), "{tail}");
+        assert!(
+            !tail.contains("line 47"),
+            "more than the last 3 lines: {tail}"
+        );
         assert!(debug_log_tail("no log named", 3).contains("none named"));
     }
 }

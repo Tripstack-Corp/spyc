@@ -203,11 +203,6 @@ impl Spyc {
         if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
             cmd.env("LLVM_PROFILE_FILE", profile);
         }
-        // A run that sets `SPYC_DEBUG` gives spyc a debug log, whose tail a
-        // hang guard shows.
-        if let Some(debug) = std::env::var_os("SPYC_DEBUG") {
-            cmd.env("SPYC_DEBUG", debug);
-        }
         let child = spawn_on(&*pair.slave, cmd).unwrap();
         let pid = i32::try_from(child.process_id().unwrap()).unwrap();
         let pid = rustix::process::Pid::from_raw(pid).unwrap();

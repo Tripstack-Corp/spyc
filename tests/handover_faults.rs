@@ -371,10 +371,6 @@ impl World {
             ("TERM", "xterm-256color".into()),
         ];
         env.extend(profile_file().map(|f| ("LLVM_PROFILE_FILE", f)));
-        // A run that sets `SPYC_DEBUG` gives every spyc here a debug log,
-        // whose tail a hang guard shows (`Spyc::tail`). Off by default: some
-        // cases read the one spyc's log they turn on.
-        env.extend(std::env::var_os("SPYC_DEBUG").map(|v| ("SPYC_DEBUG", v)));
         if let Some(point) = self.pausing {
             env.push(("SPYC_JAR_PAUSE", point.into()));
             env.push(("SPYC_JAR_PAUSE_DIR", at("p")));
