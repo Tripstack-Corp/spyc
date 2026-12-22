@@ -453,7 +453,7 @@ impl App {
 
     /// `:upgrade`, with the loop: only to a binary installed since spyc
     /// started, in place in spyc's own jar, else by `^d`'s handover.
-    fn upgrade(&mut self) {
+    pub(super) fn upgrade(&mut self) {
         let (newer, now) = self.newer_install();
         if !newer {
             let at = now.map_or_else(String::new, |n| format!(" at {}", n.path.display()));
