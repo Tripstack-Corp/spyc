@@ -18,8 +18,8 @@ use super::Record;
 pub(super) enum LastJar<'a> {
     /// The tab names none: it never had one, or kept no record of it.
     Unnamed,
-    /// A fact shows it ended.
-    Ended(&'a Path),
+    /// A fact shows it ended; the process that runs no more, when that is it.
+    Ended(&'a Path, Option<jar::JarProcess>),
     /// Nothing shows it ended: its record names no process, and its socket
     /// and lock file are gone, as a logout's cleanup leaves a jar that runs
     /// on. Where it was, when the tab keeps that.
@@ -31,7 +31,7 @@ impl<'a> LastJar<'a> {
     pub(super) fn at(socket: Option<&'a Path>, process: Option<jar::JarProcess>) -> Self {
         match socket {
             None => Self::Unnamed,
-            Some(s) if jar::shown_ended(s, process) => Self::Ended(s),
+            Some(s) if jar::shown_ended(s, process) => Self::Ended(s, process),
             Some(s) => Self::Unreached(Some(s)),
         }
     }
@@ -40,15 +40,23 @@ impl<'a> LastJar<'a> {
     const fn path(self) -> Option<&'a Path> {
         match self {
             Self::Unnamed => None,
-            Self::Ended(s) => Some(s),
+            Self::Ended(s, _) => Some(s),
             Self::Unreached(s) => s,
+        }
+    }
+
+    /// The process that ran it and runs no more, when known.
+    const fn ended(self) -> Option<jar::JarProcess> {
+        match self {
+            Self::Ended(_, process) => process,
+            Self::Unnamed | Self::Unreached(_) => None,
         }
     }
 
     /// What a refusal calls what still runs of the tab's program.
     const fn survivors(self) -> &'static str {
         match self {
-            Self::Unnamed | Self::Ended(_) => "what outlived this tab's lost jar",
+            Self::Unnamed | Self::Ended(..) => "what outlived this tab's lost jar",
             Self::Unreached(_) => "what still runs of this tab's program",
         }
     }
@@ -60,7 +68,7 @@ impl<'a> LastJar<'a> {
 /// ended (#2061), else `[jar lost]`.
 fn refused_label(socket: Option<&Path>, process: Option<jar::JarProcess>) -> jar::Lost {
     match LastJar::at(socket, process) {
-        LastJar::Unnamed | LastJar::Ended(_) => jar::Lost::Gone,
+        LastJar::Unnamed | LastJar::Ended(..) => jar::Lost::Gone,
         LastJar::Unreached(_) if jar::held(socket, process).is_some() => jar::Lost::Held,
         LastJar::Unreached(_) => jar::Lost::Unreached,
     }
@@ -128,12 +136,15 @@ const UNSEEN_STARTING: &str = "restart: nothing was started; this tab was still 
                                nothing can name what that start ran. ^a x closes the tab";
 
 /// A restart that started nothing: its jar has gone, or can't be found, the
-/// program's end unseen, while what the program left still runs, or nothing can tell;
-/// `told` once a kill went to it (#1792).
+/// program's end unseen, while what the program left still runs, or nothing
+/// can tell; `told` once a kill went to it (#1792).
 #[derive(Debug)]
 pub(super) struct UnseenEnd {
     why: String,
     pub(super) told: bool,
+    /// The jar's process, when that it runs no more is what showed the jar
+    /// ended (#2061).
+    ended: Option<jar::JarProcess>,
 }
 
 impl std::fmt::Display for UnseenEnd {
@@ -171,8 +182,8 @@ fn nothing_named(told: bool, jar: LastJar) -> String {
     let why = match (jar, told) {
         (LastJar::Unnamed, false) => UNSEEN,
         (LastJar::Unnamed, true) => UNSEEN_TOLD,
-        (LastJar::Ended(_), false) => UNSEEN_LOST,
-        (LastJar::Ended(_), true) => UNSEEN_GONE,
+        (LastJar::Ended(..), false) => UNSEEN_LOST,
+        (LastJar::Ended(..), true) => UNSEEN_GONE,
         (LastJar::Unreached(_), false) => UNSEEN_UNREACHED,
         (LastJar::Unreached(_), true) => UNSEEN_TOLD_UNREACHED,
     };
@@ -195,8 +206,14 @@ pub(super) fn left_unseen(
     told: bool,
     jar: LastJar,
 ) -> anyhow::Result<()> {
-    unseen_refusal(program, told, jar, true)
-        .map_or(Ok(()), |why| Err(UnseenEnd { why, told }.into()))
+    unseen_refusal(program, told, jar, true).map_or(Ok(()), |why| {
+        Err(UnseenEnd {
+            why,
+            told,
+            ended: jar.ended(),
+        }
+        .into())
+    })
 }
 
 /// A start `start_program` refused, said as a restart says one: beside what
@@ -228,6 +245,7 @@ pub(super) fn said(e: anyhow::Error, jar: LastJar) -> anyhow::Error {
     UnseenEnd {
         why,
         told: refused.told,
+        ended: jar.ended().filter(|_| refused.jarred),
     }
     .into()
 }
@@ -479,6 +497,12 @@ fn not_started(
     told: bool,
     size: (u16, u16),
 ) -> jar::Jarred {
+    // Nothing started, so the jar that ended is still the tab's last, and its
+    // label, its screen and the next restart say the same of it.
+    let ended = e
+        .downcast_ref::<UnseenEnd>()
+        .and_then(|unseen| unseen.ended);
+    let process = ended.or(process);
     not_started_at(e, socket, process, retake, forgot, told, size).or_process(process)
 }
 
@@ -579,8 +603,8 @@ fn take_back_label(
 
 /// What the stand-in of a tab whose start failed with `e`, no jar holding its
 /// program, says, and how it's labelled. A take-back's (`found`, its label,
-/// [`take_back_label`]) names no program once it fails, so `^a R` refuses it (#1792) and it says so, never
-/// that `^a R` starts it again (#1934).
+/// [`take_back_label`]) names no program once it fails, so `^a R` refuses it
+/// (#1792) and it says so, never that `^a R` starts it again (#1934).
 fn ended_reading(e: &anyhow::Error, found: Option<jar::Lost>, forgot: bool) -> (String, jar::Lost) {
     let lost = match found {
         Some(lost) => lost,
@@ -637,6 +661,23 @@ mod tests {
         let (why, lost) = super::ended_reading(&e, None, false);
         assert_eq!(lost, Lost::Unstarted, "{why}");
         assert!(why.contains("^a R starts it again"), "{why}");
+    }
+
+    /// #2061: a start refused because its jar's process runs no more leaves a
+    /// tab that keeps that process, though its files are gone and the start
+    /// asked no jar by it: its label, its screen and the next restart then
+    /// say alike that the jar has gone.
+    #[test]
+    fn a_tab_refused_over_a_jar_that_ended_keeps_the_process_that_shows_it() {
+        let jar = crate::pane::jar::test_dir::gone_jar();
+        let socket = std::path::Path::new("/tmp/spyc-no-such-directory/j.sock");
+        let last = super::LastJar::at(Some(socket), Some(jar));
+        let e = super::left_unseen(None, false, last).expect_err("premise: nothing is named");
+        assert!(e.to_string().contains("this tab's jar has gone"), "{e:#}");
+        let mut left = super::not_started(&e, Some(socket), None, false, false, false, (24, 80));
+        assert_eq!(left.process, Some(jar), "the jar the tab names");
+        let exit = left.child.wait().expect("a stand-in's exit");
+        assert_eq!(exit.signal(), Some(crate::pane::jar::Lost::Gone.label()));
     }
 
     /// #1582: the refusal's flash is one clipped row, so the `kill` that

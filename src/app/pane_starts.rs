@@ -192,26 +192,40 @@ impl Taking {
         }
     }
 
-    /// That jar as a process, when known (R4-1), or the one a restart
-    /// replaces that has gone: a process that runs no more is the fact that
-    /// its jar ended (#2061).
+    /// That jar as a process, when known (R4-1).
     fn process(&self) -> Option<jar::JarProcess> {
         match self {
             Self::Start {
                 restoring,
                 replacing,
                 replacing_process,
-                lost,
                 ..
-            } => match (replacing, restoring) {
-                (Some(_), _) => *replacing_process,
-                (None, Some(saved)) => saved.jar_process,
-                (None, None) => {
-                    replacing_process.or_else(|| lost.as_ref().and_then(|(_, facts)| facts.process))
-                }
+            } => match replacing {
+                Some(_) => *replacing_process,
+                None => restoring.as_ref()?.jar_process,
             },
             Self::Native(_, process, _) | Self::Retake(_, process) => *process,
         }
+    }
+
+    /// The jar a refusal tells of, as a process: [`Self::process`], or the
+    /// one a restart replaces that has gone, since a process that runs no
+    /// more is the fact that its jar ended (#2061). For what a tab says only:
+    /// a start that goes ahead has a jar of its own, which that never names.
+    fn last_process(&self) -> Option<jar::JarProcess> {
+        let gone = match self {
+            Self::Start {
+                restoring: None,
+                replacing: None,
+                replacing_process,
+                lost,
+                ..
+            } => replacing_process.or_else(|| lost.as_ref().and_then(|(_, facts)| facts.process)),
+            _ => None,
+        };
+        self.process()
+            .or(gone)
+            .or_else(|| self.own().and_then(jar::OwnLink::jar_process))
     }
 
     /// What the tab's stand-in says meanwhile.
@@ -264,9 +278,7 @@ impl JarredLaunch {
         wake: crate::pane::PaneWake,
     ) -> anyhow::Result<Pane> {
         // The jar a refusal tells of, as its process or its lock now says.
-        let jar_process = taking
-            .process()
-            .or_else(|| taking.own().and_then(jar::OwnLink::jar_process));
+        let jar_process = taking.last_process();
         // Whether the program the restart replaces was seen to end.
         let end_replaced = |old: &Path| -> anyhow::Result<bool> {
             let place = match &place {
@@ -925,6 +937,26 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    /// #2061: a restart whose old jar has gone names it to a refusal, and to
+    /// nothing else: the start has a jar of its own, which a record naming
+    /// the old jar's process would call ended.
+    #[test]
+    fn a_start_with_its_own_jar_names_the_gone_one_only_to_a_refusal() {
+        let gone = crate::pane::jar::test_dir::gone_jar();
+        let taking = super::Taking::Start {
+            restoring: None,
+            replacing: None,
+            replacing_process: Some(gone),
+            own: None,
+            lost: None,
+        };
+        assert_eq!(
+            (taking.process(), taking.last_process()),
+            (None, Some(gone)),
+            "(the start's record, what a refusal tells of)"
+        );
+    }
+
     /// P1: a retake closes the tab's old connection before it asks for the
     /// lease, so the jar it asks has let that connection go or is letting it.
     /// No test can see the order from outside (the worker's request and the
