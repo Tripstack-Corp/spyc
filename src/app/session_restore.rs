@@ -272,7 +272,10 @@ impl App {
         // A test holds a restore here, its session read, while another spyc
         // restores the same session (#1882).
         crate::pause::at("restore.read");
-        let claimed = take::claimed(manifest, judged);
+        let claimed = match take::claimed(manifest, judged) {
+            Ok(claimed) => claimed,
+            Err(saved_last) => return self.restore_saved_since(*saved_last),
+        };
         let judged = &claimed.judged;
         // A session saved elsewhere comes back as a copy, as a running one's
         // does: the other spyc's file and tab ids stay its own (#1848). So

@@ -6,7 +6,9 @@
 //! A restore that takes a session saved here as its own takes the same
 //! claim first (#1882, [`claimed`]): of two spycs restoring one session at
 //! once, one wins and takes it; the other restores a copy, which starts no
-//! tab's own program, and names the spyc that took it.
+//! tab's own program, and names the spyc that took it. A session saved again
+//! since the restore read it, by a spyc that has gone since, is restored as
+//! that spyc saved it last.
 
 use crate::app::{App, Effect, Mode, Prompt, PromptKind};
 use crate::state::sessions::claim::{self, Shown};
@@ -196,60 +198,92 @@ pub(super) struct Claimed {
     pub(super) claim: Holding,
 }
 
+/// What claiming a session came to.
+enum Claiming {
+    /// It is this restore's to take.
+    Won(Holding),
+    /// Another spyc has it: the words that name that spyc.
+    Lost(String),
+    /// A spyc that has gone saved it again since it was read: the record it
+    /// saved last, not claimed.
+    SavedSince(Box<Manifest>),
+}
+
 /// `judged`, the session `read` as its jars said, claimed when the restore
-/// would take it as its own: one no other spyc has, saved on this table.
+/// would take it as its own: one no other spyc has, saved on this table. Or,
+/// when a spyc that has gone saved it again since it was read, the record it
+/// saved last, for a restore of that instead: `judged` says nothing of it.
 ///
 /// SPYC-TRAP(one-restore-adopts): two restores that read one session both
 /// took it as their own, its file and every tab's program, and nothing said
 /// so. The claim is the take-over's one-winner `link(2)` on the record's
 /// generation, and the winner reads the record again: one saved since is
-/// another spyc's. A loser's restore is a copy, `Taken::Claimed`.
-pub(super) fn claimed(read: &Manifest, judged: &Judged) -> Claimed {
+/// another spyc's while that spyc runs, or may. A loser's restore is a copy,
+/// `Taken::Claimed`.
+pub(super) fn claimed(read: &Manifest, judged: &Judged) -> Result<Claimed, Box<Manifest>> {
     let ours = !read.saved_elsewhere() && judged.taken.is_none();
     let (claim, by) = match ours.then(|| claim_to_restore(read)) {
         None => (Holding(None), None),
-        Some(Ok(claim)) => (claim, None),
-        Some(Err(by)) => (Holding(None), Some(by)),
+        Some(Claiming::Won(claim)) => (claim, None),
+        Some(Claiming::Lost(by)) => (Holding(None), Some(by)),
+        Some(Claiming::SavedSince(now)) => return Err(now),
     };
     let taken = by.is_some().then_some(Taken::Claimed).or(judged.taken);
-    Claimed {
+    Ok(Claimed {
         judged: Judged {
             taken,
             ..judged.clone()
         },
         by,
         claim,
-    }
+    })
 }
 
-/// Claim `read` for a restore that takes it as its own, then read it again:
-/// the claim, or the words that name the spyc that has it. A spyc with no
-/// sessions directory saves nothing another could read, and claims nothing;
-/// a claim of its own doesn't refuse it, as one loop restores one session at
-/// a time.
-fn claim_to_restore(read: &Manifest) -> Result<Holding, String> {
+/// Claim `read` for a restore that takes it as its own, then read it again.
+/// A spyc with no sessions directory saves nothing another could read, and
+/// claims nothing; a claim of its own doesn't refuse it, as one loop restores
+/// one session at a time. A record saved since by a spyc that runs, or that
+/// this one can't tell has gone (`Manifest::running`), is that spyc's; any
+/// other is the session its spyc left, which a restore of it claims.
+fn claim_to_restore(read: &Manifest) -> Claiming {
     if crate::state::sessions::sessions_dir().is_none() {
-        return Ok(Holding(None));
+        return Claiming::Won(Holding(None));
     }
     let claim = match claim::claim_session(read, &Shown::default()) {
         Ok(Ok(claim)) => claim,
-        Ok(Err(refused)) if is_this_spyc(&refused.who) => return Ok(Holding(None)),
-        Ok(Err(refused)) => return Err(format!("which {} took first", refused.who.named())),
-        Err(e) => return Err(format!("as no claim on it could be made: {e:#}")),
+        Ok(Err(refused)) if is_this_spyc(&refused.who) => return Claiming::Won(Holding(None)),
+        Ok(Err(refused)) => {
+            return Claiming::Lost(format!("which {} took first", refused.who.named()));
+        }
+        Err(e) => return Claiming::Lost(format!("as no claim on it could be made: {e:#}")),
     };
     let now = crate::state::sessions::load_manifests()
         .into_iter()
         .find(|m| m.id == read.id);
     match now {
-        Some(now) if claim::generation(&now) != claim::generation(read) => {
+        Some(now) if !same_save(&now, read) => {
             claim.give_up();
-            Err(now.pid.map_or_else(
+            if !now.running() {
+                return Claiming::SavedSince(Box::new(now));
+            }
+            Claiming::Lost(now.pid.map_or_else(
                 || "which another spyc saved since it was read".to_owned(),
                 |pid| format!("which the spyc in pid {pid} saved since it was read"),
             ))
         }
-        _ => Ok(Holding(Some(claim))),
+        _ => Claiming::Won(Holding(Some(claim))),
     }
+}
+
+/// Whether `a` and `b`, two reads of one record, are of one save of it. A
+/// record says when it was saved in seconds, and a spyc can save twice in
+/// one, so their tabs and tasks, what a restore brings back, are compared too.
+fn same_save(a: &Manifest, b: &Manifest) -> bool {
+    let held = |m: &Manifest| {
+        let tabs: Vec<_> = m.projects.iter().map(|p| &p.tabs).collect();
+        serde_json::to_value((tabs, &m.tasks)).ok()
+    };
+    claim::generation(a) == claim::generation(b) && held(a) == held(b)
 }
 
 /// Whether `who` is this spyc: its pid and start.

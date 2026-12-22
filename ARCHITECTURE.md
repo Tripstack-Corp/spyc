@@ -3693,10 +3693,14 @@ Two `spyc -r` that read one session whose spyc has gone would each take it as
 their own: both adopt its file and start every tab's program, and nothing says
 so (#1882). So a restore that would take a session saved here as its own first
 claims the record's generation, as a take-over does (`state::sessions::claim`:
-one `link(2)` wins), and the winner reads the record again, since one saved
-since is another spyc's (`session_restore::take::claimed`). The loser restores
-a copy (`Taken::Claimed`), which starts no tab's own program, and names the
-spyc that took the session. A claim stays while its spyc lives, so a restore
+one `link(2)` wins), and the winner reads the record again
+(`session_restore::take::claimed`): one saved since is another spyc's while that
+spyc runs, or can't be told to have gone. One saved since by a spyc that has
+gone, as a quit saves it, is restored instead of the record read: its own jars
+asked, and claimed in its turn. What the picker read, and what its jars said,
+are then of an older session, whose tabs may be fewer. The loser restores a copy
+(`Taken::Claimed`), which starts no tab's own program, and names the spyc that
+took the session. A claim stays while its spyc lives, so a restore
 that read the record before that spyc's first save of it is refused too; a
 restore that stops before it acts gives its claim up, and a claim whose spyc
 has gone is passed. A spyc's own claim never refuses it.
