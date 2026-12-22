@@ -20,6 +20,9 @@ pub struct Landing<T> {
     /// Values a test's `wait` took off the channel, which the next drain
     /// returns first.
     held: Vec<T>,
+    /// Values the workers [`Self::sender_awaited`] handed a sender have yet
+    /// to land: what a quit waits for (`App::end_starts_in_flight`).
+    awaited: std::cell::Cell<usize>,
 }
 
 impl<T> Default for Landing<T> {
@@ -29,6 +32,7 @@ impl<T> Default for Landing<T> {
             tx,
             rx,
             held: Vec::new(),
+            awaited: std::cell::Cell::new(0),
         }
     }
 }
@@ -54,6 +58,29 @@ impl<T> Landing<T> {
         WakingSender::new(self.tx.clone(), wake)
     }
 
+    /// [`Self::sender_waking`] for a worker that lands exactly one value,
+    /// counted as awaited until a drain takes it. Only for a landing whose
+    /// every value comes from such a worker.
+    pub fn sender_awaited(&self, wake: Arc<dyn Fn() + Send + Sync>) -> WakingSender<T> {
+        self.awaited.set(self.awaited.get() + 1);
+        WakingSender::new(self.tx.clone(), wake)
+    }
+
+    /// How many awaited values have yet to be drained.
+    pub const fn awaited(&self) -> usize {
+        self.awaited.get()
+    }
+
+    /// Block until a value lands, leaving it for the next drain. No clock
+    /// ends the wait: a worker run through [`spawn_worker`] lands its value
+    /// whatever its work does, a panic included, so the wait is its work's.
+    pub fn wait_for_one(&mut self) {
+        // The receiver's own sender, `self.tx`, keeps the channel open.
+        if let Ok(value) = self.rx.recv() {
+            self.held.push(value);
+        }
+    }
+
     /// Land `value` from the loop itself, which needs no wake.
     pub fn land(&self, value: T) {
         // The receiver is `self.rx`, alive as long as this sender.
@@ -64,6 +91,8 @@ impl<T> Landing<T> {
     pub fn drain(&mut self) -> Vec<T> {
         let mut landed = std::mem::take(&mut self.held);
         landed.extend(self.rx.try_iter());
+        self.awaited
+            .set(self.awaited.get().saturating_sub(landed.len()));
         landed
     }
 

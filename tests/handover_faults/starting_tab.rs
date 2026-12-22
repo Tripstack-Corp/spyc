@@ -2,7 +2,8 @@
 //! worker (`tab.jar-started`), its jar owned and its program running, its
 //! pane not yet landed on the loop. spyc refuses the `^d` and says the jar
 //! is still starting, and a second `^d` once the tab has landed detaches,
-//! losing nothing.
+//! losing nothing. A `:q` there ends the starting tab's program too, once
+//! its start lands (ruling 93).
 
 use super::*;
 
@@ -29,12 +30,19 @@ fn tabs_started(world: &World, pid: i32) -> usize {
 /// `tab.jar-started` (`landing`, its FIFO): the spyc, the gate that holds
 /// the start there, and every jar with its program.
 fn one_tab_starting(world: &World, landing: &Path) -> (Spyc, Gate, Before) {
+    one_tab_starting_in(world, landing, &world.home("ha", TABS))
+}
+
+/// [`one_tab_starting`], its tabs those `home` opens.
+fn one_tab_starting_in(world: &World, landing: &Path, home: &Path) -> (Spyc, Gate, Before) {
     let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
     // macOS scans a new executable on its first run: not inside the waits.
     let _ = std::process::Command::new(spyc)
         .arg("--version")
         .fork_output();
-    let (a, jars) = plain(world, spyc, ("ha", "alpha"), Runs::Tabs, None);
+    let a = Spyc::start(world, spyc, (home, &world.project("alpha")), &[], None);
+    a.wait_drawn("alpha-files.txt");
+    let jars = TABS;
     let pid = a.pid();
     let mut held = None;
     eventually(
@@ -144,4 +152,100 @@ fn a_detach_while_a_tabs_jar_starts_says_so_and_a_second_detaches() {
     wait_owned(&world, &jars, own);
     nothing_lost(&world, &before, "a second ^d once the tab landed");
     no_check_fired(&world, "a second ^d once the tab landed");
+}
+
+/// Ruling 93: a `:q` while a tab's jar starts ends that tab's program too,
+/// as it ends a landed tab's. spyc waits for the held start to land, then
+/// ends its program and its jar, and the next spyc's look for jars no spyc
+/// owns offers none. Each program answers a poke: one that answers a poke
+/// written after its jar let its owner go ran on with no Kill, which fails
+/// the test at once (`panics::ran_on_unowned`).
+#[test]
+fn a_quit_while_a_tabs_jar_starts_ends_that_tabs_program_too() {
+    let _turn = Turn::take();
+    let (world, landing) = World::pausing_spyc_at("tab.jar-started");
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let home = super::panics::answering_home(&world, TABS);
+    let (mut a, held, before) = one_tab_starting_in(&world, &landing, &home);
+    let jars: Vec<(PathBuf, i32)> = before
+        .jars
+        .keys()
+        .map(|s| (s.clone(), answered_pid(s, "pid")))
+        .collect();
+    a.type_keys(b":q\r");
+    eventually(
+        "spyc asks whether to quit",
+        || squeezed(&a.text()).contains("quitanyway?[y/N]"),
+        || a.tail(),
+    );
+    a.type_keys(b"y");
+    // The start goes on only once spyc has left, or has noted that it waits
+    // for the tab still starting: a start let go sooner could land before
+    // the quit took it in hand, and prove nothing.
+    let pid = a.pid();
+    let waits = || {
+        noted_by(&world, pid)
+            .iter()
+            .any(|l| l.contains("quit: waiting for"))
+    };
+    eventually(
+        "spyc leaves, or notes that it waits for the tab still starting",
+        || a.child.try_wait().unwrap().is_some() || waits(),
+        || format!("spyc noted: {:?}", noted_by(&world, pid)),
+    );
+    drop(held);
+    assert!(a.exit().success(), "the quit failed: {}", a.tail());
+    let mut poked = Vec::new();
+    eventually(
+        "every tab's program and jar ends, the one starting at the quit's too",
+        || {
+            if let Some(fact) = super::panics::ran_on_unowned(&world, &mut poked) {
+                panic!("{fact}");
+            }
+            before.jars.values().all(|p| !alive(*p)) && jars.iter().all(|(_, jar)| !alive(*jar))
+        },
+        || {
+            let left: Vec<_> = jars
+                .iter()
+                .map(|(s, jar)| {
+                    let program = before.jars[s];
+                    (
+                        s.display().to_string(),
+                        program,
+                        alive(program),
+                        alive(*jar),
+                    )
+                })
+                .filter(|(_, _, program, jar)| *program || *jar)
+                .collect();
+            format!(
+                "still running (socket, program, program runs, jar runs): {left:?}\nspyc said: {}",
+                log_of(&world, a.pid())
+            )
+        },
+    );
+    let home = world.home("next", 0);
+    let next = Spyc::start_with(
+        &world,
+        Path::new(env!("CARGO_BIN_EXE_spyc")),
+        (&home, &world.project("gamma")),
+        &[],
+        &[("SPYC_DEBUG", "1")],
+    );
+    let mut said = None;
+    eventually(
+        "the next spyc's look for jars no spyc owns lands",
+        || {
+            said = super::detach_window::looked(&world);
+            said.is_some()
+        },
+        || next.tail(),
+    );
+    assert_eq!(
+        said.unwrap(),
+        format!("{}0", super::detach_window::LOOKED),
+        "the next spyc offered a jar the quit left running: {}",
+        next.tail()
+    );
+    no_check_fired(&world, "a quit while a tab's jar starts");
 }
