@@ -11,6 +11,7 @@
 //! - [`listing`]: `spyc --jars`.
 //! - `offsets`: the jar offset of what the pane has parsed (finding 8).
 //! - [`orphans`]: jars no spyc owns, found and discarded.
+//! - `quit_ended`: a jar a restore finds as the quit before it ends it.
 //! - `repaint`: the program made to draw its screen again after a gap (R12c).
 //! - [`session`]: a session's own jar, the one spyc itself runs in (S4).
 //! - [`snapshots`]: when a pane's engine is snapshotted, and its storing.
@@ -53,6 +54,7 @@ pub mod orphans;
 mod owner_word;
 pub mod place;
 mod ps_name;
+mod quit_ended;
 mod refused;
 mod repaint;
 mod said;

@@ -20,6 +20,9 @@
 //! table shows gone (#2225, #2410): its connection closed when it died, and
 //! the jar hasn't read the close yet.
 //!
+//! A restore that finds a jar whose program the quit before it ended starts the
+//! tab again once that jar has gone (`quit_ended`, #2480).
+//!
 //! A restart of a tab whose jar runs ends the program there first: that is
 //! `end_held`'s.
 
@@ -502,13 +505,17 @@ enum Try {
     /// The client rule closed the connection on a critical kind spyc doesn't
     /// know: the take-back is over, and isn't tried again on its own.
     Met(UnknownKind),
+    /// A quit ended the program, and the jar, told its exit was read, goes
+    /// (#2480): the tab starts again, as one whose jar has gone does.
+    EndedByQuit,
 }
 
 /// One ask of the jar at `socket` to be taken, from `from` when given;
 /// `known`, the jar as a process, is read from the owner connection's peer
-/// if not known yet.
+/// if not known yet. Only a restore (`starts_again`) finds its program ended
+/// by a quit.
 fn try_once(
-    place: &Place,
+    (place, starts_again): (&Place, bool),
     socket: &Path,
     size: (u16, u16),
     from: Option<u64>,
@@ -522,7 +529,8 @@ fn try_once(
     let Some(token) = tokens::load(place, socket) else {
         return Try::NoToken;
     };
-    let (client, welcome) = match super::place::connect(socket, Role::Owner, ADOPT_WAIT, &token) {
+    let (mut client, welcome) = match super::place::connect(socket, Role::Owner, ADOPT_WAIT, &token)
+    {
         Ok(answered) => answered,
         Err(e) => {
             return match e.downcast_ref::<Refusal>() {
@@ -545,6 +553,15 @@ fn try_once(
             .filter(|pid| *pid != 0)
             .and_then(super::process_of);
     }
+    if let Msg::Welcome { child_pid, .. } = welcome
+        && starts_again
+    {
+        match super::quit_ended::ended_by_quit(&mut client, child_pid) {
+            Ok(true) => return Try::EndedByQuit,
+            Ok(false) => {}
+            Err(e) => return silent_or_met(&e),
+        }
+    }
     match take(client, welcome, place, socket, size, from) {
         Ok(jarred) => {
             marked.keep();
@@ -562,8 +579,8 @@ fn silent_or_met(e: &anyhow::Error) -> Try {
 
 /// Take back the running jar at `socket` for `spec`'s tab: its program,
 /// untouched, or a detached stand-in saying why it can't be. `None` once
-/// the jar has gone: a restore then starts the program afresh, a retake ends
-/// the tab.
+/// the jar has gone, or once one whose program a quit ended has (#2480): a
+/// restore then starts the program afresh, a retake ends the tab.
 pub(super) fn back(spec: &Spec, socket: &Path, size: (u16, u16)) -> anyhow::Result<Option<Jarred>> {
     let back = back_or_left(spec, socket, size)?;
     Ok(back.map(|jarred| jarred.or_process(spec.adopt_process)))
@@ -611,13 +628,23 @@ fn back_or_left(spec: &Spec, socket: &Path, size: (u16, u16)) -> anyhow::Result<
             }
             SocketState::Live => {}
         }
-        match try_once(&spec.place, socket, size, spec.replay_from, &mut known) {
+        let from = spec.replay_from;
+        match try_once((&spec.place, !spec.retake), socket, size, from, &mut known) {
             Try::Taken(jarred) => return Ok(Some(*jarred)),
             Try::NoToken => return Ok(Some(no_token(socket, spec, size))),
             Try::Untrusted(why) => return Ok(Some(untrusted_tab(socket, &why, size))),
             Try::Refused(why) => return Ok(Some(refused_tab(socket, &why, size))),
             // One try, then no more on spyc's own: `^a R` is the person asking.
             Try::Met(met) => return Ok(Some(met_tab(socket, met, size))),
+            Try::EndedByQuit => {
+                say(
+                    "Its program ended with the quit before this restore; starting it again once \
+                     its jar has gone."
+                        .into(),
+                );
+                super::quit_ended::gone(socket, watch)?;
+                return Ok(None);
+            }
             Try::Owned => match still_gone(holder(socket), &mut gone) {
                 Some(Holder::Other(pid)) => {
                     let why = owned_elsewhere(pid);

@@ -40,7 +40,7 @@ mod checks {
     ];
 
     /// The rest, by file and name, with what running out costs.
-    const SHORTER: [(&str, &str, &str); 42] = [
+    const SHORTER: [(&str, &str, &str); 43] = [
         (
             "src/pane/jar/attach.rs",
             "TERM_GRACE",
@@ -80,6 +80,11 @@ mod checks {
             "src/pane/jar/link/input.rs",
             "INBOX_POLL",
             "how often input the jar refused, its inbox full, looks for room there again, not a wait: the jar's answer decides, and the wait ends when the connection does",
+        ),
+        (
+            "src/pane/jar/quit_ended.rs",
+            "REAP_WAIT",
+            "a restore's wait for a jar to say how its ended program ended: running out takes the jar back, and the tab shows the exit once it comes",
         ),
         (
             "src/pane/jar/mod.rs",
