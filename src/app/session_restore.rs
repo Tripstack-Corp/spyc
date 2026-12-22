@@ -269,10 +269,18 @@ impl App {
         manifest: &Manifest,
         judged: &crate::state::sessions::Judged,
     ) -> Vec<Effect> {
+        // A test holds a restore here, its session read, while another spyc
+        // restores the same session (#1882).
+        crate::pause::at("restore.read");
+        let claimed = match take::claimed(manifest, judged) {
+            Ok(claimed) => claimed,
+            Err(saved_last) => return self.restore_saved_since(*saved_last),
+        };
+        let judged = &claimed.judged;
         // A session saved elsewhere comes back as a copy, as a running one's
         // does: the other spyc's file and tab ids stay its own (#1848). So
         // does a session a handover gives to its own jar's spyc, which takes
-        // none of its jars (#2037).
+        // none of its jars (#2037), and one another spyc claimed first (#1882).
         let running = manifest.saved_elsewhere() || judged.taken.is_some();
         // What a running spyc's session names and that spyc holds, which a
         // handover gave it before this session's spyc died, stays its own;
@@ -325,6 +333,7 @@ impl App {
         self.restore_project(project, &saved_tabs, plans, copy_of.as_ref());
         let mut others = self.restore_other_projects(manifest, project, running, &held);
         others.held.extend(held_here);
+        others.taken_by.clone_from(&claimed.by);
         let adopt = !running && others.unopened.is_empty() && judged.unanswered.is_empty();
         if adopt {
             // Read before any save rewrites the file (owner ruling 92).
@@ -354,7 +363,7 @@ impl App {
         }
         self.record_open_roots();
         // Saved before it says what it kept (#2340).
-        self.save_what_a_restore_kept();
+        self.save_and_settle_claim(claimed.claim, adopt);
         self.flash_restored(manifest, judged, &others);
         effects
     }
@@ -820,7 +829,8 @@ impl App {
 /// What restoring a manifest came to: the labels of the projects that didn't
 /// open, each config problem of those that did, and, in every project, the
 /// claim owners of the tabs that started fresh because another spyc's agent
-/// is in their conversations ([`TabPlans::held`]), one entry per tab.
+/// is in their conversations ([`TabPlans::held`]), one entry per tab; and
+/// the words naming the spyc that claimed the session first (#1882).
 #[derive(Default)]
 struct RestoreOutcome {
     unopened: Vec<String>,
@@ -829,6 +839,7 @@ struct RestoreOutcome {
     /// The version of the adopted file, when spyc 2.x restores it
     /// (`sessions::saved_for_2x`): this spyc's next save rewrites it.
     saved_for_2x: Option<u32>,
+    taken_by: Option<String>,
 }
 
 /// A project [`App::restore_out_of_view`] opened: its id, what went wrong

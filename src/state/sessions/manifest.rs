@@ -77,6 +77,9 @@ pub enum Taken {
     /// Saved as no running spyc's, a live process other than this spyc owns
     /// a jar it names, and no running spyc's saved session names that jar.
     JarsHeld,
+    /// Another spyc claimed it first, to restore it as its own (#1882,
+    /// `state::sessions::claim`).
+    Claimed,
 }
 
 /// What a judge of a saved session reads besides its jars (#2037).
@@ -604,7 +607,7 @@ impl Manifest {
     }
 
     /// Whether this is the session of the session jar at `own`, this spyc's.
-    fn is_own(&self, own: Option<&Path>) -> bool {
+    pub fn is_own(&self, own: Option<&Path>) -> bool {
         own.is_some_and(|own| crate::pane::jar::session::goes_by(own, &self.name))
     }
 

@@ -10,7 +10,8 @@
 //! silent (#2225), the row still `checking`. A pick of a row whose answers
 //! held the session back, a spyc taking it or owning a jar of it, asks its
 //! jars again before it restores anything: that spyc may have died since the
-//! picker opened (#2225).
+//! picker opened (#2225). A record saved again since the picker read it, by a
+//! spyc that has gone, is read and its jars asked afresh (#1882).
 
 use super::landing::spawn_worker;
 use super::{App, Effect, Wake};
@@ -174,6 +175,8 @@ impl App {
     /// [`Self::judge_sessions`] for the rows `manifests`, among `all` the
     /// saved sessions.
     fn judge_rows(&mut self, manifests: &[Manifest], all: &[Manifest]) -> Vec<Option<Judged>> {
+        // A test holds the picker here, its sessions read (#1882).
+        crate::pause::at("restore.asking");
         self.runtime.sessions_judged.generation += 1;
         let generation = self.runtime.sessions_judged.generation;
         let sessions = crate::pane::jar::place::this_users_sessions();
@@ -363,14 +366,30 @@ impl App {
     /// waits in the picker, its one row, as a pick does: a modal pager, so no
     /// tab is opened meanwhile that its restore would end.
     pub(super) fn restore_taken_over(&mut self, manifest: Manifest) -> Vec<Effect> {
-        let all = crate::state::sessions::load_manifests();
-        let judged = self.judge_rows(std::slice::from_ref(&manifest), &all);
         let name = spyc_jar::clean::shown(&manifest.name, ROW_NAME_COLS);
-        let title =
-            format!("taking over {name}: checking its jars, then restoring it — q drops it");
-        self.open_session_picker(&title, vec![manifest], judged);
+        self.show_the_one_to_restore(&format!("taking over {name}"), manifest);
         self.state.taking_over = Some(name);
         self.pick_session(0).unwrap_or_default()
+    }
+
+    /// Restore `manifest`, the record a spyc that has gone saved last, after
+    /// the one a restore read (#1882), as a pick restores one: its own jars
+    /// asked, off spyc's loop, whatever the older record's said, and claimed
+    /// as any restore claims one. It waits as a take-over does
+    /// ([`Self::restore_taken_over`]).
+    pub(super) fn restore_saved_since(&mut self, manifest: Manifest) -> Vec<Effect> {
+        let name = spyc_jar::clean::shown(&manifest.name, ROW_NAME_COLS);
+        self.show_the_one_to_restore(&format!("{name} was saved again since"), manifest);
+        self.pick_session(0).unwrap_or_default()
+    }
+
+    /// Show `manifest` as the picker's one row, its jars asked, under a
+    /// title that says `what` and that its restore waits on them.
+    fn show_the_one_to_restore(&mut self, what: &str, manifest: Manifest) {
+        let all = crate::state::sessions::load_manifests();
+        let judged = self.judge_rows(std::slice::from_ref(&manifest), &all);
+        let title = format!("{what}: checking its jars, then restoring it — q drops it");
+        self.open_session_picker(&title, vec![manifest], judged);
     }
 
     /// Show `manifests` as the `-r` picker's rows, as `judged` so far, its

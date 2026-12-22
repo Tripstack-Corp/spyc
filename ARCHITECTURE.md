@@ -1856,8 +1856,10 @@ setting alike: nothing decides what a build does by its version
   from the restore's ask that found the jar silent to that save, which is
   the hop of the asks' result to the loop (none when the restore asks on the
   loop) and the restore's work before its save. No debounce or clock widens
-  it. A restore that keeps nothing leaves its save to the autosave, as
-  before. Once that spyc has gone, a later `spyc -r` of either record takes
+  it. A restore that keeps no jar leaves its save to the autosave, unless
+  it claimed the session and left a project of it: that one saves at once
+  too, before its claim goes (`one-restore-adopts`, #1882). Once that spyc
+  has gone, a later `spyc -r` of either record takes
   the jar back.
 - **A session a handover gives is its taker's at once** (#2037). `^d` and
   `:upgrade` start, or keep, the session jar going by the session's name
@@ -3687,6 +3689,34 @@ also holds an agent whose command spyc didn't build (#1848). "Running" means
 the recorded pid is alive with the recorded start time: a crashed spyc's pid
 soon belongs to another process, and a pid alone would mark its manifest
 running forever.
+
+<!-- SPYC-TRAP: one-restore-adopts -->
+Two `spyc -r` that read one session whose spyc has gone would each take it as
+their own: both adopt its file and start every tab's program, and nothing says
+so (#1882). So a restore that would take a session saved here as its own first
+claims the record's generation, as a take-over does (`state::sessions::claim`:
+one `link(2)` wins), and the winner reads the record again
+(`session_restore::take::claimed`): one saved since is another spyc's while that
+spyc runs, or can't be told to have gone. One saved since by a spyc that has
+gone, as a quit saves it, is restored instead of the record read: its own jars
+asked, and claimed in its turn. What the picker read, and what its jars said,
+are then of an older session, whose tabs may be fewer. The loser restores a copy
+(`Taken::Claimed`), which starts no tab's own program, and names the spyc that
+took the session. A claim stays while its spyc lives, so a restore
+that read the record before that spyc's first save of it is refused too; a
+restore that stops before it acts gives its claim up, and a claim whose spyc
+has gone is passed. A spyc's own claim never refuses it. A restore that leaves
+something of the session, a project whose directory has gone or a jar that
+doesn't answer, adopts nothing, and a later `spyc -r` may take the rest while
+it runs, so it gives its claim up too, but only once its own session is saved
+(`save_and_settle_claim`): that record tells a restore which read the session
+earlier what this one has. While it can't be saved, the claim stays. The
+winner of a claim reads every saved session once it has won
+(`less_what_others_have`) and leaves each jar that a running spyc's names to
+it, not even starting an agent afresh: what the jars said may be older than
+that spyc's restore, and a jar still starting says nothing. It ends as a
+`spyc -r` begun after that restore would. A tab without a jar goes by that
+restore's rules too: a program without one starts again beside the first.
 
 <!-- SPYC-TRAP: start-counts-from-a-kept-boot -->
 That start time is compared with one saved hours or a reboot earlier, so it

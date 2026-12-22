@@ -221,8 +221,10 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   directory has gone (a worktree removed after its merge, say), or whose
   home another project of the session already has, stays shut: the rest
   open as a copy, with their own file, and the session they came from
-  keeps every project. If that was the project you were in, you land in
-  the first that opened. A project out of view that was inside an archive
+  keeps every project. Once the directory is back, `spyc -r` opens that
+  project, even while the copy runs; the tabs the copy runs in jars stay
+  with it. If that was the project you were in, you land in the first that
+  opened. A project out of view that was inside an archive
   comes back beside it, cursor on it, one `Enter` from where it was.
 - **Tabs that can't come back** — an unsupported Codex tab is left unopened
   while the other tabs resume, and its command and conversation stay saved
@@ -254,6 +256,11 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   whole and takes its jars back. A jar that still names a spyc that has
   ended as its owner is taken back once it says that spyc has gone; its tab
   says so meanwhile.
+- **Two restores at once** — when two spycs restore the same session at
+  the same moment, only one takes it as its own. The other restores a copy,
+  as of a running session (above): your shell starts, and your agents
+  fresh, but no other program of its tabs, and it says which spyc took the
+  session.
 - **Checking a session's jars** — the picker asks each session's jars as it
   opens, and a row says `checking` until they answer; picking it then waits
   for them, saying so, while the picker stays drawn. A jar slow to answer,

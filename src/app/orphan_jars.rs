@@ -282,15 +282,14 @@ impl App {
     /// for a later restore, not at the autosave's debounce (#2340). Until a
     /// save of this spyc's lists the jar, only the record of the spyc that
     /// crashed does, and the look of a spyc started meanwhile that finds the
-    /// jar answering offers it as no running spyc's. A restore that kept
-    /// nothing leaves its save to the autosave.
-    pub(super) fn save_what_a_restore_kept(&mut self) {
+    /// jar answering offers it as no running spyc's. A restore that leaves
+    /// some of the session it claimed (`leaves_some`, #1882) is saved at once
+    /// too; any other leaves its save to the autosave. Whether this saved it.
+    pub(super) fn save_what_a_restore_kept(&mut self, leaves_some: bool) -> bool {
         let kept = (self.state.open_projects())
             .flat_map(|p| &p.deferred_tabs)
             .any(|d| self.keeps_for_a_later_restore(&d.tab));
-        if kept {
-            self.autosave_now();
-        }
+        (kept || leaves_some) && self.autosave_now()
     }
 
     /// A save of this spyc's session listed the jars in `manifest`: the

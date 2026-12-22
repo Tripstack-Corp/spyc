@@ -293,11 +293,12 @@ impl App {
 
     /// Save now, as the autosave does once its debounce has run, and count
     /// this save as the autosave's last. A restore that kept a jar for a
-    /// later restore saves so before it says it did (#2340).
-    pub(super) fn autosave_now(&mut self) {
-        self.autosave_session();
+    /// later restore saves so before it says it did (#2340). Whether it saved.
+    pub(super) fn autosave_now(&mut self) -> bool {
+        let saved = self.autosave_session();
         self.runtime.autosave_last_saved_fp = Some(self.session_fingerprint());
         self.runtime.autosave_due = None;
+        saved
     }
 
     /// Whether this spyc's session is no longer its own to save: let go to
