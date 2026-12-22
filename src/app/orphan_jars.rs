@@ -511,25 +511,7 @@ impl App {
             .sender_waking(self.loop_waker(Wake::PaneStart));
         spawn_worker(
             results,
-            move || {
-                std::thread::scope(|s| {
-                    // Collected: every jar is asked before any is joined.
-                    #[allow(clippy::needless_collect)]
-                    let ends: Vec<_> = (jars.iter())
-                        .map(|(socket, name)| {
-                            let place = place.clone();
-                            (name, s.spawn(move || not_ended(place, socket, name)))
-                        })
-                        .collect();
-                    ends.into_iter()
-                        .filter_map(|(name, end)| {
-                            end.join().unwrap_or_else(|_| {
-                                Some(NotEnded::Failed(format!("{name}: the discard stopped")))
-                            })
-                        })
-                        .collect()
-                })
-            },
+            move || end_side_by_side(place, jars),
             |panic| vec![NotEnded::Failed(format!("the discard stopped: {panic}"))],
         );
     }
@@ -827,6 +809,36 @@ fn failed_discard(socket: &Path, e: &anyhow::Error) -> String {
         SocketState::Unknown => "can't tell whether it still runs",
     };
     format!("{e:#}; {now}")
+}
+
+/// End each of `jars`, a socket and the name the offer gave it, as
+/// [`not_ended`] does, each on a worker of its own, so a silent holder's wait
+/// is paid once, not once a jar. Why each not ended wasn't, in `jars`' order.
+/// Each worker starts through `spawn_worker`, as the one running this did: a
+/// discard forgets a jar's token, and a handover may start while it waits on
+/// a jar.
+fn end_side_by_side(
+    place: Option<crate::pane::jar::Place>,
+    jars: Vec<(PathBuf, String)>,
+) -> Vec<NotEnded> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    for (i, (socket, name)) in jars.into_iter().enumerate() {
+        let place = place.clone();
+        let stopped = name.clone();
+        spawn_worker(
+            crate::fs::WakingSender::new(tx.clone(), std::sync::Arc::new(|| {})),
+            move || (i, not_ended(place, &socket, &name)),
+            move |_| {
+                let why = format!("{stopped}: the discard stopped");
+                (i, Some(NotEnded::Failed(why)))
+            },
+        );
+    }
+    drop(tx);
+    // Every worker lands once, then drops its sender, which ends the receive.
+    let mut ends: Vec<(usize, Option<NotEnded>)> = rx.iter().collect();
+    ends.sort_by_key(|(i, _)| *i);
+    ends.into_iter().filter_map(|(_, end)| end).collect()
 }
 
 /// End the jar at `socket`, which the offer named `name`, unless a running
