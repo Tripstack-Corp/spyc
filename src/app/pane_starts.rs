@@ -522,7 +522,9 @@ impl App {
     }
 
     /// Take back each live tab whose jar ended this spyc's lease (decision
-    /// G): its pane in a stand-in's hands while a worker does. Whether any.
+    /// G), and each whose jar, running where it couldn't be reached, has ended
+    /// since, which the take-back then says (#1800): its pane in a stand-in's
+    /// hands while a worker does. Whether any.
     pub(crate) fn retake_lapsed_tabs(&mut self) -> bool {
         let lapsed: Vec<_> = self
             .runtime
@@ -530,7 +532,8 @@ impl App {
             .flat_map(|(project, tabs)| {
                 tabs.tabs()
                     .iter()
-                    .filter(|e| e.pane.lease_lapsed() && e.pane.jar_socket().is_some())
+                    .filter(|e| e.pane.lease_lapsed() || e.pane.host.unreached_jar_ended())
+                    .filter(|e| e.pane.jar_socket().is_some())
                     .map(move |e| (project, e.info.id.clone()))
             })
             .collect();
@@ -592,6 +595,8 @@ impl App {
             // What it held for its jar's answer goes on to the stand-in, and
             // from it to the pane taken back.
             let mut lapsed = std::mem::replace(&mut entry.pane, stand_in);
+            let told = lapsed.host.jar_facts().told_to_end;
+            entry.pane.host.set_told_to_end(told);
             entry.pane.carry_held_input(lapsed.take_held_input());
             lapsed.shutdown_detached(END_WAIT);
         }
@@ -762,6 +767,7 @@ impl App {
             process,
         } = start;
         let wake = self.make_pane_wake();
+        let exit_wake = wake.clone();
         let Some(entry) = self
             .runtime
             .project_mut()
@@ -828,6 +834,8 @@ impl App {
         settle_landed_tab(&mut entry.info, &pane, started);
         super::project_move::land_carried_status(&mut entry.info, adopted);
         let mut pane = pane;
+        // SPYC-TRAP(jar-unreached-exit): nothing else says that this jar ended.
+        pane.host.watch_unreached_jar(exit_wake);
         pane.carry_held_input(entry.pane.take_held_input());
         let stand_in = std::mem::replace(&mut entry.pane, pane);
         stand_in.shutdown_detached(END_WAIT);

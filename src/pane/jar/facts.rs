@@ -19,7 +19,8 @@ pub struct JarFacts {
     /// looks for (`crate::pane::earlier`).
     program: Option<JarProcess>,
     /// The program a start in this tab's place was refused beside, found
-    /// running, or what it left, as the start refused (#1910).
+    /// running, or what it left, as the start refused (#1910), or that a
+    /// restart was to end first and never saw end (#2025).
     refused_beside: Option<JarProcess>,
     /// A restart told the program to end, and its end wasn't seen (#1792).
     pub told_to_end: bool,

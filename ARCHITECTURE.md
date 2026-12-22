@@ -2059,7 +2059,9 @@ setting alike: nothing decides what a build does by its version
   leaves beside its saved program looks on the same way, naming no pid; one
   whose save was taken mid-start doesn't, as that start replaced the program
   the save names; nor does one left to a jar that runs, which may run a
-  program started since the save. Guarded by
+  program started since the save. A restart that never saw its program end
+  sets it too, having started nothing (#2025, `restart-refuses-before-kill`).
+  Guarded by
   `a_restart_refused_beside_a_survivor_starts_once_it_has_gone`,
   `a_tab_restored_beside_a_survivor_starts_once_it_has_gone`,
   `a_tab_restored_from_a_mid_start_save_beside_a_survivor_never_restarts` and
@@ -2132,6 +2134,15 @@ setting alike: nothing decides what a build does by its version
   outlives the jar, as any lost jar's does (#1582), or, knowing no program,
   refuses outright. Guarded by
   `a_restart_after_a_kill_whose_end_wasnt_seen_starts_no_second_copy`.
+  A restart that fails before it saw that program end started nothing, so
+  its worker says which program that was (`Watch::end_unseen`) and the
+  stand-in looks on for it (`JarFacts::looks_for`, #2025): once the jar has
+  gone, the tab and `^a R` name what still runs of it, with its `kill`, and
+  `^a R` starts the tab after that. One whose end was seen isn't kept, since
+  a start may have followed it, nor is one in a jar another spyc owns, which
+  may start another there. Guarded by
+  `an_unacted_restart_kill_then_a_dead_jar_names_the_program_that_runs` and
+  `a_refused_tab_whose_jar_then_dies_names_the_program_that_outlived_it`.
   It also keeps that the kill went (`JarFacts::told_to_end`), so what `^a R`
   asks and `:hooks on!` says of it while its jar may still be there names
   the kill and the unseen end, never that the program runs. Guarded by
@@ -2177,11 +2188,22 @@ setting alike: nothing decides what a build does by its version
   names no pid. A screen is written once, so it names no pid at all: a
   restored `[detached]` tab says its program outlived its jar, and only
   while what runs is tied to it; untied, it says what runs can't be tied
-  to the program. Guarded by
+  to the program. `^a R` on it reads the program's start again as it refuses,
+  so it does name that program, by the pid and start its save recorded, with
+  its `kill` (#2071). Guarded by
+  `a_restored_tab_beside_its_running_program_names_it_at_a_restart_by_its_saved_start`,
   `what_runs_is_named_only_while_the_program_itself_runs_as_saved`,
   `a_later_group_on_a_gone_programs_pid_is_refused_beside_and_never_named`,
   `a_restored_tabs_screen_offers_no_kill_once_its_program_has_ended` and
   `a_restore_after_the_program_has_gone_never_says_it_ran_on`.
+  A connection that ends with its jar's socket and lock file gone says as
+  little: the connection learned the jar's process as it was made
+  (`Link::jar`), and while that runs the lease has lapsed and the tab is
+  taken back (#2060). An ending jar's process goes a moment after its files,
+  so it is looked at until it has gone, for a second at most
+  (`link::runs_on`); one that goes later is found gone by the take-back.
+  Guarded by `a_lease_that_lapses_after_its_socket_and_lock_file_went_is_a_lapse`
+  and `a_jar_that_ends_with_its_files_gone_reads_jar_lost`.
   A tab says that its jar has gone only by a fact (#2061;
   `jar::shown_ended`): the process its record names doesn't run, or, for a
   record that names none, its lock file is there and free. With neither, a
@@ -2195,6 +2217,20 @@ setting alike: nothing decides what a build does by its version
   `a_lapsed_tab_that_names_no_jar_process_never_says_its_running_jar_has_gone`,
   `a_restored_tab_with_a_fact_that_its_jar_ended_says_it_has_gone` and
   `a_program_whose_start_cant_be_read_hasnt_ended_until_its_exit_is_seen`.
+<!-- SPYC-TRAP: jar-unreached-exit -->
+- **A tab hears the end of a jar it can't reach from the kernel** (#1800). A
+  take-back that finds a jar's process running and its socket and lock file
+  gone leaves the tab `[detached]`, saying the jar runs. Most often that jar
+  was ending, and its process went a moment later, but the tab has no
+  connection to end and no file to read, so nothing looked again and it said
+  so for good. So the tab that lands so watches the process
+  (`jar::ExitWatch`): one thread per such tab, blocked on a pidfd or a
+  kqueue's `NOTE_EXIT`, that ends with the tab. Its wake has
+  `retake_lapsed_tabs` take the tab back once more, which finds the jar gone
+  and says `[jar lost]`. The handle is taken before the process is judged by
+  pid and start, so an end between the two is heard and a reused pid reads as
+  the end. A kernel that won't watch it leaves `^a R` to find it. Guarded by
+  `an_unreached_tab_is_looked_at_again_when_its_jars_process_ends`.
 <!-- SPYC-TRAP: jar-end-holds-its-address -->
 - **An ending jar holds its address until it has gone** (slice B, found
   through a flake in `a_tab_whose_jar_still_runs_never_starts_its_program_twice`).

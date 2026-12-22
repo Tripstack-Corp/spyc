@@ -7,6 +7,8 @@
 //! - `tokens`: each jar's token, on its standard input and in a `0600` file
 //!   (R26).
 //! - [`attach`]: `spyc attach`, a terminal attached to a session's own jar.
+//! - `exit_watch`: the end of a jar that can't be reached, heard from the
+//!   kernel (#1800).
 //! - `link`: the connection, its reader thread and the `portable-pty` traits.
 //! - [`listing`]: `spyc --jars`.
 //! - `offsets`: the jar offset of what the pane has parsed (finding 8).
@@ -43,6 +45,7 @@ mod closing;
 mod confirmed;
 mod end_held;
 mod ending;
+mod exit_watch;
 mod facts;
 mod kitty_owner;
 mod link;
@@ -133,6 +136,7 @@ use attach::TAKEOVER_WAIT;
 #[cfg(test)]
 pub use end_held::STOPS_ONCE_TOLD;
 pub use end_held::{GoneFirst, GoneUnseen, OwnLink, ToldToEnd, end_held};
+pub use exit_watch::ExitWatch;
 pub use facts::JarFacts;
 pub use kitty_owner::{KittyOwnerAnswer, KittyWake};
 pub use link::{EXIT_UNKNOWN, Lost, Watch};
