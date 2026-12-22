@@ -28,6 +28,8 @@ use spyc_jar::proto::JarSignal;
 
 use super::PaneWake;
 
+#[cfg(test)]
+mod ended_tests;
 mod exit;
 #[cfg(test)]
 mod inherit_tests;

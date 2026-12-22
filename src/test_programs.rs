@@ -235,6 +235,28 @@ pub fn ignores_terminate_until(go: &Path) -> String {
     ))
 }
 
+/// A pane's command that prints `READY` and waits to be asked to end; then it
+/// prints 8 MB, more than a host's channel and a terminal hold, writes `out`,
+/// and ends with 7.
+pub fn prints_much_when_asked_to_end(out: &Path) -> String {
+    sh_c(&capped(&format!(
+        "trap \"yes | head -c 8000000; echo printed > {} || exit 1; exit 7\" TERM; echo READY || exit 1; \
+         while :; do [ -t 0 ] || exit 1; sleep 0.05; done",
+        out.display()
+    )))
+}
+
+/// A pane's command that ends when asked to, leaving a job on its terminal
+/// that ignores the ask and the hangup and prints until a write fails or
+/// `dir` goes, then writes `dir/unread`.
+pub fn leaves_a_job_printing(dir: &Path) -> String {
+    let d = dir.display();
+    sh_c(&capped(&format!(
+        "(trap \"\" TERM; trap \"\" HUP; (while [ -d {d} ]; do printf \"%0500d\\n\" 0 || exit 1; done); \
+         echo unread > {d}/unread || exit 1) & wait"
+    )))
+}
+
 /// Ignores the hangup, prints `hangups-ignored`, and runs on past its
 /// terminal's end, until `dir` goes.
 pub fn outlives_its_terminal(dir: &Path) -> String {
@@ -612,6 +634,12 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
         ),
     ];
     all.push(p("held_until", held_until(&go), Dir));
+    all.push(p(
+        "prints_much_when_asked_to_end",
+        prints_much_when_asked_to_end(&file),
+        Term,
+    ));
+    all.push(p("leaves_a_job_printing", leaves_a_job_printing(dir), Term));
     all.extend(jars(dir));
     all.push(p(
         "spyc_refusing_all_but_restore",

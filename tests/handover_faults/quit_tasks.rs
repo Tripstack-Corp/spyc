@@ -99,14 +99,20 @@ pub fn prints_on(world: &World) {
 fn plain_beside(world: &World, prints: Prints) -> (Spyc, Before) {
     let home = world.home("ha", TABS);
     if prints == Prints::WithoutEnd {
-        let tab = format!(
-            "sh -c 'trap \"\" TERM; echo $$ $(pwd -P) >> {} || exit 1; exec cat'",
-            world.starts_file().display()
-        );
-        let config = format!("[pane]\njars = true\ntabs = {:?}\n", vec![tab; TABS]);
-        std::fs::write(home.join(".spycrc.toml"), config).unwrap();
+        configure(world, &home, true);
     }
     plain_in(world, &home, false, &[])
+}
+
+/// Have `home` open [`TABS`] tabs that ignore the ask to end, everything run
+/// in jars as `jars` says.
+fn configure(world: &World, home: &Path, jars: bool) {
+    let tab = format!(
+        "sh -c 'trap \"\" TERM; echo $$ $(pwd -P) >> {} || exit 1; exec cat'",
+        world.starts_file().display()
+    );
+    let config = format!("[pane]\njars = {jars}\ntabs = {:?}\n", vec![tab; TABS]);
+    std::fs::write(home.join(".spycrc.toml"), config).unwrap();
 }
 
 /// Type `command` at the `!` prompt through `type_keys`, and wait for its
@@ -282,6 +288,59 @@ fn colon_q_ends_the_background_tasks() {
 #[test]
 fn colon_q_ends_background_tasks_that_print_without_end() {
     tasks_end_at(Prints::WithoutEnd, quit);
+}
+
+/// With `[pane] jars = false` each task runs on a PTY of spyc's own. macOS
+/// holds a program there in its exit until its terminal's output is read,
+/// and the loop that took it has stopped, so there this quit hung.
+#[test]
+fn colon_q_ends_tasks_without_jars_that_print_without_end() {
+    let _turn = Turn::take();
+    let world = World::new();
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let home = world.home("ha", 0);
+    configure(&world, &home, false);
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let mut a = Spyc::start_with(&world, spyc, (&home, &world.project("alpha")), &[], &[]);
+    a.wait_drawn("alpha-files.txt");
+    eventually(
+        "each tab's program starts",
+        || world.starts().len() == TABS,
+        || a.tail(),
+    );
+    let script = script(&world, Prints::WithoutEnd);
+    for (id, asked) in [(1, ""), (2, "trap \"\" TERM; ")] {
+        let command = format!("{asked}exec sh {}", script.display());
+        run_capture(&world, |k| a.type_keys(k), &command, || a.tail());
+        background(&world, &a, id);
+    }
+    let programs: Vec<i32> = world.starts().iter().map(|(pid, _)| *pid).collect();
+    assert_eq!(programs.len(), TABS + 2, "premise: each program runs");
+    assert!(world.jars().is_empty(), "premise: none in a jar");
+    let pid = a.pid();
+    quit(&mut a);
+    eventually(
+        "every program ends",
+        || !programs.iter().any(|p| alive(*p)),
+        || format!("{programs:?}: {}", a.tail()),
+    );
+    // Linux names a signal without its number.
+    let noted = noted_by(&world, pid);
+    for (task, ends) in [
+        ("task #1", ["signal 15", "Terminated"]),
+        ("task #2", ["signal 9", "Killed"]),
+    ] {
+        assert!(
+            (noted.iter())
+                .filter(|l| l.contains(&format!("quit: {task} (")))
+                .any(|l| ends
+                    .iter()
+                    .any(|e| l.ends_with(&format!(" ended \u{2014} {e}")))),
+            "the quit didn't note that {task} ended on {}: {noted:?}",
+            ends[0]
+        );
+    }
+    no_check_fired(&world, "a quit with tasks running without jars");
 }
 
 #[test]
