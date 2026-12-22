@@ -35,8 +35,8 @@ pub fn jar_script(dir: &std::path::Path, name: &str, cases: &str) -> PathBuf {
 
 /// Ask `owner` for an upgrade to `binary`; what the jar answers (`Upgraded`
 /// or `Refused`) and how long it took, pinging and acknowledging output
-/// meanwhile. `None`
-/// when the jar answers neither within `wait`, or the connection ends.
+/// meanwhile. `None` when the jar answers neither within `wait`, or the
+/// connection ends, which standard error then tells apart.
 pub fn upgrade_answer(
     owner: &mut Client,
     seen: &mut Seen,
@@ -44,6 +44,13 @@ pub fn upgrade_answer(
     wait: Duration,
 ) -> (Option<Msg>, Duration) {
     let w = upgrade_wait(owner, seen, binary, wait);
+    // The test that fails for want of an answer shows which it was.
+    if w.answer.is_none() {
+        eprintln!(
+            "no answer to the upgrade after {:?}, {} frames read: {:?}",
+            w.took, w.frames, w.end
+        );
+    }
     (w.answer, w.took)
 }
 
@@ -1498,7 +1505,7 @@ fn a_jars_pause_for_an_upgrade_starts_a_lookups_5_s_over_and_nobody_elses() {
 /// limit.
 #[test]
 fn an_upgrade_answered_busy_is_asked_again_and_upgrades_the_jar() {
-    let mut jar = Jar::start(&[], &["/bin/cat"]);
+    let mut jar = Jar::start_env(&[parked_validation_limit()], &[], &["/bin/cat"]);
     let mut owner = jar.connect(Role::Owner);
     let dir = jar.dir.path().to_path_buf();
     let checks = dir.join("checks");
