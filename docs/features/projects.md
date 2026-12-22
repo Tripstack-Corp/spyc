@@ -410,7 +410,9 @@ The first `^d` moves spyc into a jar of its own and frees your terminal like any
 printing the name `spyc attach` takes. Your tabs come with it, their programs
 untouched, an agent that was waiting on you still shows it, and each column's cursor, picks and
 filter come back, but what `spyc -r` doesn't keep (open pagers, a `/` search) starts afresh.
-Changes to an archive you haven't written are lost, without spyc asking: run `:archive write` first.
+Changes to an archive you haven't written don't come along either, so with some it asks before
+it detaches (`[y/N]`): answer no, and `:archive write` keeps them. In its own jar spyc keeps them
+through every `^d`, and asks nothing.
 When spyc can't save the session or start its jar, `^d` says why and spyc stays as it was, its
 tabs with it; `:upgrade` does the same when it can't save the session.
 After that, detaching and attaching don't change anything in spyc. Every tab must run in a jar
@@ -425,12 +427,12 @@ having started nothing, the jar left as it was.
 `:upgrade` moves the session to a spyc you've installed since this one started (`make install`,
 or a package update), and says so when there's none. In a session that runs in its own jar,
 spyc restarts in place: your terminal stays attached, your tabs come back with their programs
-untouched, and what `spyc -r` doesn't keep starts afresh, unwritten archive changes lost without
-spyc asking. In a plain spyc, `:upgrade` is a
-`^d` whose jar runs the new spyc. `spyc attach` notices a session whose spyc is older than
+untouched, and what `spyc -r` doesn't keep starts afresh. In a plain spyc, `:upgrade` is a
+`^d` whose jar runs the new spyc. Either way it asks first when an archive has unwritten changes,
+which it would drop. `spyc attach` notices a session whose spyc is older than
 the one installed where it runs from, and asks whether to upgrade it before you attach. Yes,
-the default, is an `:upgrade`: it drops unwritten archive changes too, so say no if you have
-any, and write them first. When that spyc can't upgrade (no newer spyc where it runs from, or a tab outside a jar), `spyc attach`
+the default, is an `:upgrade`. When that spyc can't upgrade (no newer spyc where it runs from,
+a tab outside a jar, or an archive with unwritten changes), `spyc attach`
 says why and attaches to it as it is. When that spyc doesn't answer in time, it may be upgrading
 all the same: `spyc attach` says so and leaves without attaching, and `spyc attach NAME` a moment
 later reaches it. When it can't reach the session's spyc while the session runs it, or that spyc

@@ -1226,7 +1226,8 @@ does. There is no prompt in the TUI: a detached spyc has no one to ask. A
 refusal is answered with why, and flashed and logged in the session. All
 three are requests: `spyc/upgrade` is answered before anything starts, once
 spyc has checked what `:upgrade` needs (a newer install, a named session,
-every tab in a jar), so `spyc attach` says a refusal and attaches at once
+every tab in a jar, no archive with unwritten changes, which `:upgrade` typed
+in spyc asks about), so `spyc attach` says a refusal and attaches at once
 (H7). Its wait for the new spyc's socket then only bounds the wait.
 
 ## spyc outwaits a busy jar
