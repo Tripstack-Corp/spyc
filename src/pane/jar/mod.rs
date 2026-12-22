@@ -142,8 +142,9 @@ use session::LINK_WAIT;
 pub use snapshots::{SnapshotSink, Snapshotter};
 pub use spec::{Spec, spec_for};
 pub use take::{
-    ASK_AGAIN_EVERY, ASK_AGAIN_FOR, NoJarToTake, NoToken, OtherSpyc, Owned, OwnedElsewhere,
-    held_says, may_answer_later, owned, owned_elsewhere_now, take_back_found_ended, took_over_from,
+    ASK_AGAIN_EVERY, ASK_AGAIN_FOR, HANDED_INSTANCE, NoJarToTake, NoToken, OtherSpyc, Owned,
+    OwnedElsewhere, held_says, instance_to_hand, may_answer_later, owned, owned_elsewhere_now,
+    take_back_found_ended, took_over_from,
 };
 #[cfg(test)]
 pub use take::{in_own_jar, own_spyc};

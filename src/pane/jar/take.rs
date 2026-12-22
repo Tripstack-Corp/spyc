@@ -220,12 +220,17 @@ fn me() -> Spyc<'static> {
 
 /// This spyc's instance: the instance of the session jar it runs in, which
 /// it reads as it links to that jar ([`in_own_jar`]) and which an
-/// `:upgrade` in place, an `exec` in that same jar, reads again; else, for a
-/// plain spyc, whose `:upgrade` is a `^d`'s handover to another process,
-/// one drawn at random for this process.
+/// `:upgrade` in place, an `exec` in that same jar, reads again; else the
+/// one the image before that `exec` handed it, when it can't link to the jar
+/// (#2390); else, for a plain spyc, whose `:upgrade` is a `^d`'s handover to
+/// another process, one drawn at random for this process.
 fn own_instance() -> u64 {
     *OWN_INSTANCE.get_or_init(|| {
         use std::hash::{BuildHasher, Hasher};
+        let handed = std::env::var(HANDED_INSTANCE).ok();
+        if let Some(instance) = handed.and_then(|v| instance_handed(&v, std::process::id())) {
+            return instance;
+        }
         let mut h = std::collections::hash_map::RandomState::new().build_hasher();
         h.write_u32(std::process::id());
         h.finish()
@@ -233,6 +238,24 @@ fn own_instance() -> u64 {
 }
 
 static OWN_INSTANCE: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+
+/// The variable an `:upgrade` in place hands the image it `exec`s this
+/// spyc's instance in, as [`instance_to_hand`] writes it.
+pub const HANDED_INSTANCE: &str = "SPYC_UPGRADED_INSTANCE";
+
+/// This spyc's instance for [`HANDED_INSTANCE`]: `PID#INSTANCE`, as its word
+/// has them. An `exec` keeps the pid; a program spyc starts inherits the
+/// variable under another, and it names nothing there.
+pub fn instance_to_hand() -> String {
+    format!("{}#{:016x}", std::process::id(), own_instance())
+}
+
+/// The instance `handed` gives the process `pid`; `None` when it is
+/// another process's.
+fn instance_handed(handed: &str, pid: u32) -> Option<u64> {
+    let (to, instance) = handed.split_once('#')?;
+    (to.parse() == Ok(pid)).then(|| u64::from_str_radix(instance, 16).ok())?
+}
 
 /// This spyc runs in the session jar whose instance is `instance`, as that
 /// jar describes itself (`instance`, in hex): spyc's own from here.
@@ -1078,6 +1101,16 @@ mod tests {
             Some(Holder::Other(Some(7))),
             "once the jar answered otherwise"
         );
+    }
+
+    /// #2390: the instance an `:upgrade` in place hands on is the image's it
+    /// `exec`s, which keeps the pid, and no program's that inherits it.
+    #[test]
+    fn a_handed_instance_is_this_process_alones() {
+        assert_eq!(instance_handed("42#00000000000000b6", 42), Some(0xb6));
+        for other in ["43#00000000000000b6", "42", "42#", "42#x", "#b6", ""] {
+            assert_eq!(instance_handed(other, 42), None, "{other:?}");
+        }
     }
 
     /// #2409: a jar that doesn't answer has said nothing, so what it said

@@ -118,16 +118,19 @@ fn newer_than(started: Option<&BinaryStamp>) -> (bool, Option<BinaryStamp>) {
 }
 
 /// `exe` as an `:upgrade` in place `exec`s it: with this spyc's arguments
-/// ([`upgrade_args`]), and told it is the upgrade's image.
+/// ([`upgrade_args`]), and told it is the upgrade's image and this spyc's
+/// instance, which it keeps even where it can't link to its jar (#2390).
 pub(super) fn next_image(exe: &std::path::Path) -> std::process::Command {
     let mut image = std::process::Command::new(exe);
     image
-        .args(upgrade_args(
-            spyc_jar::knobs::args_os().into_iter().skip(1),
-        ))
+        .args(upgrade_args(spyc_jar::knobs::args_os().into_iter().skip(1)))
         .env(
             crate::stderr_capture::UPGRADED_IN_PLACE,
             std::process::id().to_string(),
+        )
+        .env(
+            crate::pane::jar::HANDED_INSTANCE,
+            crate::pane::jar::instance_to_hand(),
         );
     image
 }
