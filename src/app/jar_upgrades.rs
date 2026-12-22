@@ -47,6 +47,14 @@ pub(super) struct JarUpgrades {
     store_said: bool,
 }
 
+impl JarUpgrades {
+    /// Whether another jar may be looked at: upgrades haven't stopped, and no
+    /// look is under way.
+    const fn may_look(&self) -> bool {
+        self.stopped.is_none() && self.in_flight.is_none()
+    }
+}
+
 /// What one tab's look came to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Looked {
@@ -110,15 +118,30 @@ impl App {
         if self.say_store_fallback(crate::pane::jar::store::ready().as_ref()) {
             ctx.draw.mark(3);
         }
-        let ups = &self.runtime.jar_upgrades;
-        if ups.stopped.is_some() || ups.in_flight.is_some() || !self.startup_settled_for_jars() {
+        if !self.runtime.jar_upgrades.may_look() || !self.startup_settled_for_jars() {
             return;
         }
         let Some(entry) = upgrade_target(crate::pane::jar::store::ready()) else {
             return;
         };
+        self.look_at_next_jar(entry, UPGRADE_WAIT, now, ctx);
+    }
+
+    /// Look at the next tab's jar on a worker, and ask it to upgrade to
+    /// `entry` when it runs another build, its answer waited for `wait` at
+    /// most. Whether there was one to look at.
+    pub(super) fn look_at_next_jar(
+        &mut self,
+        entry: PathBuf,
+        wait: Duration,
+        now: Instant,
+        ctx: &mut RunCtx,
+    ) -> bool {
+        if !self.runtime.jar_upgrades.may_look() {
+            return false;
+        }
         let Some((id, label, signals, socket)) = self.next_jar_to_look_at(now, ctx) else {
-            return;
+            return false;
         };
         let build = entry
             .parent()
@@ -131,7 +154,7 @@ impl App {
             .sender_waking(self.loop_waker(Wake::PaneStart));
         spawn_worker(
             results,
-            move || (id, label, look(&signals, &socket, &entry, &build)),
+            move || (id, label, look(&signals, &socket, &entry, &build, wait)),
             |why| {
                 (
                     String::new(),
@@ -140,6 +163,7 @@ impl App {
                 )
             },
         );
+        true
     }
 
     /// Say, once a session, that jars start from the `spyc-jar` beside spyc
@@ -255,12 +279,14 @@ impl App {
 }
 
 /// On the worker: what the jar at `socket` runs; when not `build`, its
-/// upgrade to `entry`, confirmed by the build its `upgraded` frame names.
+/// upgrade to `entry`, confirmed by the build its `upgraded` frame names, its
+/// answer waited for `wait` at most.
 fn look(
     signals: &Signals,
     socket: &std::path::Path,
     entry: &std::path::Path,
     build: &str,
+    wait: Duration,
 ) -> Looked {
     let runs = |socket: &std::path::Path| {
         crate::pane::jar::place::describe(socket)
@@ -273,7 +299,7 @@ fn look(
     }
     // C9: the jar's `upgraded` frame names the build it resumed as, the
     // same name its description gives: no second, clocked look.
-    match signals.upgrade(entry, UPGRADE_WAIT) {
+    match signals.upgrade(entry, wait) {
         UpgradeAnswer::Upgraded(now) if now == build => Looked::Upgraded(now),
         UpgradeAnswer::Upgraded(now) => Looked::Short(UpgradeAnswer::Refused(format!(
             "it resumed as {}, not {build}",
@@ -346,6 +372,7 @@ mod tests {
                     &socket,
                     std::path::Path::new("/store/2.5.0-test-0123456789ab/spyc-jar"),
                     &build,
+                    UPGRADE_WAIT,
                 )
             })
         };
@@ -397,7 +424,9 @@ mod tests {
         let socket = host.jar_socket().expect("its socket").to_path_buf();
         let named = root.join(entry);
         let looking = std::thread::spawn(move || {
-            crate::state::with_state_root(&root, || look(&signals, &socket, &named, "next"))
+            crate::state::with_state_root(&root, || {
+                look(&signals, &socket, &named, "next", UPGRADE_WAIT)
+            })
         });
         let binary = loop {
             if let Msg::Upgrade { binary } = jar.next() {
@@ -434,7 +463,8 @@ mod tests {
 
     /// Part (a) for every request spyc sends: `Msg::Upgrade` is built in
     /// `Signals::upgrade` alone, called by `look` alone, whose one caller
-    /// passes `upgrade_target`'s entry. Fails closed: each is found once.
+    /// (`look_at_next_jar`) has one of its own, which passes
+    /// `upgrade_target`'s entry. Fails closed: each is found once.
     #[test]
     fn every_upgrade_spyc_asks_for_names_upgrade_targets_entry() {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -464,7 +494,8 @@ mod tests {
                     let asked = t.contains(".upgrade(") && !t.contains(".upgrade()");
                     let looked = t.contains("look(&signals");
                     let chosen = t.contains("= upgrade_target(");
-                    if built || asked || looked || chosen {
+                    let handed = t.contains(".look_at_next_jar(");
+                    if built || asked || looked || chosen || handed {
                         found.push(format!("{file}: {t}"));
                     }
                 }
@@ -475,8 +506,9 @@ mod tests {
             found,
             [
                 "app/jar_upgrades.rs: let Some(entry) = upgrade_target(crate::pane::jar::store::ready()) else {",
-                "app/jar_upgrades.rs: match signals.upgrade(entry, UPGRADE_WAIT) {",
-                "app/jar_upgrades.rs: move || (id, label, look(&signals, &socket, &entry, &build)),",
+                "app/jar_upgrades.rs: match signals.upgrade(entry, wait) {",
+                "app/jar_upgrades.rs: move || (id, label, look(&signals, &socket, &entry, &build, wait)),",
+                "app/jar_upgrades.rs: self.look_at_next_jar(entry, UPGRADE_WAIT, now, ctx);",
                 "pane/jar/mod.rs: let ask = Msg::Upgrade {",
             ],
             "an upgrade spyc asks for names upgrade_target's entry"
