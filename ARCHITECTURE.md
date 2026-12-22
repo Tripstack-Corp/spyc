@@ -409,9 +409,11 @@ whole. To drop one split anywhere it must hold a lone `Esc` and a string's
 start until the rest comes, which a user would feel on every `Esc`: `Esc`
 then `j` leaving spyc in one write that a program reads as Alt+j, `Esc` then
 vi's `P` waiting 250 ms. So it holds them only while a reply is due: the
-probe stopped at its backstop, before DA1, with `Probed::owed` of its string
-questions unanswered, until the reader has dropped that many or
-`LATE_WAIT` has passed. The rest of the time it holds nothing a hand types,
+probe stopped at its backstop, before DA1, and is owed DA1's answer with
+each of its string questions' (`Probed::owed`), until the reader has dropped
+that many, or DA1's, which comes last, or `LATE_WAIT` has passed. DA1's
+counts though every string came: the keyboard's answer or DA1's own, its
+`Esc` apart, typed `?0u` or `?62;22c` with nothing due (#1863). The rest of the time it holds nothing a hand types,
 and drops a string only when its start came in the same read as a reply's
 opening (`1$r`, `0$r`, `1+r`, `0+r`, `>|` after `ESC P`; `G` after
 `ESC _`). `image_probe::strings_asked` must count every string question
@@ -424,14 +426,14 @@ busy Mac read a late reply's parts ~450 ms apart, past the 50 ms a lone
 `Esc` was held and the 250 ms a string's body was, and typed the rest into
 spyc as `P`, `1`, `+`, `r`: bindings. A clock can't tell a reply's late part
 from no reply, so while one is due `ReplyStrings::hold_for` is `None` and
-what is held waits for what comes next: the string's end (or a CSI answer's
-`t` or `c`, when its `Esc` came alone) drops it, and a key that can't
+what is held waits for what comes next: the string's end (or a CSI answer's,
+`t`, or `u` or `c` after a `?`, when its `Esc` came alone) drops it, and a key that can't
 continue it lets it go. `LATE_WAIT` bounds the wait; it decides nothing,
 since a held string that opened as a reply's (`ESC P 1+r`, `ESC _ G`) is
 dropped whichever way it is let go. What a user sees: an `Esc` typed while a
 reply is due waits for the next key, or for the wait's end, before it goes.
-Keys after it that read as the start of a reply still owed (`[` then `t`
-or `c`, or `_` then `G`) are taken for that reply and dropped, and so are
+Keys after it that read as the start of a reply still owed (`[` then `t`,
+`[?` then `u` or `c`, or `_` then `G`) are taken for that reply and dropped, and so are
 characters typed into a reply that never ends. A reply is due late only
 when the terminal's DA1 answer missed its 2 s, at startup or a reattach,
 and for at most `LATE_WAIT`.

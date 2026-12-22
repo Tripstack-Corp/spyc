@@ -18,17 +18,20 @@
 //!
 //! How long a key may be held depends on whether a reply is due:
 //!
-//! - **Due**: the probe stopped before its last answer (DA1) with strings it
-//!   asked for unanswered ([`post_owed`]). Until the reader has dropped that
-//!   many strings, or ended the wait after [`LATE_WAIT`], a lone `Esc`, a
+//! - **Due**: the probe stopped before its last answer (DA1), which it is
+//!   owed with each string it asked for and didn't get ([`post_owed`]). Until
+//!   the reader has dropped that many, or ended the wait after
+//!   [`LATE_WAIT`], a lone `Esc`, a
 //!   string's start and body, and an `Esc` read alone then `[` and a CSI
 //!   answer's parameters are held for what comes next, however long it
 //!   takes: a busy machine's reads can split a reply's parts hundreds of
 //!   milliseconds apart (#2310), so no clock can tell its late part from no
 //!   reply. What comes next settles it by the reply's grammar: the string's
-//!   end (or the CSI answer's `t` or `c`) drops it whole, and a key that
-//!   can't continue it lets it go. A user's `Esc` typed then waits for the
-//!   next key, or for the wait to end.
+//!   end (or the CSI answer's `t`, `u` or `c`) drops it whole, and a key that
+//!   can't continue it lets it go. DA1's answer comes last, so once it is
+//!   dropped nothing is due; one that came in a single read crossterm keeps
+//!   to itself, and the wait for it then ends at [`LATE_WAIT`]. A user's
+//!   `Esc` typed meanwhile waits for the next key, or for the wait to end.
 //! - **Not due**: nothing is held for a key still to come, so a typed `Esc`,
 //!   Alt+Shift+P or Alt+_ goes at once, in its own write, as it would with no
 //!   filter. Only a string that has already come with its start (in the same
@@ -74,17 +77,17 @@ const DCS_OPENINGS: [&str; 5] = ["1$r", "0$r", "1+r", "0+r", ">|"];
 /// What a kitty graphics reply opens with after `ESC _`.
 const APC_OPENINGS: [&str; 1] = ["G"];
 
-/// The strings the latest probe asked for and didn't get.
+/// The answers the latest probe asked for and didn't get: strings, and DA1's.
 static OWED: AtomicUsize = AtomicUsize::new(0);
 
 /// How many times [`OWED`] was set: the reader takes each setting once.
 static POSTED: AtomicU64 = AtomicU64::new(0);
 
-/// The probe stopped reading with `strings` of its DCS and APC questions
-/// unanswered and its DA1 unanswered, so their replies may still come to the
-/// input reader. Zero: nothing is due.
-pub fn post_owed(strings: usize) {
-    OWED.store(strings, Ordering::Release);
+/// The probe stopped reading with DA1 unanswered, so its reply may still come
+/// to the input reader, and those of the questions before it: `answers`
+/// counts DA1's and each DCS or APC string's. Zero: nothing is due.
+pub fn post_owed(answers: usize) {
+    OWED.store(answers, Ordering::Release);
     POSTED.fetch_add(1, Ordering::AcqRel);
 }
 
@@ -114,8 +117,8 @@ enum State {
     /// In a string's body, after an `Esc`.
     BodyEsc,
     /// While a reply is due, an `Esc` read alone, then `[` and parameters:
-    /// a CSI answer (the cell size's, DA1's) whose `ESC [` crossterm got
-    /// apart, so it reads the rest as typed characters.
+    /// a CSI answer (the cell size's, the keyboard flags', DA1's) whose
+    /// `ESC [` crossterm got apart, so it reads the rest as typed characters.
     Csi,
 }
 
@@ -186,15 +189,16 @@ pub struct ReplyStrings {
     held: Vec<Event>,
     /// In [`State::Opening`], the characters after the string's start.
     after: String,
-    /// The strings still owed: while any are, a reply is due.
+    /// The answers still owed, DA1's and each string's: while any are, a
+    /// reply is due.
     owed: usize,
 }
 
 impl ReplyStrings {
-    /// `strings` replies are owed ([`post_owed`]); none ends the wait for
-    /// them, as the reader does after [`LATE_WAIT`].
-    pub const fn owe_replies(&mut self, strings: usize) {
-        self.owed = strings;
+    /// `answers` are owed ([`post_owed`]); none ends the wait for them, as
+    /// the reader does after [`LATE_WAIT`].
+    pub const fn owe_replies(&mut self, answers: usize) {
+        self.owed = answers;
     }
 
     /// How long to wait for the next event before what is held goes
@@ -268,9 +272,17 @@ impl ReplyStrings {
             }
             (State::Esc, Class::Char('[')) if due => Some(State::Csi),
             (State::Csi, Class::Char('0'..='?')) => Some(State::Csi),
-            (State::Csi, Class::Char('t' | 'c')) => {
-                // A CSI answer's end: it goes whole, no string paid.
+            (State::Csi, Class::Char('t')) => {
+                // The cell size's end: it goes whole, no string paid.
                 self.forget_held();
+                return;
+            }
+            (State::Csi, Class::Char(end @ ('u' | 'c'))) if self.private_csi() => {
+                // The keyboard flags' end, or DA1's, the last answer of all.
+                self.forget_held();
+                if end == 'c' {
+                    self.owed = 0;
+                }
                 return;
             }
             (State::Plain, _) => {
@@ -286,6 +298,14 @@ impl ReplyStrings {
             self.release(out);
             self.step(ev, more, due, out);
         }
+    }
+
+    /// What is held is `Esc`, `[`, `?` and what followed: an answer of the
+    /// keyboard flags' or DA1's shape.
+    fn private_csi(&self) -> bool {
+        self.held
+            .get(2)
+            .is_some_and(|ev| matches!(class(ev), Class::Char('?')))
     }
 
     /// A string was dropped: one fewer is owed.
@@ -538,13 +558,18 @@ mod tests {
         assert_eq!(f.sift(enter, false), want);
     }
 
-    /// While a reply is due, a CSI answer (the cell size's, DA1's) whose
-    /// `Esc` came in a read of its own is dropped; `Esc [` then a key no
-    /// such answer has goes as typed.
+    /// While a reply is due, a CSI answer (the cell size's, the keyboard
+    /// flags', DA1's) whose `Esc` came in a read of its own is dropped;
+    /// `Esc [` then a key no such answer has goes as typed.
     #[test]
     fn a_csi_answer_split_after_its_esc_types_nothing_while_one_is_due() {
-        for reply in ["[6;16;8t", "[?62;22c"] {
+        for reply in ["[6;16;8t", "[?0u", "[?31u", "[?62;22c"] {
             assert_eq!(through(&["\x1b", reply]), Vec::<Event>::new(), "{reply:?}");
+        }
+        for typed in ["[u", "[c", "[3u"] {
+            let mut want = vec![esc()];
+            want.extend(read(typed));
+            assert_eq!(through(&["\x1b", typed]), want, "{typed:?}");
         }
         let mut want = vec![esc()];
         want.extend(read("[1j"));
@@ -692,6 +717,20 @@ mod tests {
         assert_eq!(sift_read(&mut f, DECRQSS), Vec::<Event>::new());
         assert_eq!(f.sift(esc(), false), vec![esc()]);
         assert_eq!(f.hold_for(), None);
+    }
+
+    /// DA1's answer is the last a terminal gives: once it is dropped, nothing
+    /// is due, though strings it never answered were owed (#1863). The
+    /// keyboard's, which comes first, ends nothing.
+    #[test]
+    fn das_answer_ends_the_wait_and_the_keyboards_doesnt() {
+        let mut f = ReplyStrings::default();
+        f.owe_replies(3);
+        assert_eq!(f.sift(esc(), false), Vec::<Event>::new());
+        assert_eq!(sift_read(&mut f, "[?0u"), Vec::<Event>::new());
+        assert_eq!(f.sift(esc(), false), Vec::<Event>::new(), "still due");
+        assert_eq!(sift_read(&mut f, "[?62;22c"), Vec::<Event>::new());
+        assert_eq!(f.sift(esc(), false), vec![esc()], "nothing is due");
     }
 
     /// Owing none, as the reader does once [`LATE_WAIT`] has passed, ends

@@ -43,9 +43,9 @@ pub struct Probed {
     pub keyboard: bool,
     /// It has `RGB` or `Tc`, or kept the 24-bit colour it was asked about.
     pub truecolor: bool,
-    /// The DCS and APC questions whose answers may still come, after the
-    /// probe stopped reading: none once DA1 was answered, since a terminal
-    /// answers in order (#2208).
+    /// The answers that may still come once the probe stopped reading: each
+    /// DCS or APC question's, and DA1's, whose own comes last of all (#1863).
+    /// None once DA1 was answered, since a terminal answers in order (#2208).
     pub owed: usize,
 }
 
@@ -116,7 +116,7 @@ pub fn probe(
         owed: if answered {
             0
         } else {
-            strings_asked(steer).saturating_sub(replies.strings)
+            strings_asked(steer).saturating_sub(replies.strings) + 1
         },
     })
 }
@@ -125,6 +125,8 @@ pub fn probe(
 /// kitty graphics query, and the truecolor query's three.
 // SPYC-TRAP(probe-owes-its-strings): count every string question `query`
 // asks; one left out is never due, and its late answer, split, types keys.
+// The CSI questions (the keyboard's, the cell size) come before DA1, which
+// `probe` counts, so their answers are due for as long as it is.
 fn strings_asked(steer: Steer) -> usize {
     let truecolor = if steer.truecolor && !steer.tmux { 3 } else { 0 };
     usize::from(!steer.no_kitty_or_sixel) + truecolor
