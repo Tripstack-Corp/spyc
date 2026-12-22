@@ -37,6 +37,9 @@ pub(super) use input::Answers;
 pub(super) struct Link {
     pub out: Outbox,
     pub pid: u32,
+    /// The jar's process, learned as the connection was made; `None` when
+    /// the socket or the process table couldn't say.
+    pub jar: Option<super::JarProcess>,
     /// The foreground process group the jar last reported (R4); 0 unknown.
     pub fg: AtomicU32,
     pub exit: Mutex<Option<ExitStatus>>,
@@ -477,8 +480,30 @@ pub(super) fn read_frames(
     link.answer_upgrade(super::UpgradeAnswer::Lost);
 }
 
+/// How long a jar whose files have gone with its connection is looked at
+/// for its process to go too: one that ends closes both a moment before.
+const GOING_WAIT: Duration = Duration::from_secs(1);
+
+/// Whether `jar`, whose connection has ended and whose socket and lock file
+/// have gone, runs on, as its process says each look: one that is ending is
+/// still there a moment after its connections close. Whether it runs is never
+/// the wait's to say: one that goes later is found gone by the take-back
+/// (#2060).
+fn runs_on(jar: super::JarProcess) -> bool {
+    let until = Instant::now() + GOING_WAIT;
+    while super::runs(jar) {
+        if Instant::now() >= until {
+            return true;
+        }
+        std::thread::sleep(super::ENDING_POLL);
+    }
+    false
+}
+
 /// The connection lost with `e`: the exit labels the tab `[detached]` while
-/// the jar runs, `[jar lost]` once it's gone, and the tab says why. Under the
+/// the jar runs, its files gone or not (someone who empties its directory
+/// takes them from a running jar, #2060), `[jar lost]` once it's gone, and
+/// the tab says why. Under the
 /// client rule (SPYC-TRAP `jar-client-rule`) a critical kind spyc doesn't
 /// know is kept on the link, the tab's fact, which keeps it from being taken
 /// back on spyc's own, and named on the tab's screen. The rule has closed the
@@ -492,6 +517,7 @@ fn connection_lost(
 ) {
     let lost = match state_after_end(socket) {
         SocketState::Live | SocketState::Unknown => Lost::Held,
+        SocketState::Missing if link.jar.is_some_and(runs_on) => Lost::Held,
         SocketState::Stale | SocketState::Missing => Lost::Gone,
     };
     crate::spyc_debug!("jar {}: {} after {e:#}", socket.display(), lost.label());

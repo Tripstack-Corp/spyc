@@ -854,6 +854,11 @@ fn connect(
     // Read before the replay starts: a repaint's sizes go out as it arrives,
     // and a pane that lands late leaves the jar to read them together.
     let program = process_of(from.pid);
+    let jar = client
+        .peer_pid()
+        .ok()
+        .filter(|pid| *pid != 0)
+        .and_then(process_of);
     let (rx, out) = client
         .split_queued(PING_EVERY, WRITE_STALL)
         .map_err(|unsplit| unsplit.error)?;
@@ -875,6 +880,7 @@ fn connect(
     let link = Arc::new(Link {
         out,
         pid: from.pid,
+        jar,
         fg: std::sync::atomic::AtomicU32::new(0),
         exit: Mutex::new(None),
         exited: Condvar::new(),
