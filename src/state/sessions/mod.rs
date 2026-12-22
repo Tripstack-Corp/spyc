@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 pub mod claim;
+mod judged;
 mod manifest;
 #[cfg(test)]
 pub mod mid_read;
@@ -19,10 +20,10 @@ mod program_state;
 mod resume_token;
 mod saved_path;
 mod spared;
+pub use judged::{Around, Judged, Taken};
 pub use manifest::{
-    Around, ClosedProject, Held, Judged, MANIFEST_VERSION, Manifest, ProcessExact, SavedLive,
-    SavedProject, SavedTask, Taken, another_spyc_runs, label_of, parse_manifest,
-    project_list_label,
+    ClosedProject, Held, MANIFEST_VERSION, Manifest, ProcessExact, SavedLive, SavedProject,
+    SavedTask, another_spyc_runs, label_of, parse_manifest, project_list_label,
 };
 pub use named_sockets::jar_sockets_named_in;
 pub use program_state::SavedProgramState;
