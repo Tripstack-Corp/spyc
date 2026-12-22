@@ -461,8 +461,9 @@ is still running restores as a copy whose agents start fresh, without that
 spyc's scope claims, which still belong to its live agents.
 
 A tab whose program still runs in its jar comes back with that program,
-untouched. Any other tab starts afresh: an agent resumes its conversation, and a
-shell is a new shell.
+untouched. Most other tabs start afresh: an agent resumes its conversation, and a
+shell is a new shell. A tab spyc can't bring back safely stays saved and
+unopened, and spyc says why.
 
 ---
 

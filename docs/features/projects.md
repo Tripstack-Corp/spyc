@@ -427,8 +427,9 @@ spyc restarts in place: your terminal stays attached, your tabs come back with t
 untouched, and what `spyc -r` doesn't keep starts afresh, unwritten archive changes lost without
 spyc asking. In a plain spyc, `:upgrade` is a
 `^d` whose jar runs the new spyc. `spyc attach` notices a session whose spyc is older than
-the one installed where it runs from, and asks whether to upgrade it before you attach. When
-that spyc can't upgrade (no newer spyc where it runs from, or a tab outside a jar), `spyc attach`
+the one installed where it runs from, and asks whether to upgrade it before you attach. Yes,
+the default, is an `:upgrade`: it drops unwritten archive changes too, so say no if you have
+any, and write them first. When that spyc can't upgrade (no newer spyc where it runs from, or a tab outside a jar), `spyc attach`
 says why and attaches to it as it is. When that spyc doesn't answer in time, it may be upgrading
 all the same: `spyc attach` says so and leaves without attaching, and `spyc attach NAME` a moment
 later reaches it. When it can't reach the session's spyc while the session runs it, or that spyc

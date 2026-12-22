@@ -1982,7 +1982,7 @@ setting alike: nothing decides what a build does by its version
   else the portable one, and past a gap the newest anyway), and the jar
   replays what the program printed since. A jar that won't take it, owned by
   another spyc or with no token here, leaves the tab `[detached]` with
-  nothing started in its place. Any other start is refused at once
+  nothing started in its place. Any other start but a restart's is refused at once
   when the tab's jar says its program runs. When the jar says its program
   has ended, or doesn't answer, the start waits up to 20 seconds for it to
   go, and otherwise the tab doesn't open.

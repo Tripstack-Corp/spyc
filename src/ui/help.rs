@@ -585,7 +585,7 @@ const SECTIONS: &[Section] = &[
             ),
             (
                 "^d  Space d  :detach",
-                "detach: spyc runs on; spyc attach brings it back (a first ^d drops unwritten archive changes)",
+                "detach: spyc runs on, spyc attach returns (first ^d after a start drops unwritten archive changes)",
             ),
             (
                 ":upgrade",
@@ -608,7 +608,7 @@ const SECTIONS: &[Section] = &[
             ),
             (
                 "shutdown [NAME]",
-                "end a session that runs in a jar of its own, and its tabs",
+                "end a session that runs in a jar of its own, with its tabs and tasks",
             ),
             (
                 "--jars",
@@ -620,7 +620,7 @@ const SECTIONS: &[Section] = &[
             ),
             ("-d --debug", "write owner-only debug log in the state dir"),
             ("-h --help", "show usage"),
-            ("-v --version", "show version"),
+            ("-V --version", "show version"),
             ("spyc --help", "the rest of the flags"),
         ],
     },

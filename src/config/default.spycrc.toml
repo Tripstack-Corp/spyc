@@ -360,7 +360,8 @@
 # deliberately (a remote host writing your clipboard is a real risk). Inside
 # tmux it needs `set -g set-clipboard on`; spyc DCS-wraps the escape so tmux
 # forwards it. An oversized selection is refused, with a message, rather
-# than risk a terminal silently truncating it.
+# than risk a terminal silently truncating it (with `both`, only the local
+# copy is made).
 #
 # `command` (default unset): when set, spyc runs this exact command
 # (whitespace-split into argv, no shell features — wrap it in a script if you

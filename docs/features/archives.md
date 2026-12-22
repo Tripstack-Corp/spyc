@@ -54,8 +54,9 @@ they land in a session-scoped staging dir that is cleaned up on exit.
   `:undo` can bring the old one back. `:archive discard` throws the pending
   changes away instead; unmounting a changed archive offers to write it first:
   `Y` writes it and leaves it mounted, so unmount again, and `n` unmounts it and
-  drops the changes. Quitting warns before dropping unwritten changes, but a
-  session's first `^d` and `:upgrade` drop them without asking. While a write runs,
+  drops the changes. Quitting warns before dropping unwritten changes, but
+  `:upgrade` drops them without asking, and so does the first `^d` after you
+  start spyc or run `spyc -r`. While a write runs,
   another write, a delete, rename or put into that archive, a discard, an
   unmount and entering an archive inside it are refused until it finishes. An
   edit saved to an extracted copy meanwhile, by an editor or an agent, isn't
