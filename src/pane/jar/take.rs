@@ -361,9 +361,12 @@ pub enum Owned {
     /// Another live process, by the pid the jar gives: neither this spyc
     /// nor one it took a session from.
     ByAnother(Option<u32>),
-    /// No other: no owner, this spyc, a spyc it took a session from, a spyc
-    /// this process table shows gone (#2225), a passing connection, or a jar
-    /// whose lock says it is gone.
+    /// The jar answered and names no owner, only a passing connection, or a
+    /// spyc this process table shows gone (#2225): no spyc holds it as it
+    /// was asked.
+    Nobody,
+    /// No other: this spyc, a spyc it took a session from, or a jar whose
+    /// lock says it is gone.
     NotByAnother,
     /// A jar that may be live and didn't answer in time: nothing is
     /// concluded of it, never that no one owns it.
@@ -402,6 +405,7 @@ pub fn may_answer_later(socket: &Path) -> bool {
 pub fn owned(socket: &Path) -> Owned {
     match holder(socket) {
         Some(Holder::Other(pid)) => Owned::ByAnother(pid),
+        Some(Holder::Nobody | Holder::Unnamed | Holder::Gone(_)) => Owned::Nobody,
         Some(_) => Owned::NotByAnother,
         None => match socket_state(socket) {
             SocketState::Stale | SocketState::Missing => Owned::NotByAnother,

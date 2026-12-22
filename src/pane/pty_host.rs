@@ -28,6 +28,9 @@ use spyc_jar::proto::JarSignal;
 
 use super::PaneWake;
 
+#[cfg(test)]
+mod ended_tests;
+mod ending;
 mod exit;
 #[cfg(test)]
 mod inherit_tests;
@@ -67,9 +70,9 @@ const REAP_GRACE: std::time::Duration = std::time::Duration::from_millis(200);
 /// for a capture/task) falls behind. 512 ⇒ ≤4 MiB buffered: far above any
 /// legitimate interactive burst (a full-screen redraw is a few chunks), small
 /// enough that the parser catches up quickly once a firehose is interrupted.
-/// Safe because every container drains continuously (parser worker / per-tick
-/// drain) and teardown drops the receiver, so a blocked `send` is transient
-/// backpressure that always resolves — never a wedge.
+/// Every container drains continuously (parser worker / per-tick drain) while
+/// the loop runs, and a host being ended drops the receiver while its reader
+/// reads on (`ending.rs`), so a `send` blocked there resolves.
 const READER_CHANNEL_CAP: usize = 512;
 
 /// MVU Phase 3b/3c: the wake half of a pty consumer — a lost-wakeup-safe
@@ -200,6 +203,9 @@ pub struct PtyHost {
     /// (below) is the main-thread-only mirror that also tracks
     /// whether we've harvested `exit_status` yet.
     pub closed_atomic: Arc<AtomicBool>,
+    /// The host is being ended and nobody takes its output: the reader reads
+    /// on all the same (`ending.rs`).
+    untaken: Arc<AtomicBool>,
     pub closed: bool,
     pub exit_status: Option<portable_pty::ExitStatus>,
     pub last_size: (u16, u16),
@@ -357,7 +363,9 @@ impl PtyHost {
         // Starts empty; a capture/task installs its wake via `set_wake`.
         let wake: Arc<Mutex<Option<Wake>>> = Arc::new(Mutex::new(None));
         let wake_reader = Arc::clone(&wake);
-        thread::spawn(move || reader_loop(reader, &tx, &closed_flag, &wake_reader));
+        let untaken = Arc::new(AtomicBool::new(false));
+        let no_taker = Arc::clone(&untaken);
+        thread::spawn(move || reader_loop(reader, &tx, &closed_flag, &no_taker, &wake_reader));
         Self {
             launch_env: None,
             jar: None,
@@ -374,6 +382,7 @@ impl PtyHost {
             child,
             event_rx: Some(event_rx),
             closed_atomic,
+            untaken,
             closed: false,
             exit_status: None,
             last_size: size,
@@ -706,85 +715,7 @@ impl PtyHost {
             .as_ref()
             .is_some_and(super::jar::SnapshotSink::replay_ended_with_flags_off)
     }
-
-    /// Orderly shutdown: SIGTERM the child's process group, wait up
-    /// to `grace` for voluntary exit, then SIGKILL the group and
-    /// reap. Mirrors `Pane::shutdown` from before the refactor —
-    /// the negative-pid signal reaches grandchildren too
-    /// (`native::spawn` calls `setsid`, so child PID == process-group
-    /// leader on Unix).
-    pub fn shutdown(&mut self, grace: std::time::Duration) {
-        self.shutdown_reporting(grace, || {});
-    }
-
-    /// Like [`shutdown`], but invokes `on_linger` **once** if the child is
-    /// still alive a short beat after SIGTERM — i.e. it's about to hold the
-    /// caller for up to `grace`. `run_teardown` uses this to name which child
-    /// is stalling the exit. `on_linger` never fires on a fast path
-    /// (already-closed, no PID, or a child that exits promptly on SIGTERM).
-    pub fn shutdown_reporting(&mut self, grace: std::time::Duration, on_linger: impl FnOnce()) {
-        if self.handed_to_restart() {
-            self.closed = true;
-            return;
-        }
-        if self.closed {
-            // Reader thread already saw EOF; harvest exit_status if
-            // we haven't yet. Non-blocking.
-            if self.exit_status.is_none()
-                && let Ok(Some(status)) = self.child.try_wait()
-            {
-                self.exit_status = Some(status);
-            }
-            return;
-        }
-        let Some(pid) = self.child.process_id() else {
-            // No PID. Best-effort: ask portable-pty to kill the
-            // immediate child and move on.
-            let _ = self.child.kill();
-            self.closed = true;
-            return;
-        };
-
-        #[cfg(unix)]
-        self.signal_group(pid, JarSignal::Terminate);
-        let start = std::time::Instant::now();
-        let deadline = start + grace;
-        let mut on_linger = Some(on_linger);
-        while std::time::Instant::now() < deadline {
-            match self.child.try_wait() {
-                Ok(Some(status)) => {
-                    self.exit_status = Some(status);
-                    self.closed = true;
-                    return;
-                }
-                Ok(None) => {
-                    // Still alive past the linger threshold → tell the caller
-                    // once, so a slow child is named before the grace wait.
-                    if start.elapsed() >= LINGER_NARRATE_AFTER
-                        && let Some(notify) = on_linger.take()
-                    {
-                        notify();
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(20));
-                }
-                Err(_) => break,
-            }
-        }
-        #[cfg(unix)]
-        self.signal_group(pid, JarSignal::Kill);
-        if let Ok(status) = self.child.wait() {
-            self.exit_status = Some(status);
-        }
-        self.closed = true;
-    }
 }
-
-/// How long a child may linger after SIGTERM before
-/// [`PtyHost::shutdown_reporting`] fires its `on_linger` hook. Above the
-/// common case (well-behaved children exit within a few ms of SIGTERM) so a
-/// clean exit narrates nothing, but well under the 250 ms grace so a genuine
-/// staller is named with time to read it.
-const LINGER_NARRATE_AFTER: std::time::Duration = std::time::Duration::from_millis(50);
 
 impl Drop for PtyHost {
     fn drop(&mut self) {
@@ -1033,7 +964,7 @@ mod tests {
 
         let wake = std::sync::Arc::new(std::sync::Mutex::new(None));
         let thread = std::thread::spawn(move || {
-            super::reader_loop(reader, &tx, &closed_cl, &wake);
+            super::reader_loop(reader, &tx, &closed_cl, &AtomicBool::new(false), &wake);
         });
 
         // Collect events until we observe Closed. The reader
@@ -1076,7 +1007,7 @@ mod tests {
         let closed_cl = std::sync::Arc::clone(&closed);
         let wake = std::sync::Arc::new(std::sync::Mutex::new(None));
         let thread = std::thread::spawn(move || {
-            super::reader_loop(reader, &tx, &closed_cl, &wake);
+            super::reader_loop(reader, &tx, &closed_cl, &AtomicBool::new(false), &wake);
         });
         let mut got: Vec<u8> = Vec::new();
         let mut got_close = false;
@@ -1122,8 +1053,9 @@ mod tests {
         let wake_cl = Arc::clone(&wake);
         // rx stays alive in this scope so `tx.send` succeeds and the byte
         // fire actually runs (a dropped rx would early-return the Bytes arm).
-        let thread =
-            std::thread::spawn(move || super::reader_loop(reader, &tx, &closed_cl, &wake_cl));
+        let thread = std::thread::spawn(move || {
+            super::reader_loop(reader, &tx, &closed_cl, &AtomicBool::new(false), &wake_cl);
+        });
         thread.join().unwrap();
         assert_eq!(
             count.load(Ordering::Acquire),
@@ -1143,7 +1075,9 @@ mod tests {
         let closed = Arc::new(AtomicBool::new(false));
         let closed_cl = Arc::clone(&closed);
         let wake = Arc::new(Mutex::new(None));
-        let thread = std::thread::spawn(move || super::reader_loop(reader, &tx, &closed_cl, &wake));
+        let thread = std::thread::spawn(move || {
+            super::reader_loop(reader, &tx, &closed_cl, &AtomicBool::new(false), &wake);
+        });
         thread.join().unwrap();
         assert!(closed.load(Ordering::Acquire));
         drop(rx);

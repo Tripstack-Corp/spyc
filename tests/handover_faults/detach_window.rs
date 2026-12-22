@@ -606,7 +606,7 @@ fn a_ctrl_d_restores_its_own_save_not_a_newer_crashed_one_under_its_name() {
 
 /// What the `-r` picker draws on session `name`'s row just after the
 /// name, squeezed: its status column, `running` or blank, then its age.
-fn picker_status(text: &str, name: &str) -> String {
+pub fn picker_status(text: &str, name: &str) -> String {
     let Some(at) = text.rfind(name).map(|at| at + name.len()) else {
         return String::new();
     };
@@ -1363,7 +1363,7 @@ fn spyc_r(world: &World, home: &str) -> Spyc {
 
 /// Session `name`'s status and number in the `-r` spyc `d`'s picker once
 /// its jars have answered: a row still `checking` is waited out.
-fn judged_row(d: &Spyc, name: &str) -> (String, u8) {
+pub fn judged_row(d: &Spyc, name: &str) -> (String, u8) {
     let mut number = None;
     eventually(
         &format!("the -r picker lists {name}, its jars asked"),

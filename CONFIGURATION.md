@@ -12,11 +12,16 @@ the mouse, notifications, the agent HUD, colour depth and per-project files.
 Each keeps a summary here.
 
 The fastest start: `spyc --print-config` prints a fully-commented template with
-every option at its default — pipe it to a file and uncomment what you want:
+every option at its default. With no `~/.spycrc.toml` yet, write it there and
+uncomment what you want:
 
 ```sh
 spyc --print-config > ~/.spycrc.toml
 ```
+
+**This replaces a file that is already there.** If you have one, write the
+template to another file (`> ~/spycrc-template.toml`) and copy what you want
+from it.
 
 ## Where config lives
 
@@ -37,7 +42,7 @@ your user defaults. `~/.config/spyc` is `$XDG_CONFIG_HOME/spyc` when that is set
 `~/.config/spyc/projects/`; a repo's `.spycrc.toml` is someone else's text.
 
 **Security:** the *executing* keymap verbs (`unix`, `command`, `lua`, `jump`,
-`prompt`), and the four [actions](docs/config/keymap.md#action-names) that type at the pane, only take
+`prompt`), and the six [actions](docs/config/keymap.md#action-names) that type at the pane, only take
 effect from **your own files** — a project-local `.spycrc.toml` in an untrusted
 clone can't bind a key to run code, and its
 [`[prompts]`](#prompt-templates--prompts) are ignored, so a repo can't choose
@@ -79,6 +84,7 @@ new_tab_cwd = "project_home"   # where `^a c` opens a tab: PROJECT_HOME (else th
 claude_transcript_scrollback = false  # `^a v` reads Claude's JSONL transcript instead of terminal scrollback
                                       # (only decides which comes up FIRST — `T` swaps in the view, and the
                                       #  transcript is used regardless when there's no terminal capture)
+agy_transcript_scrollback = true   # the same choice for Antigravity tabs
 codex_mcp = true               # register spyc's MCP server in codex's user config; only $HOME's rc decides
 codex_daemon = false           # false: codex panes run `--no-daemon`, so their hooks + MCP reach the spyc that launched them
 preview_pasted_images = true   # keep a copy of images you paste into an agent pane, for `^a g`
@@ -300,7 +306,7 @@ a warning, since it would run the repo's command on a keypress.
 
 ## Notifications — `[notify]`
 
-When an agent tab changes status, spyc can raise a desktop notification, ring the terminal bell, or pulse the border. `Blocked` fires every enabled channel; a finished turn fires a channel only if its `*_done` flag opts in. The keys, the model and some recipes: [`docs/config/notifications.md`](docs/config/notifications.md).
+When an agent tab changes status, spyc can raise a desktop notification, ring the terminal bell, or pulse the border. `Blocked`, or an error the agent reports, fires every enabled channel; a finished turn fires a channel only if its `*_done` flag opts in. The keys, the model and some recipes: [`docs/config/notifications.md`](docs/config/notifications.md).
 
 ---
 

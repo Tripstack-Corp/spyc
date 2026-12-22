@@ -16,8 +16,8 @@ This page is the overview. Each area below says what it covers and links to its 
 
 Everything is keyboard-driven with vi motions as the foundation.
 
-- **h/j/k/l** movement across a multi-column file listing (h/l clamp at edges, no wrap)
-- **gg / G** to jump to top or bottom
+- **h/j/k/l** movement across a multi-column file listing (`h`/`l` wrap in the row, `j`/`k` in the column)
+- **gg / G** to the top or bottom of the cursor's column
 - **^B / ^F** page up and down
 - **Count prefix** — `5j`, `10k`, etc. with visual display in the prompt area
 - **/ search** case-insensitive substring match by default (so `/env`
@@ -88,19 +88,19 @@ Full reference: [The pager and git views](docs/features/pager.md).
 
 ## Shell and the command line
 
-`!` runs a command and streams its output into the pager, `;` runs it in the foreground with the terminal handed over, and `$` opens an interactive shell. `Space m` lists a Makefile's targets, read without running it, filters them as you type, and runs the one you pick the same way (`:make <target>` runs one directly). `:` opens a vim-style command line, where the less frequent features live as commands rather than default keys. `^Z` on a running `!` capture sends it to the background, where `:fg` resumes it and `:task N` peeks. `spyc --cwd-file <path>` (or `$SPYC_CWD_FILE`) writes the directory you were browsing when you quit, for a shell function to `cd` into.
+`!` runs a command and streams its output into the pager, `;` runs an interactive one over the file list, the pane still in view, and `$` opens an interactive shell. `Space m` lists a Makefile's targets, read without running it, filters them as you type, and runs the one you pick the same way (`:make <target>` runs one directly). `:` opens a vim-style command line, where the less frequent features live as commands rather than default keys. `^Z` on a running `!` capture sends it to the background, where `:fg` resumes it and `:task N` peeks. `spyc --cwd-file <path>` (or `$SPYC_CWD_FILE`) writes the directory you were browsing when you quit, for a shell function to `cd` into.
 
 Full reference: [Shell and the command line](docs/features/shell.md).
 
 ## Archives
 
-`Enter` on a zip or tarball walks into it as if it were a directory, and `h` climbs out. Entering one extracts nothing; a member is read when you open it. Changes to an archive (delete, rename, put, edit) are recorded and written back with `:archive write`.
+`Enter` on a zip or tarball walks into it as if it were a directory, and `u` climbs out. Entering one extracts nothing; a member is read when you open it. Changes to an archive (delete, rename, put, edit) are recorded and written back with `:archive write`.
 
 Full reference: [Archives](docs/features/archives.md).
 
 ## Projects and sessions
 
-Workspace commands sit behind the leader: `Space` in the file list, `^a Space` from the pane. One spyc holds several projects (`Space n` opens one, `Space x` closes it, `Space j` lists them and reopens one closed lately), each with its own columns, tabs and `PROJECT_HOME`. A session is saved as you go and on quit, and `spyc -r` restores every project's tabs and agent conversations. `^d` detaches; `spyc attach` returns.
+Workspace commands sit behind the leader: `Space` in the file list, `^a Space` from the pane. One spyc holds several projects (`Space n` opens one, `Space x` closes it, `Space j` lists them and reopens one closed lately), each with its own columns, tabs and `PROJECT_HOME`. A session is saved as you go and on quit, and `spyc -r` restores every project's tabs and agent conversations. `^d` detaches (the first since a start drops unwritten archive changes); `spyc attach` returns.
 
 Full reference: [Projects and sessions](docs/features/projects.md).
 
@@ -159,15 +159,14 @@ unambiguous:
   block, etc.), or when the child has explicitly hidden it
   (`\e[?25l`)
 - The divider rule brightens when the pane is focused
-- The divider also shows the active tab's *live* cwd (polled from
-  `/proc/<pid>/cwd` on Linux, `lsof` on macOS). If the subprocess
+- The divider also shows the active tab's *live* cwd. If the subprocess
   has `cd`'d away from where spyc launched it, the cwd is prefixed
-  with `↪` and rendered in the active-tab colour so it's easy to
-  spot — useful when a `bash` tab has wandered.
+  with `↪` and rendered in the active-tab colour — useful when a `bash`
+  tab has wandered.
 
 ## Configuration
 
-`~/.spycrc.toml`, with a project's own `.spycrc.toml` layered on top, holds the keymap DSL (`map KEY action`, `unmap KEY`, and `unix`, `command`, `lua` and `prompt` bindings), prompt templates, Lua scripting, colours, ignore masks, layout and colour depth. Edits apply without a restart, and `^R` reloads by hand. `spyc --print-config > ~/.spycrc.toml` writes a commented template with every option at its default.
+`~/.spycrc.toml`, with a project's own `.spycrc.toml` layered on top, holds the keymap DSL (`map KEY action`, `unmap KEY`, and `unix`, `command`, `lua` and `prompt` bindings), prompt templates, Lua scripting, colours, ignore masks, layout and colour depth. Edits apply without a restart, and `^R` reloads by hand. `spyc --print-config` prints a commented template with every option at its default.
 
 Full reference: [`CONFIGURATION.md`](CONFIGURATION.md).
 

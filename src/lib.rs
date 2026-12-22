@@ -125,8 +125,8 @@ struct Cli {
     #[arg(short, long)]
     debug: bool,
 
-    /// Trace every key event + dispatch decision to
-    /// /tmp/spyc-key-trace-<ts>.log. Useful for diagnosing
+    /// Trace every key event + dispatch decision to an owner-only
+    /// spyc-key-trace-<ts>.log in the state dir. Useful for diagnosing
     /// "input doesn't work when done too quickly" reports.
     /// Equivalent to setting SPYC_KEY_TRACE=1.
     #[arg(long)]
@@ -182,24 +182,27 @@ struct Cli {
     handed_over_session: Option<u64>,
 
     /// Print a fully-commented default `.spycrc.toml` to stdout and exit.
-    /// Pipe to a file to bootstrap your config:
+    /// With no `~/.spycrc.toml` yet, start one with:
     ///   spyc --print-config > ~/.spycrc.toml
+    /// That replaces a file already there: if you have one, print to another
+    /// file and copy what you want from it.
     #[arg(long)]
     print_config: bool,
 
     /// Install spyc's agent skill and exit — the usage guide that teaches an
     /// agent spyc's worktree / search / git tools. Written to every host that
-    /// supports personal skills: `~/.claude/skills/spyc/` (Claude Code) and
-    /// `$CODEX_HOME/skills/spyc/` (codex, default `~/.codex/skills/`). Re-run to
+    /// supports personal skills: `~/.claude/skills/spyc/` (Claude Code),
+    /// `$CODEX_HOME/skills/spyc/` (codex, default `~/.codex/skills/`) and
+    /// `~/.gemini/config/skills/spyc/` (Antigravity). Re-run to
     /// update; spyc also offers an update on startup when its embedded copy has
     /// moved on. Manage it in-app with `:skill`.
     #[arg(long)]
     install_skill: bool,
 
     /// Wire spyc into each agent's own user configuration and exit: its MCP
-    /// entry and status hooks, for `claude` and `agy` (a comma-separated list;
-    /// none means both). spyc then stops writing them into project directories
-    /// for those agents. Undo with `--remove-agents`.
+    /// entry and status hooks, for `claude`, `codex` and `agy` (a
+    /// comma-separated list; none means all three). Undo with
+    /// `--remove-agents`.
     #[arg(
         long,
         value_name = "AGENTS",

@@ -149,7 +149,9 @@ class ReleaseChecksTheJarsVersion(unittest.TestCase):
     def publish(self, d, tag, spyc, jar):
         """Run the Publish step for `tag` with stand-ins: `cargo metadata`
         reports the versions, crates.io has none of them, and `cargo publish`
-        writes down what it would publish."""
+        writes down what it would publish. Like cargo under this repository's
+        `global-min-publish-age`, it refuses spyc, whose jar was published
+        minutes before, unless the step lets a new version through."""
         bin_dir = Path(d, "bin")
         bin_dir.mkdir()
         published = Path(d, "published")
@@ -160,7 +162,11 @@ class ReleaseChecksTheJarsVersion(unittest.TestCase):
             'case "$1" in\n'
             f'  metadata) echo \'{{"packages":[{{"name":"spyc","version":"{spyc}"}},'
             f'{{"name":"spyc-jar","version":"{jar}"}},{{"name":"spyc-vt-sys","version":"0.2.0"}}]}}\' ;;\n'
-            f'  publish) echo "$4" >> "{published}" ;;\n'
+            '  publish)\n'
+            '    if [ "$4" = spyc ] && [ "$CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE" != allow ]; then\n'
+            '      echo "spyc-jar is too new" >&2; exit 101\n'
+            '    fi\n'
+            f'    echo "$4" >> "{published}" ;;\n'
             "  *) exit 2 ;;\n"
             "esac\n", encoding="utf-8")
         curl = bin_dir / "curl"

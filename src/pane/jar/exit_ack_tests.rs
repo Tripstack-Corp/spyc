@@ -287,6 +287,52 @@ mod checks {
         waited_for("the acknowledged jar to end", || !socket.exists());
     }
 
+    /// The ack goes to the jar before anyone here has the exit: a quit closes
+    /// the connection as soon as it does, and a jar that keeps its exit until
+    /// it is read would stay for good, an ack sent later refused.
+    #[test]
+    fn an_exit_is_acknowledged_before_it_is_told() {
+        let (mut jar, host) = host_in_fake_jar(4242);
+        let signals = host.jar_signals().expect("premise: a jar's connection");
+        // Whoever waits for the exit takes this lock to be told it.
+        let told = signals.0.exit.lock().unwrap();
+        jar.send(&Msg::Exited {
+            code: 9,
+            signaled: true,
+        });
+        while jar.next() != Msg::AckExit {}
+        assert!(told.is_none(), "premise: the exit isn't told yet");
+        drop(told);
+    }
+
+    /// A host being ended gets its program's exit though nothing takes the
+    /// output before it, more of it than every channel on the way holds, as
+    /// at a quit, whose loop took a task's: the jar hears it acknowledged.
+    #[test]
+    fn a_host_ended_with_its_output_untaken_is_told_the_exit() {
+        let (mut jar, mut host) = host_in_fake_jar(4242);
+        let printing = std::thread::spawn(move || {
+            for offset in 0..4096 {
+                jar.send(&Msg::Output {
+                    offset,
+                    bytes: vec![b'x'],
+                });
+            }
+            jar.send(&Msg::Exited {
+                code: 15,
+                signaled: true,
+            });
+            while jar.next() != Msg::AckExit {}
+        });
+        host.shutdown(HANG_GUARD);
+        assert_eq!(
+            host.exit_status.as_ref().and_then(|s| s.signal()),
+            Some("signal 15"),
+            "the exit behind the output was never told"
+        );
+        printing.join().expect("the exit is acknowledged");
+    }
+
     /// Run in a process of its own by the tests below: the case
     /// `JAR_TEST_EXIT_ACK` names. Each needs its client's connection to end
     /// when the test closes it, and on macOS a process another test spawns

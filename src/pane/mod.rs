@@ -449,11 +449,11 @@ impl Pane {
     /// the child's PID is also its process-group leader — sending to
     /// `-pid` reaches the whole tree. Already-exited children
     /// short-circuit (the reader thread set `closed`).
-    /// Synchronous child shutdown (SIGTERM → grace → SIGKILL) that names a
-    /// slow child: `on_linger` fires once if the process is still alive a beat
-    /// after SIGTERM. Used by `run_teardown` so a hang at exit tells the user
-    /// which pane is holding things up. The interactive close uses
-    /// [`Self::shutdown_detached`] instead (off-thread, no narration).
+    ///
+    /// The tests' own: a quit does this through the pane's host
+    /// (`run::end_at_quit`), and the interactive close uses
+    /// [`Self::shutdown_detached`].
+    #[cfg(test)]
     pub fn shutdown_reporting(&mut self, grace: std::time::Duration, on_linger: impl FnOnce()) {
         self.host.shutdown_reporting(grace, on_linger);
     }

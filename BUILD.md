@@ -31,8 +31,7 @@ to a newer release.
 ## Build and install
 
 ```sh
-# Use single-branch to avoid downloading the heavy gh-pages branch
-git clone --single-branch --branch main https://github.com/Tripstack-Corp/spyc.git
+git clone https://github.com/Tripstack-Corp/spyc.git
 cd spyc
 make install          # builds release + copies spyc and spyc-jar to ~/.local/bin (no sudo)
 ```
@@ -111,7 +110,7 @@ For iterating on the code, a debug build is faster:
 ```sh
 make            # or: cargo build     — debug build
 make run        # cargo run
-make check      # fmt + clippy + test + deny (the CI gate)
+make check      # fmt + clippy + test (the CI gate; `make deny` is separate)
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the full quality gate,
