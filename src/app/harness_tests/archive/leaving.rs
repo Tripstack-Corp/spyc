@@ -1,0 +1,243 @@
+//! Leaving with unwritten archive changes: `^d` in a plain spyc and
+//! `:upgrade` drop them, so each asks first, in `:q`'s words and with its
+//! default, no.
+
+use super::*;
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+
+/// A named session's app with `pkg.zip` mounted, and, when `edited`, its
+/// `README.md` changed in the staging copy by something spyc hears nothing of,
+/// as an agent changes it. `check` gets the archive's path.
+fn with_mount(edited: bool, check: impl FnOnce(&mut App, &Path)) {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let archive = dir.join("pkg.zip");
+        build_zip(&archive);
+        let mut app = App::test_app(dir.clone());
+        app.state.session_name = Some("ANISE".into());
+        mount_inline(&mut app, &archive, &dir.join("staging"));
+        app.apply(&Action::Down(1)).unwrap();
+        let fx = app.apply(&Action::Take).unwrap();
+        settle(&mut app, fx);
+        if edited {
+            let mount = app.state.mounts.get(&archive).expect("mounted");
+            let staged = mount.staging_path(mount.index.get("README.md").unwrap());
+            std::fs::write(staged, b"# changed by an agent\n").unwrap();
+        }
+        check(&mut app, &archive);
+    });
+}
+
+fn own_jar(app: &mut App, archive: &Path) {
+    app.runtime.own_jar = Some(crate::pane::jar::session::OwnJar::named(
+        "ANISE",
+        archive.with_file_name("ANISE.sock"),
+    ));
+}
+
+/// Another binary than the one installed: `:upgrade` has one to go to.
+fn started_from_an_older_spyc(app: &mut App, archive: &Path) {
+    app.runtime.started_from = crate::app::detach::BinaryStamp::of(archive);
+}
+
+fn question(app: &App) -> Option<String> {
+    match &app.state.mode {
+        Mode::Prompting(p) => Some(p.prefix.clone()),
+        Mode::Normal => None,
+    }
+}
+
+fn asks(app: &App, verb: &str) {
+    assert_eq!(
+        question(app).as_deref(),
+        Some(
+            format!(
+                "1 archive(s) have unwritten changes (:archive write) — {verb} anyway? [y/N] "
+            )
+            .as_str()
+        ),
+        "flash: {:?}",
+        app.flash_text()
+    );
+}
+
+fn press(app: &mut App, code: KeyCode, modifiers: KeyModifiers) {
+    app.handle_input(Event::Key(KeyEvent::new(code, modifiers)))
+        .unwrap();
+}
+
+fn ctrl_d(app: &mut App) {
+    press(app, KeyCode::Char('d'), KeyModifiers::CONTROL);
+}
+
+#[test]
+fn ctrl_d_asks_before_it_drops_an_archives_unwritten_changes() {
+    with_mount(true, |app, archive| {
+        for stays in [
+            KeyCode::Char('n'),
+            KeyCode::Enter,
+            KeyCode::Esc,
+            KeyCode::Char('x'),
+        ] {
+            ctrl_d(app);
+            asks(app, "detach");
+            press(app, stays, KeyModifiers::NONE);
+            assert_eq!(question(app), None, "{stays:?} left the question up");
+            assert!(!app.runtime.handover_state.asked, "{stays:?} detached");
+            assert_eq!(app.dirty_mounts(), [archive.to_path_buf()]);
+        }
+        ctrl_d(app);
+        press(app, KeyCode::Char('y'), KeyModifiers::NONE);
+        assert_eq!(question(app), None);
+        assert!(app.runtime.handover_state.asked, "a yes didn't detach");
+    });
+}
+
+#[test]
+fn the_detach_command_asks_too() {
+    with_mount(true, |app, _| {
+        app.dispatch_command("detach");
+        asks(app, "detach");
+        assert!(!app.runtime.handover_state.asked);
+    });
+}
+
+#[test]
+fn ctrl_d_with_nothing_unwritten_asks_nothing() {
+    with_mount(false, |app, _| {
+        ctrl_d(app);
+        assert_eq!(question(app), None);
+        assert!(app.runtime.handover_state.asked);
+    });
+}
+
+/// In a jar of its own spyc runs on, the mount with it.
+#[test]
+fn ctrl_d_in_spycs_own_jar_keeps_the_changes_and_asks_nothing() {
+    with_mount(true, |app, archive| {
+        own_jar(app, archive);
+        ctrl_d(app);
+        assert_eq!(question(app), None);
+        assert!(app.runtime.detach_pending);
+    });
+}
+
+/// A `^d` that can't go ahead says why, and asks nothing that it wouldn't do.
+#[test]
+fn a_detach_refused_anyway_asks_nothing() {
+    with_mount(true, |app, archive| {
+        app.state.session_name = None;
+        ctrl_d(app);
+        assert_eq!(question(app), None);
+        assert!(app.flash_text().unwrap_or_default().contains("no name"));
+        started_from_an_older_spyc(app, archive);
+        app.upgrade();
+        assert_eq!(question(app), None);
+        assert!(!app.runtime.handover_state.asked);
+    });
+}
+
+#[test]
+fn an_upgrade_of_a_plain_spyc_asks_once_and_goes_ahead_on_yes() {
+    with_mount(true, |app, archive| {
+        started_from_an_older_spyc(app, archive);
+        app.upgrade();
+        asks(app, "upgrade");
+        press(app, KeyCode::Char('n'), KeyModifiers::NONE);
+        assert!(!app.runtime.upgrade_pending && !app.runtime.handover_state.asked);
+        app.upgrade();
+        asks(app, "upgrade");
+        press(app, KeyCode::Char('y'), KeyModifiers::NONE);
+        assert!(std::mem::take(&mut app.runtime.upgrade_pending));
+        app.upgrade();
+        assert_eq!(question(app), None, "asked twice");
+        assert!(app.runtime.handover_state.asked, "a yes didn't upgrade");
+        // The yes was that upgrade's: the next one asks again.
+        app.runtime.handover_state.asked = false;
+        app.upgrade();
+        asks(app, "upgrade");
+    });
+}
+
+/// In its own jar a `^d` keeps the changes, but an upgrade in place runs
+/// another binary, which has none of them.
+#[test]
+fn an_upgrade_in_place_asks_before_anything_is_saved_or_let_go() {
+    with_mount(true, |app, archive| {
+        own_jar(app, archive);
+        started_from_an_older_spyc(app, archive);
+        app.upgrade();
+        asks(app, "upgrade");
+        assert!(!app.state.should_quit && !app.runtime.released);
+        press(app, KeyCode::Enter, KeyModifiers::NONE);
+        assert!(!app.runtime.upgrade_pending, "Enter upgraded");
+        assert_eq!(app.dirty_mounts(), [archive.to_path_buf()]);
+    });
+}
+
+/// `spyc attach` asks for its upgrade with no terminal on spyc to answer a
+/// question, so it is refused, saying why, and attaches at once.
+#[test]
+fn an_upgrade_spyc_attach_asks_for_is_refused_over_unwritten_changes() {
+    use crate::mcp_cmd::{McpCommand, McpResponse};
+    with_mount(true, |app, archive| {
+        own_jar(app, archive);
+        started_from_an_older_spyc(app, archive);
+        let answer = app.execute_mcp_command(McpCommand::Upgrade);
+        assert!(
+            matches!(&answer, McpResponse::Error { message }
+                if message.contains("1 archive(s) have unwritten changes (:archive write)")),
+            "{answer:?}"
+        );
+        assert!(!app.runtime.upgrade_pending, "an upgrade was left pending");
+        assert_eq!(question(app), None);
+    });
+}
+
+/// Below the size a frame is laid out in, `^d` still answers (#1874): the one
+/// line there says a question waits, and only a frame that shows the question
+/// takes its answer.
+#[test]
+fn below_the_floor_ctrl_d_says_a_question_waits() {
+    use ratatui::{Terminal, backend::TestBackend};
+    let notice = |app: &mut App| {
+        let mut terminal = Terminal::new(TestBackend::new(60, 2)).unwrap();
+        terminal.draw(|f| app.render(f)).unwrap();
+        let buffer = terminal.backend().buffer().clone();
+        (0..60).map(|x| buffer[(x, 0)].symbol()).collect::<String>()
+    };
+    with_mount(true, |app, _| {
+        app.handle_resize(60, 2);
+        assert_eq!(notice(app).trim_end(), "spyc: window too small");
+        ctrl_d(app);
+        asks(app, "detach");
+        assert_eq!(
+            notice(app).trim_end(),
+            "spyc: window too small; enlarge it to answer"
+        );
+        press(app, KeyCode::Char('y'), KeyModifiers::NONE);
+        assert!(!app.runtime.handover_state.asked, "answered unseen");
+        app.handle_resize(80, 24);
+        press(app, KeyCode::Char('y'), KeyModifiers::NONE);
+        assert!(app.runtime.handover_state.asked);
+    });
+}
+
+/// A prompt already open, which only a terminal below the floor lets a `^d`
+/// past, isn't replaced: the detach is refused and says why.
+#[test]
+fn a_prompt_already_open_stays() {
+    with_mount(true, |app, _| {
+        app.state.mode = Mode::Prompting(Prompt::simple(PromptKind::LuaRunaway, "keep waiting?"));
+        app.handle_resize(60, 2);
+        ctrl_d(app);
+        assert_eq!(question(app).as_deref(), Some("keep waiting?"));
+        assert!(!app.runtime.handover_state.asked, "dropped unasked");
+        let flash = app.flash_text().unwrap_or_default();
+        assert!(
+            flash.contains("can't detach") && flash.contains("unwritten changes"),
+            "{flash}"
+        );
+    });
+}
