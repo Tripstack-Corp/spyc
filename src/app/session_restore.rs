@@ -277,7 +277,12 @@ impl App {
         crate::pause::at("restore.read");
         let claimed = match take::claimed(manifest, judged) {
             Ok(claimed) => claimed,
-            Err(saved_last) => return self.restore_saved_since(*saved_last),
+            Err(saved_last) => {
+                // The record saved last names the older one's jars too, and
+                // what the picker found there still counts (#2380).
+                let found = asked_first | &judged.asked(manifest);
+                return self.restore_saved_since(*saved_last, found);
+            }
         };
         let judged = &claimed.judged;
         // A session saved elsewhere comes back as a copy, as a running one's

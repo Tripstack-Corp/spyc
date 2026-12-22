@@ -374,10 +374,16 @@ impl App {
     /// the one a restore read (#1882), as a pick restores one: its own jars
     /// asked, off spyc's loop, whatever the older record's said, and claimed
     /// as any restore claims one. It waits as a take-over does
-    /// ([`Self::restore_taken_over`]).
-    pub(super) fn restore_saved_since(&mut self, manifest: Manifest) -> Vec<Effect> {
+    /// ([`Self::restore_taken_over`]). `found`, the jars the picker found
+    /// there, is kept for the look at which have gone since (#2380).
+    pub(super) fn restore_saved_since(
+        &mut self,
+        manifest: Manifest,
+        found: std::collections::HashSet<std::path::PathBuf>,
+    ) -> Vec<Effect> {
         let name = spyc_jar::clean::shown(&manifest.name, ROW_NAME_COLS);
         self.show_the_one_to_restore(&format!("{name} was saved again since"), manifest);
+        self.state.session_pick = Some((0, Some(found)));
         self.pick_session(0).unwrap_or_default()
     }
 

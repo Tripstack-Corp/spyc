@@ -3724,7 +3724,8 @@ one `link(2)` wins), and the winner reads the record again
 spyc runs, or can't be told to have gone. One saved since by a spyc that has
 gone, as a quit saves it, is restored instead of the record read: its own jars
 asked, and claimed in its turn. What the picker read, and what its jars said,
-are then of an older session, whose tabs may be fewer. The loser restores a copy
+are then of an older session, whose tabs may be fewer; which jars its picker
+found there is kept, to name the programs ended since (#2380). The loser restores a copy
 (`Taken::Claimed`), which starts no tab's own program, and names the spyc that
 took the session. A claim stays while its spyc lives, so a restore
 that read the record before that spyc's first save of it is refused too; a
