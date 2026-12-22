@@ -503,6 +503,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     mod cancelled;
+    mod given_up_initialize;
     mod late_initialize;
     mod lost_calls;
 
