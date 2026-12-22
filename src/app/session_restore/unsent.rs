@@ -14,6 +14,7 @@ use super::super::state::restore::DeferredTab;
 use super::super::{App, Pane, PaneTabs, TabEntry, TabInfo};
 use super::shell_tab::CopyOf;
 use crate::agent::{RestorePlan, ResumeAction};
+use crate::pane::earlier::Earlier;
 use crate::state::sessions::SavedTab;
 
 /// How a restore brings a saved tab back.
@@ -55,8 +56,12 @@ impl App {
             ComesBack::ByItsPlan
         } else if self.in_its_jar(tab) || self.ran_on_without_its_jar(tab) {
             ComesBack::FromItsJar
-        } else {
+        } else if Earlier::of_saved(tab).shown_ended().is_ok() {
             ComesBack::Unstarted
+        } else {
+            // Its start refuses too, while the program may still run, and
+            // keeps what the record knows of it, so `^a R` does as well.
+            ComesBack::ByItsPlan
         }
     }
 
@@ -98,7 +103,12 @@ impl App {
         );
         let stand_in = crate::pane::jar::ended(why, crate::pane::jar::Lost::Unstarted, size);
         let pane = match Pane::standing_in(stand_in, false, size, self.make_pane_wake()) {
-            Ok(pane) => pane,
+            // Known to have run nothing from the start: a save taken before
+            // the loop reads its end would say its program may still run.
+            Ok(mut pane) => {
+                pane.try_harvest_exit_status();
+                pane
+            }
             Err(e) => {
                 self.state.flash_error(format!("pane spawn failed: {e:#}"));
                 return false;

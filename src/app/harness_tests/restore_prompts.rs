@@ -166,6 +166,7 @@ fn a_tab_only_taken_back_starts_nothing_once_its_jar_has_gone() {
         let command = fake_agent(dir.path(), "claude").display().to_string();
         let mut saved = agent_tab(dir.path(), "claude", &format!("{command} \"fix it\""));
         saved.pane_id = "gone".into();
+        saved.program_state = crate::state::sessions::SavedProgramState::Ended;
         saved.jar_socket = Some(dir.path().join("spyc").join("jars").join("gone.sock"));
         for jars in [true, false] {
             let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
@@ -186,6 +187,41 @@ fn a_tab_only_taken_back_starts_nothing_once_its_jar_has_gone() {
             }
             assert!(!dir.path().join("claude.argv").exists());
         }
+        // The same record is started by an ordinary restore.
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        assert!(app.spawn_pane_tab(
+            &saved.command,
+            dir.path(),
+            TabSlot::Append,
+            None,
+            Some(&saved),
+            None
+        ));
+        land(&mut app);
+        assert_eq!(agent_argv(dir.path(), "claude"), ["fix it"]);
+        end(&mut app);
+    });
+}
+
+/// A record that says its program may still run, naming nothing spyc can look
+/// for, keeps saying so: neither the restore nor `^a R` starts a second one.
+#[test]
+fn a_tab_whose_program_may_still_run_isnt_only_held_for_its_prompt() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let program = fake_agent(&dir, "claude").display().to_string();
+        let mut saved = agent_tab(&dir, "claude", &format!("{program} \"fix the tests\""));
+        saved.program_state = crate::state::sessions::SavedProgramState::Running;
+        let mut app = App::test_app(dir.clone());
+        app.restore_session(&session_of(&[saved]));
+        assert!(unstarted(&mut app, 0), "the restore started it");
+        app.restart_tab_now(0);
+        assert!(unstarted(&mut app, 0), "^a R started it");
+        assert!(
+            tabs(&mut app).active().earlier().shown_ended().is_err(),
+            "the tab forgot that its program may run"
+        );
     });
 }
 
