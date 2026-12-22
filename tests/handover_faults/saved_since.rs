@@ -76,9 +76,10 @@ fn read_while_running(world: &World, jars: bool) -> Read {
     let saved = |m: &Saved| {
         m.pid == Some(owner.pid()) && m.held == TABS && m.jars.len() == if jars { TABS } else { 0 }
     };
+    let whole = |m: &Saved| saved(m) && codex_home_saved(&session_file(world, &m.name));
     eventually(
-        "premise: the session is saved, its programs running",
-        || world.saved().iter().any(saved) && world.starts().len() == TABS,
+        "premise: the session is saved whole, its programs running",
+        || world.saved().iter().any(whole) && world.starts().len() == TABS,
         || format!("{:?}; {}", world.saved(), owner.tail()),
     );
     let name = world.saved().into_iter().find(saved).unwrap().name;
@@ -102,6 +103,16 @@ fn read_while_running(world: &World, jars: bool) -> Read {
         picker,
         number,
     }
+}
+
+/// Whether the session in `file` says which home its codex runs in, which a
+/// spyc learns as that tab's start lands. A codex tab saved before then
+/// isn't restored: `the saved Codex home was not captured`.
+fn codex_home_saved(file: &Path) -> bool {
+    let record: serde_json::Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    let tabs = record["projects"][0]["tabs"].as_array().unwrap();
+    let mut codex = tabs.iter().filter(|t| t["agent_kind"] == "codex");
+    codex.next().is_some_and(|t| t["codex_home"].is_string())
 }
 
 /// Make the session in `file` one saved a minute earlier, so that its spyc's
@@ -261,8 +272,9 @@ fn of_two_picks_after_its_spyc_quit_one_takes_the_session() {
     eventually(
         "the other -r spyc lists the session running",
         || {
-            number = picker_number(&x.text(), &read.name);
-            picker_status(&x.text(), &read.name).starts_with("running")
+            let text = x.text();
+            number = picker_number(&text, &read.name);
+            number.is_some() && picker_status(&text, &read.name).starts_with("running")
         },
         || x.tail(),
     );
