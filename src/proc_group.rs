@@ -38,6 +38,8 @@ pub mod table;
 pub use exact::{Exact, same as exact_same};
 #[cfg(test)]
 pub mod exact_tests;
+#[cfg(test)]
+mod zombie_tests;
 
 /// One process in a group.
 #[derive(Debug, Clone, PartialEq, Eq)]

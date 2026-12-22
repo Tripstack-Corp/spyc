@@ -829,6 +829,9 @@ mod module_doc_guard;
 mod pid_guard;
 
 #[cfg(test)]
+mod running_guard;
+
+#[cfg(test)]
 mod test_program_guard;
 
 #[cfg(test)]
