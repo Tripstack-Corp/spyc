@@ -82,6 +82,42 @@ impl AgentProfile for ClaudeProfile {
             },
         }
     }
+    /// `-p` and `--print` answer once. A variadic option's second value
+    /// (`--add-dir a b`) reads as a prompt, which holds the tab.
+    fn gives_a_prompt(&self, cmd: &str) -> bool {
+        use super::codex_command::{Takes, gives_a_prompt};
+        gives_a_prompt(cmd, |option| match option {
+            "-p" | "--print" => Some(Takes::OneShot),
+            "--model"
+            | "--fallback-model"
+            | "--session-id"
+            | "--permission-mode"
+            | "--permission-prompt-tool"
+            | "--settings"
+            | "--setting-sources"
+            | "--system-prompt"
+            | "--system-prompt-file"
+            | "--append-system-prompt"
+            | "--append-system-prompt-file"
+            | "--output-format"
+            | "--input-format"
+            | "--agent"
+            | "--agents"
+            | "--add-dir"
+            | "--mcp-config"
+            | "--plugin-dir"
+            | "--allowedTools"
+            | "--allowed-tools"
+            | "--disallowedTools"
+            | "--disallowed-tools"
+            | "--tools"
+            | "--max-turns"
+            | "--max-budget-usd"
+            | "--json-schema"
+            | "--betas" => Some(Takes::Value),
+            _ => None,
+        })
+    }
     fn fork_mode(&self) -> ForkMode {
         ForkMode::Branch(|cmd, sid| Ok(resume::claude_fork_command(cmd, sid)))
     }

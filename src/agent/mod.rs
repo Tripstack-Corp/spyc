@@ -229,6 +229,14 @@ pub trait AgentProfile: Sync {
         }
     }
 
+    /// RESTORE: whether `cmd`, as a fresh start runs it, gives the agent a
+    /// prompt or runs it once, or spyc can't tell it doesn't, so a copy of a
+    /// session still running here holds its tab. Default: any word that
+    /// isn't an option ([`codex_command::gives_a_prompt`]).
+    fn gives_a_prompt(&self, cmd: &str) -> bool {
+        codex_command::gives_a_prompt(cmd, |_| None)
+    }
+
     /// FORK: how `^a F` branches this agent's conversation. Default: it can't.
     fn fork_mode(&self) -> ForkMode {
         ForkMode::Unsupported
@@ -622,6 +630,11 @@ impl AgentProfile for CodexProfile {
             },
         }
     }
+    /// Codex's own test: a command its restore can't rebuild, a prompt or
+    /// `codex exec` among them, which that restore keeps unopened anyway.
+    fn gives_a_prompt(&self, cmd: &str) -> bool {
+        codex_command::baseline(cmd).is_err()
+    }
     fn fork_mode(&self) -> ForkMode {
         ForkMode::Branch(resume::codex_fork_command)
     }
@@ -766,6 +779,14 @@ impl AgentProfile for AgyProfile {
             resume: ResumeAction::None,
         }
     }
+    fn gives_a_prompt(&self, cmd: &str) -> bool {
+        use codex_command::Takes;
+        codex_command::gives_a_prompt(cmd, |option| match option {
+            "-p" | "--print" => Some(Takes::OneShot),
+            "-m" | "--mode" | "--model" | "--conversation" => Some(Takes::Value),
+            _ => None,
+        })
+    }
     fn resolve_short_id(
         &self,
         cwd: &Path,
@@ -898,6 +919,14 @@ impl AgentProfile for ZotProfile {
             command: format!("{} --continue", command_without_zot_resume(cmd)),
             resume: ResumeAction::None,
         }
+    }
+    fn gives_a_prompt(&self, cmd: &str) -> bool {
+        use codex_command::Takes;
+        codex_command::gives_a_prompt(cmd, |option| match option {
+            "-p" | "--print" => Some(Takes::OneShot),
+            "--model" | "--session" => Some(Takes::Value),
+            _ => None,
+        })
     }
     // No transcript / short-id / save-target yet: zot's session-file
     // layout (`<cwd-hash>` scheme) and JSONL schema need a real session
