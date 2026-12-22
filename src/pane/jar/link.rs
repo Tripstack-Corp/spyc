@@ -214,11 +214,12 @@ impl ReplayGate {
 }
 
 impl Link {
-    /// Keep the jar's answer to an upgrade, and wake its waiter. A lost
-    /// connection answers only an upgrade not answered yet.
-    fn answer_upgrade(&self, answer: super::UpgradeAnswer) {
+    /// Keep the jar's answer to an upgrade, and wake its waiter. The
+    /// connection's end answers only an upgrade not answered yet.
+    pub(super) fn answer_upgrade(&self, answer: super::UpgradeAnswer) {
+        use super::UpgradeAnswer::{Ended, Lost};
         let mut kept = self.upgrade.lock().unwrap_or_else(PoisonError::into_inner);
-        if kept.is_none() || answer != super::UpgradeAnswer::Lost {
+        if kept.is_none() || !matches!(answer, Lost | Ended) {
             *kept = Some(answer);
         }
         drop(kept);
@@ -303,6 +304,12 @@ impl Link {
         if let Some(wake) = notice {
             wake();
         }
+    }
+
+    /// Whether the connection has its exit: the program's, or its own end.
+    pub(super) fn has_ended(&self) -> bool {
+        let exit = self.exit.lock().unwrap_or_else(PoisonError::into_inner);
+        exit.is_some()
     }
 
     fn set_exit(&self, status: ExitStatus) {
@@ -457,6 +464,7 @@ pub(super) fn read_frames(
             Ok(_) => {}
             Err(e) => {
                 connection_lost(&e, link, bytes, socket);
+                link.answer_upgrade(super::UpgradeAnswer::Lost);
                 break;
             }
         }
@@ -464,7 +472,7 @@ pub(super) fn read_frames(
     // Every way out above has an exit, but one that ended the loop without
     // one still mustn't leave a `wait` hanging.
     link.set_exit(ExitStatus::with_signal(Lost::Gone.label()));
-    link.answer_upgrade(super::UpgradeAnswer::Lost);
+    link.answer_upgrade(super::UpgradeAnswer::Ended);
 }
 
 /// The connection lost with `e`: the exit labels the tab `[detached]` while

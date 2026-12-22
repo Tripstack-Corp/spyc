@@ -1,11 +1,14 @@
-//! Upgrades of real jars, one of them stopped (`SIGSTOP`) and so answering
-//! nothing (#1962): the wait for it ends, the other tabs' jars are upgraded in
-//! turn, and the stopped one, continued, takes the upgrade it was asked for.
+//! Upgrades of real jars, the first asked giving no answer (#1962). One stopped
+//! (`SIGSTOP`) runs its old build: the other tabs' jars are asked in turn, and
+//! its own answer, a refusal too, is said once it is continued. One whose new
+//! binary hangs, or ends, after the `exec` (#2483) is the only one it happens
+//! to: no other is asked, unless the hung one answers after all.
 
 use super::super::jar_upgrades::{JarUpgrades, Looked};
 use super::super::run::RunCtx;
 use super::jar_start::{built_jar, eventually, jar_app, land, short_dir, shows, tabs};
 use super::*;
+use crate::pane::jar::image::Runs;
 use crate::pane::jar::{UPGRADE_WAIT, UpgradeAnswer};
 use rustix::process::{Pid, Signal, kill_process};
 use std::path::{Path, PathBuf};
@@ -16,19 +19,40 @@ const SHORT: Duration = Duration::from_secs(1);
 /// Past every pause before a busy jar may be asked again.
 const PAST_ANY_PAUSE: Duration = Duration::from_mins(10);
 
-/// An entry `name` of the jar store at `root`, holding this build's jar: a
-/// jar names the entry it runs from as its build.
-fn entry(root: &Path, name: &str) -> PathBuf {
+/// An entry `name` of the jar store at `root`, its file made by `fill`.
+fn entry_of(root: &Path, name: &str, fill: impl FnOnce(&Path)) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let dir = root.join(name);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(root.join(spyc_jar::store::MARKER), "").unwrap();
     let file = dir.join(spyc_jar::store::ENTRY_FILE);
-    crate::fork_lock::copy_program(built_jar(), &file).unwrap();
+    fill(&file);
     for path in [root, &dir, &file] {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
     file
+}
+
+/// An entry `name` of the jar store at `root`, holding this build's jar: a
+/// jar names the entry it runs from as its build.
+fn entry(root: &Path, name: &str) -> PathBuf {
+    entry_of(root, name, |file| {
+        crate::fork_lock::copy_program(built_jar(), file).unwrap();
+    })
+}
+
+/// The new build's entry in `dir`'s store, a stand-in: asked to do `step`, it
+/// does `instead`; then, unless that ended it, and for every other step, it is
+/// this build's jar, run from an entry of the same name.
+fn stand_in(dir: &Path, step: &str, instead: &str) -> PathBuf {
+    let real = entry(&dir.join("real"), "new-build");
+    entry_of(&dir.join("store"), "new-build", |file| {
+        let body = format!(
+            "#!/bin/sh\ncase \"$1\" in {step}) {instead};; esac\nexec '{}' \"$@\"\n",
+            real.display()
+        );
+        crate::fork_lock::write_file(file, body).unwrap();
+    })
 }
 
 /// What the jar at `socket` says of itself under `key`, if it answers.
@@ -43,6 +67,24 @@ struct Stopped(Pid);
 impl Drop for Stopped {
     fn drop(&mut self) {
         let _ = kill_process(self.0, Signal::CONT);
+    }
+}
+
+/// The jar at `socket`, by the pid it names.
+fn jar_at(socket: &Path) -> Pid {
+    says(socket, "pid")
+        .and_then(|p| p.parse().ok())
+        .and_then(Pid::from_raw)
+        .expect("the jar names its pid")
+}
+
+/// A jar process that answers nothing, ended when this drops: its directory's
+/// sweep can't ask it to end.
+struct Hung(Pid);
+
+impl Drop for Hung {
+    fn drop(&mut self) {
+        let _ = kill_process(self.0, Signal::KILL);
     }
 }
 
@@ -61,17 +103,49 @@ fn open(app: &mut App, dir: &Path) -> (String, PathBuf) {
 /// and land what came of it: the tab's id and the look, or nothing when no
 /// jar is left to look at.
 fn next_look(app: &mut App, entry: &Path, wait: Duration) -> Option<(String, Looked)> {
+    begin(app, entry, wait).then(|| lands(app))
+}
+
+/// Begin a look at the next jar, if one may be looked at.
+fn begin(app: &mut App, entry: &Path, wait: Duration) -> bool {
     let mut ctx = RunCtx::for_test();
     let now = ctx.last_refresh + PAST_ANY_PAUSE;
-    if !app.look_at_next_jar(entry.to_path_buf(), wait, now, &mut ctx) {
-        return None;
-    }
+    app.look_at_next_jar(entry.to_path_buf(), wait, now, &mut ctx)
+}
+
+/// Land the next result of a look, one that landed behind it left for later.
+fn lands(app: &mut App) -> (String, Looked) {
     let results = &mut app.runtime.jar_upgrade_results;
-    results.wait_for_one();
-    let (id, label, looked) = results.drain().pop().expect("the look's result");
+    eventually("a look to land", || !results.is_empty());
+    let mut landed = results.drain().into_iter();
+    let (id, label, looked) = landed.next().expect("the look's result");
     results.land((id.clone(), label, looked.clone()));
     app.apply_jar_upgrades();
-    Some((id, looked))
+    landed.for_each(|later| app.runtime.jar_upgrade_results.land(later));
+    (id, looked)
+}
+
+/// Upgrade tab `id`'s jar, the next to be looked at, to `new-build`.
+fn upgrades(app: &mut App, new: &Path, id: &str) {
+    let mut patience = crate::patience::Patience::new("the other tab's jar to upgrade");
+    loop {
+        let (tab, looked) = next_look(app, new, UPGRADE_WAIT)
+            .expect("no other jar was asked once one didn't answer");
+        assert_eq!(tab, id, "the silent jar isn't asked again by this spyc");
+        match looked {
+            Looked::Upgraded(build) => {
+                assert_eq!(build, "new-build");
+                return;
+            }
+            // A loaded machine's answer: asked again, as the loop would.
+            Looked::Short(UpgradeAnswer::Busy(why)) => patience.tick(|| why.clone()),
+            other => panic!("the other tab's jar: {other:?}"),
+        }
+    }
+}
+
+fn flashed(app: &App) -> String {
+    app.flash_text().unwrap_or_default().to_string()
 }
 
 /// #1962: tab a's jar is stopped, so its answer doesn't come within the wait.
@@ -94,34 +168,17 @@ fn a_stopped_jar_stops_no_other_jars_upgrade_and_takes_its_own_once_continued() 
         );
         let program = says(&a_socket, "program_pid");
         assert!(program.is_some(), "premise: the jar names its program");
-        let jar = says(&a_socket, "pid")
-            .and_then(|p| p.parse().ok())
-            .and_then(Pid::from_raw)
-            .expect("the jar names its pid");
+        let jar = jar_at(&a_socket);
         kill_process(jar, Signal::STOP).unwrap();
         let stopped = Stopped(jar);
 
-        let silent = Looked::Short(UpgradeAnswer::NoAnswer);
+        let silent = Looked::Silent(Runs::Old);
         assert_eq!(
             next_look(&mut app, &new, SHORT),
             Some((a.clone(), silent)),
             "premise: the stopped jar is asked first, and doesn't answer"
         );
-        let mut patience = crate::patience::Patience::new("tab b's jar to upgrade");
-        loop {
-            let (id, looked) = next_look(&mut app, &new, UPGRADE_WAIT)
-                .expect("no other jar was asked once one didn't answer");
-            assert_eq!(id, b, "the silent jar isn't asked again by this spyc");
-            match looked {
-                Looked::Upgraded(build) => {
-                    assert_eq!(build, "new-build");
-                    break;
-                }
-                // A loaded machine's answer: asked again, as the loop would.
-                Looked::Short(UpgradeAnswer::Busy(why)) => patience.tick(|| why.clone()),
-                other => panic!("tab b's jar: {other:?}"),
-            }
-        }
+        upgrades(&mut app, &new, &b);
         assert_eq!(says(&b_socket, "build").as_deref(), Some("new-build"));
         assert_eq!(
             next_look(&mut app, &new, UPGRADE_WAIT),
@@ -130,9 +187,10 @@ fn a_stopped_jar_stops_no_other_jars_upgrade_and_takes_its_own_once_continued() 
         );
 
         drop(stopped);
-        eventually("the continued jar to take its upgrade", || {
-            says(&a_socket, "build").as_deref() == Some("new-build")
-        });
+        let upgraded = Looked::Upgraded("new-build".into());
+        assert_eq!(lands(&mut app), (a.clone(), upgraded), "its late answer");
+        assert!(flashed(&app).contains("its jar runs new-build now"));
+        assert_eq!(says(&a_socket, "build").as_deref(), Some("new-build"));
         assert_eq!(
             says(&a_socket, "program_pid"),
             program,
@@ -145,5 +203,111 @@ fn a_stopped_jar_stops_no_other_jars_upgrade_and_takes_its_own_once_continued() 
             Some((a, Looked::Current)),
             "the next spyc finds it upgraded"
         );
+    });
+}
+
+/// A refusal that comes once the wait has ended is said, and stops upgrades as
+/// one in time does: the next jar would meet the same binary.
+#[test]
+fn a_refusal_after_the_wait_is_said() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let old = entry(&dir.path().join("store"), "old-build");
+        let new = stand_in(dir.path(), "validate-handover", "exit 1");
+        let mut app = jar_app(dir.path(), old, crate::pane::jar::place::HOLD);
+        let (a, a_socket) = open(&mut app, dir.path());
+        open(&mut app, dir.path());
+        let jar = jar_at(&a_socket);
+        kill_process(jar, Signal::STOP).unwrap();
+        let stopped = Stopped(jar);
+        assert_eq!(
+            next_look(&mut app, &new, SHORT),
+            Some((a.clone(), Looked::Silent(Runs::Old))),
+            "premise: the stopped jar doesn't answer in time"
+        );
+        drop(stopped);
+        let (id, looked) = lands(&mut app);
+        assert!(
+            id == a && matches!(looked, Looked::Short(UpgradeAnswer::Refused(_))),
+            "{looked:?}"
+        );
+        let said = flashed(&app);
+        assert!(said.contains("jar upgrade stopped"), "{said}");
+        assert!(!begin(&mut app, &new, UPGRADE_WAIT), "no other is asked");
+    });
+}
+
+/// #1962's refuter: a new binary that passes its check and hangs once it is
+/// the jar's image takes one tab. No other jar is asked while that one says
+/// nothing; once it answers, the rest are.
+#[test]
+fn a_new_binary_that_hangs_after_the_exec_holds_the_other_jars_back_until_it_answers() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let (hung, go) = (dir.path().join("hung"), dir.path().join("go"));
+        let old = entry(&dir.path().join("store"), "old-build");
+        let new = stand_in(
+            dir.path(),
+            "resume-handover",
+            &format!(
+                ": > '{}'; while [ ! -e '{}' ]; do sleep 0.05; done",
+                hung.display(),
+                go.display()
+            ),
+        );
+        let mut app = jar_app(dir.path(), old, crate::pane::jar::place::HOLD);
+        let (a, a_socket) = open(&mut app, dir.path());
+        let (b, b_socket) = open(&mut app, dir.path());
+        let program = says(&a_socket, "program_pid");
+        let _hung = Hung(jar_at(&a_socket));
+
+        assert!(begin(&mut app, &new, UPGRADE_WAIT));
+        eventually("tab a's jar to hang as the new binary", || hung.exists());
+        let signals = tabs(&mut app).tabs()[0].pane.host.jar_signals();
+        signals.expect("a jarred tab").time_out_upgrade();
+        // The stand-in is a script: its image is the shell's, neither file.
+        assert_eq!(lands(&mut app), (a.clone(), Looked::Silent(Runs::Unknown)));
+        assert!(
+            !begin(&mut app, &new, UPGRADE_WAIT),
+            "another jar was asked to run the binary the first hangs in"
+        );
+        let said = flashed(&app);
+        assert!(said.contains("no other jar is asked"), "{said}");
+        assert_eq!(says(&b_socket, "build").as_deref(), Some("old-build"));
+
+        std::fs::write(&go, "").unwrap();
+        let upgraded = Looked::Upgraded("new-build".into());
+        assert_eq!(lands(&mut app), (a, upgraded), "it answers after all");
+        assert_eq!(
+            says(&a_socket, "program_pid"),
+            program,
+            "its program ran on"
+        );
+        upgrades(&mut app, &new, &b);
+    });
+}
+
+/// #2483: a new binary that ends once it is the jar's image takes one tab's
+/// program, not every idle tab's.
+#[test]
+fn a_new_binary_that_ends_after_the_exec_is_asked_of_no_other_jar() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let old = entry(&dir.path().join("store"), "old-build");
+        let new = stand_in(dir.path(), "resume-handover", "exit 9");
+        let mut app = jar_app(dir.path(), old, crate::pane::jar::place::HOLD);
+        let (a, _) = open(&mut app, dir.path());
+        let (_, b_socket) = open(&mut app, dir.path());
+        assert_eq!(
+            next_look(&mut app, &new, UPGRADE_WAIT),
+            Some((a, Looked::Lost(Runs::Unknown)))
+        );
+        assert!(
+            !begin(&mut app, &new, UPGRADE_WAIT),
+            "another jar was asked to run the binary that ended the first"
+        );
+        let said = flashed(&app);
+        assert!(said.contains("jar upgrade stopped"), "{said}");
+        assert_eq!(says(&b_socket, "build").as_deref(), Some("old-build"));
     });
 }
