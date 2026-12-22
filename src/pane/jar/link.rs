@@ -958,7 +958,9 @@ impl Watch {
 
     /// The program the restart was to end first and never saw end.
     pub fn unended(&self) -> Option<super::JarProcess> {
-        self.tab.upgrade().and_then(|tab| tab.unended.get().copied())
+        self.tab
+            .upgrade()
+            .and_then(|tab| tab.unended.get().copied())
     }
 
     /// The restored tab's save says a kill went to its program, its end

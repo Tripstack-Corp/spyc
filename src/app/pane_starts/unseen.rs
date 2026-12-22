@@ -747,7 +747,18 @@ mod tests {
         let last = super::LastJar::at(Some(socket), Some(jar));
         let e = super::left_unseen(None, false, last).expect_err("premise: nothing is named");
         assert!(e.to_string().contains("this tab's jar has gone"), "{e:#}");
-        let mut left = super::not_started(&e, Some(socket), None, false, false, false, (24, 80));
+        let mut left = super::not_started(
+            &e,
+            Some(socket),
+            None,
+            false,
+            super::Known {
+                told: false,
+                forgot: false,
+                named: false,
+            },
+            (24, 80),
+        );
         assert_eq!(left.process, Some(jar), "the jar the tab names");
         let exit = left.child.wait().expect("a stand-in's exit");
         assert_eq!(exit.signal(), Some(crate::pane::jar::Lost::Gone.label()));
