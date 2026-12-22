@@ -419,7 +419,9 @@ code (`make lint-linux` checks that before a push). `make test` runs on macOS to
 changes Rust code or a Cargo file: the jar's macOS-only paths are tested
 nowhere else in CI. Its check, `Tests macOS (make test)`, reports on every
 PR, as skipped on one that changes no Rust, so it can be required. All jobs must pass before merge. CI pins the toolchain via `rust-toolchain.toml`, so it matches your local
-`make check`.
+`make check`. The Linux tests run as parallel parts of `make test`
+(`make test-shard`), and `make test-shards-check` fails if a test is in none of
+them or in two.
 
 **The lint job also lints the workflows themselves** (`make lint-workflows`:
 actionlint, plus shellcheck over every `run:` block). Worth knowing why that

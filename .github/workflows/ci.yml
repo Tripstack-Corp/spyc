@@ -93,14 +93,16 @@ jobs:
           install -m 0755 /tmp/actionlint "$HOME/.cargo/bin/actionlint"
           make lint-workflows
 
-  test:
-    name: Tests (cargo test --all-targets)
+  # `make test` in parts, side by side: one after another they took over half an
+  # hour, and a PR waits for them before it merges.
+  test-part:
+    name: Tests, ${{ matrix.part }}
     runs-on: ubuntu-latest
-    # actions: read lets the fixture script tell a tag release.yml still
-    # publishes from one whose release is gone.
-    permissions:
-      contents: read
-      actions: read
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [guards, lib, programs]
     steps:
       - uses: actions/checkout@v7
       - name: Toolchain + C compiler
@@ -112,13 +114,30 @@ jobs:
       - name: zsh and OpenSSH
         run: sudo apt-get update -qq && sudo apt-get install -y -qq zsh openssh-server openssh-client
       - name: Tests
-        run: make test
+        run: make test-shard SHARD=${{ matrix.part }}
+
+  test-scripts:
+    name: Tests, scripts and released jars
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # actions: read lets the fixture script tell a tag release.yml still
+    # publishes from one whose release is gone.
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: Toolchain + C compiler
+        run: rustc --version && cc --version
+      - uses: Swatinem/rust-cache@v2
       # scripts/test_vt_sys_version.py compares crates/spyc-vt-sys with the
       # newest release tag, and the checkout fetched none.
       - name: Release tags
         run: git fetch --no-tags --depth=1 origin '+refs/tags/v*:refs/tags/v*'
       - name: Build-directory script tests
         run: make test-scripts
+      - name: The parts hold every test once
+        run: make test-shards-check
       # Every release's spyc and spyc-jar (3.0.0-rc.1 on, rcs included), Linux's
       # static musl build, fetched from its release and driven beside this
       # build: a released jar runs on under every later spyc, and a released
@@ -127,6 +146,24 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: make test-jar-compat
+
+  test:
+    # A REQUIRED STATUS CHECK by this `name`: see `lint`'s before a rename.
+    name: Tests (cargo test --all-targets)
+    # It stands for the parts. GitHub counts a skipped required check as passed,
+    # and a job whose `needs` failed is skipped: so it always runs, and passes
+    # only when every part succeeded.
+    if: always()
+    needs: [test-part, test-scripts]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every part succeeded
+        env:
+          PARTS: ${{ needs.test-part.result }}
+          SCRIPTS: ${{ needs.test-scripts.result }}
+        run: |
+          echo "parts: $PARTS; scripts and released jars: $SCRIPTS"
+          [ "$PARTS" = success ] && [ "$SCRIPTS" = success ]
 
   package:
     name: Package (cargo package --workspace)
