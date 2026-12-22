@@ -7,6 +7,8 @@
 #                           docs (the `docs` part) and the scripts': the
 #                           `changes` job says which, with scripts/docs_only.py
 #   - push to main (merge)→ lint ∥ test ∥ package ∥ coverage
+#   - version tag         → lint ∥ test ∥ package, called by release.yml, which
+#                           publishes nothing until they pass
 #   - macOS lint and links → macos.yml, when they can change
 #   - macOS tests          → macos-test.yml, when Rust or a Cargo file changes
 #   - feature push, no PR → no CI: start it by hand on the branch
@@ -21,6 +23,7 @@
 name: CI
 
 on:
+  workflow_call:
   push:
     branches: [main]
   pull_request:
