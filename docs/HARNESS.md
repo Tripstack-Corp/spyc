@@ -777,7 +777,7 @@ show them on another tab.
 
 Beyond the save on quit, spyc keeps a debounced crash-sufficient autosave —
 **2 seconds** after any tab/cwd/vsplit/geometry change
-(`AUTOSAVE_DEBOUNCE`, `src/app/session.rs`). A `SIGKILL` therefore loses at most
+(`AUTOSAVE_DEBOUNCE`, `src/app/session.rs`), written off the loop. A `SIGKILL` therefore loses at most
 that window, not everything since launch. It's armed only while dirty, so an
 idle spyc still does no work.
 

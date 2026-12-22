@@ -291,13 +291,19 @@ pub fn sessions_dir() -> Option<PathBuf> {
 /// Save `manifest` in its file, on disk before it returns, so neither a
 /// `SIGKILL` mid-write nor a power cut after it leaves an empty or short
 /// `<id>.json` (#2101): the crash-sufficiency the debounced autosave relies
-/// on. The autosave runs it on spyc's loop, at most once in its debounce.
+/// on, which saves on a worker so spyc's loop waits for no sync.
 #[track_caller]
 pub fn save_session(manifest: &Manifest) -> std::io::Result<()> {
     let Some(dir) = sessions_dir() else {
         return Ok(());
     };
-    save_in(&dir, manifest, crate::state::private::write_synced)?;
+    save_session_in(&dir, manifest)
+}
+
+/// [`save_session`] in `dir`, a [`sessions_dir`] a worker was handed.
+#[track_caller]
+pub fn save_session_in(dir: &std::path::Path, manifest: &Manifest) -> std::io::Result<()> {
+    save_in(dir, manifest, crate::state::private::write_synced)?;
     crate::handover_fault::wrote(crate::handover_fault::Wrote::Session);
     Ok(())
 }
@@ -308,9 +314,7 @@ pub fn save_session(manifest: &Manifest) -> std::io::Result<()> {
 pub fn save_session_durably(manifest: &Manifest) -> std::io::Result<()> {
     let dir = sessions_dir()
         .ok_or_else(|| std::io::Error::other("no state directory to save the session in"))?;
-    save_in(&dir, manifest, crate::state::private::write_synced)?;
-    crate::handover_fault::wrote(crate::handover_fault::Wrote::Session);
-    Ok(())
+    save_session_in(&dir, manifest)
 }
 
 fn save_in(

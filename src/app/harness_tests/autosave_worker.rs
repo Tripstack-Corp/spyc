@@ -37,5 +37,92 @@ fn the_loop_waits_for_no_sync_of_an_autosave() {
     with_something_to_save(|app| {
         let on_the_loop = steps_of(|| settle(app, &mut RunCtx::for_test()));
         assert_eq!(on_the_loop, [], "the loop itself wrote the session");
+        app.finish_autosave();
+        assert_eq!(saved(), "one");
+    });
+}
+
+/// The variable as the session on disk has it.
+fn saved() -> String {
+    let manifests = crate::state::sessions::load_manifests();
+    let session = manifests.iter().find(|m| m.id == ID).expect("a save");
+    let json = serde_json::to_value(session).unwrap();
+    json["projects"][0]["env"]["SPYC_AUTOSAVE_TEST"]
+        .as_str()
+        .expect("the variable, saved")
+        .to_string()
+}
+
+/// A save in place with an autosave in flight comes after it, whichever the
+/// disk would have finished first.
+#[test]
+fn a_save_in_place_waits_for_the_autosave_in_flight() {
+    let quit: fn(&mut App) = App::save_session;
+    let kept: fn(&mut App) = |app| assert!(app.autosave_now());
+    let released: fn(&mut App) = |app| {
+        app.save_released(crate::handover_fault::Point::DetachSaved)
+            .expect("a save");
+    };
+    for (what, save) in [
+        ("a quit's", quit),
+        ("a restore's", kept),
+        ("a handover's", released),
+    ] {
+        with_something_to_save(|app| {
+            settle(app, &mut RunCtx::for_test());
+            assert_eq!(app.runtime.autosaves.awaited(), 1, "premise: in flight");
+            set(app, "two");
+            save(app);
+            assert_eq!(
+                app.runtime.autosaves.awaited(),
+                0,
+                "{what} save didn't wait for the autosave before it"
+            );
+            assert_eq!(saved(), "two", "{what} save");
+        });
+    }
+}
+
+/// A quit with nothing left to save waits too: the autosave in flight may be
+/// making the very file that has to say so.
+#[test]
+fn a_quit_with_nothing_left_overwrites_the_autosave_in_flight() {
+    with_something_to_save(|app| {
+        settle(app, &mut RunCtx::for_test());
+        app.dispatch_command("unsetenv SPYC_AUTOSAVE_TEST");
+        assert!(
+            !app.state.active_project().env.has_saved(),
+            "premise: nothing to restore: {:?}",
+            app.flash_text()
+        );
+        app.save_session();
+        let manifests = crate::state::sessions::load_manifests();
+        let session = manifests.iter().find(|m| m.id == ID).expect("the session");
+        assert!(session.projects[0].env.is_empty(), "{:?}", session.projects);
+    });
+}
+
+/// A change due while an autosave is in flight waits for it, asking for no
+/// wake of its own meanwhile, and is saved once that one has landed.
+#[test]
+fn one_autosave_is_in_flight_at_a_time() {
+    with_something_to_save(|app| {
+        let mut ctx = RunCtx::for_test();
+        let slow = app
+            .runtime
+            .autosaves
+            .sender_awaited(app.loop_waker(Wake::Autosave));
+        settle(app, &mut ctx);
+        assert_eq!(app.runtime.autosaves.awaited(), 1, "a second one started");
+        assert!(app.runtime.autosave_due.is_some(), "the change was dropped");
+        assert!(
+            ctx.scheduler.next().is_none(),
+            "the loop would spin on a deadline that has passed"
+        );
+        let _ = slow.send(Err(std::io::Error::other("a full disk")));
+        app.apply_autosaves();
+        settle(app, &mut ctx);
+        app.finish_autosave();
+        assert_eq!(saved(), "one");
     });
 }

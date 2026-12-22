@@ -791,6 +791,7 @@ fn saved_by_the_loop(app: &mut App) {
     let at = app.view.started_at;
     app.settle_autosave(at, &mut ctx);
     app.settle_autosave(at + Duration::from_secs(3), &mut ctx);
+    app.finish_autosave();
 }
 
 /// R18: a tab's jar knows what it is, whose tab, in which project, so a
