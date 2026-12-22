@@ -54,7 +54,7 @@ signal-hook = "0.4"
 # forbids, made by sysinfo, which spyc already builds (`src/proc_cwd.rs`).
 # `libproc` reads neither there.
 [target.'cfg(target_os = "macos")'.dependencies]
-sysinfo = { version = "0.33", default-features = false, features = ["system"] }
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 
 [lints.rust]
 # The jar holds a live PTY for a program spyc no longer owns; `#![forbid]` in
