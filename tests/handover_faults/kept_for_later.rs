@@ -999,3 +999,104 @@ fn a_pick_of_a_running_row_names_what_ended_since_one_project_some() {
 fn a_pick_of_a_running_row_names_what_ended_since_two_projects_some() {
     a_pick_of_a_running_row_names_what_ended_since(true, false);
 }
+
+/// #2380, the refuter's `r10_2`: a program of a running spyc's session (A)
+/// ends, and A keeps its tab, so its saved session goes on naming the jar,
+/// which has gone. A `-r` spyc's picker (D) opens after that and marks the
+/// row `running`; then A is killed. With `another_since`, a spyc started
+/// then (C) ends the other program. D's pick restores the session whole, each
+/// ended tab started again, once, and names only what C ended: the program
+/// that ended before the picker opened is said as nothing.
+fn a_pick_of_a_running_row_whose_program_ended_before(another_since: bool) {
+    let _turn = Turn::take();
+    let world = World::new();
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let _ = std::process::Command::new(spyc)
+        .arg("--version")
+        .fork_output();
+    let (mut a, n) = plain(&world, spyc, ("ha", "alpha"), Runs::Tabs, None);
+    let _before = running(&world, &[(a.pid(), n)]);
+    let pid = a.pid();
+    let saved_by_a =
+        || (world.saved().into_iter()).find(|m| m.pid == Some(pid) && m.jars.len() == TABS);
+    let saved = saved_by_a().expect("premise: A's session names its jars");
+    let jars = saved.jars;
+    let programs: Vec<i32> = jars
+        .iter()
+        .map(|j| answered_pid(j, "program_pid"))
+        .collect();
+    signal(programs[0], rustix::process::Signal::KILL);
+    eventually(
+        "premise: the ended program's jar has gone",
+        || !jars[0].exists() && spyc_jar::lock::state(&jars[0]) != spyc_jar::lock::LockState::Held,
+        || a.tail(),
+    );
+    let (d, status, number) = spyc_r_row_in(&world, &saved.name, "hd");
+    assert!(
+        squeezed(&status).starts_with("running"),
+        "premise: the picker's row of A's session says running: {status:?}"
+    );
+    signal(pid, rustix::process::Signal::KILL);
+    let _ = a.exit();
+    assert_eq!(
+        saved_by_a().map(|m| m.jars).as_ref(),
+        Some(&jars),
+        "premise: A's session still names the jar of the program that ended"
+    );
+    eventually(
+        "premise: the crashed session's other jar has no owner",
+        || ownerless(&jars[1]),
+        String::new,
+    );
+    let gone = if another_since { &jars[..] } else { &jars[..1] };
+    if another_since {
+        let c = another_spyc(&world, "hc", "gamma");
+        ends_every_program(&world, &c, &jars[1..], &programs[1..]);
+    }
+    let before = world.starts().len();
+    let _ = pick(&world, &d, number, gone);
+    if !another_since {
+        wait_owned(&world, &jars[1..], d.pid());
+        program_held(&jars[1], programs[1]).unwrap_or_else(|why| panic!("D lost a jar: {why}"));
+    }
+    let mut line = None;
+    eventually(
+        "D notes what its pick restored",
+        || {
+            line = (noted_by(&world, d.pid()).into_iter())
+                .find(|l| l.contains("restored") && !l.contains("being restored"));
+            line.is_some()
+        },
+        || d.tail(),
+    );
+    let said = squeezed(&line.expect("found above"));
+    if another_since {
+        assert!(
+            said.contains("sessionrestored;sh(inalpha)endedafteritsjarwasasked,notbythisspyc"),
+            "D's pick doesn't name the one program C ended since its picker opened: {said}"
+        );
+    } else {
+        assert!(
+            said.contains("sessionrestored") && !said.contains("ended"),
+            "D's pick says a program ended that had gone before its picker opened: {said}"
+        );
+    }
+    assert!(!said.contains("acopy"), "D's pick is a copy: {said}");
+    assert_eq!(
+        world.starts().len(),
+        before + gone.len(),
+        "D starts each ended tab again, once: {:?}",
+        world.starts()
+    );
+}
+
+#[test]
+fn a_pick_of_a_running_row_says_nothing_of_a_program_ended_before_its_picker() {
+    a_pick_of_a_running_row_whose_program_ended_before(false);
+}
+
+#[test]
+fn a_pick_of_a_running_row_names_only_the_program_ended_since_its_picker() {
+    a_pick_of_a_running_row_whose_program_ended_before(true);
+}

@@ -326,4 +326,26 @@ mod tests {
         let (_, ended) = ended_since_asked(&manifest, &Judged::default(), &held.asked(&manifest));
         assert_eq!(ended, vec!["sh (in alpha)".to_owned()]);
     }
+
+    /// #2380, the refuter's `r9_3_pid_reused_before_picker`: a session's
+    /// spyc has gone, another process has its pid, and a jar still names it
+    /// as its owner. The picker found that jar on its way to the process,
+    /// which holds back nothing, so the pick acts on that verdict. The jar
+    /// gone by then is named as ended.
+    #[test]
+    fn a_jar_on_its_way_as_the_picker_asked_and_gone_by_the_pick_is_named_ended() {
+        let dir = tempfile::tempdir().expect("a directory for the jars");
+        let gone = dir.path().join("gone.sock");
+        let tab: SavedTab = serde_json::from_value(serde_json::json!({
+            "command": "sh", "label": "sh", "cwd": "/", "jar_socket": &gone
+        }))
+        .unwrap();
+        let manifest = Manifest::one_project(1, 0, "SAGE", "/work/alpha", vec![tab]);
+        let judged = Judged {
+            on_its_way: std::iter::once(gone).collect(),
+            ..Judged::default()
+        };
+        let (_, ended) = ended_since_asked(&manifest, &judged, &HashSet::new());
+        assert_eq!(ended, vec!["sh (in alpha)".to_owned()]);
+    }
 }
