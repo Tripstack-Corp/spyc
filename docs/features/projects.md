@@ -242,9 +242,10 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   or runs it once, `claude "fix the tests"` or `claude -p` say, since the
   original has sent that prompt already: the tab says the original runs
   here and that `^a R` sends the prompt again. A word spyc can't tell from
-  a prompt, one after an option it doesn't know, holds the tab too. An
-  agent with only options, `claude --model opus`, starts fresh with them. A copy of a
-  session saved on another machine (below)
+  a prompt holds the tab too: one after an option it doesn't know, or after
+  one whose value is optional, `claude --debug api` say. An agent with only
+  options, `claude --model opus` or `claude --add-dir ../a ../b`, starts
+  fresh with them. A copy of a session saved on another machine (below)
   holds the agents you opened back as well. A session whose spyc died while it moved a project
   or tab out comes back without what moved, which the new session's spyc
   has. A `running` row is checked again when you pick it: if the spyc that

@@ -229,7 +229,7 @@ pub trait AgentProfile: Sync {
         }
     }
 
-    /// RESTORE: whether `cmd`, as a fresh start runs it, gives the agent a
+    /// RESTORE: whether `cmd`, as saved or started fresh, gives the agent a
     /// prompt or runs it once, or spyc can't tell it doesn't, so a copy of a
     /// session still running here holds its tab. Default: any word that
     /// isn't an option ([`codex_command::gives_a_prompt`]).

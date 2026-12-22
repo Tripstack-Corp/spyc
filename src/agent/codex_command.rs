@@ -254,6 +254,9 @@ fn parse(command: &str, strict: bool) -> Result<Invocation> {
 pub enum Takes {
     /// A value, the next word unless it is attached (`--model=x`, `-mx`).
     Value,
+    /// Every word up to the next that starts with `-` (`--add-dir a b`), or
+    /// the one attached to it.
+    Values,
     /// Nothing, and the agent answers one prompt and exits (`-p`).
     OneShot,
 }
@@ -262,7 +265,7 @@ pub enum Takes {
 /// runs it once, or has a word spyc can't tell from a prompt: a word that is
 /// no option or an option's value, any word after `--`, a one-shot option,
 /// or a line these words can't read. `option` names the agent's options
-/// that take a value or run it once; any other takes nothing, so a bare
+/// that take values or run it once; any other takes nothing, so a bare
 /// word after it counts. Leading assignments and the program are skipped.
 pub fn gives_a_prompt(command: &str, option: fn(&str) -> Option<Takes>) -> bool {
     let Ok(tokens) = words(command) else {
@@ -287,6 +290,10 @@ pub fn gives_a_prompt(command: &str, option: fn(&str) -> Option<Takes>) -> bool 
             // A value that reads as an option is read as one.
             Some(Takes::Value) if !attached => {
                 rest.next_if(|next| !next.value.starts_with('-'));
+            }
+            // The word after an attached value is none of the option's.
+            Some(Takes::Values) if !attached => {
+                while rest.next_if(|next| !next.value.starts_with('-')).is_some() {}
             }
             _ => {}
         }

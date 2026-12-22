@@ -82,13 +82,26 @@ impl AgentProfile for ClaudeProfile {
             },
         }
     }
-    /// `-p` and `--print` answer once. A variadic option's second value
-    /// (`--add-dir a b`) reads as a prompt, which holds the tab.
+    /// `-p` and `--print` answer once. The options `claude --help` shows as
+    /// `<x...>` take every word up to the next option; one it shows as
+    /// `[x]` (`--debug`) isn't listed, so a word after it holds the tab, but
+    /// for `--resume`, whose id a fresh start drops.
     fn gives_a_prompt(&self, cmd: &str) -> bool {
         use super::codex_command::{Takes, gives_a_prompt};
         gives_a_prompt(cmd, |option| match option {
             "-p" | "--print" => Some(Takes::OneShot),
+            "--add-dir"
+            | "--allowedTools"
+            | "--allowed-tools"
+            | "--disallowedTools"
+            | "--disallowed-tools"
+            | "--betas"
+            | "--file"
+            | "--mcp-config"
+            | "--tools" => Some(Takes::Values),
             "--model"
+            | "--resume"
+            | "-r"
             | "--fallback-model"
             | "--session-id"
             | "--permission-mode"
@@ -103,18 +116,11 @@ impl AgentProfile for ClaudeProfile {
             | "--input-format"
             | "--agent"
             | "--agents"
-            | "--add-dir"
-            | "--mcp-config"
             | "--plugin-dir"
-            | "--allowedTools"
-            | "--allowed-tools"
-            | "--disallowedTools"
-            | "--disallowed-tools"
-            | "--tools"
+            | "--plugin-url"
             | "--max-turns"
             | "--max-budget-usd"
-            | "--json-schema"
-            | "--betas" => Some(Takes::Value),
+            | "--json-schema" => Some(Takes::Value),
             _ => None,
         })
     }
