@@ -631,7 +631,7 @@ pub fn spawn(
     if spec.retake {
         return Err(no_jar_to_take(spec));
     }
-    let socket = place.socket(&spec.name);
+    let socket = place.bindable_socket(&spec.name)?;
     ending::clear_for_start(place, &socket, spec.watch.as_ref())?;
     set_last_record_aside(&socket, spec.watch.as_ref());
     if let Some(entry) = place.binary.parent()

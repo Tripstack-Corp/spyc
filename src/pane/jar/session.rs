@@ -237,17 +237,11 @@ use own_link::link;
 pub use own_link::link_own;
 
 /// The socket of session `name`'s own jar in `sessions`, when one can be
-/// bound there: `sun_path` holds at most 103 bytes of a path on macOS and 107
-/// on Linux, and a session whose socket is longer can't start its jar.
+/// bound there: a session whose socket is longer can't start its jar.
 pub fn socket_in(sessions: &Path, name: &str) -> anyhow::Result<PathBuf> {
     let socket = sessions.join(format!("{name}.sock"));
-    if std::os::unix::net::SocketAddr::from_pathname(&socket).is_err() {
-        anyhow::bail!(
-            "{name} is too long a session name here: its jar's socket, {}, would be {} bytes, \
-             longer than a socket's path can be",
-            socket.display(),
-            socket.as_os_str().len()
-        );
+    if let Some(long) = super::place::too_long(&socket) {
+        anyhow::bail!("{name} is too long a session name here: {long}");
     }
     Ok(socket)
 }
