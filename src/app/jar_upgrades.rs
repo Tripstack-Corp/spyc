@@ -9,8 +9,12 @@
 //! background work), one still starting, or one another spyc owns (only a tab
 //! this spyc holds is looked at); never two at once. A busy refusal (no safe
 //! point in time) is asked again after a growing pause, a bounded number of
-//! times, then left for the next start. A rejected or failed upgrade stops
-//! upgrades for the session: the rest run on their build, as before.
+//! times, then left for the next start, the user told what each try was
+//! answered. A jar that gives no answer in time is left for the next start
+//! too, the user told, and the others are still asked: a clock bounds the
+//! wait for it, and concludes nothing about the binary (#1962). A rejected or
+//! failed upgrade stops upgrades for the session: the rest run on their build,
+//! as before.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -39,8 +43,8 @@ pub(super) struct JarUpgrades {
     in_flight: Option<String>,
     /// Tabs whose jar runs this build, or was given up on this session.
     settled: HashSet<String>,
-    /// Busy refusals so far, and when to ask again, by tab.
-    busy: HashMap<String, (usize, Instant)>,
+    /// What each busy refusal so far said, and when to ask again, by tab.
+    busy: HashMap<String, (Vec<String>, Instant)>,
     /// Why upgrades stopped this session.
     stopped: Option<String>,
     /// The store's fallback to the `spyc-jar` beside spyc has been said.
@@ -250,22 +254,35 @@ impl App {
                 true
             }
             Looked::Short(UpgradeAnswer::Busy(why)) => {
-                let tries = ups.busy.get(&id).map_or(0, |(n, _)| *n);
-                if let Some(pause) = BUSY_RETRY.get(tries) {
-                    ups.busy.insert(id, (tries + 1, Instant::now() + *pause));
-                } else {
-                    crate::spyc_debug!("jar upgrade: {shown} stayed busy ({why}); next start");
-                    ups.busy.remove(&id);
-                    ups.settled.insert(id);
+                let mut tries = ups.busy.remove(&id).map_or_else(Vec::new, |(t, _)| t);
+                let pause = BUSY_RETRY.get(tries.len());
+                tries.push(why);
+                if let Some(pause) = pause {
+                    ups.busy.insert(id, (tries, Instant::now() + *pause));
+                    return false;
                 }
-                false
+                ups.settled.insert(id);
+                self.state.flash_info(format!(
+                    "{shown}: its jar stays on its build, busy {} times when asked to upgrade: {}; the next spyc asks it again",
+                    tries.len(),
+                    counted(&tries)
+                ));
+                true
+            }
+            // The wait has ended, not the jar: an answer that comes later
+            // still reaches its tab's connection.
+            Looked::Short(UpgradeAnswer::NoAnswer) => {
+                ups.busy.remove(&id);
+                ups.settled.insert(id);
+                self.state.flash_info(format!(
+                    "{shown}: its jar hasn't answered an upgrade in {} s; the next spyc asks it again",
+                    UPGRADE_WAIT.as_secs()
+                ));
+                true
             }
             Looked::Short(answer) => {
                 let why = match answer {
                     UpgradeAnswer::Refused(why) => why,
-                    UpgradeAnswer::NoAnswer => {
-                        format!("no answer within {} s", UPGRADE_WAIT.as_secs())
-                    }
                     other => format!("{other:?}"),
                 };
                 ups.stopped = Some(why.clone());
@@ -276,6 +293,27 @@ impl App {
             }
         }
     }
+}
+
+/// What a busy jar's tries were answered, for the user to read: each text
+/// once, in the order first heard, with how often when more than once. Texts
+/// are told apart only to be shown; nothing is decided from what one says.
+fn counted(tries: &[String]) -> String {
+    let mut heard: Vec<(&str, usize)> = Vec::new();
+    for text in tries {
+        match heard.iter_mut().find(|(t, _)| t == text) {
+            Some((_, n)) => *n += 1,
+            None => heard.push((text, 1)),
+        }
+    }
+    let shown: Vec<String> = heard
+        .into_iter()
+        .map(|(text, n)| match n {
+            1 => text.to_string(),
+            n => format!("{text} ({n} times)"),
+        })
+        .collect();
+    shown.join("; ")
 }
 
 /// On the worker: what the jar at `socket` runs; when not `build`, its
@@ -686,9 +724,9 @@ mod tests {
         let now = Instant::now();
         let mut ups = JarUpgrades::default();
         ups.busy
-            .insert("a".into(), (1, now + Duration::from_secs(10)));
+            .insert("a".into(), (vec![], now + Duration::from_secs(10)));
         ups.busy
-            .insert("b".into(), (1, now + Duration::from_secs(5)));
+            .insert("b".into(), (vec![], now + Duration::from_secs(5)));
         let tabs = [tab("a"), tab("b")];
         assert_eq!(
             choose(&tabs, &ups, now),
