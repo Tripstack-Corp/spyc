@@ -1102,6 +1102,12 @@ fn space_bang(app: &mut App) {
     app.handle_key(key('!')).unwrap();
 }
 
+/// The clock, read here for the times the tests hand to the code under test.
+/// Nothing is decided by it.
+pub(super) fn now() -> Instant {
+    Instant::now()
+}
+
 /// Project `id`'s tab `index` reports `status` at `at`, and the walk sees it.
 pub(super) fn report_at(
     app: &mut App,
@@ -1180,10 +1186,102 @@ fn space_bang_goes_to_an_unseen_done() {
         let (app, x, x_home) = (&mut t.app, t.x, t.x_home.clone());
         agent_tab_in(app, x, &x_home, "claude");
         app.make_active(t.y);
-        report_at(app, x, 0, AgentActivity::Done, Instant::now());
+        report_at(app, x, 0, AgentActivity::Done, now());
         space_bang(app);
         assert_eq!(where_now(app), (x, 0, true));
     });
+}
+
+/// The program in project `id`'s tab `index` reports `state` (OSC 7501) at
+/// `at`, and the walk sees it.
+pub(super) fn program_says(
+    app: &mut App,
+    id: state::ProjectId,
+    index: usize,
+    state: crate::pane::engine::ProgramState,
+    at: Instant,
+) {
+    use crate::pane::engine::{ProgramEvent, ProgramStatus};
+    edit_tab(app, id, index, |info| {
+        info.program.apply(&ProgramEvent::Status(ProgramStatus {
+            id: String::new(),
+            state,
+            blocked_on: None,
+            app: "build".into(),
+        }));
+    });
+    app.settle_agent_activity(at, &mut RunCtx::for_test());
+}
+
+/// A program that reported an error lights its project's chip red, so
+/// `Space !` goes to it: after an agent blocked on you, before an unseen
+/// done, and round again while its error stands.
+#[test]
+fn space_bang_goes_to_a_program_that_failed() {
+    with_two(|t| {
+        let (app, x, y, x_home, y_home) =
+            (&mut t.app, t.x, t.y, t.x_home.clone(), t.y_home.clone());
+        agent_tab_in(app, x, &x_home, "claude");
+        agent_tab_in(app, x, &x_home, "claude");
+        agent_tab_in(app, y, &y_home, "cat");
+        agent_tab_in(app, y, &y_home, "claude");
+        activate(app, x, 1);
+        activate(app, y, 0);
+        app.make_active(y);
+        let t0 = now();
+        let at = |secs| t0 + Duration::from_secs(secs);
+        let failed = crate::pane::engine::ProgramState::Error;
+        program_says(app, x, 0, failed, at(0));
+        assert!(app.someone_waits(), "the menu's row is live");
+        space_bang(app);
+        assert_eq!(where_now(app), (x, 0, true), "the only one waiting");
+
+        app.make_active(y);
+        activate(app, x, 1);
+        app.state.active_project_mut().focus = state::Focus::FileList;
+        app.view.attention_last = None;
+        report_at(app, y, 1, AgentActivity::Done, at(1));
+        report_at(app, x, 1, AgentActivity::Blocked, at(2));
+        let bang = |app: &mut App| {
+            app.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL))
+                .unwrap();
+            app.handle_key(key('!')).unwrap();
+            app.settle_agent_activity(at(3), &mut RunCtx::for_test());
+            where_now(app)
+        };
+        assert_eq!(bang(app), (x, 1, true), "the blocked agent");
+        assert_eq!(bang(app), (x, 0, true), "then the failed program");
+        assert_eq!(bang(app), (y, 1, true), "then the unseen done");
+        assert_eq!(bang(app), (x, 1, true), "and round to the top");
+    });
+}
+
+/// A `^z`-suspended tab shows 💤 and lights no chip, so `Space !` passes it
+/// over, blocked, failed or finished unseen, until it is resumed.
+#[test]
+fn space_bang_passes_over_a_suspended_agent() {
+    use crate::pane::engine::ProgramState;
+    let said: [fn(&mut App, state::ProjectId); 3] = [
+        |app, x| report_at(app, x, 0, AgentActivity::Blocked, now()),
+        |app, x| report_at(app, x, 0, AgentActivity::Done, now()),
+        |app, x| program_says(app, x, 0, ProgramState::Error, now()),
+    ];
+    for (case, say) in said.into_iter().enumerate() {
+        with_two(|t| {
+            let (app, x, x_home) = (&mut t.app, t.x, t.x_home.clone());
+            agent_tab_in(app, x, &x_home, "claude");
+            app.make_active(t.y);
+            say(app, x);
+            edit_tab(app, x, 0, |info| info.suspended = true);
+            assert!(!app.someone_waits(), "case {case}: the menu's row is live");
+            space_bang(app);
+            assert_eq!(app.state.active, t.y, "case {case}");
+            assert_eq!(app.flash_text(), Some("nothing needs you"), "case {case}");
+            edit_tab(app, x, 0, |info| info.suspended = false);
+            space_bang(app);
+            assert_eq!(where_now(app), (x, 0, true), "case {case}: resumed");
+        });
+    }
 }
 
 /// With nothing waiting, it says so and goes nowhere.
