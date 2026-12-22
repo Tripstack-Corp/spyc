@@ -402,7 +402,10 @@ one of its own panes; `spyc attach --force` attaches anyway. Your tabs reach the
 of the terminal attached now: after you attach from a new SSH login, an agent's `git push`
 uses that login's agent, though the program started under another. A tab spyc can't give its
 own way to the agent, as where the path would be too long for a socket's, gets a flash saying
-why and uses the agent spyc started with. Notifications and copies
+why and uses the agent spyc started with. spyc draws for the terminal attached now as well:
+images in the protocol it has, its [colour depth](../config/colour-depth.md), and titles,
+notifications and copies passed through tmux when, and only when, you attach from inside tmux.
+Notifications and copies
 (`yf`, `yd`, `yp`) go to the terminal attached now, as `[notify] desktop_via` and `[clipboard] via`
 route them: through it over SSH, and with none attached, to this machine's notifier.
 

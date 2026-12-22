@@ -5,6 +5,7 @@
 
 mod ask;
 mod image_probe;
+pub mod named;
 pub mod reply_strings;
 
 use std::io;
@@ -28,6 +29,7 @@ use ratatui::{Terminal, backend::CrosstermBackend};
 use crate::term_title;
 
 pub use ask::ask_at_start;
+pub use named::Named;
 
 pub type Tui = Terminal<CrosstermBackend<crate::term_out::TermOut>>;
 
@@ -263,15 +265,21 @@ fn mouse_mode_seq(capture: bool) -> String {
     s
 }
 
-/// Everything [`restore_terminal`] writes, precomputed at startup so the
-/// SIGTERM/SIGHUP handler can restore the terminal with one `write`.
+/// Everything [`restore_terminal`] writes, precomputed at startup, and as
+/// each terminal attaches, so the SIGTERM/SIGHUP handler can restore the
+/// terminal with one `write`: outside tmux, then in it.
 ///
 /// SPYC-TRAP(signal-teardown-precomputed): built here, never inside the
 /// handler. A signal handler may only call async-signal-safe functions, and
-/// building this calls into crossterm's formatting and reads `$TMUX` — neither
-/// is safe there. Nothing but `write` + `tcsetattr` + `_exit` may run in the
-/// handler itself.
-static RESTORE_SEQ: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+/// building this calls into crossterm's formatting and asks whether the
+/// terminal is tmux — neither is safe there. Nothing but `write` +
+/// `tcsetattr` + `_exit` may run in the handler itself.
+static RESTORE_SEQ: [std::sync::OnceLock<String>; 2] = [const { std::sync::OnceLock::new() }; 2];
+
+/// Which of [`RESTORE_SEQ`] is the terminal's: the second in tmux, whose
+/// title is popped through its passthrough. A session may go from one to the
+/// other (#1864).
+static RESTORE_IN_TMUX: AtomicBool = AtomicBool::new(false);
 
 /// The pre-raw-mode terminal settings, captured before `enable_raw_mode`.
 ///
@@ -375,7 +383,7 @@ extern "C" fn signal_noop(_: libc::c_int) {}
 /// defaults on — with `?1000h` still armed, so every pointer move and click
 /// emits escape garbage into the shell for the rest of the session.
 ///
-/// Async-signal-safe by construction: an atomic read, one `write` of a string built at startup
+/// Async-signal-safe by construction: two atomic reads, one `write` of a string built at startup
 /// to a descriptor that never waits (`RESTORE_OUT`), one `tcsetattr`, then `_exit`. No allocation, no locks, no stdio (`exit`
 /// would run atexit handlers and flush buffers — neither is safe here).
 extern "C" fn signal_terminate(sig: libc::c_int) {
@@ -388,7 +396,8 @@ extern "C" fn signal_terminate(sig: libc::c_int) {
     // async-signal-safe per POSIX. The statics are read-only by now; an
     // uninitialized one (signal before `setup_terminal`) just skips its step.
     unsafe {
-        if let Some(seq) = RESTORE_SEQ.get() {
+        let in_tmux = RESTORE_IN_TMUX.load(Ordering::SeqCst);
+        if let Some(seq) = RESTORE_SEQ[usize::from(in_tmux)].get() {
             // Best-effort: a partial or failed write can't be retried safely,
             // and we're about to exit regardless.
             let out = RESTORE_OUT
@@ -514,7 +523,9 @@ fn stash_restore() {
         // SAFETY: `tcgetattr` succeeded, so it filled `termios`.
         let _ = ORIGINAL_TERMIOS.set(unsafe { termios.assume_init() });
     }
-    let _ = RESTORE_SEQ.set(terminal_restore_seq());
+    let in_tmux = named::in_tmux();
+    let _ = RESTORE_SEQ[usize::from(in_tmux)].set(terminal_restore_seq());
+    RESTORE_IN_TMUX.store(in_tmux, Ordering::SeqCst);
     if RESTORE_OUT.get().is_none()
         && let Some(fd) = own_terminal()
     {
@@ -606,9 +617,18 @@ pub fn continued(terminal: &mut Tui) -> Result<()> {
 /// image protocol: set every mode again, probe it and repaint in full, as
 /// `setup_terminal` did for the first. Mouse reporting and key event types
 /// come back through their reconciles. The input reader must be parked, since
-/// the probe reads the terminal's replies. The image protocol it found is
-/// returned, `None` when the probe couldn't be written.
-pub fn reattach(terminal: &mut Tui) -> Result<Option<ratatui_image::picker::Picker>> {
+/// the probe reads the terminal's replies, and the terminal named
+/// (`named::attached`). The image protocol it found is returned, `None` when
+/// the probe couldn't be written, and what is known of its colours, asked for
+/// `cli`, the `--color` spyc was given.
+pub fn reattach(
+    terminal: &mut Tui,
+    cli: crate::config::ColorMode,
+) -> Result<(
+    Option<ratatui_image::picker::Picker>,
+    crate::ui::color_depth::Hints,
+)> {
+    stash_restore();
     record_mouse_capture(false);
     KEY_EVENT_TYPES_ON.store(false, Ordering::Relaxed);
     enable_raw_mode()?;
@@ -621,11 +641,11 @@ pub fn reattach(terminal: &mut Tui) -> Result<Option<ratatui_image::picker::Pick
         EnableAlternateScroll,
         HideMousePointer
     )?;
-    let picker = ask::on_attach();
+    let known = ask_at_start(true, cli);
     let _ = term_title::push();
     terminal.hide_cursor()?;
     force_full_repaint(terminal)?;
-    Ok(picker)
+    Ok(known)
 }
 
 pub fn restore_terminal(terminal: &mut Tui) -> Result<()> {

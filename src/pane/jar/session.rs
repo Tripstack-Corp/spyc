@@ -105,6 +105,21 @@ impl OwnJar {
         Some(kind == spyc_jar::attach::terminal_kind(true))
     }
 
+    /// Take the terminal attached now for the one spyc draws on
+    /// (`terminal::named`), as its `spyc attach` named it (#1864); one whose
+    /// client didn't is taken for the terminal spyc started in.
+    pub fn follow_terminal(&self) {
+        let client = super::place::describe(&self.socket)
+            .ok()
+            .and_then(|fields| {
+                let (_, pid) = fields.iter().find(|(k, _)| k == "owner_pid")?;
+                pid.parse().ok()
+            });
+        crate::terminal::named::attached(
+            client.and_then(|pid| terminal_file::terminal_named(&self.socket, pid)),
+        );
+    }
+
     /// Why the terminal attached last left, as the jar recorded it. `None`
     /// when the jar can't be asked or doesn't say: one built before it did,
     /// or one still ending a terminal spyc detached.
@@ -228,6 +243,7 @@ pub fn own_session() -> Option<PathBuf> {
 
 mod named;
 mod own_link;
+mod terminal_file;
 
 pub use named::{SpycNamed, goes_by, held_named, runs_spyc_named};
 #[cfg(test)]
@@ -235,6 +251,8 @@ use named::{ended_by, locks_named};
 #[cfg(test)]
 use own_link::link;
 pub use own_link::link_own;
+pub use terminal_file::name_terminal;
+pub(super) use terminal_file::sweep_terminals;
 
 /// The socket of session `name`'s own jar in `sessions`, when one can be
 /// bound there: `sun_path` holds at most 103 bytes of a path on macOS and 107
@@ -304,8 +322,9 @@ pub fn token_of(socket: &Path) -> Option<Vec<u8>> {
 /// Forget the token of the session whose jar is at `socket`, once its jar
 /// has ended or is ending (the 3.0 review, E7): it opens nothing any more,
 /// and a token kept for a name is what a socket planted under that name
-/// would collect.
+/// would collect. What its last terminal was goes with it.
 pub fn forget_token(socket: &Path) {
+    terminal_file::forget_terminal(socket);
     if let Ok(dir) = super::place::tokens_dir() {
         super::tokens::forget_in(&dir, socket);
     }

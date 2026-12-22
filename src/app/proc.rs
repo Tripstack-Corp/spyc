@@ -422,6 +422,7 @@ fn foreground_command(
     }
     cmd.args(args);
     spyc_jar::knobs::scrub(&mut cmd);
+    crate::terminal::named::give_colorterm(&mut cmd);
     cmd.envs(place.env.iter().map(|(k, v)| (k, v)));
     if let Some(dir) = place.cwd {
         cmd.current_dir(dir);
@@ -750,8 +751,16 @@ impl super::App {
         }
         self.runtime.attaches_seen = attaches;
         self.follow_attached_agent();
-        match foreground_exec.with_reader_parked(|| crate::terminal::reattach(terminal)) {
-            Ok(picker) => self.set_picker(picker),
+        if let Some(jar) = &self.runtime.own_jar {
+            jar.follow_terminal();
+        }
+        let cli = self.view.cli_color;
+        match foreground_exec.with_reader_parked(|| crate::terminal::reattach(terminal, cli)) {
+            Ok((picker, colour)) => {
+                self.set_picker(picker);
+                let config = self.state.active_project().config.layout.color_depth;
+                self.view.set_color_depth(colour.resolve(cli, config));
+            }
             Err(e) => self
                 .state
                 .flash_error(format!("the terminal that attached: {e:#}")),

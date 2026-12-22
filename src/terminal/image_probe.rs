@@ -22,7 +22,7 @@ use ratatui_image::picker::{Picker, ProtocolType};
 /// How long the probe waits on a terminal that answers nothing, DA1 included.
 pub const BACKSTOP: Duration = Duration::from_secs(2);
 
-/// What the environment says about the terminal, read by the caller.
+/// What names the terminal says about it (`named`), read by the caller.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Steer {
     /// Inside tmux: the queries go through its passthrough.
@@ -30,6 +30,8 @@ pub struct Steer {
     /// WezTerm or Konsole: kitty and sixel go unused, as `ratatui-image` has
     /// it, since neither draws them well.
     pub no_kitty_or_sixel: bool,
+    /// The protocol its name gives, for a terminal that answers for none.
+    pub otherwise: Option<ProtocolType>,
     /// Ask whether the terminal draws 24-bit colour: its terminfo's `RGB` or
     /// `Tc` (XTGETTCAP), and a 24-bit colour set and asked back from the pen
     /// (DECRQSS). Never asked through tmux.
@@ -327,7 +329,7 @@ fn is_private_csi(seq: &[u8], end: u8) -> bool {
 }
 
 /// The picker the answers describe, as `Picker::from_query_stdio` builds it: a
-/// protocol the terminal answered for, else one the environment names, at the
+/// protocol the terminal answered for, else the one its name gives, at the
 /// cell size it answered, else the one the window's size gives.
 fn picker(responses: &[Response], steer: Steer, window_cell: Option<FontSize>) -> Picker {
     let answered = if steer.no_kitty_or_sixel {
@@ -354,9 +356,11 @@ fn picker(responses: &[Response], steer: Steer, window_cell: Option<FontSize>) -
         reason = "its replacement, `from_query_stdio`, is the probe this module replaces"
     )]
     let mut picker = Picker::from_fontsize(cell);
-    if let Some(protocol) = answered {
-        picker.set_protocol_type(protocol);
-    }
+    picker.set_protocol_type(
+        answered
+            .or(steer.otherwise)
+            .unwrap_or(ProtocolType::Halfblocks),
+    );
     picker
 }
 
@@ -525,6 +529,7 @@ mod tests {
             tmux: true,
             no_kitty_or_sixel: true,
             truecolor: true,
+            ..Steer::default()
         });
         assert!(!q.contains("$q") && !q.contains("+q"), "{q:?}");
     }

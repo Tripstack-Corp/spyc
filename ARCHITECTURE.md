@@ -380,7 +380,7 @@ whole session down. This bit us through ratatui 0.30's `Terminal::clear()`
 replacement — `Terminal::resize()` to the current size has the same
 clear-and-full-repaint effect but takes the no-cursor-read branch. Any
 detection that *does* need a probe (the graphics-protocol query feeding
-`detect_image_picker`) runs **at startup, before the input reader spawns,
+`terminal::ask_at_start`) runs **at startup, before the input reader spawns,
 and on each attach, with the reader parked**, so nothing races it. Fixed 1.58.8.
 
 <!-- SPYC-TRAP: probe-reader-ends-with-probe -->
@@ -463,12 +463,31 @@ passthrough (the terminal
 outside tmux answers for a tmux that may not draw 24-bit), and asked inside
 GNU screen, which passes a DCS's text to its terminal as it stands and renders
 no 24-bit SGR; `$STY`, `$TMUX` or a `TERM` of `screen…` or `tmux…` skips
-them. The answer is read once, at startup, and `spyc attach` asks nothing:
-a terminal that attaches later keeps the depth the first one gave. The spyc
-a `^d` or `:detach project` starts in a session's own jar has no terminal
-to ask, so the spyc handing over passes its depth on as `COLORTERM=truecolor`
-in that jar's environment (`ui::color_depth::handed_on_env`); without it,
-an SSH login's session draws 256 from its first `^d` on.
+them. Each terminal that attaches to a session is asked again, and the depth
+resolved for it (#2234). The spyc a `^d` or `:detach project` starts in a
+session's own jar has no terminal to ask, so the spyc handing over passes its
+depth on as `COLORTERM=truecolor` in that jar's environment
+(`ui::color_depth::handed_on_env`), which stands for a terminal whose
+`spyc attach` doesn't say what it is.
+
+**A terminal that attaches is named by its own `spyc attach` (#1864).** The
+environment of a session's spyc is that of the terminal the session started
+in, so what it says of tmux, iTerm2's images and `COLORTERM` is wrong for the
+next one, and the queries alone can't tell: a terminal such as Alacritty
+claims `COLORTERM` and answers neither colour question, and iTerm2 answers for
+kitty images it paints badly. So `spyc attach` writes the few variables that
+name a terminal (`terminal::named`) to `session-terminals/<ADDRESS>` in
+spyc's state just before it attaches, under its pid, and spyc takes them on
+the attach (`terminal_file`), before it asks that terminal anything. It takes
+them only when that pid is the `owner_pid` the jar describes: what an earlier
+client left is never the terminal attached now. An older `spyc attach` leaves
+none, and spyc goes by its own environment then. It isn't sent to the jar: a
+pair a spyc reads back from a jar's description is part of version 1's frozen
+text (docs/JAR_PROTOCOL.md), and the jar needs none of this. Everything that
+asks what the terminal is asks `terminal::named`, never the environment: a
+`$TMUX` read elsewhere wraps for the first terminal's tmux with no error. A
+program spyc runs on the terminal gets its `COLORTERM`; a tab draws in spyc's
+own pane, and keeps the one spyc gives it.
 
 Distinct from that: `setup_terminal` / `resume_tui` emit a one-shot
 `Clear(ClearType::All)` (`\x1b[2J`) right after `EnterAlternateScreen`.

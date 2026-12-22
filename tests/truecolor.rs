@@ -380,10 +380,9 @@ fn colorterm_still_gives_truecolor() {
 }
 
 /// #2185 after `^d`: the spyc `^d` hands the session to runs in its own
-/// jar with no terminal to ask, and `spyc attach` asks nothing. A session
-/// whose terminal answered that it draws 24-bit colour is drawn in truecolor
-/// again once that terminal attaches, as an SSH login's `^d` and `spyc
-/// attach` have it.
+/// jar with no terminal to ask. A session whose terminal answered that it
+/// draws 24-bit colour is drawn in truecolor again once that terminal
+/// attaches, as an SSH login's `^d` and `spyc attach` have it.
 #[test]
 fn a_session_handed_over_by_ctrl_d_keeps_the_truecolor_its_terminal_answered() {
     let (_dir, root) = scratch();

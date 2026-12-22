@@ -22,8 +22,15 @@ impl App {
     }
 
     /// spyc runs in its own jar (S4): the session takes the name the jar's
-    /// session goes by, which `spyc attach` finds it by.
-    pub fn set_own_jar(&mut self, jar: Option<crate::pane::jar::session::OwnJar>) {
+    /// session goes by, which `spyc attach` finds it by. The colour depth is
+    /// resolved for each terminal that attaches, by `cli_color` as it was at
+    /// start.
+    pub fn set_own_jar(
+        &mut self,
+        jar: Option<crate::pane::jar::session::OwnJar>,
+        cli_color: crate::config::ColorMode,
+    ) {
+        self.view.cli_color = cli_color;
         if let Some(jar) = &jar {
             self.state.session_name = Some(jar.name().to_string());
         }
