@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use crate::pane::earlier::Earlier;
+use crate::pane::earlier::{Earlier, Forget};
 use crate::pane::jar;
 
 use super::super::Pane;
@@ -191,17 +191,13 @@ pub(super) fn refused_at(
     e: &anyhow::Error,
     socket: Option<&Path>,
     earlier: Earlier,
-    forget: &crate::pane::earlier::Forget,
+    forget: &Forget,
     size: (u16, u16),
     wake: crate::pane::PaneWake,
 ) -> anyhow::Result<Pane> {
-    let told = matches!(
-        earlier,
-        Earlier::Ran { told: true, .. }
-            | Earlier::Unknown { told: true, .. }
-            | Earlier::Starting { told: true }
-    );
-    let jarred = not_started(e, socket, None, false, forget.forgot(), told, size);
+    let told = earlier.told();
+    let next = Next::after(forget, Earlier::None);
+    let jarred = not_started(e, socket, None, false, next, told, size);
     let mut pane = Pane::standing_in(jarred, false, size, wake)?;
     pane.host.forget = forget.clone();
     pane.host.set_told_to_end(told);
@@ -218,7 +214,8 @@ pub(super) fn refused_beside(
     size: (u16, u16),
     wake: crate::pane::PaneWake,
 ) -> anyhow::Result<Pane> {
-    let jarred = not_started(e, Some(socket), None, false, false, facts.told_to_end, size);
+    let told = facts.told_to_end;
+    let jarred = not_started(e, Some(socket), None, false, Next::Starts, told, size);
     let mut pane = Pane::standing_in(jarred, false, size, wake)?;
     pane.host.set_told_to_end(facts.told_to_end);
     Ok(looking_on(pane, e))
@@ -382,10 +379,13 @@ pub(super) fn restored_beside_survivors(
 /// `process`; `retake` for a take-back). A kill gone to the tab's program
 /// outlives a start that failed, as the stand-in's restart saw, whatever
 /// stopped the start since (#1792, P7); what the start started, nothing
-/// named.
+/// named. One that failed before it looked for `earlier`, the program the
+/// tab had, or saw it end, leaves that for the next start to look for, and
+/// for a save to name (#2494).
 pub(super) fn failed_start(
     e: anyhow::Error,
     stand_in: &Pane,
+    earlier: Earlier,
     (socket, process, retake): (Option<&Path>, Option<jar::JarProcess>, bool),
     size: (u16, u16),
     wake: crate::pane::PaneWake,
@@ -400,19 +400,55 @@ pub(super) fn failed_start(
         }
         _ => e,
     };
+    let forget = &stand_in.host.forget;
+    let looked = !forget.untouched()
+        || e.downcast_ref::<jar::ToldToEnd>().is_some()
+        || e.downcast_ref::<UnseenEnd>().is_some();
+    let kept = if retake || looked {
+        Earlier::None
+    } else {
+        earlier
+    };
     let told = facts.told_to_end
+        || kept.told()
         || e.downcast_ref::<jar::ToldToEnd>().is_some()
         || e.downcast_ref::<UnseenEnd>().is_some_and(|u| u.told);
-    let forgot = stand_in.host.forget.forgot();
+    let next = Next::after(forget, kept);
     let mut pane = Pane::standing_in(
-        not_started(&e, socket, process, retake, forgot, told, size),
+        not_started(&e, socket, process, retake, next, told, size),
         false,
         size,
         wake,
     )?;
-    pane.host.forget = stand_in.host.forget.clone();
+    pane.host.forget = forget.clone();
     pane.host.set_told_to_end(told);
+    pane.host.keep_earlier(kept);
     Ok(looking_on(pane, &e))
+}
+
+/// What the next start in the place of one that failed does.
+#[derive(Clone, Copy)]
+enum Next {
+    /// Starts the tab: it had no program, or its end was seen.
+    Starts,
+    /// Looks for the program the tab had, which the failed start never did.
+    Looks,
+    /// Refuses: nothing names that program.
+    Refuses,
+    /// Refuses: the failed start ran, and nothing names what it started.
+    Forgot,
+}
+
+impl Next {
+    /// After the start `forget` is of, which left `kept` to look for.
+    fn after(forget: &Forget, kept: Earlier) -> Self {
+        match kept {
+            _ if forget.forgot() => Self::Forgot,
+            Earlier::None | Earlier::Ended => Self::Starts,
+            Earlier::Ran { .. } => Self::Looks,
+            Earlier::Unknown { .. } | Earlier::Starting { .. } => Self::Refuses,
+        }
+    }
 }
 
 /// The stand-in for a tab whose start failed with `e`, labelled by what
@@ -424,11 +460,11 @@ fn not_started(
     socket: Option<&Path>,
     process: Option<jar::JarProcess>,
     retake: bool,
-    forgot: bool,
+    next: Next,
     told: bool,
     size: (u16, u16),
 ) -> jar::Jarred {
-    not_started_at(e, socket, process, retake, forgot, told, size).or_process(process)
+    not_started_at(e, socket, process, retake, next, told, size).or_process(process)
 }
 
 /// [`not_started`]'s stand-in, naming no process; `told` once a kill went
@@ -438,7 +474,7 @@ fn not_started_at(
     socket: Option<&Path>,
     process: Option<jar::JarProcess>,
     retake: bool,
-    forgot: bool,
+    next: Next,
     told: bool,
     size: (u16, u16),
 ) -> jar::Jarred {
@@ -495,7 +531,7 @@ fn not_started_at(
             size,
         );
     }
-    let (why, lost) = ended_reading(e, retake, forgot);
+    let (why, lost) = ended_reading(e, retake, next);
     jar::ended(&why, lost, size)
 }
 
@@ -503,20 +539,28 @@ fn not_started_at(
 /// program, says, and how it's labelled. A take-back's (`retake`) names no
 /// program once it fails, so `^a R` refuses it (#1792) and it says so, never
 /// that `^a R` starts it again (#1934).
-fn ended_reading(e: &anyhow::Error, retake: bool, forgot: bool) -> (String, jar::Lost) {
+fn ended_reading(e: &anyhow::Error, retake: bool, next: Next) -> (String, jar::Lost) {
     // A jar spyc ended unwelcomed may have started the program (C11).
     let lost = if retake || e.downcast_ref::<jar::Unwelcomed>().is_some() {
         jar::Lost::Gone
     } else {
         jar::Lost::Unstarted
     };
-    let then = if retake {
-        "Nothing names its program now, so this tab can't be restarted: ^a x closes the tab."
-    } else if forgot {
-        "Nothing names what its start may have started, so this tab can't be restarted: ^a x \
-         closes the tab."
-    } else {
-        "^a R starts it again"
+    let then = match next {
+        _ if retake => {
+            "Nothing names its program now, so this tab can't be restarted: ^a x closes the tab."
+        }
+        Next::Starts => "^a R starts it again",
+        // Written once, so it names no pid (#2048).
+        Next::Looks => "^a R starts it again once the program this tab had has ended",
+        Next::Refuses => {
+            "Nothing names the program this tab had, so this tab can't be restarted: ^a x closes \
+             the tab."
+        }
+        Next::Forgot => {
+            "Nothing names what its start may have started, so this tab can't be restarted: ^a x \
+             closes the tab."
+        }
     };
     (format!("spyc: {e:#}\n\n{then}\n"), lost)
 }
@@ -537,7 +581,7 @@ mod tests {
                 ended,
             }
             .into();
-            let (why, lost) = super::ended_reading(&e, true, false);
+            let (why, lost) = super::ended_reading(&e, true, super::Next::Starts);
             assert_eq!(lost, Lost::Gone, "{why}");
             assert!(
                 why.contains("can't be restarted") && !why.contains("^a R starts it again"),
@@ -550,7 +594,7 @@ mod tests {
             );
         }
         let e = anyhow::anyhow!("no place for the tab's jar");
-        let (why, lost) = super::ended_reading(&e, false, false);
+        let (why, lost) = super::ended_reading(&e, false, super::Next::Starts);
         assert_eq!(lost, Lost::Unstarted, "{why}");
         assert!(why.contains("^a R starts it again"), "{why}");
     }

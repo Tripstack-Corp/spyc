@@ -11,7 +11,8 @@
 //! program spyc can't name, its end unseen, starts nothing. A start that goes
 //! ahead makes the tab forget its program first ([`Forget`]): only the
 //! start's welcome or its spawn's pid names the next one. One that refuses
-//! started nothing, so the tab looks for the same program again (#1910).
+//! started nothing, so the tab looks for the same program again (#1910), and
+//! so did one that failed before it looked (#2494).
 
 use std::path::{Path, PathBuf};
 
@@ -44,6 +45,16 @@ pub enum Earlier {
 }
 
 impl Earlier {
+    /// Whether a kill went to the program, its end unseen.
+    pub const fn told(self) -> bool {
+        matches!(
+            self,
+            Self::Ran { told: true, .. }
+                | Self::Unknown { told: true, .. }
+                | Self::Starting { told: true }
+        )
+    }
+
     /// Whether the program has ended, as it is now: [`Refused`] while what it
     /// left runs, or while nothing can tell.
     pub fn shown_ended(self) -> Result<(), Refused> {
@@ -205,6 +216,8 @@ pub struct Forget(std::sync::Arc<(std::sync::atomic::AtomicU8, std::sync::OnceLo
 const FORGOT: u8 = 1;
 /// A [`Forget`] once its start's spawn failed: no process was made.
 const NOTHING_RAN: u8 = 2;
+/// A [`Forget`] once its start saw the tab's program end.
+const SAW_ITS_END: u8 = 3;
 
 impl Forget {
     /// The tab forgets the program it had: it reads [`Earlier::Unknown`]
@@ -221,6 +234,22 @@ impl Forget {
         self.0
             .0
             .store(NOTHING_RAN, std::sync::atomic::Ordering::Release);
+    }
+
+    /// The start saw the program it replaces end, or found nothing of it left:
+    /// one that then fails leaves nothing for the next to look for.
+    pub fn saw_its_end(&self) {
+        self.0
+            .0
+            .store(SAW_ITS_END, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Whether the start neither saw the tab's program end nor found it
+    /// ended: failed so, it leaves that program for the next to look for
+    /// (#2494).
+    #[must_use]
+    pub fn untouched(&self) -> bool {
+        self.0.0.load(std::sync::atomic::Ordering::Acquire) == 0
     }
 
     /// Whether a start in the tab's place has run, and nothing names what
@@ -322,12 +351,7 @@ impl super::Pane {
     /// yet confirmed.
     pub fn program_state(&self) -> SavedProgramState {
         let earlier = self.earlier();
-        let told = matches!(
-            earlier,
-            Earlier::Ran { told: true, .. }
-                | Earlier::Unknown { told: true, .. }
-                | Earlier::Starting { told: true }
-        );
+        let told = earlier.told();
         match earlier {
             Earlier::Starting { .. } if told => SavedProgramState::StartingTold,
             Earlier::Starting { .. } => SavedProgramState::Starting,
@@ -372,13 +396,19 @@ impl super::Pane {
             return Earlier::None;
         }
         // A start refused beside this program, which it found running, or
-        // what it left: nothing has started in the tab's place since (#1910).
+        // what it left (#1910), or one that failed before it looked (#2494):
+        // nothing has started in the tab's place since.
         if let Some(program) = facts.looks_for() {
             return Earlier::Ran {
                 program,
                 told,
                 jarred: self.jar_socket().is_some(),
             };
+        }
+        // A start that failed before it looked, nothing naming the program it
+        // had to look for (#2494).
+        if let Some(unnamed) = facts.unnamed() {
+            return unnamed;
         }
         match lost {
             // A stand-in for a start that ran nothing.

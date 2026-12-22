@@ -389,8 +389,11 @@ back, still running, with what it printed meanwhile; a `!` capture that was runn
 the jars no spyc owns. A closed window or a dropped SSH link ends spyc
 quietly, with no crash report. A tab
 whose jar can't start says why and ends `[not started]`, and `^a R` starts
-it again; a jar that started and then failed before spyc reached it leaves a
-tab that can't be restarted, which `^a x` closes. So does a tab whose jar
+it again. If the program the tab had before may still run, as one restored
+from a tab without a jar can, `^a R` looks for it first: it starts nothing
+beside it and gives the `kill` that ends it, in a later session too, and it
+starts the tab once the program has ended. A jar that started and then
+failed before spyc reached it leaves a tab that can't be restarted, which `^a x` closes. So does a tab whose jar
 ended its lease and has gone by the time spyc takes it back: it reads
 `[jar lost]`, and nothing names its program any more. A program slow to start (macOS checking a new binary before its
 first run, a loaded machine) is waited for as long as its jar runs: after

@@ -24,6 +24,12 @@ impl PtyHost {
         self.jar_facts.keep_looking_for(program);
     }
 
+    /// This stand-in's start failed before it looked for `earlier`: the next
+    /// start in its place looks for it (#2494).
+    pub const fn keep_earlier(&mut self, earlier: crate::pane::earlier::Earlier) {
+        self.jar_facts.keep_earlier(earlier);
+    }
+
     /// A test's tab whose jar no process names: one whose take-back read no
     /// peer pid, or whose start couldn't read the jar's start time (#1825).
     #[cfg(test)]

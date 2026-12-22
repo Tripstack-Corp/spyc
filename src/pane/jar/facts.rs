@@ -4,9 +4,11 @@
 //! ([`JarFacts::spawned`]) names one, so nothing copies another tab's, or a
 //! record's, into a tab (`only_a_welcome_or_a_spawns_pid_names_a_tabs_program`).
 //! The program a start was refused beside is kept apart from it (#1910): the
-//! next start looks for it, and nothing says the tab runs it.
+//! next start looks for it, and nothing says the tab runs it. So is what a
+//! start that failed before it looked had to look for (#2494).
 
 use super::{JarProcess, Jarred};
+use crate::pane::earlier::Earlier;
 
 /// What a pane knows of its jar as a process (R4-1): which it is, and
 /// whether the tab is detached because it runs but couldn't be reached, so
@@ -19,8 +21,12 @@ pub struct JarFacts {
     /// looks for (`crate::pane::earlier`).
     program: Option<JarProcess>,
     /// The program a start in this tab's place was refused beside, found
-    /// running, or what it left, as the start refused (#1910).
+    /// running, or what it left, as the start refused (#1910), or failed
+    /// before it looked for (#2494).
     refused_beside: Option<JarProcess>,
+    /// What a start that failed before it looked had to look for, where
+    /// nothing names it: the next start refuses, as that one would have.
+    unnamed: Option<Earlier>,
     /// A restart told the program to end, and its end wasn't seen (#1792).
     pub told_to_end: bool,
 }
@@ -32,6 +38,7 @@ impl JarFacts {
         unreached: false,
         program: None,
         refused_beside: None,
+        unnamed: None,
         told_to_end: false,
     };
 
@@ -43,6 +50,7 @@ impl JarFacts {
             unreached: j.unreached,
             program: j.program,
             refused_beside: None,
+            unnamed: None,
             told_to_end: false,
         }
     }
@@ -62,7 +70,8 @@ impl JarFacts {
     }
 
     /// The program a start in the tab's place looks for: the one it runs, or
-    /// the one an earlier start was refused beside (#1910).
+    /// the one an earlier start was refused beside (#1910) or never got to
+    /// look for (#2494).
     pub const fn looks_for(&self) -> Option<JarProcess> {
         match self.program {
             Some(program) => Some(program),
@@ -73,5 +82,20 @@ impl JarFacts {
     /// A start in the tab's place was refused beside `program`.
     pub(in crate::pane) const fn keep_looking_for(&mut self, program: JarProcess) {
         self.refused_beside = Some(program);
+    }
+
+    /// What the tab had, where a start failed before it looked and nothing
+    /// names it.
+    pub const fn unnamed(&self) -> Option<Earlier> {
+        self.unnamed
+    }
+
+    /// A start in the tab's place failed before it looked for `earlier`.
+    pub(in crate::pane) const fn keep_earlier(&mut self, earlier: Earlier) {
+        match earlier {
+            Earlier::None | Earlier::Ended => {}
+            Earlier::Ran { program, .. } => self.keep_looking_for(program),
+            Earlier::Unknown { .. } | Earlier::Starting { .. } => self.unnamed = Some(earlier),
+        }
     }
 }

@@ -9,7 +9,8 @@
 //! `jar_facts`, and each call of those two constructors, is one of the
 //! welcome's or the spawn's; a write of `None` names nothing and isn't
 //! counted. The program a refused start keeps looking for (#1910) is set only
-//! where a look has just found it, or what it left, running. Read with `syn` from `guard_support::production_half`'s copy
+//! where a look has just found it, or what it left, running, or where a start
+//! failed before it looked (#2494). Read with `syn` from `guard_support::production_half`'s copy
 //! of each file.
 
 use std::collections::BTreeSet;
@@ -126,7 +127,7 @@ impl<'ast> Visit<'ast> for Writes {
             self.ran_nothing
                 .push((self.file.clone(), func, self.in_err_arm > 0));
         }
-        if m.method == "keep_looking_for" {
+        if m.method == "keep_looking_for" || m.method == "keep_earlier" {
             let func = self.func.last().cloned().unwrap_or_default();
             self.looked_for.insert((self.file.clone(), func));
         }
@@ -252,11 +253,15 @@ fn only_a_welcome_or_a_spawns_pid_names_a_tabs_program() {
         named_by, constructed,
         "what makes a tab's facts name a program: a welcome's stand-ins, or a spawn's pid"
     );
-    // Beside a survivor the look has just found, and nowhere else (#1910);
-    // `PtyHost`'s own hands it to its facts.
+    // Beside a survivor the look has just found (#1910), or in place of a
+    // start that never looked (#2494), and nowhere else; `PtyHost`'s own hand
+    // it to its facts.
     let looks: BTreeSet<(String, String)> = [
+        ("app/pane_starts/unseen.rs", "failed_start"),
         ("app/pane_starts/unseen.rs", "looking_on"),
         ("app/pane_starts/unseen.rs", "restored_beside_survivors"),
+        ("pane/jar/facts.rs", "keep_earlier"),
+        ("pane/pty_host/jarred.rs", "keep_earlier"),
         ("pane/pty_host/jarred.rs", "keep_looking_for"),
     ]
     .into_iter()
@@ -264,7 +269,8 @@ fn only_a_welcome_or_a_spawns_pid_names_a_tabs_program() {
     .collect();
     assert_eq!(
         looked_for, looks,
-        "what has a tab look on for a program: only a refusal that found it running"
+        "what has a tab look on for a program: a refusal that found it running, or a start that \
+         failed before it looked"
     );
     // "Nothing ran" (the owner's (B)): written once, at the spawn's own error.
     assert_eq!(

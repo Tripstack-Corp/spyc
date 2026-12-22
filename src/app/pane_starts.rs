@@ -7,7 +7,9 @@
 //! `[not started]`, why on its screen, and `^a R` starts it again, unless
 //! the start had run: then nothing names what it started (option 1), and
 //! `^a x` closes the tab. One refused beside what the tab's program left
-//! started nothing, and `^a R` starts the tab once that has gone (#1910).
+//! started nothing, and `^a R` starts the tab once that has gone (#1910); one
+//! that failed before it looked leaves the program for `^a R` to look for
+//! (#2494).
 //!
 //! A live tab whose jar ended this spyc's lease, as a spyc stopped past its
 //! jars' deadline finds, is taken back the same way (S2b): it stays labelled
@@ -68,6 +70,9 @@ pub(super) struct PaneStart {
     socket: Option<std::path::PathBuf>,
     /// That jar as a process, when the record names it.
     process: Option<jar::JarProcess>,
+    /// What the tab had, for a start that fails before it looks to leave to
+    /// the next (#2494).
+    kept: Earlier,
 }
 
 /// What a tab's start knows of a jar that may still hold its program: the
@@ -230,6 +235,10 @@ impl Taking {
 struct JarredLaunch {
     /// The program the tab had before (`crate::pane::earlier`).
     earlier: Earlier,
+    /// What this start leaves the tab to look for, should it fail before it
+    /// looks: `earlier`, unless the tab's jar was found running, which may run
+    /// a program another spyc started since, that nothing names (#2494).
+    kept: Earlier,
     /// What the tab knows of what this start starts.
     forget: crate::pane::earlier::Forget,
     command: String,
@@ -279,6 +288,7 @@ impl JarredLaunch {
                     true
                 }
             };
+            self.forget.saw_its_end();
             // A tab closed as its old program ended wants nothing started.
             anyhow::ensure!(watch.wanted(), "its tab closed, so nothing was started");
             Ok(seen)
@@ -357,6 +367,7 @@ impl JarredLaunch {
     fn from(launch: &crate::pane::Launch) -> Self {
         Self {
             earlier: launch.earlier,
+            kept: launch.earlier,
             forget: launch.forget.clone(),
             command: launch.command.to_string(),
             rows: launch.rows,
@@ -406,7 +417,13 @@ impl App {
         {
             return left;
         }
-        let owned = JarredLaunch::from(&launch);
+        let mut owned = JarredLaunch::from(&launch);
+        if held.is_some() {
+            owned.kept = Earlier::Unknown {
+                told: launch.earlier.told(),
+                saved: false,
+            };
+        }
         let taking = match (jarred, held, record) {
             (false, None, _) => {
                 if let Record::Lost(socket, facts) = record
@@ -527,6 +544,7 @@ impl App {
                 told: false,
                 saved: false,
             },
+            kept: Earlier::None,
             command: entry.info.command.clone(),
             rows,
             cols,
@@ -594,6 +612,7 @@ impl App {
             .process()
             .or_else(|| taking.own().and_then(jar::OwnLink::jar_process));
         let retake = matches!(taking, Taking::Retake(..));
+        let kept = launch.kept;
         let (jarred, watch) = jar::starting_watched(taking.note(), socket.as_deref(), size);
         // What the tab knew of its program (#1582), and a kill an earlier
         // restart sent it, its end unseen, which is this start's to say
@@ -668,6 +687,7 @@ impl App {
                     retake,
                     socket,
                     process,
+                    kept,
                 }
             },
             move |panic| PaneStart {
@@ -678,6 +698,7 @@ impl App {
                 retake,
                 socket: socket_again,
                 process,
+                kept,
             },
         );
         Ok(stand_in)
@@ -721,6 +742,7 @@ impl App {
             retake,
             socket,
             process,
+            kept,
         } = start;
         let wake = self.make_pane_wake();
         let Some(entry) = self
@@ -761,6 +783,7 @@ impl App {
                 match failed_start(
                     e,
                     &entry.pane,
+                    kept,
                     (socket.as_deref(), process, retake),
                     size,
                     wake,

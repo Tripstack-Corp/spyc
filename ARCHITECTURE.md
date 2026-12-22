@@ -2034,6 +2034,16 @@ setting alike: nothing decides what a build does by its version
   `a_tab_restored_beside_a_survivor_starts_once_it_has_gone`,
   `a_tab_restored_from_a_mid_start_save_beside_a_survivor_never_restarts` and
   `a_tab_left_to_its_running_jar_never_restarts_by_its_saves_program`.
+  A start that failed before it looked (its jar had no place, its worker
+  panicked) saw nothing end and started nothing, so its stand-in keeps what
+  the start had to look for (`PtyHost::keep_earlier`, #2494): the program,
+  which the next start and a save then name, or, where nothing named one, that
+  nothing does, so the next start refuses as this one would have. A start that
+  saw the program end in its jar before it failed leaves nothing
+  (`Forget::saw_its_end`), and one whose jar ran as the start asked it leaves
+  no name, for the reason above. Guarded by
+  `a_restart_after_a_restore_that_failed_first_looks_for_the_program` and the
+  tests beside it.
 <!-- SPYC-TRAP: jar-client-rule -->
 - **A client that meets a critical kind it doesn't know closes its connection,
   and connects again only when asked** (#1790, #1796, #1797, #1801). A version-1
