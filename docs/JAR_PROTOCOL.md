@@ -200,7 +200,7 @@ in the output.
 
 | | Requirement | Verdict | Why | For |
 |---|---|---|---|---|
-| R28 | Tell every connection when the program exits, a gap opens, the keyboard or the owner changes, or a snapshot is stored | v1 | Readers have nothing else to go on. | U5, U6, U7 |
+| R28 | Tell every connection that has asked for a `replay` when the program exits or a gap opens in what it is sent, and the program's own connection when an owner comes or goes | v1 | Readers have nothing else to go on. Version 1 tells no other connection of a change of owner, and none of a stored snapshot. | U5, U6, U7 |
 | R29 | Carry an agent's status (working, blocked, done) to readers | later | Hooks and MCP reach the owner's spyc. A status channel the owner writes and the jar only relays would fix that. | U5, U6 |
 
 ### Discovery and lifetime
@@ -579,8 +579,8 @@ the jar enforces the same rules itself.
 
 The owner's jobs don't move with the keyboard. Every resize sends `SIGWINCH`,
 and Claude Code repaints in full on each, so the size stays with the owner.
-Exactly one spyc answers queries (R15). A reader that falls behind is cut over
-to a fresh snapshot and never slows the program.
+Exactly one spyc answers queries (R15). A reader that falls behind is sent a
+`gap` (R12a) and never slows the program.
 
 ## Threat model
 
@@ -653,7 +653,8 @@ to upgrade to whatever came after (R33). Nothing else has to stay.
   is given none, exits with status 75 before it binds its socket, reads its
   token or starts the program, whatever else the line says. The flags after it
   are that version's, and so is its standard input. In version 1 that is
-  the token, the socket, the program's directory (empty for the jar's own),
+  the token, which neither begins nor ends with ASCII white space, the
+  socket, an absolute path, the program's directory (empty for the jar's own),
   rows, columns, the hold and the exit linger in milliseconds (each empty
   for none; an exit linger of 2^64 - 1 keeps a capture's exit until an
   owner collects it), the number of the program's arguments and the
@@ -722,8 +723,8 @@ to upgrade to whatever came after (R33). Nothing else has to stay.
   | 5 | an upgrade can't start or finish now (one is under way, or a step an earlier one gave up on still runs; the program hasn't started, its start holding it for a first owner; the jar has more connections than a handover carries; no safe point was reached, the program hasn't read the input it was sent, or an owner couldn't take its last frames in time; the check didn't finish in time, or the holder didn't answer in time; or the machine couldn't copy or start it now: no thread, process, descriptor, room or memory, a copy a file system that hangs holds past its time, a validator or a holder ended by a signal other than a crash's, a holder that exits 71, a wait for the validator that the system fails, an `exec` the system refuses for now); worth asking again |
   | 6 | the new binary is missing or rejected the handover, its validator's crash (`SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGABRT`, `SIGFPE`, `SIGSYS` or `SIGTRAP`) among them; the jar runs on |
   | 7 | the upgrade failed: after the new binary accepted, its holder's crash among them, or by a fault of the jar's own (written to its record). The jar runs on, or, when the new image took over and couldn't resume, holds its program and serves nothing else |
-  | 8 | invalid: no `hello` first, a value out of range, or a kind a client doesn't send |
-  | 9 | a signal for a program that has ended, with nothing left on its terminal |
+  | 8 | invalid: no `hello` first, a value out of range, or a kind a client doesn't send. A `signal` whose number isn't 1 to 6 is never refused with 8: while the program runs it is dropped, with no answer, and once the program has ended it is refused with 9 |
+  | 9 | a signal for a program that has ended, with nothing left on its terminal, or whose number isn't 1 to 6 |
 
 - **`unsupported`** (the kind, u8), the answer to a critical kind a jar
   doesn't know.
@@ -755,8 +756,10 @@ to upgrade to whatever came after (R33). Nothing else has to stay.
   `BINARY` as their `argv[0]`, and `exec`s `resume-handover` with its own
   `argv[0]`, the name its starter gave it, so `ps` shows the jar by that name
   across the upgrade. A named
-  file that isn't a regular file of at most 256 MiB is refused (reason 6), opened without blocking and
-  never read; a copy that fails for want of a descriptor, room or memory, as a
+  file outside the jar's store that isn't a regular file of at most 256 MiB,
+  the jar's user's own and writable by no one else, a link to it followed, is
+  refused (reason 6), opened without blocking and never read; an entry of the
+  store is held to part 1's rule; a copy that fails for want of a descriptor, room or memory, as a
   validator, a holder or the handover's pipe and socketpair the machine can't
   give it now, makes the upgrade busy (reason 5);
   and a copy made for an upgrade that doesn't happen is removed, but for a
@@ -771,11 +774,13 @@ to upgrade to whatever came after (R33). Nothing else has to stay.
     A blob with bytes after its end is refused, so that number is the blob's
     length and is always defined, and only a decoder that reached the end can
     give it with the instance. Later validators may append
-    fields, each after a space; a version-1 jar matches the prefix and the
+    fields, each after a space and in ASCII; a version-1 jar matches the prefix and the
     first two fields and ignores the rest. Anything printed before the proof
     line, or a proof whose fields aren't within the first 4,096 bytes, is a
     refusal (reason 6). The line may run on past 4,096 bytes with fields a
-    later validator adds. Exiting 0 without the line, or with
+    later validator adds, but the jar reads only its first 4,096 bytes, so a
+    validator that waits for a much longer line to be taken runs out of time
+    (reason 5). Exiting 0 without the line, or with
     values that aren't the blob's, is a refusal (reason 6), as is a non-zero
     exit, and a crash: an end by `SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGABRT`,
     `SIGFPE`, `SIGSYS` or `SIGTRAP`. Running out of time is not, a proof line
@@ -909,8 +914,11 @@ Each part of the upgrade is placed by where its code runs (decision L):
 **The old image,** in the first release:
 
 1. **One file, in the store.** A binary `upgrade` names that is already an
-   entry of the jar's own store is used as it is, so one without its execute
-   bits is rejected (reason 6). Anything else is copied in once (into the
+   entry of the jar's own store (`<store>/<entry>/spyc-jar`) is used as it
+   is, so one without its execute bits is rejected (reason 6). It is refused
+   (reason 6), never copied, when its folder or its file is a link or isn't
+   this user's, or when others can write the file. Any other file is copied
+   in once (into the
    store, or into the copies directory for a jar with none; part 8), under a
    unique private name, and written whole: to a temporary name there,
    synced, made `0555`, then renamed into place, whatever the named file's
@@ -930,8 +938,9 @@ Each part of the upgrade is placed by where its code runs (decision L):
 3. **The previous image.** `resume-handover` is given the path of the image
    that `exec`ed it: the file it ran from, a store entry for any jar spyc
    started from the store.
-4. **One deadline for the validator.** Its standard error is read under the
-   same deadline as its exit, and a validator that runs out of time is killed
+4. **One deadline for the validator.** The first 4,096 bytes of its standard
+   error are read, under the same deadline as its exit; one that waits for
+   much more to be taken runs out of time. A validator that runs out of time is killed
    with its whole process group, not only the direct child. Each timer is
    sized by what its expiry costs: the first validation, while the program
    is served, has 30 seconds; the parked one has 5. The new binary's copy
@@ -1049,8 +1058,8 @@ only for a change no capability can express.
 | 2 | `input` | bytes for the program |
 | 3 | `resize` | rows, columns, pixel width, pixel height (u16 each) |
 | 4 | `ack` | offset (u64) |
-| 5 | `replay` | from (u64) |
-| 6 | `signal` | i32: 1 interrupt, 2 terminate, 3 kill, 4 stop, 5 continue, 6 hang up |
+| 5 | `replay` | from (u64); a connection gets no `output`, `resized`, `gap`, `foreground` or `exited` before its first |
+| 6 | `signal` | i32: 1 interrupt, 2 terminate, 3 kill, 4 stop, 5 continue, 6 hang up (any other: reasons 8 and 9) |
 | 7 | `store_snapshot` | format (u16: 1 binary, 2 VT), offset (u64), rows and columns (u16), the snapshot |
 | 8 | `fetch_snapshot` | none |
 | 9 | `ping` | n (u64) |
@@ -1178,7 +1187,10 @@ carries none, or pairs that don't read, holds nothing told; a jar of an
 older build reads past them.
 
 `spyc-jar probe SOCKET` prints `held` while a jar holds the socket's lock
-(R32b), `free` once its jar has gone, and `none` where no jar ever ran. It
+(R32b), `free` when its lock file is there and no jar holds it, as after a jar
+was killed, and `none` where there is no lock to read, which concludes
+nothing: no jar ran, one ended, well or not, and removed it, or a cleaner took
+a live jar's, which puts it back (R32b). It
 asks the lock, never a clock or the socket, so a busy jar reads as one.
 
 ### A jar's record
@@ -1248,13 +1260,14 @@ compiles:
 
 Every time constant in the jar is classified by what running out costs, and
 every step that parks the jar is part of `PARKED_AT_MOST`, which a test of
-spyc's checks. spyc's waits that end a connection or leave a tab detached
-outlast `PARKED_AT_MOST`: the owner connection's write stall (20 s) and an
-adoption's wait for its welcome (20 s).
-It pings every 2 s, inside `OWNER_DEADLINE`. Its shorter waits end in nothing
-that can't be undone: a restart that finds the tab's last jar still running
-after 2 s fails the start, `[not started]`, and `^a R` tries again; shutdown
-waits 2 s for an exit report, then leaves the jar to end its program alone.
+spyc's checks. spyc's waits that end a connection, leave a tab detached or fail a start
+outlast `PARKED_AT_MOST`: the owner connection's write stall (20 s), an
+adoption's wait for its welcome (20 s), and a restart's wait on a last jar
+that doesn't answer or hasn't gone (20 s, a minute more when its socket has
+gone), which fails the start, `[not started]`, and `^a R` tries again.
+It pings every 2 s, inside `OWNER_DEADLINE`. Shutdown's shorter wait ends in
+nothing that can't be undone: it waits 2 s for an exit report, then leaves the
+jar to end its program alone.
 
 ### Fixtures
 
