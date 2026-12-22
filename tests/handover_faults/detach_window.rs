@@ -620,7 +620,7 @@ pub fn picker_status(text: &str, name: &str) -> String {
 /// jar, held before that spyc takes anything: the picker marks it
 /// `running`, and picked, it is restored as a copy, whose own saved session
 /// names none of `jars`. The `-r` spyc.
-fn spyc_r_restores_a_copy(world: &World, name: &str, jars: &[PathBuf]) -> Spyc {
+pub fn spyc_r_restores_a_copy(world: &World, name: &str, jars: &[PathBuf]) -> Spyc {
     let home = world.home("hd", 0);
     let d = Spyc::start_with(
         world,
@@ -658,7 +658,7 @@ fn spyc_r_restores_a_copy(world: &World, name: &str, jars: &[PathBuf]) -> Spyc {
 
 /// Every jar in `before` holds the program it held, and `owner` owns
 /// `jars`.
-fn kept_for(world: &World, before: &Before, jars: &[PathBuf], owner: i32) {
+pub fn kept_for(world: &World, before: &Before, jars: &[PathBuf], owner: i32) {
     wait_owned(world, jars, owner);
     for (socket, program) in &before.jars {
         if let Err(why) = program_held(socket, *program) {
@@ -1665,7 +1665,7 @@ fn a_detach_saves_its_session_without_the_moved_jars_as_it_lets_them_go() {
 pub struct Stopped(Vec<i32>);
 
 impl Stopped {
-    fn pids(pids: Vec<i32>) -> Self {
+    pub fn pids(pids: Vec<i32>) -> Self {
         for &p in &pids {
             signal(p, rustix::process::Signal::STOP);
         }
