@@ -557,15 +557,7 @@ fn a_tab_whose_jar_is_gone_when_taken_back_ends_jar_lost() {
         assert!(app.retake_lapsed_tabs());
         land(&mut app);
         shows(&mut app, "gone");
-        eventually("the tab ended", || {
-            app.drain_pane_output();
-            tabs(&mut app).mark_exited();
-            tabs(&mut app)
-                .active_info()
-                .label
-                .as_given(crate::pane::tabs::AsGiven::ForTest)
-                .ends_with("[jar lost]")
-        });
+        ends_jar_lost(&mut app);
         every_jar_ended(dir.path(), &dir.path().join("pid"));
         assert_eq!(
             std::fs::read_to_string(dir.path().join("pid"))
@@ -575,6 +567,59 @@ fn a_tab_whose_jar_is_gone_when_taken_back_ends_jar_lost() {
             1,
             "the program wasn't started afresh"
         );
+    });
+}
+
+/// Mark the tab once it ends, and assert that it reads `[jar lost]`. A mark
+/// stays as first made, so another label is a failure, never waited out.
+fn ends_jar_lost(app: &mut App) {
+    eventually("the tab ended", || {
+        app.drain_pane_output();
+        tabs(app).active().is_closed()
+    });
+    tabs(app).mark_exited();
+    let label = tabs(app)
+        .active_info()
+        .label
+        .as_given(crate::pane::tabs::AsGiven::ForTest)
+        .to_string();
+    assert!(
+        label.ends_with("[jar lost]"),
+        "the tab reads {label:?}, showing {:?}",
+        screen(app)
+    );
+}
+
+/// A jar is gone from the moment it ends, though Linux shows its process a
+/// moment more: a zombie (`Z`), then, while its parent reaps it, dead
+/// (`X`). A take-back that found the zombie gone and lands while the kernel
+/// shows `X` ends the tab `[jar lost]`, never `[detached]` with a program
+/// said to run on in a jar that has gone.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_tab_whose_jar_is_being_reaped_as_its_take_back_lands_ends_jar_lost() {
+    use crate::proc_group::{SHOWN_STAT, stat_in_state};
+    use rustix::process::{Pid, Signal, kill_process};
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let program = live_tab(&mut app, dir.path());
+        let process = tabs(&mut app).active().host.jar_facts().process.unwrap();
+        let jar = Pid::from_raw(i32::try_from(process.pid).unwrap()).unwrap();
+        let reaped = stat_in_state(process.pid, 'X');
+        lapse(&mut app);
+        kill_process(Pid::from_raw(program).unwrap(), Signal::KILL).unwrap();
+        kill_process(jar, Signal::KILL).unwrap();
+        eventually("the jar is gone", || jar_gone(process));
+        assert!(app.retake_lapsed_tabs());
+        eventually("the take-back to come back", || {
+            app.runtime.pane_starts.wait(Duration::from_millis(50))
+        });
+        SHOWN_STAT.set(Some((process.pid, reaped)));
+        assert!(app.apply_pane_starts());
+        SHOWN_STAT.set(None);
+        shows(&mut app, "gone");
+        ends_jar_lost(&mut app);
     });
 }
 

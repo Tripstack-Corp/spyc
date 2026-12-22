@@ -279,7 +279,7 @@ fn errno_in(why: &str) -> i32 {
 #[cfg(target_os = "linux")]
 fn read_start(pid: u32) -> Result<Raw, i32> {
     let srch = rustix::io::Errno::SRCH.raw_os_error();
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).map_err(|e| {
+    let stat = read_stat(pid).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
             srch
         } else {
@@ -308,6 +308,32 @@ fn read_start(pid: u32) -> Result<Raw, i32> {
         },
     })
 }
+
+/// `/proc/<pid>/stat`'s text.
+#[cfg(target_os = "linux")]
+fn read_stat(pid: u32) -> std::io::Result<String> {
+    #[cfg(test)]
+    if let Some(shown) = SHOWN_STAT.with_borrow(|s| shown_to(s.as_ref(), pid)) {
+        return Ok(shown);
+    }
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+}
+
+/// The text a test shows of `pid`, when `shown` is of it.
+#[cfg(all(test, target_os = "linux"))]
+fn shown_to(shown: Option<&(u32, String)>, pid: u32) -> Option<String> {
+    shown.filter(|(p, _)| *p == pid).map(|(_, s)| s.clone())
+}
+
+/// `pid`'s `stat` line now, its state's letter replaced by `state`, for
+/// [`SHOWN_STAT`].
+#[cfg(all(test, target_os = "linux"))]
+pub fn stat_in_state(pid: u32, state: char) -> String {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).expect("its stat reads");
+    let at = stat.rfind(')').expect("comm is parenthesized") + 2;
+    format!("{}{state}{}", &stat[..at], &stat[at + 1..])
+}
+
 /// When the machine booted, in seconds since the epoch, 0 when unread: on
 /// Linux the boot's kept start, which a clock step doesn't move.
 #[cfg(target_os = "linux")]
@@ -347,6 +373,12 @@ thread_local! {
     /// boot time a read on it sees: Linux's boot time is the wall clock less
     /// the time since boot, so a step moves it by as much (#1697).
     pub static CLOCK_STEP: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+    /// A process as a test shows it to this thread: its pid, which a signal
+    /// still reaches, and its `/proc/<pid>/stat`. It stands for one the
+    /// kernel is reaping, a moment no test can hold.
+    #[cfg(target_os = "linux")]
+    pub static SHOWN_STAT: std::cell::RefCell<Option<(u32, String)>> =
+        const { std::cell::RefCell::new(None) };
     /// A test's failure to keep the boot's start, on this thread (#1697).
     pub static KEEP_FAILS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -419,6 +451,10 @@ pub fn saved_without_start(pid: u32, exact: Exact) -> Saved {
 
 /// What `kill(pid, 0)` answers of `pid`.
 fn signalable(pid: u32) -> Signalable {
+    #[cfg(all(test, target_os = "linux"))]
+    if SHOWN_STAT.with_borrow(|s| shown_to(s.as_ref(), pid)).is_some() {
+        return Signalable::Yes;
+    }
     match i32::try_from(pid)
         .ok()
         .and_then(rustix::process::Pid::from_raw)
@@ -1071,6 +1107,30 @@ mod tests {
         assert_eq!(start_from(secs(Some(0))), Start::Unreadable);
         assert_eq!(start_from(secs(None)), Start::Unreadable);
         assert_eq!(start_from(secs(Some(42))), Start::At(42));
+    }
+
+    /// A process that has ended reads as gone at each step the kernel shows
+    /// of it: a zombie (`Z`), then, while its parent reaps it, dead (`X`).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_process_being_reaped_has_ended() {
+        use super::{SHOWN_STAT, Saved, read_of, saved_exactly, stat_in_state};
+        let me = std::process::id();
+        let read = read_of(me);
+        let super::Start::At(started) = read.start else {
+            panic!("premise: this process's start reads: {read:?}");
+        };
+        for (state, saved) in [
+            ('S', Saved::Ours),
+            ('Z', Saved::Gone),
+            ('X', Saved::Gone),
+            ('x', Saved::Gone),
+        ] {
+            SHOWN_STAT.set(Some((me, stat_in_state(me, state))));
+            let judged = saved_exactly(me, started, read.exact);
+            SHOWN_STAT.set(None);
+            assert_eq!(judged, saved, "a process in state {state}");
+        }
     }
 
     /// The refuter's M1: a live program of this user's whose start can't be
