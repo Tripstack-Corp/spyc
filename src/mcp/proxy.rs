@@ -10,6 +10,8 @@
 //! its reply is dropped, but it stays before the requests after it until
 //! that reply comes or its own wait runs out: a spyc that reads nothing while
 //! a call runs reaches the next request only when the cancelled call ends.
+//! One whose cancel was read while the loop was in a follow is never sent
+//! ([`Proxy::held_back`]).
 //! What goes to the spyc is written on a thread of its own
 //! ([`Upstream::listen`]), so a spyc busy with a call holds up nothing else,
 //! and the spyc counts as gone only when its side of the connection ends or
@@ -141,6 +143,7 @@ pub(super) fn proxy_following(
         io_timeout,
         pending: VecDeque::new(),
         cancels,
+        held_back: Vec::new(),
     };
     mcp_log("proxy: ready, waiting for stdin");
     let mut agent_open = true;
@@ -211,13 +214,21 @@ struct Proxy<'a, W: Write> {
     /// The agent's requests waiting for replies, in the order sent.
     pending: VecDeque<Pending>,
     cancels: Cancels,
+    /// The ids on `cancels` as the last follow ended: a request with one of
+    /// them, reached before its cancel's line is, was cancelled in the follow,
+    /// and is never sent (#2144). The rest of `cancels` holds nothing back: a
+    /// call and its cancel both go to a spyc that stayed.
+    held_back: Vec<Value>,
 }
 
 impl<W: Write> Proxy<'_, W> {
     /// Pass `msg` from the agent to the spyc. A request that waits for a
     /// follow, with no spyc there, and that the agent cancels in that wait is
-    /// never sent (#2132). An `initialize` given up here is still the
-    /// session's bind ([`Binding::let_go`]).
+    /// never sent (#2132), nor is one it cancelled while the proxy followed
+    /// for an earlier one ([`Self::held_back`]), but for an `initialize`,
+    /// which MCP lets no client cancel and which binds the session. An
+    /// `initialize` given up here is still the session's bind
+    /// ([`Binding::let_go`]).
     fn on_agent(&mut self, msg: &str) -> io::Result<()> {
         if log_bodies() {
             mcp_log(&format!(
@@ -239,7 +250,9 @@ impl<W: Write> Proxy<'_, W> {
                 for p in self.pending.iter_mut().filter(|p| &p.id == cancelled) {
                     p.cancelled = true;
                 }
-                lock(&self.cancels).retain(|id| id != cancelled);
+                // Its line is reached: one cancel fewer to come.
+                take_one(&mut lock(&self.cancels), cancelled);
+                take_one(&mut self.held_back, cancelled);
             }
             self.binding.sent(msg, parsed.as_ref());
             return self.send_once(msg);
@@ -248,6 +261,10 @@ impl<W: Write> Proxy<'_, W> {
             .as_ref()
             .and_then(|p| p.get("id").cloned())
             .unwrap_or(Value::Null);
+        if !out.is_initialize() && self.held_back.contains(&id) {
+            mcp_log("proxy: a request the agent cancelled in a follow before it isn't sent on");
+            return Ok(());
+        }
         let mut answered = None;
         let followed = if self.upstream.is_none() {
             let until = Instant::now() + self.wait_for(parsed.as_ref());
@@ -472,7 +489,8 @@ impl<W: Write> Proxy<'_, W> {
     /// `until`; `needed` for a request that can't be served without one.
     /// `opening` is the agent's `initialize` when it waits on this follow:
     /// with none answered to replay, it is the bind ([`PaneJar::follow`]).
-    /// What the spyc sends unasked as it binds goes to the agent.
+    /// What the spyc sends unasked as it binds goes to the agent. The cancels
+    /// read by its end are [`Self::held_back`].
     fn follow(
         &mut self,
         needed: bool,
@@ -490,6 +508,7 @@ impl<W: Write> Proxy<'_, W> {
                 &mut unasked,
             )
         });
+        self.held_back.clone_from(&lock(&self.cancels));
         for msg in &unasked {
             to_agent(&mut self.out, msg)?;
         }
@@ -587,9 +606,18 @@ fn lock(cancels: &Cancels) -> std::sync::MutexGuard<'_, Vec<Value>> {
     cancels.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The request `msg` cancels, when it is `notifications/cancelled`.
+/// Take one `id` off `ids`, if it is there: an id is on a list of cancels
+/// once for each line that cancels it.
+fn take_one(ids: &mut Vec<Value>, id: &Value) {
+    if let Some(at) = ids.iter().position(|on| on == id) {
+        ids.remove(at);
+    }
+}
+
+/// The request `msg` cancels, when it is `notifications/cancelled`. One with
+/// an id of its own is no notification, and cancels nothing.
 fn cancelled_id(msg: &Value) -> Option<&Value> {
-    (msg["method"] == "notifications/cancelled")
+    (msg["method"] == "notifications/cancelled" && msg.get("id").is_none())
         .then(|| msg["params"].get("requestId"))
         .flatten()
 }

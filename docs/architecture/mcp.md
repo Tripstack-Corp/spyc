@@ -45,8 +45,8 @@ as no spyc took the pane, or as the agent cancelled it (#2259): a call sent
 after it on a connection nothing had bound would run in that spyc's launch
 project, for no pane.
 The agent's cancel is read as it comes, while the proxy follows, so a request
-the agent cancels then, a held one or one that waits for a spyc to take the
-pane (#2132), is never sent on, nor answered. A request the
+the agent cancels then, a held one, one that waits for a spyc to take the
+pane (#2132) or one sent after that one (#2144), is never sent on, nor answered. A request the
 spyc it went on to answers "not run" too goes no further: that answer is the
 agent's. Any other error is the agent's answer as it came. The answer's code,
 `-31001`, is outside the range JSON-RPC reserves (`-32768` to `-32000`),
