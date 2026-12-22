@@ -16,7 +16,7 @@ mod flash;
 pub(super) mod shell_tab;
 mod take;
 
-use shell_tab::{CopyOf, copy_of, unstarted_in_a_copy};
+use shell_tab::{CopyOf, copy_of, unstarted_for_its_prompt, unstarted_in_a_copy};
 
 impl App {
     /// Restore's spawn: [`Self::spawn_tab_for`], as the saved tab's
@@ -146,6 +146,14 @@ impl App {
         // copy's record, whichever path brings it back (#1848).
         let shell = shell_tab::login_shell();
         let here = shell.as_deref().unwrap_or_default();
+        // Held as the copy would start it, fresh, so `^a R` sends the prompt
+        // and continues no conversation.
+        if let Some(copy) = copy_of.filter(|copy| {
+            tab.copy_of.is_none() && copy.holds_for_its_prompt(tab, shell.as_deref())
+        }) {
+            let why = unstarted_for_its_prompt(&copy.host);
+            return self.open_unstarted_tab(tab, command, cwd, &copy.host, &why);
+        }
         let start = match (tab.copy_of.as_deref(), copy_of) {
             (Some(host), _) => Err(host),
             (None, Some(copy)) if copy.holds(tab, shell.as_deref()) => Err(copy.host.as_str()),
@@ -162,7 +170,10 @@ impl App {
         };
         let (command, start) = match start {
             Ok(start) => start,
-            Err(host) => return self.open_unstarted_tab(tab, cwd, host),
+            Err(host) => {
+                let why = unstarted_in_a_copy(host, tab.is_an_agents());
+                return self.open_unstarted_tab(tab, &tab.command, cwd, host, &why);
+            }
         };
         let home = (tab.effective_kind() == crate::state::sessions::AgentKind::Codex)
             .then_some(tab.codex_home.as_deref())
@@ -183,23 +194,25 @@ impl App {
         }
     }
 
-    /// A tab of a copy left unstarted (#1848): its stand-in says why and what
-    /// `^a R` does, and the tab ends `[not started]`. It keeps `tab`'s saved
-    /// command, codex home and agent hint, which a restart starts as they are,
-    /// and `host`, so a save records it held. Its Claude home is set by
+    /// A tab of a copy left unstarted (#1848): its stand-in says `why` and
+    /// what `^a R` does, and the tab ends `[not started]`. It keeps `command`,
+    /// `tab`'s saved one or, held for its prompt, its fresh start, and its
+    /// codex home and agent hint, which a restart starts as they are, and
+    /// `host`, so a save records it held. Its Claude home is set by
     /// [`Self::restore_tab`], as every restored tab's is.
     fn open_unstarted_tab(
         &mut self,
         tab: &crate::state::sessions::SavedTab,
+        command: &str,
         cwd: &std::path::Path,
         host: &str,
+        why: &str,
     ) -> bool {
         let size = Self::pane_spawn_size(
             self.effective_pane_pct(),
             self.state.active_project().config.layout.status_position,
         );
-        let why = unstarted_in_a_copy(host, tab.is_an_agents());
-        let stand_in = crate::pane::jar::ended(&why, crate::pane::jar::Lost::Unstarted, size);
+        let stand_in = crate::pane::jar::ended(why, crate::pane::jar::Lost::Unstarted, size);
         let pane = match super::Pane::standing_in(stand_in, false, size, self.make_pane_wake()) {
             Ok(pane) => pane,
             Err(e) => {
@@ -207,7 +220,7 @@ impl App {
                 return false;
             }
         };
-        let mut info = super::TabInfo::new(&tab.command, cwd);
+        let mut info = super::TabInfo::new(command, cwd);
         info.copy_of = Some(host.to_owned());
         info.built_by_spyc = tab.built_by_spyc;
         info.agent_hint = tab.agent_hint;
@@ -235,7 +248,8 @@ impl App {
     /// of a session another spyc has also
     /// leaves that spyc's agents alone: their
     /// conversations, tab ids and scope claims stay with it, and the copy's
-    /// agents start fresh. So does any tab that would resume into a
+    /// agents start fresh (one whose command gives it a prompt it holds:
+    /// [`CopyOf::holds_for_its_prompt`]). So does any tab that would resume into a
     /// conversation another running spyc is in, whichever file saved it
     /// ([`restore_plans`]): a copy leaves its file's pid behind, and restoring
     /// that file again would resume the conversations the copy runs. A copy,

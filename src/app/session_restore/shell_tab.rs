@@ -17,8 +17,10 @@
 //!
 //! A copy of a session another spyc on this process table still has holds
 //! those tabs too (#1997), since their programs run on in the original, but
-//! no agent's, which starts fresh, and it starts what it does start as any
-//! restore does, in the environment its project saved here
+//! no agent's, which starts fresh, unless its command gives the agent a
+//! prompt or runs it once, as its profile reads it, which the original has
+//! done already (the owner's ruling of 2026-12-22). It starts what it does
+//! start as any restore does, in the environment its project saved here
 //! ([`CopyOf::elsewhere`], [`CopyOf::holds`]).
 
 use crate::state::sessions::{Manifest, SavedTab};
@@ -36,9 +38,23 @@ pub(super) struct CopyOf {
 impl CopyOf {
     /// Whether this copy leaves `tab` unstarted: one that [`waits_in_a_copy`],
     /// but in a copy of a session running here an agent's tab, which starts
-    /// fresh whoever built its command (#1997).
+    /// fresh whoever built its command (#1997), unless it is
+    /// [`Self::holds_for_its_prompt`].
     pub(super) fn holds(&self, tab: &SavedTab, shell: Option<&str>) -> bool {
-        waits_in_a_copy(tab, shell) && (self.elsewhere || !tab.is_an_agents())
+        waits_in_a_copy(tab, shell)
+            && (self.elsewhere
+                || !tab.is_an_agents()
+                || crate::agent::resume::fresh_start_gives_a_prompt(tab))
+    }
+
+    /// Whether this copy of a session running here holds `tab`, an agent's,
+    /// because its fresh start gives the agent a prompt or runs it once,
+    /// which the original has done (the owner's ruling of 2026-12-22): two
+    /// agents would do one job in one folder. Where spyc can't tell, it
+    /// holds: a held tab costs a `^a R`, a prompt sent twice can't be
+    /// taken back.
+    pub(super) fn holds_for_its_prompt(&self, tab: &SavedTab, shell: Option<&str>) -> bool {
+        !self.elsewhere && tab.is_an_agents() && self.holds(tab, shell)
     }
 }
 
@@ -90,6 +106,18 @@ pub(super) fn unstarted_in_a_copy(host: &str, agent: bool) -> String {
              The original may still run on {host}.\n\n^a R starts it.\n"
         )
     }
+}
+
+/// What an agent's tab a copy of a session running on `host`, this
+/// machine, held for its prompt says ([`CopyOf::holds_for_its_prompt`]):
+/// `^a R` starts its agent fresh, which sends that prompt again.
+pub(super) fn unstarted_for_its_prompt(host: &str) -> String {
+    format!(
+        "spyc: this is a copy, so this tab's agent wasn't started.\n\
+         The original runs on {host}, and this command gives\n\
+         its agent a prompt, or runs it once.\n\n\
+         ^a R starts it, which sends its prompt again.\n"
+    )
 }
 
 /// `$SHELL` as spyc's own environment has it on the machine the copy opens
