@@ -99,27 +99,39 @@ pub fn reconstruct_saved_tab(
 /// bare `--resume`/`-r`. That next word is dropped **only** when it can be an
 /// id: `claude --resume --verbose` keeps `--verbose`. The rest of the line
 /// stays as written: a flag's look-alike inside a quoted argument
-/// (`--allowedTools "Bash(grep -rn:*)"`), and what the shell runs after claude.
+/// (`--allowedTools "Bash(grep -rn:*)"`), text that only begins as one does
+/// ([`may_be_text`]), and what the shell runs after claude.
 pub fn command_without_resume(cmd: &str) -> String {
     let mut out = String::with_capacity(cmd.len());
     let mut copied = 0;
     // Whether the words here are claude's. The first command's are, whatever
     // the program is called; a later one's only once claude is named.
     let mut claudes = true;
+    // Whether the word here may be an option's value, or a prompt after `--`.
+    let mut operand = false;
+    let mut after_dashes = false;
     let mut pieces = shell_pieces(cmd).into_iter().peekable();
     while let Some((piece, span)) = pieces.next() {
         if piece != Piece::Word {
             claudes &= piece == Piece::Redirect;
+            // The file a redirection names is none of claude's words.
+            pieces.next_if(|(piece, _)| claudes && *piece == Piece::Word);
             continue;
         }
-        let word = unquoted(&cmd[span.clone()]);
+        let raw = &cmd[span.clone()];
+        let word = unquoted(raw);
         if !claudes {
             claudes = word.rsplit('/').next() == Some("claude");
+            (operand, after_dashes) = (false, false);
             continue;
         }
-        let Some(may_take_id) = claude_resume_flag(&word) else {
+        let flag = claude_resume_flag(&word).filter(|_| !may_be_text(raw, &word, operand));
+        let Some(may_take_id) = flag else {
+            after_dashes |= word == "--";
+            operand = after_dashes || (word.starts_with('-') && !word.contains('='));
             continue;
         };
+        operand = after_dashes;
         let id = pieces.next_if(|(piece, span)| {
             may_take_id && *piece == Piece::Word && !unquoted(&cmd[span.clone()]).starts_with('-')
         });
@@ -158,6 +170,23 @@ fn claude_resume_flag(word: &str) -> Option<bool> {
     }
     let is_c = after_c.len() < short.len() && (after_c.is_empty() || after_c.starts_with('='));
     is_c.then_some(false)
+}
+
+/// Whether `raw`, which reads as the resume flag `word`, may be text that only
+/// begins as one: `-reply in French`, `--name -release`. spyc keeps no list of
+/// the options that take a value, so any may, and an `operand` (the word after
+/// one, or after `--`) goes only when written without quotes and either a flag
+/// by itself, a long one, or joined to a session's UUID. `--verbose -rNAME`
+/// therefore stays.
+fn may_be_text(raw: &str, word: &str, operand: bool) -> bool {
+    let quoted = !raw.starts_with('-');
+    let joined = !word.starts_with("--") && !matches!(word, "-r" | "-c");
+    if !operand {
+        return quoted && joined && word.contains(char::is_whitespace);
+    }
+    let id = word.trim_start_matches(['-', 'c']).trim_start_matches('r');
+    let id = id.strip_prefix('=').unwrap_or(id);
+    quoted || (joined && !crate::state::sessions::is_uuid(id))
 }
 
 /// `raw`, a shell word, as the program reads it: without its quotes. One
@@ -569,6 +598,40 @@ mod claude_resume_tests {
         .map(|cmd| format!("{cmd} => {}", command_without_resume(cmd)))
         .collect();
         assert!(changed.is_empty(), "{changed:#?}");
+    }
+
+    /// Next to an option that may take a value, a flag still goes when it can
+    /// be nothing else.
+    #[test]
+    fn a_plain_resume_flag_goes_wherever_it_stands() {
+        let id = "c1a0de00-0000-4000-8000-0000000001a1";
+        for flags in [
+            "-r",
+            "-c",
+            "--continue",
+            "--resume abc",
+            "--resume=abc",
+            "--resume='my session'",
+            &format!("-r{id}"),
+            &format!("-r={id}"),
+            &format!("-cr{id}"),
+            "--fork-session -rabc",
+        ] {
+            let cmd = format!("claude --verbose {flags} --ide");
+            assert_eq!(
+                command_without_resume(&cmd),
+                "claude --verbose --ide",
+                "{cmd}"
+            );
+        }
+        for (cmd, stripped) in [
+            ("claude --model=opus -rabc", "claude --model=opus"),
+            ("claude '-rabc' --verbose", "claude --verbose"),
+            ("claude '--resume=my session' --verbose", "claude --verbose"),
+            ("claude -- hi; claude -rabc", "claude -- hi; claude"),
+        ] {
+            assert_eq!(command_without_resume(cmd), stripped);
+        }
     }
 
     /// The flag goes and the shell's own syntax around it stays.
