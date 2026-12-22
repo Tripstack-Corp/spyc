@@ -50,7 +50,7 @@ fn saved_by_a_gone_spyc(world: &World) -> (String, PathBuf) {
 }
 
 /// The file of session `name`, the one in `world` that names it.
-fn session_file(world: &World, name: &str) -> PathBuf {
+pub fn session_file(world: &World, name: &str) -> PathBuf {
     let dir = world.state().join("spyc/sessions");
     let named = |p: &PathBuf| {
         std::fs::read_to_string(p)
@@ -66,7 +66,7 @@ fn session_file(world: &World, name: &str) -> PathBuf {
 
 /// A `-r` spyc that stands at [`READ`] once it has read the session it
 /// restores, while the test holds the FIFO in `pauses`.
-fn spyc_r_held_at_read(world: &World, pauses: &Path) -> Spyc {
+pub fn spyc_r_held_at_read(world: &World, pauses: &Path) -> Spyc {
     let home = world.home("hx", 0);
     Spyc::start_with(
         world,
