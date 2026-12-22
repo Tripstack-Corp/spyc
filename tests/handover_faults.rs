@@ -1158,25 +1158,53 @@ fn settled(world: &World, pid: i32, took: &[PathBuf], before: &Before) {
 
 /// What spyc `pid` has noted in its session's event log since its start:
 /// the lines after its "started, pid" line, in the file that holds them now
-/// (a restore carries a log to the restored session's file).
+/// (a restore carries a log to the restored session's file). Two spycs with
+/// nothing saved yet can draw one name, and share its log: of its lines, the
+/// ones that name the project `pid` started in are `pid`'s, in whichever file
+/// they are now, and the ones that name another's aren't.
 fn noted_by(world: &World, pid: i32) -> Vec<String> {
     // A line is the time, the kind and what happened, then a tab before
     // where and which ids.
     let what = |line: &str| line.split('\t').next().unwrap_or(line).to_string();
+    let project = |line: &str| {
+        let (_, id) = line.split_once("project=")?;
+        id.split_whitespace().next().map(str::to_string)
+    };
+    let logs: Vec<Vec<String>> = std::fs::read_dir(world.state().join("spyc/events"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .map(|text| text.lines().map(str::to_string).collect())
+        .collect();
     let start = format!(" started, pid {pid}");
-    let logs = std::fs::read_dir(world.state().join("spyc/events"));
-    for entry in logs.into_iter().flatten().flatten() {
-        let text = std::fs::read_to_string(entry.path()).unwrap_or_default();
-        let lines: Vec<String> = text.lines().map(what).collect();
-        if let Some(at) = lines.iter().position(|l| l.ends_with(&start)) {
-            return lines[at + 1..]
-                .iter()
-                .take_while(|l| !l.contains(" started, pid "))
-                .cloned()
-                .collect();
-        }
-    }
-    Vec::new()
+    let Some((log, at)) = logs.iter().enumerate().find_map(|(n, lines)| {
+        let at = lines.iter().position(|l| what(l).ends_with(&start))?;
+        Some((n, at + 1))
+    }) else {
+        return Vec::new();
+    };
+    let started = |l: &String| what(l).contains(" started, pid ");
+    // The lines from a start to the next, and the project they name first.
+    let part = |lines: &[String]| lines.iter().take_while(|l| !started(l)).count();
+    let first = |lines: &[String]| lines[..part(lines)].iter().find_map(|l| project(l));
+    let end = at + part(&logs[log][at..]);
+    let own = first(&logs[log][at..]);
+    let others: Vec<String> = logs[log]
+        .iter()
+        .enumerate()
+        .filter(|(i, l)| i + 1 != at && started(l))
+        .filter_map(|(i, _)| first(&logs[log][i + 1..]))
+        .collect();
+    let mine = logs[log][at..end]
+        .iter()
+        .filter(|l| project(l).is_none_or(|id| !others.contains(&id)));
+    let shared = logs.iter().enumerate().flat_map(|(n, lines)| {
+        let after = lines.iter().enumerate();
+        after.filter_map(move |(i, l)| (n != log || i >= end).then_some(l))
+    });
+    let shared = shared.filter(|l| own.is_some() && project(l) == own);
+    mine.chain(shared).map(|l| what(l)).collect()
 }
 
 /// The number the `-r` picker shows on session `name`'s row: the `[N]`
