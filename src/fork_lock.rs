@@ -186,6 +186,29 @@ pub fn accept_unforked(
     }
 }
 
+/// Held while portable-pty may look the user up: making a command does for a
+/// missing `SHELL`, and starting one for a missing `SHELL` or `HOME`. It calls
+/// `getpwuid`, whose answer lies in a buffer every caller shares, and on musl
+/// two test threads there at once crash the test binary (#1325). Taken before
+/// [`PROGRAMS`] and never while that is held, so the two can't invert.
+#[cfg(test)]
+static LOOKUPS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(test)]
+fn lookups() -> std::sync::MutexGuard<'static, ()> {
+    LOOKUPS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// portable-pty's command for `program`, for [`spawn_on`], made while no other
+/// thread's command looks the user up.
+#[cfg(test)]
+pub fn pty_command(program: impl AsRef<std::ffi::OsStr>) -> portable_pty::CommandBuilder {
+    let _one = lookups();
+    portable_pty::CommandBuilder::new(program)
+}
+
 /// portable-pty's start of `command` on the PTY whose slave is `slave`,
 /// while no program is open for writing.
 #[cfg(test)]
@@ -193,6 +216,7 @@ pub fn spawn_on(
     slave: &dyn portable_pty::SlavePty,
     command: portable_pty::CommandBuilder,
 ) -> anyhow::Result<Box<dyn portable_pty::Child + Send + Sync>> {
+    let _one = lookups();
     forking(|| slave.spawn_command(command))
 }
 

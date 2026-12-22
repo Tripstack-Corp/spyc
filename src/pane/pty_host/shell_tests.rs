@@ -10,7 +10,7 @@ use std::sync::Barrier;
 
 use super::spawn_native;
 use super::stray_tests::spec;
-use crate::fork_lock::Fork;
+use crate::fork_lock::{Fork, pty_command, spawn_on};
 use crate::guard_support::{code_only, production_half, repo_files};
 
 /// Set in the copy of the test binary that runs a case without `SHELL`.
@@ -89,6 +89,47 @@ fn programs_started_together_without_shell_all_start() {
     assert!(
         out.status.success() && said.contains("1 passed"),
         "{THREADS} threads starting {STARTS} programs each without SHELL: {}\n{said}",
+        out.status
+    );
+}
+
+/// Run by [`the_tests_own_commands_look_the_user_up_one_at_a_time`].
+#[test]
+#[ignore = "run in a process of its own, without SHELL"]
+fn commands_together() {
+    if !alone() {
+        return;
+    }
+    let together = Barrier::new(THREADS);
+    std::thread::scope(|s| {
+        for _ in 0..THREADS {
+            s.spawn(|| {
+                together.wait();
+                for _ in 0..STARTS {
+                    let pair = portable_pty::native_pty_system()
+                        .openpty(portable_pty::PtySize::default())
+                        .expect("open a PTY");
+                    let mut cmd = pty_command("/bin/sh");
+                    cmd.args(["-c", ":"]);
+                    // With no SHELL of its own, its start looks one up too.
+                    cmd.env_clear();
+                    let mut child = spawn_on(&*pair.slave, cmd).expect("start sh");
+                    assert!(child.wait().expect("reap sh").success());
+                }
+            });
+        }
+    });
+}
+
+/// A test's own portable-pty commands, made and started from several threads
+/// at once with no `SHELL`, don't crash the test binary: `pty_command` and
+/// `spawn_on` let one at a time look the user up.
+#[test]
+fn the_tests_own_commands_look_the_user_up_one_at_a_time() {
+    let (out, said) = without_shell("commands_together");
+    assert!(
+        out.status.success() && said.contains("1 passed"),
+        "{THREADS} threads making {STARTS} commands each without SHELL: {}\n{said}",
         out.status
     );
 }

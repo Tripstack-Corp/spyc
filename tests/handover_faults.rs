@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
-use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+use portable_pty::{PtySize, native_pty_system};
 use spyc_jar::client::{Client, Sender};
 use spyc_jar::pause::Gate;
 use spyc_jar::proto::{Msg, Role};
@@ -29,7 +29,7 @@ mod test_programs;
 
 #[path = "../src/fork_lock.rs"]
 mod fork_lock;
-use fork_lock::{Fork, copy_program, spawn_on, write_program};
+use fork_lock::{Fork, copy_program, pty_command, spawn_on, write_program};
 
 #[path = "handover_faults/panics.rs"]
 mod panics;
@@ -677,12 +677,12 @@ impl Spyc {
             // The `exit` after spyc keeps it so: bash and busybox's ash run
             // a `-c` string's last command in their own process, a trap set
             // or not, which makes spyc the leader.
-            let mut sh = CommandBuilder::new("/bin/sh");
+            let mut sh = pty_command("/bin/sh");
             sh.args(["-c", "trap '' HUP; \"$0\" \"$@\"; exit $?"]);
             sh.arg(exe);
             sh
         } else {
-            CommandBuilder::new(exe)
+            pty_command(exe)
         };
         cmd.args(args);
         cmd.cwd(cwd);
