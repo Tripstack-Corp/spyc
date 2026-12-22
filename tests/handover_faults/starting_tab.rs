@@ -179,17 +179,19 @@ fn a_quit_while_a_tabs_jar_starts_ends_that_tabs_program_too() {
         || a.tail(),
     );
     a.type_keys(b"y");
-    // The start goes on only once spyc has left, or says it waits for the
-    // tab still starting: a start let go sooner could land before the quit
-    // took it in hand, and prove nothing.
+    // The start goes on only once spyc has left, or has noted that it waits
+    // for the tab still starting: a start let go sooner could land before
+    // the quit took it in hand, and prove nothing.
     let pid = a.pid();
+    let waits = || {
+        noted_by(&world, pid)
+            .iter()
+            .any(|l| l.contains("quit: waiting for"))
+    };
     eventually(
-        "spyc leaves, or says it waits for the tab still starting",
-        || {
-            a.child.try_wait().unwrap().is_some()
-                || log_of(&world, pid).contains("still starting")
-        },
-        || format!("spyc said: {}", log_of(&world, pid)),
+        "spyc leaves, or notes that it waits for the tab still starting",
+        || a.child.try_wait().unwrap().is_some() || waits(),
+        || format!("spyc noted: {:?}", noted_by(&world, pid)),
     );
     drop(held);
     assert!(a.exit().success(), "the quit failed: {}", a.tail());

@@ -32,6 +32,9 @@ impl App {
             if !said {
                 said = true;
                 eprintln!("spyc: waiting for {left} tab(s) still starting, to end them…");
+                self.state.note_event(&format!(
+                    "quit: waiting for {left} tab(s) still starting, to end them"
+                ));
             }
             self.runtime.pane_starts.wait_for_one();
         }
