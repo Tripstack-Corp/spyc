@@ -170,8 +170,8 @@ fn a_copy_of_a_running_session_claims_nothing() {
     super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
         let session = saved_at(crate_root());
         let mut app = App::test_app(tmp.path().to_path_buf());
-        let running = crate::state::sessions::Judged::running();
-        let _ = app.restore_session_judged(&session, &running);
+        let running = crate::state::sessions::Judged::running(&session);
+        let _ = app.restore_session_judged(&session, &running, &std::collections::HashSet::new());
         assert!(restored(&app), "premise: the session was restored");
         assert_ne!(app.state.session_id, Some(1), "premise: it is a copy");
         assert_eq!(claims(), Vec::<String>::new(), "a copy claimed the session");
