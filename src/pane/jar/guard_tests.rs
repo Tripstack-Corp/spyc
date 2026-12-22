@@ -723,6 +723,42 @@ fn the_protocols_reason_table_is_the_jars_reasons() {
     );
 }
 
+/// #2091: the protocol's text gives each role, signal and snapshot format the
+/// number the jar gives it, in the sentence a client's author reads.
+/// `crates/spyc-jar/tests/v1_numbers.rs` holds the numbers themselves.
+#[test]
+fn the_protocols_roles_signals_and_formats_are_the_jars_numbers() {
+    use spyc_jar::proto::{JarSignal, Role, SNAPSHOT_BINARY, SNAPSHOT_VT};
+    let doc = protocol_doc();
+    let hello = passage(&doc, "- **The `hello`,**");
+    let roles = format!(
+        "owner {}, reader {}, lookup {}, program {}",
+        Role::Owner as u8,
+        Role::Reader as u8,
+        Role::Lookup as u8,
+        Role::Program as u8,
+    );
+    assert!(hello.contains(&roles), "no {roles:?} in {hello:?}");
+    let payloads: BTreeMap<&str, &str> = table_after(&doc, "### The rest of version 1")
+        .into_iter()
+        .map(|cells| (cells[1], cells[2]))
+        .collect();
+    let signals = format!(
+        "{} interrupt, {} terminate, {} kill, {} stop, {} continue, {} hang up",
+        JarSignal::Interrupt as i32,
+        JarSignal::Terminate as i32,
+        JarSignal::Kill as i32,
+        JarSignal::Stop as i32,
+        JarSignal::Continue as i32,
+        JarSignal::Hangup as i32,
+    );
+    let formats = format!("u16: {SNAPSHOT_BINARY} binary, {SNAPSHOT_VT} VT");
+    for (kind, numbers) in [("`signal`", signals), ("`store_snapshot`", formats)] {
+        let row = payloads[kind];
+        assert!(row.contains(&numbers), "{kind}: no {numbers:?} in {row:?}");
+    }
+}
+
 /// Every time constant in the `spyc-jar` crate, by what running out costs: a
 /// new timer fails this until it is classified. A running jar keeps its
 /// compiled-in timers for its whole life, so each is sized for its kind
