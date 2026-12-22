@@ -555,6 +555,7 @@ mod jump_default;
 mod kitty_keys;
 mod list_double_click;
 mod manifest_v2;
+mod many_agents;
 mod mcp;
 mod mcp_answers;
 mod mcp_bind;
