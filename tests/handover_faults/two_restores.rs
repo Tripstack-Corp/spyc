@@ -118,7 +118,6 @@ fn of_two_restores_of_one_session_at_once_one_takes_it() {
         || world.starts().len() >= 2 * TABS,
         || y.tail(),
     );
-    let asked = x.text().len();
     drop(gate);
     eventually(
         "the first restore lands, its session saved",
@@ -141,13 +140,22 @@ fn of_two_restores_of_one_session_at_once_one_takes_it() {
         "the first restore started the session's programs again beside the second's; {}",
         x.tail()
     );
-    // The save lands before the frame that says it is drawn.
-    let pid = format!("pid{}", y.pid());
+    // The event log has it whole: the status line cuts a message at the
+    // terminal's width, and a host's name can be 60 columns of it.
+    let pid = format!("pid {} ", y.pid());
+    let events = world.state().join("spyc/events");
     eventually(
         "the first restore says it restored a copy, which the second's spyc took",
         || {
-            let said = squeezed(x.text().get(asked..).unwrap_or_default());
-            ["restoredacopy", pid.as_str(), "took"].iter().all(|w| said.contains(w))
+            (std::fs::read_dir(&events).into_iter().flatten().flatten())
+                .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+                .any(|log| {
+                    log.lines().any(|l| {
+                        l.contains(&format!("restored a copy of {name}, which"))
+                            && l.contains(&pid)
+                            && l.contains("took first")
+                    })
+                })
         },
         || x.tail(),
     );
