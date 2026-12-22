@@ -10,9 +10,12 @@
 //! since the restore read it, by a spyc that has gone since, is restored as
 //! that spyc saved it last.
 
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
 use crate::app::{App, Effect, Mode, Prompt, PromptKind};
 use crate::state::sessions::claim::{self, Shown};
-use crate::state::sessions::{Judged, Manifest, Taken};
+use crate::state::sessions::{Judged, Manifest, SavedTab, Taken};
 
 /// How a session is named to a person: its name came off disk, perhaps
 /// another machine's, so through the one cleaner (#1868).
@@ -131,6 +134,7 @@ impl App {
     /// saved the claim is all that does, so it stays.
     pub(super) fn save_and_settle_claim(&mut self, claim: Holding, adopted: bool) {
         let leaves_some = !adopted && claim.0.is_some();
+        // Saved before the claim goes, so whoever wins it next reads the copy.
         let saved = self.save_what_a_restore_kept(leaves_some);
         if !(leaves_some && saved) {
             claim.keep();
@@ -240,21 +244,65 @@ enum Claiming {
 /// `Taken::Claimed`.
 pub(super) fn claimed(read: &Manifest, judged: &Judged) -> Result<Claimed, Box<Manifest>> {
     let ours = !read.saved_elsewhere() && judged.taken.is_none();
-    let (claim, by) = match ours.then(|| claim_to_restore(read)) {
-        None => (Holding(None), None),
-        Some(Claiming::Won(claim)) => (claim, None),
-        Some(Claiming::Lost(by)) => (Holding(None), Some(by)),
+    let (judged, by, claim) = match ours.then(|| claim_to_restore(read)) {
+        None => (judged.clone(), None, Holding(None)),
+        // Read after the claim is won, so no copy whose claim has gone,
+        // saved before it went, is missed.
+        Some(Claiming::Won(claim)) => (less_what_others_have(read, judged), None, claim),
+        Some(Claiming::Lost(by)) => {
+            let taken = Some(Taken::Claimed);
+            let judged = Judged {
+                taken,
+                ..judged.clone()
+            };
+            (judged, Some(by), Holding(None))
+        }
         Some(Claiming::SavedSince(now)) => return Err(now),
     };
-    let taken = by.is_some().then_some(Taken::Claimed).or(judged.taken);
-    Ok(Claimed {
-        judged: Judged {
-            taken,
-            ..judged.clone()
-        },
-        by,
-        claim,
-    })
+    Ok(Claimed { judged, by, claim })
+}
+
+/// `judged`, what the jars of `read` said, with what running spycs' saved
+/// sessions have of it now: a restore that left some of the session, and
+/// gave its claim up, may have taken a tab since the jars were asked, one
+/// whose program is still starting or that has no jar to say so. Such a tab
+/// is that spyc's, and so is its jar, whether the jar answered or not. A
+/// session on its way to this spyc in its own jar is still named by the spyc
+/// that hands it over, and is this one's to take.
+fn less_what_others_have(read: &Manifest, judged: &Judged) -> Judged {
+    if read.is_own(crate::pane::jar::session::own_session().as_deref()) {
+        return judged.clone();
+    }
+    let all = crate::state::sessions::load_manifests();
+    let theirs: Vec<&Manifest> = (all.iter())
+        .filter(|m| m.id != read.id && m.running())
+        .collect();
+    let open = || {
+        let projects = theirs.iter().flat_map(|m| &m.projects);
+        projects.flat_map(|p| &p.tabs).filter(|t| !t.unopened)
+    };
+    let tasks = theirs.iter().flat_map(|m| &m.tasks);
+    let jars: HashSet<&Path> = (open().filter_map(|t| t.jar_socket.as_deref()))
+        .chain(tasks.map(|t| t.jar_socket.as_path()))
+        .collect();
+    let panes: HashSet<&str> = (open().map(|t| t.pane_id.as_str()))
+        .filter(|id| !id.is_empty())
+        .collect();
+    let has = |t: &&SavedTab| {
+        panes.contains(t.pane_id.as_str())
+            || t.jar_socket.as_deref().is_some_and(|s| jars.contains(s))
+    };
+    let tabs = read.projects.iter().flat_map(|p| &p.tabs);
+    let held: HashSet<PathBuf> = (read.jar_sockets())
+        .filter(|s| jars.contains(s))
+        .map(Path::to_path_buf)
+        .collect();
+    Judged {
+        taken: judged.taken,
+        unanswered: judged.unanswered.difference(&held).cloned().collect(),
+        held,
+        panes: tabs.filter(has).map(|t| t.pane_id.clone()).collect(),
+    }
 }
 
 /// Claim `read` for a restore that takes it as its own, then read it again.

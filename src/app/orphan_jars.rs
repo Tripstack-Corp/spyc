@@ -250,7 +250,8 @@ impl App {
         let left_out = judged.left_out();
         let kept: HashSet<PathBuf> = left_out.intersection(&judged.unanswered).cloned().collect();
         let gone: HashSet<PathBuf> = left_out.difference(&kept).cloned().collect();
-        let mut restored = manifest.without_jars(&gone);
+        let theirs = |t: &SavedTab| judged.panes.contains(&t.pane_id);
+        let mut restored = manifest.without_tabs(theirs).without_jars(&gone);
         restored.tasks.retain(|t| !kept.contains(&t.jar_socket));
         self.runtime.orphan_jars.kept.extend(kept);
         restored

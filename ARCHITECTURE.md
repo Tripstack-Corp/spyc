@@ -1856,8 +1856,10 @@ setting alike: nothing decides what a build does by its version
   from the restore's ask that found the jar silent to that save, which is
   the hop of the asks' result to the loop (none when the restore asks on the
   loop) and the restore's work before its save. No debounce or clock widens
-  it. A restore that keeps nothing leaves its save to the autosave, as
-  before. Once that spyc has gone, a later `spyc -r` of either record takes
+  it. A restore that keeps no jar leaves its save to the autosave, unless
+  it claimed the session and left a project of it: that one saves at once
+  too, before its claim goes (`one-restore-adopts`, #1882). Once that spyc
+  has gone, a later `spyc -r` of either record takes
   the jar back.
 - **A session a handover gives is its taker's at once** (#2037). `^d` and
   `:upgrade` start, or keep, the session jar going by the session's name
@@ -3708,7 +3710,11 @@ something of the session, a project whose directory has gone or a jar that
 doesn't answer, adopts nothing, and a later `spyc -r` may take the rest while
 it runs, so it gives its claim up too, but only once its own session is saved
 (`save_and_settle_claim`): that record tells a restore which read the session
-earlier what this one has. While it can't be saved, the claim stays.
+earlier what this one has. While it can't be saved, the claim stays. The
+winner of a claim reads every saved session once it has won
+(`less_what_others_have`) and opens none of the tabs that a running spyc's has
+open, not even an agent afresh: what the jars said may be older than that
+spyc's restore, and a jar still starting, or a tab without one, says nothing.
 
 <!-- SPYC-TRAP: start-counts-from-a-kept-boot -->
 That start time is compared with one saved hours or a reboot earlier, so it
