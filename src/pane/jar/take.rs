@@ -345,12 +345,13 @@ fn gone_here(pid: u32) -> bool {
 /// `answer`, as a take-back that heard the jar name a gone spyc (`gone`)
 /// reads it: the jar names that pid again until it reads the close, so a
 /// process that has the pid since is no owner of it. Any other answer ends
-/// that.
+/// that; a silence says nothing of the owner, and ends nothing (#2409).
 fn still_gone(answer: Option<Holder>, gone: &mut Option<u32>) -> Option<Holder> {
     match answer {
         Some(Holder::Gone(p)) => *gone = Some(p),
         Some(Holder::Other(Some(p))) if *gone == Some(p) => return Some(Holder::Gone(p)),
-        _ => *gone = None,
+        Some(_) => *gone = None,
+        None => {}
     }
     answer
 }
