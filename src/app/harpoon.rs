@@ -322,7 +322,7 @@ impl App {
             }
             HarpoonMenuAction::Jump(slot) => {
                 self.close_harpoon_menu();
-                self.harpoon_jump(slot);
+                return self.harpoon_jump(slot);
             }
             HarpoonMenuAction::Swap { from, to } => {
                 if let Some(h) = self.state.cur_mut().harpoon.as_mut() {
