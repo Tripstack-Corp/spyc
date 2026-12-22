@@ -22,31 +22,36 @@ spyc.
   (default 4) so indentation lines up whether or not markers are on;
   `w` just reveals them.
 - **W** toggle line wrap (default on for content; off for picker UIs)
-- **m** toggle Markdown rendered ↔ source view (`.md`/`.markdown` only;
-  flashes "not a markdown file" otherwise)
+- **m** toggle rendered ↔ source for Markdown, and laid out ↔ as written
+  for a `.json` file
 - **f** toggle full-width mode vs. centred overlay
 - **v** open pager content in `$EDITOR`
+- **p** open the file in `$PAGER`
 - **s** save pager content to a file
 - **y** yank pager content to the system clipboard (always operates
   on the *source* — yanking a rendered Markdown view gives you back
-  the markdown text, not the styled rendering)
+  the markdown text, not the styled rendering); **Y** yanks the view
+  as shown
 - **V** vi-style **visual line mode** to yank a line range, with a
   double-tap to arm. The first `V` drops a line cursor at the top
   visible line (the whole candidate row highlights); move it with
-  `j` / `k` / `gg` / `G` / `^d` / `^u` / … to the *exact* line the
+  `j` / `k` (or `h` `l`, `w` / `b`, `0` / `$`, `g` / `G`) to the *exact* line the
   selection should start on, then a second `V` anchors the selection
   there. From the armed selection `j` / `k` / `^d` / `^u` / `^f` /
   `^b` / `g` / `G` / `Home` / `End` extend it (auto-scrolling), the
   status footer shows `L{lo}-L{hi}` and the line count, `y` yanks the
   inclusive range to the clipboard and exits, `Esc` / `V` cancel.
-- **^v** enter **visual block (columnar) mode** — vi's rectangle.
+- **^v** **visual block (columnar) mode** — vi's rectangle. The first
+  `^v` places a cursor; move it to a corner and press `^v` again to
+  start the block (or `V` to select lines), or `Esc` to cancel.
   `j` / `k` extend rows, `h` / `l` extend columns; `y` yanks the
   rectangle (each row gives the characters in the column range, a
   shorter row fewer of them). `^v`
   toggles back off; `V` while in block drops down to line mode
   (vim parity). Footer reads
   `-- VISUAL BLOCK --  L{lo}-L{hi} C{lo}-C{hi}  ({rows}×{cols})`
-- **x** toggle hex-dump view for binary files
+- A binary file opens as a hex dump
+- **H** / **F1** the pager's own help
 - **Markdown viewer** — `.md`/`.markdown` files open in rendered
   mode by default: headings styled, lists with bullets, fenced
   code blocks highlighted by language, blockquotes with a
@@ -121,8 +126,8 @@ characters that differ, `"word"` marks the whole changed token the way
 - **|** inside a diff / show view toggles **side-by-side ⇄ unified**
   layout. Side-by-side is the default, falling back to unified when
   the viewport is too narrow; a no-op for blame
-- All pager keys work: `/` search, `:N` jump, visual yank, `gf`/`gF`
-  path jumps, buffer history
+- All pager keys work: `/` search, `:N` jump, visual yank,
+  buffer history
 - A view that takes more than a quarter second to build opens on a
   loader: a large pepper with heat running along it, what the build is
   doing ("reading the changes", then "highlighting 312 / 1204 files" with

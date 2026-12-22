@@ -6,7 +6,7 @@ Part of spyc's [feature reference](../../FEATURES.md). Browsing into zip files a
 
 `Enter` on a `.zip` / `.tar` / `.tar.gz` / `.tar.zst` (and the zip-derived
 formats — `.jar`, `.whl`, `.epub`, `.apk`, …) walks *into* it, as if it were a
-directory. `h` / `..` climbs back out to the archive file. The whole zip family
+directory. `u` / `-` (or `:cd ..`) climbs back out to the archive file. The whole zip family
 is browsed by reading its index, so entering even a multi-gigabyte archive
 extracts **nothing** — a member's bytes are read only when you open one, and
 they land in a session-scoped staging dir that is cleaned up on exit.
@@ -41,8 +41,8 @@ they land in a session-scoped staging dir that is cleaned up on exit.
   *inside* the archive — `pkg.zip/src/main.rs` — so the row reads as taken, a
   re-yank refreshes that entry, and the inventory never holds a cache path that
   outlives the session. It puts as its basename, like any other yank, `c` copies members out,
-  `^a p` pipes one to the pane, and `f` / `L` report on them. Each extracts what
-  it needs first, so nothing is unpacked speculatively.
+  `^a P` pipes one to the pane, and `:filetype` / `L` report on them. Each
+  extracts what it needs first, so nothing is unpacked speculatively.
 - **Deleting a member** — `R` marks it for removal; the archive on disk is
   untouched until you write. Because a delete is an edit to the container's
   index, dropping a 500 MB member never extracts it.
@@ -52,8 +52,11 @@ they land in a session-scoped staging dir that is cleaned up on exit.
   the original** — nothing touches it until that rename. Archives up to
   `[archive] snapshot_max_mb` are also copied into the graveyard first, so
   `:undo` can bring the old one back. `:archive discard` throws the pending
-  changes away instead; unmounting a changed archive offers to write it first,
-  and quitting warns before dropping unwritten changes. While a write runs,
+  changes away instead; unmounting a changed archive offers to write it first:
+  `Y` writes it and leaves it mounted, so unmount again, and `n` unmounts it and
+  drops the changes. Quitting warns before dropping unwritten changes, but
+  `:upgrade` drops them without asking, and so does the first `^d` after you
+  start spyc or run `spyc -r`. While a write runs,
   another write, a delete, rename or put into that archive, a discard, an
   unmount and entering an archive inside it are refused until it finishes. An
   edit saved to an extracted copy meanwhile, by an editor or an agent, isn't

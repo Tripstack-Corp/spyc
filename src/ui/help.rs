@@ -72,8 +72,8 @@ const SECTIONS: &[Section] = &[
             ("j  ↓", "move down one entry"),
             ("k  ↑", "move up one entry"),
             ("l  →", "move right one column"),
-            ("gg", "first entry"),
-            ("G", "last entry"),
+            ("gg", "top of the grid column the cursor is in"),
+            ("G", "bottom of that column"),
             ("^B  PageUp", "previous page"),
             ("^F  PageDown", "next page"),
             ("0–9 <motion>", "count prefix (e.g. 5j, 10k)"),
@@ -189,7 +189,7 @@ const SECTIONS: &[Section] = &[
             ("+", "make a new directory (prompt)"),
             ("O", "create new file in $EDITOR (prompt)"),
             ("L", "long listing; a directory's tree of sizes"),
-            (":filetype", "file(1) on selection"),
+            (":filetype", "the detected type of the selection"),
             (":chmod", "chmod +x on selection"),
         ],
     },
@@ -362,7 +362,7 @@ const SECTIONS: &[Section] = &[
             ),
             (
                 ":skill",
-                "agent skill (claude + codex skills dirs): status | update | remove | ask",
+                "agent skill (claude, codex and agy skills dirs): status | update | remove | ask",
             ),
             (
                 "^a +  ^a -",
@@ -557,7 +557,7 @@ const SECTIONS: &[Section] = &[
             ("F", "project-wide fuzzy filename finder (gitignore-aware)"),
             (
                 ":grep <pat>",
-                "project-wide content search (embedded ripgrep, gf jumps)",
+                "project-wide content search (embedded ripgrep)",
             ),
         ],
     },
@@ -571,7 +571,7 @@ const SECTIONS: &[Section] = &[
             ),
             (
                 ":agent hud off|compact|full",
-                "native Codex / Claude Code strip (off by default)",
+                "native Codex / Claude Code / Antigravity strip (off by default)",
             ),
             (
                 ":agent hud info|dump",
@@ -585,7 +585,11 @@ const SECTIONS: &[Section] = &[
             ),
             (
                 "^d  Space d  :detach",
-                "detach: spyc runs on; spyc attach brings it back",
+                "detach: spyc runs on, spyc attach returns (first ^d after a start drops unwritten archive changes)",
+            ),
+            (
+                ":upgrade",
+                "move the session to the spyc installed since (drops unwritten archive changes)",
             ),
             (
                 "q",
@@ -597,10 +601,27 @@ const SECTIONS: &[Section] = &[
     Section {
         title: "CLI Flags",
         rows: &[
-            ("-r --resume", "open pane with claude --resume"),
+            ("-r --resume", "pick a saved session to restore"),
+            (
+                "attach [NAME]",
+                "attach this terminal to a running session (spyc attach)",
+            ),
+            (
+                "shutdown [NAME]",
+                "end a session that runs in a jar of its own, with its tabs and tasks",
+            ),
+            (
+                "--jars",
+                "list your jars: each pane's program and its owner",
+            ),
+            (
+                "--install-agents",
+                "wire claude, codex and agy into spyc (--remove-agents undoes it)",
+            ),
             ("-d --debug", "write owner-only debug log in the state dir"),
             ("-h --help", "show usage"),
-            ("-v --version", "show version"),
+            ("-V --version", "show version"),
+            ("spyc --help", "the rest of the flags"),
         ],
     },
 ];
