@@ -17,7 +17,7 @@ Why:
   thread that pushes into a channel. There is no fan-out workload
   that would benefit from a task scheduler.
 - An async runtime would force every blocking-stdlib call site
-  (file reads, `proc_pidinfo` via the safe `libproc` crate, `lsof`)
+  (file reads, `proc_pidinfo` via the safe `libproc` crate)
   to be re-plumbed or wrapped with `spawn_blocking` indirection —
   pure cost, zero benefit at our scale.
 - Build times and binary size matter for a CLI. tokio is large.
@@ -650,7 +650,7 @@ reopens the second commander there.
 ## Process & TTY ownership
 
 - The TUI runs in raw mode + alt screen. `setup_terminal`
-  (`src/main.rs`) enables raw mode, alt screen, bracketed paste,
+  (`src/terminal.rs`) enables raw mode, alt screen, bracketed paste,
   DEC 1007 alternate scroll, and hides the mouse pointer.
 - For child processes that need the real tty (`$EDITOR`,
   interactive `$SHELL`, etc.), `suspend_tui` clears the alt screen
@@ -876,7 +876,7 @@ the release builds of `cd413b07`:
 
 | target | `memset` | `memcpy` | `memmove` | `memcmp` | `strlen` | checked by |
 |---|---|---|---|---|---|---|
-| macOS, arm64 and x86_64 | libSystem | libSystem | libSystem | libSystem | libSystem | `nm -m`: each is `(undefined) external ... (from libSystem)` |
+| macOS, arm64 | libSystem | libSystem | libSystem | libSystem | libSystem | `nm -m`: each is `(undefined) external ... (from libSystem)` |
 | `x86_64-unknown-linux-musl` | musl | `compiler_rt` | `compiler_rt` | musl | musl | each function's bytes in spyc compared with the objects the linker had |
 | `aarch64-unknown-linux-musl` | musl | `compiler_rt` | `compiler_rt` | musl | musl | the same |
 | `x86_64-unknown-linux-gnu` | glibc | glibc | glibc | glibc | glibc | `nm -D`: each is an import, `memset@GLIBC_2.2.5` |
@@ -1989,9 +1989,10 @@ setting alike: nothing decides what a build does by its version
   else the portable one, and past a gap the newest anyway), and the jar
   replays what the program printed since. A jar that won't take it, owned by
   another spyc or with no token here, leaves the tab `[detached]` with
-  nothing started in its place. Any other start that finds the tab's jar
-  running waits up to two seconds for it to end, as a restart's does once
-  its exit is acknowledged, and otherwise keeps the tab from opening.
+  nothing started in its place. Any other start but a restart's is refused at once
+  when the tab's jar says its program runs. When the jar says its program
+  has ended, or doesn't answer, the start waits up to 20 seconds for it to
+  go, and otherwise the tab doesn't open.
 
 <!-- SPYC-TRAP: jar-never-twice -->
 - **Every start whose record names a jar asks that jar first** (review 3.0,
@@ -2953,17 +2954,23 @@ All persistent state lives under XDG paths (`$XDG_STATE_HOME` or
   an attacker can plant in a cloned repo takes part. Written at socket
   start, rewritten when a root moves, removed on cleanup; a crashed
   spyc's is swept at the next start.
-
-The debug log is the exception: `spyc_debug!` output goes to
-`/tmp/spyc-debug-<ts>.log` (timestamped per run, not under XDG) so
-a log can be attached to a bug report without digging in state dirs.
+- `jar-tokens/`, `jar-token-owners/` — each jar's token, and the process
+  table of the spyc that wrote it.
+- `jar-bin/` — the store of jar binaries.
+- `session-names/` — the name a session goes by since its `:name`.
+- `boot/` — the first boot time read in each boot, which starts count from.
+- `edits/` — editors' private copies of archive members.
+- `events/`, `stderr/`, `crash/` — the event logs, each run's own stderr,
+  and the crash reports.
+- `spyc-debug-<ts>.log` — `spyc_debug!` output, readable by its owner
+  alone; spyc prints its path at startup.
 
 Configuration lives at `~/.spycrc.toml` (user), `<cwd>/.spycrc.toml`
 (the repo's, wins) and `$XDG_CONFIG_HOME/spyc/projects/<label>.toml`
 (the user's for one project, matched by its `home` key, wins over
 both; `config::project_file`). All are watched for live reload.
-`spyc --print-config` emits a fully-commented default template
-suitable for `>` redirect.
+`spyc --print-config` prints a fully-commented default template,
+and never writes a file: a `>` onto an existing config would empty it.
 
 The repo's file is **untrusted** (spyc is routinely pointed at
 hostile content): its cosmetic/behavioural settings and plain
@@ -2981,8 +2988,8 @@ again. A malformed project list is a warning, not an error, because an
 error would skip the rest of the project file. A project file that can't
 load is skipped whole, with a warning: it merges into a copy of the config,
 kept only if all of it loads, so it can't take the user file with it or leave
-half of itself behind. `^R` reload re-reads the
-project file from the **startup** cwd, never the browsed directory, so
+half of itself behind. `^R` reload re-reads each
+open project's file from its **start directory**, never the browsed one, so
 browsing into a hostile tree can't load its rc.
 
 Startup runs a health check that validates inventory / marks /
@@ -3508,8 +3515,8 @@ dispatch entry. Every button rides the same pure fn via a `Gesture`:
   loop thread is a total freeze. `apply_clipboard_pastes` then routes it through
   `handle_paste`, so bracketed-paste gating is inherited and focus is read at
   *landing* time, not at click time.
-- **right** — `resolver.enter_leader()` plus a due-now `chord_hint_due`, so the
-  which-key popup appears without the keyboard path's debounce.
+- **right** — the menu of the object under the pointer (`menus.rs`); where there
+  is none, the leader's which-key popup, without the keyboard path's debounce.
 
 Middle and right are never forwarded to a child.
 
@@ -3732,7 +3739,9 @@ starts its agents fresh and takes none of that spyc's tab ids or scope claims,
 which still belong to its live agents. It starts the person's shell, but holds
 every other tab that isn't an agent's
 (`session_restore::shell_tab::CopyOf::holds`, #1997): a program that spyc still
-runs would otherwise run twice. A copy of a session saved on another machine
+runs would otherwise run twice. It also holds an agent's tab whose command gives
+the agent a prompt or runs it once, or may do so, since the original has sent
+that prompt already. A copy of a session saved on another machine
 also holds an agent whose command spyc didn't build (#1848). "Running" means
 the recorded pid is alive with the recorded start time: a crashed spyc's pid
 soon belongs to another process, and a pid alone would mark its manifest

@@ -207,12 +207,12 @@ in the output.
 
 | | Requirement | Verdict | Why | For |
 |---|---|---|---|---|
-| R30 | **An instance id** for every spyc, naming its MCP socket (`spyc/<instance>/mcp.sock`). **A jar id** for every jar, naming its socket in one directory per user (`spyc/jars/<jar-id>.sock`), not under the instance that spawned it. Both under `$XDG_RUNTIME_DIR` (`$TMPDIR` on macOS), `0700`, within the 104-byte path limit. | v1 | The MCP socket keyed by PID today is what strands agents on an upgrade. A jar can change owner, even to another spyc instance when its project moves (U13), so its name can't belong to the instance that spawned it. | U1, U2, U13 |
+| R30 | **An instance id** for every spyc, naming its MCP socket (`spyc/<instance>/mcp.sock`). **A jar id** for every jar, naming its socket in one directory per user (`spyc/jars/<jar-id>.sock`), not under the instance that spawned it. Both under `$XDG_RUNTIME_DIR` (`$TMPDIR` on macOS), `0700`, within the 104-byte path limit. | v1 | Built otherwise for the MCP socket: it is still named by pid (`mcp-<pid>.sock`, in the state directory), and an agent's proxy follows its jar to the new one (R30a). The jar's socket is as given here. A jar can change owner, even to another spyc instance when its project moves (U13), so its name can't belong to the instance that spawned it. | U1, U2, U13 |
 | R30a | **The jar records its owner's MCP socket,** and a pane's MCP proxy asks its own jar where to reconnect | v1 | The jar is the one rendezvous that outlives every spyc. A proxy that finds its owner through its jar follows an upgrade, a crash and a project move alike, without being told the new path. It asks as a **lookup**, which needs no token ([threat model](#threat-model)). Built in stage 6 for the MCP proxy and the status hooks: after a project moved, and after a `kill -9` of spyc and `spyc -r`, a Claude tab's spyc tools answered from the new spyc without the agent restarting. | U1, U2, U13 |
 | R31 | A jar describes itself: id, instance, created time, jar version, child PID, overflow mode, linger policy | v1 | `spyc --jars` lists them, and a spyc after a crash finds them. Built in stage 4 as `key`, `value` pairs, so a newer jar adds keys an older spyc can still show; its instance and start time survive an upgrade. | U2, U10 |
 | R32 | A stale socket (its jar gone) is recognized and removed, and a live jar whose socket has gone makes it again | v1 | A crash of the jar itself mustn't leave a path that looks alive. macOS removes what's left untouched in `$TMPDIR` for days, and nothing touches a listening socket's file. Built before the freeze: a jar checks that its path is there, and binds a new socket at it, in a `0700` directory, when it isn't; since #1425 once a minute, and every 2 s while it can't put its socket or lock file back (R32b). | U2 |
 | R32b | **A lock that tells busy from gone:** a jar holds an `fcntl` lock on `<socket>.lock` for its whole life, and a client reads it without connecting: held, the jar runs; free, it is gone; no file, nothing can be told | v1 | macOS refuses a connection to a full backlog as it does one to a socket nothing listens on, so a jar that wasn't accepting (parked for an upgrade, stopped, starved) looked gone, and spyc deleted its socket and its token, which can't be undone. Built: the lock is taken before the socket is bound and crosses every upgrade's `exec` (old image, part 9); nothing a jar starts holds it; a deleted lock file is made again on the socket's check, once a minute, locked before it has its name, so it is never there unlocked; and that check sets the socket's and the lock file's times to now, so a cleaner of `$TMPDIR` never finds them old. A check that can't put the socket or the lock file back (a logout took its directory) is followed by another in 2 s until it can. A jar held after a failed resume checks its files the same way. | U2 |
-| R32a | **A linger policy per pane:** how long the jar keeps its program running with no owner: until an owner returns, for a set time, or not at all | v1 | With decision B, no owner means a crash. Each pane says whether its program should wait for a new spyc or end with the old one. Built in stage 4: at the end of its linger the program gets `SIGHUP`, as from a closed terminal, then `SIGKILL` two seconds later. A jar with a finite linger gives its first owner, and the successor a release names, ten seconds to connect. | U2 |
+| R32a | **A linger policy per pane:** how long the jar keeps its program running with no owner: until an owner returns, for a set time, or not at all | v1 | With decision B, no owner means a crash. Each pane says whether its program should wait for a new spyc or end with the old one. Built in stage 4: at the end of its linger the program gets `SIGHUP`, as from a closed terminal, then `SIGKILL` two seconds later. A jar with a finite linger gives its first owner ten seconds to connect. | U2 |
 
 ### The jar itself
 
@@ -501,7 +501,7 @@ of them puts a byte in the terminal stream:
 | Link | Keep-alive |
 |---|---|
 | A client and a jar, locally or over a forwarded socket | R27's ping and pong. They are protocol frames, so they never reach the program or the screen. |
-| A laptop and the host running `spyc attach`, over SSH | SSH's own: `ServerAliveInterval` on the client, or `ClientAliveInterval` on the server. These are SSH messages, invisible to the terminal, and this is the link most likely to die idle. The attach docs will recommend `ServerAliveInterval 30`. |
+| A laptop and the host running `spyc attach`, over SSH | SSH's own: `ServerAliveInterval` on the client, or `ClientAliveInterval` on the server. These are SSH messages, invisible to the terminal, and this is the link most likely to die idle. The attach docs recommend `ServerAliveInterval 30`. |
 | A browser and the gateway | WebSocket's ping and pong control frames (RFC 6455). |
 
 **Why no keep-alive byte in the terminal stream:**
@@ -559,7 +559,7 @@ is decision D; the field is v1 either way.
 
 | Role | May | Lasts |
 |---|---|---|
-| **Owner** (at most one) | Set the size, store the snapshot and the key/value store, choose the overflow mode and linger policy, answer the program's terminal queries, close the pane, hand the lease on. The agent's MCP connection and hooks reach the owner's spyc. | Until its connection drops or it misses the liveness deadline. |
+| **Owner** (at most one) | Set the size, store the snapshot and the key/value store, choose the overflow mode and linger policy, answer the program's terminal queries, close the pane. The agent's MCP connection and hooks reach the owner's spyc. | Until its connection drops or it misses the liveness deadline. |
 | **Keyboard** (at most one at a time) | Type. | From its first frame until an idle gap. |
 | **Reader** (any number) | Watch: the snapshot and the events after it, then the live stream. | As long as its connection. |
 | **Lookup** (a few at once) | Ask the jar to describe itself, or ping. Needs no token. | One question. At most sixteen connections that have shown no token are open at once, the oldest closed to admit another, and none crosses an upgrade. |
@@ -591,7 +591,7 @@ approval prompt. No MCP tool can type into a pane today, so jars would open a
 new path.
 
 **The proposed mitigation is a token per jar.** spyc creates a random token
-when it spawns the jar and hands it over on an inherited pipe, never in argv
+when it spawns the jar and hands it over on the jar's standard input, never in argv
 or the environment, which other processes of the same user can read. The jar
 refuses the owner and keyboard roles without it. spyc keeps the tokens in
 memory and writes them, `0600`, into its state directory (`jar-tokens/`, not
@@ -1385,8 +1385,9 @@ Open unless marked decided:
   numbers instead would need `unsafe`. That is also why an upgrade's sockets
   are kept alive across the `exec` by a holder process (R33) rather than by
   inheriting them: inherited copies would then have to be closed by number.
-  **Decided: no `unsafe` in the jar.** It depends on `anyhow` and `rustix`,
-  and on macOS `nix`, for `getpeereid` (R26); `aes-gcm` went with R19's seal
+  **Decided: no `unsafe` in the jar.** It depends on `anyhow`, `rustix`,
+  `nix` (a peer's user, R26, among others), `unicode-width` and `signal-hook`,
+  and on macOS `sysinfo`; `aes-gcm` went with R19's seal
   when the holder took the blob (decision K). Decision L's store adds
   none: spyc hashes and names the entries, and the jar never hashes.
 
@@ -1448,7 +1449,7 @@ Open unless marked decided:
   first upgrade has nothing to switch back to. The decision has three parts:
   - **Sort by where the code runs, not by wire or not wire** (the table in
     [Upgrading: where each check runs](#upgrading-where-each-check-runs)).
-    Eight parts run in the old image and so ship in the first release,
+    Nine parts run in the old image and so ship in the first release,
     the store's layout and how the jar writes a copy among them.
   - **spyc keeps a store of jar binaries** by content hash, under its state
     directory, and starts every jar from it (`JAR_PRODUCTION_PLAN.md` →

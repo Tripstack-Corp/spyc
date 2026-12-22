@@ -276,8 +276,12 @@ jobs:
               return 0
             fi
             # cargo waits for the new version to reach the index before
-            # returning, so the spyc publish below can resolve it.
-            cargo publish --locked -p "${crate}"
+            # returning, so the spyc publish below can resolve it. Publishing
+            # resolves the packaged crate again, and `.cargo/config.toml`
+            # refuses a version under a week old: spyc's own jar, minutes old.
+            # Everything else keeps the version Cargo.lock has.
+            CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow \
+              cargo publish --locked -p "${crate}"
           }
           version_of() {
             cargo metadata --no-deps --format-version 1 \
