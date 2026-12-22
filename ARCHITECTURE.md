@@ -3716,8 +3716,8 @@ several projects open merges each project's own back into its own tabs.
 
 A refusal is about starting the tab again. While the jar its record names may
 still hold its program, the restore takes the tab back from it instead
-(`Record::TakingBack`), and a jar gone by then starts nothing: the start's
-`Spec` is a retake. So a codex saved before its home was known comes back after
+(`Record::TakingBack`), and a jar gone by then starts nothing
+(`Spec::only_back`). So a codex saved before its home was known comes back after
 a crash, and its home is read from the running process
 (`LaunchEnvironment::of_program`), never from spyc's own environment. A tab
 whose start would send its agent a prompt again is brought back the same way;

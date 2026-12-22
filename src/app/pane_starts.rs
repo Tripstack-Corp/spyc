@@ -311,7 +311,7 @@ impl JarredLaunch {
                 }
                 let mut spec = jar::spec_for(place.clone(), tab, restoring.as_deref())?
                     .watched(Some(watch.clone()));
-                spec.retake |= *back_only;
+                spec.only_back = *back_only;
                 Some(spec)
             }
             Taking::Native(old, ..) => {

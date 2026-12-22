@@ -255,6 +255,7 @@ mod tests {
                 adopt: None,
                 adopt_process: None,
                 retake: false,
+                only_back: false,
                 replay_from: None,
                 exit_linger: None,
                 watch: None,

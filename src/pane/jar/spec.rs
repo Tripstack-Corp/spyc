@@ -30,6 +30,7 @@ fn spec_in(place: Place, tab: &str, restoring: Option<&crate::state::sessions::S
         adopt: None,
         adopt_process: None,
         retake: false,
+        only_back: false,
         replay_from: None,
         exit_linger: None,
         watch: None,
@@ -56,6 +57,9 @@ pub struct Spec {
     /// A live tab's whose jar ended its lease: its jar is taken back, or the
     /// tab ends, its program never started afresh.
     pub retake: bool,
+    /// A restored tab whose program a restore never starts again: with its jar
+    /// gone, the start fails. It waits for its jar as any restored tab does.
+    pub only_back: bool,
     /// A lapsed capture's or task's (C6): the jar offset its host had read
     /// to, from which the replay starts rather than at the jar's oldest
     /// byte, so what it already shows isn't shown twice.

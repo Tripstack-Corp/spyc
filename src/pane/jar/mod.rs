@@ -625,7 +625,7 @@ pub fn spawn(
     {
         return Ok(jarred);
     }
-    if spec.retake {
+    if spec.retake || spec.only_back {
         return Err(no_jar_to_take(spec));
     }
     let socket = place.socket(&spec.name);
