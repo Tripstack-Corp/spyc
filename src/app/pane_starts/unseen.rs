@@ -398,13 +398,18 @@ fn say_survivors(left: Vec<(u32, Option<String>)>) -> Survivors {
 
 /// The refusal of a start beside `left` (#1582), its flash one row, clipped:
 /// so the `kill` that ends what still runs comes first, then that `^a R`
-/// starts the tab after it (#1910), and what still runs, named as it names
-/// itself, comes after all spyc says (#1868).
+/// starts the tab after it (#1910), then, of a jar nothing shows ended, that
+/// it can't be found (#2061); and what still runs, named as it names itself,
+/// comes after all spyc says (#1868).
 fn refusal(left: &Survivors, jar: LastJar) -> String {
     let Survivors { named, pids } = left;
+    let unfound = match jar {
+        LastJar::Unreached(_) => " Its jar can't be found or reached.",
+        LastJar::Unnamed | LastJar::Ended(..) => "",
+    };
     format!(
         "restart: nothing was started; {} ends with: kill {pids} — then ^a R starts this tab, or \
-         ^a x closes it and leaves that running. Still running: {named}",
+         ^a x closes it and leaves that running.{unfound} Still running: {named}",
         jar.survivors()
     )
 }
