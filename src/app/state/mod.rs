@@ -335,7 +335,7 @@ pub struct AppState {
     pub status_flags_override: Option<crate::ui::status_flags::FlagsMode>,
     pub mode: Mode,
     pub session_name: Option<String>,
-    /// Stable per-process session file id (millis timestamp), assigned once at
+    /// Stable per-process session file id (`sessions::new_id`), assigned once at
     /// startup and carried through restore, so every save (quit + P3-2 autosave)
     /// overwrites the same `<id>.json` instead of spawning a new file per save.
     pub session_id: Option<u64>,

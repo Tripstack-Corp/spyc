@@ -2,9 +2,10 @@
 //!
 //! Each session is a JSON [`Manifest`] of every open project's layout, written
 //! at quit and by the autosave. Stored in `$XDG_STATE_HOME/spyc/sessions/` (or
-//! `~/.local/state/spyc/sessions/`), one `<id>.json` per session. The id is the
-//! session's creation time in epoch millis, and a restore that adopts the file
-//! keeps it, so the name says nothing about recency.
+//! `~/.local/state/spyc/sessions/`), one `<id>.json` per session. The id is
+//! random ([`new_id`]; before #2488, the clock's milliseconds at its start),
+//! and a restore that adopts the file keeps it, so the name says nothing about
+//! recency.
 
 use std::path::PathBuf;
 
@@ -348,9 +349,14 @@ pub fn forget_tasks(id: u64, gone: &[PathBuf]) -> std::io::Result<()> {
     save_session(&manifest)
 }
 
-/// A new session's id, which names its file.
+/// A new session's id, which names its file: 52 bits of the system's random
+/// source, so spycs started at one moment each have their own (#2488). Bit 52
+/// is always set, which keeps it apart from the ids of builds before, the
+/// clock's milliseconds, and it stays a number a double holds exactly, for
+/// what reads the file's JSON that way. An id says nothing of when.
 pub fn new_id() -> u64 {
-    (crate::sysinfo::epoch_nanos() / 1_000_000) as u64
+    const TOP: u64 = 1 << 52;
+    TOP | (uuid::Uuid::new_v4().as_u64_pair().1 & (TOP - 1))
 }
 
 fn session_file_name(id: u64) -> String {
