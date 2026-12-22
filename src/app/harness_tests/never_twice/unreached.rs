@@ -118,6 +118,8 @@ fn a_restored_tab_whose_record_names_no_jar_process_never_says_its_running_jar_h
                         tab.jar_program = None;
                     }
                 });
+                // A restore reads its session's file again (#1882).
+                crate::state::sessions::save_session(&saved).unwrap();
                 app.state.active_project_mut().config.pane.jars = jars;
                 let (label, shown) = restored(&mut app, dir.path(), &saved);
                 let flash = restart_flashes(&mut app);
