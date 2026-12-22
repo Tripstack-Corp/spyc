@@ -1906,7 +1906,13 @@ setting alike: nothing decides what a build does by its version
   that jar runs, the session is taken on one of two facts. A `:detach` holds
   the moved session's handover lock (`state::handover_lock::hold`, a
   `flock` beside its file) from before it saves it until it lets its jars
-  go, since its own file names those jars meanwhile. And a live process
+  go, since its own file names those jars meanwhile. The spyc that asks for
+  an `:attach` holds the lock of the session it asks for, from before it asks
+  until it has taken the jars, saved them as its own and removed that
+  session's file (`handover_lock::Taking`, #2102): the giver runs until it
+  has answered, and once it has let its jars go and quit nothing else tells
+  that session from a crash's. A second `:attach` of the session meanwhile
+  is refused. And a live process
   other than this spyc owns a jar it names (`pane::jar::owned`) that no
   running spyc's saved session names: the giver of `^d` or `:attach`,
   until it lets go. A jar a running spyc's session names is that spyc's, as

@@ -138,7 +138,7 @@ impl App {
                 (Taken::Running, Some(pid)) => format!("running in pid {pid}"),
                 (Taken::Running, None) => "which another spyc runs".to_owned(),
                 (Taken::SessionJar, _) => "which its own jar's spyc is taking".to_owned(),
-                (Taken::HandingOver, _) => "which its spyc is handing to its own jar".to_owned(),
+                (Taken::HandingOver, _) => "which is on its way to another spyc".to_owned(),
                 (Taken::JarsHeld, _) => "a jar of which another process owns".to_owned(),
                 (Taken::Claimed, _) => (others.taken_by.clone())
                     .unwrap_or_else(|| "which another spyc took first".to_owned()),

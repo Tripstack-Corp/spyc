@@ -734,6 +734,11 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/state/handover_lock.rs",
+        "drop",
+        "removes the handover lock's file as an `:attach` lets the lock go, as `let_go` does",
+    ),
+    (
+        "src/state/handover_lock.rs",
         "let_go",
         "removes the handover lock's file as it lets the lock go; a reader takes only the \
          `flock` as a fact (`handover_held`), so the file there or gone says nothing",
