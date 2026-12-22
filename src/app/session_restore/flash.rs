@@ -29,9 +29,9 @@ use crate::state::sessions::{Judged, Manifest, SavedProject, SavedTab, Taken};
 /// held; never a refused connection, SPYC-TRAP `jar-gone-on-evidence`).
 /// With it, how each tab's and task's jar is named that was still there as
 /// `judged` was given (`Judged::asked`), or as a picker's verdict before it
-/// was, `asked_first` (#2225), and has gone since; one gone before isn't. A
-/// copy of a session another spyc has keeps no jar, so nothing is looked
-/// at.
+/// was, `asked_first` (#2225), and has gone since; one gone before isn't,
+/// nor is one a running spyc has now (`Judged::held`, #1882). A copy of a
+/// session another spyc has keeps no jar, so nothing is looked at.
 pub(super) fn ended_since_asked(
     manifest: &Manifest,
     judged: &Judged,
@@ -51,7 +51,8 @@ pub(super) fn ended_since_asked(
         }
         now.unanswered.remove(socket);
         now.answered.remove(socket);
-        there.contains(socket) || asked_first.contains(socket)
+        // A running spyc's now: it may be starting there again.
+        !judged.held.contains(socket) && (there.contains(socket) || asked_first.contains(socket))
     };
     let mut names = Vec::new();
     for project in &manifest.projects {

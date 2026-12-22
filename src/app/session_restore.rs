@@ -275,14 +275,13 @@ impl App {
         // A test holds a restore here, its session read, while another spyc
         // restores the same session (#1882).
         crate::pause::at("restore.read");
+        // What the picker found there counts whatever the claim finds since
+        // (#2380): what running spycs have by then replaces the verdict's
+        // `held`, and a record saved last names the older one's jars too.
+        let found = asked_first | &judged.asked(manifest);
         let claimed = match take::claimed(manifest, judged) {
             Ok(claimed) => claimed,
-            Err(saved_last) => {
-                // The record saved last names the older one's jars too, and
-                // what the picker found there still counts (#2380).
-                let found = asked_first | &judged.asked(manifest);
-                return self.restore_saved_since(*saved_last, found);
-            }
+            Err(saved_last) => return self.restore_saved_since(*saved_last, found),
         };
         let judged = &claimed.judged;
         // A session saved elsewhere comes back as a copy, as a running one's
@@ -290,9 +289,9 @@ impl App {
         // does a session a handover gives to its own jar's spyc, which takes
         // none of its jars (#2037), and one another spyc claimed first (#1882).
         let running = manifest.saved_elsewhere() || judged.taken.is_some();
-        // A jar that didn't answer when asked and has gone since was ended
-        // elsewhere: it isn't kept, and the restore says so (#2380).
-        let (judged, ended) = flash::ended_since_asked(manifest, judged, asked_first);
+        // A jar gone since it was asked isn't kept, and the restore names its
+        // program as ended (#2380).
+        let (judged, ended) = flash::ended_since_asked(manifest, judged, &found);
         let judged = &judged;
         // What a running spyc's session names and that spyc holds, which a
         // handover gave it before this session's spyc died, stays its own;
