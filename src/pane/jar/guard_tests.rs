@@ -759,6 +759,40 @@ fn the_protocols_roles_signals_and_formats_are_the_jars_numbers() {
     }
 }
 
+/// #2094: `spyc-jar program-events` stands in for a jar's program in tests,
+/// so each piece of it in `cli.rs` (its arm, its function, its tick) is built
+/// in debug builds only.
+#[test]
+fn the_program_events_stand_in_is_in_no_release_build() {
+    const ONLY_IN_DEBUG: &str = "#[cfg(debug_assertions)]";
+    let src = jar_source("cli.rs");
+    let code: Vec<&str> = src
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with("//"))
+        .collect();
+    let mut in_release = Vec::new();
+    for opening in [
+        "Some(\"program-events\") =>",
+        "fn program_events(",
+        "const PROGRAM_EVENTS_TICK:",
+    ] {
+        let at: Vec<usize> = (0..code.len())
+            .filter(|&i| code[i].starts_with(opening))
+            .collect();
+        let [at] = at[..] else {
+            panic!("premise: cli.rs has {opening:?} once: {at:?}");
+        };
+        if at == 0 || code[at - 1] != ONLY_IN_DEBUG {
+            in_release.push(opening);
+        }
+    }
+    assert!(
+        in_release.is_empty(),
+        "a release build of spyc-jar has a test's stand-in: {in_release:?}"
+    );
+}
+
 /// Every time constant in the `spyc-jar` crate, by what running out costs: a
 /// new timer fails this until it is classified. A running jar keeps its
 /// compiled-in timers for its whole life, so each is sized for its kind
