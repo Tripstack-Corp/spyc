@@ -161,8 +161,9 @@ pub struct SavedTab {
     /// takes the tab learns it from the one that had it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub live: Option<SavedLive>,
-    /// A tab a copy of a session saved on another machine left unstarted
-    /// (#1848): the host its program may still run on, as spyc names it.
+    /// A tab a copy of a session saved on another machine (#1848), or one
+    /// another spyc here still runs (#1997), left unstarted: the host its
+    /// program may still run on, as spyc names it.
     /// Every later restore of the record leaves the tab unstarted too, saying
     /// so, until `^a R` starts it. Whatever else the field holds still holds
     /// the tab ([`crate::proc_group::table::held_on`]).
@@ -206,6 +207,11 @@ impl SavedTab {
             AgentKind::Other if self.agent_session_id.is_some() => AgentKind::Claude,
             k => k,
         }
+    }
+
+    /// Whether the tab is an agent's: its hint names one, or its record does.
+    pub fn is_an_agents(&self) -> bool {
+        self.agent_hint.is_some() || self.effective_kind() != AgentKind::Other
     }
 }
 
