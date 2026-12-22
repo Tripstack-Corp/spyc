@@ -462,7 +462,9 @@ the rest.
 
 `Q`, `ZZ` and `:q` quit as before, ending the session's tabs, its background tasks and a running
 `!` command. Each program is asked to end, then killed if it hasn't after a moment, and one still
-starting is waited for and ended too, which spyc says on the terminal. While something would end, their
+starting is waited for and ended too, which spyc says on the terminal. The programs of a `!` command
+that joins several (`make && ./run`) aren't asked when your shell is bash or zsh: they are killed
+after that moment. While something would end, their
 warning says that `^d` detaches and keeps everything running, when it would. `spyc shutdown` does the same
 from outside the session, attached or not: it picks the session as `spyc attach` does, lists
 the tabs and tasks that end with it and asks first (`-y` doesn't ask). Like `spyc attach`, it refuses to run
