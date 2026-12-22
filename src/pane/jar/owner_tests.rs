@@ -549,12 +549,14 @@ mod checks {
             .fork_spawn()
             .expect("spawn true");
         let gone = ended.id();
+        let (owner, here) = (gone.to_string(), std::process::id().to_string());
         let _ = ended.wait();
         let (_, host) = pid_and_host();
         let word = format!("{gone}#00000000000000b6@{host}");
         let fields = since_2182(&[
             ("owner", "connected"),
-            ("owner_pid", "1"),
+            ("pid", here.as_str()),
+            ("owner_pid", owner.as_str()),
             ("owner_spyc", word.as_str()),
         ]);
         assert_eq!(held_by("jg", &fields), Some(Holder::Gone(gone)), "{word}");
@@ -622,12 +624,14 @@ mod checks {
             .fork_spawn()
             .expect("spawn true");
         let gone = ended.id();
+        let (owner, here) = (gone.to_string(), std::process::id().to_string());
         let _ = ended.wait();
         let (_, host) = pid_and_host();
         let word = format!("{gone}#00000000000000b6@{host}");
         let fields = since_2182(&[
             ("owner", "connected"),
-            ("owner_pid", "1"),
+            ("pid", here.as_str()),
+            ("owner_pid", owner.as_str()),
             ("owner_spyc", word.as_str()),
         ]);
         let dir = TestDir::new("jn");
@@ -729,10 +733,12 @@ mod checks {
         let [there, free, missing] = [name, "free", "gone"].map(|n| place.socket(n));
         drop(UnixListener::bind(&free).unwrap());
         std::fs::write(spyc_jar::lock::path(&free), "").unwrap();
+        let here = std::process::id().to_string();
         let fields = owner.map(|word| {
             since_2182(&[
                 ("owner", "connected"),
-                ("owner_pid", "1"),
+                ("pid", here.as_str()),
+                ("owner_pid", word.split('#').next().unwrap_or_default()),
                 ("owner_spyc", word),
             ])
         });

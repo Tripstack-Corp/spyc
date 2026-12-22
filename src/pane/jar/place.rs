@@ -345,6 +345,17 @@ pub fn connect(
     spyc_jar::client::Client::connect(socket, role, wait, token)
 }
 
+/// A lookup's connection to the jar at `socket`, once [`trusted`], its
+/// welcome waited for no longer than `wait` either.
+pub fn connect_within(
+    socket: &Path,
+    role: spyc_jar::proto::Role,
+    wait: std::time::Duration,
+) -> anyhow::Result<(spyc_jar::client::Client, spyc_jar::proto::Msg)> {
+    trusted(socket)?;
+    spyc_jar::client::Client::connect_within(socket, role, wait, &[])
+}
+
 /// [`connect`], its welcome waited for on that one connection while
 /// `waiting` holds (#1473).
 pub fn connect_while(

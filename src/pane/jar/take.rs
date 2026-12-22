@@ -16,9 +16,9 @@
 //! over, and a jar says so only once it has seen the connection close, so a
 //! jar that still names it is waited for in the same way: on the jar's own
 //! word that it has gone, never taken for another spyc's (#1549). So is a jar
-//! that names, in its owner's own word, a spyc of this host that this process
-//! table shows gone (#2225): its connection closed when it died, and the jar
-//! hasn't read the close yet.
+//! that names, in its owner's own word, a spyc of this process table that the
+//! table shows gone (#2225, #2410): its connection closed when it died, and
+//! the jar hasn't read the close yet.
 //!
 //! A restart of a tab whose jar runs ends the program there first: that is
 //! `end_held`'s.
@@ -31,6 +31,7 @@ use spyc_jar::client::{Client, Refusal, UnknownKind};
 use spyc_jar::proto::{Msg, Role, reason};
 
 use super::confirmed::confirmed;
+use super::described::Described;
 use super::link::{self, Watch};
 use super::owner_word::{self, Read, Spyc};
 use super::place::{SocketState, socket_state};
@@ -174,8 +175,9 @@ pub(super) enum Holder {
     Predecessor(u32),
     /// Another spyc, by the pid the jar gives.
     Other(Option<u32>),
-    /// A spyc of this host, by its own word (`owner_spyc`), that this
-    /// process table shows gone (#2225): its connection closed as it died,
+    /// A spyc of this process table, by its own word (`owner_spyc`) and
+    /// its jar's (#2410), that the table shows gone (#2225): its connection
+    /// closed as it died,
     /// and the jar says so once it reads the close. Waited for as a
     /// predecessor is, never taken for another spyc's.
     Gone(u32),
@@ -272,30 +274,29 @@ thread_local! {
 
 /// Who owns the jar at `socket`; `None` when it doesn't answer.
 pub(super) fn holder(socket: &Path) -> Option<Holder> {
-    match super::place::describe(socket) {
-        Ok(fields) => Some(holder_in(&fields)),
+    match Described::by(socket) {
+        Ok(said) => Some(holder_in(&said)),
         Err(e) => spyc_jar::client::met_in(&e).map(Holder::Met),
     }
 }
 
-/// Who owns a jar that describes itself as `fields`.
-fn holder_in(fields: &[(String, String)]) -> Holder {
-    let field = |key: &str| {
-        fields
-            .iter()
-            .find(|(k, _)| k == key)
-            .map(|(_, v)| v.as_str())
-    };
+/// Who owns a jar that says `said` of itself.
+fn holder_in(said: &Described) -> Holder {
+    let field = |key: &str| said.field(key);
     if !field("owner").is_some_and(|o| o.starts_with("connected")) {
         return Holder::Nobody;
     }
     // A jar from before #2182 keeps `owner_spyc` once its owner has gone,
     // so only a jar that describes itself by #2182's keys is taken at it.
     let forgets = SINCE_OWNER_SPYC.iter().all(|key| field(key).is_some());
-    holder_by(
+    let holder = holder_by(
         field(OWNER_SPYC).filter(|s| forgets && !s.is_empty()),
-        field("owner_pid").and_then(|p| p.parse::<u32>().ok()),
-    )
+        said.pid("owner_pid"),
+    );
+    match holder {
+        Holder::Gone(pid) if !said.is_here() => Holder::Other(Some(pid)),
+        holder => holder,
+    }
 }
 
 /// The keys a jar describes itself by since it forgets `owner_spyc` with
@@ -314,9 +315,11 @@ const SINCE_OWNER_SPYC: [&str; 4] = [
 /// instance this one (owner ruling 77). The pid the jar gives with no word
 /// is never judged gone: over an ssh forward it is another host's.
 ///
-/// SPYC-TRAP(session-gone-only-here): a spyc of this host, by its own word,
-/// whose pid no process of this table has, is gone (#2225), whatever
-/// instance the word names.
+/// SPYC-TRAP(session-gone-only-here): a spyc whose pid no process of this
+/// table has is gone (#2225), whatever instance its word names, only where
+/// that pid is of this table (#2410). A host's name doesn't say so: the jar
+/// does, where it runs here ([`Described::is_here`]) and gives as its
+/// owner's process the pid that owner gives itself.
 fn holder_by(owner_spyc: Option<&str>, owner_pid: Option<u32>) -> Holder {
     let (pid, by_word) = match owner_spyc.map(|word| owner_word::read(word, me())) {
         Some(Read::Me) => return Holder::This,
@@ -331,7 +334,7 @@ fn holder_by(owner_spyc: Option<&str>, owner_pid: Option<u32>) -> Holder {
         None => Holder::Unnamed,
         Some(p) if p == std::process::id() => Holder::This,
         Some(p) if took_over_from_pid(p) => Holder::Predecessor(p),
-        Some(p) if by_word && gone_here(p) => Holder::Gone(p),
+        Some(p) if by_word && owner_pid == Some(p) && gone_here(p) => Holder::Gone(p),
         Some(p) => Holder::Other(Some(p)),
     }
 }
@@ -820,8 +823,7 @@ pub struct OtherSpyc(pub Option<u32>);
 /// jar names this spyc, no one, a spyc this process table shows gone
 /// (#2225), an owner it gives no pid for, or doesn't answer in time.
 pub fn owned_elsewhere_now(socket: &Path, wait: Duration) -> Option<OtherSpyc> {
-    let fields = spyc_jar::client::describe_within(socket, wait).ok()?;
-    match holder_in(&fields) {
+    match holder_in(&Described::within(socket, wait).ok()?) {
         Holder::Other(pid) => Some(OtherSpyc(pid)),
         Holder::Predecessor(pid) => Some(OtherSpyc(Some(pid))),
         Holder::This | Holder::Gone(_) | Holder::Unnamed | Holder::Nobody | Holder::Met(_) => None,

@@ -40,7 +40,7 @@ mod checks {
     ];
 
     /// The rest, by file and name, with what running out costs.
-    const SHORTER: [(&str, &str, &str); 41] = [
+    const SHORTER: [(&str, &str, &str); 42] = [
         (
             "src/pane/jar/attach.rs",
             "TERM_GRACE",
@@ -55,6 +55,11 @@ mod checks {
             "src/pane/jar/attach.rs",
             "TAKEOVER_POLL",
             "how often a takeover looks at the jar, not a wait",
+        ),
+        (
+            "src/pane/jar/described.rs",
+            "ASK_WAIT",
+            "a take-back's ask who owns its jar: running out is no answer, and the jar is asked again",
         ),
         (
             "src/pane/jar/link.rs",
