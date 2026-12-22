@@ -544,6 +544,7 @@ mod jar_signals;
 mod jar_silence;
 mod jar_start;
 mod jar_unwelcomed;
+mod jar_upgrade_silent;
 mod jump_default;
 mod kitty_keys;
 mod list_double_click;

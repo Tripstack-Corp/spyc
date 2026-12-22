@@ -348,10 +348,10 @@ mod tests {
     fn a_settled_tab_is_never_looked_at_again() {
         let mut ups = JarUpgrades::default();
         ups.settled.insert("a".into());
-        let tabs = [tab("a"), tab("b")];
-        assert_eq!(choose(&tabs, &ups, Instant::now()), (Some("b"), None));
+        let (tabs, now) = ([tab("a"), tab("b")], Instant::now());
+        assert_eq!(choose(&tabs, &ups, now), (Some("b"), None));
         ups.settled.insert("b".into());
-        assert_eq!(choose(&tabs, &ups, Instant::now()), (None, None));
+        assert_eq!(choose(&tabs, &ups, now), (None, None));
     }
 
     /// C9: an upgrade the jar confirms (its `upgraded` frame names the build
@@ -597,6 +597,58 @@ mod tests {
             ups.stopped.is_none() && ups.settled.is_empty(),
             "the next spyc asks again"
         );
+    }
+
+    /// #1962: a jar that gave no answer in time says nothing of the others:
+    /// upgrades go on with the next tab, the silent one is left for the next
+    /// spyc, and the user hears which it was.
+    #[test]
+    fn a_jar_that_doesnt_answer_stops_no_other_tabs_upgrade() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::test_app(dir.path().to_path_buf());
+        let silent = Looked::Short(UpgradeAnswer::NoAnswer);
+        assert!(app.land_jar_upgrade("a".into(), "tab-a", silent), "said");
+        let ups = &app.runtime.jar_upgrades;
+        assert!(ups.stopped.is_none(), "upgrades stopped: {:?}", ups.stopped);
+        assert_eq!(
+            choose(&[tab("a"), tab("b")], ups, Instant::now()),
+            (Some("b"), None),
+            "the next tab's jar is asked, and the silent one isn't again"
+        );
+        let said = app.flash_text().unwrap_or_default().to_string();
+        assert!(
+            said.contains("tab-a") && said.contains("answer") && said.contains("next spyc"),
+            "{said}"
+        );
+    }
+
+    /// #2345, owner ruling 76.6: a jar busy past its last try is said to have
+    /// stayed on its build, with what each try was answered, a reason given
+    /// more than once counted, and upgrades go on.
+    #[test]
+    fn a_jar_busy_past_its_last_try_says_what_each_try_met() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::test_app(dir.path().to_path_buf());
+        let ended = "/x/spyc-jar was ended by signal 9 as it checked the handover";
+        let holder = "/x/spyc-jar couldn't hold the handover now";
+        for (at, why) in [ended, holder, ended, ended].into_iter().enumerate() {
+            let busy = Looked::Short(UpgradeAnswer::Busy(why.into()));
+            let drawn = app.land_jar_upgrade("a".into(), "tab-a", busy);
+            assert_eq!(drawn, at == BUSY_RETRY.len(), "try {at}: said at the last");
+        }
+        let said = app.flash_text().unwrap_or_default().to_string();
+        assert!(
+            said.contains("tab-a") && said.contains("busy 4 times") && said.contains("next spyc"),
+            "{said}"
+        );
+        assert!(said.contains(&format!("{ended} (3 times)")), "{said}");
+        assert!(
+            said.contains(holder) && !said.contains(&format!("{holder} (")),
+            "{said}"
+        );
+        assert_eq!(said.matches(ended).count(), 1, "said once: {said}");
+        let ups = &app.runtime.jar_upgrades;
+        assert!(ups.stopped.is_none() && ups.settled.contains("a"));
     }
 
     /// #1780: a jar whose check of the new binary ran past its limit
