@@ -1192,3 +1192,42 @@ fn an_older_record_is_never_judged_saved_elsewhere() {
     assert!(!older.saved_elsewhere());
     assert_eq!(older.saved_where(), None);
 }
+
+/// A quit takes each task it ended out of the saved session, by its jar, and
+/// leaves the rest of the file as saved. With none of its tasks ended, or no
+/// file, nothing is written.
+#[test]
+fn a_task_a_quit_ended_leaves_the_saved_session() {
+    let tmp = tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let task = |jar: &str| SavedTask {
+            title: jar.into(),
+            cmd_display: "make".into(),
+            jar_socket: jar.into(),
+        };
+        let gone = |jar: &str| [std::path::PathBuf::from(jar)];
+        let dir = std::path::Path::new("/w");
+        let mut saved = Manifest::one_project(7, 100, "CUMIN_TEST", dir, Vec::new());
+        saved.tasks = vec![task("/j/ended.sock"), task("/j/runs-on.sock")];
+        save_session(&saved).unwrap();
+        forget_tasks(7, &gone("/j/ended.sock")).unwrap();
+        saved.tasks.remove(0);
+        let left = load_manifests();
+        assert_eq!(left.len(), 1);
+        assert_eq!(
+            serde_json::to_value(&left[0]).unwrap(),
+            serde_json::to_value(&saved).unwrap(),
+            "only the ended task leaves the file"
+        );
+        let path = sessions_dir().unwrap().join("7.json");
+        let written = std::fs::metadata(&path).unwrap().modified().unwrap();
+        forget_tasks(7, &gone("/j/another.sock")).unwrap();
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().modified().unwrap(),
+            written,
+            "written again with nothing to take out"
+        );
+        forget_tasks(8, &gone("/j/ended.sock")).unwrap();
+        assert!(!session_exists(8), "a session was written for no file");
+    });
+}

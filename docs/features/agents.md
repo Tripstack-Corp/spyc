@@ -23,8 +23,10 @@ the right spyc: [ARCHITECTURE.md → "MCP server"](../../ARCHITECTURE.md#mcp-ser
 
 **`spyc --install-agents`** does the same from the command line, without
 waiting for a launch: claude's `settings.json` (in `$CLAUDE_CONFIG_DIR`, else
-`~/.claude`) and its user-scope MCP servers; codex's `hooks.json` and
-`config.toml`; agy's `~/.gemini/config/hooks.json` and `mcp_config.json`.
+`~/.claude`; its hooks and `statusLine`) and its user-scope MCP servers; codex's `hooks.json` and
+`config.toml`; agy's `~/.gemini/config/hooks.json` and `mcp_config.json`, and
+the `statusLine` in `~/.gemini/antigravity-cli/settings.json`. spyc reads the
+agent's numbers from the status line, and your own still shows.
 `--install-agents=agy` picks agents; `spyc --remove-agents` takes spyc's part
 back out and leaves the rest of each file, and is what to run before
 uninstalling spyc. spyc writes nothing into projects, and takes out the copies
@@ -124,19 +126,24 @@ characters drawn as `·`. `get_file_content` gives the line as it is.
 - **`set_filter`** -- set or clear the file listing filter (glob)
 - **`pick_files`** -- pick files matching glob patterns (additive)
 - **`clear_picks`** -- clear all picks
-- **`create_worktree(branch)`** -- create a git worktree off the
+- **`create_worktree(branch, [base], [open])`** -- create a git worktree off the
   agent's project's repo (existing branch, else a new one off the
   default branch) in a sibling `<repo>.worktrees/<branch>/` dir;
-  returns `{branch, path}`. The repo is `PROJECT_HOME`'s (a project with
+  returns `{branch, path}`. `base` is where a new branch starts, and `open`
+  opens the worktree in column `b`. The repo is `PROJECT_HOME`'s (a project with
   no home: its start directory's), else the calling agent's own pane's
   for a project outside any repo, a stray `.git` that isn't one included —
   never the directory the user happens to be browsing, which could be
   anything on their system.
-  `list_worktrees` lists the same repo, and a relative path given to the
+  A relative path given to the
   other worktree tools resolves against `PROJECT_HOME` (a project with no
   home: its start directory).
   Lets a skill spin up a worktree to work in a second column while the
   first stays on its branch.
+- **`list_worktrees`** -- the same repo's worktrees, each with its branch,
+  what is dirty, whether it is merged, and who has claimed it
+- **`claim_worktree(path, [reason])`** / **`release_worktree(path)`** --
+  claim a worktree so no other session removes it, and let it go when done
 - **`remove_worktree(path)`** -- tear down a worktree by the path
   `create_worktree` returned, safe by default. It archives untracked and
   uncommitted content into the graveyard (recoverable, under
@@ -364,7 +371,7 @@ back out of its own transcript — so it survives spyc restarts,
 
 It's a popup over whatever you were doing, not a view the file list
 switches into — checking an attachment is a glance, not a destination.
-`j`/`k` move, `1`-`9` jump, `Enter` (or `i`) shows one full-screen with
+`j`/`k` move, `1`-`9` open that image, `Enter` (or `i`) shows one full-screen with
 the usual image verbs (`s` save, `y` copy, `Y` copy the prompt it arrived
 with, `b` base64, `o` external viewer), and `q` closes.
 

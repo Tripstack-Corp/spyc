@@ -1436,6 +1436,90 @@ fn a_fresh_tab_drops_the_resume_its_command_saved() {
     });
 }
 
+/// #2009: the same for a claude tab whose command joins the conversation to its
+/// flag. Its copy would put a second agent in the running one's conversation.
+#[test]
+fn a_copy_of_a_claude_tab_written_with_resume_equals_resumes_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state_root = tmp.path().join("state");
+    crate::state::with_state_root(&state_root, || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let claude = fake_agent(&dir, "claude").display().to_string();
+        let live = std::os::unix::process::parent_id();
+        let resuming = json!({
+            "command": format!("{claude} --resume={UUID} --verbose"), "label": "resuming",
+            "cwd": dir, "agent_kind": "claude", "agent_session_id": UUID
+        });
+        let mut saved = manifest(
+            805,
+            "SAVED_RESUME_EQUALS",
+            1_700_000_100,
+            P1,
+            vec![project(P1, &crate_root(), &crate_root(), vec![resuming])],
+        );
+        saved["pid"] = json!(live);
+        saved["process_started"] = json!(started_at(live));
+        write_v1_decoy(&state_root);
+        write_manifest(&state_root, 805, &saved);
+        let mut app = App::test_app(dir.clone());
+        picker_lines(&mut app);
+        press(&mut app, KeyCode::Char('1'));
+
+        assert_eq!(agent_argv(&dir, "claude"), ["--verbose"]);
+    });
+}
+
+/// A quoted argument comes back from a save and `spyc -r` as its user wrote it,
+/// whatever it holds: `-c` and `-r` inside one are its text, not claude's flags.
+#[test]
+fn quoted_arguments_come_back_from_a_save_and_a_restore_as_given() {
+    let given = [
+        ["--allowedTools", "Bash(git commit -c *)"],
+        ["--allowedTools", "Bash(python -c *)"],
+        ["--disallowedTools", "Bash(rm -r *)"],
+        [
+            "--settings",
+            r#"{"permissions":{"deny":["Bash(rm -r *)"],"allow":["Bash(sh -c ls)"]}}"#,
+        ],
+    ];
+    let tmp = tempfile::tempdir().unwrap();
+    in_temp_home(tmp.path(), |state_root| {
+        let root = std::fs::canonicalize(tmp.path()).unwrap();
+        let dirs: Vec<PathBuf> = (0..given.len())
+            .map(|i| root.join(format!("tab{i}")))
+            .collect();
+        let started =
+            || -> Vec<Vec<String>> { dirs.iter().map(|dir| agent_argv(dir, "claude")).collect() };
+        {
+            let mut app = App::test_app(crate_root());
+            app.state.session_id = Some(806);
+            app.state.active_project_mut().home = Some(crate_root());
+            for (dir, [option, value]) in dirs.iter().zip(given) {
+                let claude = fake_agent(dir, "claude").display().to_string();
+                let quote = if value.contains('"') { '\'' } else { '"' };
+                let written = format!("{claude} {option} {quote}{value}{quote}");
+                assert!(app.open_pane_tab_in(&written, dir));
+            }
+            assert_eq!(started(), given, "premise: each tab starts as written");
+            app.save_session();
+        }
+        // The spyc that saved it has gone, so the restore is no copy.
+        let mut saved = read_manifest(state_root, 806);
+        saved["pid"] = json!(dead_pid());
+        write_manifest(state_root, 806, &saved);
+        for dir in &dirs {
+            std::fs::remove_file(dir.join("claude.argv")).unwrap();
+        }
+
+        let mut app = App::test_app(crate_root());
+        app.state.session_id = Some(9001);
+        picker_lines(&mut app);
+        press(&mut app, KeyCode::Char('1'));
+        assert_eq!(app.state.session_id, Some(806), "{:?}", app.flash_text());
+        assert_eq!(started(), given);
+    });
+}
+
 /// **`-r` restores a project whose `.spycrc.toml` can't load** (#827) on the
 /// user's own settings, not the built-in defaults.
 #[test]
