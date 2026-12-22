@@ -436,7 +436,9 @@ fn a_gone_owners_snapshot_never_replaces_the_next_owners() {
         cols: 80,
         blob: blob.to_vec(),
     };
-    let mut held = Overtaken::by(&[], "", |_| Msg::StoreSnapshot(snap(b"the gone owner's", 0)));
+    let mut held = Overtaken::by(&[], "", |_| {
+        Msg::StoreSnapshot(snap(b"the gone owner's", 0))
+    });
     let theirs = snap(b"the next owner's", 1);
     held.next
         .send(&Msg::StoreSnapshot(theirs.clone()))

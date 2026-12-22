@@ -13,7 +13,7 @@ use super::describe::describe;
 use super::input::Queued;
 use super::life::{Sent, deliver_for};
 use super::{By, Conn, Shared, TICK, Who, Woke, wait_for};
-use crate::proto::{self, Msg, Role, reason};
+use crate::proto::{self, Msg, Role, Snapshot, reason};
 use crate::state::{Event, OWNER_LEFT, OwnerLeft, State};
 
 /// The program asked to be detached: end the owner's connection once
@@ -423,42 +423,7 @@ fn act_as_owner(shared: &Shared, id: u64, conn: &Conn, msg: Msg) {
             }),
             Sent::NotOwner => send(&not_the_owner()),
         },
-        // Handed back, a snapshot takes one byte more than it was stored in:
-        // one that would come back over the limit is refused now, rather
-        // than end the connection that fetches it.
-        Msg::StoreSnapshot(snap)
-            if proto::encode(&Msg::Snapshot(Some(snap.clone()))).len() - 4 > proto::MAX_FRAME =>
-        {
-            send(&Msg::Refused {
-                reason: reason::INVALID,
-                why: "a snapshot too big to hand back".into(),
-            });
-        }
-        Msg::StoreSnapshot(snap) => {
-            let Some(mut st) = held_by(shared, id, conn) else {
-                return;
-            };
-            // S5 (#1723): snapshots past what a jar keeps are refused.
-            let fits = if snap.offset > st.log.head {
-                Err("a snapshot past what the program printed")
-            } else {
-                crate::state::snapshot_fits(&st.snapshots, &snap)
-            };
-            if let Err(why) = fits {
-                drop(st);
-                send(&Msg::Refused {
-                    reason: reason::INVALID,
-                    why: why.into(),
-                });
-                return;
-            }
-            st.snapshots.retain(|s| s.format != snap.format);
-            st.snapshots.push(snap);
-            // Keep the bytes after the oldest snapshot: either may be used.
-            let keep = st.snapshots.iter().map(|s| s.offset).min().unwrap_or(0);
-            let keep = keep.min(st.log.head);
-            st.log.trim(keep);
-        }
+        Msg::StoreSnapshot(snap) => store_snapshot(shared, id, conn, snap),
         other => {
             send(&Msg::Refused {
                 reason: reason::INVALID,
@@ -466,6 +431,46 @@ fn act_as_owner(shared: &Shared, id: u64, conn: &Conn, msg: Msg) {
             });
         }
     }
+}
+
+/// Keep the owner's snapshot in place of the one of its format, or refuse it.
+fn store_snapshot(shared: &Shared, id: u64, conn: &Conn, snap: Snapshot) {
+    let refuse = |why: &str| {
+        conn.send(
+            shared,
+            &Msg::Refused {
+                reason: reason::INVALID,
+                why: why.into(),
+            },
+        );
+    };
+    // Handed back, a snapshot takes one byte more than it was stored in: one
+    // that would come back over the limit is refused now, rather than end
+    // the connection that fetches it.
+    if proto::encode(&Msg::Snapshot(Some(snap.clone()))).len() - 4 > proto::MAX_FRAME {
+        refuse("a snapshot too big to hand back");
+        return;
+    }
+    let Some(mut st) = held_by(shared, id, conn) else {
+        return;
+    };
+    // S5 (#1723): snapshots past what a jar keeps are refused.
+    let fits = if snap.offset > st.log.head {
+        Err("a snapshot past what the program printed")
+    } else {
+        crate::state::snapshot_fits(&st.snapshots, &snap)
+    };
+    if let Err(why) = fits {
+        drop(st);
+        refuse(why);
+        return;
+    }
+    st.snapshots.retain(|s| s.format != snap.format);
+    st.snapshots.push(snap);
+    // Keep the bytes after the oldest snapshot: either may be used.
+    let keep = st.snapshots.iter().map(|s| s.offset).min().unwrap_or(0);
+    let keep = keep.min(st.log.head);
+    st.log.trim(keep);
 }
 
 /// A connection ended: it leaves the registry, and if it owned the jar, the
