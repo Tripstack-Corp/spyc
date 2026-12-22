@@ -110,13 +110,14 @@ pub(super) fn unstarted_in_a_copy(host: &str, agent: bool) -> String {
 
 /// What an agent's tab a copy of a session running on `host`, this
 /// machine, held for its prompt says ([`CopyOf::holds_for_its_prompt`]):
-/// `^a R` starts its agent fresh, which sends that prompt again.
+/// `^a R` starts its agent fresh, which sends any prompt again. It says
+/// "may", since spyc also holds a command it can't tell.
 pub(super) fn unstarted_for_its_prompt(host: &str) -> String {
     format!(
         "spyc: this is a copy, so this tab's agent wasn't started.\n\
-         The original runs on {host}, and this command gives\n\
-         its agent a prompt, or runs it once.\n\n\
-         ^a R starts it, which sends its prompt again.\n"
+         The original runs on {host}, and this command may give\n\
+         its agent a prompt, or run it once.\n\n\
+         ^a R starts it, which sends any prompt again.\n"
     )
 }
 
@@ -387,15 +388,25 @@ mod tests {
             }
         }
         check_rows(&[
-            ("claude --plugin-dir a --plugin-dir b", claude(), false, true),
-            ("claude --plugin-url a --plugin-url b", claude(), false, true),
+            (
+                "claude --plugin-dir a --plugin-dir b",
+                claude(),
+                false,
+                true,
+            ),
+            (
+                "claude --plugin-url a --plugin-url b",
+                claude(),
+                false,
+                true,
+            ),
             ("claude --plugin-dir a 'fix it'", claude(), true, true),
             ("claude --plugin-url a 'fix it'", claude(), true, true),
             ("claude --resume 'fix it'", claude(), true, true),
         ]);
     }
 
-    /// An option of claude's that takes one value leaves the word after it a
+    /// An option of claude's that takes one value leaves a word after that a
     /// prompt. One that starts a cloud session holds the tab in every form,
     /// and so does a word after an option whose value is optional.
     #[test]

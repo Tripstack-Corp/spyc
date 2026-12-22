@@ -257,7 +257,9 @@ pub enum Takes {
     /// Every word up to the next that starts with `-` (`--add-dir a b`), or
     /// the one attached to it.
     Values,
-    /// Nothing, and the agent answers one prompt and exits (`-p`).
+    /// Whatever follows, the command does a job a second start would do
+    /// again: the agent answers one prompt and exits (`-p`), or it starts a
+    /// cloud session (`--cloud`).
     OneShot,
 }
 

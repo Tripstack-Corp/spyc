@@ -241,8 +241,9 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   `^a R` starts it. Nor is an agent's tab whose command gives it a prompt
   or runs it once, `claude "fix the tests"` or `claude -p` say, since the
   original has sent that prompt already: the tab says the original runs
-  here and that `^a R` sends the prompt again. A word spyc can't tell from
-  a prompt holds the tab too: one after an option it doesn't know, or after
+  here and that `^a R` sends any prompt again. A command that
+  starts a cloud session, `claude --cloud`, isn't started either. A word
+  spyc can't tell from a prompt holds the tab too: one after an option it doesn't know, or after
   one whose value is optional, `claude --debug api` say. An agent with only
   options, `claude --model opus` or `claude --add-dir ../a ../b`, starts
   fresh with them. A copy of a session saved on another machine (below)
