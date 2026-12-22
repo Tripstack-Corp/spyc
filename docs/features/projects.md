@@ -230,7 +230,15 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   while the other tabs resume, and its command and conversation stay saved
   for next time. Session info (`Space s`, or `^a Space s` from a pane) lists
   the unopened tabs and why. If every saved tab is refused, the current
-  session stays as it was.
+  session stays as it was. Such a tab whose program still runs in its jar,
+  after a crash say, is taken back from it as any other is.
+- **Tabs given a prompt** — a claude, agy or zot tab whose command gives it a
+  prompt or runs it once, `claude "fix the tests"` or `claude -p` say, isn't
+  started again when spyc knows no conversation of it to resume, since that
+  would send the prompt a second time. spyc never knows zot's. The tab says
+  so, the restore's message counts it, and `^a R` starts it, sending any prompt
+  again. A word spyc can't tell from a prompt holds the tab too, as in a copy
+  (below). While its program still runs in its jar the tab is taken back.
 - **Running sessions** — a session another spyc is still writing is
   marked `running` in the picker, and so is one `^d` or `:upgrade` is
   handing to the spyc in its own jar, from the moment it is saved for that

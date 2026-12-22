@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use super::{App, Wake};
+use crate::pane::pty_host::LaunchEnvironment;
 use crate::state::codex_transcript::RolloutMeta;
 use crate::state::sessions::AgentKind;
 
@@ -55,13 +56,19 @@ struct LaunchRecord {
     cwd: PathBuf,
     home: Option<PathBuf>,
     env_file: Option<PathBuf>,
+    /// The program of a pane taken back from its jar, which wrote its metadata
+    /// for the spyc that started it.
+    program: Option<crate::state::sessions::JarProcess>,
 }
 
 fn collect_home_snapshots(records: Vec<LaunchRecord>) -> Vec<HomeSnapshot> {
     let mut homes: HashMap<PathBuf, HashSet<String>> = HashMap::new();
     for record in records {
         let home = record.home.or_else(|| {
-            let env = crate::pane::pty_host::LaunchEnvironment::read(record.env_file.as_deref()?)?;
+            let env = match record.program {
+                Some(program) => LaunchEnvironment::of_program(program)?,
+                None => LaunchEnvironment::read(record.env_file.as_deref()?)?,
+            };
             crate::agent::codex_home::from_launch(&env, &record.cwd)
         });
         if let Some(home) = home {
@@ -195,6 +202,7 @@ impl App {
                     .host
                     .launch_environment_path()
                     .map(std::path::Path::to_path_buf),
+                program: (entry.pane.host.jar_facts().program()).filter(|_| entry.pane.adopted()),
             })
             .collect();
         let pending = self

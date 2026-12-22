@@ -3714,6 +3714,17 @@ leaves the current session and its identity intact. The records belong to the
 project they were restored into (`Project::deferred_tabs`), so a save with
 several projects open merges each project's own back into its own tabs.
 
+A refusal is about starting the tab again. While the jar its record names may
+still hold its program, the restore takes the tab back from it instead
+(`Record::TakingBack`), and a jar gone by then starts nothing: the start's
+`Spec` is a retake. So a codex saved before its home was known comes back after
+a crash, and its home is read from the running process
+(`LaunchEnvironment::of_program`), never from spyc's own environment. A tab
+whose start would send its agent a prompt again is brought back the same way;
+with its jar gone it opens unstarted, for `^a R` to start. A jar the user takes
+back from the offer of jars no spyc owns comes back as the kept tab that names
+it, so no save names one jar twice.
+
 The same rule applies one level up, to whole projects. A restore opens every
 project in the file, so it adopts the file only when every one of them opened
 and no other live spyc is writing it. A project whose directories have gone, or

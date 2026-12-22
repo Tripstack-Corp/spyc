@@ -196,6 +196,12 @@ impl App {
                 others.held.len()
             ));
         }
+        let unstarted = self.unstarted_for_their_prompts();
+        if unstarted > 0 {
+            parts.push(format!(
+                "{unstarted} tab(s) not started: ^a R sends the prompt again"
+            ));
+        }
         if unopened > 0 {
             parts.push(format!(
                 "{unopened} tab(s) unopened, kept saved — session info shows reasons"

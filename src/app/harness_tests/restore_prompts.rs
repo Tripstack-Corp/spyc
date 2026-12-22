@@ -130,6 +130,85 @@ fn a_restore_starts_an_agent_given_no_prompt() {
     });
 }
 
+/// A tab whose program still runs in its jar is taken back from it, its prompt
+/// neither sent again nor a reason to hold it.
+#[test]
+fn a_tab_given_a_prompt_comes_back_while_its_jar_runs() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut first = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let program = fake_agent(dir.path(), "claude").display().to_string();
+        assert!(first.open_pane_tab_in(&format!("{program} \"fix the tests\""), dir.path()));
+        land(&mut first);
+        agent_argv(dir.path(), "claude");
+        let pid = tabs(&mut first).active().process_id().unwrap();
+        let saved = saved_at(&mut first, 0);
+        assert_eq!(saved.agent_session_id, None, "premise: none is known");
+        crash(first);
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        app.restore_session(&session_of(&[saved]));
+        land(&mut app);
+        assert!(tabs(&mut app).active().adopted(), "it is taken back");
+        assert_eq!(tabs(&mut app).active().process_id(), Some(pid));
+        assert!(!tabs(&mut app).active_info().held_for_its_prompt);
+        end(&mut app);
+    });
+}
+
+/// A tab only to be taken back starts nothing when its jar goes between the
+/// restore's look and the take-back.
+#[test]
+fn a_tab_only_taken_back_starts_nothing_once_its_jar_has_gone() {
+    use crate::app::pane_starts::Record;
+    use crate::app::pane_tabs::TabSlot;
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let command = fake_agent(dir.path(), "claude").display().to_string();
+        let mut saved = agent_tab(dir.path(), "claude", &format!("{command} \"fix it\""));
+        saved.pane_id = "gone".into();
+        saved.jar_socket = Some(dir.path().join("spyc").join("jars").join("gone.sock"));
+        for jars in [true, false] {
+            let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+            app.state.active_project_mut().config.pane.jars = jars;
+            let opened = app.spawn_tab_for(
+                &saved.command,
+                dir.path(),
+                TabSlot::Append,
+                None,
+                Record::TakingBack(&saved),
+                None,
+                crate::pane::tabs::StartEnv::Project,
+            );
+            assert_eq!(opened, jars, "without jars there is none to ask");
+            if jars {
+                land(&mut app);
+                assert!(unstarted(&mut app, 0), "a program was started");
+            }
+            assert!(!dir.path().join("claude.argv").exists());
+        }
+    });
+}
+
+/// A tab held for its prompt starts only by `^a R`: a fork says so.
+#[test]
+fn a_tab_held_for_its_prompt_is_not_forked() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let program = fake_agent(&dir, "claude").display().to_string();
+        let mut app = App::test_app(dir.clone());
+        app.restore_session(&session_of(&[agent_tab(
+            &dir,
+            "claude",
+            &format!("{program} \"fix the tests\""),
+        )]));
+        app.fork_active_tab();
+        assert_eq!(tabs(&mut app).tabs().len(), 1);
+        let flash = app.flash_text().unwrap_or_default();
+        assert!(flash.contains("press ^a R first"), "{flash}");
+    });
+}
+
 /// A codex tab in a jar whose save was taken before its home was known, its
 /// spyc crashed: its record, its program's pid and the home it runs with.
 fn codex_left_unresolved(dir: &Path) -> (SavedTab, u32, std::path::PathBuf) {

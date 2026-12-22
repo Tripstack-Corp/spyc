@@ -42,6 +42,25 @@ pub fn fresh_start_gives_a_prompt(tab: &crate::state::sessions::SavedTab) -> boo
     gives_a_prompt(&fresh_command(tab)) || gives_a_prompt(&tab.command)
 }
 
+/// Whether restoring `tab` by `plan` would send its agent a prompt it had
+/// when it first ran (#2478): [`fresh_start_gives_a_prompt`], and the plan
+/// resumes no conversation spyc knows to be the tab's. Zot's `--continue`,
+/// the newest in its directory, is none. A wrapper is relaunched as written
+/// (#610).
+pub fn sends_its_prompt_again(
+    tab: &crate::state::sessions::SavedTab,
+    plan: &super::RestorePlan,
+) -> bool {
+    let known = match plan.resume {
+        super::ResumeAction::ClaudeStdin { .. } => true,
+        super::ResumeAction::Refuse { .. } => return false,
+        super::ResumeAction::None => {
+            tab.agent_session_id.is_some() && plan.command != fresh_command(tab)
+        }
+    };
+    !known && tab.is_an_agents() && !is_wrapper(tab) && fresh_start_gives_a_prompt(tab)
+}
+
 /// Modern saves with an unresolved Codex home cannot adopt a new launch home.
 /// Legacy saves retain their inherited-home compatibility. A claude tab's
 /// conversation is looked for in the home it was saved with, else in

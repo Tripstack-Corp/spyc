@@ -1,6 +1,7 @@
 //! Rebuild safe tabs and workspace layout without losing refused saved records,
 //! and drive the `/resume` keystrokes that recover a Claude conversation.
 
+use super::pane_starts::Record;
 use super::pane_tabs::TabSlot;
 use super::state::restore::{DeferredTab, restored_active_index};
 use super::state::{Focus, ProjectId, Side, VSplit, VsplitMode};
@@ -15,8 +16,10 @@ use crate::state::sessions::{Held, Manifest, SavedProject, SavedTab};
 mod flash;
 pub(super) mod shell_tab;
 mod take;
+mod unsent;
 
 use shell_tab::{CopyOf, copy_of, unstarted_for_its_prompt, unstarted_in_a_copy};
+use unsent::ComesBack;
 
 impl App {
     /// Restore's spawn: [`Self::spawn_tab_for`], as the saved tab's
@@ -30,6 +33,20 @@ impl App {
         home: Option<&std::path::Path>,
         tab: &crate::state::sessions::SavedTab,
         start: StartEnv,
+    ) -> bool {
+        self.open_restored_pane_tab_as(cmd, cwd, home, tab, start, false)
+    }
+
+    /// [`Self::open_restored_pane_tab`], or, when `only_back`, the tab taken
+    /// back from its jar and never started.
+    fn open_restored_pane_tab_as(
+        &mut self,
+        cmd: &str,
+        cwd: &std::path::Path,
+        home: Option<&std::path::Path>,
+        tab: &crate::state::sessions::SavedTab,
+        start: StartEnv,
+        only_back: bool,
     ) -> bool {
         let pane_id = tab.pane_id.as_str();
         // Any project's: an MCP call finds its tab by id across them all.
@@ -51,7 +68,11 @@ impl App {
             cwd,
             TabSlot::Append,
             home,
-            super::pane_starts::Record::Restoring(restoring),
+            if only_back {
+                Record::TakingBack(restoring)
+            } else {
+                Record::Restoring(restoring)
+            },
             tab.agent_hint,
             start,
         )
@@ -152,7 +173,7 @@ impl App {
             tab.copy_of.is_none() && copy.holds_for_its_prompt(tab, shell.as_deref())
         }) {
             let why = unstarted_for_its_prompt(&copy.host);
-            return self.open_unstarted_tab(tab, command, cwd, &copy.host, &why);
+            return self.open_unstarted_tab(tab, command, cwd, Some(&copy.host), &why);
         }
         let start = match (tab.copy_of.as_deref(), copy_of) {
             (Some(host), _) => Err(host),
@@ -172,13 +193,10 @@ impl App {
             Ok(start) => start,
             Err(host) => {
                 let why = unstarted_in_a_copy(host, tab.is_an_agents());
-                return self.open_unstarted_tab(tab, &tab.command, cwd, host, &why);
+                return self.open_unstarted_tab(tab, &tab.command, cwd, Some(host), &why);
             }
         };
-        let home = (tab.effective_kind() == crate::state::sessions::AgentKind::Codex)
-            .then_some(tab.codex_home.as_deref())
-            .flatten();
-        self.open_restored_pane_tab(&command, cwd, home, tab, start)
+        self.open_restored_pane_tab(&command, cwd, codex_home_of(tab), tab, start)
     }
 
     /// Give each tab a copy of a session saved elsewhere held every variable
@@ -192,45 +210,6 @@ impl App {
                 entry.info.start_env = StartEnv::Saved(saved.clone());
             }
         }
-    }
-
-    /// A tab of a copy left unstarted (#1848): its stand-in says `why` and
-    /// what `^a R` does, and the tab ends `[not started]`. It keeps `command`,
-    /// `tab`'s saved one or, held for its prompt, its fresh start, and its
-    /// codex home and agent hint, which a restart starts as they are, and
-    /// `host`, so a save records it held. Its Claude home is set by
-    /// [`Self::restore_tab`], as every restored tab's is.
-    fn open_unstarted_tab(
-        &mut self,
-        tab: &crate::state::sessions::SavedTab,
-        command: &str,
-        cwd: &std::path::Path,
-        host: &str,
-        why: &str,
-    ) -> bool {
-        let size = Self::pane_spawn_size(
-            self.effective_pane_pct(),
-            self.state.active_project().config.layout.status_position,
-        );
-        let stand_in = crate::pane::jar::ended(why, crate::pane::jar::Lost::Unstarted, size);
-        let pane = match super::Pane::standing_in(stand_in, false, size, self.make_pane_wake()) {
-            Ok(pane) => pane,
-            Err(e) => {
-                self.state.flash_error(format!("pane spawn failed: {e:#}"));
-                return false;
-            }
-        };
-        let mut info = super::TabInfo::new(command, cwd);
-        info.copy_of = Some(host.to_owned());
-        info.built_by_spyc = tab.built_by_spyc;
-        info.agent_hint = tab.agent_hint;
-        info.codex_home.clone_from(&tab.codex_home);
-        let entry = super::TabEntry::new(pane, info);
-        match self.runtime.project_mut().pane_tabs.as_mut() {
-            Some(tabs) => tabs.push(entry),
-            None => self.runtime.project_mut().pane_tabs = Some(super::PaneTabs::new(entry)),
-        }
-        true
     }
 
     /// Restore every project in `manifest`: the one the user was in into this
@@ -325,17 +304,11 @@ impl App {
         } = restore_plans(project, running, &held, self.own_claude_home().as_deref());
         // A wholly refused tab set leaves the current session intact. Mixed
         // sessions proceed, without ever spawning a refused command.
-        if !plans.is_empty()
-            && plans
-                .iter()
-                .all(|plan| matches!(plan.resume, ResumeAction::Refuse { .. }))
-        {
-            if let ResumeAction::Refuse { reason } = &plans[0].resume {
-                self.state.flash_error(format!(
-                    "session restore refused for all {} tabs: {reason}",
-                    plans.len()
-                ));
-            }
+        if let Some(reason) = self.all_unopened(&saved_tabs, &plans, copy_of.as_ref()) {
+            self.state.flash_error(format!(
+                "session restore refused for all {} tabs: {reason}",
+                plans.len()
+            ));
             return Vec::new();
         }
         let Some(effects) = self.restore_column_a(project, true) else {
@@ -600,8 +573,8 @@ impl App {
         None
     }
 
-    /// Spawn one saved tab by its plan, or keep it saved, unopened, when the
-    /// plan refuses it or the spawn fails. In a copy (`copy_of`), a tab it
+    /// Bring one saved tab back as [`Self::comes_back`] says, or keep it
+    /// saved, unopened, when that says so or the spawn fails. In a copy (`copy_of`), a tab it
     /// holds ([`CopyOf::holds`]) opens on a stand-in instead, as one an
     /// earlier copy left unstarted (`SavedTab::copy_of`) does in any restore.
     fn restore_tab(
@@ -613,14 +586,15 @@ impl App {
         copy_of: Option<&CopyOf>,
         restored: &mut Vec<usize>,
     ) {
-        if let ResumeAction::Refuse { reason } = &plan.resume {
+        let back = self.comes_back(tab, &plan, copy_of);
+        if let ComesBack::Unopened(reason) = back {
             self.state
                 .active_project_mut()
                 .deferred_tabs
                 .push(DeferredTab {
                     saved_index: index,
                     tab: tab.clone(),
-                    reason: reason.clone(),
+                    reason,
                 });
             return;
         }
@@ -641,7 +615,11 @@ impl App {
         // the spawn failed, the last tab is a *different*, already-
         // restored pane, and we'd type `/resume <sid>` into the wrong
         // agent.
-        let spawned = self.spawn_restored_tab(&plan.command, cwd, tab, copy_of);
+        let spawned = match back {
+            ComesBack::FromItsJar => self.take_back_restored_tab(&plan.command, cwd, tab),
+            ComesBack::Unstarted => self.open_unstarted_for_its_prompt(tab, cwd),
+            _ => self.spawn_restored_tab(&plan.command, cwd, tab, copy_of),
+        };
         if spawned
             && let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut()
             && let Some(entry) = tabs.tabs_mut().last_mut()
@@ -873,6 +851,13 @@ struct TabPlans {
     /// The saved claim owner of each tab that starts fresh because another
     /// spyc's agent is in its conversation; empty for one saved without.
     held: Vec<String>,
+}
+
+/// The home a codex tab's start is given: its record's.
+fn codex_home_of(tab: &SavedTab) -> Option<&std::path::Path> {
+    (tab.effective_kind() == crate::state::sessions::AgentKind::Codex)
+        .then_some(tab.codex_home.as_deref())
+        .flatten()
 }
 
 /// Where column `a` may land, in order: its own directory, the project's

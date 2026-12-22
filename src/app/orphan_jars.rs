@@ -551,6 +551,10 @@ impl App {
                 .open_projects()
                 .find(|p| p.anchor().display().to_string() == orphan.project_home)
                 .map_or(self.state.active, |p| p.id);
+            if let Some((project, kept)) = self.take_deferred_naming(&orphan.socket) {
+                self.land_in(project, |app| app.restore_kept_tab(kept, orphan.socket));
+                continue;
+            }
             let saved = saved_tab(orphan);
             self.land_in(project, |app| {
                 app.spawn_pane_tab(
@@ -563,6 +567,24 @@ impl App {
                 )
             });
         }
+    }
+}
+
+impl App {
+    /// The tab an open project keeps saved, unopened, whose jar is at
+    /// `socket`, no longer kept so, and that project: the tab the jar comes
+    /// back as, so no save names the jar twice (#2479).
+    fn take_deferred_naming(
+        &mut self,
+        socket: &Path,
+    ) -> Option<(super::state::ProjectId, DeferredTab)> {
+        let names = |d: &DeferredTab| {
+            (d.tab.jar_socket.as_deref()).is_some_and(|jar| same_jar(jar, socket))
+        };
+        self.state.open_projects_mut().find_map(|project| {
+            let at = project.deferred_tabs.iter().position(names)?;
+            Some((project.id, project.deferred_tabs.remove(at)))
+        })
     }
 }
 

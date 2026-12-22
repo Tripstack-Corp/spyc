@@ -1,0 +1,41 @@
+//! Which agent a tab runs, as itself or behind a wrapper, and whether a
+//! restore left it unstarted.
+
+use super::TabInfo;
+
+impl TabInfo {
+    /// Whether a restore left this tab unstarted, for `^a R` alone to start.
+    pub const fn held(&self) -> bool {
+        self.copy_of.is_some() || self.held_for_its_prompt
+    }
+
+    /// The agent this tab runs now: the one detected in a shell tab's
+    /// foreground, else the one its launch command names. Every question about
+    /// an existing tab's agent (its dot, reports, resume, transcript, paste and
+    /// scroll keys) asks here. A command about to be spawned has no tab yet and
+    /// goes to `agent::detect` directly.
+    pub fn agent(&self) -> &'static dyn crate::agent::AgentProfile {
+        match self.running {
+            Some(running) if !running.backgrounded => crate::agent::profile_for(running.kind),
+            _ => self.launched_agent(),
+        }
+    }
+
+    /// The agent the tab was launched as: its `agent_hint`, else the one its
+    /// command names. What restore and restart bring back, so a shell tab
+    /// running an agent is saved as its shell.
+    pub fn launched_agent(&self) -> &'static dyn crate::agent::AgentProfile {
+        self.agent_hint.map_or_else(
+            || crate::agent::detect(&self.command),
+            crate::agent::profile_for,
+        )
+    }
+
+    /// Whether the tab's command wraps its agent: a hint the command doesn't
+    /// name itself (`npx @openai/codex` as codex). spyc adds nothing to such a
+    /// command: no resume or fork flags, no `--no-daemon`.
+    pub fn wraps_agent(&self) -> bool {
+        self.agent_hint
+            .is_some_and(|kind| crate::agent::detect(&self.command).kind() != kind)
+    }
+}
