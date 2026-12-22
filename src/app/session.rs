@@ -206,12 +206,7 @@ pub(super) fn saved_tab(
         pane_id: t.info.id.clone(),
         agent_hint: t.info.agent_hint,
         unopened: false,
-        // A start that made the tab forget its program keeps its jar.
-        jar_socket: t
-            .pane
-            .jar_socket()
-            .or_else(|| t.pane.host.forget.kept_jar())
-            .map(std::path::Path::to_path_buf),
+        jar_socket: listed_jar(t).map(std::path::Path::to_path_buf),
         live: None,
         jar_process: t.pane.host.jar_facts().process,
         jar_program: t.pane.host.jar_facts().program(),
@@ -219,6 +214,16 @@ pub(super) fn saved_tab(
         copy_of: t.info.copy_of.clone(),
         built_by_spyc: t.info.built_by_spyc,
     }
+}
+
+/// The jar a save lists for tab `t`: the one its program runs in, or, while
+/// a start that made the tab forget its program is under way, the jar that
+/// start asked for. `spyc/holds` answers from the same, so a jar a save of
+/// this spyc's lists is one this spyc says it holds (#2387).
+pub(super) fn listed_jar(t: &crate::pane::tabs::TabEntry) -> Option<&std::path::Path> {
+    t.pane
+        .jar_socket()
+        .or_else(|| t.pane.host.forget.kept_jar())
 }
 
 /// [`saved_tab`], given none of the conversations `claims` holds for its codex

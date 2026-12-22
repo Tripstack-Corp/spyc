@@ -1391,7 +1391,13 @@ answering, and offers neither to restore nor to discard it. Between them the
 mark and the session cover a jar from before it runs for as long as its spyc
 runs, as long as that spyc's saves succeed: a save held back (a session
 handed on) or one that fails leaves the mark, which hides the jar rather
-than naming it. Written after the jar starts, or removed before a save lists
+than naming it. The session covers it only while its spyc, asked
+(`spyc/holds`), says it holds every jar its saves list: a tab whose start
+hasn't landed names its jar only as the jar that start asked for
+(`session::listed_jar`, which the save and the answer both read), and an
+answer that read only a tab's running jar let the look offer it once a save
+had taken its mark (#2387,
+`a_look_after_a_held_starts_save_lists_its_jar_leaves_the_jar`). Written after the jar starts, or removed before a save lists
 the jar, the mark would leave a window open again:
 `a_look_while_a_start_is_held_past_its_jars_spawn_leaves_the_jar` holds a
 start in that window (the `jar-spawned` pause point, `src/pause.rs`) while
