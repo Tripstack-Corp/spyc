@@ -1102,10 +1102,13 @@ mod kitty_answer_tests {
         next.carry_held_input(stand_in.take_held_input());
         answer.send(Some(agent)).unwrap();
         next.drain_output();
-        let order = [sent(&jar), sent(&jar)];
+        // The two may go in one frame (#2349).
+        let mut keys = sent(&jar);
+        while keys.len() < 2 {
+            keys.extend(sent(&jar));
+        }
         assert_eq!(
-            order.map(|b| String::from_utf8_lossy(&b).into_owned()),
-            ["a", "b"],
+            keys, b"ab",
             "what the first pane held reached the next one first"
         );
     }

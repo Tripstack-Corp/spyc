@@ -691,9 +691,13 @@ reopens the second commander there.
   No other input is accepted until that batch finishes. A jarred tab's writer
   sends input to the jar as frames of at most 1 MiB, and waits while its
   connection holds more than 8 MiB unwritten, so the bound covers the link to
-  the jar; input the jar refuses is flashed in the same words. Acceptance means queued,
-  not consumed by the child; prompt tracking and attention settlement commit
-  only after acceptance. A rejected batch sends no prefix. The worker preserves
+  the jar. The jar answers each frame before the next goes, and what is queued
+  meanwhile goes together in that next frame, up to 64 KiB, so typing doesn't
+  fall behind a jar that answers slowly (#2349); a query's reply, a confirmed
+  pipe, and `Esc`, Enter and the interrupt keys, which a program reads
+  differently beside others, go on their own. Input the jar refuses is flashed
+  in the same words. Acceptance means queued, not consumed by the child; prompt
+  tracking and attention settlement commit only after acceptance. A rejected batch sends no prefix. The worker preserves
   FIFO order and owns both the OS writer and its destructor (which may write
   EOF). Host close never joins it. Process-group teardown normally releases the
   blocked write, but a background job in another group can retain the slave and

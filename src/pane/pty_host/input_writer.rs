@@ -2,13 +2,23 @@
 //!
 //! A jarred program's replies to its queries go to a writer of their own, as
 //! the jar's `Reply` frames (R15), so a jar can tell them from keystrokes.
+//!
+//! A jar answers each write before the next goes (`jar::link::input`), so a
+//! jarred program's input queued meanwhile goes together, as the next write:
+//! one key an answer would fall further behind with each key once keys come
+//! faster than answers (#2349). A PTY's write answers at once, so there each
+//! batch is a write of its own.
 
+use std::borrow::Cow;
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 
 const MAX_BATCHES: usize = 512;
 pub const MAX_BYTES: usize = 8 * 1_048_576;
+/// The most input that goes together: well under one of a jar's frames, which
+/// the jar takes whole or not at all.
+const MAX_TOGETHER: usize = 64 << 10;
 
 pub(super) struct InputWriter {
     tx: mpsc::SyncSender<Batch>,
@@ -32,7 +42,48 @@ struct Batch {
     bytes: Vec<u8>,
     /// An answer to one of the child's queries, not a keystroke.
     reply: bool,
+    /// A confirmed file pipe.
+    confirmed: bool,
     outstanding: Arc<AtomicUsize>,
+}
+
+impl Batch {
+    /// Whether this may go in one write with the input around it.
+    fn joins(&self) -> bool {
+        !self.reply && !self.confirmed && !stands_alone(&self.bytes)
+    }
+}
+
+/// Whether `key` means something else read together with the keys around it,
+/// so it keeps a write of its own: `Esc`, or an Alt key that opens an escape
+/// sequence (Alt+[, Alt+O, …), would make one of the key after it; an agent
+/// takes text and its Enter in one read for a paste; and a terminal drops
+/// what its program hasn't read at an interrupt, quit or suspend key.
+const fn stands_alone(key: &[u8]) -> bool {
+    matches!(
+        key,
+        [0x1b | b'\r' | 0x03 | 0x1c | 0x1a]
+            | [0x1b, b'[' | b']' | b'O' | b'N' | b'P' | b'X' | b'^' | b'_']
+    )
+}
+
+/// What is queued behind `first` that goes in one write with it, whole
+/// batches in order, up to [`MAX_TOGETHER`]. The batch it stops at is left in
+/// `held`, to go next.
+fn queued_with(first: &Batch, rx: &mpsc::Receiver<Batch>, held: &mut Option<Batch>) -> Vec<Batch> {
+    let mut rest = Vec::new();
+    let mut len = first.bytes.len();
+    while first.joins()
+        && let Ok(next) = rx.try_recv()
+    {
+        len += next.bytes.len();
+        if !next.joins() || len > MAX_TOGETHER {
+            *held = Some(next);
+            break;
+        }
+        rest.push(next);
+    }
+    rest
 }
 
 impl Drop for Batch {
@@ -48,7 +99,8 @@ impl InputWriter {
     }
 
     /// As [`Self::new`], with the replies to the child's queries written to
-    /// `replies` when given.
+    /// `replies` when given, as a jar's are; input queued while the jar answers
+    /// a write then goes together.
     pub(super) fn with_replies(
         mut writer: Box<dyn Write + Send>,
         mut replies: Option<Box<dyn Write + Send>>,
@@ -61,14 +113,28 @@ impl InputWriter {
         std::thread::Builder::new()
             .name("pty-input".into())
             .spawn(move || {
-                while let Ok(batch) = rx.recv() {
+                let mut held = None;
+                while let Some(batch) = held.take().or_else(|| rx.recv().ok()) {
+                    // Kept until the write is done, so the queue's limit
+                    // counts them meanwhile.
+                    let rest = if replies.is_some() {
+                        queued_with(&batch, &rx, &mut held)
+                    } else {
+                        Vec::new()
+                    };
+                    let bytes: Cow<'_, [u8]> = if rest.is_empty() {
+                        Cow::Borrowed(&batch.bytes)
+                    } else {
+                        let all = std::iter::once(&batch).chain(&rest);
+                        Cow::Owned(all.flat_map(|b| &b.bytes).copied().collect())
+                    };
                     let out = match replies.as_mut() {
                         Some(r) if batch.reply => r,
                         _ => &mut writer,
                     };
-                    // One batch the writer refuses ends nothing (C5): the next
-                    // is written, or fails on its own.
-                    if let Err(error) = out.write_all(&batch.bytes).and_then(|()| out.flush()) {
+                    // One write refused ends nothing (C5): the next is
+                    // written, or fails on its own.
+                    if let Err(error) = out.write_all(&bytes).and_then(|()| out.flush()) {
                         crate::spyc_debug!("pty input write failed: {error}");
                     }
                 }
@@ -135,6 +201,7 @@ fn send(
     let batch = Batch {
         bytes,
         reply,
+        confirmed,
         outstanding: Arc::clone(outstanding),
     };
     match tx.try_send(batch) {
@@ -409,6 +476,34 @@ mod tests {
                 .expect("hang guard, not a verdict: the next batch was never written"),
             b"after"
         );
+    }
+
+    /// #2349: which keys keep a write of their own, and which go together.
+    #[test]
+    fn only_keys_read_differently_beside_others_stand_alone() {
+        let alone: [&[u8]; 9] = [
+            b"\x1b", b"\r", b"\x03", b"\x1c", b"\x1a", b"\x1b[", b"\x1bO", b"\x1b]", b"\x1bP",
+        ];
+        for key in alone {
+            assert!(stands_alone(key), "{key:?} went with other keys");
+        }
+        let together: [&[u8]; 9] = [
+            b"a",
+            b"\x7f",
+            b"\t",
+            b"\x04",
+            b"\x1bb",
+            b"\x1b[A",
+            b"\x1bOA",
+            b"\x1b[<64;1;1M",
+            "\u{e9}".as_bytes(),
+        ];
+        for key in together {
+            assert!(
+                !stands_alone(key),
+                "{key:?} was held for a write of its own"
+            );
+        }
     }
 
     /// R15: a jarred pane's answers to its program's queries reach their own
