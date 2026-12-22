@@ -289,9 +289,9 @@ fn less_what_others_have(read: &Manifest, judged: &Judged) -> Judged {
         .map(Path::to_path_buf)
         .collect();
     Judged {
-        taken: judged.taken,
         unanswered: judged.unanswered.difference(&held).cloned().collect(),
         held,
+        ..judged.clone()
     }
 }
 

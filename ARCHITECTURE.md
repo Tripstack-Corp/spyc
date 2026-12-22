@@ -1856,14 +1856,39 @@ setting alike: nothing decides what a build does by its version
   kept the jar, and so before that spyc draws it or answers any look's
   `spyc/holds` (#2340). Until then only the crashed spyc's record names
   the jar, so a look elsewhere offers it if it answers: the window left runs
-  from the restore's ask that found the jar silent to that save, which is
-  the hop of the asks' result to the loop (none when the restore asks on the
-  loop) and the restore's work before its save. No debounce or clock widens
-  it. A restore that keeps no jar leaves its save to the autosave, unless
-  it claimed the session and left a project of it: that one saves at once
-  too, before its claim goes (`one-restore-adopts`, #1882). Once that spyc
-  has gone, a later `spyc -r` of either record takes
-  the jar back.
+  from the restore's ask that found the jar silent to that save. For a
+  take-over, and a restore that asks on the loop, that is the hop of the
+  asks' result to the loop (none when the restore asks on the loop) and the
+  restore's work before its save, and no debounce or clock widens it. A
+  `spyc -r` pick acts on what the jars said when its picker opened, so for
+  a pick the window starts at the picker's ask and runs as long as the
+  picker stays open (#2380). So `d`'s `Y` asks again before it ends
+  anything: it reads the saved sessions again and asks each running spyc
+  whose session lists the jar, as the look does, and leaves running a jar
+  one of them holds, by its answer or its silence, saying which, the
+  jars asked side by side. A `Y` answered before the pick, or between the
+  pick and its save, still ends the jar: a listing in an open picker is not
+  a claim (owner ruling 92). The pick then finds the jar gone, by the
+  evidence a judge takes (`socket_state`: a free lock, or no socket and no
+  lock held), whether it answered the picker with no owner or naming a
+  spyc that has gone (#2225), or didn't answer, or held the session back
+  as another spyc's, so the pick asked again and acts on that second
+  answer: the picker's first finding is kept for this look
+  (`Judged::asked`). A verdict given without asking the jars, as the
+  session's spyc runs, looks which are still there by the same evidence,
+  since that spyc keeps the tab of a program that has ended and its saves go
+  on naming the jar. So the pick neither keeps the
+  jar nor says it did: it says the program ended, not by this spyc, and
+  restores the tab as one whose jar has gone. A jar with no owner also ends once its program
+  does, leaving the same evidence, and keeps the program's exit a while
+  first. So the pick can't tell which ended it, nor whether that was before
+  the jar was asked, and its words, which name no time, are true of each.
+  A jar already gone when the picker judged its row ended before, and the pick says nothing of it, whatever the row said. That check sits in the restore (`ended_since_asked`), so a
+  take-over and any restore that acts on an earlier ask make it too. A restore that
+  keeps no jar leaves its save to the autosave, unless it claimed the session
+  and left a project of it: that one saves at once too, before its claim goes
+  (`one-restore-adopts`, #1882). Once that spyc has gone, a later `spyc -r` of
+  either record takes the jar back.
 - **A session a handover gives is its taker's at once** (#2037). `^d` and
   `:upgrade` start, or keep, the session jar going by the session's name
   before they let any jar go, and its lock is held while its spyc runs. So
@@ -3716,7 +3741,8 @@ one `link(2)` wins), and the winner reads the record again
 spyc runs, or can't be told to have gone. One saved since by a spyc that has
 gone, as a quit saves it, is restored instead of the record read: its own jars
 asked, and claimed in its turn. What the picker read, and what its jars said,
-are then of an older session, whose tabs may be fewer. The loser restores a copy
+are then of an older session, whose tabs may be fewer; which jars its picker
+found there is kept, to name the programs ended since (#2380). The loser restores a copy
 (`Taken::Claimed`), which starts no tab's own program, and names the spyc that
 took the session. A claim stays while its spyc lives, so a restore
 that read the record before that spyc's first save of it is refused too; a
