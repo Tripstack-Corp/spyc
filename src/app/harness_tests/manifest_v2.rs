@@ -871,12 +871,11 @@ fn a_running_copys_projects_out_of_view_start_their_agents_fresh() {
         std::fs::create_dir_all(&other).unwrap();
         let command = fake_agent(&dir, "codex").display().to_string();
         let live = std::os::unix::process::parent_id();
-        // Built by spyc: a copy holds any other tab (#1997).
         let agent = json!({
             "command": command, "label": "agent", "cwd": other,
             "agent_kind": "codex", "agent_session_id": UUID,
             "codex_home": dir.join("codex-home"),
-            "claim_owner": "their-owner", "pane_id": "their-pane", "built_by_spyc": true
+            "claim_owner": "their-owner", "pane_id": "their-pane"
         });
         let mut saved = manifest(
             507,
@@ -1074,12 +1073,11 @@ fn restoring_a_running_manifest_makes_a_copy_whose_agents_start_fresh() {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let command = fake_agent(&dir, "codex").display().to_string();
         let live = std::os::unix::process::parent_id();
-        // Built by spyc: a copy holds any other tab (#1997).
         let agent = json!({
             "command": command, "label": "agent", "cwd": dir,
             "agent_kind": "codex", "agent_session_id": UUID,
             "codex_home": dir.join("codex-home"),
-            "claim_owner": "their-owner", "pane_id": "their-pane", "built_by_spyc": true
+            "claim_owner": "their-owner", "pane_id": "their-pane"
         });
         let mut saved = manifest(
             506,
@@ -1411,10 +1409,9 @@ fn a_fresh_tab_drops_the_resume_its_command_saved() {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let codex = fake_agent(&dir, "codex").display().to_string();
         let live = std::os::unix::process::parent_id();
-        // Built by spyc: a copy holds any other tab (#1997).
         let resuming = json!({
             "command": format!("{codex} resume --last"), "label": "resuming", "cwd": dir,
-            "agent_kind": "codex", "codex_home": dir.join("codex-home"), "built_by_spyc": true
+            "agent_kind": "codex", "codex_home": dir.join("codex-home")
         });
         let mut saved = manifest(
             804,
