@@ -1231,3 +1231,23 @@ fn a_task_a_quit_ended_leaves_the_saved_session() {
         assert!(!session_exists(8), "a session was written for no file");
     });
 }
+
+/// #2488: ids drawn at one moment, as spycs started together draw theirs,
+/// are each their own; none is one a build that took the clock's
+/// milliseconds gave; and each reads back the same as a JSON number, by a
+/// reader that holds numbers as doubles too.
+#[test]
+fn new_ids_are_each_their_own_and_read_back_as_drawn() {
+    let ids: Vec<u64> = (0..2000).map(|_| new_id()).collect();
+    let distinct: std::collections::HashSet<&u64> = ids.iter().collect();
+    assert_eq!(distinct.len(), ids.len(), "an id drawn twice");
+    for id in ids {
+        // Milliseconds from the year 2200 on.
+        assert!(id > 7_258_118_400_000, "{id} may be a clock's");
+        let text = serde_json::to_string(&id).unwrap();
+        assert_eq!(serde_json::from_str::<u64>(&text).unwrap(), id);
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let double = text.parse::<f64>().unwrap() as u64;
+        assert_eq!(double, id, "a double loses its last digits");
+    }
+}

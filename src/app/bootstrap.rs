@@ -97,7 +97,7 @@ impl App {
         // Stable per-process session file id: assigned once here so the P3-2
         // debounced autosave and the quit-time save overwrite one `<id>.json`
         // (no per-save file churn that would evict other projects' sessions).
-        let session_id = Some((crate::sysinfo::epoch_nanos() / 1_000_000) as u64);
+        let session_id = Some(crate::state::sessions::new_id());
 
         // Seed the left column's harpoon from `PROJECT_HOME` (if any). When
         // `PROJECT_HOME` is unset and we're not in a repo, harpoon stays `None`

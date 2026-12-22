@@ -348,6 +348,11 @@ pub fn forget_tasks(id: u64, gone: &[PathBuf]) -> std::io::Result<()> {
     save_session(&manifest)
 }
 
+/// A new session's id, which names its file.
+pub fn new_id() -> u64 {
+    (crate::sysinfo::epoch_nanos() / 1_000_000) as u64
+}
+
 fn session_file_name(id: u64) -> String {
     format!("{id}.json")
 }
