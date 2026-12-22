@@ -42,6 +42,8 @@ mod reap;
 #[cfg(test)]
 mod reap_tests;
 #[cfg(test)]
+mod shell_tests;
+#[cfg(test)]
 mod stray_tests;
 pub use exit::ExitOutcome;
 use exit::digest_exit;
