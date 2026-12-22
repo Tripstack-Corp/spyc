@@ -15,15 +15,15 @@ exclude = ["fuzz", "spikes/shell-attention/probe", "spikes/vt-engine", "spikes/v
 
 [package]
 name = "spyc"
-version = "2.5.0-CURRENT"
+version = "3.0.0-rc.1"
 edition = "2024"
 description = "A terminal workspace for coding agents, built around a file commander you share"
 license = "BSD-3-Clause"
 repository = "https://github.com/Tripstack-Corp/spyc"
 rust-version = "1.100"
 readme = "README.md"
-keywords = ["tui", "file-manager", "mcp", "agent", "agent-ide"]
-categories = ["command-line-utilities", "filesystem"]
+keywords = ["tui", "file-manager", "mcp", "coding-agent", "agent-ide"]
+categories = ["command-line-utilities", "development-tools", "filesystem"]
 # Trim the published crate to what's needed to build + a README: keep `src/`
 # (incl. the `include_str!`'d `src/config/default.spycrc.toml`), Cargo.{toml,lock},
 # README, LICENSE, CHANGELOG. Drop the dev/CI/media bulk (`docs/` alone is ~5 MB
@@ -138,7 +138,7 @@ spyc-vt-sys = { version = "0.3.0", path = "crates/spyc-vt-sys" }
 # spyc-jar carries spyc's version, and spyc asks for exactly it, so
 # `cargo install spyc` builds the jar of its own release. `make set-version`
 # moves this line with the two versions.
-spyc-jar = { version = "=2.5.0-CURRENT", path = "crates/spyc-jar" }
+spyc-jar = { version = "=3.0.0-rc.1", path = "crates/spyc-jar" }
 ansi-to-tui = "9"
 pretty-hex = "0.5"
 syntect = { version = "5", default-features = false, features = ["default-fancy"] }
