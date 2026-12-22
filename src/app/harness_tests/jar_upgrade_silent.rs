@@ -10,6 +10,7 @@ use super::jar_start::{built_jar, eventually, jar_app, land, short_dir, shows, t
 use super::*;
 use crate::pane::jar::image::Runs;
 use crate::pane::jar::{UPGRADE_WAIT, UpgradeAnswer};
+use crate::test_programs::held_until;
 use rustix::process::{Pid, Signal, kill_process};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -249,11 +250,7 @@ fn a_new_binary_that_hangs_after_the_exec_holds_the_other_jars_back_until_it_ans
         let new = stand_in(
             dir.path(),
             "resume-handover",
-            &format!(
-                ": > '{}'; while [ ! -e '{}' ]; do sleep 0.05; done",
-                hung.display(),
-                go.display()
-            ),
+            &format!(": > '{}'; {}", hung.display(), held_until(&go)),
         );
         let mut app = jar_app(dir.path(), old, crate::pane::jar::place::HOLD);
         let (a, a_socket) = open(&mut app, dir.path());
