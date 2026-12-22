@@ -288,7 +288,7 @@ pub(super) fn binds(msg: &Value) -> bool {
 #[derive(Default)]
 pub(super) struct Binding {
     /// The session's answered `initialize`, asking for the negotiated version,
-    /// or one let go unanswered, as sent.
+    /// or one let go unanswered ([`Self::let_go`]), as sent.
     initialize: Option<String>,
     /// What else binds it: `notifications/initialized`.
     after: Vec<String>,
@@ -321,9 +321,12 @@ impl Binding {
         self.initialize = Some(asking.unwrap_or_else(|| initialize.to_owned()));
     }
 
-    /// Keep `initialize`, as the agent sent it, when its wait ran out with
-    /// none answered before it: its spyc may answer it late and bind the
-    /// session, so a follow replays it as an answered one (#2235).
+    /// Keep `initialize`, as the agent sent it, when the proxy gives it up
+    /// with none answered before it, and a follow replays it as an answered
+    /// one. Its wait ran out, and its spyc may answer it late and bind the
+    /// session (#2235); or its spyc went and no other took the pane, or the
+    /// agent cancelled it, and a call after it would reach a spyc nothing had
+    /// bound, which runs it in its launch project (#2259).
     pub(super) fn let_go(&mut self, initialize: &str) {
         if self.initialize.is_none() {
             self.initialize = Some(initialize.to_owned());

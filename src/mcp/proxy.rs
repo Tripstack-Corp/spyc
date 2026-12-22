@@ -216,7 +216,8 @@ struct Proxy<'a, W: Write> {
 impl<W: Write> Proxy<'_, W> {
     /// Pass `msg` from the agent to the spyc. A request that waits for a
     /// follow, with no spyc there, and that the agent cancels in that wait is
-    /// never sent (#2132).
+    /// never sent (#2132). An `initialize` given up here is still the
+    /// session's bind ([`Binding::let_go`]).
     fn on_agent(&mut self, msg: &str) -> io::Result<()> {
         if log_bodies() {
             mcp_log(&format!(
@@ -251,6 +252,9 @@ impl<W: Write> Proxy<'_, W> {
         let followed = if self.upstream.is_none() {
             let until = Instant::now() + self.wait_for(parsed.as_ref());
             let reached = self.follow(true, until, out.is_initialize().then_some(msg))?;
+            if out.is_initialize() && !matches!(reached, Reached::Answered(_)) {
+                self.binding.let_go(msg);
+            }
             if !matches!(reached, Reached::Answered(_)) && self.cancelled_in_follow(&id) {
                 return Ok(());
             }
@@ -376,18 +380,22 @@ impl<W: Write> Proxy<'_, W> {
     /// as its pane had moved, goes on once to the spyc followed to (#2107);
     /// with none to go to, that answer is the agent's. One the agent cancelled
     /// is let go, and so is one it cancels as the proxy follows, never sent on
-    /// nor answered.
+    /// nor answered. An `initialize` given up any of these ways is still the
+    /// session's bind ([`Binding::let_go`]).
     fn gone(&mut self, error: &io::Error) -> io::Result<()> {
         mcp_log(&format!("proxy: the spyc went: {error}"));
         self.upstream = None;
         let mut chased = VecDeque::new();
         for p in std::mem::take(&mut self.pending) {
-            if p.cancelled {
+            let goes_on = p.not_run.is_some() || (p.is_initialize() && !p.followed);
+            if goes_on && !p.cancelled && self.jar.is_some() {
+                chased.push_back(p);
                 continue;
             }
-            let goes_on = p.not_run.is_some() || (p.is_initialize() && !p.followed);
-            if goes_on && self.jar.is_some() {
-                chased.push_back(p);
+            if p.is_initialize() {
+                self.binding.let_go(&p.text);
+            }
+            if p.cancelled {
                 continue;
             }
             match p.not_run {
@@ -408,6 +416,9 @@ impl<W: Write> Proxy<'_, W> {
                 }
             }
             if let Some(p) = chased.pop_front() {
+                if p.is_initialize() {
+                    self.binding.let_go(&p.text);
+                }
                 if self.cancelled_in_follow(&p.id) {
                     continue;
                 }

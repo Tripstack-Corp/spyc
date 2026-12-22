@@ -40,7 +40,10 @@ the agent reads "not run", and the request has run nowhere. With no answered
 agent's own `initialize` is what the follow sends to bind, so a spyc that
 refuses it is passed by the same way, each try after a new look at the jar.
 An `initialize` whose wait ran out is replayed as an answered one is, since
-its spyc may answer it late and bind the session (#2235).
+its spyc may answer it late and bind the session (#2235). So is one given up
+as no spyc took the pane, or as the agent cancelled it (#2259): a call sent
+after it on a connection nothing had bound would run in that spyc's launch
+project, for no pane.
 The agent's cancel is read as it comes, while the proxy follows, so a request
 the agent cancels then, a held one or one that waits for a spyc to take the
 pane (#2132), is never sent on, nor answered. A request the
