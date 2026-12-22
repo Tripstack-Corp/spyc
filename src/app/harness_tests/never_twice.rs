@@ -2512,17 +2512,26 @@ fn a_restart_whose_jar_went_first_never_runs_two_copies_and_then_starts() {
         if restart_asked(&app) {
             app.handle_key(key('y')).unwrap();
         }
+        // Settled, not only started: a second start of the one restart shows.
         eventually("the restart to start the tab or refuse", || {
             app.apply_pane_starts();
-            starts(dir.path()).len() > 1 || !tabs(&mut app).active().starting()
+            !tabs(&mut app).active().starting()
+                && (starts(dir.path()).len() > 1
+                    || held_text(&mut app)
+                        .replace('\n', "")
+                        .contains("nothing was started"))
         });
         let all = starts(dir.path());
         let _started = Ends(all.clone());
         assert_eq!(
             all.len(),
             2,
-            "once the first copy had gone, ^a R didn't start the tab: {}",
+            "once the first copy had gone, ^a R didn't start the tab once: {}",
             held_text(&mut app).replace('\n', "")
+        );
+        assert!(
+            !runs(first) && runs(all[1]),
+            "of {all:?}, only the second copy runs"
         );
     });
 }

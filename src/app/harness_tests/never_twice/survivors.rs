@@ -314,6 +314,7 @@ fn a_told_tab_restored_beside_its_program_saves_as_told() {
 /// copy, and leaves that process running.
 #[test]
 fn a_tab_whose_programs_pid_a_later_process_took_starts() {
+    use std::os::unix::process::CommandExt as _;
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
@@ -322,9 +323,12 @@ fn a_tab_whose_programs_pid_a_later_process_took_starts() {
         let earlier = tabs(&mut app).active().host.jar_facts().looks_for();
         let earlier = earlier.expect("premise: the tab looks for its program");
         // The later process's start differs, whatever a second's rounding hides.
+        // It leads its group, as a tab's program does, so only its start says
+        // that it isn't one.
         std::thread::sleep(Duration::from_millis(1100));
         let mut later = std::process::Command::new("sleep")
             .arg("60")
+            .process_group(0)
             .fork_spawn()
             .expect("a later process starts");
         let _later = Ends(vec![i32::try_from(later.id()).unwrap()]);
