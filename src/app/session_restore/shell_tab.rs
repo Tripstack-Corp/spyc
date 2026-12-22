@@ -345,6 +345,55 @@ mod tests {
         check_rows(&rows);
     }
 
+    /// claude's options that take several values take every word up to the
+    /// next option, so none of those is a prompt and the agent starts; a
+    /// word past the next option, past `--`, or after the `--option=value`
+    /// form is held as any other is. So is one behind a resume, which the
+    /// fresh command drops, leaving the word to the option before it.
+    #[test]
+    fn a_copy_of_a_session_running_here_starts_an_agent_given_several_values() {
+        let claude = || serde_json::json!({"agent_kind": "claude"});
+        let several = [
+            "--add-dir",
+            "--allowedTools",
+            "--allowed-tools",
+            "--disallowedTools",
+            "--disallowed-tools",
+            "--betas",
+            "--file",
+            "--mcp-config",
+            "--tools",
+        ];
+        for option in several {
+            let row = |rest: &str, here| (format!("claude {option}{rest}"), here);
+            let rows = [
+                row(" a", false),
+                row(" a b", false),
+                row(" a b 'c d'", false),
+                row(" a b --model opus", false),
+                row(" a b --verbose", false),
+                row("=a", false),
+                row(" a b -- 'fix it'", true),
+                row(" a --model opus 'fix it'", true),
+                row(" a b --verbose 'fix it'", true),
+                row(" a b -p", true),
+                row("=a 'fix it'", true),
+                row(" a -c 'fix it'", true),
+                row(" a --resume abc 'fix it'", true),
+            ];
+            for (command, here) in &rows {
+                check_rows(&[(command.as_str(), claude(), *here, true)]);
+            }
+        }
+        check_rows(&[
+            ("claude --plugin-dir a --plugin-dir b", claude(), false, true),
+            ("claude --plugin-url a --plugin-url b", claude(), false, true),
+            ("claude --plugin-dir a 'fix it'", claude(), true, true),
+            ("claude --plugin-url a 'fix it'", claude(), true, true),
+            ("claude --resume 'fix it'", claude(), true, true),
+        ]);
+    }
+
     /// Each row's tab, `(command, marks, held here, held elsewhere)`, is
     /// held as it says by a copy of a session running here and by one of a
     /// session saved elsewhere.

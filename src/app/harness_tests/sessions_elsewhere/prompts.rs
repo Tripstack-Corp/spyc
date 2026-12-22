@@ -91,6 +91,30 @@ const ROWS: &[Row] = &[
         args: "",
         started: Some(&[]),
     },
+    Row {
+        agent: "claude",
+        kind: AgentKind::Claude,
+        args: " --add-dir ../a ../b",
+        started: Some(&["--add-dir", "../a", "../b"]),
+    },
+    Row {
+        agent: "claude",
+        kind: AgentKind::Claude,
+        args: " --allowedTools Bash Edit",
+        started: Some(&["--allowedTools", "Bash", "Edit"]),
+    },
+    Row {
+        agent: "claude",
+        kind: AgentKind::Claude,
+        args: " --allowedTools Bash Edit -- 'fix it'",
+        started: None,
+    },
+    Row {
+        agent: "claude",
+        kind: AgentKind::Claude,
+        args: " --add-dir ../a --model opus 'fix it'",
+        started: None,
+    },
 ];
 
 /// The directory row `index`'s stand-in agent logs its arguments in.
