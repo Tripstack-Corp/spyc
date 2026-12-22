@@ -14,10 +14,11 @@ mod checks {
 
     /// Where the waits on a jar are: directories are read whole, test files
     /// and the test jar (`fake.rs`, `test_dir.rs`) left out.
-    const SOURCES: [&str; 9] = [
+    const SOURCES: [&str; 10] = [
         "src/pane/jar",
         "src/app/pane_starts.rs",
         "src/app/capture_starts.rs",
+        "src/app/capture_starts/at_quit.rs",
         "src/app/jar_upgrades.rs",
         "src/app/orphan_jars.rs",
         "src/app/jarless.rs",
@@ -214,7 +215,7 @@ mod checks {
         (
             "src/app/capture_starts.rs",
             "END_WAIT",
-            "the grace a stand-in or a host nothing will read has to end: a lapsed host's connection is cut first, so it signals no jar",
+            "the grace a stand-in or a host nothing will read has to end, and each task's and capture's program at a quit: a lapsed host's connection is cut first, so it signals no jar",
         ),
         (
             "src/app/jar_upgrades.rs",
@@ -434,22 +435,22 @@ mod checks {
     }
 
     /// The calls that wait on a pane's end, its jar's included.
-    const ENDS: [&str; 3] = ["shutdown", "shutdown_detached", "shutdown_reporting"];
+    const ENDS: [&str; 4] = [
+        "shutdown",
+        "shutdown_detached",
+        "shutdown_or_leave",
+        "shutdown_reporting",
+    ];
 
     /// Waits on a pane's end written inline in `src/app`, by file and the
     /// function they are in, with what running out costs.
-    const INLINE: [(&str, &str, &str); 3] = [
+    const INLINE: [(&str, &str, &str); 2] = [
         (
             "src/app/run.rs",
-            "run_teardown",
+            "end_at_quit",
             "quitting's grace for each tab's program to end on a terminate before it is \
-             killed, through its jar for a jarred one: running out kills it, as quitting means to",
-        ),
-        (
-            "src/app/pane_starts/in_flight.rs",
-            "end_landed_start",
-            "quitting's grace for the program of a tab whose start landed after the quit, \
-             as `run_teardown` gives each tab: running out kills it, as quitting means to",
+             killed, through its jar for a jarred one: running out kills it, as quitting \
+             means to",
         ),
         (
             "src/app/projects.rs",

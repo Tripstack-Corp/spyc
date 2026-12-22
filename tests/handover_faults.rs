@@ -72,6 +72,9 @@ mod kept_for_later;
 #[path = "handover_faults/starting_tab.rs"]
 mod starting_tab;
 
+#[path = "handover_faults/quit_tasks.rs"]
+mod quit_tasks;
+
 #[path = "handover_faults/ready.rs"]
 mod ready;
 use ready::running;
@@ -1411,6 +1414,8 @@ enum Runs {
     Tabs,
     /// A background task as well, in a jar of its own.
     Task,
+    /// A background task that prints without end as well.
+    LoudTask,
     /// A `!` capture as well, in a jar of its own, run in the foreground of
     /// the session's spyc, which the upgrade is then asked of over MCP: its
     /// keys go to the capture (#1424).
@@ -1525,6 +1530,9 @@ fn run(case: &Case) {
     nothing_lost(&world, &before, &format!("killed at {when}"));
     let _back = bring_back(&world, &before, case.back);
     nothing_lost(&world, &before, &format!("back after {when}"));
+    if case.runs == Runs::LoudTask {
+        quit_tasks::prints_on(&world);
+    }
     no_check_fired(&world, &format!("back after {when}"));
 }
 
@@ -1532,14 +1540,15 @@ fn run(case: &Case) {
 /// with `^Z` once it has started, and shown there: a program that marks its
 /// start, as each tab's does.
 fn start_task(world: &World, a: &Spyc) {
+    let starts = world.starts_file();
+    let command = format!("echo $$ $(pwd -P) >> {}; exec cat", starts.display());
+    start_task_running(world, a, &command);
+}
+
+/// [`start_task`], running `command`.
+fn start_task_running(world: &World, a: &Spyc, command: &str) {
     let started = world.starts().len();
-    a.type_keys(
-        format!(
-            "!echo $$ $(pwd -P) >> {}; exec cat\r",
-            world.starts_file().display()
-        )
-        .as_bytes(),
-    );
+    a.type_keys(format!("!{command}\r").as_bytes());
     eventually(
         "the task's program starts",
         || world.starts().len() > started,
@@ -1573,10 +1582,12 @@ fn plain(
     let a = Spyc::start(world, exe, (&home, &dir), &[], fault);
     a.wait_drawn(&format!("{project}-files.txt"));
     let mut jars = TABS;
-    if runs == Runs::Task {
-        start_task(world, &a);
-        jars += 1;
+    match runs {
+        Runs::Task => start_task(world, &a),
+        Runs::LoudTask => start_task_running(world, &a, &quit_tasks::loud_command(world)),
+        Runs::Tabs | Runs::Capture => return (a, jars),
     }
+    jars += 1;
     (a, jars)
 }
 
@@ -2897,11 +2908,15 @@ cases! {
     take_tabs_removed: AttachTabTaker, "take-tabs.removed", Restore, Tabs;
     // Controls: each handover run to its end, nothing killed.
     detach_done: Detach, "", Attach, Task;
+    detach_loud_task_done: Detach, "", Attach, LoudTask;
     detach_refused_done: DetachRefused, "", Restore, Tabs;
     detach_bind_fails_done: DetachBindFails, "", Restore, Tabs;
     detach_renamed_done: DetachRenamed, "", Attach, Tabs;
     upgrade_done: Upgrade, "", Restore, Tabs;
+    upgrade_task_done: Upgrade, "", Restore, Task;
+    upgrade_loud_task_done: Upgrade, "", Restore, LoudTask;
     move_done: DetachProject, "", Attach, Task;
+    move_loud_task_done: DetachProject, "", Attach, LoudTask;
     move_tab_done: DetachTab, "", Attach, Tabs;
     move_refused_done: DetachProjectRefused, "", Restore, Tabs;
     attach_done: AttachProjectTaker, "", Restore, Tabs;

@@ -325,6 +325,28 @@ fn save_in(
     Ok(())
 }
 
+/// Take the tasks whose jars are `gone` out of the session saved under
+/// `id`, the rest of it as saved: a quit saves before it ends them.
+pub fn forget_tasks(id: u64, gone: &[PathBuf]) -> std::io::Result<()> {
+    let Some(path) = sessions_dir().map(|d| d.join(session_file_name(id))) else {
+        return Ok(());
+    };
+    let text = match crate::state::private::read_to_string(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        text => text?,
+    };
+    let saved = serde_json::from_str(&text).map_err(std::io::Error::other)?;
+    let Some(mut manifest) = parse_manifest(saved) else {
+        return Err(std::io::Error::other("not a session this spyc reads"));
+    };
+    let listed = manifest.tasks.len();
+    manifest.tasks.retain(|t| !gone.contains(&t.jar_socket));
+    if manifest.tasks.len() == listed {
+        return Ok(());
+    }
+    save_session(&manifest)
+}
+
 fn session_file_name(id: u64) -> String {
     format!("{id}.json")
 }

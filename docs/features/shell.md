@@ -186,7 +186,8 @@ reference, since no target name holds one.
 - **`:stderr`** — what spyc's own stderr received this run, in the pager
   (see spyc's stderr, below)
 - **`:events`** / **`:log`** — the session's event log (see below)
-- **`:q`** / **`:quit`** — quit
+- **`:q`** / **`:quit`** — quit, ending the tabs, the background tasks and
+  a running `!` command
 
 The `:` prompt keeps a history of its own, separate from the shell's:
 Up/Down cycle through previous `:` commands, and `Esc Space` (or `Esc ?`)
@@ -312,8 +313,10 @@ a capture runs, as it is for a tab.
   interrupt, move to a pane tab, next and previous task, save, close),
   each with the key that does the same. See
   [Mouse](mouse.md#right-click-the-menu-of-whats-under-it).
-- The quit confirmation (`Q`) counts backgrounded running tasks
-  alongside pane-tab processes.
+- Quitting (`Q`, `ZZ`, `:q`, `spyc shutdown`) ends the tasks still
+  running, as it ends the tabs, and `spyc -r` brings none of them back.
+  The quit confirmation counts them alongside pane-tab processes. `^d`
+  keeps them running.
 
 ## Environment variables
 

@@ -173,6 +173,58 @@ fn a_capture_closed_while_its_jar_starts_leaves_nothing_running() {
     });
 }
 
+/// A capture closed while its jar has yet to answer takes its start with it:
+/// the start gives up rather than wait on the jar, held here for good.
+#[test]
+fn a_capture_closed_before_its_jar_answers_takes_its_start_with_it() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(
+            dir.path(),
+            gated_jar(dir.path()),
+            crate::pane::jar::place::HOLD,
+        );
+        app.start_capture("exec cat", "x", "x");
+        eventually("the jar began", || dir.path().join("began").exists());
+        app.runtime.pending_capture = None;
+        land(&mut app);
+        assert_eq!(app.runtime.capture_starts.awaited(), 0);
+    });
+}
+
+/// A spyc whose session another took (`spyc/release`) leaves its background
+/// task's program running as it ends: the task is the other spyc's now.
+#[test]
+fn a_released_spycs_teardown_leaves_its_task_running() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        app.start_capture("exec cat", "cat", "cat");
+        land(&mut app);
+        app.background_capture();
+        let socket = (app.runtime.background_tasks.tasks[0].host.jar_socket())
+            .expect("premise: the task runs in a jar")
+            .to_path_buf();
+        let answer = app.release_session(crate::mcp_cmd::ReleaseAnswer::written());
+        assert!(
+            matches!(answer, crate::mcp_cmd::McpResponse::Ok { .. }),
+            "premise: the release was taken: {answer:?}"
+        );
+        app.run_teardown();
+        eventually("the jar hears its owner go", || {
+            jar_says(&socket, "owner").is_some_and(|o| o.starts_with("none"))
+        });
+        assert_eq!(
+            jar_says(&socket, "exit"),
+            None,
+            "the teardown ended a task it had let go"
+        );
+        let pid = jar_says(&socket, "program_pid").and_then(|p| p.parse().ok());
+        let pid = pid.and_then(rustix::process::Pid::from_raw).unwrap();
+        let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+    });
+}
+
 /// S2c: a session saved while a capture runs in a jar records the capture
 /// and its jar, so a restore after a crash can take it back.
 #[test]

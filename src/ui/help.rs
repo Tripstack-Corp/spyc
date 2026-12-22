@@ -579,7 +579,10 @@ const SECTIONS: &[Section] = &[
             ),
             ("^L", "redraw"),
             ("^R", "reload config (auto-reloads on save)"),
-            ("Q  :q  ZZ", "quit, ending this spyc's tabs"),
+            (
+                "Q  :q  ZZ",
+                "quit, ending this spyc's tabs, tasks and running ! command",
+            ),
             (
                 "^d  Space d  :detach",
                 "detach: spyc runs on; spyc attach brings it back",

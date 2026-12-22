@@ -9,12 +9,14 @@ use std::sync::{Arc, Mutex, mpsc};
 use super::{PtyEvent, Wake};
 
 /// Reader thread: pump bytes from the pty master into the channel
-/// until EOF or the channel is dropped. Same shape as the pre-v1.5
-/// `pane::reader_loop`.
+/// until EOF or the channel is dropped. A channel dropped while `untaken`
+/// is set is that of a host being ended, whose program may have to be read
+/// before it can exit: the rest is read and thrown away.
 pub(super) fn reader_loop(
     mut reader: Box<dyn Read + Send>,
     tx: &mpsc::SyncSender<PtyEvent>,
     closed: &AtomicBool,
+    untaken: &AtomicBool,
     wake: &Arc<Mutex<Option<Wake>>>,
 ) {
     // Clone the installed Wake out of the slot (dropping the guard) so the
@@ -50,6 +52,9 @@ pub(super) fn reader_loop(
             }
             Ok(n) => {
                 if tx.send(PtyEvent::Bytes(buf[..n].to_vec())).is_err() {
+                    if untaken.load(Ordering::Acquire) {
+                        continue;
+                    }
                     return; // Parent dropped the host.
                 }
                 // MVU Phase 3c: wake on the 0→1 edge only (collapse a byte
