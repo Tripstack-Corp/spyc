@@ -334,6 +334,15 @@ pub fn remove_session(id: u64) -> std::io::Result<()> {
     Ok(())
 }
 
+/// The version of the file saved under `id`, when it is one spyc 2.x
+/// restores ([`manifest::version_2x_restores`]): a restore that adopts it
+/// saves it as this version, which 2.x skips.
+pub fn saved_for_2x(id: u64) -> Option<u32> {
+    let path = sessions_dir()?.join(session_file_name(id));
+    let text = crate::state::private::read_to_string(&path).ok()?;
+    manifest::version_2x_restores(&serde_json::from_str(&text).ok()?)
+}
+
 /// Whether a restore point is already saved under `id`.
 pub fn session_exists(id: u64) -> bool {
     sessions_dir().is_some_and(|dir| {

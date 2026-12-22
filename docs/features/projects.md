@@ -201,7 +201,10 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   the first row when its file has gone. A cursor move alone doesn't make the
   autosave write, so after a crash the cursor is where the last save found
   it. A column `a` whose directory has gone opens at `PROJECT_HOME`.
-  Sessions saved by an older spyc still restore. A quit with
+  Sessions saved by an older spyc still restore. A restore that takes on a
+  session spyc 2.x saved says so, once: the session is saved as this
+  version from then on, and 2.x can no longer restore it. A restore made
+  as a copy leaves 2.x's file as it was, and says nothing of it. A quit with
   nothing to restore (no tabs, split or scope claims) saves nothing, so it
   doesn't take a picker slot; a restored session is still updated.
 - **Closed projects** — the projects you closed lately are saved with the
