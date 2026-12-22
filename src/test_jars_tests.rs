@@ -85,3 +85,27 @@ fn a_kill_macos_refuses_for_a_group_left_only_a_zombie_counts_as_gone() {
     assert!(refused, "macOS answered {sent:?} for a group of a zombie");
     assert!(counted.is_ok(), "a group of a zombie wasn't counted gone");
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_started_at_is_ticks_since_boot_not_a_wall_clock_time() {
+    // `ps`'s `lstart` is boot time plus those ticks, so a clock step moves it
+    // while the process is the same (#2266). Ticks are all digits.
+    let pid = std::process::id();
+    let started = crate::test_jars::started_at(pid).expect("this process runs");
+    assert!(
+        started.bytes().all(|b| b.is_ascii_digit()),
+        "started_at {started:?} is not ticks since boot, so a clock step moves it"
+    );
+    // Read field 22 of this process's stat again, here, so a constant digit
+    // string can't pass: the value must be the kernel's own `starttime`.
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).expect("/proc has this pid");
+    let kernel = stat
+        .rsplit_once(')')
+        .and_then(|(_, rest)| rest.split_whitespace().nth(19))
+        .expect("stat has a field 22");
+    assert_eq!(
+        started, kernel,
+        "started_at {started:?} is not the kernel's starttime {kernel:?}"
+    );
+}
