@@ -966,6 +966,11 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/fs/atomic.rs",
+        "write_atomic_unsynced",
+        "the write helper itself: a call to it counts as a write wherever it is",
+    ),
+    (
+        "src/fs/atomic.rs",
         "write_atomic_with_permissions",
         "the write helper itself: a call to it counts as a write wherever it is",
     ),
