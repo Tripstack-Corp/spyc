@@ -105,6 +105,7 @@ mod about;
 mod actions;
 mod activity;
 mod activity_diagnostics;
+mod agent_board;
 mod agent_hud;
 mod agent_status;
 mod archive;

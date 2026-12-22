@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use super::project_tabs::{agent_tab_in, report_at};
 use super::*;
-use crate::pane::AgentActivity;
+use crate::pane::{AgentActivity, TabInfo};
 
 /// The name the builder gives the session.
 pub(super) const SESSION: &str = "SAFFRON_CUMIN";
@@ -67,6 +67,25 @@ impl Many {
         self.latest = at;
         let at = self.at(secs);
         report_at(&mut self.app, self.ids[i], tab, status, at);
+    }
+
+    /// Read or change the tab at `tab` of project `i`.
+    pub(super) fn edit<R>(&mut self, i: usize, tab: usize, f: impl FnOnce(&mut TabInfo) -> R) -> R {
+        self.app.as_project(self.ids[i], |app| {
+            let tabs = app.runtime.project_mut().pane_tabs.as_mut();
+            f(&mut tabs.expect("a tab").tabs_mut()[tab].info)
+        })
+    }
+
+    /// Close the tab at `tab` of project `i`, one of several.
+    pub(super) fn close(&mut self, i: usize, tab: usize) {
+        self.app.as_project(self.ids[i], |app| {
+            let tabs = app.runtime.project_mut().pane_tabs.as_mut();
+            let left = tabs
+                .expect("a tab")
+                .remove_at(tab, &crate::pane::Closes::default());
+            assert!(left, "premise: the project keeps a tab");
+        });
     }
 
     /// A new agent in project `i` for each of `reports`, a project's place,

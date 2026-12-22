@@ -298,6 +298,10 @@ impl App {
         if !agent_fx.is_empty() {
             self.run_effects(agent_fx, terminal, foreground_exec);
         }
+        // The agent board in view shows what that walk settled.
+        if self.settle_agent_board(now_pre, ctx) {
+            ctx.draw.mark(3);
+        }
 
         let hud_fx = self.settle_agent_hud(now_pre, ctx);
         self.run_effects(hud_fx, terminal, foreground_exec);

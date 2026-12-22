@@ -504,6 +504,7 @@ fn the_harness_prelude_names_what_it_imports() {
 }
 
 mod agent_approval;
+mod agent_board;
 mod agent_hint;
 mod agent_readiness;
 mod agent_spawn;

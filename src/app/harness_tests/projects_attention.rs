@@ -26,7 +26,7 @@ fn with_four(test: impl FnOnce(&mut Many)) {
 }
 
 /// The frame drawn `w` columns wide.
-fn draw(app: &mut App, w: u16) -> Buffer {
+pub(super) fn draw(app: &mut App, w: u16) -> Buffer {
     let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, 30)).unwrap();
     terminal.draw(|f| app.render(f)).unwrap();
     terminal.backend().buffer().clone()
@@ -45,7 +45,7 @@ fn bar(app: &mut App, w: u16) -> String {
 }
 
 /// The first row of `buf` holding every one of `needles`.
-fn row_with(buf: &Buffer, needles: &[&str]) -> Option<u16> {
+pub(super) fn row_with(buf: &Buffer, needles: &[&str]) -> Option<u16> {
     (0..buf.area.height).find(|&y| {
         let text = row(buf, y);
         needles.iter().all(|n| text.contains(n))
