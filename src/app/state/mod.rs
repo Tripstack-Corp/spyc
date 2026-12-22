@@ -597,6 +597,13 @@ impl AppState {
             .collect()
     }
 
+    /// Every live column of every open project, mutably.
+    pub fn every_column_mut(&mut self) -> impl Iterator<Item = &mut Commander> {
+        self.projects
+            .iter_mut()
+            .flat_map(|p| std::iter::once(&mut p.left).chain(p.right.as_mut()))
+    }
+
     /// How the status bar writes its state suffix: `:set flags=`, else
     /// `[layout] status_flags`.
     pub fn status_flags(&self) -> crate::ui::status_flags::FlagsMode {

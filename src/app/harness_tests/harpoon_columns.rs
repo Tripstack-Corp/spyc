@@ -201,6 +201,16 @@ fn the_other_columns_harpoon_filter_follows_the_change() {
         focus(&mut app, Side::Left);
         press_on(&mut app, &wt.join("two"), "Ha");
         assert_eq!(drawn(&app), [wt.join("one"), wt.join("two")]);
+
+        // b's cursor stays on its file when the row above it goes.
+        focus(&mut app, Side::Right);
+        app.state.focus_on_path(&wt.join("two"));
+        focus(&mut app, Side::Left);
+        press_on(&mut app, &wt.join("one"), "Hx");
+        press_on(&mut app, &wt.join("three"), "Ha");
+        assert_eq!(drawn(&app), [wt.join("three"), wt.join("two")]);
+        let b = app.state.col(Side::Right);
+        assert_eq!(b.rows[b.cursor.index].path, wt.join("two"));
     });
 }
 
@@ -260,6 +270,42 @@ fn a_change_in_a_second_spyc_is_kept() {
         press_on(&mut second, &wt.join("three"), "Ha");
         assert_eq!(saved(wt), ["two", "three"], "the removal holds");
         assert_eq!(held(&second, Side::Left), ["two", "three"]);
+    });
+}
+
+/// Leaving a worktree saves nothing over what a second spyc changed there.
+#[test]
+fn a_column_that_leaves_the_worktree_keeps_a_second_spycs_change() {
+    with_worktrees(|wt, other| {
+        let (mut first, mut second) = (spyc_at(wt), spyc_at(wt));
+        press_on(&mut first, &wt.join("one"), "Ha");
+        press_on(&mut second, &wt.join("two"), "Ha");
+        go_to(&mut first, other);
+        assert_eq!(saved(wt), ["one", "two"]);
+    });
+}
+
+/// `Hh` and `H1` read the list again first, so a second spyc's change is there
+/// at once; a digit in the open menu goes to the slot the menu shows.
+#[test]
+fn the_menu_and_a_jump_show_what_a_second_spyc_saved() {
+    with_worktrees(|wt, _| {
+        let (mut first, mut second) = (spyc_at(wt), spyc_at(wt));
+        let at = |app: &App| {
+            let cur = app.state.cur();
+            cur.rows[cur.cursor.index].path.clone()
+        };
+        press_on(&mut first, &wt.join("one"), "Ha");
+        press(&mut second, "H1");
+        assert_eq!(at(&second), wt.join("one"), "{:?}", second.flash_text());
+
+        press_on(&mut first, &wt.join("two"), "Ha");
+        press(&mut second, "Hh");
+        assert_eq!(held(&second, Side::Left), ["one", "two"]);
+        press(&mut first, "HhJq");
+        assert_eq!(saved(wt), ["two", "one"], "premise: reordered");
+        press(&mut second, "2");
+        assert_eq!(at(&second), wt.join("two"), "the slot the menu showed");
     });
 }
 

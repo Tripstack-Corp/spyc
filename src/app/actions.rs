@@ -1,7 +1,7 @@
 //! Action dispatch: `apply` / `apply_inner` — the controller that turns
 //! a resolved `Action` into state mutations plus effects for the
 //! run loop, with post-action project-state reconciliation
-//! (`reconcile_harpoon` / `sync_harpoon_filter_set`).
+//! (`reconcile_harpoon`).
 //!
 //! `apply` runs `apply_inner` then reconciles the harpoon list;
 //! pure-domain actions are handled first by `AppState::apply`
@@ -10,9 +10,9 @@
 //!
 //! Extracted from `app/mod.rs` (REFACTOR_PLAN Phase 2 tidy-up), same
 //! child-module `impl App` pattern: reads App's private state via the
-//! descendant-module rule. `apply` (called from `commands` / `key_dispatch`),
-//! `reconcile_harpoon`, and `sync_harpoon_filter_set` (called from `app`
-//! and siblings) are `pub`; `apply_inner` stays private.
+//! descendant-module rule. `apply` (called from `commands` / `key_dispatch`)
+//! and `reconcile_harpoon` (called from `app` and siblings) are `pub`;
+//! `apply_inner` stays private.
 
 use anyhow::Result;
 
@@ -40,8 +40,8 @@ impl App {
         result
     }
 
-    /// Reconcile every active column's harpoon list: save + reload a column's
-    /// list when its [`AppState::harpoon_root`] has shifted (chdir into a
+    /// Reconcile every active column's harpoon list: load a column's list
+    /// when its [`AppState::harpoon_root`] has shifted (chdir into a
     /// different worktree, or `PROJECT_HOME` set/unset). Per-column so `b` in a
     /// separate worktree keeps its own bookmarks. Cheap: a no-op for each
     /// column whose root is unchanged (the common case every frame). A
@@ -64,9 +64,10 @@ impl App {
         if want == have {
             return;
         }
-        // Save the outgoing list before we drop it.
-        if let Some(h) = self.state.col(side).harpoon.as_ref()
-            && let Err(e) = h.save()
+        // Every change is saved as it is made, so only one whose save failed
+        // is owed here: this copy may be older than the file.
+        if let Some(h) = self.state.col_mut(side).harpoon.as_mut()
+            && let Err(e) = h.save_unsaved()
         {
             spyc_debug!("harpoon save on root swap failed: {e}");
         }
@@ -88,13 +89,8 @@ impl App {
         }
     }
 
-    /// Refresh the focused column's `harpoon_filter_set` from its harpoon.
-    /// Call after any list mutation (append/remove/swap/delete) so `=h`
-    /// reflects the new state on the next `rebuild_rows`.
-    pub fn sync_harpoon_filter_set(&mut self) {
-        self.sync_harpoon_filter_set_for(self.state.focused_side());
-    }
-
+    /// Refresh `side`'s `harpoon_filter_set` from its harpoon, so `=h` reflects
+    /// the list it was just given.
     fn sync_harpoon_filter_set_for(&mut self, side: state::Side) {
         let set = self
             .state
@@ -385,7 +381,7 @@ impl App {
                         .flash_info("graveyard: p restore here · P original · dd/x purge · ? help");
                 }
             }
-            Action::HarpoonJump(n) => return Ok(self.harpoon_jump(*n)),
+            Action::HarpoonJump(n) => return Ok(self.harpoon_jump_key(*n)),
             Action::HarpoonAppend => self.harpoon_append(),
             Action::HarpoonRemove => self.harpoon_remove(),
             Action::HarpoonOpenMenu => self.harpoon_open_menu(),
