@@ -24,6 +24,22 @@ pub fn fresh_command(tab: &crate::state::sessions::SavedTab) -> String {
     }
 }
 
+/// Whether [`fresh_command`] gives `tab`'s agent a prompt or runs it once,
+/// as its profile reads it ([`super::AgentProfile::gives_a_prompt`]). A
+/// wrapper's words are its own, so it is read knowing no option. The saved
+/// command is read too: without its resume, `claude --add-dir a -c fix`
+/// leaves the prompt to `--add-dir`.
+pub fn fresh_start_gives_a_prompt(tab: &crate::state::sessions::SavedTab) -> bool {
+    let gives_a_prompt = |command: &str| {
+        if is_wrapper(tab) {
+            super::AgentProfile::gives_a_prompt(&super::OtherProfile, command)
+        } else {
+            super::profile_for(tab.effective_kind()).gives_a_prompt(command)
+        }
+    };
+    gives_a_prompt(&fresh_command(tab)) || gives_a_prompt(&tab.command)
+}
+
 /// Modern saves with an unresolved Codex home cannot adopt a new launch home.
 /// Legacy saves retain their inherited-home compatibility. A claude tab's
 /// conversation is looked for in the home it was saved with, else in
