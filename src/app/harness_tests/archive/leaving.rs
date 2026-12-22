@@ -239,3 +239,32 @@ fn a_prompt_already_open_stays() {
         );
     });
 }
+
+/// `:attach project` and `:attach tab` in another spyc ask for the whole
+/// session (`spyc/release`), whose archives can't come along, and nobody here
+/// need be at a terminal: refused, saying why, and nothing let go.
+#[test]
+fn another_spycs_attach_is_refused_over_unwritten_changes() {
+    use crate::mcp_cmd::{McpCommand, McpResponse, ReleaseAnswer};
+    let release = || McpCommand::Release {
+        answer: ReleaseAnswer::written(),
+    };
+    with_mount(true, |app, archive| {
+        own_jar(app, archive);
+        let answer = app.execute_mcp_command(release());
+        assert!(
+            matches!(&answer, McpResponse::Error { message }
+                if message.contains("1 archive(s) have unwritten changes (:archive write)")
+                    && message.contains("so it stays")),
+            "{answer:?}"
+        );
+        assert!(!app.runtime.released && !app.state.should_quit, "let go");
+        assert_eq!(question(app), None);
+        assert_eq!(app.dirty_mounts(), [archive.to_path_buf()]);
+    });
+    with_mount(false, |app, archive| {
+        own_jar(app, archive);
+        let answer = app.execute_mcp_command(release());
+        assert!(matches!(answer, McpResponse::Ok { .. }), "{answer:?}");
+    });
+}
