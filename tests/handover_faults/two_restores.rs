@@ -141,12 +141,14 @@ fn of_two_restores_of_one_session_at_once_one_takes_it() {
         "the first restore started the session's programs again beside the second's; {}",
         x.tail()
     );
-    let said = squeezed(x.text().get(asked..).unwrap_or_default());
-    assert!(
-        said.contains("restoredacopy")
-            && said.contains(&format!("pid{}", y.pid()))
-            && said.contains("took"),
-        "the first restore doesn't say it restored a copy, which the second's spyc took; {}",
-        x.tail()
+    // The save lands before the frame that says it is drawn.
+    let pid = format!("pid{}", y.pid());
+    eventually(
+        "the first restore says it restored a copy, which the second's spyc took",
+        || {
+            let said = squeezed(x.text().get(asked..).unwrap_or_default());
+            ["restoredacopy", pid.as_str(), "took"].iter().all(|w| said.contains(w))
+        },
+        || x.tail(),
     );
 }
