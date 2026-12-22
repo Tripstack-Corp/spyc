@@ -15,7 +15,7 @@
 //! would keep it after the jar was gone.
 
 use std::fs::{File, OpenOptions};
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
@@ -49,7 +49,8 @@ pub enum LockState {
 }
 
 /// Read the lock of the jar at `socket`, taking it without waiting and
-/// letting go at once; a jar starting meanwhile waits that moment out.
+/// letting go at once; a jar starting meanwhile waits for that, however long
+/// this process is stopped in between.
 ///
 /// Never from a jar's own process: closing any descriptor of the file lets
 /// go of the process's lock on it.
@@ -143,23 +144,14 @@ pub fn holder(socket: &Path) -> Holder {
 
 /// [`holder`], reading only a lock file of `user`'s.
 fn holder_for(socket: &Path, user: u32) -> Holder {
-    use nix::fcntl::{FcntlArg, fcntl};
-    use nix::libc;
     let file = match open_lock(socket, user) {
         Opened::Lock(file) => file,
         Opened::Missing => return Holder::Missing,
         Opened::Unreadable => return Holder::Unreadable,
     };
-    let mut asked = libc::flock {
-        l_type: libc::F_RDLCK as libc::c_short,
-        l_whence: libc::SEEK_SET as libc::c_short,
-        l_start: 0,
-        l_len: 0,
-        l_pid: 0,
-    };
-    match fcntl(&file, FcntlArg::F_GETLK(&mut asked)) {
-        Ok(_) if asked.l_type == libc::F_UNLCK as libc::c_short => Holder::Free,
-        Ok(_) => u32::try_from(asked.l_pid)
+    match exclusive_holder(&file) {
+        Ok(None) => Holder::Free,
+        Ok(Some(pid)) => u32::try_from(pid)
             .ok()
             .filter(|pid| *pid != 0)
             .map_or(Holder::Unreadable, Holder::Held),
@@ -167,16 +159,40 @@ fn holder_for(socket: &Path, user: u32) -> Holder {
     }
 }
 
+/// The pid `F_GETLK` names for an exclusive lock another process holds on
+/// `file`, as a jar holds its own; `None` when there is none. It asks as a
+/// reader would (`F_RDLCK`), which a reader's shared lock doesn't stop, so a
+/// reader is never named. The pid can be one that names no process here (0),
+/// the holder's when it is outside this process's pid namespace.
+fn exclusive_holder(file: impl AsFd) -> nix::Result<Option<nix::libc::pid_t>> {
+    use nix::fcntl::{FcntlArg, fcntl};
+    use nix::libc;
+    let mut asked = libc::flock {
+        l_type: libc::F_RDLCK as libc::c_short,
+        l_whence: libc::SEEK_SET as libc::c_short,
+        l_start: 0,
+        l_len: 0,
+        l_pid: 0,
+    };
+    fcntl(file, FcntlArg::F_GETLK(&mut asked))?;
+    let held = asked.l_type != libc::F_UNLCK as libc::c_short;
+    Ok(held.then_some(asked.l_pid))
+}
+
 /// The lock this process took, when it took one. A jar that crossed an
 /// upgrade's `exec` holds its lock through a descriptor it can't name, and
 /// has `None` here until it makes the file again.
 static HELD: Mutex<Option<File>> = Mutex::new(None);
 
-/// How long a jar starting waits for a client reading its lock to let go.
-const READER_GRACE: Duration = Duration::from_secs(1);
+/// How long a jar starting waits for a jar that holds its lock to go, as one
+/// that is ending does in a moment.
+const ENDING_GRACE: Duration = Duration::from_secs(1);
 
 /// Take the lock of the jar about to bind `socket`, or fail when another
-/// jar holds it.
+/// jar holds it. A client reading the lock holds it shared for a moment, and
+/// for as long as it is stopped in that moment: it is waited out, however
+/// long, since only an exclusive lock is a jar's (#1913). The spyc that
+/// started this jar says it is slow, and ends it when no longer wanted.
 pub(crate) fn take(socket: &Path) -> anyhow::Result<()> {
     let at = path(socket);
     let file = OpenOptions::new()
@@ -187,18 +203,22 @@ pub(crate) fn take(socket: &Path) -> anyhow::Result<()> {
         .mode(0o600)
         .open(&at)
         .with_context(|| format!("open {}", at.display()))?;
-    let until = Instant::now() + READER_GRACE;
+    // Since when a jar has been seen to hold it, at every look.
+    let mut jar_since: Option<Instant> = None;
     loop {
         match rustix::fs::fcntl_lock(&file, FlockOperation::NonBlockingLockExclusive) {
             Ok(()) => break,
-            Err(Errno::AGAIN | Errno::ACCESS) if Instant::now() < until => {
-                std::thread::sleep(LOCK_RETRY);
-            }
-            Err(Errno::AGAIN | Errno::ACCESS) => {
-                bail!("a jar already runs at {}", socket.display());
-            }
+            Err(Errno::AGAIN | Errno::ACCESS) => {}
             Err(e) => return Err(e).with_context(|| format!("lock {}", at.display())),
         }
+        let jar =
+            exclusive_holder(&file).with_context(|| format!("read who holds {}", at.display()))?;
+        if jar.is_none() {
+            jar_since = None;
+        } else if jar_since.get_or_insert_with(Instant::now).elapsed() >= ENDING_GRACE {
+            bail!("a jar already runs at {}", socket.display());
+        }
+        std::thread::sleep(LOCK_RETRY);
     }
     *HELD.lock().unwrap_or_else(PoisonError::into_inner) = Some(file);
     Ok(())
