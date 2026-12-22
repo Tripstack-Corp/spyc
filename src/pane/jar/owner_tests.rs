@@ -565,4 +565,51 @@ mod checks {
         let _jar = DescribingJar::at(&socket, &fields);
         assert_eq!(owned_elsewhere_now(&socket, WAIT), None, "{word}");
     }
+
+    /// #2225 with #2380, owner ruling 92: a jar that answers a `-r` picker
+    /// naming, as its owner, a spyc of this host that has gone is held by no
+    /// spyc as it was asked, as one naming no owner is. The judge counts it
+    /// among the jars that answered with no owner, so a pick that finds it
+    /// ended since names its program as ended, never as a crash's.
+    #[test]
+    fn a_jar_naming_a_gone_spyc_answered_the_judge_with_no_owner() {
+        use crate::fork_lock::Fork;
+        use crate::state::sessions::{Around, Manifest, SavedTab};
+        let mut ended = std::process::Command::new("true")
+            .fork_spawn()
+            .expect("spawn true");
+        let gone = ended.id();
+        let _ = ended.wait();
+        let (_, host) = pid_and_host();
+        let word = format!("{gone}#00000000000000b6@{host}");
+        let fields = since_2182(&[
+            ("owner", "connected"),
+            ("owner_pid", "1"),
+            ("owner_spyc", word.as_str()),
+        ]);
+        let dir = TestDir::new("jn");
+        let place = place_in(dir.path());
+        place.prepare().unwrap();
+        let socket = place.socket("jn");
+        let _jar = DescribingJar::at(&socket, &fields);
+        let tab: SavedTab = serde_json::from_value(serde_json::json!({
+            "command": "sh", "label": "sh", "cwd": "/", "jar_socket": &socket
+        }))
+        .unwrap();
+        let manifest = Manifest::one_project(1, 0, "SAGE", "/work/alpha", vec![tab]);
+        let sessions = dir.path().join("sessions");
+        std::fs::create_dir(&sessions).unwrap();
+        let judged = manifest.judge_in(Around {
+            sessions: &sessions,
+            own: None,
+            saved: None,
+            all: &[],
+        });
+        assert_eq!(judged.taken, None, "premise: no spyc has the session");
+        assert!(
+            judged.answered.contains(&socket),
+            "a jar naming the gone spyc {word} wasn't counted as answering with no \
+             owner, so its program, ended before the pick, goes unnamed: {judged:?}"
+        );
+    }
 }
