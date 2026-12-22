@@ -7,19 +7,104 @@
 //! so one that runs on after its jar let spyc go fails the test on that fact
 //! (`panics::ran_on_unowned`). How each ended is read from the session's
 //! event log: a signal 15 says it was asked, a signal 9 that it was killed.
+//!
+//! Each quit is made of programs that print without end too, beside tabs
+//! that ignore the ask: what spyc has yet to take of their output must not
+//! keep their exits from it, or their jars, which wait for that to be read,
+//! stay for good.
 
-use super::panics::{plain_with, quit, ran_on_unowned};
+use super::panics::{plain_in, quit, ran_on_unowned};
 use super::*;
 
-/// A script that runs a program answering pokes in its own process, for a
-/// `!` command to `exec`.
-fn answering_script(world: &World) -> PathBuf {
-    let pokes = world.root.join("pokes");
-    std::fs::create_dir(&pokes).unwrap();
+/// What a task or the capture that a quit ends prints.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Prints {
+    /// Nothing: it answers pokes.
+    Nothing,
+    /// [`test_programs::LOUD_LINE`], for ever.
+    WithoutEnd,
+}
+
+/// A script that runs such a program in its own process, for a `!` command
+/// to `exec`.
+fn script(world: &World, prints: Prints) -> PathBuf {
     let script = world.root.join("task.sh");
-    let program = test_programs::answers_pokes_at(&pokes, &world.starts_file());
-    std::fs::write(&script, format!("exec {program}\n")).unwrap();
+    let starts = world.starts_file();
+    let body = match prints {
+        Prints::Nothing => {
+            let pokes = world.root.join("pokes");
+            std::fs::create_dir(&pokes).unwrap();
+            format!(
+                "exec {}\n",
+                test_programs::answers_pokes_at(&pokes, &starts)
+            )
+        }
+        Prints::WithoutEnd => format!(
+            "echo $$ $(pwd -P) >> {} || exit 1\nexec {}\n",
+            starts.display(),
+            test_programs::prints_without_end()
+        ),
+    };
+    std::fs::write(&script, body).unwrap();
     script
+}
+
+/// The `!` command of a task that prints without end, for a handover to keep.
+pub fn loud_command(world: &World) -> String {
+    format!("exec sh {}", script(world, Prints::WithoutEnd).display())
+}
+
+/// The task of [`loud_command`] prints on for a spyc that takes its output.
+/// With an owner, its jar reads no more of the program than a window past
+/// what the owner took, so the program can print this much, far past what
+/// every buffer between them holds, only while a spyc goes on taking it.
+pub fn prints_on(world: &World) {
+    const MUCH: u64 = 64 << 20;
+    let task = (world.jars().into_iter())
+        .find(|s| described(s, "program").is_some_and(|p| p.contains("task.sh")))
+        .expect("the task's jar");
+    let printed = || {
+        let log = described(&task, "log")?;
+        let (before, _) = log.split_once(" printed")?;
+        before.rsplit(' ').next()?.parse::<u64>().ok()
+    };
+    let from = std::cell::Cell::new(None);
+    eventually(
+        "the kept task prints on, its output taken",
+        || {
+            if pid_of(&task, "owner_pid").is_none() {
+                from.set(None);
+                return false;
+            }
+            let Some(now) = printed() else { return false };
+            from.set(from.get().or(Some(now)));
+            from.get().is_some_and(|from| now >= from + MUCH)
+        },
+        || {
+            format!(
+                "from {:?} to {:?} bytes, its owner {:?}",
+                from.get(),
+                printed(),
+                described(&task, "owner_pid")
+            )
+        },
+    );
+}
+
+/// A plain spyc for a quit beside programs that print so: beside those that
+/// print without end, each tab's program ignores the ask to end, so the
+/// quit takes each its moment while the output waits.
+fn plain_beside(world: &World, prints: Prints) -> (Spyc, Before) {
+    let home = world.home("ha", TABS);
+    if prints == Prints::WithoutEnd {
+        let tab = format!(
+            "sh -c 'trap \"\" TERM; echo $$ $(pwd -P) >> {} || exit 1; exec cat'",
+            world.starts_file().display()
+        );
+        let config = format!("[pane]\njars = true\ntabs = {:?}\n", vec![tab; TABS]);
+        std::fs::write(home.join(".spycrc.toml"), config).unwrap();
+    }
+    plain_in(world, &home, false, &[])
 }
 
 /// Type `command` at the `!` prompt through `type_keys`, and wait for its
@@ -160,14 +245,14 @@ fn quit_on_presses(a: &mut Spyc, keys: &[u8]) {
     assert!(a.exit().success(), "the quit failed: {}", a.tail());
 }
 
-/// Two tasks, landed and saved, meet the quit `leave` makes: one that ends
-/// when asked, and one that ignores that and is killed.
-fn tasks_end_at(leave: impl Fn(&mut Spyc)) {
+/// Two tasks that print so, landed and saved, meet the quit `leave` makes:
+/// one that ends when asked, and one that ignores that and is killed.
+fn tasks_end_at(prints: Prints, leave: impl Fn(&mut Spyc)) {
     let _turn = Turn::take();
     let world = World::new();
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
-    let (mut a, _) = plain_with(&world, false, &[]);
-    let script = answering_script(&world);
+    let (mut a, _) = plain_beside(&world, prints);
+    let script = script(&world, prints);
     let run = |command: &str, id| {
         run_capture(&world, |k| a.type_keys(k), command, || a.tail());
         background(&world, &a, id);
@@ -179,9 +264,9 @@ fn tasks_end_at(leave: impl Fn(&mut Spyc)) {
     let before = running(&world, &[(pid, TABS + 2)]);
     let every = jar_pids(&before);
     leave(&mut a);
-    all_end(&world, &every, || a.tail());
     ended_on(&world, pid, "task #1", 15);
     ended_on(&world, pid, "task #2", 9);
+    all_end(&world, &every, || a.tail());
     no_task_saved(&world);
     none_offered(&world);
     no_check_fired(&world, "a quit with tasks running");
@@ -189,27 +274,41 @@ fn tasks_end_at(leave: impl Fn(&mut Spyc)) {
 
 #[test]
 fn colon_q_ends_the_background_tasks() {
-    tasks_end_at(quit);
+    tasks_end_at(Prints::Nothing, quit);
+}
+
+#[test]
+fn colon_q_ends_background_tasks_that_print_without_end() {
+    tasks_end_at(Prints::WithoutEnd, quit);
 }
 
 #[test]
 fn q_pressed_twice_ends_the_background_tasks() {
-    tasks_end_at(|a| quit_on_presses(a, b"Q"));
+    tasks_end_at(Prints::Nothing, |a| quit_on_presses(a, b"Q"));
 }
 
 #[test]
 fn zz_pressed_twice_ends_the_background_tasks() {
-    tasks_end_at(|a| quit_on_presses(a, b"ZZ"));
+    tasks_end_at(Prints::Nothing, |a| quit_on_presses(a, b"ZZ"));
 }
 
 /// `spyc shutdown` of a detached session ends the `!` capture in front in
 /// it, whose output its terminal shows, so its start has landed.
 #[test]
 fn spyc_shutdown_ends_the_capture_in_front() {
+    shutdown_ends_the_capture(Prints::Nothing);
+}
+
+#[test]
+fn spyc_shutdown_ends_a_capture_in_front_that_prints_without_end() {
+    shutdown_ends_the_capture(Prints::WithoutEnd);
+}
+
+fn shutdown_ends_the_capture(prints: Prints) {
     let _turn = Turn::take();
     let world = World::new();
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
-    let (mut a, tabs) = plain_with(&world, false, &[]);
+    let (mut a, tabs) = plain_beside(&world, prints);
     a.type_keys(b"\x04");
     assert!(a.exit().success(), "the ^d failed: {}", a.tail());
     eventually(
@@ -227,7 +326,7 @@ fn spyc_shutdown_ends_the_capture_in_front() {
         || terminal.text().contains("alpha-files.txt"),
         || terminal.text(),
     );
-    let script = answering_script(&world);
+    let script = script(&world, prints);
     run_capture(
         &world,
         |k| terminal.type_keys(k),
@@ -236,7 +335,10 @@ fn spyc_shutdown_ends_the_capture_in_front() {
     );
     eventually(
         "the capture's output shows",
-        || squeezed(&terminal.text()).contains("up-42"),
+        || {
+            let shown = squeezed(&terminal.text());
+            shown.contains("up-42") || shown.contains(test_programs::LOUD_LINE)
+        },
         || terminal.text(),
     );
     let every: Vec<(i32, i32)> = (world.jars().iter())
@@ -253,8 +355,8 @@ fn spyc_shutdown_ends_the_capture_in_front() {
         .fork_output()
         .unwrap();
     assert!(out.status.success(), "spyc shutdown failed: {out:?}");
-    all_end(&world, &every, || log_of(&world, own));
     ended_on(&world, own, "the capture", 15);
+    all_end(&world, &every, || log_of(&world, own));
     no_task_saved(&world);
     no_check_fired(&world, "a shutdown with a capture running");
 }
@@ -264,11 +366,21 @@ fn spyc_shutdown_ends_the_capture_in_front() {
 /// program once the start lands.
 #[test]
 fn a_quit_ends_a_task_whose_jar_is_still_starting() {
+    quit_ends_a_starting_task(Prints::Nothing);
+}
+
+/// Nothing takes that task's output before its start lands.
+#[test]
+fn a_quit_ends_a_task_still_starting_that_prints_without_end() {
+    quit_ends_a_starting_task(Prints::WithoutEnd);
+}
+
+fn quit_ends_a_starting_task(prints: Prints) {
     let _turn = Turn::take();
     let (world, landing) = World::pausing_spyc_at("capture.jar-started");
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
-    let (mut a, _) = plain_with(&world, false, &[]);
-    let script = answering_script(&world);
+    let (mut a, _) = plain_beside(&world, prints);
+    let script = script(&world, prints);
     run_capture(
         &world,
         |k| a.type_keys(k),
@@ -310,8 +422,8 @@ fn a_quit_ends_a_task_whose_jar_is_still_starting() {
     );
     drop(held);
     assert!(a.exit().success(), "the quit failed: {}", a.tail());
-    all_end(&world, &every, || a.tail());
     ended_on(&world, pid, "task #1", 15);
+    all_end(&world, &every, || a.tail());
     assert!(
         squeezed(&a.text()).contains("waitingfor1task(s)stillstarting,toendthem"),
         "the terminal wasn't told what the quit waited for: {}",
@@ -330,7 +442,7 @@ fn a_quit_gives_up_a_task_whose_jar_never_starts_its_program() {
     let _turn = Turn::take();
     let world = World::pausing_at("program-spawn");
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
-    let (mut a, tabs) = plain_with(&world, false, &[]);
+    let (mut a, tabs) = plain_beside(&world, Prints::Nothing);
     let fifo = world.pause_fifo();
     a.type_keys(b"!exec cat\r");
     let mut held = None;

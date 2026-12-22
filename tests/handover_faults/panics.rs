@@ -39,7 +39,7 @@ pub fn plain_with(world: &World, task: bool, vars: &[(&str, &str)]) -> (Spyc, Be
 }
 
 /// [`plain_with`], its tabs those `home` opens.
-fn plain_in(world: &World, home: &Path, task: bool, vars: &[(&str, &str)]) -> (Spyc, Before) {
+pub fn plain_in(world: &World, home: &Path, task: bool, vars: &[(&str, &str)]) -> (Spyc, Before) {
     let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
     // macOS scans a new executable on its first run: not inside the waits.
     let _ = std::process::Command::new(spyc)
