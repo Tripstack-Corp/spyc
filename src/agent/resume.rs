@@ -681,6 +681,71 @@ mod claude_resume_tests {
         }
     }
 
+    /// #2009, a row a spelling: what is a resume goes wherever it stands,
+    /// and a value or a prompt that only looks like one stays.
+    #[test]
+    fn a_resume_goes_in_every_spelling_and_a_value_stays() {
+        let wrong: Vec<String> = [
+            // After an option that takes no value.
+            ("claude --verbose -rNAME", "claude --verbose"),
+            ("claude --verbose -crNAME --ide", "claude --verbose --ide"),
+            (r#"claude --verbose "--resume=NAME""#, "claude --verbose"),
+            ("claude --debug -rNAME", "claude --debug"),
+            // The word after an option that needs a value is its value.
+            (
+                "claude --append-system-prompt -r --verbose",
+                "claude --append-system-prompt -r --verbose",
+            ),
+            ("claude --name -rabc", "claude --name -rabc"),
+            ("claude --name --continue", "claude --name --continue"),
+            ("claude --model opus -rNAME", "claude --model opus"),
+            // `$'…'` reads an escaped quote as part of the word.
+            (
+                r"claude $'it\'s -r x' --verbose",
+                r"claude $'it\'s -r x' --verbose",
+            ),
+            // A line that goes on after a backslash.
+            (
+                "claude \\\n  --resume abc \\\n  --verbose",
+                "claude \\\n  --verbose",
+            ),
+            ("claude --verbose \\\n  -r abc", "claude --verbose"),
+            // An option that takes every word up to the next one would take
+            // the prompt the resume flag kept from it.
+            (
+                r#"claude --add-dir a -c "fix it""#,
+                r#"claude --add-dir=a "fix it""#,
+            ),
+            (
+                r#"claude --add-dir a b --resume=x "fix it""#,
+                r#"claude --add-dir a --add-dir=b "fix it""#,
+            ),
+            ("claude --add-dir a -c --ide", "claude --add-dir a --ide"),
+            ("claude --add-dir a -c", "claude --add-dir a"),
+            // The other ways to name a conversation.
+            ("claude --from-pr 12 --ide", "claude --ide"),
+            ("claude --from-pr=12", "claude"),
+            ("claude --from-pr --ide", "claude --ide"),
+            ("claude --teleport abc", "claude"),
+            ("claude --teleport", "claude"),
+            (
+                "claude --session-id c1a0de00-0000-4000-8000-0000000001a1 --ide",
+                "claude --ide",
+            ),
+            (
+                "claude --session-id=c1a0de00-0000-4000-8000-0000000001a1",
+                "claude",
+            ),
+            // A cloud session is a job of its own, not a resume.
+            ("claude --cloud 'fix it'", "claude --cloud 'fix it'"),
+        ]
+        .iter()
+        .filter(|(cmd, want)| command_without_resume(cmd) != *want)
+        .map(|(cmd, _)| format!("{cmd} => {}", command_without_resume(cmd)))
+        .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
     #[test]
     fn empty_input_falls_back_to_claude() {
         assert_eq!(command_without_resume(""), "claude");
@@ -757,6 +822,33 @@ mod agy_helpers_tests {
         assert_eq!(
             command_without_agy_resume("agy --print \"hello\" --continue"),
             "agy --print \"hello\""
+        );
+    }
+
+    /// #2009: agy's line is read as the shell reads it, so an argument keeps
+    /// its blanks and a flag's look-alike in one stays.
+    #[test]
+    fn an_argument_with_blanks_stays_as_written() {
+        let wrong: Vec<String> = [
+            ("agy \"what does -c  do\"", "agy \"what does -c  do\""),
+            ("agy -m 'a  b' -c", "agy -m 'a  b'"),
+            ("agy --conversation 'a b' --mode plan", "agy --mode plan"),
+            ("agy '--conversation=a b' --mode plan", "agy --mode plan"),
+            ("agy --mode plan \\\n  -c", "agy --mode plan"),
+            ("agy --model -c", "agy --model -c"),
+        ]
+        .iter()
+        .filter(|(cmd, want)| command_without_agy_resume(cmd) != *want)
+        .map(|(cmd, _)| format!("{cmd} => {}", command_without_agy_resume(cmd)))
+        .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+        assert_eq!(
+            agy_conversation_in_command("agy --conversation 'a b'").as_deref(),
+            Some("a b")
+        );
+        assert_eq!(
+            agy_conversation_in_command("agy \"say --conversation abc\""),
+            None
         );
     }
 

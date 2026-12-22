@@ -1283,6 +1283,24 @@ mod tests {
         assert_eq!(command_without_zot_resume(""), "zot");
     }
 
+    /// #2009: zot's line is read as the shell reads it.
+    #[test]
+    fn zot_strips_what_the_shell_reads_as_a_resume() {
+        let wrong: Vec<String> = [
+            ("zot \"what does -r  do\"", "zot \"what does -r  do\""),
+            ("zot --session 'a b.jsonl' --model x", "zot --model x"),
+            ("zot '--session=a b.jsonl'", "zot"),
+            ("zot --resume=true --continue=true", "zot"),
+            ("zot --model -c", "zot --model -c"),
+            ("zot --model x \\\n  -c", "zot --model x"),
+        ]
+        .iter()
+        .filter(|(cmd, want)| command_without_zot_resume(cmd) != *want)
+        .map(|(cmd, _)| format!("{cmd} => {}", command_without_zot_resume(cmd)))
+        .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
     #[test]
     fn zot_strip_preserves_unrelated_flags() {
         assert_eq!(
