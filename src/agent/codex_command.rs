@@ -125,7 +125,8 @@ fn takes_value(option: &str) -> Option<bool> {
     }
 }
 
-fn option_parts(value: &str) -> (&str, bool) {
+/// An option's name, and whether its value is attached to it.
+pub(super) fn option_parts(value: &str) -> (&str, bool) {
     if value.starts_with("--") {
         value
             .split_once('=')
@@ -264,6 +265,9 @@ pub enum Takes {
     /// again: the agent answers one prompt and exits (`-p`), or it starts a
     /// cloud session (`--cloud`).
     OneShot,
+    /// Nothing that starts with `-`: the option after it is its own. A bare
+    /// word after it may be its optional value (`--debug api`) or a prompt.
+    Nothing,
 }
 
 /// Whether `command`, an agent's command line, gives the agent a prompt or

@@ -7,6 +7,8 @@
 //! that call them, rather than in `crate::app` (MVU Stage 4: the agent layer
 //! shouldn't reach back up into `app` for its own behaviour).
 
+use super::codex_command::Takes;
+
 /// Whether `tab`'s command is a wrapper around its agent (#610): its
 /// `[[pane.tab]] agent` hint names an agent the command itself isn't.
 fn is_wrapper(tab: &crate::state::sessions::SavedTab) -> bool {
@@ -90,95 +92,275 @@ pub fn reconstruct_saved_tab(
     )
 }
 
-/// Strip claude's resume/continue flags from a command line. Used to derive a
+/// Strip claude's resume flags from a command line. Used to derive a
 /// fresh-session fallback when an automatic resume fails — we want to preserve
 /// any other flags the user had on their original `claude` invocation but drop
 /// the resume itself so the fallback doesn't fail for the same reason.
-///
-/// A resume flag goes ([`claude_resume_flag`]), except one that may be the
-/// value of the option before it ([`may_be_text`]), such as
-/// `claude --verbose -rNAME`, which stays. The session id after a bare
-/// `--resume`/`-r` goes with it, **only** when that word can be an id:
-/// `claude --resume --verbose` keeps `--verbose`. The rest of the line stays
-/// as written: a flag's look-alike inside a quoted argument
-/// (`--allowedTools "Bash(grep -rn:*)"`), and what the shell runs after claude.
+/// `--session-id` goes too: claude starts no second session under an id it
+/// has used.
 pub fn command_without_resume(cmd: &str) -> String {
+    without_resume(cmd, &CLAUDE)
+}
+
+/// How an agent's command line names the conversation it resumes, for
+/// [`without_resume`].
+struct Selectors {
+    /// The program's name, by which a later command of the line is told, and
+    /// what an empty line starts.
+    program: &'static str,
+    /// Whether a word names a conversation, and whether the next is its id.
+    selector: fn(&str) -> Option<Id>,
+    /// What its other options take. One it doesn't know may take a value or
+    /// none.
+    option: fn(&str) -> Option<Takes>,
+}
+
+/// Whether the word after a resume flag is its conversation's id.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Id {
+    /// Never: it is joined to the flag, or the flag takes none.
+    Joined,
+    /// When it isn't an option.
+    Optional,
+    /// Always.
+    Required,
+}
+
+static CLAUDE: Selectors = Selectors {
+    program: "claude",
+    selector: claude_selector,
+    option: super::claude_profile::option,
+};
+
+static AGY: Selectors = Selectors {
+    program: "agy",
+    selector: |word| match super::codex_command::option_parts(word) {
+        ("--conversation", false) => Some(Id::Required),
+        ("--conversation" | "--continue", _) | ("-c", false) => Some(Id::Joined),
+        ("-c", true) if word.starts_with("-c=") => Some(Id::Joined),
+        _ => None,
+    },
+    option: super::agy_option,
+};
+
+static ZOT: Selectors = Selectors {
+    program: "zot",
+    selector: |word| match super::codex_command::option_parts(word) {
+        ("--session", false) => Some(Id::Required),
+        ("--session" | "--continue" | "--resume", _) | ("-c" | "-r", false) => Some(Id::Joined),
+        ("-c" | "-r", true) if word[2..].starts_with('=') => Some(Id::Joined),
+        _ => None,
+    },
+    option: super::zot_option,
+};
+
+/// A resume flag of a command line, and what of the line goes with it.
+struct Selection {
+    /// From the end of the word before the flag to the end of its id.
+    span: std::ops::Range<usize>,
+    /// The flag as the program reads it, with any id joined to it.
+    word: String,
+    /// The id in a word of its own.
+    id: Option<String>,
+}
+
+/// `cmd` without the flags by which `agent` resumes a conversation. The rest
+/// of the line stays as written: a flag's look-alike inside a quoted argument
+/// (`--allowedTools "Bash(grep -rn:*)"`), and what the shell runs after the
+/// agent. Only what the flag kept from an option that takes several words
+/// needs one change: `--add-dir a -c "fix it"` becomes `--add-dir=a "fix it"`,
+/// since `--add-dir a "fix it"` would read the prompt as a directory.
+fn without_resume(cmd: &str, agent: &Selectors) -> String {
+    let (selections, joins) = selections(cmd, agent);
+    let mut edits = joins;
+    edits.extend(selections.into_iter().map(|s| (s.span, String::new())));
+    edits.sort_by_key(|(span, _)| span.start);
     let mut out = String::with_capacity(cmd.len());
     let mut copied = 0;
-    // Whether the words here are claude's. The first command's are, whatever
-    // the program is called; a later one's only once claude is named.
-    let mut claudes = true;
-    // Whether the word here may be an option's value, or a prompt after `--`.
-    let mut operand = false;
-    let mut after_dashes = false;
-    let mut pieces = shell_pieces(cmd).into_iter().peekable();
-    while let Some((piece, span)) = pieces.next() {
-        if piece != Piece::Word {
-            claudes &= piece == Piece::Redirect;
-            // The file a redirection names is none of claude's words.
-            pieces.next_if(|(piece, _)| claudes && *piece == Piece::Word);
-            continue;
-        }
-        let raw = &cmd[span.clone()];
-        let word = unquoted(raw);
-        if !claudes {
-            claudes = word.rsplit('/').next() == Some("claude");
-            (operand, after_dashes) = (false, false);
-            continue;
-        }
-        let flag = claude_resume_flag(&word).filter(|_| !may_be_text(raw, &word, operand));
-        let Some(may_take_id) = flag else {
-            after_dashes |= word == "--";
-            operand = after_dashes || (word.starts_with('-') && !word.contains('='));
-            continue;
-        };
-        operand = after_dashes;
-        let id = pieces.next_if(|(piece, span)| {
-            may_take_id && *piece == Piece::Word && !unquoted(&cmd[span.clone()]).starts_with('-')
-        });
-        out.push_str(cmd[copied..span.start].trim_end());
-        copied = id.map_or(span.end, |(_, id)| id.end);
+    for (span, new) in edits {
+        out.push_str(&cmd[copied..span.start]);
+        out.push_str(&new);
+        copied = span.end;
     }
-    out.push_str(&cmd[copied..]);
-    let stripped = out.trim();
+    // Up to the last word: a blank it escapes is its own.
+    let end = shell_pieces(cmd)
+        .iter()
+        .rfind(|(_, span)| !cmd[span.clone()].trim().is_empty())
+        .map_or(copied, |(_, span)| span.end.max(copied));
+    out.push_str(&cmd[copied..end]);
+    let stripped = out.trim_start();
     if stripped.is_empty() {
-        "claude".to_string()
+        agent.program.to_string()
     } else {
         stripped.to_string()
     }
 }
 
-/// Whether `word` is one of claude's resume flags, and if so whether the word
-/// after it may be its session id: `--resume`/`-r` take an optional one,
-/// `--continue`/`-c` none, and nor does `--fork-session`, which turns either
-/// into a branch (a saved fork resumes its own conversation). A value can be
-/// joined on instead, `--resume=ID` or `-rID`, and `-c` run into `-r`.
-fn claude_resume_flag(word: &str) -> Option<bool> {
-    if let Some(long) = word.strip_prefix("--") {
-        let (name, joined) = long
-            .split_once('=')
-            .map_or((long, false), |(name, _)| (name, true));
-        return match name {
-            "resume" => Some(!joined),
-            "continue" | "fork-session" => Some(false),
+/// What the word after an option may be.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Next {
+    /// A word of its own: the option before it has all it takes.
+    Own,
+    /// The value of an option spyc doesn't know, or a word of its own.
+    Either,
+    /// The option's value, whatever it looks like.
+    Value,
+}
+
+/// An option that takes every word up to the next option, as it is read.
+struct Values {
+    name: String,
+    /// Where the option ends.
+    end: usize,
+    /// Its last value, and whether it is the only one.
+    last: Option<(std::ops::Range<usize>, bool)>,
+    /// Whether a resume flag has ended it since.
+    ended: bool,
+}
+
+/// The resume flags of `agent` in `cmd`, and what to write in place of what
+/// so that an option they ended still ends there without them.
+fn selections(cmd: &str, agent: &Selectors) -> (Vec<Selection>, Vec<Edit>) {
+    let (mut found, mut joins) = (Vec::new(), Vec::new());
+    // Whether the words here are the agent's. The first command's are, whatever
+    // the program is called; a later one's only once the agent is named.
+    let mut ours = true;
+    let (mut next, mut after_dashes) = (Next::Own, false);
+    let mut values: Option<Values> = None;
+    let mut end = 0;
+    let mut pieces = shell_pieces(cmd).into_iter().peekable();
+    while let Some((piece, span)) = pieces.next() {
+        let from = std::mem::replace(&mut end, span.end);
+        if piece != Piece::Word {
+            ours &= piece == Piece::Redirect;
+            // The file a redirection names is none of the agent's words.
+            if let Some((_, file)) = pieces.next_if(|(piece, _)| ours && *piece == Piece::Word) {
+                end = file.end;
+            }
+            continue;
+        }
+        let raw = &cmd[span.clone()];
+        let word = unquoted(raw);
+        if !ours {
+            ours = word.rsplit('/').next() == Some(agent.program);
+            (next, after_dashes, values) = (Next::Own, false, None);
+            continue;
+        }
+        let selector = (agent.selector)(&word)
+            .filter(|_| next != Next::Value && !may_be_text(raw, &word, next == Next::Either));
+        if let Some(takes) = selector {
+            let id = pieces.next_if(|(piece, span)| {
+                *piece == Piece::Word
+                    && match takes {
+                        Id::Joined => false,
+                        Id::Optional => !unquoted(&cmd[span.clone()]).starts_with('-'),
+                        Id::Required => true,
+                    }
+            });
+            let id = id.map(|(_, span)| {
+                end = span.end;
+                unquoted(&cmd[span])
+            });
+            if let Some(values) = &mut values {
+                values.ended = true;
+            }
+            next = Next::Own;
+            found.push(Selection {
+                span: from..end,
+                word,
+                id,
+            });
+            continue;
+        }
+        if next == Next::Value || !word.starts_with('-') {
+            if let Some(open) = values.take() {
+                if open.ended {
+                    joins.extend(joined_to_its_option(cmd, &open));
+                } else {
+                    let only = open.last.is_none();
+                    let last = Some((span, only));
+                    values = Some(Values { last, ..open });
+                }
+            }
+            next = if after_dashes { Next::Value } else { Next::Own };
+            continue;
+        }
+        values = None;
+        after_dashes = word == "--";
+        let (name, attached) = super::codex_command::option_parts(&word);
+        let takes = (agent.option)(name).filter(|_| !attached);
+        next = match takes {
+            _ if after_dashes => Next::Value,
+            Some(Takes::Value | Takes::Values) => Next::Value,
+            None if !attached => Next::Either,
+            _ => Next::Own,
+        };
+        if takes == Some(Takes::Values) {
+            values = Some(Values {
+                name: name.to_owned(),
+                end: span.end,
+                last: None,
+                ended: false,
+            });
+        }
+    }
+    (found, joins)
+}
+
+/// What to write in place of a stretch of a command line.
+type Edit = (std::ops::Range<usize>, String);
+
+/// The last value of `values` joined to its option, so no word after it is one:
+/// `--add-dir=a`. Not for a value the shell makes several words of, or finds a
+/// home in, which it wouldn't there.
+fn joined_to_its_option(cmd: &str, values: &Values) -> Option<Edit> {
+    let (last, only) = values.last.as_ref()?;
+    if cmd[last.clone()].starts_with('~') || cmd[last.clone()].contains(['*', '?', '[', '{']) {
+        return None;
+    }
+    Some(if *only {
+        (values.end..last.start, "=".to_owned())
+    } else {
+        (last.start..last.start, format!("{}=", values.name))
+    })
+}
+
+/// Whether `word` is one of claude's resume flags: `--resume`/`-r`, `--from-pr`
+/// and `--teleport` take an optional id, `--session-id` needs one,
+/// `--continue`/`-c` takes none, and nor does `--fork-session`, which turns a
+/// resume into a branch (a saved fork resumes its own conversation). A value
+/// can be joined on instead, `--resume=ID` or `-rID`, and `-c` run into `-r`.
+fn claude_selector(word: &str) -> Option<Id> {
+    if word.starts_with("--") {
+        return match super::codex_command::option_parts(word) {
+            ("--resume" | "--from-pr" | "--teleport", false) => Some(Id::Optional),
+            ("--session-id", false) => Some(Id::Required),
+            (
+                "--resume" | "--from-pr" | "--teleport" | "--session-id" | "--continue"
+                | "--fork-session",
+                _,
+            ) => Some(Id::Joined),
             _ => None,
         };
     }
     let short = word.strip_prefix('-')?;
     let after_c = short.trim_start_matches('c');
     if let Some(id) = after_c.strip_prefix('r') {
-        return Some(id.is_empty());
+        return Some(if id.is_empty() {
+            Id::Optional
+        } else {
+            Id::Joined
+        });
     }
     let is_c = after_c.len() < short.len() && (after_c.is_empty() || after_c.starts_with('='));
-    is_c.then_some(false)
+    is_c.then_some(Id::Joined)
 }
 
 /// Whether `raw`, which reads as the resume flag `word`, may be text that only
-/// begins as one: `-reply in French`, `--name -release`. spyc keeps no list of
-/// the options that take a value, so any may, and an `operand` (the word after
-/// one, or after `--`) goes only when written without quotes and either a flag
-/// by itself, a long one, or joined to a session's UUID. `--verbose -rNAME`
-/// therefore stays.
+/// begins as one: `-reply in French`. An option spyc doesn't know may take a
+/// value, so an `operand`, the word after one, goes only when written without
+/// quotes and either a flag by itself, a long one, or joined to a session's
+/// UUID.
 fn may_be_text(raw: &str, word: &str, operand: bool) -> bool {
     let quoted = !raw.starts_with('-');
     let joined = !word.starts_with("--") && !matches!(word, "-r" | "-c");
@@ -229,6 +411,9 @@ fn shell_pieces(cmd: &str) -> Vec<(Piece, std::ops::Range<usize>)> {
             out.push((piece, start..i));
         } else if b.is_ascii_whitespace() {
             i += 1;
+        } else if b == b'\\' && bytes.get(i + 1) == Some(&b'\n') {
+            // The line goes on.
+            i += 2;
         } else {
             i = shell_word_end(bytes, i);
             let descriptor = matches!(bytes.get(i), Some(b'<' | b'>'))
@@ -258,6 +443,13 @@ fn shell_word_end(bytes: &[u8], mut i: usize) -> usize {
             _ if quote == Some(b'\'') => {}
             b'\\' => i += 1,
             b'`' => i = matching(bytes, i + 1, None, b'`'),
+            // `$'…'`, where a backslash escapes a quote.
+            b'$' if quote.is_none() && bytes.get(i + 1) == Some(&b'\'') => {
+                i += 2;
+                while bytes.get(i).is_some_and(|b| *b != b'\'') {
+                    i += if bytes[i] == b'\\' { 2 } else { 1 };
+                }
+            }
             b'$' if bytes.get(i + 1) == Some(&b'(') => {
                 i = matching(bytes, i + 2, Some(b'('), b')');
             }
@@ -309,51 +501,25 @@ pub fn codex_fork_command(cmd: &str, sid: &str) -> anyhow::Result<String> {
 /// The conversation an agy command resumes by id: `--conversation <id>` or
 /// `--conversation=<id>`. `None` for `--continue`, which names none.
 pub fn agy_conversation_in_command(cmd: &str) -> Option<String> {
-    let mut parts = cmd.split_whitespace();
-    while let Some(p) = parts.next() {
-        if p == "--conversation" {
-            return parts.next().map(String::from);
-        }
-        if let Some(id) = p.strip_prefix("--conversation=") {
-            return Some(id.to_string());
-        }
-    }
-    None
+    selections(cmd, &AGY).0.into_iter().find_map(|selection| {
+        let joined = selection.word.strip_prefix("--conversation=");
+        joined.map(str::to_owned).or(selection.id)
+    })
 }
 
 /// Strip Antigravity's resume selectors from a command line: `--conversation
 /// <UUID>` and `--continue`, whose alias `-c` takes no value, so the argument
 /// after it stays. Each also has its `--flag=value` spelling.
 pub fn command_without_agy_resume(cmd: &str) -> String {
-    let parts: Vec<&str> = cmd.split_whitespace().collect();
-    let mut out: Vec<&str> = Vec::with_capacity(parts.len());
-    let mut skip_next = false;
-    for p in parts {
-        if skip_next {
-            skip_next = false;
-            continue;
-        }
-        if p == "--conversation" {
-            skip_next = true;
-            continue;
-        }
-        if p == "--continue" || p == "-c" {
-            continue;
-        }
-        if ["--conversation=", "--continue=", "-c="]
-            .iter()
-            .any(|flag| p.starts_with(flag))
-        {
-            continue;
-        }
-        out.push(p);
-    }
-    let stripped = out.join(" ");
-    if stripped.is_empty() {
-        "agy".to_string()
-    } else {
-        stripped
-    }
+    without_resume(cmd, &AGY)
+}
+
+/// Strip zot's resume flags so a saved baseline restores cleanly:
+/// `-c`/`--continue` and `-r`/`--resume` (no-arg) plus `--session <path>` /
+/// `--session=<path>` (a specific session file). Restore re-decorates with
+/// `--continue`.
+pub fn command_without_zot_resume(cmd: &str) -> String {
+    without_resume(cmd, &ZOT)
 }
 
 // ── resume-target resolution ──────────────────────────────────────

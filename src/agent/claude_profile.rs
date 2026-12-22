@@ -4,12 +4,76 @@
 use std::collections::HashSet;
 use std::path::Path;
 
+use super::codex_command::Takes;
 use super::{
     AgentProfile, ExitSummaryMode, ForkMode, RestorePlan, ResumeAction, StatusHookSupport,
     TranscriptImageSpec, TranscriptSpec, chrome, closest_short_id, resume,
 };
 use crate::pane::Pane;
 use crate::state::sessions::AgentKind;
+
+/// What claude's options take. `-p` and `--print` answer once, `--cloud` and
+/// `--environment` start a cloud session. The options claude's usage shows as
+/// `<x...>` take every word up to the next option; a word after one it shows as
+/// `[x]` (`--debug`) holds the tab, but for one that names a conversation, whose
+/// id a fresh start drops; an id with a blank in it holds it too.
+pub(super) fn option(option: &str) -> Option<Takes> {
+    match option {
+        "-p" | "--print" | "--cloud" | "--environment" => Some(Takes::OneShot),
+        "--add-dir" | "--allowedTools" | "--allowed-tools" | "--disallowedTools"
+        | "--disallowed-tools" | "--betas" | "--file" | "--mcp-config" | "--tools"
+        | "--channels" => Some(Takes::Values),
+        "--resume" | "-r" | "--from-pr" | "--teleport" => Some(Takes::Conversation),
+        "--model"
+        | "--fallback-model"
+        | "--session-id"
+        | "--permission-mode"
+        | "--permission-prompt-tool"
+        | "--settings"
+        | "--setting-sources"
+        | "--system-prompt"
+        | "--system-prompt-file"
+        | "--append-system-prompt"
+        | "--append-system-prompt-file"
+        | "--output-format"
+        | "--input-format"
+        | "--agent"
+        | "--agents"
+        | "--plugin-dir"
+        | "--plugin-url"
+        | "--max-turns"
+        | "--max-budget-usd"
+        | "--json-schema"
+        | "--effort"
+        | "-n"
+        | "--name"
+        | "--debug-file"
+        | "--autocompact"
+        | "--system-prompt-snapshot"
+        | "--permission-prompts"
+        | "--remote-control-session-name-prefix" => Some(Takes::Value),
+        "--verbose"
+        | "--dangerously-skip-permissions"
+        | "--allow-dangerously-skip-permissions"
+        | "--ide"
+        | "--chrome"
+        | "--no-chrome"
+        | "--strict-mcp-config"
+        | "--include-partial-messages"
+        | "--include-hook-events"
+        | "--replay-user-messages"
+        | "--no-session-persistence"
+        | "--disable-slash-commands"
+        | "--bare"
+        | "--debug"
+        | "-d"
+        | "--mcp-debug"
+        | "--worktree"
+        | "-w"
+        | "--tmux" => Some(Takes::Nothing),
+        _ => None,
+    }
+}
 
 pub struct ClaudeProfile;
 impl AgentProfile for ClaudeProfile {
@@ -82,49 +146,8 @@ impl AgentProfile for ClaudeProfile {
             },
         }
     }
-    /// `-p` and `--print` answer once, `--cloud` and `--environment` start a
-    /// cloud session. The options claude's usage shows as `<x...>` take
-    /// every word up to the next option; one it shows as `[x]` (`--debug`)
-    /// isn't listed, so a word after it holds the tab, but for `--resume`,
-    /// whose id a fresh start drops; an id with a blank in it holds it too.
     fn gives_a_prompt(&self, cmd: &str) -> bool {
-        use super::codex_command::{Takes, gives_a_prompt};
-        gives_a_prompt(cmd, |option| match option {
-            "-p" | "--print" | "--cloud" | "--environment" => Some(Takes::OneShot),
-            "--add-dir" | "--allowedTools" | "--allowed-tools" | "--disallowedTools"
-            | "--disallowed-tools" | "--betas" | "--file" | "--mcp-config" | "--tools"
-            | "--channels" => Some(Takes::Values),
-            "--resume" | "-r" => Some(Takes::Conversation),
-            "--model"
-            | "--fallback-model"
-            | "--session-id"
-            | "--permission-mode"
-            | "--permission-prompt-tool"
-            | "--settings"
-            | "--setting-sources"
-            | "--system-prompt"
-            | "--system-prompt-file"
-            | "--append-system-prompt"
-            | "--append-system-prompt-file"
-            | "--output-format"
-            | "--input-format"
-            | "--agent"
-            | "--agents"
-            | "--plugin-dir"
-            | "--plugin-url"
-            | "--max-turns"
-            | "--max-budget-usd"
-            | "--json-schema"
-            | "--effort"
-            | "-n"
-            | "--name"
-            | "--debug-file"
-            | "--autocompact"
-            | "--system-prompt-snapshot"
-            | "--permission-prompts"
-            | "--remote-control-session-name-prefix" => Some(Takes::Value),
-            _ => None,
-        })
+        super::codex_command::gives_a_prompt(cmd, option)
     }
     fn fork_mode(&self) -> ForkMode {
         ForkMode::Branch(|cmd, sid| Ok(resume::claude_fork_command(cmd, sid)))

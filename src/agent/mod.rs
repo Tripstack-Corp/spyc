@@ -716,6 +716,16 @@ static AGY_DETECTION_RULES: &[DetectionRule] = &[DetectionRule {
     waits_on: None,
 }];
 
+/// What agy's options take.
+fn agy_option(option: &str) -> Option<codex_command::Takes> {
+    use codex_command::Takes;
+    match option {
+        "-p" | "--print" => Some(Takes::OneShot),
+        "-m" | "--mode" | "--model" | "--conversation" => Some(Takes::Value),
+        _ => None,
+    }
+}
+
 pub struct AgyProfile;
 impl AgentProfile for AgyProfile {
     fn kind(&self) -> AgentKind {
@@ -780,12 +790,7 @@ impl AgentProfile for AgyProfile {
         }
     }
     fn gives_a_prompt(&self, cmd: &str) -> bool {
-        use codex_command::Takes;
-        codex_command::gives_a_prompt(cmd, |option| match option {
-            "-p" | "--print" => Some(Takes::OneShot),
-            "-m" | "--mode" | "--model" | "--conversation" => Some(Takes::Value),
-            _ => None,
-        })
+        codex_command::gives_a_prompt(cmd, agy_option)
     }
     fn resolve_short_id(
         &self,
@@ -861,31 +866,13 @@ impl AgentProfile for AgyProfile {
     }
 }
 
-/// Strip zot's resume flags so a saved baseline restores cleanly:
-/// `-c`/`--continue` and `-r`/`--resume` (no-arg) plus `--session
-/// <path>` / `--session=<path>` (a specific session file). Restore
-/// re-decorates with `--continue`.
-fn command_without_zot_resume(cmd: &str) -> String {
-    let parts: Vec<&str> = cmd.split_whitespace().collect();
-    let mut out: Vec<&str> = Vec::with_capacity(parts.len());
-    let mut skip_next = false;
-    for p in parts {
-        if skip_next {
-            skip_next = false;
-            continue;
-        }
-        match p {
-            "-c" | "--continue" | "-r" | "--resume" => {}
-            "--session" => skip_next = true,
-            _ if p.starts_with("--session=") => {}
-            _ => out.push(p),
-        }
-    }
-    let stripped = out.join(" ");
-    if stripped.is_empty() {
-        "zot".to_string()
-    } else {
-        stripped
+/// What zot's options take.
+fn zot_option(option: &str) -> Option<codex_command::Takes> {
+    use codex_command::Takes;
+    match option {
+        "-p" | "--print" => Some(Takes::OneShot),
+        "--model" | "--session" => Some(Takes::Value),
+        _ => None,
     }
 }
 
@@ -901,7 +888,7 @@ impl AgentProfile for ZotProfile {
         "zot"
     }
     fn command_without_resume(&self, cmd: &str) -> String {
-        command_without_zot_resume(cmd)
+        resume::command_without_zot_resume(cmd)
     }
     fn reconstruct_restore(
         &self,
@@ -916,17 +903,12 @@ impl AgentProfile for ZotProfile {
         // at save time yet, so restore always continues-most-recent —
         // same shape as codex `resume --last` / agy `--continue`.
         RestorePlan {
-            command: format!("{} --continue", command_without_zot_resume(cmd)),
+            command: format!("{} --continue", resume::command_without_zot_resume(cmd)),
             resume: ResumeAction::None,
         }
     }
     fn gives_a_prompt(&self, cmd: &str) -> bool {
-        use codex_command::Takes;
-        codex_command::gives_a_prompt(cmd, |option| match option {
-            "-p" | "--print" => Some(Takes::OneShot),
-            "--model" | "--session" => Some(Takes::Value),
-            _ => None,
-        })
+        codex_command::gives_a_prompt(cmd, zot_option)
     }
     // No transcript / short-id / save-target yet: zot's session-file
     // layout (`<cwd-hash>` scheme) and JSONL schema need a real session
@@ -996,6 +978,7 @@ pub fn detect(cmd: &str) -> &'static dyn AgentProfile {
 
 #[cfg(test)]
 mod tests {
+    use super::resume::command_without_zot_resume;
     use super::*;
 
     /// The flag goes straight after the program, which codex parses before a
