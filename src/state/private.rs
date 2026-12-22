@@ -16,6 +16,7 @@ use std::io;
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 
+use crate::fs::atomic::{Step, did};
 use rustix::fs::{FileType, Mode, OFlags};
 use spyc_jar::store::Untrusted;
 
@@ -720,11 +721,13 @@ fn put_whole(
     let put = fill(&mut file).and_then(|()| {
         if how == Put::Durable {
             file.sync_all()?;
+            did(Step::FileSynced);
         }
         match how {
-            Put::Replace | Put::Durable => {
-                rustix::fs::renameat(&dir, tmp, &dir, name).map(|()| true)
-            }
+            Put::Replace | Put::Durable => rustix::fs::renameat(&dir, tmp, &dir, name).map(|()| {
+                did(Step::Renamed);
+                true
+            }),
             #[cfg(any(target_os = "linux", test))]
             Put::New => {
                 let linked =
@@ -743,6 +746,7 @@ fn put_whole(
         Ok(placed) => {
             if how == Put::Durable {
                 rustix::fs::fsync(&dir)?;
+                did(Step::DirSynced);
             }
             Ok(placed)
         }

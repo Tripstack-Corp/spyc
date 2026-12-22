@@ -46,12 +46,60 @@ fn write_atomic_inner(
     }
     // `persist` does the rename; on failure it hands back the io::Error.
     tmp.persist(path).map_err(|e| e.error)?;
+    did(Step::Renamed);
     Ok(())
+}
+
+/// What putting a file in place did, in order, for a test to read: whether
+/// its bytes were on disk before the rename shows in no file it leaves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    FileSynced,
+    Renamed,
+    DirSynced,
+}
+
+#[cfg(test)]
+thread_local! {
+    static STEPS: std::cell::RefCell<Vec<Step>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Note `step` for [`steps_of`]; nothing outside a test.
+#[cfg(test)]
+pub fn did(step: Step) {
+    STEPS.with(|s| s.borrow_mut().push(step));
+}
+
+#[cfg(not(test))]
+pub const fn did(_: Step) {}
+
+/// The steps this thread took in `body`.
+#[cfg(test)]
+pub fn steps_of(body: impl FnOnce()) -> Vec<Step> {
+    STEPS.with(|s| s.borrow_mut().clear());
+    body();
+    STEPS.with(|s| s.borrow_mut().drain(..).collect())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::write_atomic;
+    use super::{Step, steps_of, write_atomic, write_atomic_with_permissions};
+
+    /// #2101: a power cut after a rename may keep it and lose the bytes, so
+    /// the file is on disk before the rename, and the rename before the
+    /// write returns.
+    #[test]
+    fn a_file_is_synced_before_it_is_renamed_and_its_directory_after() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let whole = [Step::FileSynced, Step::Renamed, Step::DirSynced];
+        assert_eq!(steps_of(|| write_atomic(&path, b"{}").unwrap()), whole);
+        let mode = std::fs::metadata(&path).unwrap().permissions();
+        assert_eq!(
+            steps_of(|| write_atomic_with_permissions(&path, b"[]", mode).unwrap()),
+            whole
+        );
+    }
 
     #[test]
     fn writes_and_replaces_contents() {
