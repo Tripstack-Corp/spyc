@@ -404,3 +404,64 @@ fn a_tab_left_to_its_running_jar_never_restarts_by_its_saves_program() {
         names_nobody(&mut app, dir.path(), first);
     });
 }
+
+/// Whether `shown` gives the `kill` that ends `pid`, however it wraps.
+fn gives_its_kill(shown: &str, pid: i32) -> bool {
+    let bare: String = shown.split_whitespace().collect();
+    bare.match_indices(&format!("kill{pid}"))
+        .any(|(at, found)| !bare[at + found.len()..].starts_with(|c: char| c.is_ascii_digit()))
+}
+
+/// #2025: a restart's kill its jar never acted on, the jar then dead, and
+/// the program, which ignores the hangup, running on: the tab and the next
+/// `^a R` give the `kill` that ends it, and once it has gone `^a R` starts
+/// the tab, one copy.
+#[test]
+fn an_unacted_restart_kill_then_a_dead_jar_names_the_program_that_runs() {
+    let dir = short_dir();
+    let jar = pausing_at(dir.path(), "signal-looked");
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), jar, crate::pane::jar::place::HOLD);
+        let (first, _socket) = told_and_outlived(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        let tab = held_text(&mut app);
+        let restart = refuses_beside(&mut app, dir.path(), first);
+        for (what, said) in [("tab", tab), ("^a R", restart)] {
+            assert!(
+                gives_its_kill(&said, first),
+                "the {what} doesn't name {first}, which runs on: {said}"
+            );
+        }
+        end_it(first);
+        starts_one_copy(&mut app, dir.path(), first);
+    });
+}
+
+/// #2025, by another way: a restart refused as its stopped jar didn't
+/// answer, nothing sent, and the jar then killed under it. The program runs
+/// on, and `^a R` gives its `kill`, then starts the tab once it has gone.
+#[test]
+fn a_refused_tab_whose_jar_then_dies_names_the_program_that_outlived_it() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (first, socket, jar) = hup_tab(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        app.restart_active_tab();
+        assert!(restart_asked(&app), "premise: ^a R asks");
+        stop(jar);
+        app.handle_key(key('y')).unwrap();
+        eventually("the restart to refuse, its jar silent", || {
+            app.apply_pane_starts();
+            !tabs(&mut app).active().starting()
+        });
+        killed(&socket, jar);
+        let said = refuses_beside(&mut app, dir.path(), first);
+        assert!(
+            gives_its_kill(&said, first),
+            "^a R doesn't name {first}, which outlived the jar: {said}"
+        );
+        end_it(first);
+        starts_one_copy(&mut app, dir.path(), first);
+    });
+}
