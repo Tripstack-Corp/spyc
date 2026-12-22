@@ -64,6 +64,15 @@ const KITTY: &[(&[u8], &[u8])] = &[
     (b"\x1b[c", b"\x1b[?62;22c"),
     (b"\x1b[5n", b"\x1b[0n"),
     (b"\x1b[6n", b"\x1b[1;1R"),
+    (
+        b"\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\",
+        b"\x1b_Gi=31;OK\x1b\\",
+    ),
+    // The same, passed on by tmux.
+    (
+        b"\x1b\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\x1b\\",
+        b"\x1b_Gi=31;OK\x1b\\",
+    ),
 ];
 const PLAIN: &[(&[u8], &[u8])] = &[
     (b"\x1b[16t", b"\x1b[6;16;8t"),
@@ -629,6 +638,7 @@ impl Attached {
                 let _master = held;
                 let _reading = reading;
                 let mut buf = [0u8; 8192];
+                let mut carry = Vec::new();
                 loop {
                     drop(
                         gate.lock()
@@ -641,11 +651,8 @@ impl Attached {
                         break;
                     }
                     let chunk = &buf[..n];
-                    for (query, answer) in KITTY {
-                        let asked = chunk.windows(query.len()).filter(|w| w == query).count();
-                        for _ in 0..asked {
-                            let _ = keys.lock().unwrap().write_all(answer);
-                        }
+                    for (_, answer) in asked_in(&mut carry, chunk, KITTY) {
+                        let _ = keys.lock().unwrap().write_all(answer);
                     }
                     seen.lock().unwrap().extend_from_slice(chunk);
                 }
@@ -2606,5 +2613,7 @@ fn a_session_jar_killed_while_its_spyc_waits_starts_nothing_twice() {
 
 #[path = "session_jar/late_reply.rs"]
 mod late_reply;
+#[path = "session_jar/other_terminal.rs"]
+mod other_terminal;
 #[path = "session_jar/stalled.rs"]
 mod stalled;
