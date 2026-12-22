@@ -7,6 +7,7 @@
 //! says which spyc took the session.
 
 use super::detach_window::{hold, picker_status, signal, spyc_r_picks, spyc_r_row_in};
+use super::saved_since::tabs_saved_by;
 use super::*;
 
 /// The point a restore stands at with its session read, before it acts.
@@ -67,15 +68,24 @@ pub fn session_file(world: &World, name: &str) -> PathBuf {
 /// The directory a spyc's pauses are in, and the FIFO that holds a restore
 /// at [`READ`].
 pub fn read_fifo(world: &World) -> (PathBuf, PathBuf) {
-    let pauses = world.root.join("rp");
-    std::fs::create_dir(&pauses).unwrap();
+    let pauses = fifos(world, "rp", &[READ]);
     let fifo = pauses.join(READ);
-    let made = std::process::Command::new("mkfifo")
-        .arg(&fifo)
-        .fork_status()
-        .unwrap();
-    assert!(made.success(), "mkfifo {}", fifo.display());
     (pauses, fifo)
+}
+
+/// A directory `name` with a FIFO for each of the pause points `points`.
+pub fn fifos(world: &World, name: &str, points: &[&str]) -> PathBuf {
+    let pauses = world.root.join(name);
+    std::fs::create_dir(&pauses).unwrap();
+    for point in points {
+        let fifo = pauses.join(point);
+        let made = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .fork_status()
+            .unwrap();
+        assert!(made.success(), "mkfifo {}", fifo.display());
+    }
+    pauses
 }
 
 /// A `-r` spyc that stands at [`READ`] once it has read the session it
@@ -147,6 +157,11 @@ fn of_two_restores_of_one_session_at_once_one_takes_it() {
         "both restores took {name}: its file, {}, is the first's, not the second's; {}",
         file.display(),
         x.tail()
+    );
+    let tabs = tabs_saved_by(&world, &x);
+    assert!(
+        tabs.len() == TABS && tabs.iter().all(|t| t["copy_of"].is_string()),
+        "the first restore didn't hold each program back: {tabs:?}"
     );
     assert_eq!(
         world.starts().len(),

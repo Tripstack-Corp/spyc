@@ -7,21 +7,30 @@
 
 use super::dead_owner::restore_noted;
 use super::detach_window::{Stopped, crash, hold, judged_row, listed, ownerless, spyc_r_row_in};
-use super::saved_since::{codex_home_saved, quit, running, started, starts_of};
-use super::two_restores::{read_fifo, spyc_r_held_at_read};
+use super::saved_since::{codex_home_saved, quit, running, started, starts_of, tabs_saved_by};
+use super::two_restores::fifos;
 use super::*;
 
+/// The points these tests hold a restore at: its session read and its jars
+/// not asked yet; both done, before it claims the session; and its copy
+/// saved, before it gives its claim up.
+const ASKING: &str = "restore.asking";
+const READ: &str = "restore.read";
+const SAVED: &str = "restore.saved";
+
 /// How a session's spyc went.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum Went {
     /// Killed: its jars run on, with no owner.
     Crashed,
     /// Quit: its programs and jars have ended.
     Quit,
+    /// Quit, no spyc here running a tab in a jar.
+    QuitNoJars,
 }
 
 /// A session of two projects, `alpha` and `beta`, each a program and a
-/// codex in jars, whose spyc has gone. `beta`'s directory is away.
+/// codex, whose spyc has gone. `beta`'s directory is away.
 struct Away {
     name: String,
     beta: PathBuf,
@@ -45,7 +54,8 @@ fn jars_of_project(file: &Path, n: usize) -> Vec<PathBuf> {
 }
 
 fn with_beta_away(world: &World, went: Went) -> Away {
-    let (mut owner, name, file) = running(world, true);
+    let jars = went != Went::QuitNoJars;
+    let (mut owner, name, file) = running(world, jars);
     let beta = world.project("beta");
     owner.type_keys(b" n\x15");
     owner.type_keys(format!("{}\r", beta.display()).as_bytes());
@@ -53,7 +63,11 @@ fn with_beta_away(world: &World, went: Went) -> Away {
     eventually(
         "premise: the session is saved with both projects, their programs running",
         || {
-            let whole = |m: &Saved| m.name == name && m.jars.len() == 2 * TABS;
+            let whole = |m: &Saved| {
+                m.name == name
+                    && m.held == 2 * TABS
+                    && m.jars.len() == if jars { 2 * TABS } else { 0 }
+            };
             world.saved().iter().any(whole)
                 && codex_home_saved(&file)
                 && world.starts().len() == 2 * TABS
@@ -66,7 +80,7 @@ fn with_beta_away(world: &World, went: Went) -> Away {
         .collect();
     match went {
         Went::Crashed => gone_from_its_jars(&mut owner, &[alphas.clone(), betas.clone()].concat()),
-        Went::Quit => quit(world, &mut owner),
+        Went::Quit | Went::QuitNoJars => quit(world, &mut owner),
     }
     let moved_to = world.root.join("beta-away");
     std::fs::rename(&beta, &moved_to).unwrap();
@@ -91,7 +105,34 @@ fn gone_from_its_jars(owner: &mut Spyc, jars: &[PathBuf]) {
     );
 }
 
-/// X restored `alpha` alone, as a copy that is saved and has its jars.
+/// A `-r` spyc, its home `home`, held at each of `points` by the FIFO this
+/// returns the directory of.
+fn held_at(world: &World, away: &Away, home: &str, points: &[&str]) -> (Spyc, PathBuf) {
+    let pauses = fifos(world, &format!("p{home}"), points);
+    let home = world.home(home, 0);
+    if away.went == Went::QuitNoJars {
+        std::fs::write(home.join(".spycrc.toml"), "[pane]\njars = false\n").unwrap();
+    }
+    let spyc = Spyc::start_with(
+        world,
+        Path::new(env!("CARGO_BIN_EXE_spyc")),
+        (&home, &world.root),
+        &["-r"],
+        &[
+            ("SPYC_PAUSE", points.join(",").as_str()),
+            ("SPYC_PAUSE_DIR", pauses.to_str().unwrap()),
+        ],
+    );
+    (spyc, pauses)
+}
+
+/// Pick the session in `r`'s picker, once its jars have answered.
+fn pick(away: &Away, r: &Spyc) {
+    let (_, number) = judged_row(r, &away.name);
+    r.type_keys(&[number]);
+}
+
+/// X restored `alpha` alone, as a copy that is saved and runs its tabs.
 fn x_has_alpha(world: &World, away: &Away, x: &Spyc) {
     let restored = restore_noted(world, x);
     assert!(
@@ -99,24 +140,43 @@ fn x_has_alpha(world: &World, away: &Away, x: &Spyc) {
         "premise: X left beta for a later restore: {restored}"
     );
     wait_owned(world, &away.alphas, x.pid());
+    assert_eq!(
+        tabs_saved_by(world, x).len(),
+        TABS,
+        "X's copy isn't alpha's tabs"
+    );
+    let starts = if away.went == Went::Crashed { 2 } else { 3 };
     eventually(
-        "X's copy is saved, naming alpha's jars",
-        || {
-            let mine = |m: &Saved| m.pid == Some(x.pid()) && m.jars.len() == TABS;
-            world.saved().iter().any(mine)
-        },
-        || format!("{:?}; {}", world.saved(), x.tail()),
+        "X's tabs run",
+        || world.starts().len() >= starts * TABS,
+        || format!("started {:?}; {}", started(world), x.tail()),
     );
 }
 
 /// Y restored the session: `beta`'s tabs are Y's, taken back or started
-/// again in their conversations, and `alpha`'s stay X's.
+/// again in their conversations, and `alpha`'s stay X's: Y opens none of
+/// them, not even an agent of its own.
 fn y_has_beta(world: &World, away: &Away, (x, y): (&Spyc, &Spyc)) {
     let restored = restore_noted(world, y);
     assert!(
         !restored.contains("a copy"),
         "beta's directory is back, and Y restored a copy of {}: {restored}",
         away.name
+    );
+    // Each tab Y opened is in its file, one still starting too.
+    let tabs = tabs_saved_by(world, y);
+    let is_betas = |t: &serde_json::Value| {
+        let socket = t["jar_socket"].as_str().map(Path::new);
+        away.went == Went::QuitNoJars || away.betas.iter().any(|j| socket == Some(j))
+    };
+    assert!(
+        tabs.len() == TABS && tabs.iter().all(is_betas),
+        "Y opened more than beta's tabs, started {:?}: {restored}: {tabs:#?}",
+        started(world)
+    );
+    assert!(
+        restored.contains("2 tab(s) stay with the running spyc that has them"),
+        "Y doesn't say it left alpha's tabs to X: {restored}"
     );
     wait_owned(world, &away.betas, y.pid());
     wait_owned(world, &away.alphas, x.pid());
@@ -128,7 +188,7 @@ fn y_has_beta(world: &World, away: &Away, (x, y): (&Spyc, &Spyc)) {
         }
     }
     // A quit's programs start again: alpha's in X, beta's in Y.
-    let times = if away.went == Went::Quit { 2 } else { 1 };
+    let times = if away.went == Went::Crashed { 1 } else { 2 };
     eventually(
         "each program has started as often as it was restored",
         || world.starts().len() >= times * 2 * TABS,
@@ -146,6 +206,115 @@ fn y_has_beta(world: &World, away: &Away, (x, y): (&Spyc, &Spyc)) {
     no_check_fired(world, "after both restores");
 }
 
+/// X had the session claimed as Y came to it: Y restored a copy, which holds
+/// each program back, starts its agents fresh and takes no jar.
+fn y_has_a_copy(world: &World, away: &Away, (x, y): (&Spyc, &Spyc)) {
+    let restored = restore_noted(world, y);
+    assert!(
+        restored.contains("a copy") && restored.contains(&format!("pid {} ", x.pid())),
+        "Y's restore isn't a copy that names X: {restored}"
+    );
+    let tabs = tabs_saved_by(world, y);
+    assert!(
+        (tabs.iter()).all(|t| t["agent_kind"] == "codex" || t["copy_of"].is_string()),
+        "Y's copy opened more than its agents: {tabs:#?}"
+    );
+    for jar in away.alphas.iter().chain(&away.betas) {
+        assert_ne!(answered_owner(jar), Some(y.pid()), "Y's copy took a jar");
+    }
+}
+
+/// X and Y restore one session, their steps in `order`: R, Y reads the
+/// record; A, Y asks the jars; C, Y claims the session; S, X saves its copy
+/// of `alpha`; G, X gives its claim up. `beta` is back as Y claims. Y takes
+/// what X left, or, X's claim standing, a copy.
+fn two_restores_in(order: &str, went: Went) {
+    let world = World::new();
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let away = with_beta_away(&world, went);
+    let (mut x, mut y) = (None, None);
+    let (mut asking, mut read, mut saved) = (None, None, None);
+    for step in order.chars() {
+        eprintln!("{order}, {went:?}: {step}");
+        match step {
+            'R' => {
+                let (spyc, pauses) = held_at(&world, &away, "hy", &[ASKING, READ]);
+                asking = Some(hold(&pauses.join(ASKING), "Y stands with the record read"));
+                y = Some((spyc, pauses));
+            }
+            'A' => {
+                drop(asking.take());
+                let (spyc, pauses) = y.as_ref().unwrap();
+                pick(&away, spyc);
+                read = Some(hold(&pauses.join(READ), "Y stands with its jars asked"));
+            }
+            'S' => {
+                let (spyc, pauses) = held_at(&world, &away, "hx", &[SAVED]);
+                pick(&away, &spyc);
+                saved = Some(hold(&pauses.join(SAVED), "X stands with its copy saved"));
+                x = Some(spyc);
+            }
+            'G' => {
+                drop(saved.take());
+                x_has_alpha(&world, &away, x.as_ref().unwrap());
+            }
+            'C' => {
+                std::fs::rename(&away.moved_to, &away.beta).unwrap();
+                drop(read.take());
+                let both = (x.as_ref().unwrap(), &y.as_ref().unwrap().0);
+                if saved.is_some() {
+                    y_has_a_copy(&world, &away, both);
+                } else {
+                    y_has_beta(&world, &away, both);
+                }
+            }
+            step => panic!("no step {step}"),
+        }
+    }
+}
+
+/// X gives its claim up before Y claims, whenever Y read the record and
+/// asked its jars.
+const X_FIRST: [&str; 5] = ["RASGC", "RSAGC", "SRAGC", "RSGAC", "SRGAC"];
+
+/// X still has its claim as Y comes to the session.
+const X_HOLDS: [&str; 3] = ["RASCG", "RSACG", "SRACG"];
+
+#[test]
+fn a_restore_leaves_an_earlier_copys_tabs_to_it_after_a_crash() {
+    let _turn = Turn::take();
+    for order in X_FIRST {
+        two_restores_in(order, Went::Crashed);
+    }
+}
+
+#[test]
+fn a_restore_leaves_an_earlier_copys_tabs_to_it_after_a_quit() {
+    let _turn = Turn::take();
+    for order in X_FIRST {
+        two_restores_in(order, Went::Quit);
+    }
+}
+
+#[test]
+fn a_restore_leaves_an_earlier_copys_tabs_to_it_without_jars() {
+    let _turn = Turn::take();
+    for order in X_FIRST {
+        two_restores_in(order, Went::QuitNoJars);
+    }
+}
+
+#[test]
+fn a_restore_beside_a_copy_that_holds_its_claim_is_a_copy_too() {
+    let _turn = Turn::take();
+    for order in X_HOLDS {
+        two_restores_in(order, Went::Crashed);
+    }
+    for order in X_HOLDS {
+        two_restores_in(order, Went::Quit);
+    }
+}
+
 /// X restores the session while `beta` is away; `beta` comes back, and Y, a
 /// second `spyc -r` started then, restores the session beside X.
 fn a_later_restore_takes_beta(went: Went) {
@@ -153,12 +322,12 @@ fn a_later_restore_takes_beta(went: Went) {
     let world = World::new();
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
     let away = with_beta_away(&world, went);
-    let (x, _, number) = spyc_r_row_in(&world, &away.name, "hx");
-    x.type_keys(&[number]);
+    let (x, _) = held_at(&world, &away, "hx", &[]);
+    pick(&away, &x);
     x_has_alpha(&world, &away, &x);
     std::fs::rename(&away.moved_to, &away.beta).unwrap();
-    let (y, _, number) = spyc_r_row_in(&world, &away.name, "hy");
-    y.type_keys(&[number]);
+    let (y, _) = held_at(&world, &away, "hy", &[]);
+    pick(&away, &y);
     y_has_beta(&world, &away, (&x, &y));
 }
 
@@ -172,35 +341,9 @@ fn a_project_away_when_a_quit_session_was_restored_comes_back_to_a_later_restore
     a_later_restore_takes_beta(Went::Quit);
 }
 
-/// Y reads the session, its jars asked, and stands there while X restores
-/// `alpha` as a copy and gives its claim up. `beta` back and Y let go, what Y
-/// read is older than X's copy: Y takes `beta` alone all the same.
-fn a_restore_that_read_before_the_copy_takes_beta(went: Went) {
-    let _turn = Turn::take();
-    let world = World::new();
-    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
-    let away = with_beta_away(&world, went);
-    let (pauses, fifo) = read_fifo(&world);
-    let y = spyc_r_held_at_read(&world, &pauses);
-    let (_, number) = judged_row(&y, &away.name);
-    y.type_keys(&[number]);
-    let gate = hold(&fifo, "Y's restore stands with the session read");
-    let (x, _, number) = spyc_r_row_in(&world, &away.name, "hy");
-    x.type_keys(&[number]);
-    x_has_alpha(&world, &away, &x);
-    std::fs::rename(&away.moved_to, &away.beta).unwrap();
-    drop(gate);
-    y_has_beta(&world, &away, (&x, &y));
-}
-
 #[test]
-fn a_restore_that_read_a_crashed_session_before_the_copy_leaves_the_copys_tabs() {
-    a_restore_that_read_before_the_copy_takes_beta(Went::Crashed);
-}
-
-#[test]
-fn a_restore_that_read_a_quit_session_before_the_copy_leaves_the_copys_tabs() {
-    a_restore_that_read_before_the_copy_takes_beta(Went::Quit);
+fn a_project_away_when_a_session_without_jars_was_restored_comes_back_to_a_later_restore() {
+    a_later_restore_takes_beta(Went::QuitNoJars);
 }
 
 /// A jar that doesn't answer X's restore is left to a later one: answering
@@ -248,6 +391,10 @@ fn a_jar_silent_when_a_session_was_restored_is_taken_back_by_a_later_restore() {
             panic!("after both restores: {why}");
         }
     }
-    assert_eq!(world.starts().len(), TABS, "a program started again");
+    assert_eq!(
+        (tabs_saved_by(&world, &y).len(), world.starts().len()),
+        (silent.len(), TABS),
+        "Y opened a tab X has, or a program started again"
+    );
     no_check_fired(&world, "after both restores");
 }

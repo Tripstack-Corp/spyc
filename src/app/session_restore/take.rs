@@ -134,7 +134,11 @@ impl App {
         let saved = self.save_what_a_restore_kept(leaves_some);
         if !(leaves_some && saved) {
             claim.keep();
+            return;
         }
+        // A test holds a restore here, its claim still held (#1882).
+        crate::pause::at("restore.saved");
+        drop(claim);
     }
 
     /// Make the record of a session this spyc won the claim on its own: this

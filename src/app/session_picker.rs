@@ -175,6 +175,8 @@ impl App {
     /// [`Self::judge_sessions`] for the rows `manifests`, among `all` the
     /// saved sessions.
     fn judge_rows(&mut self, manifests: &[Manifest], all: &[Manifest]) -> Vec<Option<Judged>> {
+        // A test holds the picker here, its sessions read (#1882).
+        crate::pause::at("restore.asking");
         self.runtime.sessions_judged.generation += 1;
         let generation = self.runtime.sessions_judged.generation;
         let sessions = crate::pane::jar::place::this_users_sessions();

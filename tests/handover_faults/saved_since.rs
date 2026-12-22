@@ -163,6 +163,31 @@ pub fn quit(world: &World, s: &mut Spyc) {
     );
 }
 
+/// The tabs of the session spyc `s` saved, as its file has them: every tab it
+/// opened, one whose program is still starting too, so a program it starts
+/// late is counted as well.
+pub fn tabs_saved_by(world: &World, s: &Spyc) -> Vec<serde_json::Value> {
+    let mut tabs = None;
+    eventually(
+        &format!("spyc {} saves its session", s.pid()),
+        || {
+            let files = std::fs::read_dir(world.state().join("spyc/sessions")).unwrap();
+            tabs = (files.flatten())
+                .filter_map(|e| std::fs::read(e.path()).ok())
+                .filter_map(|text| serde_json::from_slice::<serde_json::Value>(&text).ok())
+                .find(|record| record["pid"].as_i64() == Some(i64::from(s.pid())))
+                .map(|record| {
+                    let projects = record["projects"].as_array().unwrap();
+                    let tabs = projects.iter().flat_map(|p| p["tabs"].as_array().unwrap());
+                    tabs.cloned().collect()
+                });
+            tabs.is_some()
+        },
+        || s.tail(),
+    );
+    tabs.expect("found above")
+}
+
 /// The pid of the spyc the session in `file` is saved as.
 fn saved_as(file: &Path) -> Option<i32> {
     let text = std::fs::read(file).unwrap();
@@ -195,6 +220,11 @@ fn a_pick_after_a_quit_restores_it_whole(jars: bool) {
         "the session's program starts again, and its agent",
         || world.starts().len() == 2 * TABS,
         || format!("started {:?}; {}", started(&world), read.picker.tail()),
+    );
+    assert_eq!(
+        tabs_saved_by(&world, &read.picker).len(),
+        TABS,
+        "the restore opened a tab the session doesn't have"
     );
     assert_eq!(starts_of(&world, "program", false), 2);
     assert_eq!(
@@ -263,8 +293,11 @@ fn a_session_picked_after_its_spyc_opened_a_tab_and_died_takes_back_every_jar() 
         }
     }
     assert_eq!(
-        world.starts().len(),
-        TABS + 1,
+        (
+            tabs_saved_by(&world, &read.picker).len(),
+            world.starts().len()
+        ),
+        (TABS + 1, TABS + 1),
         "the restore started a program again beside the one its jar holds"
     );
     no_check_fired(&world, "after the restore");
@@ -314,6 +347,12 @@ fn of_two_picks_after_its_spyc_quit_one_takes_the_session() {
         "X's copy starts its agent fresh",
         || starts_of(&world, "codex", false) == 2,
         || format!("{:?}; {}", started(&world), x.tail()),
+    );
+    let tabs = tabs_saved_by(&world, &x);
+    assert!(
+        tabs.len() == TABS
+            && (tabs.iter()).all(|t| t["agent_kind"] == "codex" || t["copy_of"].is_string()),
+        "X's copy opened more than its agent: {tabs:?}"
     );
     assert_eq!(
         starts_of(&world, "program", false),
