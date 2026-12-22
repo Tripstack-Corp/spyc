@@ -441,9 +441,12 @@ mod tests {
     /// of its own; and what tells it the lock file to hold.
     const LOCK_HOLDER: &str = "lock::tests::a_lock_holder_in_a_process_of_its_own";
     const HOLD: &str = "SPYC_JAR_TEST_HOLD_LOCK";
+    /// Set for a holder that only reads the lock, as a client does.
+    const HOLD_READING: &str = "SPYC_JAR_TEST_HOLD_LOCK_READING";
 
     /// Run by [`Holding`] in a process of its own: holds the exclusive lock
-    /// on the file `HOLD` names, as a jar does, until its input ends.
+    /// on the file `HOLD` names, as a jar does, or with `HOLD_READING` a
+    /// reader's shared one, until its input ends.
     #[test]
     #[ignore = "run by the holder tests, in a process of its own"]
     fn a_lock_holder_in_a_process_of_its_own() {
@@ -452,7 +455,12 @@ mod tests {
             return;
         };
         let file = OpenOptions::new().read(true).write(true).open(&at).unwrap();
-        rustix::fs::fcntl_lock(&file, FlockOperation::LockExclusive).unwrap();
+        let kind = if std::env::var_os(HOLD_READING).is_some() {
+            FlockOperation::LockShared
+        } else {
+            FlockOperation::LockExclusive
+        };
+        rustix::fs::fcntl_lock(&file, kind).unwrap();
         std::fs::write(ready(&at), b"").unwrap();
         let _ = std::io::stdin().read_to_end(&mut Vec::new());
     }
@@ -469,9 +477,21 @@ mod tests {
 
     impl Holding {
         fn at(socket: &Path) -> Self {
+            Self::start(socket, false)
+        }
+
+        /// A process reading the lock, as [`state`] does for its moment, and
+        /// keeping its shared lock until it's dropped, as one stopped in that
+        /// moment does.
+        fn reading(socket: &Path) -> Self {
+            Self::start(socket, true)
+        }
+
+        fn start(socket: &Path, reading: bool) -> Self {
             let at = path(socket);
             std::fs::write(&at, b"").unwrap();
             let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .envs(reading.then_some((HOLD_READING, "1")))
                 .args([
                     LOCK_HOLDER,
                     "--exact",
@@ -563,5 +583,60 @@ mod tests {
             LockState::Unknown,
             "a directory at the lock's path was read as a lock"
         );
+    }
+
+    /// #1913: a client holding its reader's lock, as one stopped while it
+    /// reads does, is no jar: a jar starting there waits for it to let go,
+    /// however long, and then takes its lock.
+    #[test]
+    fn a_reader_of_the_lock_is_waited_out_never_taken_for_a_jar() {
+        use std::sync::mpsc::TryRecvError;
+        let tmp = Tmp::new("take-read");
+        let socket = tmp.socket("jar");
+        let reader = Holding::reading(&socket);
+        assert_eq!(
+            holder(&socket),
+            Holder::Free,
+            "premise: only a reader holds the lock, no jar"
+        );
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(take(&socket).map_err(|e| format!("{e:#}")));
+        });
+        // A hold, not a verdict: a sleep lasts at least this long, so the
+        // reader has kept its lock well past a second however loaded the
+        // machine.
+        std::thread::sleep(Duration::from_secs(3));
+        let early = rx.try_recv();
+        assert!(
+            matches!(early, Err(TryRecvError::Empty)),
+            "the start didn't wait for a reader of its lock: {early:?}"
+        );
+        drop(reader);
+        let mut took = None;
+        crate::patience::until(
+            "the start to take the lock its reader let go of",
+            Duration::from_millis(20),
+            || {
+                took = rx.try_recv().ok();
+                took.is_some()
+            },
+        );
+        assert_eq!(took, Some(Ok(())), "the lock, its reader gone");
+    }
+
+    /// The other half of #1913: a jar's exclusive lock is still a jar's, and
+    /// one starting beside it is refused while it runs.
+    #[test]
+    fn a_jars_lock_still_refuses_a_second_jar() {
+        let tmp = Tmp::new("take-held");
+        let socket = tmp.socket("jar");
+        let jar = Holding::at(&socket);
+        let refused = take(&socket).expect_err("a second jar took a running jar's lock");
+        assert_eq!(
+            refused.to_string(),
+            format!("a jar already runs at {}", socket.display())
+        );
+        drop(jar);
     }
 }
