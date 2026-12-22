@@ -758,7 +758,8 @@ impl App {
 ///
 /// Staging directories are named `<pid>-<hash>`, so a dir whose pid no longer
 /// exists belongs to a crashed or killed run and nothing will ever come back for
-/// it. Runs at startup, off the hot path, and ignores every error — a stale
+/// it. One with a list of unwritten changes beside it is kept for the person
+/// ([`kept::keep_left`]). Runs at startup, off the hot path, and ignores every error — a stale
 /// directory is untidy, never fatal.
 ///
 /// Listed and removed through the folder's handle (`crate::state::private`),
@@ -770,6 +771,10 @@ pub fn sweep_orphan_staging() {
         return;
     };
     let me = std::process::id();
+    let noted: std::collections::HashSet<String> = entries
+        .iter()
+        .filter_map(|e| Some(e.name.to_str()?.strip_suffix(kept::NOTED)?.to_string()))
+        .collect();
     for entry in entries {
         let name = entry.name.to_string_lossy();
         let Some((pid, _)) = name.split_once('-') else {
@@ -778,7 +783,12 @@ pub fn sweep_orphan_staging() {
         let Ok(pid) = pid.parse::<u32>() else {
             continue;
         };
-        if pid != me && !crate::sysinfo::pid_alive(pid) {
+        if pid == me || crate::sysinfo::pid_alive(pid) {
+            continue;
+        }
+        if let Some(tree) = name.strip_suffix(kept::NOTED) {
+            kept::keep_left(&root.join(tree), &entry.path);
+        } else if !noted.contains(&*name) {
             let _ = crate::state::private::remove_tree(&entry.path);
         }
     }

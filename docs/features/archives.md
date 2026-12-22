@@ -61,8 +61,10 @@ they land in a session-scoped staging dir that is cleaned up on exit.
   by an agent saving a member while spyc ends, is never dropped: spyc says on
   the terminal which folder it moved the extracted files to, under
   `~/.local/state/spyc/archives/`, with a list of the changes in its
-  `changes.txt`. Delete that folder once you have what you need. While a write
-  runs,
+  `changes.txt`. The changes of a spyc that was killed, crashed or lost its
+  terminal are kept there by the next spyc you start. Every start says so, and
+  `:events` says where, until you delete the folder: copy out what you need
+  first. While a write runs,
   another write, a delete, rename or put into that archive, a discard, an
   unmount and entering an archive inside it are refused until it finishes. An
   edit saved to an extracted copy meanwhile, by an editor or an agent, isn't

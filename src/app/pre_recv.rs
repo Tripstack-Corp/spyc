@@ -357,6 +357,7 @@ impl App {
         if self.settle_archive_edits() {
             ctx.draw.mark(3);
         }
+        self.settle_unwritten_notes();
 
         // Bring the process cwd to the focused column (#495, #980) before a
         // Lua event fires: a handler runs on the Lua thread, where a relative

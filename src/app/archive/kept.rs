@@ -7,7 +7,16 @@
 //! starts, is found as the staging trees go ([`App::clean_all_staging`]): its
 //! tree is moved to a folder of its own, [`KEPT`]`*`, which no start's sweep
 //! deletes, with a list of the changes beside it.
+//!
+//! A spyc that is killed, terminated or loses its terminal can ask nobody and
+//! may run nothing more, so the list is kept up as the changes are made:
+//! [`App::settle_unwritten_notes`] writes each changed archive's beside its
+//! staging tree ([`NOTED`]) and removes it once nothing is unwritten. The next
+//! start's sweep moves a dead spyc's tree with such a list to a kept folder,
+//! and every start says which are there ([`App::say_kept_archives`]) until the
+//! person deletes them.
 
+use std::collections::HashMap;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -25,13 +34,20 @@ const FILES: &str = "files";
 /// The archive's path and its changes, in a kept folder.
 const NOTE: &str = "changes.txt";
 
-/// The archives whose unwritten changes the person was asked about.
+/// What a staging tree's name is followed by in its list of unwritten
+/// changes, a file beside it while its spyc runs.
+pub(super) const NOTED: &str = ".changed";
+
+/// The archives whose unwritten changes the person was asked about, and the
+/// lists of those there are.
 #[derive(Debug, Default)]
 pub struct Unwritten {
     /// Those the last question named.
     named: Vec<PathBuf>,
     /// Those a yes let go, for the spyc that ends now.
     agreed: Vec<PathBuf>,
+    /// Each changed archive's staging tree, and the changes its list has.
+    noted: HashMap<PathBuf, (PathBuf, Vec<Change>)>,
 }
 
 impl App {
@@ -59,6 +75,70 @@ impl App {
     /// spyc stays after all: a later end drops nothing on this yes.
     pub(in crate::app) fn withdraw_agreement(&mut self) {
         self.runtime.unwritten.agreed.clear();
+    }
+
+    /// Bring each archive's list of unwritten changes up to its journal, for
+    /// the spyc that starts after this one was killed. Writes only what
+    /// changed since the last pass.
+    pub(in crate::app) fn settle_unwritten_notes(&mut self) {
+        use crate::state::private;
+        let noted = &mut self.runtime.unwritten.noted;
+        let mounts = &self.state.mounts;
+        noted.retain(|archive, (root, _)| {
+            let still = mounts.get(archive).is_some_and(|m| m.is_dirty());
+            if !still {
+                let _ = private::remove(&note_beside(root));
+            }
+            still
+        });
+        for mount in mounts.iter().filter(|m| m.is_dirty()) {
+            let (archive, changes) = (mount.archive(), mount.journal.changes());
+            if noted.get(archive).is_some_and(|(_, had)| had == changes) {
+                continue;
+            }
+            let root = mount.staging_root.clone();
+            let note = note_of(archive, changes);
+            if let Err(e) = private::write(&note_beside(&root), note.as_bytes()) {
+                crate::spyc_debug!("archive: no list beside {}: {e:#}", root.display());
+            }
+            noted.insert(archive.to_path_buf(), (root, changes.to_vec()));
+        }
+    }
+
+    /// spyc ends with nobody to ask, its terminal gone: the staging trees
+    /// stay, and their lists have every change made until now.
+    pub(in crate::app) fn leave_unwritten_noted(&mut self) {
+        self.scan_archive_edits();
+        self.settle_unwritten_notes();
+    }
+
+    /// Say which archives' unwritten changes are kept from a spyc that ended,
+    /// at every start until their folders are deleted: the flash that they
+    /// are, the event log where.
+    pub(in crate::app) fn say_kept_archives(&mut self) {
+        let kept = kept_folders();
+        let Some((_, first)) = kept.first() else {
+            return;
+        };
+        for (folder, archive) in &kept {
+            self.state.note_event(&format!(
+                "unwritten changes to {} are kept in {}: copy out what you need, \
+                 then delete that folder",
+                shown(archive),
+                shown(folder)
+            ));
+        }
+        let of = match kept.len() {
+            1 => spyc_jar::clean::shown_name(&super::display_name(first)),
+            n => format!("{n} archives"),
+        };
+        let mut said =
+            format!("unwritten changes to {of}, from a spyc that ended, are kept (:events says where)");
+        // The restore's own word came first, and isn't lost under this one.
+        if let Some(before) = self.state.flash.take() {
+            said = format!("{said}; {}", before.text);
+        }
+        self.state.flash_error(said);
     }
 
     /// Remove every staging tree this process created, as it ends; the
@@ -92,8 +172,13 @@ impl App {
             self.state.note_event(&said);
             let _ = writeln!(std::io::stderr(), "spyc: {said}");
         }
+        // A tree that couldn't be moved stays, its list beside it, for the
+        // next start to try again.
+        self.settle_unwritten_notes();
+        self.runtime.unwritten.noted.clear();
         for root in self.state.mounts.drain_all() {
             if !failed.contains(&root) {
+                let _ = crate::state::private::remove(&note_beside(&root));
                 let _ = crate::state::private::remove_tree(&root);
             }
         }
@@ -126,6 +211,52 @@ fn note_of(archive: &Path, changes: &[Change]) -> String {
         });
     }
     note
+}
+
+/// Where the list of the staging tree `root`'s unwritten changes is.
+fn note_beside(root: &Path) -> PathBuf {
+    let mut name = root.file_name().unwrap_or_default().to_os_string();
+    name.push(NOTED);
+    root.with_file_name(name)
+}
+
+/// Keep the staging tree `root` of a spyc that has gone, whose list of
+/// unwritten changes is at `note`. The list goes last, so a start that sweeps
+/// at the same moment never sees the tree without it. A tree that can't be
+/// moved stays, with its list, for the next start.
+pub(super) fn keep_left(root: &Path, note: &Path) {
+    use crate::state::private;
+    let Ok(text) = private::read_to_string(note) else {
+        return;
+    };
+    let had_tree = private::look(root).is_ok();
+    let Ok(kept) = keep(root, &text) else {
+        return;
+    };
+    if private::remove(note).is_err() && !had_tree {
+        // Another spyc starting now kept it first.
+        let _ = private::remove_tree(&kept);
+    }
+}
+
+/// The folders of kept changes, each with its archive's path, oldest first.
+fn kept_folders() -> Vec<(PathBuf, PathBuf)> {
+    let Some(root) = super::archives_root() else {
+        return Vec::new();
+    };
+    let mut kept: Vec<(PathBuf, PathBuf)> = crate::state::private::list(&root)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|e| e.is_dir() && e.name.to_string_lossy().starts_with(KEPT))
+        .map(|e| {
+            let note = crate::state::private::read_to_string(&e.path.join(NOTE));
+            let archive = note.ok().and_then(|n| n.lines().next().map(PathBuf::from));
+            let archive = archive.unwrap_or_else(|| PathBuf::from("an archive"));
+            (e.path, archive)
+        })
+        .collect();
+    kept.sort();
+    kept
 }
 
 /// Move the staging tree `root` to a kept folder with `note` in it, and

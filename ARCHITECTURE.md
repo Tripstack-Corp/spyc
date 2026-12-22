@@ -3628,7 +3628,11 @@ mount, so whatever ends spyc or hands its session over would drop them. `:q`,
 the archives its question named and no others: the staging trees are looked at
 once more as they are cleared, and an archive changed since moves to
 `archives/unwritten-*`, a name no spyc's sweep of dead processes' trees reads as
-a process id, an older spyc's included.
+a process id, an older spyc's included. A spyc killed by a signal runs nothing
+more, so the list of an archive's unwritten changes is written beside its tree
+as they are made (`<pid>-<hash>.changed`) and removed with them, and the next
+start's sweep moves a dead spyc's tree with such a list to a kept folder instead
+of deleting it. Every start says what is there.
 
 **The write-back** (`write`) plans repack steps, writes a temp file beside the
 original, carries untouched members across without recompressing, **verifies by
