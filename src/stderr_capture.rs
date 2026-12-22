@@ -216,13 +216,8 @@ pub fn prune() {
         .filter(|entry| entry.is_file() && entry.path.extension().is_some_and(|ext| ext == "log"))
         .map(|entry| (entry.path.clone(), entry.modified(), entry.len()))
         .collect();
-    let alive = |pid: u32| {
-        i32::try_from(pid)
-            .ok()
-            .and_then(rustix::process::Pid::from_raw)
-            .is_some_and(|pid| rustix::process::test_kill_process(pid).is_ok())
-    };
-    for path in stale(&entries, std::process::id(), SystemTime::now(), alive) {
+    let own = std::process::id();
+    for path in stale(&entries, own, SystemTime::now(), crate::running::runs) {
         let _ = crate::state::private::remove(&path);
     }
 }

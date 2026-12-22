@@ -15,8 +15,7 @@ fn starts(dir: &Path) -> Vec<i32> {
 }
 
 fn alive(pid: i32) -> bool {
-    rustix::process::Pid::from_raw(pid)
-        .is_some_and(|p| rustix::process::test_kill_process(p).is_ok())
+    crate::running::runs(pid)
 }
 
 /// Each start the test made is ended with it, however it ends, with the
@@ -207,11 +206,8 @@ fn restart_where_nothing_reaps() {
         let first = starts(dir.path())[0];
         let socket = tabs(&mut app).active().jar_socket().unwrap().to_path_buf();
         let jar: i32 = jar_says(&socket, "pid").unwrap().parse().unwrap();
-        rustix::process::kill_process(
-            Pid::from_raw(jar).unwrap(),
-            rustix::process::Signal::KILL,
-        )
-        .unwrap();
+        rustix::process::kill_process(Pid::from_raw(jar).unwrap(), rustix::process::Signal::KILL)
+            .unwrap();
         // Orphaned, the program is this process's child: seen ended, unreaped.
         eventually("the program is a zombie here", || {
             matches!(

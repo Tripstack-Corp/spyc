@@ -21,6 +21,8 @@ use saved_sessions::{saved_jar_socket, saved_jar_sockets, saved_pids, saved_sess
 
 #[path = "../src/patience.rs"]
 mod patience;
+#[path = "../src/running.rs"]
+mod running;
 #[path = "../src/test_jars.rs"]
 mod test_jars;
 #[path = "../src/test_programs.rs"]
@@ -352,8 +354,7 @@ fn kill(pid: i32) {
 }
 
 fn alive(pid: i32) -> bool {
-    rustix::process::Pid::from_raw(pid)
-        .is_some_and(|p| rustix::process::test_kill_process(p).is_ok())
+    crate::running::runs(pid)
 }
 
 /// Poll until `done` holds; a clock never decides that it won't

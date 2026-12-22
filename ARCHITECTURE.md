@@ -2016,7 +2016,17 @@ setting alike: nothing decides what a build does by its version
   it did before), and `jar::held` holds a record whose files are gone while
   that process runs, as `proc_group::saved` judges it, the one judge #1352's
   spycs share: another user's process (`kill(pid, 0)` answers `EPERM`) or
-  one whose start this user can't read is no jar of theirs. Such a tab is left `[detached]`, and `^a R` on it tries the
+  one whose start this user can't read is no jar of theirs. Whether a pid
+  runs at all is asked in one place, `running.rs`, by spyc and its tests: a
+  zombie, which `kill(pid, 0)` still finds and which nothing reaps in a
+  container with no init, has ended there (#1968). Guarded by
+  `one_place_says_whether_a_process_runs`.
+  <!-- SPYC-TRAP: first-thread-gone-is-not-ended -->
+  Linux shows a program whose first thread has called `pthread_exit` as `Z`
+  too, for as long as its other threads run. Taken for ended, `^a R` could
+  start a second copy beside it, so a `Z` counts as ended only when the same
+  `stat` line counts no other thread. Guarded by
+  `a_program_whose_first_thread_has_ended_runs_while_another_does`. Such a tab is left `[detached]`, and `^a R` on it tries the
   take-back again once the jar answers.
   What a start read of the jar before decides nothing at the spawn itself
   (#1792, refuter round 4): a jar can go between a restart's read and its

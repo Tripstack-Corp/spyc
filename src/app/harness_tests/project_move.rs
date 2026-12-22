@@ -597,10 +597,7 @@ fn a_released_spycs_teardown_leaves_its_programs_running() {
         });
         app.runtime.released = true;
         app.run_teardown();
-        let alive = |pid: u32| {
-            rustix::process::Pid::from_raw(i32::try_from(pid).unwrap())
-                .is_some_and(|p| rustix::process::test_kill_process(p).is_ok())
-        };
+        let alive = |pid: u32| crate::running::runs(pid);
         assert!(alive(pid), "teardown ended the tab's program");
         app.runtime.released = false;
         app.run_teardown();

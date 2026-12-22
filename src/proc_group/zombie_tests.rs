@@ -35,7 +35,11 @@ fn a_program_whose_first_thread_has_ended_runs_while_another_does() {
     crate::patience::until_seen(
         "the program's first thread to end",
         std::time::Duration::from_millis(10),
-        || stat().rsplit_once(") ").is_some_and(|(_, rest)| rest.starts_with('Z')),
+        || {
+            stat()
+                .rsplit_once(") ")
+                .is_some_and(|(_, rest)| rest.starts_with('Z'))
+        },
         stat,
     );
     let judged = [

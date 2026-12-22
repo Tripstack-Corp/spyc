@@ -41,9 +41,12 @@ pub fn groups_its_children_lead(parent: u32) -> Vec<Pid> {
 /// which names the process with its pid: a pid is reused once its process
 /// has gone. `None` once no process has that pid, or it is a zombie.
 pub fn started_at(pid: u32) -> Option<String> {
-    let said = ps_says(&["-o", "stat=", "-o", "lstart=", "-p", &pid.to_string()]);
-    let (stat, started) = said.trim().split_once(char::is_whitespace)?;
-    (!stat.starts_with('Z')).then(|| started.trim().to_string())
+    if !crate::running::runs(pid) {
+        return None;
+    }
+    let said = ps_says(&["-o", "lstart=", "-p", &pid.to_string()]);
+    let started = said.trim();
+    (!started.is_empty()).then(|| started.to_string())
 }
 
 /// The pids of the processes whose parent is `parent`, sorted.
@@ -286,9 +289,8 @@ fn remove_gone_lifelines(dir: &Path) {
             .to_str()
             .and_then(|n| n.strip_prefix(LIFELINE_PREFIX))
             .and_then(|pid| pid.parse::<i32>().ok())
-            .and_then(Pid::from_raw)
             .is_some_and(|pid| {
-                rustix::process::test_kill_process(pid) == Err(rustix::io::Errno::SRCH)
+                crate::running::signalable(pid) == crate::running::Signalable::NoSuchProcess
             });
         if gone {
             let _ = std::fs::remove_file(entry.path());
