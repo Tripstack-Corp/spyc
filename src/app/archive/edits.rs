@@ -153,8 +153,7 @@ impl App {
     pub(in crate::app) fn unwritten_archives(&mut self) -> Option<String> {
         self.scan_archive_edits();
         let dirty = self.dirty_mounts().len();
-        (dirty > 0)
-            .then(|| format!("{dirty} archive(s) have unwritten changes (:archive write)"))
+        (dirty > 0).then(|| format!("{dirty} archive(s) have unwritten changes (:archive write)"))
     }
 
     /// Start watching a staged copy for a change spyc won't make itself.

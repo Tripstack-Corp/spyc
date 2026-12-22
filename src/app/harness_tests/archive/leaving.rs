@@ -52,10 +52,8 @@ fn asks(app: &App, verb: &str) {
     assert_eq!(
         question(app).as_deref(),
         Some(
-            format!(
-                "1 archive(s) have unwritten changes (:archive write) — {verb} anyway? [y/N] "
-            )
-            .as_str()
+            format!("1 archive(s) have unwritten changes (:archive write) — {verb} anyway? [y/N] ")
+                .as_str()
         ),
         "flash: {:?}",
         app.flash_text()
