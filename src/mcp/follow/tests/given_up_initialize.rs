@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use super::super::Binding;
 use super::cancelled::WatchedAgent;
 use super::{answers_to, call, calls_with, initializes, later_fields, later_lookup, stand_in};
 use crate::mcp::framing::read_lsp_message;
@@ -135,4 +136,30 @@ fn a_call_after_an_initialize_cancelled_as_the_proxy_follows_reaches_the_next_sp
 #[test]
 fn a_call_after_an_initialize_cancelled_in_its_own_follow_reaches_the_next_spyc_bound() {
     a_call_after_it_is_bound(Goes::Unspoken, true);
+}
+
+/// An `initialize` given up once one was answered changes nothing a follow
+/// replays: the session keeps the version it negotiated, which the answered
+/// one asks for, not the newer one the agent asks for each time.
+#[test]
+fn an_initialize_given_up_after_an_answered_one_leaves_the_sessions_version() {
+    let asks = json!({"jsonrpc": "2.0", "id": 0, "method": "initialize",
+                      "params": {"protocolVersion": "2025-06-18"}})
+    .to_string();
+    let answer = json!({"jsonrpc": "2.0", "id": 0,
+                        "result": {"protocolVersion": "2024-11-05"}})
+    .to_string();
+    let mut binding = Binding::default();
+    binding.answered(&asks, &answer);
+    binding.let_go(&asks);
+    let replayed: Vec<Value> = binding
+        .replay()
+        .map(|m| serde_json::from_str(m).expect("a replay is JSON"))
+        .collect();
+    assert_eq!(replayed.len(), 1, "{replayed:#?}");
+    assert_eq!(
+        replayed[0]["params"]["protocolVersion"], "2024-11-05",
+        "{}",
+        replayed[0]
+    );
 }
