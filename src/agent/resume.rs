@@ -565,9 +565,12 @@ mod claude_resume_tests {
             "claude --disallowedTools 'Bash(rm -rf *)' --verbose",
             "claude 'what does --resume=abc do'",
             "claude \"$(grep -rn -c todo .)\"",
+            "claude \"$(printf \"x -c y\")\"",
             "claude --resume-later --continued -d=c -",
             "claude --verbose; grep -rn todo -c",
             "claude\\ -r",
+            "claude \\",
+            "claude --verbose\ngrep -rn todo -c",
         ]
         .iter()
         .filter(|cmd| command_without_resume(cmd) != **cmd)
