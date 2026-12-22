@@ -334,6 +334,50 @@ fn a_copy_of_a_session_running_here_starts_its_shell_and_agent_but_no_command() 
     });
 }
 
+/// #1882: a `-r` picker left open holds the session as it read it. One that
+/// another spyc has restored and saved since, with no claim to say so (its
+/// own gone, or a spyc from before claims), isn't this spyc's to take: picked,
+/// it comes back as a copy that says so, its file left as that spyc saved it
+/// and its program not started beside that spyc's.
+#[test]
+fn a_session_saved_since_the_picker_read_it_is_restored_as_a_copy() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let tabs = vec![elsewhere::plain_tab("cat", &dir)];
+        let saved = elsewhere::save_here(1, "SAVED_SINCE_TEST", crate_root(), tabs);
+        let mut app = App::test_app(dir);
+        app.show_session_picker();
+        let live = std::os::unix::process::parent_id();
+        elsewhere::set(&saved, "pid", live.into());
+        let started = super::manifest_v2::started_at(live);
+        elsewhere::set(&saved, "process_started", started.into());
+        let theirs = std::fs::read(&saved).expect("read the other spyc's save");
+        press(&mut app, KeyCode::Enter);
+        assert!(restored(&app), "premise: the session was restored");
+        assert_ne!(
+            app.state.session_id,
+            Some(1),
+            "the restore took a session another spyc saved since it was read"
+        );
+        assert!(
+            unstarted(&mut app, 0),
+            "the program started again beside the other spyc's"
+        );
+        let said = app.flash_text().unwrap_or_default();
+        assert!(
+            said.contains(&format!("pid {live} saved since it was read")),
+            "the copy doesn't say which spyc has the session: {said:?}"
+        );
+        app.save_session();
+        assert_eq!(
+            std::fs::read(&saved).expect("read the other spyc's save"),
+            theirs,
+            "the other spyc's saved session was rewritten"
+        );
+    });
+}
+
 /// `^a R` starts the program a copy of a session saved elsewhere left
 /// unstarted (#1848), in its own tab, asking nothing first: no program runs
 /// there to lose.
