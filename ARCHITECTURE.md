@@ -1851,9 +1851,13 @@ setting alike: nothing decides what a build does by its version
   pick and its save, still ends the jar: a listing in an open picker is not
   a claim (owner ruling 92). The pick then finds the jar gone, by the
   evidence a judge takes (`socket_state`: a free lock, or no socket and no
-  lock held), so it neither keeps the jar nor says it did: it says the
-  program was ended elsewhere, and restores the tab as one whose jar has
-  gone. That check sits in the restore (`ended_since_asked`), so a
+  lock held), whether it answered the picker with no owner or didn't
+  answer, so it neither keeps the jar nor says it did: it says the program
+  ended after its jar was asked, not by this spyc, and restores the tab as
+  one whose jar has gone. A jar with no owner also ends once its program
+  does, leaving the same evidence, so the pick can't tell which ended it,
+  and its words are true of both. A jar already gone when the picker asked
+  is a crash's, and the pick says nothing of it. That check sits in the restore (`ended_since_asked`), so a
   take-over and any restore that acts on an earlier ask make it too. A restore that
   keeps nothing leaves its save to the autosave, as before. Once that spyc
   has gone, a later `spyc -r` of either record takes the jar back.
