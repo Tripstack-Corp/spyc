@@ -462,7 +462,8 @@ starting, or an editor open.
 attached to it. `:attach project NAME` brings that session's projects into this spyc, beside
 yours, their tabs running on and their claims and waiting agents with them, and that session
 ends: a terminal attached to it is let go. It's refused while one of its projects is open here
-too, or while it has a tab outside a jar, a tab still starting or an editor open. When that
+too, or while it has a tab outside a jar, a tab still starting, an editor open or an archive
+with unwritten changes (`:archive write` or `:archive discard` there first). When that
 session's spyc can't confirm that its answer reached yours, it keeps its session, every tab
 still running in it, and says the handover wasn't confirmed; yours takes nothing and says why,
 and `:attach project NAME` can ask again.
