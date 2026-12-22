@@ -334,6 +334,9 @@ pub(super) struct Runtime {
     /// held aside from its re-read until it is mounted again
     /// (`App::restore_late_edits`).
     pub(super) archive_held: std::collections::HashMap<std::path::PathBuf, super::archive::Held>,
+    /// The archives whose unwritten changes the person was asked about, and
+    /// let go.
+    pub(super) unwritten: super::archive::Unwritten,
     /// Each mount's watch on its staging folder, by archive
     /// (`App::note_staging_edits`). A mount without one is checked for
     /// edits by statting every member it recorded.
@@ -563,6 +566,7 @@ impl Runtime {
             archive_writes: std::collections::HashMap::new(),
             archive_held: std::collections::HashMap::new(),
             staging_watches: std::collections::HashMap::new(),
+            unwritten: super::archive::Unwritten::default(),
             editor_copies: Vec::new(),
             file_results: Landing::default(),
             clipboard_paste_results: Landing::default(),

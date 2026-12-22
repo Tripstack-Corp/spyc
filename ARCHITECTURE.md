@@ -3620,6 +3620,16 @@ clean-up takes only the tree it was handed**: it runs on its own thread, so
 the unmount or eviction that asks for it first moves the tree aside, and a
 read of the same archive starting at once gets a fresh tree at its path.
 
+**Unwritten changes end only on the person's word** (`app/archive/kept.rs`).
+They live in this process and its staging trees, and no saved session carries a
+mount, so whatever ends spyc or hands its session over would drop them. `:q`,
+`Q`, a plain spyc's `^d` and `:upgrade` ask first; `spyc/upgrade` and
+`spyc/release` are refused, since nobody need be at the terminal. A yes lets go
+the archives its question named and no others: the staging trees are looked at
+once more as they are cleared, and an archive changed since moves to
+`archives/unwritten-*`, a name no spyc's sweep of dead processes' trees reads as
+a process id, an older spyc's included.
+
 **The write-back** (`write`) plans repack steps, writes a temp file beside the
 original, carries untouched members across without recompressing, **verifies by
 reading the result back**, then renames atomically — so a failed write leaves

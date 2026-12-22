@@ -19,6 +19,7 @@ use super::{App, Effect, Mode, Prompt, PromptKind};
 
 mod command;
 mod edits;
+mod kept;
 mod reads;
 mod screen;
 mod writes;
@@ -28,6 +29,7 @@ pub(super) use writes::{Held, LateEdits, hold_late_edits};
 use edits::differs;
 pub(super) use edits::on_disk_stats;
 pub(super) use edits::{EditorCopy, StagingWatch};
+pub(super) use kept::Unwritten;
 #[cfg(test)]
 pub(super) use edits::{Seen, staged_stats_taken};
 
@@ -749,14 +751,6 @@ impl App {
             }
         }
         out
-    }
-
-    /// Best-effort removal of every staging tree this process created. Called at
-    /// teardown; the startup sweep is the backstop for a process that died.
-    pub(super) fn clean_all_staging(&mut self) {
-        for root in self.state.mounts.drain_all() {
-            let _ = crate::state::private::remove_tree(&root);
-        }
     }
 }
 

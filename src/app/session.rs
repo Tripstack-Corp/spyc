@@ -752,6 +752,7 @@ impl App {
                 .state
                 .flash_info(format!("quit: {}", super::detach::MID_HANDOVER));
         }
+        self.agree_to_drop();
         self.state
             .note_event("quit: the session saved, its tabs and tasks ended");
         self.end_session();
@@ -780,7 +781,7 @@ impl App {
             .map(|(_, tabs)| tabs.tabs().iter().filter(|e| !e.pane.is_closed()).count())
             .sum();
         let running = running_panes + self.runtime.background_tasks.running_count();
-        self.unwritten_archives().or_else(|| {
+        self.ask_about_unwritten().or_else(|| {
             (running > 0).then(|| {
                 format!(
                     "{running} running process{}",

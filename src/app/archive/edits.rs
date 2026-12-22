@@ -147,15 +147,6 @@ impl App {
             .collect()
     }
 
-    /// What leaving spyc for good would drop, for a question to say: how many
-    /// archives have changes nobody has written back, one an agent just made
-    /// among them. They live only in memory and the staging folders.
-    pub(in crate::app) fn unwritten_archives(&mut self) -> Option<String> {
-        self.scan_archive_edits();
-        let dirty = self.dirty_mounts().len();
-        (dirty > 0).then(|| format!("{dirty} archive(s) have unwritten changes (:archive write)"))
-    }
-
     /// Start watching a staged copy for a change spyc won't make itself.
     pub(in crate::app) fn watch_for_edits(&mut self, real: &Path) {
         let Some((archive, inner)) = self.staged_owner(real) else {

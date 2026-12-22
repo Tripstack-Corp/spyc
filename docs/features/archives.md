@@ -57,7 +57,12 @@ they land in a session-scoped staging dir that is cleaned up on exit.
   drops the changes. Quitting warns before dropping unwritten changes.
   `:upgrade`, and the first `^d` after you start spyc or run `spyc -r`, which
   moves spyc into a jar of its own, would drop them too, so each asks first
-  (`[y/N]`); after that a `^d` keeps them. While a write runs,
+  (`[y/N]`); after that a `^d` keeps them. A change made after you answered, as
+  by an agent saving a member while spyc ends, is never dropped: spyc says on
+  the terminal which folder it moved the extracted files to, under
+  `~/.local/state/spyc/archives/`, with a list of the changes in its
+  `changes.txt`. Delete that folder once you have what you need. While a write
+  runs,
   another write, a delete, rename or put into that archive, a discard, an
   unmount and entering an archive inside it are refused until it finishes. An
   edit saved to an extracted copy meanwhile, by an editor or an agent, isn't

@@ -142,6 +142,7 @@ impl App {
             self.state.flash_error(why);
             return;
         }
+        self.agree_to_drop();
         self.runtime.handover_state.asked = true;
     }
 
@@ -444,6 +445,7 @@ impl App {
     /// A `^d` that stays, for `e`: the session goes by the name it had
     /// before the handover took others, and says why.
     fn handover_stays(&mut self, e: &anyhow::Error) {
+        self.withdraw_agreement();
         self.runtime.handover_state.names_taken = 0;
         self.back_event_log();
         if let Some(first) = self.runtime.handover_state.first_name.take() {
@@ -502,6 +504,7 @@ impl App {
                 // Before the loop leaves: from here `spyc/behind` gets no
                 // answer, so `spyc attach` waits for the new image (#1991).
                 crate::mcp::leaving_for_upgrade(true);
+                self.agree_to_drop();
                 self.runtime.released = true;
                 self.runtime.handover_state.handover = Some(Handover {
                     name,

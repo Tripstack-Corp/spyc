@@ -32,7 +32,7 @@ impl App {
     /// Another prompt already open isn't replaced (only a terminal below the
     /// size a frame fits lets a key past one): it is refused, saying why.
     pub(super) fn asks_about_unwritten(&mut self, leaving: Leaving) -> bool {
-        let Some(what) = self.unwritten_archives() else {
+        let Some(what) = self.ask_about_unwritten() else {
             return false;
         };
         let verb = leaving.verb();
