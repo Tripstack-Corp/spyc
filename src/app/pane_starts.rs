@@ -6,7 +6,8 @@
 //! pre-recv drain). A jar that never started its program leaves the tab
 //! `[not started]`, why on its screen, and `^a R` starts it again, unless
 //! the start had run: then nothing names what it started (option 1), and
-//! `^a x` closes the tab.
+//! `^a x` closes the tab. One refused beside what the tab's program left
+//! started nothing, and `^a R` starts the tab once that has gone (#1910).
 //!
 //! A live tab whose jar ended this spyc's lease, as a spyc stopped past its
 //! jars' deadline finds, is taken back the same way (S2b): it stays labelled
@@ -49,7 +50,7 @@ mod unseen;
 pub(super) use codex::note_codex_launch;
 use unseen::{
     failed_start, left_unseen, refused_at, refused_beside, restored_beside_survivors, said,
-    unseen_refusal,
+    unnamed_refusal, unseen_refusal,
 };
 
 /// A jarred tab's pane, launched on a worker, or why it wasn't.
@@ -152,7 +153,7 @@ enum Taking {
         own: Option<jar::OwnLink>,
         /// The jar of the tab a restart replaces, gone, and what the tab
         /// knew of its program (`Record::Lost`).
-        lost: Option<(PathBuf, jar::JarFacts)>,
+        lost: Option<Box<(PathBuf, jar::JarFacts)>>,
     },
     /// End the program in the jar at this socket, then start the tab's on a
     /// PTY of spyc's: a restart with jars off.
@@ -298,7 +299,7 @@ impl JarredLaunch {
                     if end_replaced(old)? {
                         earlier = Earlier::Ended;
                     }
-                } else if let Some((socket, facts)) = lost {
+                } else if let Some((socket, facts)) = lost.as_deref() {
                     left_unseen(program, facts.told_to_end, Some(socket.as_path()))?;
                 }
                 Some(
@@ -398,18 +399,18 @@ impl App {
             })
             .map(Path::to_path_buf);
         // #1582: a restored tab whose jar has gone while what its program
-        // left still runs is left [detached], naming it.
+        // left still runs is left [detached], naming no pid.
         let size = (launch.rows, launch.cols);
         if held.is_none()
-            && let Some(left) = restored_beside_survivors(record, size)
+            && let Some(left) = restored_beside_survivors(record, size, &wake)
         {
-            return Pane::standing_in(left, false, size, wake);
+            return left;
         }
         let owned = JarredLaunch::from(&launch);
         let taking = match (jarred, held, record) {
             (false, None, _) => {
                 if let Record::Lost(socket, facts) = record
-                    && let Err(e) = left_unseen(facts.program(), facts.told_to_end, Some(socket))
+                    && let Err(e) = left_unseen(facts.looks_for(), facts.told_to_end, Some(socket))
                 {
                     return refused_beside(&e, socket, facts, size, wake);
                 }
@@ -453,7 +454,9 @@ impl App {
                         .process()
                         .filter(|_| matches!(record, Record::Replacing(..))),
                     lost: match record {
-                        Record::Lost(socket, facts) => Some((socket.to_path_buf(), facts)),
+                        Record::Lost(socket, facts) => {
+                            Some(Box::new((socket.to_path_buf(), facts)))
+                        }
                         _ => None,
                     },
                 }
@@ -572,7 +575,7 @@ impl App {
         let socket = taking
             .socket()
             .map(Path::to_path_buf)
-            .or_else(|| lost.as_ref().map(|(s, _)| s.clone()));
+            .or_else(|| lost.as_ref().map(|l| l.0.clone()));
         // The jar a start asks for, which the tab keeps once the start has
         // made it forget its program (option 1): a save taken meanwhile says it.
         if matches!(taking, Taking::Start { .. }) {
@@ -600,7 +603,7 @@ impl App {
                 replacing: Some(s), ..
             }
             | Taking::Native(s, ..) => self.facts_of(s),
-            _ => lost.map(|(_, facts)| facts),
+            _ => lost.map(|l| l.1),
         };
         let program = match &taking {
             Taking::Start {
@@ -612,7 +615,7 @@ impl App {
             // written: the start's own to look for.
             _ => match launch.earlier {
                 Earlier::Ran { program, .. } => Some(program),
-                _ => replaced.and_then(|f| f.program()),
+                _ => replaced.and_then(|f| f.looks_for()),
             },
         };
         if let Some(s) = socket

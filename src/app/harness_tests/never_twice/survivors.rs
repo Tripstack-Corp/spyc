@@ -289,7 +289,7 @@ fn a_tab_restored_beside_its_programs_child_starts_once_that_has_gone() {
 }
 
 /// A restore keeps a kill that went to the program, so its next save says
-/// it too.
+/// it too, and the tab starts once the program has gone.
 #[test]
 fn a_told_tab_restored_beside_its_program_saves_as_told() {
     let dir = short_dir();
@@ -303,6 +303,43 @@ fn a_told_tab_restored_beside_its_program_saves_as_told() {
         assert_eq!(
             saved_now(&mut app).program_state,
             SavedProgramState::ToldToEnd
+        );
+        end_it(first);
+        starts_one_copy(&mut app, dir.path(), first);
+    });
+}
+
+/// A later process holds the pid of the program a tab was refused beside:
+/// by its exact start it isn't that program, so `^a R` starts the tab, one
+/// copy, and leaves that process running.
+#[test]
+fn a_tab_whose_programs_pid_a_later_process_took_starts() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let first = refused_mid_restart(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        let earlier = tabs(&mut app).active().host.jar_facts().looks_for();
+        let earlier = earlier.expect("premise: the tab looks for its program");
+        // The later process's start differs, whatever a second's rounding hides.
+        std::thread::sleep(Duration::from_millis(1100));
+        let mut later = std::process::Command::new("sleep")
+            .arg("60")
+            .fork_spawn()
+            .expect("a later process starts");
+        let _later = Ends(vec![i32::try_from(later.id()).unwrap()]);
+        end_it(first);
+        tabs(&mut app)
+            .active_mut()
+            .host
+            .keep_looking_for(crate::pane::jar::JarProcess {
+                pid: later.id(),
+                ..earlier
+            });
+        starts_one_copy(&mut app, dir.path(), first);
+        assert!(
+            later.try_wait().unwrap().is_none(),
+            "the later process was ended"
         );
     });
 }

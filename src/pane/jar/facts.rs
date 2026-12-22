@@ -3,6 +3,8 @@
 //! private: only a welcome ([`JarFacts::welcomed`]) or a native spawn's pid
 //! ([`JarFacts::spawned`]) names one, so nothing copies another tab's, or a
 //! record's, into a tab (`only_a_welcome_or_a_spawns_pid_names_a_tabs_program`).
+//! The program a start was refused beside is kept apart from it (#1910): the
+//! next start looks for it, and nothing says the tab runs it.
 
 use super::{JarProcess, Jarred};
 
@@ -16,6 +18,9 @@ pub struct JarFacts {
     /// The program the tab runs, as a process: what a start in its place
     /// looks for (`crate::pane::earlier`).
     program: Option<JarProcess>,
+    /// The program a start in this tab's place was refused beside, found
+    /// running, or what it left, as the start refused (#1910).
+    refused_beside: Option<JarProcess>,
     /// A restart told the program to end, and its end wasn't seen (#1792).
     pub told_to_end: bool,
 }
@@ -26,6 +31,7 @@ impl JarFacts {
         process: None,
         unreached: false,
         program: None,
+        refused_beside: None,
         told_to_end: false,
     };
 
@@ -36,6 +42,7 @@ impl JarFacts {
             process: j.process,
             unreached: j.unreached,
             program: j.program,
+            refused_beside: None,
             told_to_end: false,
         }
     }
@@ -52,5 +59,19 @@ impl JarFacts {
     /// The program the tab runs, as its welcome or its spawn's pid named it.
     pub const fn program(&self) -> Option<JarProcess> {
         self.program
+    }
+
+    /// The program a start in the tab's place looks for: the one it runs, or
+    /// the one an earlier start was refused beside (#1910).
+    pub const fn looks_for(&self) -> Option<JarProcess> {
+        match self.program {
+            Some(program) => Some(program),
+            None => self.refused_beside,
+        }
+    }
+
+    /// A start in the tab's place was refused beside `program`.
+    pub(in crate::pane) const fn keep_looking_for(&mut self, program: JarProcess) {
+        self.refused_beside = Some(program);
     }
 }

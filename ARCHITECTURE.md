@@ -2008,9 +2008,9 @@ setting alike: nothing decides what a build does by its version
   nothing as one that had no program.
   A start names only what it starts (#1792, the owner's option 1, after
   refuter round 4b's second round found a failed or detached start naming
-  the program it replaced): `start_program` makes the tab forget its program
-  before it checks and spawns (`earlier::Forget`, which the tab's stand-in
-  and a save read), and only the start's welcome (`jar::connect`) or its
+  the program it replaced): once `start_program` has found the tab's program
+  ended, it makes the tab forget it, then spawns (`earlier::Forget`, which the
+  tab's stand-in and a save read), and only the start's welcome (`jar::connect`) or its
   spawn's pid names one, guarded by
   `only_a_welcome_or_a_spawns_pid_names_a_tabs_program`. A failed start, a
   start left `[detached]` and a crash mid-start each leave the tab
@@ -2019,6 +2019,21 @@ setting alike: nothing decides what a build does by its version
   having made no process (a failed spawn reaps the child it forked), says
   nothing ran, and that tab reads `None` (the owner's (B)):
   `Forget::nothing_ran`, written once, at that error.
+  A start refused beside the tab's program, or what it left, started nothing,
+  so its stand-in looks on for that program (`JarFacts::looks_for`, #1910),
+  and a save names it: the tab starts once that has gone, judged by pid and
+  exact start as any start judges it, never by a clock. Only a look that has
+  just found something of the program running sets it, since then no start has
+  gone ahead in the tab's place since; it is kept apart from the program the
+  tab runs, which a welcome or a spawn's pid alone names. A tab `spyc -r`
+  leaves beside its saved program looks on the same way, naming no pid; one
+  whose save was taken mid-start doesn't, as that start replaced the program
+  the save names; nor does one left to a jar that runs, which may run a
+  program started since the save. Guarded by
+  `a_restart_refused_beside_a_survivor_starts_once_it_has_gone`,
+  `a_tab_restored_beside_a_survivor_starts_once_it_has_gone`,
+  `a_tab_restored_from_a_mid_start_save_beside_a_survivor_never_restarts` and
+  `a_tab_left_to_its_running_jar_never_restarts_by_its_saves_program`.
 <!-- SPYC-TRAP: jar-client-rule -->
 - **A client that meets a critical kind it doesn't know closes its connection,
   and connects again only when asked** (#1790, #1796, #1797, #1801). A version-1

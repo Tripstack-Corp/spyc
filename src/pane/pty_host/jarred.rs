@@ -18,6 +18,12 @@ impl PtyHost {
         self.jar_facts.told_to_end = told;
     }
 
+    /// This stand-in's start was refused beside `program`, or what it left,
+    /// found running: the next start in its place looks for it (#1910).
+    pub const fn keep_looking_for(&mut self, program: crate::pane::jar::JarProcess) {
+        self.jar_facts.keep_looking_for(program);
+    }
+
     /// A test's tab whose jar no process names: one whose take-back read no
     /// peer pid, or whose start couldn't read the jar's start time (#1825).
     #[cfg(test)]

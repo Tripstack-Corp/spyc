@@ -39,15 +39,20 @@ const UNTIED: &str = "something runs under this tab's program's process group or
                       taken the program's pid), so it names no pid";
 
 /// What a restart says beside what can't be tied to the program
-/// ([`UNTIED`]); `lasts` once the start has run, the tab no longer naming
-/// its program, so it can't be restarted at all.
-fn untied(lasts: bool) -> String {
-    let then = if lasts { "" } else { " while that runs" };
+/// ([`UNTIED`]).
+fn untied() -> String {
     format!(
-        "restart: nothing was started; {UNTIED}, and this tab can't be restarted{then}. ^a x \
-         closes the tab"
+        "restart: nothing was started; {UNTIED}, and this tab can't be restarted while that \
+         runs. ^a x closes the tab"
     )
 }
+
+/// What a restart of a restored `[detached]` tab says while the program its
+/// save names runs (#1910): it names no pid (#2071).
+const OUTLIVED_UNNAMED: &str = "restart: nothing was started; this tab's program outlived its \
+                                jar, and this tab can't be restarted while that runs. Once it \
+                                has ended, ^a R starts this tab; ^a x closes it and leaves that \
+                                running";
 
 /// What a restart says when its tab was still starting: what that start
 /// began, if anything, nothing names yet (#1792, refuter round 4b).
@@ -56,11 +61,13 @@ const UNSEEN_STARTING: &str = "restart: nothing was started; this tab was still 
 
 /// A restart that started nothing: its jar has gone, the program's end
 /// unseen, while what the program left still runs, or nothing can tell;
-/// `told` once a kill went to it (#1792).
+/// `told` once a kill went to it (#1792), `beside` the program looked for
+/// where it, or what it left, was found running (#1910).
 #[derive(Debug)]
 pub(super) struct UnseenEnd {
     why: String,
     pub(super) told: bool,
+    beside: Option<jar::JarProcess>,
 }
 
 impl std::fmt::Display for UnseenEnd {
@@ -74,23 +81,30 @@ impl std::error::Error for UnseenEnd {}
 /// Why a start in the place of a tab whose jar has gone, the program's end
 /// unseen, starts nothing: what `program` left still runs (#1582), or, no
 /// program known, nothing can tell (#1792, D7). `None` to go ahead.
-/// `lasts` once the start has run, the tab no longer naming its program: a
-/// kill of what still runs then doesn't make the tab startable.
+/// `jar` is the tab's, `None` for one that had none.
 pub(super) fn unseen_refusal(
     program: Option<jar::JarProcess>,
     told: bool,
     jar: Option<&Path>,
-    lasts: bool,
 ) -> Option<String> {
     match program {
         Some(program) => survivors(program).map(|left| match left {
-            Outlived::Untied => naming(&untied(lasts), jar),
-            Outlived::Named(left) if lasts => refusal(&left),
-            Outlived::Named(left) => refusal_before_start(&left),
+            Outlived::Untied => naming(&untied(), jar),
+            Outlived::Named(left) => refusal(&left, jar.is_some()),
         }),
         None if told => Some(naming(UNSEEN_GONE, jar)),
         None => Some(naming(UNSEEN_LOST, jar)),
     }
+}
+
+/// Why `^a R` on a restored `[detached]` tab starts nothing while `program`,
+/// which its save names, or what it left, runs: [`unseen_refusal`], naming
+/// no pid (#2071).
+pub(super) fn unnamed_refusal(program: jar::JarProcess, jar: Option<&Path>) -> Option<String> {
+    survivors(program).map(|left| match left {
+        Outlived::Untied => naming(&untied(), jar),
+        Outlived::Named(_) => naming(OUTLIVED_UNNAMED, jar),
+    })
 }
 
 /// `why`, naming the jar the start asked for, if any (#1792, option 1).
@@ -109,8 +123,14 @@ pub(super) fn left_unseen(
     told: bool,
     jar: Option<&Path>,
 ) -> anyhow::Result<()> {
-    unseen_refusal(program, told, jar, true)
-        .map_or(Ok(()), |why| Err(UnseenEnd { why, told }.into()))
+    unseen_refusal(program, told, jar).map_or(Ok(()), |why| {
+        Err(UnseenEnd {
+            why,
+            told,
+            beside: program,
+        }
+        .into())
+    })
 }
 
 /// A start `start_program` refused, said as a restart says one: beside what
@@ -125,17 +145,18 @@ pub(super) fn said(e: anyhow::Error, jar: Option<&Path>) -> anyhow::Error {
     } else if refused.saved {
         naming(UNSEEN_SAVED, jar)
     } else if refused.untied {
-        naming(&untied(true), jar)
+        naming(&untied(), jar)
     } else if refused.left.is_empty() {
-        unseen_refusal(None, refused.told, jar, true).unwrap_or_default()
+        unseen_refusal(None, refused.told, jar).unwrap_or_default()
     } else if refused.jarred {
-        refusal(&say_survivors(refused.left.clone()))
+        refusal(&say_survivors(refused.left.clone()), true)
     } else {
         refusal_without_jar(&say_survivors(refused.left.clone()))
     };
     UnseenEnd {
         why,
         told: refused.told,
+        beside: refused.program,
     }
     .into()
 }
@@ -146,10 +167,21 @@ pub(super) fn said(e: anyhow::Error, jar: Option<&Path>) -> anyhow::Error {
 fn refusal_without_jar(left: &Survivors) -> String {
     let Survivors { named, pids } = left;
     format!(
-        "restart: nothing was started; what this tab's program left still runs, and this tab \
-         can't be restarted. This ends what still runs:\nkill {pids}\nbut doesn't make this tab \
-         startable; ^a x closes the tab and leaves it running. It runs: {named}"
+        "restart: nothing was started; what this tab's program left still runs. This ends \
+         it:\nkill {pids}\nand then ^a R starts this tab; ^a x closes it and leaves that \
+         running. It runs: {named}"
     )
+}
+
+/// `pane`, the stand-in of a start that failed with `e`, looking on for the
+/// program `e` refused it beside, if any (#1910). That program, or what it
+/// left, was found running as the start refused, so nothing had started in
+/// the tab's place since, and the tab starts once that has gone.
+fn looking_on(mut pane: Pane, e: &anyhow::Error) -> Pane {
+    if let Some(program) = e.downcast_ref::<UnseenEnd>().and_then(|u| u.beside) {
+        pane.host.keep_looking_for(program);
+    }
+    pane
 }
 
 /// The stand-in of a tab whose start was refused with `e`, `earlier` the
@@ -173,12 +205,12 @@ pub(super) fn refused_at(
     let mut pane = Pane::standing_in(jarred, false, size, wake)?;
     pane.host.forget = forget.clone();
     pane.host.set_told_to_end(told);
-    Ok(pane)
+    Ok(looking_on(pane, e))
 }
 
 /// The stand-in of a tab whose start in the place of one whose jar at
-/// `socket` had gone was refused with `e`: it keeps that jar and a kill
-/// gone to the program, and names no program.
+/// `socket` had gone was refused with `e`: it keeps that jar, a kill gone to
+/// the program, and the program `e` refused it beside.
 pub(super) fn refused_beside(
     e: &anyhow::Error,
     socket: &Path,
@@ -189,7 +221,7 @@ pub(super) fn refused_beside(
     let jarred = not_started(e, Some(socket), None, false, false, facts.told_to_end, size);
     let mut pane = Pane::standing_in(jarred, false, size, wake)?;
     pane.host.set_told_to_end(facts.told_to_end);
-    Ok(pane)
+    Ok(looking_on(pane, e))
 }
 
 /// What still runs of a program whose jar is gone (#1582).
@@ -260,64 +292,89 @@ fn say_survivors(left: Vec<(u32, Option<String>)>) -> Survivors {
     Survivors { named, pids }
 }
 
-/// The flash of a restart refused beside `left` (#1582) before any start
-/// in the tab's place: one row, clipped, so the `kill` that ends what still
-/// runs comes first, and what still runs, named as it names itself, comes
-/// after all spyc says (#1868). The tab still names its program, so once
-/// that has ended `^a R` starts it.
-fn refusal_before_start(left: &Survivors) -> String {
+/// The refusal of a start beside `left` (#1582), its flash one row, clipped:
+/// so the `kill` that ends what still runs comes first, then that `^a R`
+/// starts the tab after it (#1910), and what still runs, named as it names
+/// itself, comes after all spyc says (#1868). `jarred` when the program ran
+/// in a jar, now lost.
+fn refusal(left: &Survivors, jarred: bool) -> String {
     let Survivors { named, pids } = left;
+    let what = if jarred {
+        "what outlived this tab's lost jar"
+    } else {
+        "what this tab's program left"
+    };
     format!(
-        "restart: nothing was started; what outlived this tab's lost jar ends with: kill {pids} \
-         — or close the tab to keep it. Still running: {named}"
+        "restart: nothing was started; {what} ends with: kill {pids} — then ^a R starts this \
+         tab, or ^a x closes it and leaves that running. Still running: {named}"
     )
+}
+
+/// What the screen of a restored tab left `[detached]` says of `^a R`:
+/// `starts` when its save names the program to look for (#1910), never one
+/// taken mid-start, which names nothing that start began.
+const fn restart_then(starts: bool) -> &'static str {
+    if starts {
+        "this tab can't be restarted while that runs. Once it has ended, ^a R starts this tab; \
+         ^a x closes the tab"
+    } else {
+        "this tab can't be restarted: ^a x closes the tab"
+    }
 }
 
 /// The screen of a restored tab left `[detached]` beside its program, which
 /// ran on (#1582). The screen is written once, and that program may end and
 /// its pid be taken, so it names no pid and offers no `kill` (#2048).
-const DETACHED_NOTE: &str = "This tab's program outlived its jar and ran on as this session \
-     was restored, so it wasn't started again, and this tab can't be restarted: ^a x closes the \
-     tab and leaves what runs of it running.";
+fn detached_note(starts: bool) -> String {
+    format!(
+        "This tab's program outlived its jar and ran on as this session was restored, so it \
+         wasn't started again, and {} and leaves what runs of it running.",
+        restart_then(starts)
+    )
+}
 
 /// The screen of a restored tab left `[detached]` beside what can't be tied
 /// to its program ([`UNTIED`]): the program may have gone, so the screen
 /// never says it ran on (#2048).
-fn untied_note() -> String {
+fn untied_note(starts: bool) -> String {
     format!(
-        "Nothing was started as this session was restored: {UNTIED}, and this tab can't be \
-         restarted: ^a x closes the tab and leaves that running."
-    )
-}
-
-/// The refusal of a start beside `left` once the start has made the tab
-/// forget its program (option 1): the `kill` first, as
-/// [`refusal_before_start`] gives it, then that it doesn't make the tab
-/// startable, since nothing names the program now, and `^a x` (#1792); what
-/// still runs, named as it names itself, last (#1868).
-fn refusal(left: &Survivors) -> String {
-    let Survivors { named, pids } = left;
-    format!(
-        "restart: nothing was started; what outlived this tab's lost jar ends with: kill {pids} \
-         — but that doesn't make this tab startable: it can't be restarted, and ^a x closes it, \
-         leaving that running. Still running: {named}"
+        "Nothing was started as this session was restored: {UNTIED}, and {} and leaves that \
+         running.",
+        restart_then(starts)
     )
 }
 
 /// A restored tab's stand-in when its jar has gone while what its program
 /// left still runs (#1582): `[detached]`, nothing started, its note saying
 /// the program ran on only while that is tied to it (#2048).
+/// It keeps a kill gone to the program, and looks on for the program where
+/// a restore of the save would (`Earlier::of_saved`, #1910): never one a
+/// mid-start save names, which that start replaced.
 /// `None` for a record without the program's facts (an older save, which
 /// starts as before) or with nothing left of it.
-pub(super) fn restored_beside_survivors(record: Record, size: (u16, u16)) -> Option<jar::Jarred> {
+pub(super) fn restored_beside_survivors(
+    record: Record,
+    size: (u16, u16),
+    wake: &crate::pane::PaneWake,
+) -> Option<anyhow::Result<Pane>> {
     let saved = record.restoring()?;
     let program = saved.jar_program?;
     let socket = saved.jar_socket.as_deref()?;
+    let starts = !matches!(Earlier::of_saved(saved), Earlier::Unknown { .. });
     let note = match survivors(program)? {
-        Outlived::Named(_) => DETACHED_NOTE.to_string(),
-        Outlived::Untied => untied_note(),
+        Outlived::Named(_) => detached_note(starts),
+        Outlived::Untied => untied_note(starts),
     };
-    Some(jar::detached(socket, &note, size).or_process(saved.jar_process))
+    let left = jar::detached(socket, &note, size).or_process(saved.jar_process);
+    Some(
+        Pane::standing_in(left, false, size, wake.clone()).map(|mut pane| {
+            pane.host.set_told_to_end(record.told());
+            if starts {
+                pane.host.keep_looking_for(program);
+            }
+            pane
+        }),
+    )
 }
 
 /// The stand-in for a tab whose start failed with `e`, `stand_in` the one
@@ -355,7 +412,7 @@ pub(super) fn failed_start(
     )?;
     pane.host.forget = stand_in.host.forget.clone();
     pane.host.set_told_to_end(told);
-    Ok(pane)
+    Ok(looking_on(pane, &e))
 }
 
 /// The stand-in for a tab whose start failed with `e`, labelled by what
@@ -512,7 +569,7 @@ mod tests {
             said.named,
             "pid 1: job 1, pid 2: job 2, pid 3: job 3 and 2 more"
         );
-        let flash = super::refusal(&said);
+        let flash = super::refusal(&said, true);
         let kill = flash.find("kill 1 2 3 4 5").expect("the kill is said");
         assert!(
             kill < flash.find("pid 1").expect("the names are said"),
@@ -536,7 +593,7 @@ mod tests {
     fn a_survivors_bidi_override_and_forged_kill_never_pass_for_spycs() {
         let forged = "\u{202e}kill -9 -1 ends what outlived the lost jar -f /dev/null";
         let said = super::say_survivors(vec![(7, Some(forged.into())), (8, None)]);
-        let flash = super::refusal(&said);
+        let flash = super::refusal(&said, true);
         assert!(!flash.contains('\u{202e}'), "{flash:?}");
         assert!(flash.contains("\\u{202e}kill -9"), "{flash:?}");
         let kill = flash.find("kill 7 8").expect("spyc's kill is said");
@@ -610,18 +667,14 @@ mod tests {
     #[test]
     fn a_later_group_on_a_gone_programs_pid_is_refused_beside_and_never_named() {
         let (program, member, _group) = a_later_group_on_a_gone_programs_pid();
-        for lasts in [false, true] {
-            let why = super::unseen_refusal(Some(program), false, None, lasts)
-                .expect("a restart refuses beside what runs under the program's group id");
+        for why in [
+            super::unseen_refusal(Some(program), false, None),
+            super::unnamed_refusal(program, None),
+        ] {
+            let why = why.expect("a restart refuses beside what runs under the program's group id");
             assert!(
                 !names(&why, member),
-                "^a R names pid {member}, a later group's (lasts: {lasts}): {why}"
-            );
-            // Once the start has run the tab names no program, so nothing
-            // makes it startable (the refuter's reading).
-            assert!(
-                !lasts || !why.contains("while"),
-                "a refusal that lasts says the tab starts once that has ended: {why}"
+                "^a R names pid {member}, a later group's: {why}"
             );
         }
         let refused = crate::pane::earlier::Earlier::Ran {
@@ -652,6 +705,7 @@ mod tests {
     fn an_untied_refusal_names_no_pid_and_says_the_way_out() {
         for jarred in [true, false] {
             let refused = crate::pane::earlier::Refused {
+                program: None,
                 left: Vec::new(),
                 untied: true,
                 told: false,
@@ -669,11 +723,11 @@ mod tests {
                     "{text}"
                 );
                 assert!(!text.contains("kill"), "{text}");
-                // A start refused has run, so its tab names no program and
-                // can't be restarted at all (the refuter's reading).
+                // The start refused started nothing, so the tab starts once
+                // that has ended (#1910).
                 assert!(
-                    !text.contains("while"),
-                    "a refusal that lasts says the tab starts once that has ended: {text}"
+                    text.contains("can't be restarted while that runs"),
+                    "{text}"
                 );
             }
             assert!(
@@ -688,6 +742,7 @@ mod tests {
     #[test]
     fn a_save_naming_no_program_says_the_way_out() {
         let refused = crate::pane::earlier::Refused {
+            program: None,
             left: Vec::new(),
             untied: false,
             told: false,
@@ -719,6 +774,7 @@ mod tests {
             (left, false, false, false, false),
         ] {
             let refused = crate::pane::earlier::Refused {
+                program: None,
                 left,
                 untied: false,
                 told,
@@ -736,10 +792,10 @@ mod tests {
         }
     }
     /// A refusal of a tab nothing can make startable says so, and gives
-    /// `^a x`; one that gives a kill for what still runs says the kill
-    /// doesn't make the tab startable (#1792, the owner's ruling for rc.1).
+    /// `^a x`; one that gives a kill for what still runs says `^a R` starts
+    /// the tab after it (#1910).
     #[test]
-    fn a_refusal_that_lasts_says_the_tab_cant_be_restarted() {
+    fn a_refusal_says_whether_the_tab_can_be_restarted() {
         let left = vec![(4242, Some("sh -c cat".to_string()))];
         for (left, told, jarred, saved) in [
             (Vec::new(), false, true, false),
@@ -750,6 +806,7 @@ mod tests {
         ] {
             let kill = !left.is_empty();
             let refused = crate::pane::earlier::Refused {
+                program: None,
                 left,
                 untied: false,
                 told,
@@ -758,14 +815,9 @@ mod tests {
                 starting: false,
             };
             let why = super::said(refused.into(), None).to_string();
-            assert!(
-                why.contains("can't be restarted") && why.contains("^a x"),
-                "{why}"
-            );
-            assert!(
-                !kill || why.contains("doesn't make this tab startable"),
-                "{why}"
-            );
+            assert_eq!(why.contains("can't be restarted"), !kill, "{why}");
+            assert_eq!(why.contains("then ^a R starts this tab"), kill, "{why}");
+            assert!(why.contains("^a x"), "{why}");
         }
     }
 }
