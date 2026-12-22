@@ -680,6 +680,15 @@ reopens the second commander there.
   (`waitid` with `WNOWAIT`), and wakes the loop. The pane takes the status at
   each drain until it has it, and `mark_exited` gives it to the tab's mark. A
   jarred tab's exit comes from its jar instead.
+- **A closed terminal isn't an ended program (#1936).** A host with no jar
+  whose terminal has closed still ends its program, as a jar would: a hangup
+  to its group, two seconds to end, then a kill. A tab's close leaves that to
+  the host's drop, which hands the program to a thread (`reap::end_beside`),
+  and a quit, whose threads die with it, waits for it itself on the quit's own
+  grace (`pty_host/ending.rs`). A host's program keeps its pid until the host
+  takes its exit, so each looks for the exit first and signals only a program
+  still running (`outlived_its_terminal`): once it is taken, the pid may be
+  another process's.
 - **Child input never waits for the child on the UI thread.** `PtyHost`
   queues keys, wheel commands and complete pastes to its private input worker.
   Ordinary input is bounded to 512 waiting batches and 8 MiB including the
