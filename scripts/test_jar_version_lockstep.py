@@ -184,6 +184,34 @@ class ReleaseChecksTheJarsVersion(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertEqual(published, ["spyc-vt-sys", "spyc-jar", "spyc"], "in dependency order")
 
+    def test_the_crates_job_waits_for_the_github_release(self):
+        text = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        job = re.search(r"^  crates:\n((?:    .*\n|\n)+)", text, re.M)
+        self.assertTrue(job, "premise: release.yml has a crates job")
+        self.assertRegex(job.group(1), r"(?m)^    needs: publish$",
+                         "a version on crates.io can't be taken back, so it goes last")
+
+    def test_nothing_after_the_release_can_hold_the_crates(self):
+        """What follows the release is in a job of its own, so its failure
+        doesn't skip the crates; and a re-run passes over a release that is
+        out, which GitHub won't make again."""
+        text = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        jobs = dict(re.findall(r"^  ([a-z-]+):\n((?:    .*\n|\n|  #.*\n)+)", text.split("\njobs:\n", 1)[1], re.M))
+        self.assertEqual(re.findall(r"- name: (.*)", jobs["publish"])[-1], "Publish GitHub Release")
+        self.assertRegex(jobs["after-release"], r"(?m)^    needs: publish$")
+        step = re.search(r"      - name: Publish GitHub Release\n(?:        (?!run:).*\n)*        run: \|\n((?:          .*\n|\n)+)", text)
+        script = "\n".join(line[10:] for line in step.group(1).splitlines())
+        for draft, created in (("false", False), ("true", True), ("", True)):
+            with self.subTest(draft=draft), tempfile.TemporaryDirectory() as d:
+                gh = Path(d, "gh")
+                gh.write_text(f'#!/bin/sh\ncase "$2" in view) echo "{draft}"; [ -n "{draft}" ] ;; '
+                              f'create) touch "{d}/created" ;; *) exit 2 ;; esac\n', encoding="utf-8")
+                gh.chmod(0o755)
+                r = subprocess.run(["bash", "-eo", "pipefail", "-c", script], cwd=d, capture_output=True, text=True,
+                                   env={"GITHUB_REF_NAME": "v9.9.9-rc.1", "PATH": f"{d}:/usr/bin:/bin"})
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(Path(d, "created").exists(), created)
+
     @unittest.skipUnless(shutil.which("jq"), "needs jq")
     def test_the_crates_job_refuses_a_jar_at_another_version(self):
         with tempfile.TemporaryDirectory() as d:
