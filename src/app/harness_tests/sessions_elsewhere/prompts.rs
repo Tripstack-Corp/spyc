@@ -115,6 +115,24 @@ const ROWS: &[Row] = &[
         args: " --add-dir ../a --model opus 'fix it'",
         started: None,
     },
+    Row {
+        agent: "claude",
+        kind: AgentKind::Claude,
+        args: " --effort high",
+        started: Some(&["--effort", "high"]),
+    },
+    Row {
+        agent: "claude",
+        kind: AgentKind::Claude,
+        args: " --effort high 'fix it'",
+        started: None,
+    },
+    Row {
+        agent: "claude",
+        kind: AgentKind::Claude,
+        args: " --cloud='fix it'",
+        started: None,
+    },
 ];
 
 /// The directory row `index`'s stand-in agent logs its arguments in.
@@ -182,8 +200,9 @@ fn a_copy_of_a_session_running_here_holds_agents_given_a_prompt() {
     });
 }
 
-/// The tab held for its prompt says the original runs here and that `^a R`
-/// sends the prompt again, not that it continues a conversation; and `^a R`
+/// The tab held for its prompt says the original runs here, that its command
+/// may give a prompt, which holds for one spyc can't tell too, and that `^a R`
+/// sends any prompt again, not that it continues a conversation; and `^a R`
 /// starts it with that prompt.
 #[test]
 fn a_tab_held_for_its_prompt_says_so_and_a_restart_sends_it() {
@@ -198,7 +217,8 @@ fn a_tab_held_for_its_prompt_says_so_and_a_restart_sends_it() {
             &mut app,
             &format!("The original runs on {}", elsewhere::HERE),
         );
-        super::super::jar_start::shows(&mut app, "^a R starts it, which sends its prompt again");
+        super::super::jar_start::shows(&mut app, "this command may give");
+        super::super::jar_start::shows(&mut app, "^a R starts it, which sends any prompt again");
         let screen = super::super::jar_start::tabs(&mut app)
             .active()
             .with_screen(crate::pane::engine::TerminalScreen::contents);
