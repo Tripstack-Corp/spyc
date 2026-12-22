@@ -331,6 +331,31 @@ mod tests {
         assert_eq!(ended, vec!["sh (in alpha)".to_owned()]);
     }
 
+    /// #2380 with #1882: a tab a running spyc has started again since the
+    /// picker asked, its jar still starting, reads as gone by its files. The
+    /// jar is that spyc's (`Judged::held`, read once the claim is won), so
+    /// the program isn't named as ended.
+    #[test]
+    fn a_jar_a_running_spyc_has_now_is_never_named_ended() {
+        let dir = tempfile::tempdir().expect("a directory for the jars");
+        let [theirs, gone] = ["theirs", "gone"].map(|n| dir.path().join(format!("{n}.sock")));
+        let tab = |socket: &Path, label: &str| -> SavedTab {
+            serde_json::from_value(serde_json::json!({
+                "command": "sh", "label": label, "cwd": "/", "jar_socket": socket
+            }))
+            .unwrap()
+        };
+        let tabs = vec![tab(&theirs, "sh"), tab(&gone, "make")];
+        let manifest = Manifest::one_project(1, 0, "SAGE", "/work/alpha", tabs);
+        let asked_first = HashSet::from([theirs.clone(), gone]);
+        let judged = Judged {
+            held: std::iter::once(theirs).collect(),
+            ..Judged::default()
+        };
+        let (_, ended) = ended_since_asked(&manifest, &judged, &asked_first);
+        assert_eq!(ended, vec!["make (in alpha)".to_owned()]);
+    }
+
     /// #2380: a verdict that asked no jar leaves every one unanswered, those
     /// already gone too (`Judged::not_there`). Neither is kept once gone, and
     /// only the one that was still there is named as ended.

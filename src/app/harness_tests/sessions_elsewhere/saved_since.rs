@@ -211,3 +211,32 @@ fn a_session_no_claim_can_be_made_on_is_restored_as_a_copy() {
         );
     });
 }
+
+/// #2380 with #1882: as the picker asked, a running spyc held a jar of the
+/// session, and by the pick both had gone. Winning the claim looks again at
+/// what running spycs have, and what the picker found still counts: the pick
+/// names the program as ended.
+#[test]
+fn a_jar_another_spyc_held_as_the_picker_asked_is_named_ended_once_gone() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let gone = tmp.path().join("gone.sock");
+        let mut tab = elsewhere::plain_tab("cat", crate_root());
+        tab.jar_socket = Some(gone.clone());
+        elsewhere::save_here(1, "HELD_TEST", crate_root(), vec![tab]);
+        let session = (crate::state::sessions::load_manifests().into_iter())
+            .find(|m| m.id == 1)
+            .expect("premise: `-r` reads the session");
+        let held = crate::state::sessions::Judged {
+            held: std::iter::once(gone).collect(),
+            ..Default::default()
+        };
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        let _ = app.restore_session_judged(&session, &held, &std::collections::HashSet::new());
+        let said = app.flash_text().unwrap_or_default().to_owned();
+        assert!(
+            said.contains("ended, not by this spyc"),
+            "the pick doesn't name the program: {said:?}"
+        );
+    });
+}
