@@ -547,6 +547,30 @@ mod claude_resume_tests {
         assert!(changed.is_empty(), "{changed:#?}");
     }
 
+    /// An option's value, or a prompt, that begins as a resume flag does is
+    /// text: `-reply in French` is no `-r` with `eply in French` for its id.
+    #[test]
+    fn text_that_begins_as_a_resume_flag_stays_as_written() {
+        let changed: Vec<String> = [
+            r#"claude --append-system-prompt "-reply in French" --permission-mode plan"#,
+            "claude --append-system-prompt '-crisp answers' --permission-mode plan",
+            r"claude --append-system-prompt \-reply\ in\ French --permission-mode plan",
+            r#"claude --append-system-prompt "--resume=x names a session" --verbose"#,
+            r#"claude --append-system-prompt "--continue" --verbose"#,
+            "claude --name -release --permission-mode plan",
+            "claude --name 2>err.log -release",
+            r#"claude --model opus "-reply in French, please""#,
+            r#"claude "-r is a flag, what does it do?""#,
+            r#"claude -- "-r what""#,
+            "claude -- say -release",
+        ]
+        .iter()
+        .filter(|cmd| command_without_resume(cmd) != **cmd)
+        .map(|cmd| format!("{cmd} => {}", command_without_resume(cmd)))
+        .collect();
+        assert!(changed.is_empty(), "{changed:#?}");
+    }
+
     /// The flag goes and the shell's own syntax around it stays.
     #[test]
     fn stripping_leaves_the_rest_of_the_shell_line() {
