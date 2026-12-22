@@ -10,7 +10,7 @@ use super::*;
 /// Take away the socket and lock file of the jar at `socket`, as a logout
 /// and a login within a minute leave a running jar: its socket directory,
 /// removed and made again, empty and `0700`.
-fn files_gone(socket: &Path) {
+pub(super) fn files_gone(socket: &Path) {
     use std::os::unix::fs::PermissionsExt;
     let sockets = socket.parent().unwrap();
     std::fs::remove_dir_all(sockets).unwrap();

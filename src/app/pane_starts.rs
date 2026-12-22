@@ -48,8 +48,8 @@ mod unseen;
 
 pub(super) use codex::note_codex_launch;
 use unseen::{
-    failed_start, left_unseen, refused_at, refused_beside, restored_beside_survivors, said,
-    unseen_refusal,
+    LastJar, failed_start, left_unseen, refused_at, refused_beside, restored_beside_survivors,
+    said, unseen_refusal,
 };
 
 /// A jarred tab's pane, launched on a worker, or why it wasn't.
@@ -208,6 +208,26 @@ impl Taking {
         }
     }
 
+    /// The jar a refusal tells of, as a process: [`Self::process`], or the
+    /// one a restart replaces that has gone, since a process that runs no
+    /// more is the fact that its jar ended (#2061). For what a tab says only:
+    /// a start that goes ahead has a jar of its own, which that never names.
+    fn last_process(&self) -> Option<jar::JarProcess> {
+        let gone = match self {
+            Self::Start {
+                restoring: None,
+                replacing: None,
+                replacing_process,
+                lost,
+                ..
+            } => replacing_process.or_else(|| lost.as_ref().and_then(|(_, facts)| facts.process)),
+            _ => None,
+        };
+        self.process()
+            .or(gone)
+            .or_else(|| self.own().and_then(jar::OwnLink::jar_process))
+    }
+
     /// What the tab's stand-in says meanwhile.
     const fn note(&self) -> &'static str {
         match self {
@@ -257,6 +277,8 @@ impl JarredLaunch {
         watch: &jar::Watch,
         wake: crate::pane::PaneWake,
     ) -> anyhow::Result<Pane> {
+        // The jar a refusal tells of, as its process or its lock now says.
+        let jar_process = taking.last_process();
         // Whether the program the restart replaces was seen to end.
         let end_replaced = |old: &Path| -> anyhow::Result<bool> {
             let place = match &place {
@@ -266,11 +288,11 @@ impl JarredLaunch {
             let seen = match jar::end_held(&place, old, taking.process(), taking.own(), Some(watch))
             {
                 Err(e) if e.downcast_ref::<jar::GoneUnseen>().is_some() => {
-                    left_unseen(program, true, Some(old))?;
+                    left_unseen(program, true, LastJar::at(Some(old), jar_process))?;
                     false
                 }
                 Err(e) if e.downcast_ref::<jar::GoneFirst>().is_some() => {
-                    left_unseen(program, false, Some(old))?;
+                    left_unseen(program, false, LastJar::at(Some(old), jar_process))?;
                     false
                 }
                 ended => {
@@ -299,7 +321,8 @@ impl JarredLaunch {
                         earlier = Earlier::Ended;
                     }
                 } else if let Some((socket, facts)) = lost {
-                    left_unseen(program, facts.told_to_end, Some(socket.as_path()))?;
+                    let jar = LastJar::at(Some(socket), facts.process);
+                    left_unseen(program, facts.told_to_end, jar)?;
                 }
                 Some(
                     jar::spec_for(place.clone(), tab, restoring.as_deref())?
@@ -347,7 +370,7 @@ impl JarredLaunch {
             },
             wake,
         )
-        .map_err(|e| said(e, asked.as_deref()))
+        .map_err(|e| said(e, LastJar::at(asked.as_deref(), jar_process)))
     }
 }
 
@@ -408,10 +431,11 @@ impl App {
         let owned = JarredLaunch::from(&launch);
         let taking = match (jarred, held, record) {
             (false, None, _) => {
-                if let Record::Lost(socket, facts) = record
-                    && let Err(e) = left_unseen(facts.program(), facts.told_to_end, Some(socket))
-                {
-                    return refused_beside(&e, socket, facts, size, wake);
+                if let Record::Lost(socket, facts) = record {
+                    let jar = LastJar::at(Some(socket), facts.process);
+                    if let Err(e) = left_unseen(facts.program(), facts.told_to_end, jar) {
+                        return refused_beside(&e, socket, facts, size, wake);
+                    }
                 }
                 let (socket, earlier) = (record.socket(), launch.earlier);
                 let forget = launch.forget.clone();
@@ -425,7 +449,9 @@ impl App {
                     wake.clone(),
                 ) {
                     Err(e) if crate::pane::earlier::refused(&e).is_some() => {
-                        refused_at(&said(e, socket), socket, earlier, &forget, size, wake)
+                        let e = said(e, LastJar::at(socket, record_process));
+                        let jar = (socket, record_process);
+                        refused_at(&e, jar, earlier, &forget, size, wake)
                     }
                     launched => launched,
                 };
@@ -523,6 +549,7 @@ impl App {
             earlier: Earlier::Unknown {
                 told: false,
                 saved: false,
+                jarred: true,
             },
             command: entry.info.command.clone(),
             rows,
@@ -910,6 +937,26 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    /// #2061: a restart whose old jar has gone names it to a refusal, and to
+    /// nothing else: the start has a jar of its own, which a record naming
+    /// the old jar's process would call ended.
+    #[test]
+    fn a_start_with_its_own_jar_names_the_gone_one_only_to_a_refusal() {
+        let gone = crate::pane::jar::test_dir::gone_jar();
+        let taking = super::Taking::Start {
+            restoring: None,
+            replacing: None,
+            replacing_process: Some(gone),
+            own: None,
+            lost: None,
+        };
+        assert_eq!(
+            (taking.process(), taking.last_process()),
+            (None, Some(gone)),
+            "(the start's record, what a refusal tells of)"
+        );
+    }
+
     /// P1: a retake closes the tab's old connection before it asks for the
     /// lease, so the jar it asks has let that connection go or is letting it.
     /// No test can see the order from outside (the worker's request and the
