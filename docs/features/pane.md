@@ -587,9 +587,10 @@ match is overlaid with a 1- or 2-letter label.
     yank with a flash hint
 - **`q` / `Esc`** — exit without action
 
-Scroll mode just works: scroll up to a Claude reply, hit `^a u`,
-the URLs in *that* reply get labels (the picker scans exactly the
-visible viewport at the user's scroll position). At the bottom of a
+`^a u` labels the live pane as it's drawn. The `^a v` scrollback covers
+the pane, so leave it with `Esc` first; spyc says so if you don't. In an
+agent that scrolls its own full-screen view, scroll there and press
+`^a u`: the URLs in the reply you scrolled to get labels. At the bottom of a
 codex or agy pane it leaves out the agent's input box and footer, and an
 approval dialog on screen, so a draft you're typing gets no labels.
 
