@@ -43,26 +43,21 @@ impl App {
         for (label, pane) in &ended {
             super::super::run::send_its_queue(label, &pane.host, until, &mut std::io::stderr());
         }
-        if !ended.is_empty() {
-            self.state.note_event(&format!(
-                "quit: {} tab(s) still starting ended once they landed",
-                ended.len()
-            ));
-        }
         ended.len()
     }
 
     /// End the program `start` started, as the teardown ends a landed
     /// tab's: the pane, named for its tab, when it started one.
-    fn end_landed_start(&self, start: PaneStart) -> Option<(String, Pane)> {
+    fn end_landed_start(&mut self, start: PaneStart) -> Option<(String, Pane)> {
         let mut pane = start.pane.ok()?;
         let label = self.starting_label(start.project, &start.tab);
-        let pid = pane.process_id();
-        // The teardown's grace for every tab (`run_teardown`).
-        pane.shutdown_reporting(std::time::Duration::from_millis(250), || match pid {
-            Some(p) => eprintln!("spyc: waiting for {label} (pid {p}) to exit…"),
-            None => eprintln!("spyc: waiting for {label} to exit…"),
-        });
+        super::super::run::end_at_quit(&label, &mut pane.host);
+        let how = pane.exit_status().map_or_else(
+            || "no exit came".to_string(),
+            |s| crate::pane::pty_host::ProgramEnd::of(s).to_string(),
+        );
+        self.state
+            .note_event(&format!("quit: {label}, still starting, ended — {how}"));
         Some((label, pane))
     }
 

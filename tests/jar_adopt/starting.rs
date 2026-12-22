@@ -314,12 +314,14 @@ fn a_stopped_spyc_that_dies_leaves_its_jar_to_the_next_spycs_offer() {
 /// SPYC-TRAP `jar-start-marked-first`: a spyc held just after its tab's jar
 /// starts, the jar running and not yet taken (the `jar-spawned` pause
 /// point), has marked the start already. Another spyc's look then leaves the
-/// jar to it; a mark written after the jar starts would leave it offered.
+/// jar to it; a mark written after the jar starts would leave it offered. The
+/// start's own save, which takes the mark, is held (`autosave`) until the look
+/// is done: the mark alone keeps the jar here.
 #[test]
 fn a_look_while_a_start_is_held_past_its_jars_spawn_leaves_the_jar() {
     let dirs = dirs();
     let mut left = Leftovers(Vec::new());
-    let pauses = pause_dir(&dirs, &["jar-spawned"]);
+    let pauses = pause_dir(&dirs, &["jar-spawned", "autosave"]);
     let (starting, socket, held) = held_past_its_jars_spawn(&dirs, &pauses, &mut left);
     std::fs::write(dirs.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
     let other = Spyc::start_env(&dirs, &[], &[("SPYC_DEBUG", "1".as_ref())]);
@@ -332,6 +334,7 @@ fn a_look_while_a_start_is_held_past_its_jars_spawn_leaves_the_jar() {
         "a spyc offered, as a jar no spyc owns, the jar a held start runs"
     );
     other.crash();
+    drop(held_at(&starting, &pauses, "autosave"));
     drop(held);
     starting.eventually("the held start's tab runs", || {
         described(&socket, "owner_pid") == Some(starting.pid().to_string())
@@ -351,8 +354,7 @@ fn a_look_after_a_held_starts_save_lists_its_jar_leaves_the_jar() {
     let dirs = dirs();
     let mut left = Leftovers(Vec::new());
     let pauses = pause_dir(&dirs, &["jar-spawned", "autosave"]);
-    let (starting, socket, held) =
-        held_past_its_jars_spawn_pausing(&dirs, &pauses, "jar-spawned,autosave", &mut left);
+    let (starting, socket, held) = held_past_its_jars_spawn(&dirs, &pauses, &mut left);
     drop(held_at(&starting, &pauses, "autosave"));
     starting.eventually(
         "its save lists the held start's jar and takes its mark",
@@ -402,7 +404,9 @@ fn a_look_held_between_its_reads_while_a_start_saves_and_stops_leaves_the_jar() 
     use rustix::process::{Pid, Signal, kill_process};
     let dirs = dirs();
     let mut left = Leftovers(Vec::new());
-    let pauses = pause_dir(&dirs, &["jar-spawned", "orphans-between-reads"]);
+    let pauses = pause_dir(&dirs, &["jar-spawned", "autosave", "orphans-between-reads"]);
+    // Its first save is held too: made before the look, it would take the
+    // mark the look is to find.
     let (starting, socket, held) = held_past_its_jars_spawn(&dirs, &pauses, &mut left);
     std::fs::write(dirs.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
     let env = [
@@ -416,6 +420,7 @@ fn a_look_held_between_its_reads_while_a_start_saves_and_stops_leaves_the_jar() 
 
     // Meanwhile the start goes on: the spyc takes its jar, a save lists it
     // and takes the mark, and the spyc stops past its lease.
+    drop(held_at(&starting, &pauses, "autosave"));
     drop(held);
     starting.eventually("a save lists the jar and takes its mark", || {
         described(&socket, "owner_pid") == Some(starting.pid().to_string()) && !marked(&dirs)
@@ -1060,24 +1065,15 @@ const NONE_FOUND: &str = "orphans: none found";
 /// A spyc on `dirs` held at the `jar-spawned` pause point (FIFOs in
 /// `pauses`) as its tab's jar starts, once that jar listens with no owner:
 /// the spyc, the jar's socket, and the hold, whose drop lets the spyc go on.
+/// Its first save stops at `autosave`, so it lists the jar and takes the
+/// start's mark only once the test lets it.
 fn held_past_its_jars_spawn(
     dirs: &Dirs,
     pauses: &Path,
     left: &mut Leftovers,
 ) -> (Spyc, PathBuf, spyc_jar::pause::Gate) {
-    held_past_its_jars_spawn_pausing(dirs, pauses, "jar-spawned", left)
-}
-
-/// [`held_past_its_jars_spawn`], the spyc asked to stop at each of the pause
-/// points `names` (comma-separated, `jar-spawned` among them).
-fn held_past_its_jars_spawn_pausing(
-    dirs: &Dirs,
-    pauses: &Path,
-    names: &str,
-    left: &mut Leftovers,
-) -> (Spyc, PathBuf, spyc_jar::pause::Gate) {
     let env = [
-        ("SPYC_PAUSE", names.as_ref()),
+        ("SPYC_PAUSE", "jar-spawned,autosave".as_ref()),
         ("SPYC_PAUSE_DIR", pauses.as_os_str()),
     ];
     let starting = Spyc::start_env(dirs, &[], &env);

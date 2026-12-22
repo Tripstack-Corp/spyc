@@ -293,11 +293,12 @@ impl App {
 
     /// Save now, as the autosave does once its debounce has run, and count
     /// this save as the autosave's last. A restore that kept a jar for a
-    /// later restore saves so before it says it did (#2340).
-    pub(super) fn autosave_now(&mut self) {
-        self.autosave_session();
+    /// later restore saves so before it says it did (#2340). Whether it saved.
+    pub(super) fn autosave_now(&mut self) -> bool {
+        let saved = self.autosave_session();
         self.runtime.autosave_last_saved_fp = Some(self.session_fingerprint());
         self.runtime.autosave_due = None;
+        saved
     }
 
     /// Whether this spyc's session is no longer its own to save: let go to
@@ -729,8 +730,8 @@ impl App {
         self.view.project_mut().pager = Some(PagerView::new_plain("session info", lines));
     }
 
-    /// Save the session and quit, ending its tabs: a confirmed quit, and
-    /// `spyc shutdown`, which has no terminal's directory to hand back.
+    /// Save the session and quit, ending its tabs and tasks: a confirmed
+    /// quit, and `spyc shutdown`, which has no terminal's directory to hand back.
     pub(super) fn end_session(&mut self) {
         self.remember_pager_position();
         self.save_session();
@@ -752,7 +753,7 @@ impl App {
                 .flash_info(format!("quit: {}", super::detach::MID_HANDOVER));
         }
         self.state
-            .note_event("quit: the session saved, its tabs ended");
+            .note_event("quit: the session saved, its tabs and tasks ended");
         self.end_session();
         self.write_cwd_file();
     }

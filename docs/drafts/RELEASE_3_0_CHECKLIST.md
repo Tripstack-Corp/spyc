@@ -37,26 +37,19 @@ Otherwise it goes to milestone 3.0.1 and doesn't block rc.1. 3.1 is for features
   - **The jar-record fixtures.** rc.1's records replace `tests/fixtures/jar-record-held.txt` and `tests/fixtures/jar-record-panicked.txt` before rc.2, written by an rc.1 `spyc-jar` in the two tests `tests/fixtures/jar-record.md` names.
 - [ ] **Version 1 against real use.** Every message kind, role, flag, refusal reason and describe key names the shipping 3.0 code that sends or reads it. Each that has none is cut from version 1 or kept, on the owner's ruling. The same inventory lists every process of clause 1, what it speaks to, and whether a test pins that.
 - [ ] **The `spyc-jar` crate's Rust API isn't a public interface.** Its README and crate docs say so: it's versioned in lockstep with spyc, with no stability promised to anyone else.
-- [ ] **The documentation and comment sweep**, run once the last 3.0.x fix has merged, so it doesn't conflict with branches in flight.
+- [x] **The pages are read against the code.**
   - **The user pages are read against the code** at rc.1's base: `README.md`, `INSTALL.md`, `FEATURES.md` and `docs/features/`, `docs/KEYBINDINGS.md` and `src/ui/help.rs`, `CONFIGURATION.md` and `docs/config/`. A page says what a user sees and does.
   - **The design docs are read the same way:** `ARCHITECTURE.md`, `AGENTS.md`, `CONTRIBUTING.md` and `docs/JAR_PROTOCOL.md`. Text under "What freezes for good" changes only through the frozen-text PR, on the owner's ruling.
-  - **A comment is written for a reader who wasn't there.** It says what the code does and why, in plain sentences. It may point to a GitHub issue or PR (`#NNNN`), a `SPYC-TRAP` slug or a doc section. It never uses a campaign's private label (S4, D2, R30a, P3-9, "slice X", "wave 2"), and never tells the review history ("the refuter on…", "the owner's word", "the 3.0 review's E7"). A label that stands for an issue becomes its `#NNNN`; a label that stands for nothing goes, and the comment states the reason itself. This covers test doc comments too.
-  - **A guard holds it:** `comments_carry_no_reasoning_leakage`, or a guard beside it, refuses campaign labels and review-history phrases in comments. It fails closed, keeps a short list of real names that look like labels (`U8`, `X11`), and is seen red on the tree before the sweep starts.
-  - **How it runs:** one agent, with the guard first, then the sweep one area at a time, one PR per area. A different agent reads a sample of each PR to check that no reason went with its label.
-- [ ] **A shorter top level.** The repository's home page lists fewer files, in two steps.
-  - **Step 1 is done:** `clippy.toml`, `deny.toml` and `cliff.toml` are in `.config/`, each tool pointed there, and the `Justfile` is gone.
-  - **Step 2**, once the last 3.0.x fix has merged and with the documentation sweep: `ARCHITECTURE.md`, `BUILD.md`, `CONFIGURATION.md`, `DESIGN.md`, `FEATURES.md`, `INSTALL.md` and `ROADMAP.md` move into `docs/`, and `CONTRIBUTING.md`, `SECURITY.md` and `CODE_OF_CONDUCT.md` into `.github/`, where GitHub still finds them. Every link and guard is updated.
-  - **What stays, and why:** `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` and `rust-analyzer.toml`, which their tools read only there; `AGENTS.md` and `CLAUDE.md`, which agents read at the root; and `README.md`, `LICENSE`, `CHANGELOG.md`, `Makefile` and `build.rs`.
 - [ ] **The size ratchets held.** At the commit proposed for rc.1, `git diff v2.4.0 -- src/size_guard.rs src/fn_size_guard.rs` shows no pin added or raised, or each one is justified in its PR (#1447).
 - [ ] **`make package-check` passes** with no publish-age override.
 - [ ] **The CHANGELOG reads right:** `make changelog` lists every merged PR under its type. #1504's subject is retyped in `.config/cliff.toml`.
-- [ ] **Intel Macs dropped.** The release ships an Apple silicon macOS tarball only. Before the first release with that change, edit the Homebrew tap's `Formula/spyc.rb` once, so its URL names `macos-aarch64` in place of `macos-universal`. Otherwise `homebrew.yml` stops with "formula layout unexpected".
+- [ ] **Intel Macs dropped.** The release ships an Apple silicon macOS tarball only. `homebrew.yml` moves the tap's formula from `macos-universal` to `macos-aarch64` itself.
 
 ## rc.1
 
 - [ ] `make release-prep VERSION=3.0.0-rc.1` on a release branch; its PR merges.
 - [ ] `make release-tag VERSION=3.0.0-rc.1` on `main`.
-- [ ] `release.yml`, `homebrew.yml`, `apt.yml` and the crates.io publish all succeed; each artifact installs and runs on macOS (Apple silicon) and Linux (x86_64, aarch64).
+- [ ] `release.yml` succeeds, its crates.io publish included. `homebrew.yml` and `apt.yml` skip an rc, so each is dry-run against it (`docs/RELEASE_ENGINEERING.md`, "Rehearsing the channels at rc.1"). Each artifact installs and runs on macOS (Apple silicon) and Linux (x86_64, aarch64).
 - [ ] The soak: daily use with jars on, including `^d`, `:upgrade`, `spyc attach` and `spyc -r` across a logout and a reboot. A fix during the soak is a new rc.
 
 ## Between rc.1 and 3.0.0: keeping the tests honest
@@ -70,13 +63,21 @@ The 3.0 work added about 1,000 tests (1,978 at `v2.4.0`, 2,972 now), each seen f
 
 ## 3.0.0
 
+- [ ] **The comment sweep**, run once the last 3.0.x fix has merged, so it doesn't conflict with branches in flight.
+  - **A comment is written for a reader who wasn't there.** It says what the code does and why, in plain sentences. It may point to a GitHub issue or PR (`#NNNN`), a `SPYC-TRAP` slug or a doc section. It never uses a campaign's private label (S4, D2, R30a, P3-9, "slice X", "wave 2"), and never tells the review history ("the refuter on…", "the owner's word", "the 3.0 review's E7"). A label that stands for an issue becomes its `#NNNN`; a label that stands for nothing goes, and the comment states the reason itself. This covers test doc comments too.
+  - **A guard holds it:** `comments_carry_no_reasoning_leakage`, or a guard beside it, refuses campaign labels and review-history phrases in comments. It fails closed, keeps a short list of real names that look like labels (`U8`, `X11`), and is seen red on the tree before the sweep starts.
+  - **How it runs:** one agent, with the guard first, then the sweep one area at a time, one PR per area. A different agent reads a sample of each PR to check that no reason went with its label.
+- [ ] **A shorter top level.** The repository's home page lists fewer files, in two steps.
+  - **Step 1 is done:** `clippy.toml`, `deny.toml` and `cliff.toml` are in `.config/`, each tool pointed there, and the `Justfile` is gone.
+  - **Step 2**, once the last 3.0.x fix has merged and with the documentation sweep: `ARCHITECTURE.md`, `BUILD.md`, `CONFIGURATION.md`, `DESIGN.md`, `FEATURES.md`, `INSTALL.md` and `ROADMAP.md` move into `docs/`, and `CONTRIBUTING.md`, `SECURITY.md` and `CODE_OF_CONDUCT.md` into `.github/`, where GitHub still finds them. Every link and guard is updated.
+  - **What stays, and why:** `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` and `rust-analyzer.toml`, which their tools read only there; `AGENTS.md` and `CLAUDE.md`, which agents read at the root; and `README.md`, `LICENSE`, `CHANGELOG.md`, `Makefile` and `build.rs`.
 - [ ] The soak ends with no open blocker.
 - [ ] `make release-prep VERSION=3.0.0`, its PR, then `make release-tag VERSION=3.0.0`.
 - [ ] The release notes say what 3.0 changes for a user: jars on by default, sessions that outlive spyc, no Intel Mac build, and that running tabs without jars is deprecated and goes in 3.1 (#1612).
 
 ## After 3.0.0 (not blockers)
 
-- [ ] Once a `gix-config-value` release includes GitoxideLabs/gitoxide#3259, drop the vendored `[patch.crates-io]` copy and the publish-age override that goes with it, and bump gix.
+- [ ] Once a `gix-config-value` release includes GitoxideLabs/gitoxide#3259, bump gix.
 
 ## Known gaps
 

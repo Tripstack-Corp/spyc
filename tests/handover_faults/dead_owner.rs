@@ -9,7 +9,7 @@ use super::detach_window::{crash, hold, spyc_r_row_in};
 use super::*;
 
 /// What the `-r` spyc `r` noted its restore came to, once it has.
-fn restore_noted(world: &World, r: &Spyc) -> String {
+pub fn restore_noted(world: &World, r: &Spyc) -> String {
     let mut restored = None;
     eventually(
         "the -r spyc says what its restore came to",

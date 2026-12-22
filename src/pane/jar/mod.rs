@@ -338,12 +338,8 @@ pub struct Adoption {
 
 /// A tab's stand-ins while its jar starts or is taken back: `note` on its
 /// screen, what's typed dropped, open until spyc replaces them. `socket` is a
-/// restored tab's jar, which a session saved meanwhile still records.
-pub fn starting(note: &str, socket: Option<&Path>, size: (u16, u16)) -> Jarred {
-    starting_watched(note, socket, size).0
-}
-
-/// [`starting`], and the [`Watch`] its worker sees it through.
+/// restored tab's jar, which a session saved meanwhile still records. The
+/// [`Watch`] is what its worker sees it through.
 pub fn starting_watched(note: &str, socket: Option<&Path>, size: (u16, u16)) -> (Jarred, Watch) {
     link::stand_in(as_screen(note).as_bytes(), socket, None, size)
 }
@@ -477,6 +473,14 @@ impl Signals {
 
     pub fn send(&self, signal: JarSignal) -> std::io::Result<()> {
         self.0.signal(signal)
+    }
+
+    /// The program's output is wanted no more: it is read and dropped up to
+    /// the exit, once whoever took it has gone.
+    pub(super) fn drop_output(&self) {
+        self.0
+            .untaken
+            .store(true, std::sync::atomic::Ordering::Release);
     }
 
     /// The jar offset just past the last byte this connection handed over.
@@ -921,6 +925,7 @@ fn connect(
         replay_note: fake::Reading::default(),
         met: std::sync::OnceLock::new(),
         handed: std::sync::atomic::AtomicBool::new(false),
+        untaken: std::sync::atomic::AtomicBool::new(false),
         answered: std::sync::atomic::AtomicBool::new(false),
         input: link::Answers::default(),
     });

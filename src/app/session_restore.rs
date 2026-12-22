@@ -260,20 +260,39 @@ impl App {
     /// take-over ask them off the loop, through [`Self::restore_session_judged`].
     pub fn restore_session(&mut self, manifest: &Manifest) -> Vec<Effect> {
         let judged = manifest.judge();
-        self.restore_session_judged(manifest, &judged)
+        self.restore_session_judged(manifest, &judged, &std::collections::HashSet::new())
     }
 
-    /// [`Self::restore_session`], with what `manifest`'s jars said.
+    /// [`Self::restore_session`], with what `manifest`'s jars said, and the
+    /// jars a picker found there before its pick asked again, `asked_first`
+    /// ([`flash::ended_since_asked`]).
     pub(super) fn restore_session_judged(
         &mut self,
         manifest: &Manifest,
         judged: &crate::state::sessions::Judged,
+        asked_first: &std::collections::HashSet<std::path::PathBuf>,
     ) -> Vec<Effect> {
+        // A test holds a restore here, its session read, while another spyc
+        // restores the same session (#1882).
+        crate::pause::at("restore.read");
+        // What the picker found there counts whatever the claim finds since
+        // (#2380): what running spycs have by then replaces the verdict's
+        // `held`, and a record saved last names the older one's jars too.
+        let found = asked_first | &judged.asked(manifest);
+        let claimed = match take::claimed(manifest, judged) {
+            Ok(claimed) => claimed,
+            Err(saved_last) => return self.restore_saved_since(*saved_last, found),
+        };
+        let judged = &claimed.judged;
         // A session saved elsewhere comes back as a copy, as a running one's
         // does: the other spyc's file and tab ids stay its own (#1848). So
         // does a session a handover gives to its own jar's spyc, which takes
-        // none of its jars (#2037).
+        // none of its jars (#2037), and one another spyc claimed first (#1882).
         let running = manifest.saved_elsewhere() || judged.taken.is_some();
+        // A jar gone since it was asked isn't kept, and the restore names its
+        // program as ended (#2380).
+        let (judged, ended) = flash::ended_since_asked(manifest, judged, &found);
+        let judged = &judged;
         // What a running spyc's session names and that spyc holds, which a
         // handover gave it before this session's spyc died, stays its own;
         // a jar that didn't answer is left alone, never taken as no one's or
@@ -325,6 +344,8 @@ impl App {
         self.restore_project(project, &saved_tabs, plans, copy_of.as_ref());
         let mut others = self.restore_other_projects(manifest, project, running, &held);
         others.held.extend(held_here);
+        others.taken_by.clone_from(&claimed.by);
+        others.ended = ended;
         let adopt = !running && others.unopened.is_empty() && judged.unanswered.is_empty();
         if adopt {
             // Read before any save rewrites the file (owner ruling 92).
@@ -354,7 +375,7 @@ impl App {
         }
         self.record_open_roots();
         // Saved before it says what it kept (#2340).
-        self.save_what_a_restore_kept();
+        self.save_and_settle_claim(claimed.claim, adopt);
         self.flash_restored(manifest, judged, &others);
         effects
     }
@@ -820,7 +841,8 @@ impl App {
 /// What restoring a manifest came to: the labels of the projects that didn't
 /// open, each config problem of those that did, and, in every project, the
 /// claim owners of the tabs that started fresh because another spyc's agent
-/// is in their conversations ([`TabPlans::held`]), one entry per tab.
+/// is in their conversations ([`TabPlans::held`]), one entry per tab; and
+/// the words naming the spyc that claimed the session first (#1882).
 #[derive(Default)]
 struct RestoreOutcome {
     unopened: Vec<String>,
@@ -829,6 +851,10 @@ struct RestoreOutcome {
     /// The version of the adopted file, when spyc 2.x restores it
     /// (`sessions::saved_for_2x`): this spyc's next save rewrites it.
     saved_for_2x: Option<u32>,
+    taken_by: Option<String>,
+    /// The tabs and tasks whose jars didn't answer when asked and have gone
+    /// since, as named ([`flash::ended_since_asked`]).
+    ended: Vec<String>,
 }
 
 /// A project [`App::restore_out_of_view`] opened: its id, what went wrong

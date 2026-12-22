@@ -17,7 +17,7 @@ Why:
   thread that pushes into a channel. There is no fan-out workload
   that would benefit from a task scheduler.
 - An async runtime would force every blocking-stdlib call site
-  (file reads, `proc_pidinfo` via the safe `libproc` crate, `lsof`)
+  (file reads, `proc_pidinfo` via the safe `libproc` crate)
   to be re-plumbed or wrapped with `spawn_blocking` indirection —
   pure cost, zero benefit at our scale.
 - Build times and binary size matter for a CLI. tokio is large.
@@ -650,7 +650,7 @@ reopens the second commander there.
 ## Process & TTY ownership
 
 - The TUI runs in raw mode + alt screen. `setup_terminal`
-  (`src/main.rs`) enables raw mode, alt screen, bracketed paste,
+  (`src/terminal.rs`) enables raw mode, alt screen, bracketed paste,
   DEC 1007 alternate scroll, and hides the mouse pointer.
 - For child processes that need the real tty (`$EDITOR`,
   interactive `$SHELL`, etc.), `suspend_tui` clears the alt screen
@@ -876,7 +876,7 @@ the release builds of `cd413b07`:
 
 | target | `memset` | `memcpy` | `memmove` | `memcmp` | `strlen` | checked by |
 |---|---|---|---|---|---|---|
-| macOS, arm64 and x86_64 | libSystem | libSystem | libSystem | libSystem | libSystem | `nm -m`: each is `(undefined) external ... (from libSystem)` |
+| macOS, arm64 | libSystem | libSystem | libSystem | libSystem | libSystem | `nm -m`: each is `(undefined) external ... (from libSystem)` |
 | `x86_64-unknown-linux-musl` | musl | `compiler_rt` | `compiler_rt` | musl | musl | each function's bytes in spyc compared with the objects the linker had |
 | `aarch64-unknown-linux-musl` | musl | `compiler_rt` | `compiler_rt` | musl | musl | the same |
 | `x86_64-unknown-linux-gnu` | glibc | glibc | glibc | glibc | glibc | `nm -D`: each is an import, `memset@GLIBC_2.2.5` |
@@ -1823,7 +1823,10 @@ setting alike: nothing decides what a build does by its version
 - **`spyc -r` takes captures and tasks back** (S2c,
   `src/app/jarred_tasks.rs`). A save records each capture or background
   task whose program runs in a jar and hasn't ended (the manifest's
-  `tasks`), and counts it as something to restore. A restore of a session
+  `tasks`), and counts it as something to restore. A quit saves before it
+  ends them, so that a crash part-way finds them listed, then takes each one
+  it ended out of the file (`sessions::forget_tasks`); one whose program may
+  run on stays. A restore of a session
   no other spyc runs reopens each as a background task, its jar taken back
   on a worker as a retake (`Spec::retaking`), so a jar that's gone ends the
   task saying so and nothing starts afresh; the output replays from the
@@ -1872,12 +1875,39 @@ setting alike: nothing decides what a build does by its version
   kept the jar, and so before that spyc draws it or answers any look's
   `spyc/holds` (#2340). Until then only the crashed spyc's record names
   the jar, so a look elsewhere offers it if it answers: the window left runs
-  from the restore's ask that found the jar silent to that save, which is
-  the hop of the asks' result to the loop (none when the restore asks on the
-  loop) and the restore's work before its save. No debounce or clock widens
-  it. A restore that keeps nothing leaves its save to the autosave, as
-  before. Once that spyc has gone, a later `spyc -r` of either record takes
-  the jar back.
+  from the restore's ask that found the jar silent to that save. For a
+  take-over, and a restore that asks on the loop, that is the hop of the
+  asks' result to the loop (none when the restore asks on the loop) and the
+  restore's work before its save, and no debounce or clock widens it. A
+  `spyc -r` pick acts on what the jars said when its picker opened, so for
+  a pick the window starts at the picker's ask and runs as long as the
+  picker stays open (#2380). So `d`'s `Y` asks again before it ends
+  anything: it reads the saved sessions again and asks each running spyc
+  whose session lists the jar, as the look does, and leaves running a jar
+  one of them holds, by its answer or its silence, saying which, the
+  jars asked side by side. A `Y` answered before the pick, or between the
+  pick and its save, still ends the jar: a listing in an open picker is not
+  a claim (owner ruling 92). The pick then finds the jar gone, by the
+  evidence a judge takes (`socket_state`: a free lock, or no socket and no
+  lock held), whether it answered the picker with no owner or naming a
+  spyc that has gone (#2225), or didn't answer, or held the session back
+  as another spyc's, so the pick asked again and acts on that second
+  answer: the picker's first finding is kept for this look
+  (`Judged::asked`). A verdict given without asking the jars, as the
+  session's spyc runs, looks which are still there by the same evidence,
+  since that spyc keeps the tab of a program that has ended and its saves go
+  on naming the jar. So the pick neither keeps the
+  jar nor says it did: it says the program ended, not by this spyc, and
+  restores the tab as one whose jar has gone. A jar with no owner also ends once its program
+  does, leaving the same evidence, and keeps the program's exit a while
+  first. So the pick can't tell which ended it, nor whether that was before
+  the jar was asked, and its words, which name no time, are true of each.
+  A jar already gone when the picker judged its row ended before, and the pick says nothing of it, whatever the row said. That check sits in the restore (`ended_since_asked`), so a
+  take-over and any restore that acts on an earlier ask make it too. A restore that
+  keeps no jar leaves its save to the autosave, unless it claimed the session
+  and left a project of it: that one saves at once too, before its claim goes
+  (`one-restore-adopts`, #1882). Once that spyc has gone, a later `spyc -r` of
+  either record takes the jar back.
 - **A session a handover gives is its taker's at once** (#2037). `^d` and
   `:upgrade` start, or keep, the session jar going by the session's name
   before they let any jar go, and its lock is held while its spyc runs. So
@@ -1971,9 +2001,10 @@ setting alike: nothing decides what a build does by its version
   else the portable one, and past a gap the newest anyway), and the jar
   replays what the program printed since. A jar that won't take it, owned by
   another spyc or with no token here, leaves the tab `[detached]` with
-  nothing started in its place. Any other start that finds the tab's jar
-  running waits up to two seconds for it to end, as a restart's does once
-  its exit is acknowledged, and otherwise keeps the tab from opening.
+  nothing started in its place. Any other start but a restart's is refused at once
+  when the tab's jar says its program runs. When the jar says its program
+  has ended, or doesn't answer, the start waits up to 20 seconds for it to
+  go, and otherwise the tab doesn't open.
 
 <!-- SPYC-TRAP: jar-never-twice -->
 - **Every start whose record names a jar asks that jar first** (review 3.0,
@@ -2578,13 +2609,25 @@ matters most. Only a panic that ends spyc is a crash.
 spyc's release build unwinds on a panic rather than aborting (a pane parser's
 panic is caught and its parser rebuilt), so a panic on the UI thread drops the
 whole `App`, and with it every `PtyHost`. A host's drop asks its jar to kill
-the program, which a quit relies on for a task or a `!` capture it never
-shuts down; done as a panic unwinds, that would end every tab's program,
-where a `kill -9` of spyc leaves them all for `spyc -r`. So a jarred host
-dropped while a panic that ends spyc unwinds ends its jar's connection as a
-crash would (`PtyHost::sever_jar`) and tells it nothing. The sever is what
-keeps the program: a Kill queued before it goes with the connection
-(`pty_host`'s `a_kill_queued_before_a_crash_goes_with_the_connection`). A host
+the program; done as a panic unwinds, that would end every tab's program,
+where a `kill -9` of spyc leaves them all for `spyc -r`. A quit relies on no
+drop: `run_teardown` ends each tab's, task's and capture's program itself
+(`run::end_at_quit`, a terminate, a moment's grace, then a kill), one still
+starting once its start lands (`pane_starts::in_flight`,
+`capture_starts::at_quit`), and only then closes the jars' connections, after
+which a drop's Kill would reach no jar. The loop alone takes a task's and a
+capture's output, so once it has stopped, a host being ended has its reader
+read on and drop the rest (`pty_host/ending.rs`). Held at a full channel, a
+jar's reader would never come to the exit behind that output, and the jar,
+which keeps an exit until it is acknowledged, would stay. Without a jar, macOS
+holds even a killed program in its exit until its terminal's output is read,
+and the quit's wait for it wouldn't return. A task without a jar that the kill
+still hasn't ended after two seconds is left to its host's drop; a tab's is
+waited for. So a jarred host dropped while a panic that ends spyc unwinds ends
+its jar's connection as a crash would (`PtyHost::sever_jar`) and tells it
+nothing. The sever is what keeps the program: a Kill queued before it goes with
+the connection (`pty_host`'s
+`a_kill_queued_before_a_crash_goes_with_the_connection`). A host
 without a jar is still killed: its program can't outlive spyc's PTY. Setting
 `panic = "abort"` would leave the jars too, but loses the parser's recovery.
 A panic spyc outlives is no crash. A tab's start, or a `^a R`, that panics
@@ -2645,7 +2688,8 @@ thread of the spyc in a session's own jar
 and a restart on their worker
 (`a_start_that_panics_on_its_worker_leaves_no_program_running`,
 `a_restart_that_panics_on_its_worker_leaves_no_second_copy`, `tui.start`);
-`a_quit_ends_every_tabs_program` is the control.
+`a_quit_ends_every_tabs_program` is the control, with
+`tests/handover_faults/quit_tasks.rs` for the tasks and the capture.
 
 
 ## A snapshot is stored at the jar's offset
@@ -2922,17 +2966,23 @@ All persistent state lives under XDG paths (`$XDG_STATE_HOME` or
   an attacker can plant in a cloned repo takes part. Written at socket
   start, rewritten when a root moves, removed on cleanup; a crashed
   spyc's is swept at the next start.
-
-The debug log is the exception: `spyc_debug!` output goes to
-`/tmp/spyc-debug-<ts>.log` (timestamped per run, not under XDG) so
-a log can be attached to a bug report without digging in state dirs.
+- `jar-tokens/`, `jar-token-owners/` — each jar's token, and the process
+  table of the spyc that wrote it.
+- `jar-bin/` — the store of jar binaries.
+- `session-names/` — the name a session goes by since its `:name`.
+- `boot/` — the first boot time read in each boot, which starts count from.
+- `edits/` — editors' private copies of archive members.
+- `events/`, `stderr/`, `crash/` — the event logs, each run's own stderr,
+  and the crash reports.
+- `spyc-debug-<ts>.log` — `spyc_debug!` output, readable by its owner
+  alone; spyc prints its path at startup.
 
 Configuration lives at `~/.spycrc.toml` (user), `<cwd>/.spycrc.toml`
 (the repo's, wins) and `$XDG_CONFIG_HOME/spyc/projects/<label>.toml`
 (the user's for one project, matched by its `home` key, wins over
 both; `config::project_file`). All are watched for live reload.
-`spyc --print-config` emits a fully-commented default template
-suitable for `>` redirect.
+`spyc --print-config` prints a fully-commented default template,
+and never writes a file: a `>` onto an existing config would empty it.
 
 The repo's file is **untrusted** (spyc is routinely pointed at
 hostile content): its cosmetic/behavioural settings and plain
@@ -2950,8 +3000,8 @@ again. A malformed project list is a warning, not an error, because an
 error would skip the rest of the project file. A project file that can't
 load is skipped whole, with a warning: it merges into a copy of the config,
 kept only if all of it loads, so it can't take the user file with it or leave
-half of itself behind. `^R` reload re-reads the
-project file from the **startup** cwd, never the browsed directory, so
+half of itself behind. `^R` reload re-reads each
+open project's file from its **start directory**, never the browsed one, so
 browsing into a hostile tree can't load its rc.
 
 Startup runs a health check that validates inventory / marks /
@@ -3477,8 +3527,8 @@ dispatch entry. Every button rides the same pure fn via a `Gesture`:
   loop thread is a total freeze. `apply_clipboard_pastes` then routes it through
   `handle_paste`, so bracketed-paste gating is inherited and focus is read at
   *landing* time, not at click time.
-- **right** — `resolver.enter_leader()` plus a due-now `chord_hint_due`, so the
-  which-key popup appears without the keyboard path's debounce.
+- **right** — the menu of the object under the pointer (`menus.rs`); where there
+  is none, the leader's which-key popup, without the keyboard path's debounce.
 
 Middle and right are never forwarded to a child.
 
@@ -3701,11 +3751,42 @@ starts its agents fresh and takes none of that spyc's tab ids or scope claims,
 which still belong to its live agents. It starts the person's shell, but holds
 every other tab that isn't an agent's
 (`session_restore::shell_tab::CopyOf::holds`, #1997): a program that spyc still
-runs would otherwise run twice. A copy of a session saved on another machine
+runs would otherwise run twice. It also holds an agent's tab whose command gives
+the agent a prompt or runs it once, or may do so, since the original has sent
+that prompt already. A copy of a session saved on another machine
 also holds an agent whose command spyc didn't build (#1848). "Running" means
 the recorded pid is alive with the recorded start time: a crashed spyc's pid
 soon belongs to another process, and a pid alone would mark its manifest
 running forever.
+
+<!-- SPYC-TRAP: one-restore-adopts -->
+Two `spyc -r` that read one session whose spyc has gone would each take it as
+their own: both adopt its file and start every tab's program, and nothing says
+so (#1882). So a restore that would take a session saved here as its own first
+claims the record's generation, as a take-over does (`state::sessions::claim`:
+one `link(2)` wins), and the winner reads the record again
+(`session_restore::take::claimed`): one saved since is another spyc's while that
+spyc runs, or can't be told to have gone. One saved since by a spyc that has
+gone, as a quit saves it, is restored instead of the record read: its own jars
+asked, and claimed in its turn. What the picker read, and what its jars said,
+are then of an older session, whose tabs may be fewer; which jars its picker
+found there is kept, to name the programs ended since (#2380). The loser restores a copy
+(`Taken::Claimed`), which starts no tab's own program, and names the spyc that
+took the session. A claim stays while its spyc lives, so a restore
+that read the record before that spyc's first save of it is refused too; a
+restore that stops before it acts gives its claim up, and a claim whose spyc
+has gone is passed. A spyc's own claim never refuses it. A restore that leaves
+something of the session, a project whose directory has gone or a jar that
+doesn't answer, adopts nothing, and a later `spyc -r` may take the rest while
+it runs, so it gives its claim up too, but only once its own session is saved
+(`save_and_settle_claim`): that record tells a restore which read the session
+earlier what this one has. While it can't be saved, the claim stays. The
+winner of a claim reads every saved session once it has won
+(`less_what_others_have`) and leaves each jar that a running spyc's names to
+it, not even starting an agent afresh: what the jars said may be older than
+that spyc's restore, and a jar still starting says nothing. It ends as a
+`spyc -r` begun after that restore would. A tab without a jar goes by that
+restore's rules too: a program without one starts again beside the first.
 
 <!-- SPYC-TRAP: start-counts-from-a-kept-boot -->
 That start time is compared with one saved hours or a reboot earlier, so it

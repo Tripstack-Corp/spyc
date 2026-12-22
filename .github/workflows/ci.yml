@@ -6,7 +6,8 @@
 #   - push to main (merge)→ lint ∥ test ∥ package ∥ coverage
 #   - macOS lint and links → macos.yml, when they can change
 #   - macOS tests          → macos-test.yml, when Rust or a Cargo file changes
-#   - feature push, no PR → no CI (open the PR for feedback)
+#   - feature push, no PR → no CI: start it by hand on the branch
+#                           (`gh workflow run ci.yml --ref BRANCH`), or open the PR
 #
 # Toolchain is pinned by `rust-toolchain.toml` (rustup auto-installs and
 # selects it on the first cargo call, incl. the rustfmt/clippy components),
@@ -20,6 +21,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 # A newer push to the same PR/branch cancels the in-flight run.
 concurrency:

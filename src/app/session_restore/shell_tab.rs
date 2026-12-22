@@ -406,6 +406,28 @@ mod tests {
         ]);
     }
 
+    /// A quoted value is one word to a copy too, whatever it holds, and a
+    /// prompt behind any spelling of a resume is still a prompt, as a
+    /// conversation named with a blank may be.
+    #[test]
+    fn a_copy_of_a_session_running_here_reads_a_quoted_word_whole() {
+        for (command, here) in [
+            (r#"claude --allowedTools "Bash(git commit -c *)""#, false),
+            (r#"claude --disallowedTools "Bash(rm -r *)""#, false),
+            (r#"claude --append-system-prompt "-reply in French""#, false),
+            ("claude --resume=abc", false),
+            ("claude --resume=abc 'fix it'", true),
+            ("claude -rabc 'fix it'", true),
+            ("claude -cr abc 'fix it'", true),
+            ("claude --fork-session 'fix it'", true),
+            ("claude -r 'fix it'", true),
+            ("claude --resume 'fix it' --model opus", true),
+        ] {
+            let claude = serde_json::json!({"agent_kind": "claude"});
+            check_rows(&[(command, claude, here, true)]);
+        }
+    }
+
     /// An option of claude's that takes one value leaves a word after that a
     /// prompt. One that starts a cloud session holds the tab in every form,
     /// and so does a word after an option whose value is optional.

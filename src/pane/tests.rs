@@ -1089,7 +1089,7 @@ mod kitty_answer_tests {
         first.send_key(key('a')).unwrap();
         let wake: PaneWake = std::sync::Arc::new(|| {});
         let mut stand_in = Pane::standing_in(
-            crate::pane::jar::starting("taking it back", None, (24, 80)),
+            crate::pane::jar::starting_watched("taking it back", None, (24, 80)).0,
             true,
             (24, 80),
             wake,
