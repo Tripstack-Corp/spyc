@@ -1119,6 +1119,60 @@ fn a_held_tab_restarts_with_the_saved_env_and_zdotdir() {
     });
 }
 
+/// #1997: a copy of a session running here starts what it starts as any
+/// restore does, in the environment its project saved here, its `$SHELL`
+/// included, which a copy from another machine leaves out (#1848). `^a R` on
+/// a tab it held starts it in the project's environment as it is by then.
+#[test]
+fn a_copy_of_a_session_running_here_starts_its_tabs_in_the_projects_environment() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let there = saved_shell(&dir, &dir.join("ran-saved-shell"));
+        let (agent_saw, held_saw) = (dir.join("agent-env"), dir.join("held-env"));
+        let note = |seen: &std::path::Path| {
+            format!(
+                "printf \"%s|%s\\n\" \"$R1997_KEPT\" \"$SHELL\" > {s}.tmp; mv {s}.tmp {s}",
+                s = seen.display()
+            )
+        };
+        let bin = planted(
+            &dir.join("agent"),
+            "claude",
+            &dir.join("ran-claude"),
+            &format!("{}; exec tail -f /dev/null", note(&agent_saw)),
+        );
+        let mut claude = elsewhere::plain_tab(&bin.join("claude").display().to_string(), &dir);
+        claude.agent_kind = crate::state::sessions::AgentKind::Claude;
+        let held = elsewhere::plain_tab(&format!("sh -c '{}; exec cat'", note(&held_saw)), &dir);
+        let path = save_running_here(vec![claude, held]);
+        set_on_project(
+            &path,
+            "env",
+            serde_json::json!({ "R1997_KEPT": "kept", "SHELL": there }),
+        );
+        let mut app = copy_of_the_session_running_here(&dir, 2);
+        assert!(!unstarted(&mut app, 0), "the agent didn't start");
+        super::super::jar_start::eventually("the copy's claude to start", || agent_saw.exists());
+        assert_eq!(
+            std::fs::read_to_string(&agent_saw).expect("read what the agent saw"),
+            format!("kept|{there}\n"),
+            "the copy's agent didn't get the environment its project saved here"
+        );
+        assert!(unstarted(&mut app, 1), "premise: the copy held the command");
+        let project = app.state.active_project_mut();
+        project.env.set("R1997_KEPT", "later", false);
+        super::super::jar_start::tabs(&mut app).switch_to(1);
+        app.restart_active_tab();
+        super::super::jar_start::eventually("the held command to run", || held_saw.exists());
+        assert_eq!(
+            std::fs::read_to_string(&held_saw).expect("read what the held tab saw"),
+            format!("later|{there}\n"),
+            "^a R on a held tab didn't start it in the project's environment"
+        );
+    });
+}
+
 /// The owner's rulings of 2026-12-15 on #1848: a tab a copy started by
 /// itself keeps, at `^a R`, what its first start had. This machine's `$SHELL`
 /// runs it again, never the one the project saved with `:setenv -p`, and the

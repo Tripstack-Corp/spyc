@@ -48,6 +48,25 @@ pub fn save_before_a_restart(
     write(id, name, dir, tabs, Some(marks(true)))
 }
 
+/// The host [`save_here`]'s records name.
+pub const HERE: &str = "here-1997";
+
+/// Save session `id`, going by `name`, with one project at `dir` holding
+/// `tabs`, as a spyc on this process table saved it, on [`HERE`]: its pid
+/// ended until a test names another (#1997).
+pub fn save_here(id: u64, name: &str, dir: &Path, tabs: Vec<super::SavedTab>) -> PathBuf {
+    let here = crate::proc_group::table::here();
+    let boot = here.boot.expect("premise: this table reads");
+    let mut marks: Vec<(&'static str, serde_json::Value)> = vec![
+        ("process_host", HERE.into()),
+        ("process_boot", boot.to_string().into()),
+    ];
+    if let Some(pid_ns) = here.pid_ns {
+        marks.push(("process_pid_ns", pid_ns.into()));
+    }
+    write(id, name, dir, tabs, Some(marks))
+}
+
 /// Save session `id` as a 3.0 spyc before #1848 saved it, today's form
 /// with nothing of where it ran: one that ran until it went (its pid ended), or that
 /// `released` it to the spyc after it, as a handover does (no pid).
