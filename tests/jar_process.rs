@@ -51,6 +51,12 @@ fn first_validation_limit() -> (&'static str, &'static std::path::Path) {
     ("SPYC_JAR_STRETCH", std::path::Path::new(""))
 }
 
+/// The environment for a jar that keeps the parked validation's own limit,
+/// for a test of it.
+fn parked_validation_limit() -> (&'static str, &'static std::path::Path) {
+    ("SPYC_JAR_STRETCH", std::path::Path::new("validation"))
+}
+
 /// A start for a jar at `socket` running `argv` at 24×80, held for its
 /// first owner for `hold` milliseconds.
 fn start(socket: &std::path::Path, hold: Option<u64>, argv: &[&str]) -> spyc_jar::cli::Start {
