@@ -71,8 +71,9 @@ fn restart_fails(app: &mut App, dir: &Path) {
 /// Nothing started beside `first`, which runs on; `shown` says what did.
 fn still_one_copy(dir: &Path, first: i32, shown: &str) {
     let all = starts(dir);
-    let _started = Ends(all.clone());
     let now: Vec<i32> = all.iter().copied().filter(|p| runs(*p)).collect();
+    // The copies too many go with the test; `first` runs on for what comes next.
+    let _copies = Ends(all.iter().copied().filter(|p| *p != first).collect());
     assert_eq!(
         (all, now),
         (vec![first], vec![first]),
@@ -160,6 +161,7 @@ fn a_failed_tabs_save_names_its_program(state: SavedProgramState) {
         let _ends = Ends(vec![first]);
         saved.program_state = state;
         restore_fails(&mut app, dir.path(), &saved, first);
+        restart_fails(&mut app, dir.path());
         let again = saved_and_crashed(&mut app);
         let shown = restored(&mut app, dir.path(), &again, 1);
         still_one_copy(dir.path(), first, &shown);
