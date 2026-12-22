@@ -67,6 +67,7 @@ impl JarUpgrades {
     fn may_look(&self) -> bool {
         self.stopped.is_none()
             && self.in_flight.is_none()
+            && self.silent.values().all(|runs| *runs == Runs::Old)
     }
 }
 
@@ -267,7 +268,7 @@ impl App {
         let ups = &mut self.runtime.jar_upgrades;
         let late = ups.silent.remove(&id).is_some();
         match looked {
-            Looked::Current | Looked::Short(UpgradeAnswer::Ended) | Looked::Lost(_) => {
+            Looked::Current | Looked::Short(UpgradeAnswer::Ended) | Looked::Lost(Runs::Old) => {
                 ups.busy.remove(&id);
                 ups.settled.insert(id);
                 false
@@ -307,6 +308,10 @@ impl App {
                 ups.settled.insert(id.clone());
                 ups.silent.insert(id, runs);
                 self.say_silent(shown, runs);
+                true
+            }
+            Looked::Lost(Runs::New | Runs::Unknown) => {
+                self.stop_jar_upgrades(shown, "its connection was lost before it answered");
                 true
             }
             Looked::Short(UpgradeAnswer::Refused(why)) => {
@@ -412,8 +417,8 @@ fn look(
     if !matches!(looked, Looked::Silent(_)) {
         return looked;
     }
-    drop(waited);
-    looked
+    waited(looked);
+    read(signals.late_upgrade_answer())
 }
 
 #[cfg(test)]

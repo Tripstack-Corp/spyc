@@ -43,8 +43,12 @@ mod tests {
     use std::time::Duration;
 
     /// Ask `host`'s jar for an upgrade and have `jar` do `then` once it has
-    /// the request: what the wait for the answer came to.
-    fn asked(jar: FakeJar, host: &PtyHost, then: impl FnOnce(FakeJar)) -> UpgradeAnswer {
+    /// the request: what the wait for the answer came to, and what `then` gave.
+    fn asked<T>(
+        jar: FakeJar,
+        host: &PtyHost,
+        then: impl FnOnce(FakeJar) -> T,
+    ) -> (UpgradeAnswer, T) {
         let signals = host.jar_signals().expect("a jarred host's signals");
         let asking = std::thread::spawn(move || {
             signals.upgrade(Path::new("/nowhere/spyc-jar"), super::super::UPGRADE_WAIT)
@@ -56,28 +60,29 @@ mod tests {
                 Heard::Closed => panic!("the connection closed"),
             }
         }
-        then(jar);
-        asking.join().expect("the asker")
+        let done = then(jar);
+        (asking.join().expect("the asker"), done)
     }
 
     #[test]
     fn a_jar_that_goes_without_a_word_is_lost_and_one_whose_program_ended_is_not() {
         let (jar, host) = host_in_fake_jar(std::process::id());
-        assert_eq!(asked(jar, &host, FakeJar::vanish), UpgradeAnswer::Lost);
+        assert_eq!(asked(jar, &host, FakeJar::vanish).0, UpgradeAnswer::Lost);
         let (jar, host) = host_in_fake_jar(std::process::id());
         let exited = |mut jar: FakeJar| {
             jar.send(&Msg::Exited {
                 code: 0,
                 signaled: false,
             });
-            jar.vanish();
+            jar
         };
-        assert_eq!(asked(jar, &host, exited), UpgradeAnswer::Ended);
+        let (answer, _connected) = asked(jar, &host, exited);
+        assert_eq!(answer, UpgradeAnswer::Ended);
         let signals = host.jar_signals().expect("a jarred host's signals");
         assert_eq!(
-            signals.upgrade(Path::new("/nowhere/spyc-jar"), super::super::UPGRADE_WAIT),
+            signals.upgrade(Path::new("/nowhere/spyc-jar"), Duration::ZERO),
             UpgradeAnswer::Ended,
-            "a tab that had ended is asked nothing"
+            "a tab that had ended is asked nothing, its connection open still"
         );
     }
 
