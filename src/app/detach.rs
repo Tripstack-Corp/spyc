@@ -104,6 +104,8 @@ const NAME_TRIES: u8 = 8;
 mod upgrade;
 pub use upgrade::BinaryStamp;
 pub(super) use upgrade::cmd_upgrade;
+use upgrade::next_image;
+#[cfg(test)]
 use upgrade::upgrade_args;
 
 impl App {
@@ -526,13 +528,7 @@ impl App {
         if *in_place {
             // Between spycs: this image's MCP socket gone, the next's not yet bound.
             crate::pause::at("upgrade.exec");
-            let err = std::process::Command::new(exe)
-                .args(upgrade_args(spyc_jar::knobs::args_os().into_iter().skip(1)))
-                .env(
-                    crate::stderr_capture::UPGRADED_IN_PLACE,
-                    std::process::id().to_string(),
-                )
-                .exec();
+            let err = next_image(exe).exec();
             return Err(err).with_context(|| {
                 format!(
                     "run {}; {name}'s tabs run on in their jars: `spyc -r` takes them back",

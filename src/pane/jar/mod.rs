@@ -142,6 +142,8 @@ pub use take::{
     ASK_AGAIN_EVERY, ASK_AGAIN_FOR, NoJarToTake, NoToken, OtherSpyc, Owned, OwnedElsewhere,
     held_says, may_answer_later, owned, owned_elsewhere_now, take_back_found_ended, took_over_from,
 };
+#[cfg(test)]
+pub use take::{in_own_jar, own_spyc};
 pub use tokens::{
     give_back_all as give_back_tokens, known as token_known, take_notes as take_token_notes,
     take_over as take_over_token,

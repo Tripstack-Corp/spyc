@@ -199,7 +199,7 @@ pub(super) const OWNER_SPYC: &str = "owner_spyc";
 /// one host are two owners by their instance (owner ruling 77). The pid and
 /// the instance stay across an `:upgrade` in place, an `exec`, as a jar's
 /// lease on a connection that `exec` closed does until the jar sees it gone.
-pub(super) fn own_spyc() -> &'static str {
+pub fn own_spyc() -> &'static str {
     static OWN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     OWN.get_or_init(|| me().word())
 }
@@ -231,7 +231,7 @@ static OWN_INSTANCE: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
 
 /// This spyc runs in the session jar whose instance is `instance`, as that
 /// jar describes itself (`instance`, in hex): spyc's own from here.
-pub(super) fn in_own_jar(instance: &str) {
+pub fn in_own_jar(instance: &str) {
     match u64::from_str_radix(instance, 16) {
         Ok(read) if OWN_INSTANCE.set(read).is_ok() || OWN_INSTANCE.get() == Some(&read) => {}
         Ok(read) => crate::spyc_debug!(
