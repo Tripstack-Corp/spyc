@@ -875,3 +875,127 @@ fn pick(world: &World, d: &Spyc, number: u8, jars: &[PathBuf]) -> String {
     );
     squeezed(d.text().get(asked..).unwrap_or_default())
 }
+
+/// #2380 with #2225, owner ruling 92, the refuter's `r9_5`: a plain spyc
+/// (A) runs its session, with `two` projects (alpha, beta) or one, and a
+/// `-r` spyc's picker (D) marks its row `running`. A then crashes, and its
+/// jars read the close and have no owner. A spyc started then (C) offers
+/// them, and its `d` then `Y` end every program, or with `!all` every one
+/// but the last tab's, whose jar is stopped while C looks. D's pick asks the
+/// jars again, A having gone, and restores the session whole: it takes back
+/// the jar C didn't end, starts each ended tab again, once, and names each
+/// program C ended as ended after its jar was asked, not by this spyc.
+fn a_pick_of_a_running_row_names_what_ended_since(two: bool, all: bool) {
+    let _turn = Turn::take();
+    let world = World::new();
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let _ = std::process::Command::new(spyc)
+        .arg("--version")
+        .fork_output();
+    let (a, n) = plain(&world, spyc, ("ha", "alpha"), Runs::Tabs, None);
+    let want = if two { 2 * TABS } else { TABS };
+    if two {
+        let beta = world.project("beta");
+        a.type_keys(b" n\x15");
+        a.type_keys(format!("{}\r", beta.display()).as_bytes());
+        a.wait_drawn("beta-files.txt");
+    }
+    let _before = running(&world, &[(a.pid(), n + want - TABS)]);
+    let mut saved = None;
+    eventually(
+        "premise: A's session names every jar",
+        || {
+            saved = (world.saved().into_iter())
+                .find(|m| m.pid == Some(a.pid()) && m.jars.len() == want);
+            saved.is_some()
+        },
+        || a.tail(),
+    );
+    let saved = saved.expect("found above");
+    let jars = saved.jars.clone();
+    let (d, status, number) = spyc_r_row_in(&world, &saved.name, "hd");
+    assert!(
+        squeezed(&status).starts_with("running"),
+        "premise: the picker's row of A's session says running: {status:?}"
+    );
+    let mut a = a;
+    signal(a.pid(), rustix::process::Signal::KILL);
+    let _ = a.exit();
+    eventually(
+        "premise: every jar of the crashed session has no owner",
+        || jars.iter().all(|j| ownerless(j)),
+        String::new,
+    );
+    let kept: Vec<PathBuf> = if all {
+        Vec::new()
+    } else {
+        jars[jars.len() - 1..].to_vec()
+    };
+    let ended: Vec<PathBuf> = (jars.iter())
+        .filter(|j| !kept.contains(j))
+        .cloned()
+        .collect();
+    let programs: Vec<i32> = ended
+        .iter()
+        .map(|j| answered_pid(j, "program_pid"))
+        .collect();
+    let kept_programs: Vec<i32> = kept
+        .iter()
+        .map(|j| answered_pid(j, "program_pid"))
+        .collect();
+    let stopped = Stopped::jars(&kept);
+    let c = another_spyc(&world, "hc", "gamma");
+    ends_every_program(&world, &c, &ended, &programs);
+    drop(c);
+    drop(stopped);
+    let before = world.starts().len();
+    let _ = pick(&world, &d, number, &ended);
+    wait_owned(&world, &kept, d.pid());
+    for (j, p) in kept.iter().zip(&kept_programs) {
+        program_held(j, *p).unwrap_or_else(|why| panic!("D lost a jar C didn't end: {why}"));
+    }
+    let mut line = None;
+    eventually(
+        "D notes what its pick restored",
+        || {
+            line = (noted_by(&world, d.pid()).into_iter())
+                .find(|l| l.contains("restored") && !l.contains("being restored"));
+            line.is_some()
+        },
+        || d.tail(),
+    );
+    let said = squeezed(&line.expect("found above"));
+    let names = match (two, ended.len()) {
+        (false, 1) => "sh(inalpha)endedafteritsjarwasasked,notbythisspyc".to_owned(),
+        (false, _) => format!("sh(inalpha),sh(inalpha){ENDED}"),
+        (true, count) => format!("and{}more{ENDED}", count - 2),
+    };
+    assert!(
+        said.contains(&names),
+        "D's pick doesn't name the programs C ended after its picker asked their jars \
+         ({names}): {said}"
+    );
+    assert!(!said.contains("acopy"), "D's pick is a copy: {said}");
+    assert_eq!(
+        world.starts().len(),
+        before + ended.len(),
+        "D starts each ended tab again, once: {:?}",
+        world.starts()
+    );
+}
+
+#[test]
+fn a_pick_of_a_running_row_names_what_ended_since_one_project_all() {
+    a_pick_of_a_running_row_names_what_ended_since(false, true);
+}
+
+#[test]
+fn a_pick_of_a_running_row_names_what_ended_since_one_project_some() {
+    a_pick_of_a_running_row_names_what_ended_since(false, false);
+}
+
+#[test]
+fn a_pick_of_a_running_row_names_what_ended_since_two_projects_some() {
+    a_pick_of_a_running_row_names_what_ended_since(true, false);
+}
