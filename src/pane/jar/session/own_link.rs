@@ -203,6 +203,11 @@ impl Drop for StopSignals {
 /// So is one not reached, its socket missing or refusing, while its lock is
 /// held (#1982).
 pub(super) fn link(socket: &Path) -> anyhow::Result<OwnJar> {
+    link_while(socket, || false)
+}
+
+/// [`link`], `_its_jar` whether spyc's parent is still that jar.
+fn link_while(socket: &Path, _its_jar: impl Fn() -> bool) -> anyhow::Result<OwnJar> {
     use spyc_jar::lock::LockState;
     let alive = || spyc_jar::lock::state(socket) != LockState::Free;
     let (mut client, _) = loop {
@@ -448,6 +453,71 @@ mod tests {
             "a session jar whose socket refused, its lock held, wasn't waited for"
         );
         assert!(noticed, "a wait past the 20 s said nothing");
+    }
+
+    /// [`link_while`] to `socket` on a thread of its own, spyc's parent its
+    /// jar while `parent` says so: whether a terminal is attached, or the
+    /// link's error.
+    fn link_with_parent(
+        state: &Path,
+        socket: &Path,
+        parent: &Arc<AtomicBool>,
+    ) -> std::thread::JoinHandle<Result<bool, String>> {
+        let (state, socket) = (state.to_path_buf(), socket.to_path_buf());
+        let parent = Arc::clone(parent);
+        std::thread::spawn(move || {
+            let its_jar = || parent.load(Ordering::SeqCst);
+            crate::state::with_state_root(&state, || link_while(&socket, its_jar))
+                .map(|own| own.attached())
+                .map_err(|e| format!("{e:#}"))
+        })
+    }
+
+    /// #1982: a cleaner of the runtime directory took the session jar's
+    /// socket and its lock file both, so nothing there says whether the jar
+    /// runs. It does while it is spyc's parent, since it started spyc: the
+    /// link waits past the 20 s it once gave up at, and is made once the jar
+    /// has put both back.
+    #[test]
+    fn a_jar_whose_socket_and_lock_file_are_gone_is_waited_for_while_it_is_the_parent() {
+        let (state, _dir, sessions) = private_sessions();
+        let socket = sessions.join("BOTH_GONE.sock");
+        let parent = Arc::new(AtomicBool::new(true));
+        let link = link_with_parent(state.path(), &socket, &parent);
+        std::thread::sleep(PAST_ONE_LINK_WAIT);
+        let waiting = !link.is_finished();
+        let _lock = super::super::super::client_rule_tests::HeldLock::of(&socket);
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let (heard_tx, _heard) = std::sync::mpsc::channel();
+        let (_, go_rx) = std::sync::mpsc::channel();
+        let (_keep, keep_rx) = std::sync::mpsc::channel::<()>();
+        fake_own_jar(listener, heard_tx, go_rx, keep_rx);
+        crate::patience::until("the link to end", Duration::from_millis(50), || {
+            link.is_finished()
+        });
+        let linked = link.join().expect("the link's thread");
+        assert!(
+            linked.is_ok(),
+            "spyc's own jar, its files both gone, was given up on (still waiting past the hold: \
+             {waiting}): {linked:?}"
+        );
+    }
+
+    /// #1982: with neither file there, the wait lasts only while spyc's
+    /// parent is that jar: once it isn't, as when the jar ended, or for a
+    /// spyc started from the session's `$`, which has a shell for a parent,
+    /// the link is given up.
+    #[test]
+    fn a_jar_whose_files_are_gone_is_given_up_once_it_isnt_the_parent() {
+        let (state, _dir, sessions) = private_sessions();
+        let socket = sessions.join("NOT_PARENT.sock");
+        let parent = Arc::new(AtomicBool::new(false));
+        let link = link_with_parent(state.path(), &socket, &parent);
+        crate::patience::until("the link to end", Duration::from_millis(50), || {
+            link.is_finished()
+        });
+        let linked = link.join().expect("the link's thread");
+        assert!(linked.is_err(), "linked to a jar that isn't there");
     }
 
     /// #1923, the jar's end mid-wait, as the link sees it: a session jar
