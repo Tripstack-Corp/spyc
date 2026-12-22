@@ -460,10 +460,12 @@ your own, and the session ends. A tab outside a jar, still starting or already e
 detached, and `:attach tab` takes only a session with one project: `:attach project` brings
 the rest.
 
-`Q`, `ZZ` and `:q` quit as before, ending the session's tabs; while something would end, their
+`Q`, `ZZ` and `:q` quit as before, ending the session's tabs, its background tasks and a running
+`!` command. Each program is asked to end, then killed if it hasn't after a moment, and one still
+starting is waited for and ended too, which spyc says on the terminal. While something would end, their
 warning says that `^d` detaches and keeps everything running, when it would. `spyc shutdown` does the same
 from outside the session, attached or not: it picks the session as `spyc attach` does, lists
-the tabs that end with it and asks first (`-y` doesn't ask). Like `spyc attach`, it refuses to run
+the tabs and tasks that end with it and asks first (`-y` doesn't ask). Like `spyc attach`, it refuses to run
 from inside spyc, a pane or a shell spyc started; run it from a terminal outside spyc. The session is saved, so `spyc -r`
 can bring it back, its programs started afresh. `^D` detaches too: most
 terminals send it as `^d`. A session renamed with `:name` while it runs in its own jar

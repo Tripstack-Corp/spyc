@@ -1804,7 +1804,10 @@ setting alike: nothing decides what a build does by its version
 - **`spyc -r` takes captures and tasks back** (S2c,
   `src/app/jarred_tasks.rs`). A save records each capture or background
   task whose program runs in a jar and hasn't ended (the manifest's
-  `tasks`), and counts it as something to restore. A restore of a session
+  `tasks`), and counts it as something to restore. A quit saves before it
+  ends them, so that a crash part-way finds them listed, then takes each one
+  it ended out of the file (`sessions::forget_tasks`); one whose program may
+  run on stays. A restore of a session
   no other spyc runs reopens each as a background task, its jar taken back
   on a worker as a retake (`Spec::retaking`), so a jar that's gone ends the
   task saying so and nothing starts afresh; the output replays from the
@@ -2559,9 +2562,13 @@ matters most. Only a panic that ends spyc is a crash.
 spyc's release build unwinds on a panic rather than aborting (a pane parser's
 panic is caught and its parser rebuilt), so a panic on the UI thread drops the
 whole `App`, and with it every `PtyHost`. A host's drop asks its jar to kill
-the program, which a quit relies on for a task or a `!` capture it never
-shuts down; done as a panic unwinds, that would end every tab's program,
-where a `kill -9` of spyc leaves them all for `spyc -r`. So a jarred host
+the program; done as a panic unwinds, that would end every tab's program,
+where a `kill -9` of spyc leaves them all for `spyc -r`. A quit relies on no
+drop: `run_teardown` ends each tab's, task's and capture's program itself
+(`run::end_at_quit`, a terminate, a moment's grace, then a kill), one still
+starting once its start lands (`pane_starts::in_flight`,
+`capture_starts::at_quit`), and only then closes the jars' connections, after
+which a drop's Kill would reach no jar. So a jarred host
 dropped while a panic that ends spyc unwinds ends its jar's connection as a
 crash would (`PtyHost::sever_jar`) and tells it nothing. The sever is what
 keeps the program: a Kill queued before it goes with the connection
@@ -2626,7 +2633,8 @@ thread of the spyc in a session's own jar
 and a restart on their worker
 (`a_start_that_panics_on_its_worker_leaves_no_program_running`,
 `a_restart_that_panics_on_its_worker_leaves_no_second_copy`, `tui.start`);
-`a_quit_ends_every_tabs_program` is the control.
+`a_quit_ends_every_tabs_program` is the control, with
+`tests/handover_faults/quit_tasks.rs` for the tasks and the capture.
 
 
 ## A snapshot is stored at the jar's offset

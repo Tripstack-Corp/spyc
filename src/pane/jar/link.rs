@@ -879,6 +879,15 @@ impl Watch {
         self.tab.strong_count() > 0
     }
 
+    /// This watch, adding nothing to the stand-in's screen.
+    #[must_use]
+    pub fn unsaid(self) -> Self {
+        Self {
+            notes: mpsc::channel().0,
+            tab: self.tab,
+        }
+    }
+
     /// Whether `other` watches the same start: a stand-in's `Starting` is
     /// its start's identity, in memory only, so a landing lands only on the
     /// stand-in of the start that launched it (#1792).

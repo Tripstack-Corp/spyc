@@ -729,8 +729,8 @@ impl App {
         self.view.project_mut().pager = Some(PagerView::new_plain("session info", lines));
     }
 
-    /// Save the session and quit, ending its tabs: a confirmed quit, and
-    /// `spyc shutdown`, which has no terminal's directory to hand back.
+    /// Save the session and quit, ending its tabs and tasks: a confirmed
+    /// quit, and `spyc shutdown`, which has no terminal's directory to hand back.
     pub(super) fn end_session(&mut self) {
         self.remember_pager_position();
         self.save_session();
@@ -752,7 +752,7 @@ impl App {
                 .flash_info(format!("quit: {}", super::detach::MID_HANDOVER));
         }
         self.state
-            .note_event("quit: the session saved, its tabs ended");
+            .note_event("quit: the session saved, its tabs and tasks ended");
         self.end_session();
         self.write_cwd_file();
     }

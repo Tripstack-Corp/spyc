@@ -337,12 +337,8 @@ pub struct Adoption {
 
 /// A tab's stand-ins while its jar starts or is taken back: `note` on its
 /// screen, what's typed dropped, open until spyc replaces them. `socket` is a
-/// restored tab's jar, which a session saved meanwhile still records.
-pub fn starting(note: &str, socket: Option<&Path>, size: (u16, u16)) -> Jarred {
-    starting_watched(note, socket, size).0
-}
-
-/// [`starting`], and the [`Watch`] its worker sees it through.
+/// restored tab's jar, which a session saved meanwhile still records. The
+/// [`Watch`] is what its worker sees it through.
 pub fn starting_watched(note: &str, socket: Option<&Path>, size: (u16, u16)) -> (Jarred, Watch) {
     link::stand_in(as_screen(note).as_bytes(), socket, None, size)
 }

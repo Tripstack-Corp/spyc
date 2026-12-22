@@ -1,0 +1,171 @@
+//! A quit's end of the background tasks and the `!` capture (owner ruling
+//! 93): `:q`, and `spyc shutdown`, end each one's program as they end a
+//! tab's (`run::end_at_quit`). One whose jar is still starting, or being
+//! taken back, is on a stand-in, whose end tells the start it isn't wanted
+//! (`jar::Watch::wanted`): a start not yet past its jar's welcome gives up
+//! and ends that jar itself, and a take-back still waiting on its jar leaves
+//! it as it was. The teardown waits for each start to land, with no clock of
+//! its own, as it does for a tab's (`pane_starts::in_flight`), and ends
+//! what it started.
+//!
+//! What a quit ended then leaves the saved session, which was written before
+//! the teardown and lists it as running: a crash part-way through the
+//! teardown still finds it there, and so does a restore of one whose
+//! program may run on.
+
+use std::path::{Path, PathBuf};
+
+use crate::pane::jar::Lost;
+use crate::pane::pty_host::{ProgramEnd, PtyHost};
+
+use super::{App, CaptureStart, END_WAIT};
+
+impl App {
+    /// End every background task's program and the capture's, one still
+    /// starting once its start lands, and take what ended out of the saved
+    /// session.
+    pub(in crate::app) fn end_tasks_at_quit(&mut self) {
+        let mut ends = Vec::new();
+        let runtime = &mut self.runtime;
+        let tasks = (runtime.background_tasks.tasks.iter_mut()).map(|t| {
+            (
+                task_name(t.id, &shown(&t.cmd_display)),
+                t.jar_start,
+                &mut t.host,
+            )
+        });
+        let capture = (runtime.pending_capture.iter_mut()).map(|c| {
+            (
+                capture_name(&shown(&c.cmd_display)),
+                c.jar_start,
+                &mut c.host,
+            )
+        });
+        for (what, start, host) in tasks.chain(capture) {
+            if start.is_some() {
+                host.shutdown(END_WAIT);
+            } else {
+                ends.push(EndedAtQuit::by(what, host));
+            }
+        }
+        ends.extend(self.end_task_starts_in_flight());
+        for e in ends.iter().filter(|e| e.ran) {
+            self.state
+                .note_event(&format!("quit: {} ended — {}", e.what, e.how));
+        }
+        let gone: Vec<PathBuf> = ends.into_iter().filter_map(|e| e.gone).collect();
+        self.forget_ended_tasks(&gone);
+    }
+
+    /// End the program of every capture and task whose start was in flight at
+    /// the quit, once it lands, and send its jar what spyc queued for it.
+    fn end_task_starts_in_flight(&mut self) -> Vec<EndedAtQuit> {
+        let mut ends = Vec::new();
+        let mut landed = Vec::new();
+        let mut said = false;
+        loop {
+            for CaptureStart { id, host, .. } in self.runtime.capture_starts.drain() {
+                // One that failed started nothing, or took nothing back.
+                if let Ok(mut host) = host {
+                    let what = self.starting_name(id);
+                    ends.push(EndedAtQuit::by(what.clone(), &mut host));
+                    landed.push((what, host));
+                }
+            }
+            let left = self.runtime.capture_starts.awaited();
+            if left == 0 {
+                break;
+            }
+            if !said {
+                said = true;
+                eprintln!("spyc: waiting for {left} task(s) still starting, to end them…");
+                self.state.note_event(&format!(
+                    "quit: waiting for {left} task(s) still starting, to end them"
+                ));
+                self.flush_events();
+            }
+            self.runtime.capture_starts.wait_for_one();
+        }
+        let until = std::time::Instant::now() + crate::pane::jar::WRITE_STALL;
+        for (what, host) in &landed {
+            super::super::run::send_its_queue(what, host, until, &mut std::io::stderr());
+        }
+        ends
+    }
+
+    /// The capture or task that waits on the start `id`, as a line names it.
+    fn starting_name(&self, id: u64) -> String {
+        let runtime = &self.runtime;
+        let capture = (runtime.pending_capture.iter())
+            .find(|c| c.jar_start == Some(id))
+            .map(|c| capture_name(&shown(&c.cmd_display)));
+        let task = || {
+            (runtime.background_tasks.tasks.iter())
+                .find(|t| t.jar_start == Some(id))
+                .map(|t| task_name(t.id, &shown(&t.cmd_display)))
+        };
+        capture
+            .or_else(task)
+            .unwrap_or_else(|| "a closed capture".to_string())
+    }
+
+    /// Take the tasks whose jars are `gone` out of this session's file.
+    fn forget_ended_tasks(&self, gone: &[PathBuf]) {
+        let Some(id) = self.state.session_id else {
+            return;
+        };
+        if gone.is_empty() || self.session_out_of_hand() {
+            return;
+        }
+        if let Err(e) = crate::state::sessions::forget_tasks(id, gone) {
+            eprintln!("spyc: the saved session still lists the tasks this quit ended: {e:#}");
+        }
+    }
+}
+
+/// A program a quit ended.
+struct EndedAtQuit {
+    what: String,
+    how: String,
+    /// Whether it ran until the quit.
+    ran: bool,
+    /// Its jar, unless its program may run on there: the jar let spyc go,
+    /// or can't be reached, or no exit came.
+    gone: Option<PathBuf>,
+}
+
+impl EndedAtQuit {
+    /// End `host`'s program, `what` on the terminal, as a quit does.
+    fn by(what: String, host: &mut PtyHost) -> Self {
+        let ran = !host.closed;
+        super::super::run::end_at_quit(&what, host);
+        let end = host.exit_status.as_ref().map(ProgramEnd::of);
+        let may_run = matches!(
+            end,
+            None | Some(ProgramEnd::Lost(Lost::Held | Lost::Unreached))
+        );
+        Self {
+            what,
+            how: end.map_or_else(|| "no exit came".to_string(), |e| e.to_string()),
+            ran,
+            gone: host
+                .jar_socket()
+                .filter(|_| !may_run)
+                .map(Path::to_path_buf),
+        }
+    }
+}
+
+/// A command as the event log and the terminal name it, no assignment's
+/// value shown.
+fn shown(cmd: &str) -> String {
+    spyc_jar::clean::shown_name(&crate::shell::assignments::without_values(cmd))
+}
+
+fn task_name(id: u32, shown: &str) -> String {
+    format!("task #{id} ({shown})")
+}
+
+fn capture_name(shown: &str) -> String {
+    format!("the capture ({shown})")
+}
