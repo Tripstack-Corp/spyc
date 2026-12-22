@@ -137,14 +137,9 @@ fn saved_a_minute_ago(file: &Path) -> Vec<u8> {
     record
 }
 
-/// Quit spyc `s`, its programs running: it saves its session and ends them.
-/// Then wait until each program and jar in `world` has gone. A quit tells its
-/// jars to end and doesn't wait for them, so for a moment after it one still
-/// answers with no owner, and a restore then takes it back, its tab left
-/// `[exited signal 15]` as its program ends. These tests leave that window
-/// out.
-pub fn quit(world: &World, s: &mut Spyc) {
-    let jars: Vec<PathBuf> = (world.saved().into_iter()).flat_map(|m| m.jars).collect();
+/// Quit spyc `s`, its programs running, and wait for it to go: it saves its
+/// session and tells their jars to end them.
+fn asked_to_quit(s: &mut Spyc) {
     s.type_keys(b":q\r");
     eventually(
         "spyc asks whether to quit with its programs running",
@@ -153,6 +148,15 @@ pub fn quit(world: &World, s: &mut Spyc) {
     );
     s.type_keys(b"y");
     let _ = s.exit();
+}
+
+/// Quit spyc `s`, its programs running: it saves its session and ends them.
+/// Then wait until each program and jar in `world` has gone: a quit tells its
+/// jars to end and doesn't wait for them, and what a restore in that moment
+/// does is `a_restore_in_the_moment_of_a_quit_resumes_its_agent`'s.
+pub fn quit(world: &World, s: &mut Spyc) {
+    let jars: Vec<PathBuf> = (world.saved().into_iter()).flat_map(|m| m.jars).collect();
+    asked_to_quit(s);
     eventually(
         "the programs the quit ended have gone, and their jars",
         || {
@@ -161,6 +165,51 @@ pub fn quit(world: &World, s: &mut Spyc) {
         },
         || format!("{:?}; {:?}", world.starts(), world.jars()),
     );
+}
+
+/// #2480: a session restored in the moment of its quit, each jar told to end
+/// its program and still there with its exit, no owner having read it: a quit
+/// waits only so long for it. Each program starts again and the agent resumes
+/// its conversation, as in a tab whose jar has gone, never a tab left at
+/// `[exited signal 15]`. Each jar is held with the quit's exit taken for that
+/// spyc and not written to it, so no clock makes the moment.
+#[test]
+fn a_restore_in_the_moment_of_a_quit_resumes_its_agent() {
+    let _turn = Turn::take();
+    let world = World::pausing_at("exit-taken");
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let (mut owner, name, _file) = running(&world, true);
+    let jars: Vec<PathBuf> = (world.saved().into_iter()).flat_map(|m| m.jars).collect();
+    let _fifo = world.pause_fifo();
+    asked_to_quit(&mut owner);
+    eventually(
+        "premise: each jar is there with its program's exit, and no owner",
+        || {
+            jars.iter().all(|j| {
+                described(j, "exit").as_deref() == Some("signal 15")
+                    && described(j, "owner").is_some_and(|o| o.starts_with("none"))
+            })
+        },
+        || format!("{:?}; {:?}", world.starts(), world.jars()),
+    );
+    let (r, _, number) = spyc_r_row_in(&world, &name, "hz");
+    r.type_keys(&[number]);
+    eventually(
+        "each tab of the restore starts its program, or stands ended",
+        || world.starts().len() == 2 * TABS || r.text().contains("exited signal 15"),
+        || format!("started {:?}; {}", started(&world), r.tail()),
+    );
+    assert_eq!(
+        (
+            starts_of(&world, "program", false),
+            starts_of(&world, "codex", true)
+        ),
+        (2, 1),
+        "the restore left a tab at the exit its quit gave it: {:?}; {}",
+        started(&world),
+        r.tail()
+    );
+    no_check_fired(&world, "after the restore");
 }
 
 /// The tabs of the session spyc `s` saved, as its file has them: every tab it
