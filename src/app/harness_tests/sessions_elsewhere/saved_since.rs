@@ -133,3 +133,47 @@ fn a_session_saved_again_on_another_machine_is_restored_as_a_copy() {
         assert_eq!(now, theirs, "the other machine's save was rewritten");
     });
 }
+
+/// Session 1 as saved on this machine by a spyc that has gone, its project
+/// at `home`.
+fn saved_at(home: &std::path::Path) -> crate::state::sessions::Manifest {
+    let tabs = vec![elsewhere::plain_tab("cat", crate_root())];
+    elsewhere::save_here(1, "CLAIM_TEST", home, tabs);
+    (crate::state::sessions::load_manifests().into_iter())
+        .find(|m| m.id == 1)
+        .expect("premise: `-r` reads the session")
+}
+
+/// A restore that claims a session, then stops before it opens anything,
+/// gives its claim up: another spyc can take the session.
+#[test]
+fn a_restore_that_stops_leaves_no_claim() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let session = saved_at(&tmp.path().join("removed"));
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        let _ = app.restore_session(&session);
+        let said = app.flash_text().unwrap_or_default().to_owned();
+        assert!(
+            said.contains("session dir gone"),
+            "premise: the restore stopped: {said:?}"
+        );
+        assert_eq!(claims(), Vec::<String>::new(), "it kept its claim");
+    });
+}
+
+/// A copy of a session another spyc runs claims nothing: that session is
+/// not the copy's to keep from a later restore, once its spyc has gone.
+#[test]
+fn a_copy_of_a_running_session_claims_nothing() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let session = saved_at(crate_root());
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        let running = crate::state::sessions::Judged::running();
+        let _ = app.restore_session_judged(&session, &running);
+        assert!(restored(&app), "premise: the session was restored");
+        assert_ne!(app.state.session_id, Some(1), "premise: it is a copy");
+        assert_eq!(claims(), Vec::<String>::new(), "a copy claimed the session");
+    });
+}
