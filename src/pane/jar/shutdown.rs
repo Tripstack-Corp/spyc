@@ -1,9 +1,12 @@
 //! `spyc shutdown [NAME]`: end a session that runs in its own jar, as `:q`
 //! in it would, from outside it. The session is chosen as `spyc attach`
 //! chooses one. It names the tabs that end with it, the pane jars whose owner
-//! is the session's spyc, and asks first unless `-y`. The session's spyc is
-//! asked on its MCP socket (`spyc/shutdown`), and one too old to know the
-//! request says so rather than nothing. It saves the
+//! is the session's spyc, and the archives whose unwritten changes it would
+//! drop, which that spyc is asked for (`spyc/unwritten`), and asks first
+//! unless `-y`. The session's spyc is asked on its MCP socket
+//! (`spyc/shutdown`), and one too old to know the
+//! request says so rather than nothing. It drops the changes to the archives
+//! named here and keeps any other's (`app::archive::kept`). It saves the
 //! session and quits, ending its tabs. Its jar keeps the exit a while for an
 //! owner, so the wait is for the exit, not for the jar.
 //!
@@ -53,20 +56,23 @@ pub fn run(name: Option<&str>, yes: bool) -> anyhow::Result<()> {
     let pid = program_pid(&chosen.socket)
         .with_context(|| format!("{}'s jar names no spyc", chosen.name))?;
     let tabs = tabs_of(pid);
-    if !yes
-        && !confirmed(
-            &chosen,
-            &tabs,
-            &mut std::io::stdin().lock(),
-            &mut std::io::stderr(),
-        )?
-    {
+    let token = super::session::token_of(&chosen.socket)
+        .with_context(|| format!("no token kept for {}", chosen.name))?;
+    let unwritten = Unwritten::from(crate::mcp::ask_unwritten(pid, &token));
+    if yes {
+        eprint!("{}", unwritten.unsaid());
+    } else if !confirmed(
+        &chosen,
+        &tabs,
+        &unwritten,
+        &mut std::io::stdin().lock(),
+        &mut std::io::stderr(),
+    )? {
         eprintln!("spyc: {} runs on", chosen.name);
         return Ok(());
     }
-    let token = super::session::token_of(&chosen.socket)
-        .with_context(|| format!("no token kept for {}", chosen.name))?;
-    crate::mcp::ask_shutdown(pid, &token).with_context(|| format!("shut down {}", chosen.name))?;
+    crate::mcp::ask_shutdown(pid, &token, unwritten.named())
+        .with_context(|| format!("shut down {}", chosen.name))?;
     let until = Instant::now() + SHUTDOWN_WAIT;
     while socket_state(&chosen.socket) == SocketState::Live && !ended(&chosen.socket) {
         anyhow::ensure!(
@@ -78,17 +84,78 @@ pub fn run(name: Option<&str>, yes: bool) -> anyhow::Result<()> {
     }
     super::session::forget_token(&chosen.socket);
     eprintln!("spyc: {} has shut down", chosen.name);
+    if !unwritten.named().is_empty() {
+        eprint!(
+            "spyc: dropped the unwritten changes to:\n{}",
+            listed(unwritten.named())
+        );
+    }
     Ok(())
+}
+
+/// What the session's spyc said of its archives' unwritten changes.
+#[derive(Debug)]
+enum Unwritten {
+    /// The archives that have some, which the shutdown drops.
+    Named(Vec<String>),
+    /// It predates the question, and drops any there are.
+    CantSay,
+    /// It didn't say, and why: told of none to drop, it keeps any there are.
+    DidntSay(String),
+}
+
+impl From<anyhow::Result<Option<Vec<String>>>> for Unwritten {
+    fn from(answer: anyhow::Result<Option<Vec<String>>>) -> Self {
+        match answer {
+            Ok(Some(archives)) => Self::Named(archives),
+            Ok(None) => Self::CantSay,
+            Err(e) => Self::DidntSay(format!("{e:#}")),
+        }
+    }
+}
+
+impl Unwritten {
+    fn named(&self) -> &[String] {
+        match self {
+            Self::Named(archives) => archives,
+            Self::CantSay | Self::DidntSay(_) => &[],
+        }
+    }
+
+    /// What becomes of changes the session's spyc didn't name; empty when it
+    /// named what there is.
+    fn unsaid(&self) -> String {
+        match self {
+            Self::Named(_) => String::new(),
+            Self::CantSay => "spyc: its spyc is too old to say whether an archive has unwritten \
+                 changes; a shutdown drops any there are\n"
+                .into(),
+            Self::DidntSay(why) => format!(
+                "spyc: its spyc didn't say whether an archive has unwritten changes ({}); \
+                 any there are will be kept, and the next spyc you start says where\n",
+                spyc_jar::clean::seen(why)
+            ),
+        }
+    }
+}
+
+/// One line for each of `items`, indented, as text a terminal can be sent.
+fn listed(items: &[String]) -> String {
+    items
+        .iter()
+        .map(|item| format!("  {}\n", spyc_jar::clean::seen(item)))
+        .collect()
 }
 
 /// Say what ends with `session` and ask: no unless the answer starts with `y`.
 fn confirmed(
     session: &Running,
     tabs: &[String],
+    unwritten: &Unwritten,
     input: &mut impl BufRead,
     output: &mut impl Write,
 ) -> anyhow::Result<bool> {
-    write!(output, "{}", what_ends(session, tabs))?;
+    write!(output, "{}", what_ends(session, tabs, unwritten))?;
     write!(output, "Shut it down? [y/N] ")?;
     output.flush()?;
     let mut line = String::new();
@@ -97,7 +164,7 @@ fn confirmed(
 }
 
 /// The lines that name what a shutdown of `session` ends.
-fn what_ends(session: &Running, tabs: &[String]) -> String {
+fn what_ends(session: &Running, tabs: &[String], unwritten: &Unwritten) -> String {
     let count = match tabs.len() {
         1 => "1 tab".to_string(),
         n => format!("{n} tabs"),
@@ -111,6 +178,12 @@ fn what_ends(session: &Running, tabs: &[String]) -> String {
     }
     out.push_str(if tabs.is_empty() { ".\n" } else { ":\n" });
     out.extend(tabs.iter().map(|tab| format!("  {tab}\n")));
+    if !unwritten.named().is_empty() {
+        out.push_str("It drops the unwritten changes to:\n");
+        out.push_str(&listed(unwritten.named()));
+        out.push_str("(`:archive write` in it writes them)\n");
+    }
+    out.push_str(&unwritten.unsaid());
     out
 }
 
@@ -180,6 +253,7 @@ mod tests {
         confirmed(
             &session(None),
             &[],
+            &Unwritten::Named(Vec::new()),
             &mut std::io::Cursor::new(text),
             &mut out,
         )
@@ -198,16 +272,43 @@ mod tests {
     #[test]
     fn it_names_each_tab_and_a_terminal_still_attached() {
         let tabs = ["claude  in spyc".to_string(), "zsh".to_string()];
-        let said = what_ends(&session(Some(42)), &tabs);
+        let nothing = Unwritten::Named(Vec::new());
+        let said = what_ends(&session(Some(42)), &tabs, &nothing);
         assert_eq!(
             said,
             "spyc: shutting down CORIANDER_CLOVE ends its spyc and 2 tabs, \
              and leaves the terminal attached to it:\n  claude  in spyc\n  zsh\n"
         );
         assert_eq!(
-            what_ends(&session(None), &[]),
+            what_ends(&session(None), &[], &nothing),
             "spyc: shutting down CORIANDER_CLOVE ends its spyc and 0 tabs.\n"
         );
+    }
+
+    /// #2464: the question names each archive whose unwritten changes go; and
+    /// when the session's spyc didn't name them, it says which way they go: an
+    /// older spyc drops them, and one that didn't answer keeps them.
+    #[test]
+    fn it_says_what_becomes_of_unwritten_archive_changes() {
+        let named = Unwritten::from(Ok(Some(vec![
+            "/w/pkg.zip".to_string(),
+            "/w/\u{1b}[2Jlogs.tar".to_string(),
+        ])));
+        let said = what_ends(&session(None), &[], &named);
+        assert!(
+            said.contains("It drops the unwritten changes to:\n  /w/pkg.zip\n"),
+            "{said}"
+        );
+        assert!(!said.contains('\u{1b}'), "a path reached the terminal raw");
+        let old = Unwritten::from(Ok(None));
+        assert!(what_ends(&session(None), &[], &old).contains("drops any there are"));
+        let silent = Unwritten::from(Err(anyhow::anyhow!("no answer")));
+        let said = what_ends(&session(None), &[], &silent);
+        assert!(
+            said.contains("no answer") && said.contains("will be kept"),
+            "{said}"
+        );
+        assert!(old.named().is_empty() && silent.named().is_empty());
     }
 
     #[test]

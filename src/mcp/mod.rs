@@ -148,8 +148,9 @@ pub fn ask_upgrade(pid: u32, token: &[u8], wait: std::time::Duration) -> anyhow:
     Ok(())
 }
 
-/// How long `spyc attach` waits for a spyc's answer to an upgrade: past the
-/// socket thread's own waits for its loop, on the token and on the upgrade.
+/// How long `spyc attach` waits for a spyc's answer to an upgrade, and
+/// `spyc shutdown` for the archives with unwritten changes: past the socket
+/// thread's own waits for its loop, on the token and on the request.
 pub const UPGRADE_ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// A control request's parameters: the session's `token`, which its spyc
@@ -158,13 +159,39 @@ fn control_params(token: &[u8]) -> serde_json::Value {
     serde_json::json!({ "token": String::from_utf8_lossy(token) })
 }
 
-/// Have the spyc of `pid` save its session and quit, ending its tabs, as
-/// `:q` would (`spyc shutdown`), with the session's `token`.
-pub fn ask_shutdown(pid: i32, token: &[u8]) -> anyhow::Result<()> {
+/// The archives with unwritten changes in the spyc of `pid`, for
+/// `spyc shutdown`'s question, with the session's `token`. `Ok(None)` from a
+/// spyc that predates the question; an error says why it didn't answer.
+pub fn ask_unwritten(pid: i32, token: &[u8]) -> anyhow::Result<Option<Vec<String>>> {
     use anyhow::Context as _;
     let pid = u32::try_from(pid).context("a spyc's pid is positive")?;
     let sock = socket_path_for(pid).context("no state directory for spyc's socket")?;
-    request_shutdown(&sock, token)
+    let params = control_params(token);
+    let reply = request_within(
+        &sock,
+        protocol::UNWRITTEN_METHOD,
+        &params,
+        UPGRADE_ANSWER_WAIT,
+    )?;
+    if reply["error"]["code"] == -32601 {
+        return Ok(None);
+    }
+    if let Some(why) = reply["error"]["message"].as_str() {
+        anyhow::bail!("{why}");
+    }
+    let archives = &reply["result"]["archives"];
+    anyhow::ensure!(archives.is_array(), "its answer names no archives: {reply}");
+    Ok(Some(protocol::strings(archives)))
+}
+
+/// Have the spyc of `pid` save its session and quit, ending its tabs, as
+/// `:q` would (`spyc shutdown`), with the session's `token`, dropping the
+/// unwritten changes to the archives `drop` and no others.
+pub fn ask_shutdown(pid: i32, token: &[u8], drop: &[String]) -> anyhow::Result<()> {
+    use anyhow::Context as _;
+    let pid = u32::try_from(pid).context("a spyc's pid is positive")?;
+    let sock = socket_path_for(pid).context("no state directory for spyc's socket")?;
+    request_shutdown(&sock, token, drop)
 }
 
 /// How long `spyc shutdown` and `spyc attach` wait for a spyc's answer: the
@@ -366,10 +393,12 @@ impl std::fmt::Display for NoAnswer {
     }
 }
 
-/// Ask the spyc at `sock` to shut down, with the session's `token`, and read
-/// its answer.
-fn request_shutdown(sock: &Path, token: &[u8]) -> anyhow::Result<()> {
-    let reply = request(sock, protocol::SHUTDOWN_METHOD, &control_params(token))?;
+/// Ask the spyc at `sock` to shut down, with the session's `token`, dropping
+/// the unwritten changes to `drop`, and read its answer.
+fn request_shutdown(sock: &Path, token: &[u8], drop: &[String]) -> anyhow::Result<()> {
+    let mut params = control_params(token);
+    params["drop"] = serde_json::json!(drop);
+    let reply = request(sock, protocol::SHUTDOWN_METHOD, &params)?;
     if reply["error"]["code"] == -32601 {
         anyhow::bail!(
             "its spyc predates `spyc shutdown`: attach to it and `:q`, or have it `:upgrade` first"

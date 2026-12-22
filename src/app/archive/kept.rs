@@ -72,6 +72,23 @@ impl App {
         self.runtime.unwritten.agreed = std::mem::take(&mut self.runtime.unwritten.named);
     }
 
+    /// The archives with unwritten changes, for `spyc shutdown`'s question to
+    /// name.
+    pub(in crate::app) fn unwritten_named(&mut self) -> Vec<String> {
+        self.scan_archive_edits();
+        let dirty = self.dirty_mounts();
+        dirty.iter().map(|a| a.display().to_string()).collect()
+    }
+
+    /// `spyc shutdown` ends the session, its user having let go the unwritten
+    /// changes to `drop`, archives as [`Self::unwritten_named`] names them.
+    pub(in crate::app) fn let_go_of(&mut self, drop: &[String]) {
+        self.runtime.unwritten.agreed = (self.state.mounts.iter())
+            .map(|m| m.archive().to_path_buf())
+            .filter(|a| drop.contains(&a.display().to_string()))
+            .collect();
+    }
+
     /// spyc stays after all: a later end drops nothing on this yes.
     pub(in crate::app) fn withdraw_agreement(&mut self) {
         self.runtime.unwritten.agreed.clear();

@@ -344,7 +344,7 @@ fn a_shutdown_is_answered_and_an_old_spyc_says_it_cannot() {
             let mut writer = stream;
             std::io::Write::write_all(&mut writer, &output).unwrap();
         });
-        let answered = super::super::request_shutdown(&sock, token);
+        let answered = super::super::request_shutdown(&sock, token, &[]);
         server.join().unwrap();
         answered
     };
@@ -376,14 +376,14 @@ fn a_shutdown_is_answered_and_an_old_spyc_says_it_cannot() {
     );
     let got = heard_until_now();
     assert!(
-        !got.iter().any(|c| c == "Shutdown"),
+        !got.iter().any(|c| c.starts_with("Shutdown")),
         "told with no jar's word: {got:?}"
     );
     let refused = serve_once(false, b"nope").unwrap_err();
     assert!(format!("{refused:#}").contains("token"), "{refused:#}");
     let got = heard_until_now();
     assert!(
-        !got.iter().any(|c| c == "Shutdown"),
+        !got.iter().any(|c| c.starts_with("Shutdown")),
         "told without the token: {got:?}"
     );
     let old = serve_once(true, b"tok").unwrap_err();

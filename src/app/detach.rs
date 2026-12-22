@@ -884,7 +884,8 @@ impl App {
     }
 
     /// What another spyc asks of this session's on its MCP socket through the
-    /// loop: `spyc/holds`, and whether a control request may be acted on.
+    /// loop: `spyc/holds`, whether a control request may be acted on,
+    /// `spyc/unwritten` and `spyc/upgrade`.
     /// The socket thread answers `spyc/behind` itself (`mcp::publish_behind`).
     pub(super) fn answer_attach(
         &mut self,
@@ -900,7 +901,11 @@ impl App {
             McpCommand::HoldsJars { sockets } => McpResponse::Ok {
                 message: serde_json::json!({ "holds": self.holds_jars(&sockets) }).to_string(),
             },
-            _ => unreachable!("answer_attach is given only spyc/holds and authorizations"),
+            McpCommand::UnwrittenArchives => McpResponse::Ok {
+                message: serde_json::json!({ "archives": self.unwritten_named() }).to_string(),
+            },
+            McpCommand::Upgrade => self.accept_upgrade(),
+            _ => unreachable!("answer_attach is given only what another spyc asks"),
         }
     }
 
@@ -1519,7 +1524,7 @@ mod tests {
                 .collect();
             assert_eq!(pids, [None], "the session was saved as this spyc's");
 
-            let shut = app.execute_mcp_command(McpCommand::Shutdown);
+            let shut = app.execute_mcp_command(McpCommand::Shutdown { drop: Vec::new() });
             assert!(matches!(shut, McpResponse::Error { .. }), "{shut:?}");
             assert!(!app.state.should_quit, "spyc shutdown ended the session");
             let given = app.execute_mcp_command(McpCommand::Release {

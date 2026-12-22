@@ -14,7 +14,9 @@ use commands::{
     create_worktree_command, register_scope_command, report_status_command,
     wait_for_scope_clear_command,
 };
-pub(super) use control::{LOOP_DIDNT_ANSWER, RELEASE_METHOD, SHUTDOWN_METHOD, UPGRADE_METHOD};
+pub(super) use control::{
+    LOOP_DIDNT_ANSWER, RELEASE_METHOD, SHUTDOWN_METHOD, UNWRITTEN_METHOD, UPGRADE_METHOD, strings,
+};
 
 use super::deadline::{READ_TOOL_TIMEOUT, REPLY_BUDGETS_META, published_budgets, reply_budget};
 use super::framing::{send_error, send_file_bytes, send_result, send_tool_error, send_tool_result};
@@ -357,7 +359,7 @@ pub(super) fn dispatch_for(
             Some(answer) => send_result(w, &id, answer),
             None => send_error(w, id, -32000, "spyc didn't say which it holds"),
         },
-        RELEASE_METHOD | SHUTDOWN_METHOD | UPGRADE_METHOD => {
+        RELEASE_METHOD | SHUTDOWN_METHOD | UNWRITTEN_METHOD | UPGRADE_METHOD => {
             let conn = (caller.socket.as_ref()).and_then(|s| s.try_clone().ok());
             control::request(w, &id, method, &parsed["params"], cmd_tx, conn)
         }
@@ -926,6 +928,7 @@ mod tests {
             HOLDS_METHOD,
             RELEASE_METHOD,
             SHUTDOWN_METHOD,
+            UNWRITTEN_METHOD,
             UPGRADE_METHOD,
             HOSTILE,
         ];

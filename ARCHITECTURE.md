@@ -1213,7 +1213,8 @@ running session. A session no file speaks for keeps its token.
 Every process of the user reaches spyc's MCP socket, a hosted agent's shell
 included, and three of its methods act on the whole session: `spyc/shutdown`
 ends spyc and every tab, `spyc/release` lets the session go, and
-`spyc/upgrade` hands spyc over to a newer install. Each carries
+`spyc/upgrade` hands spyc over to a newer install. Each, and the
+`spyc/unwritten` that `spyc shutdown` asks before its question, carries
 `params.token`, and the socket thread asks the loop (`McpCommand::Authorize`)
 before it acts: a spyc in no session jar of its own takes none, and the loop
 names its session jar, which the socket thread then asks, as a reader with
@@ -3624,7 +3625,9 @@ read of the same archive starting at once gets a fresh tree at its path.
 They live in this process and its staging trees, and no saved session carries a
 mount, so whatever ends spyc or hands its session over would drop them. `:q`,
 `Q`, a plain spyc's `^d` and `:upgrade` ask first; `spyc/upgrade` and
-`spyc/release` are refused, since nobody need be at the terminal. A yes lets go
+`spyc/release` are refused, since nobody need be at the terminal. `spyc shutdown`
+asks at its own: the session's spyc names the archives (`spyc/unwritten`), and
+the shutdown carries back the names its user let go. A yes lets go
 the archives its question named and no others: the staging trees are looked at
 once more as they are cleared, and an archive changed since moves to
 `archives/unwritten-*`, a name no spyc's sweep of dead processes' trees reads as

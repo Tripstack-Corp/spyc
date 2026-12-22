@@ -78,7 +78,7 @@ fn a_shutdown_with_a_refused_token_never_reaches_the_loop() {
     let msg = json!({"jsonrpc":"2.0", "id":1, "method":"spyc/shutdown", "params":{"token":"nope"}});
     let got = heard_for(&msg);
     assert!(
-        !got.iter().any(|c| c == "Shutdown"),
+        !got.iter().any(|c| c.starts_with("Shutdown")),
         "told to shut down: {got:?}"
     );
 }
@@ -244,7 +244,7 @@ fn a_token_the_jar_refuses_is_refused_and_the_loop_told() {
     });
     assert!(reply.get("error").is_some(), "{reply}");
     let heard: Vec<String> = told.try_iter().collect();
-    assert!(!heard.iter().any(|c| c == "Shutdown"), "{heard:?}");
+    assert!(!heard.iter().any(|c| c.starts_with("Shutdown")), "{heard:?}");
     assert!(
         heard.iter().any(|c| c.contains("refused: Some")),
         "the loop wasn't told: {heard:?}"
