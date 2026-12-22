@@ -106,6 +106,10 @@ pub struct Judged {
     /// by its name that didn't answer is here with every jar it names: its
     /// spyc may be taking them (#2225).
     pub unanswered: HashSet<PathBuf>,
+    /// The jars it names that answered with no owner: no spyc's as they
+    /// were asked, so another may end one before a restore acts on this
+    /// (#2380).
+    pub answered: HashSet<PathBuf>,
 }
 
 impl Judged {
@@ -547,6 +551,9 @@ impl Manifest {
                 }
                 Owned::Unanswered => {
                     judged.unanswered.insert(socket.to_path_buf());
+                }
+                Owned::Nobody => {
+                    judged.answered.insert(socket.to_path_buf());
                 }
                 Owned::NotByAnother => {}
             }
