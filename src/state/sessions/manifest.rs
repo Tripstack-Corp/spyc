@@ -113,9 +113,31 @@ pub struct Judged {
     /// process table shows gone (#2225): no spyc's as they were asked, so
     /// another may end one before a restore acts on this (#2380).
     pub answered: HashSet<PathBuf>,
+    /// The jars it names that a live process other than this spyc owns and
+    /// no running spyc's saved session names: on their way to another
+    /// spyc, so they hold the session (`Taken::JarsHeld`).
+    pub on_its_way: HashSet<PathBuf>,
 }
 
 impl Judged {
+    /// The jars of `manifest` this verdict found there as it was given: held,
+    /// on their way, unanswered or answered. One given without asking them,
+    /// as the session's spyc or its session jar's spyc runs, found them all
+    /// that spyc's: one that ended before was gone from the file the picker
+    /// read, or that spyc has saved since, and a restore of a session saved
+    /// since it was read is a copy (#1882). A jar found gone isn't here.
+    pub fn asked(&self, manifest: &Manifest) -> HashSet<PathBuf> {
+        if matches!(self.taken, Some(Taken::Running | Taken::SessionJar)) {
+            return manifest.jar_sockets().map(Path::to_path_buf).collect();
+        }
+        (self.held.iter())
+            .chain(&self.on_its_way)
+            .chain(&self.unanswered)
+            .chain(&self.answered)
+            .cloned()
+            .collect()
+    }
+
     /// A session whose spyc runs.
     pub fn running() -> Self {
         Self {
@@ -550,6 +572,8 @@ impl Manifest {
                     on_its_way |= !taken;
                     if taken {
                         judged.held.insert(socket.to_path_buf());
+                    } else {
+                        judged.on_its_way.insert(socket.to_path_buf());
                     }
                 }
                 Owned::Unanswered => {

@@ -4,10 +4,10 @@
 //!
 //! A `spyc -r` pick acts on what its picker asked as it opened, and another
 //! spyc may have ended a jar that was silent then, or that answered with no
-//! owner or naming a spyc that has gone (#2225): a listing in an open
-//! picker is not a claim (#2380, owner ruling 92). The restore looks at each
-//! such jar again first
-//! ([`ended_since_asked`]); one gone is neither kept for a later restore nor
+//! owner or naming a spyc that has gone (#2225), or that another spyc held
+//! as the picker asked, before a pick asked again: a listing in an open
+//! picker is not a claim (#2380, owner ruling 92). The restore looks at
+//! each such jar again first ([`ended_since_asked`]); one gone is neither kept for a later restore nor
 //! said to be, its tab is restored as one whose jar has gone, and the flash
 //! says its program ended after its jar was asked, not by this spyc, naming
 //! it as the offer of jars no spyc owns names it. A jar with no owner also
@@ -15,7 +15,8 @@
 //! doesn't say which ended it. One already gone when asked is a crash's, and
 //! said as nothing.
 
-use std::path::Path;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
 use super::RestoreOutcome;
 use crate::app::App;
@@ -23,19 +24,27 @@ use crate::state::sessions::{Judged, Manifest, SavedProject, SavedTab, Taken};
 
 /// What `judged` said of `manifest`'s jars, without the tabs' and tasks'
 /// jars that didn't answer then, or answered with no owner or naming a gone
-/// spyc (`Judged::answered`), and have gone since, by the evidence a judge takes as gone (`place::socket_state`: a
-/// free lock, or no socket and no lock held; never a refused connection,
-/// SPYC-TRAP `jar-gone-on-evidence`), with how each is named. A copy of a
-/// session another spyc has keeps no jar, so nothing is looked at.
-pub(super) fn ended_since_asked(manifest: &Manifest, judged: &Judged) -> (Judged, Vec<String>) {
+/// spyc (`Judged::answered`), and have gone since, by the evidence a judge
+/// takes as gone (`place::socket_state`: a free lock, or no socket and no
+/// lock held; never a refused connection, SPYC-TRAP `jar-gone-on-evidence`),
+/// with how each is named. So are those `asked_first` names, the jars a
+/// picker found there before a pick asked again (`Judged::asked`, #2225):
+/// held back then, and gone by the pick. A copy of a session another spyc
+/// has keeps no jar, so nothing is looked at.
+pub(super) fn ended_since_asked(
+    manifest: &Manifest,
+    judged: &Judged,
+    asked_first: &HashSet<PathBuf>,
+) -> (Judged, Vec<String>) {
     use crate::pane::jar::place::{SocketState, socket_state};
-    if judged.taken.is_some() || (judged.unanswered.is_empty() && judged.answered.is_empty()) {
+    let asked = |s: &Path| {
+        judged.unanswered.contains(s) || judged.answered.contains(s) || asked_first.contains(s)
+    };
+    if judged.taken.is_some() {
         return (judged.clone(), Vec::new());
     }
-    let gone = |s: &Path| {
-        (judged.unanswered.contains(s) || judged.answered.contains(s))
-            && matches!(socket_state(s), SocketState::Stale | SocketState::Missing)
-    };
+    let gone =
+        |s: &Path| asked(s) && matches!(socket_state(s), SocketState::Stale | SocketState::Missing);
     let mut ended = Vec::new();
     let mut names = Vec::new();
     for project in &manifest.projects {
@@ -239,7 +248,7 @@ mod tests {
             unanswered: [gone, live.clone()].into_iter().collect(),
             ..Judged::default()
         };
-        let (now, ended) = ended_since_asked(&manifest, &judged);
+        let (now, ended) = ended_since_asked(&manifest, &judged, &HashSet::new());
         assert_eq!(ended, vec!["sh (in alpha)".to_owned()]);
         assert_eq!(now.unanswered, std::iter::once(live).collect());
     }
@@ -272,8 +281,49 @@ mod tests {
             answered: [gone, live.clone()].into_iter().collect(),
             ..Judged::default()
         };
-        let (now, ended) = ended_since_asked(&manifest, &judged);
+        let (now, ended) = ended_since_asked(&manifest, &judged, &HashSet::new());
         assert_eq!(ended, vec!["sh (in alpha)".to_owned()]);
         assert_eq!(now.answered, std::iter::once(live).collect());
+    }
+
+    /// #2380 with #2225, owner ruling 92: a picker found a session's jars
+    /// held by its running spyc, and the pick, that spyc having gone, asked
+    /// them again. A jar the picker found there and gone by the pick, in no
+    /// set of the second ask, ended after it was asked, and is named so. One
+    /// the picker didn't find there isn't named.
+    #[test]
+    fn a_jar_a_held_back_picker_found_and_gone_by_the_pick_is_named_ended() {
+        let dir = tempfile::tempdir().expect("a directory for the jars");
+        let gone = dir.path().join("gone.sock");
+        let live = dir.path().join("live.sock");
+        let crashed = dir.path().join("crashed.sock");
+        let _listening = std::os::unix::net::UnixListener::bind(&live).expect("bind a jar");
+        let tab = |socket: &Path, label: &str| -> SavedTab {
+            serde_json::from_value(serde_json::json!({
+                "command": "sh", "label": label, "cwd": "/", "jar_socket": socket
+            }))
+            .unwrap()
+        };
+        let manifest = Manifest::one_project(
+            1,
+            0,
+            "SAGE",
+            "/work/alpha",
+            vec![tab(&gone, "sh"), tab(&live, "make"), tab(&crashed, "vi")],
+        );
+        let running = Judged::running().asked(&manifest);
+        assert_eq!(
+            running,
+            [gone.clone(), live.clone(), crashed].into_iter().collect(),
+            "a picker that found the session's spyc running found every jar it names"
+        );
+        let held = Judged {
+            taken: Some(Taken::JarsHeld),
+            held: std::iter::once(gone).collect(),
+            on_its_way: std::iter::once(live).collect(),
+            ..Judged::default()
+        };
+        let (_, ended) = ended_since_asked(&manifest, &Judged::default(), &held.asked(&manifest));
+        assert_eq!(ended, vec!["sh (in alpha)".to_owned()]);
     }
 }

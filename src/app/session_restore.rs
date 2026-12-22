@@ -246,14 +246,17 @@ impl App {
     /// take-over ask them off the loop, through [`Self::restore_session_judged`].
     pub fn restore_session(&mut self, manifest: &Manifest) -> Vec<Effect> {
         let judged = manifest.judge();
-        self.restore_session_judged(manifest, &judged)
+        self.restore_session_judged(manifest, &judged, &std::collections::HashSet::new())
     }
 
-    /// [`Self::restore_session`], with what `manifest`'s jars said.
+    /// [`Self::restore_session`], with what `manifest`'s jars said, and the
+    /// jars a picker found there before its pick asked again, `asked_first`
+    /// ([`flash::ended_since_asked`]).
     pub(super) fn restore_session_judged(
         &mut self,
         manifest: &Manifest,
         judged: &crate::state::sessions::Judged,
+        asked_first: &std::collections::HashSet<std::path::PathBuf>,
     ) -> Vec<Effect> {
         // A test holds a restore here, its session read, while another spyc
         // restores the same session (#1882).
@@ -267,7 +270,7 @@ impl App {
         let running = manifest.saved_elsewhere() || judged.taken.is_some();
         // A jar that didn't answer when asked and has gone since was ended
         // elsewhere: it isn't kept, and the restore says so (#2380).
-        let (judged, ended) = flash::ended_since_asked(manifest, judged);
+        let (judged, ended) = flash::ended_since_asked(manifest, judged, asked_first);
         let judged = &judged;
         // What a running spyc's session names and that spyc holds, which a
         // handover gave it before this session's spyc died, stays its own;

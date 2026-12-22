@@ -612,4 +612,57 @@ mod checks {
              owner, so its program, ended before the pick, goes unnamed: {judged:?}"
         );
     }
+
+    /// #2380 with #2225, the refuter's pid reused before the picker: a jar
+    /// naming, as its owner, a spyc whose pid another live process now has
+    /// holds its session back as on its way to that process. The judge
+    /// counts it among the jars it found there (`Judged::asked`), so a pick
+    /// that asks again and finds it ended since names its program.
+    #[test]
+    fn a_jar_naming_a_live_other_process_is_among_the_jars_a_picker_found() {
+        use crate::fork_lock::Fork;
+        use crate::state::sessions::{Around, Manifest, SavedTab, Taken};
+        let mut other = std::process::Command::new("sleep")
+            .arg("60")
+            .fork_spawn()
+            .expect("spawn sleep");
+        let (_, host) = pid_and_host();
+        let word = format!("{}#00000000000000b6@{host}", other.id());
+        let fields = since_2182(&[
+            ("owner", "connected"),
+            ("owner_pid", "1"),
+            ("owner_spyc", word.as_str()),
+        ]);
+        let dir = TestDir::new("jw");
+        let place = place_in(dir.path());
+        place.prepare().unwrap();
+        let socket = place.socket("jw");
+        let jar = DescribingJar::at(&socket, &fields);
+        let tab: SavedTab = serde_json::from_value(serde_json::json!({
+            "command": "sh", "label": "sh", "cwd": "/", "jar_socket": &socket
+        }))
+        .unwrap();
+        let manifest = Manifest::one_project(1, 0, "SAGE", "/work/alpha", vec![tab]);
+        let sessions = dir.path().join("sessions");
+        std::fs::create_dir(&sessions).unwrap();
+        let judged = manifest.judge_in(Around {
+            sessions: &sessions,
+            own: None,
+            saved: None,
+            all: &[],
+        });
+        drop(jar);
+        let _ = other.kill();
+        let _ = other.wait();
+        assert_eq!(
+            judged.taken,
+            Some(Taken::JarsHeld),
+            "premise: the jar holds the session back: {judged:?}"
+        );
+        assert!(
+            judged.asked(&manifest).contains(&socket),
+            "a jar on its way to {word} isn't among the jars the picker found, so its \
+             program, ended before the pick, goes unnamed: {judged:?}"
+        );
+    }
 }

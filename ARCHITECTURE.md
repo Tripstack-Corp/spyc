@@ -1868,7 +1868,10 @@ setting alike: nothing decides what a build does by its version
   a claim (owner ruling 92). The pick then finds the jar gone, by the
   evidence a judge takes (`socket_state`: a free lock, or no socket and no
   lock held), whether it answered the picker with no owner or naming a
-  spyc that has gone (#2225), or didn't answer, so it neither keeps the
+  spyc that has gone (#2225), or didn't answer, or held the session back
+  as another spyc's, so the pick asked again and acts on that second
+  answer: the picker's first finding is kept for this look
+  (`Judged::asked`). So it neither keeps the
   jar nor says it did: it says the program ended after its jar was asked,
   not by this spyc, and restores the tab as one whose jar has gone. A jar with no owner also ends once its program
   does, leaving the same evidence, so the pick can't tell which ended it,
