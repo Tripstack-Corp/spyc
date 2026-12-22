@@ -65,7 +65,7 @@ impl NoJarToTake {
     pub(super) fn found(socket: &Path, process: Option<JarProcess>) -> Self {
         Self {
             socket: socket.to_path_buf(),
-            ended: process.is_some() || lock_is_free(socket),
+            ended: shown_ended(socket, process),
         }
     }
 
@@ -85,9 +85,9 @@ impl NoJarToTake {
     }
 }
 
-/// A tab's take-back, as its `[jar lost]` stand-in says it: the label a
-/// restart's refusal reads (#1792), so one with no fact that its jar ended
-/// says its jar is lost to spyc and its program's end unseen.
+/// A tab's take-back, as its stand-in says it, `[jar lost]` or, with no fact
+/// that its jar ended, `[jar unreachable]` (#2061): the label a restart's
+/// refusal reads (#1792).
 impl std::fmt::Display for NoJarToTake {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if self.ended {
@@ -95,8 +95,8 @@ impl std::fmt::Display for NoJarToTake {
         }
         write!(
             f,
-            "this tab's jar is lost: it can't be found or reached at {}, and nothing there \
-             says whether it ended, so its program's end wasn't seen; nothing was started",
+            "this tab's jar can't be found or reached at {}, and nothing there says whether it \
+             ended, so its program's end wasn't seen; nothing was started",
             self.socket.display()
         )
     }
@@ -109,6 +109,15 @@ impl std::error::Error for NoJarToTake {}
 /// names the socket (SPYC-TRAP `jar-sweep-keeps-the-fact`).
 fn lock_is_free(socket: &Path) -> bool {
     spyc_jar::lock::state(socket) == spyc_jar::lock::LockState::Free
+}
+
+/// Whether a fact shows that the jar at `socket` ended: the process its
+/// record names, `process`, doesn't run, or, for a record that names none,
+/// its lock file is there and nothing holds it. Without one, a jar whose
+/// socket and lock file are gone may run on (R4-1), so nothing says that it
+/// has gone (#2061).
+pub fn shown_ended(socket: &Path, process: Option<JarProcess>) -> bool {
+    process.map_or_else(|| lock_is_free(socket), |jar| !super::runs(jar))
 }
 
 /// Whether a take-back of the jar at `socket` that failed with `e` found the

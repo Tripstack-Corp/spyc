@@ -2137,6 +2137,19 @@ setting alike: nothing decides what a build does by its version
   `a_later_group_on_a_gone_programs_pid_is_refused_beside_and_never_named`,
   `a_restored_tabs_screen_offers_no_kill_once_its_program_has_ended` and
   `a_restore_after_the_program_has_gone_never_says_it_ran_on`.
+  A tab says that its jar has gone only by a fact (#2061;
+  `jar::shown_ended`): the process its record names doesn't run, or, for a
+  record that names none, its lock file is there and free. With neither, a
+  jar whose files a logout's cleanup took may run on, so the tab reads
+  `[jar unreachable]`, as a capture's or task's does, and its refusals say
+  that the jar can't be found or reached (`LastJar`). The restart is
+  refused either way. A tab that never had a jar is refused with no word
+  of one, and a program of its own whose start can't be read is its child
+  still, never taken as ended (#2080). Guarded by
+  `a_restored_tab_whose_record_names_no_jar_process_never_says_its_running_jar_has_gone`,
+  `a_lapsed_tab_that_names_no_jar_process_never_says_its_running_jar_has_gone`,
+  `a_restored_tab_with_a_fact_that_its_jar_ended_says_it_has_gone` and
+  `a_program_whose_start_cant_be_read_hasnt_ended_until_its_exit_is_seen`.
 <!-- SPYC-TRAP: jar-end-holds-its-address -->
 - **An ending jar holds its address until it has gone** (slice B, found
   through a flake in `a_tab_whose_jar_still_runs_never_starts_its_program_twice`).
@@ -2502,7 +2515,8 @@ that.
   snapshot and replay, losing nothing the ring held. Only a tab whose own
   link lapsed is retaken (`Pane::lease_lapsed`): one detached because another
   spyc owns its jar has no link, so it never loops. A retake never starts the
-  program afresh: a jar gone by then ends the tab `[jar lost]`, and the lapsed
+  program afresh: a jar gone by then ends the tab `[jar lost]`, or
+  `[jar unreachable]` where nothing shows it ended (#2061), and the lapsed
   pane's link is severed before it's ended, so ending it signals nothing.
 - **A gap makes the program repaint** (R12c, finding 9; `jar::repaint`).
   When the pane's stream jumps past bytes the jar dropped, the reader thread

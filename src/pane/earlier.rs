@@ -35,8 +35,13 @@ pub enum Earlier {
         jarred: bool,
     },
     /// It ran, as a process nothing names, its end unseen; `saved` when a
-    /// restored tab's save named none.
-    Unknown { told: bool, saved: bool },
+    /// restored tab's save named none, `jarred` when it ran in a jar, so a
+    /// refusal never tells of a jar the tab never had (#2080).
+    Unknown {
+        told: bool,
+        saved: bool,
+        jarred: bool,
+    },
     /// A start in its place is in flight: the program that start may have
     /// started has nothing naming it yet.
     Starting { told: bool },
@@ -68,11 +73,15 @@ impl Earlier {
                     })
                 }
             }
-            Self::Unknown { told, saved } => Err(Refused {
+            Self::Unknown {
+                told,
+                saved,
+                jarred,
+            } => Err(Refused {
                 left: Vec::new(),
                 untied: false,
                 told,
-                jarred: true,
+                jarred,
                 saved,
                 starting: false,
             }),
@@ -100,7 +109,11 @@ impl Earlier {
             (State::Ended, ..) => Self::Ended,
             (State::Fresh, ..) | (State::WrittenBefore, None, None) => Self::None,
             (State::Starting | State::StartingTold, ..)
-            | (State::Running | State::ToldToEnd, None, _) => Self::Unknown { told, saved: true },
+            | (State::Running | State::ToldToEnd, None, _) => Self::Unknown {
+                told,
+                saved: true,
+                jarred: saved.jar_socket.is_some(),
+            },
             (_, Some(program), socket) => Self::Ran {
                 program,
                 told,
@@ -109,6 +122,7 @@ impl Earlier {
             (State::WrittenBefore, None, Some(_)) => Self::Unknown {
                 told: false,
                 saved: false,
+                jarred: true,
             },
         }
     }
@@ -349,6 +363,11 @@ impl super::Pane {
             return Earlier::Ended;
         }
         let jarred = self.host.jarred() || self.jar_socket().is_some() || lost.is_some();
+        let unknown = Earlier::Unknown {
+            told,
+            saved: false,
+            jarred,
+        };
         if let Some(program) = facts.program() {
             return Earlier::Ran {
                 program,
@@ -358,7 +377,7 @@ impl super::Pane {
         }
         // A start ran in the tab's place and nothing named what it started.
         if self.host.forget.forgot() {
-            return Earlier::Unknown { told, saved: false };
+            return unknown;
         }
         // A start whose spawn the OS refused ran nothing in the tab's place,
         // its earlier program shown ended first.
@@ -368,20 +387,27 @@ impl super::Pane {
         match lost {
             // A stand-in for a start that ran nothing.
             Some(super::jar::Lost::Unstarted) if self.jar_socket().is_none() => Earlier::None,
-            _ if jarred => Earlier::Unknown { told, saved: false },
+            _ if jarred => unknown,
             // A program on a PTY of spyc's, never reaped, is its child still:
             // its pid names no other process. A pane with no pid and no exit
             // seen (a stand-in not yet ended) names nothing.
-            _ => match self.host.process_id() {
-                None => Earlier::Unknown { told, saved: false },
-                Some(pid) => {
-                    super::jar::process_of(pid).map_or(Earlier::Ended, |program| Earlier::Ran {
-                        program,
+            _ => self.host.process_id().map_or(unknown, |pid| {
+                let read = crate::proc_group::read_of(pid);
+                match read.start {
+                    crate::proc_group::Start::Gone => Earlier::Ended,
+                    // Still there, as nothing reaped it (#2080).
+                    crate::proc_group::Start::Unreadable => unknown,
+                    crate::proc_group::Start::At(started) => Earlier::Ran {
+                        program: JarProcess {
+                            pid,
+                            started,
+                            exact: read.exact,
+                        },
                         told,
                         jarred: false,
-                    })
+                    },
                 }
-            },
+            }),
         }
     }
 }
@@ -426,7 +452,11 @@ mod tests {
     /// save taken mid-start names nothing that start began.
     #[test]
     fn a_restore_looks_for_what_its_save_names() {
-        let unknown = |told| Earlier::Unknown { told, saved: true };
+        let unknown = |told, jarred| Earlier::Unknown {
+            told,
+            saved: true,
+            jarred,
+        };
         let ran = |told, jarred| Earlier::Ran {
             program: PROGRAM,
             told,
@@ -435,19 +465,25 @@ mod tests {
         let before = Earlier::Unknown {
             told: false,
             saved: false,
+            jarred: true,
         };
         for (state, program, socket, earlier) in [
             (State::WrittenBefore, None, false, Earlier::None),
             (State::WrittenBefore, None, true, before),
             (State::WrittenBefore, Some(PROGRAM), true, ran(false, true)),
-            (State::Running, None, false, unknown(false)),
-            (State::Running, None, true, unknown(false)),
+            (State::Running, None, false, unknown(false, false)),
+            (State::Running, None, true, unknown(false, true)),
             (State::Running, Some(PROGRAM), false, ran(false, false)),
             (State::ToldToEnd, Some(PROGRAM), true, ran(true, true)),
-            (State::ToldToEnd, None, true, unknown(true)),
+            (State::ToldToEnd, None, true, unknown(true, true)),
             (State::Ended, Some(PROGRAM), true, Earlier::Ended),
-            (State::Starting, Some(PROGRAM), true, unknown(false)),
-            (State::StartingTold, Some(PROGRAM), true, unknown(true)),
+            (State::Starting, Some(PROGRAM), true, unknown(false, true)),
+            (
+                State::StartingTold,
+                Some(PROGRAM),
+                true,
+                unknown(true, true),
+            ),
             (State::Fresh, None, false, Earlier::None),
         ] {
             let tab = saved(state, program, socket);

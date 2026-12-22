@@ -136,6 +136,9 @@ fn a_restored_tab_whose_record_names_no_jar_process_never_says_its_running_jar_h
                         wrong.push(format!("{case}: the {what} says it may still run: {said}"));
                     }
                 }
+                if state == State::ToldToEnd && !flash.contains("told to end") {
+                    wrong.push(format!("{case}: ^a R doesn't say a kill went: {flash}"));
+                }
                 if !says_it_cant_be_found(&flash) {
                     wrong.push(format!("{case}: ^a R doesn't say what spyc knows: {flash}"));
                 }
@@ -195,10 +198,10 @@ fn a_lapsed_tab_that_names_no_jar_process_never_says_its_running_jar_has_gone() 
 /// restored tab whose jar was killed reads `[jar lost]`, and `^a R` says its
 /// jar has gone, by its lock file, which nothing holds, for a record that
 /// names no jar process, and by that process for one that names it, its
-/// socket and lock file gone.
+/// socket and lock file gone; jars on and off.
 #[test]
 fn a_restored_tab_with_a_fact_that_its_jar_ended_says_it_has_gone() {
-    for names_jar in [false, true] {
+    for (names_jar, jars) in [(false, true), (true, true), (false, false), (true, false)] {
         let dir = short_dir();
         crate::state::with_state_root(dir.path(), || {
             let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
@@ -221,9 +224,10 @@ fn a_restored_tab_with_a_fact_that_its_jar_ended_says_it_has_gone() {
             eventually("the jar has gone", || {
                 !runs(jar) && crate::pane::jar::held(Some(&socket), None).is_none()
             });
+            app.state.active_project_mut().config.pane.jars = jars;
             let (label, shown) = restored(&mut app, dir.path(), &saved);
             let flash = restart_flashes(&mut app);
-            let case = format!("jar named: {names_jar}");
+            let case = format!("jar named: {names_jar}, jars: {jars}");
             assert_eq!(starts(dir.path()), vec![first], "{case}: {shown}");
             assert!(label.ends_with("[jar lost]"), "{case}: {label:?}");
             assert!(flash.contains("jar has gone"), "{case}: {flash}");
@@ -250,9 +254,10 @@ impl portable_pty::Child for Stuck {
         Ok(None)
     }
     fn wait(&mut self) -> std::io::Result<portable_pty::ExitStatus> {
-        self.0
-            .as_mut()
-            .map_or_else(|| Err(std::io::ErrorKind::NotFound.into()), |child| child.wait())
+        self.0.as_mut().map_or_else(
+            || Err(std::io::ErrorKind::NotFound.into()),
+            |child| child.wait(),
+        )
     }
     fn process_id(&self) -> Option<u32> {
         self.0.as_ref().and_then(|child| child.process_id())
@@ -278,41 +283,44 @@ impl Drop for Unreadable {
 
 /// #2080: `^a R` on a tab without a jar whose program outlasts the kill,
 /// its start unreadable, starts no second copy, and neither the refusal nor
-/// the next one says anything of a jar, which the tab never had. A save says
-/// the program runs.
+/// the next one says anything of a jar, which the tab never had, with jars
+/// turned on meanwhile too. A save says the program runs.
 #[test]
 fn a_jarless_restart_whose_programs_start_cant_be_read_starts_no_second_copy() {
-    let dir = short_dir();
-    crate::state::with_state_root(dir.path(), || {
-        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
-        app.state.active_project_mut().config.pane.jars = false;
-        let _unreadable = Unreadable::starts();
-        assert!(app.open_pane_tab_in(&hup_ignoring(dir.path()), dir.path()));
-        eventually("its program started", || !starts(dir.path()).is_empty());
-        let first = starts(dir.path())[0];
-        let _ends = Ends(vec![first]);
-        let host = &mut tabs(&mut app).active_mut().host;
-        assert!(!host.jarred(), "premise: a tab without a jar");
-        let program = std::mem::replace(&mut host.child, Box::new(Stuck(None)));
-        host.child = Box::new(Stuck(Some(program)));
-        assert_eq!(
-            tabs(&mut app).active().program_state(),
-            State::Running,
-            "a save says the running program ended"
-        );
-        app.restart_active_tab();
-        assert!(restart_asked(&app), "premise: ^a R asks");
-        app.handle_key(key('y')).unwrap();
-        let shown = settled_shows(&mut app, dir.path());
-        let _started = Ends(starts(dir.path()));
-        assert_eq!(
-            starts(dir.path()),
-            vec![first],
-            "a second copy started beside the program: {shown}"
-        );
-        let screen = held_text(&mut app).replace('\n', "");
-        assert!(!screen.contains("jar"), "{screen}");
-        let again = restart_flashes(&mut app);
-        assert!(!again.contains("jar"), "{again}");
-    });
+    for jars_since in [false, true] {
+        let dir = short_dir();
+        crate::state::with_state_root(dir.path(), || {
+            let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+            app.state.active_project_mut().config.pane.jars = false;
+            let _unreadable = Unreadable::starts();
+            assert!(app.open_pane_tab_in(&hup_ignoring(dir.path()), dir.path()));
+            eventually("its program started", || !starts(dir.path()).is_empty());
+            let first = starts(dir.path())[0];
+            let _ends = Ends(vec![first]);
+            let host = &mut tabs(&mut app).active_mut().host;
+            assert!(!host.jarred(), "premise: a tab without a jar");
+            let program = std::mem::replace(&mut host.child, Box::new(Stuck(None)));
+            host.child = Box::new(Stuck(Some(program)));
+            assert_eq!(
+                tabs(&mut app).active().program_state(),
+                State::Running,
+                "a save says the running program ended"
+            );
+            app.state.active_project_mut().config.pane.jars = jars_since;
+            app.restart_active_tab();
+            assert!(restart_asked(&app), "premise: ^a R asks");
+            app.handle_key(key('y')).unwrap();
+            let shown = settled_shows(&mut app, dir.path());
+            let _started = Ends(starts(dir.path()));
+            assert_eq!(
+                starts(dir.path()),
+                vec![first],
+                "a second copy started beside the program: {shown}"
+            );
+            let screen = held_text(&mut app).replace('\n', "");
+            assert!(!screen.contains("jar"), "{screen}");
+            let again = restart_flashes(&mut app);
+            assert!(!again.contains("jar"), "{again}");
+        });
+    }
 }
