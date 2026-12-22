@@ -83,6 +83,9 @@ pub(super) struct HandoverState {
     /// `^d` in a plain spyc, for the loop to save the session and start its
     /// jar before it hands over (`App::prepare_handover`).
     pub(super) asked: bool,
+    /// The user let the `:upgrade` now pending drop an archive's unwritten
+    /// changes (`detach::Leaving`).
+    pub(super) drop_unwritten: bool,
     /// `^d`'s session jar is starting on a worker (`App::prepare_handover`).
     pub(super) starting: bool,
     /// A `:detach project` or `:detach tab`'s session jar is starting on a

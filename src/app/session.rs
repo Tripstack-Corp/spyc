@@ -779,21 +779,14 @@ impl App {
             .map(|(_, tabs)| tabs.tabs().iter().filter(|e| !e.pane.is_closed()).count())
             .sum();
         let running = running_panes + self.runtime.background_tasks.running_count();
-        // Pending archive changes live only in memory, so quitting drops them.
-        self.scan_archive_edits();
-        let dirty_archives = self.dirty_mounts().len();
-        if dirty_archives > 0 {
-            Some(format!(
-                "{dirty_archives} archive(s) have unwritten changes (:archive write)"
-            ))
-        } else if running > 0 {
-            Some(format!(
-                "{running} running process{}",
-                if running == 1 { "" } else { "es" }
-            ))
-        } else {
-            None
-        }
+        self.unwritten_archives().or_else(|| {
+            (running > 0).then(|| {
+                format!(
+                    "{running} running process{}",
+                    if running == 1 { "" } else { "es" }
+                )
+            })
+        })
     }
 
     /// `Q` and `ZZ`: the first press arms a 2-second window and flashes what

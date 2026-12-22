@@ -33,6 +33,8 @@
 
 mod adopted_name;
 mod unjarred;
+mod unwritten;
+pub use unwritten::Leaving;
 
 use anyhow::Context;
 
@@ -128,6 +130,14 @@ impl App {
             self.runtime.detach_pending = true;
             return;
         }
+        if self.handover_refusal().is_some() || !self.asks_about_unwritten(Leaving::Detach) {
+            self.detach_answered();
+        }
+    }
+
+    /// `^d` in a plain spyc, with nothing left to ask: ask the loop for the
+    /// handover, or say why there can be none.
+    fn detach_answered(&mut self) {
         if let Some(why) = self.handover_refusal() {
             self.state.flash_error(why);
             return;
@@ -452,13 +462,22 @@ impl App {
     }
 
     /// `:upgrade`, with the loop: only to a binary installed since spyc
-    /// started, in place in spyc's own jar, else by `^d`'s handover.
+    /// started, in place in spyc's own jar, else by `^d`'s handover. Either
+    /// drops an archive's unwritten changes, so it asks first.
     pub(super) fn upgrade(&mut self) {
+        let answered = std::mem::take(&mut self.runtime.handover_state.drop_unwritten);
         let (newer, now) = self.newer_install();
         if !newer {
             let at = now.map_or_else(String::new, |n| format!(" at {}", n.path.display()));
             self.state
                 .flash_error(format!("upgrade: no newer spyc is installed{at}"));
+            return;
+        }
+        let in_place = self.runtime.own_jar.is_some();
+        if !answered
+            && (in_place || self.handover_refusal().is_none())
+            && self.asks_about_unwritten(Leaving::Upgrade)
+        {
             return;
         }
         if let Some(at) = &now {
@@ -492,7 +511,8 @@ impl App {
                 });
                 self.state.should_quit = true;
             }
-            _ => self.detach(),
+            _ if in_place => self.detach(),
+            _ => self.detach_answered(),
         }
     }
 

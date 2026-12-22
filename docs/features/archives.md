@@ -53,7 +53,9 @@ they land in a session-scoped staging dir that is cleaned up on exit.
   `[archive] snapshot_max_mb` are also copied into the graveyard first, so
   `:undo` can bring the old one back. `:archive discard` throws the pending
   changes away instead; unmounting a changed archive offers to write it first,
-  and quitting warns before dropping unwritten changes. While a write runs,
+  and quitting warns before dropping unwritten changes. `:upgrade`, and the
+  first `^d`, which moves spyc into a jar of its own, would drop them too, so
+  each asks first (`[y/N]`); after that a `^d` keeps them. While a write runs,
   another write, a delete, rename or put into that archive, a discard, an
   unmount and entering an archive inside it are refused until it finishes. An
   edit saved to an extracted copy meanwhile, by an editor or an agent, isn't
