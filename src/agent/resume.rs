@@ -95,36 +95,164 @@ pub fn reconstruct_saved_tab(
 /// any other flags the user had on their original `claude` invocation but drop
 /// the resume itself so the fallback doesn't fail for the same reason.
 ///
-/// Handles all of claude's forms: `--resume`/`-r` (optional `[sessionId]`),
-/// `--continue`/`-c` (no argument), and the `--fork-session` that turns either
-/// into a branch — a saved fork resumes its own conversation. For
-/// `--resume`/`-r` the following token is dropped **only** when it's an id, not
-/// another flag — `claude --resume --verbose` must keep `--verbose` rather than
-/// eating it.
+/// Every spelling goes ([`claude_resume_flag`]), with the session id after a
+/// bare `--resume`/`-r`. That next word is dropped **only** when it can be an
+/// id: `claude --resume --verbose` keeps `--verbose`. The rest of the line
+/// stays as written: a flag's look-alike inside a quoted argument
+/// (`--allowedTools "Bash(grep -rn:*)"`), and what the shell runs after claude.
 pub fn command_without_resume(cmd: &str) -> String {
-    let parts: Vec<&str> = cmd.split_whitespace().collect();
-    let mut out: Vec<&str> = Vec::with_capacity(parts.len());
-    let mut i = 0;
-    while i < parts.len() {
-        match parts[i] {
-            "--resume" | "-r" => {
-                // Drop an optional session-id argument too, but not a following
-                // flag (a bare `--resume`/`-r` takes no id).
-                if parts.get(i + 1).is_some_and(|n| !n.starts_with('-')) {
-                    i += 1;
-                }
-            }
-            "--continue" | "-c" | "--fork-session" => {} // no argument to drop
-            other => out.push(other),
+    let mut out = String::with_capacity(cmd.len());
+    let mut copied = 0;
+    // Whether the words here are claude's. The first command's are, whatever
+    // the program is called; a later one's only once claude is named.
+    let mut claudes = true;
+    let mut pieces = shell_pieces(cmd).into_iter().peekable();
+    while let Some((piece, span)) = pieces.next() {
+        if piece != Piece::Word {
+            claudes &= piece == Piece::Redirect;
+            continue;
         }
-        i += 1;
+        let word = unquoted(&cmd[span.clone()]);
+        if !claudes {
+            claudes = word.rsplit('/').next() == Some("claude");
+            continue;
+        }
+        let Some(may_take_id) = claude_resume_flag(&word) else {
+            continue;
+        };
+        let id = pieces.next_if(|(piece, span)| {
+            may_take_id && *piece == Piece::Word && !unquoted(&cmd[span.clone()]).starts_with('-')
+        });
+        out.push_str(cmd[copied..span.start].trim_end());
+        copied = id.map_or(span.end, |(_, id)| id.end);
     }
-    let stripped = out.join(" ");
+    out.push_str(&cmd[copied..]);
+    let stripped = out.trim();
     if stripped.is_empty() {
         "claude".to_string()
     } else {
-        stripped
+        stripped.to_string()
     }
+}
+
+/// Whether `word` is one of claude's resume flags, and if so whether the word
+/// after it may be its session id: `--resume`/`-r` take an optional one,
+/// `--continue`/`-c` none, and nor does `--fork-session`, which turns either
+/// into a branch (a saved fork resumes its own conversation). A value can be
+/// joined on instead, `--resume=ID` or `-rID`, and `-c` run into `-r`.
+fn claude_resume_flag(word: &str) -> Option<bool> {
+    if let Some(long) = word.strip_prefix("--") {
+        let (name, joined) = long
+            .split_once('=')
+            .map_or((long, false), |(name, _)| (name, true));
+        return match name {
+            "resume" => Some(!joined),
+            "continue" | "fork-session" => Some(false),
+            _ => None,
+        };
+    }
+    let short = word.strip_prefix('-')?;
+    let after_c = short.trim_start_matches('c');
+    if let Some(id) = after_c.strip_prefix('r') {
+        return Some(id.is_empty());
+    }
+    let is_c = after_c.len() < short.len() && (after_c.is_empty() || after_c.starts_with('='));
+    is_c.then_some(false)
+}
+
+/// `raw`, a shell word, as the program reads it: without its quotes. One
+/// holding an expansion `shlex` can't read is left as written.
+fn unquoted(raw: &str) -> String {
+    match shlex::split(raw).as_deref() {
+        Some([word]) => word.clone(),
+        _ => raw.to_string(),
+    }
+}
+
+/// What a stretch of a shell command line is, by [`shell_pieces`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Piece {
+    /// A word, its quotes and expansions included.
+    Word,
+    /// A redirection's operator, and the descriptor it names.
+    Redirect,
+    /// What ends a command: `;`, `&&`, `|`, a parenthesis, a newline.
+    Separator,
+}
+
+/// `cmd`'s words and operators, in order, by their bytes in it. Every split is
+/// at an ASCII byte, so each range is a slice of `cmd`.
+fn shell_pieces(cmd: &str) -> Vec<(Piece, std::ops::Range<usize>)> {
+    let bytes = cmd.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while let Some(&b) = bytes.get(i) {
+        let start = i;
+        if is_shell_operator(b) {
+            let run = bytes[i..].iter().take_while(|b| is_shell_operator(**b));
+            i += run.count();
+            let piece = if cmd[start..i].contains(['<', '>']) {
+                Piece::Redirect
+            } else {
+                Piece::Separator
+            };
+            out.push((piece, start..i));
+        } else if b.is_ascii_whitespace() {
+            i += 1;
+        } else {
+            i = shell_word_end(bytes, i);
+            let descriptor = matches!(bytes.get(i), Some(b'<' | b'>'))
+                && bytes[start..i].iter().all(u8::is_ascii_digit);
+            let piece = if descriptor {
+                Piece::Redirect
+            } else {
+                Piece::Word
+            };
+            out.push((piece, start..i));
+        }
+    }
+    out
+}
+
+const fn is_shell_operator(b: u8) -> bool {
+    matches!(b, b';' | b'|' | b'&' | b'<' | b'>' | b'(' | b')' | b'\n')
+}
+
+/// Where the shell word starting at `i` ends: at the first blank or operator
+/// outside quotes, an escape and a command substitution.
+fn shell_word_end(bytes: &[u8], mut i: usize) -> usize {
+    let mut quote = None;
+    while let Some(&b) = bytes.get(i) {
+        match b {
+            _ if quote == Some(b) => quote = None,
+            _ if quote == Some(b'\'') => {}
+            b'\\' => i += 1,
+            b'`' => i = matching(bytes, i + 1, None, b'`'),
+            b'$' if bytes.get(i + 1) == Some(&b'(') => {
+                i = matching(bytes, i + 2, Some(b'('), b')');
+            }
+            b'\'' | b'"' if quote.is_none() => quote = Some(b),
+            _ if quote.is_none() && (b.is_ascii_whitespace() || is_shell_operator(b)) => break,
+            _ => {}
+        }
+        i += 1;
+    }
+    i.min(bytes.len())
+}
+
+/// Where the `close` is that ends what was opened just before `i`, past any
+/// pair nested in it; the end of `bytes` when nothing closes it.
+fn matching(bytes: &[u8], i: usize, open: Option<u8>, close: u8) -> usize {
+    let mut depth = 1_usize;
+    let at = bytes.iter().skip(i).position(|b| {
+        if *b == close {
+            depth -= 1;
+        } else if Some(*b) == open {
+            depth += 1;
+        }
+        depth == 0
+    });
+    at.map_or(bytes.len(), |at| i + at)
 }
 
 /// Strip Codex's old conversation selector, preserving general options and
