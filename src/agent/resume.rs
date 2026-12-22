@@ -95,12 +95,13 @@ pub fn reconstruct_saved_tab(
 /// any other flags the user had on their original `claude` invocation but drop
 /// the resume itself so the fallback doesn't fail for the same reason.
 ///
-/// Every spelling goes ([`claude_resume_flag`]), with the session id after a
-/// bare `--resume`/`-r`. That next word is dropped **only** when it can be an
-/// id: `claude --resume --verbose` keeps `--verbose`. The rest of the line
-/// stays as written: a flag's look-alike inside a quoted argument
-/// (`--allowedTools "Bash(grep -rn:*)"`), text that only begins as one does
-/// ([`may_be_text`]), and what the shell runs after claude.
+/// A resume flag goes ([`claude_resume_flag`]), except one that may be the
+/// value of the option before it ([`may_be_text`]), such as
+/// `claude --verbose -rNAME`, which stays. The session id after a bare
+/// `--resume`/`-r` goes with it, **only** when that word can be an id:
+/// `claude --resume --verbose` keeps `--verbose`. The rest of the line stays
+/// as written: a flag's look-alike inside a quoted argument
+/// (`--allowedTools "Bash(grep -rn:*)"`), and what the shell runs after claude.
 pub fn command_without_resume(cmd: &str) -> String {
     let mut out = String::with_capacity(cmd.len());
     let mut copied = 0;
