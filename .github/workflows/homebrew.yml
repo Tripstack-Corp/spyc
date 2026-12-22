@@ -1,6 +1,6 @@
-# Bump the Homebrew tap formula on a published release.
+# Bump the Homebrew tap formula on a published stable release.
 #
-# On any published GitHub Release (or manual dispatch) this reads the release's
+# On a published stable GitHub Release (or manual dispatch) this reads the release's
 # SHA256SUMS and rewrites Tripstack-Corp/homebrew-tap's Formula/spyc.rb —
 # `version` plus the three per-artifact sha256s (macOS arm64, linux
 # x86_64, linux aarch64). The formula's URLs are `#{version}`-interpolated, so
@@ -12,8 +12,10 @@
 # `MACOS_MIN` names `MACOSX_DEPLOYMENT_TARGET` from `.cargo/config.toml`, and
 # `scripts/test_homebrew_macos_floor.py` keeps the two together. It sits in
 # `on_macos` because Homebrew on Linux never satisfies a `depends_on macos:`.
-# Prereleases are NOT skipped: the tap tracks the current rc stream (unlike
-# apt.yml, which stays on stable X.Y.Z).
+# The tap carries stable releases only, as apt.yml's archive does: a published
+# prerelease skips this workflow, and a dispatch for an rc tag fails
+# (`scripts/release-channel-mode.sh`). `dry_run` does everything but push, for
+# any tag, an rc's included: it rewrites the formula and prints the diff.
 #
 # Auth is an org-owned GitHub App (contents:write on the tap repo, no personal
 # PAT) that mints a short-lived token per run. The `homebrew-tap` environment
@@ -29,8 +31,12 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to bump the formula to (e.g. v2.0.0-rc.8)"
+        description: "Release tag to bump the formula to (e.g. v3.0.0)"
         required: true
+      dry_run:
+        description: "Rewrite the formula and print the diff, push nothing (takes an rc tag)"
+        type: boolean
+        default: false
 
 concurrency:
   group: homebrew-tap
@@ -44,12 +50,44 @@ jobs:
   bump:
     name: Bump the Homebrew tap formula
     runs-on: ubuntu-latest
+    # A published prerelease updates nothing; the mode step refuses a
+    # dispatched rc that isn't a dry run.
+    if: github.event_name != 'release' || !(github.event.release.prerelease || contains(github.event.release.tag_name, '-'))
     environment: homebrew-tap
     env:
       HOMEBREW_APP_CLIENT_ID: ${{ vars.HOMEBREW_APP_CLIENT_ID }}
       HOMEBREW_APP_KEY: ${{ secrets.HOMEBREW_APP_KEY }}
       GH_TOKEN: ${{ github.token }}
     steps:
+      - name: Check out spyc's scripts
+        uses: actions/checkout@v7
+        with:
+          # main, not the release tag, as apt.yml: an older tag has no script.
+          ref: main
+          sparse-checkout: scripts
+          path: spyc
+
+      - name: Resolve tag, version + mode
+        id: ver
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          EVENT_PRERELEASE: ${{ github.event.release.prerelease }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = release ]; then
+            pre="$EVENT_PRERELEASE"
+          else
+            pre=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isPrerelease --jq .isPrerelease)
+          fi
+          mode=$(spyc/scripts/release-channel-mode.sh "$TAG" "$pre" "$DRY_RUN")
+          echo "::notice::homebrew: $mode for $TAG"
+          {
+            echo "tag=$TAG"
+            echo "version=${TAG#v}"
+            echo "mode=$mode"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Check the App credentials
         run: |
           if [ -z "$HOMEBREW_APP_CLIENT_ID" ] || [ -z "$HOMEBREW_APP_KEY" ]; then
@@ -65,13 +103,6 @@ jobs:
           private-key: ${{ secrets.HOMEBREW_APP_KEY }}
           owner: Tripstack-Corp
           repositories: homebrew-tap
-
-      - name: Resolve tag + version
-        id: ver
-        run: |
-          TAG="${{ github.event.release.tag_name || inputs.tag }}"
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
 
       - name: Download release checksums
         run: |
@@ -139,7 +170,11 @@ jobs:
           mv "$f.new" "$f"
           echo "--- updated formula ---"; grep -E 'version "|sha256 "|depends_on macos:|depends_on arch:|bin\.install' "$f"
 
+      - name: Show the formula's diff
+        run: git -C tap diff
+
       - name: Commit + push to the tap
+        if: steps.ver.outputs.mode == 'publish'
         run: |
           set -euo pipefail
           cd tap

@@ -55,6 +55,10 @@ sudo apt install spyc
 `sudo apt upgrade` picks up new releases from then on. Both `amd64` and
 `arm64` are published.
 
+Homebrew and apt carry stable releases only. A release candidate
+(`vN.M.P-rc.K`) is a GitHub pre-release: take its tarball below, or
+`cargo install spyc --version N.M.P-rc.K`.
+
 ### Pre-built binary (any platform)
 
 Download a tarball from the
