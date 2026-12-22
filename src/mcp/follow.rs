@@ -507,6 +507,7 @@ mod tests {
 
     mod cancelled;
     mod given_up_initialize;
+    mod last_messages;
     mod late_initialize;
     mod lost_calls;
 
