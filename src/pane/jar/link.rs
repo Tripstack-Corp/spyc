@@ -430,7 +430,7 @@ pub(super) fn read_frames(
                 let _ = link.out.send(&Msg::Ack { offset: end });
             }
             Ok(Some(Msg::Exited { code, signaled })) => {
-                link.set_exit(if signaled {
+                let status = if signaled {
                     ExitStatus::with_signal(&format!("signal {code}"))
                 } else if let Ok(code) = u32::try_from(code) {
                     ExitStatus::with_exit_code(code)
@@ -439,8 +439,12 @@ pub(super) fn read_frames(
                     // program ended: its record says why.
                     show_record(socket, bytes);
                     ExitStatus::with_signal(EXIT_UNKNOWN)
-                });
+                };
+                // Before the exit is told: a quit closes the connection once
+                // it has it, and an ack sent after that is refused, so a jar
+                // that keeps its exit until it is read would stay for good.
                 let _ = link.out.send(&Msg::AckExit);
+                link.set_exit(status);
                 break;
             }
             Ok(Some(Msg::Foreground { pgid })) => link.fg.store(pgid, Ordering::Relaxed),
