@@ -35,6 +35,7 @@ impl App {
                 self.state.note_event(&format!(
                     "quit: waiting for {left} tab(s) still starting, to end them"
                 ));
+                self.flush_events();
             }
             self.runtime.pane_starts.wait_for_one();
         }
