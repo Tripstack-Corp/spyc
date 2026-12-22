@@ -1005,8 +1005,12 @@ step before any other is touched, and never one whose agent is mid-turn
 (working, blocked or waiting) or whose jar is still starting. Each look asks
 the jar what it runs first, and confirms after an upgrade that it runs this
 build. A busy refusal (no safe point in time) is asked again after 10 s, 30 s
-and 90 s, then left for the next start; a rejected or failed upgrade stops
-upgrades for the session, since the next would meet the same binary. spyc
+and 90 s, then left for the next start, and the user is told what each try was
+answered. A rejected or failed upgrade stops upgrades for the session, since the
+next would meet the same binary. No answer in time stops nothing (#1962): a
+clock bounds the wait, and says nothing of the binary or of any other jar, so
+that tab is left for the next start and the rest are asked in turn. Its answer,
+when it comes, still lands on the tab's connection. spyc
 waits for an answer past `spyc_jar::limits::UPGRADE_AT_MOST`, the sum of the
 jar's deadlines on the way to one, by 10 s for the steps that have none (the
 binary's copy, the `exec`, the new image's resume): `UPGRADE_WAIT`, asserted
