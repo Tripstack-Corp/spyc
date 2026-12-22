@@ -1050,6 +1050,30 @@ mod tests {
         );
     }
 
+    /// #2409: a jar that doesn't answer has said nothing, so what it said
+    /// last of its owner, a spyc that has gone, still stands: a process that
+    /// takes that spyc's pid meanwhile owns no jar. Only an answer clears it.
+    #[test]
+    fn a_silent_describe_keeps_what_the_jar_said_of_its_gone_owner() {
+        let mut gone = None;
+        still_gone(Some(Holder::Gone(7)), &mut gone);
+        assert_eq!(still_gone(None, &mut gone), None, "silence is no answer");
+        assert_eq!(
+            still_gone(Some(Holder::Other(Some(7))), &mut gone),
+            Some(Holder::Gone(7)),
+            "a silence made a process with the gone spyc's pid its jar's owner"
+        );
+        assert_eq!(
+            still_gone(Some(Holder::Nobody), &mut gone),
+            Some(Holder::Nobody)
+        );
+        assert_eq!(
+            still_gone(Some(Holder::Other(Some(7))), &mut gone),
+            Some(Holder::Other(Some(7))),
+            "an answer ends it"
+        );
+    }
+
     /// A restore concludes another tab of this spyc holds its jar only from
     /// the jar still naming this spyc past its deadline: silence concludes
     /// nothing, however long, and a retake never concludes it.
