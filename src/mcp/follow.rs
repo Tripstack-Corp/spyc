@@ -16,7 +16,7 @@ use std::io::{self, BufReader};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -29,6 +29,11 @@ use super::proxy::Event;
 /// How often a proxy whose spyc has gone asks its jar for the next one.
 const FOLLOW_POLL: Duration = Duration::from_millis(250);
 
+/// The most a proxy whose agent has gone waits for the spyc to take the
+/// agent's last messages. They wait at all only when the socket is full, with
+/// a spyc busy or stopped.
+const LAST_WRITES: Duration = Duration::from_secs(5);
+
 /// The proxy's connection to a spyc.
 pub(super) struct Upstream {
     /// The spyc's side, read here until [`Upstream::listen`] hands it to a
@@ -38,6 +43,8 @@ pub(super) struct Upstream {
     /// What the thread [`Upstream::listen`] started writes to the spyc, in
     /// order.
     queue: Option<Sender<String>>,
+    /// Disconnected once that thread has ended.
+    writing: Option<Receiver<()>>,
     /// The reply budgets the spyc published in its answer to `initialize`.
     budgets: Option<Budgets>,
     /// The null-id replies the spyc still owes requests whose wait ran out: a
@@ -116,6 +123,7 @@ impl Upstream {
             reader: Some(BufReader::new(reader)),
             writer: stream,
             queue: None,
+            writing: None,
             budgets: None,
             owed_null: 0,
         })
@@ -124,10 +132,15 @@ impl Upstream {
     /// Read what the spyc sends from now on on a thread of its own, each
     /// message an [`Event::Spyc`] of connection `conn` on `tx`, its end an
     /// [`Event::SpycGone`]; and write what [`Self::send`] is given on another
-    /// ([`write_spyc`]). Dropping the connection ends both threads.
+    /// ([`write_spyc`]). Dropping the connection ends both threads, whatever
+    /// is still to write; [`Self::finish`] writes it first.
     pub(super) fn listen(&mut self, conn: u64, tx: Sender<Event>) {
         match self.writer.try_clone() {
-            Ok(writer) => self.queue = Some(write_spyc(writer)),
+            Ok(writer) => {
+                let (queue, writing) = write_spyc(writer);
+                self.queue = Some(queue);
+                self.writing = Some(writing);
+            }
             Err(e) => mcp_log(&format!(
                 "proxy: no writer thread, so writes wait in turn: {e}"
             )),
@@ -163,6 +176,19 @@ impl Upstream {
                 .send(text.to_owned())
                 .map_err(|_| io::ErrorKind::BrokenPipe.into()),
             None => send_message(&mut self.writer, text),
+        }
+    }
+
+    /// End the connection once what [`Self::send`] was given is written, or
+    /// [`LAST_WRITES`] has passed: the agent has gone, and what it said last
+    /// still reaches the spyc (#2180).
+    pub(super) fn finish(mut self) {
+        // The writer's thread ends once it has written all that is queued.
+        drop(self.queue.take());
+        if let Some(writing) = self.writing.take()
+            && writing.recv_timeout(LAST_WRITES) == Err(RecvTimeoutError::Timeout)
+        {
+            mcp_log("proxy: the spyc doesn't read the agent's last messages; they are dropped");
         }
     }
 
@@ -250,11 +276,15 @@ impl Upstream {
 /// order, on a thread of its own. A write waits as long as it takes: a spyc
 /// busy with a call reads the next message only once the call ends, and a
 /// write that waits is no sign it has gone. A write that fails shuts the
-/// connection, so its reader's thread ends and says the spyc went.
-fn write_spyc(mut writer: UnixStream) -> Sender<String> {
+/// connection, so its reader's thread ends and says the spyc went. The thread
+/// ends then, or once the queue is dropped and written, and the receiver
+/// returned is disconnected.
+fn write_spyc(mut writer: UnixStream) -> (Sender<String>, Receiver<()>) {
     let (queue, queued) = mpsc::channel::<String>();
+    let (ends_with_thread, writing) = mpsc::channel();
     let _ = writer.set_write_timeout(None);
     std::thread::spawn(move || {
+        let _ends_with_thread: Sender<()> = ends_with_thread;
         for text in queued {
             if let Err(e) = send_message(&mut writer, &text) {
                 mcp_log(&format!("proxy: a write to the spyc failed: {e}"));
@@ -263,7 +293,7 @@ fn write_spyc(mut writer: UnixStream) -> Sender<String> {
             }
         }
     });
-    queue
+    (queue, writing)
 }
 
 impl Drop for Upstream {
@@ -2229,8 +2259,7 @@ mod tests {
         read_to_answer(&mut from_proxy, &mut read, &json!(0));
         // The agent's input ends once the spyc with the pane has answered a
         // later request, so what the agent sent before it has reached that
-        // spyc: the proxy ends with its input and lets go what it hasn't
-        // written (#2172).
+        // spyc (#2172).
         let ping = json!({"jsonrpc": "2.0", "id": 1, "method": "ping"});
         writeln!(agent, "{ping}").expect("the agent's line");
         read_to_answer(&mut from_proxy, &mut read, &json!(1));

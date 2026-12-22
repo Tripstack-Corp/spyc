@@ -116,7 +116,8 @@ fn read_agent<R: BufRead + Send + 'static>(mut stdin: R, tx: Sender<Event>, canc
 /// `stream`, naming `pane_id` and `cwd` in the `initialize` it forwards,
 /// waiting at least `io_timeout` on the spyc, and following the pane's `jar`
 /// to the spyc that owns it when the one it reaches goes. It ends once the
-/// agent's input has ended and every request is answered. A request the spyc
+/// agent's input has ended, every request is answered and what the agent sent
+/// is written ([`Upstream::finish`]). A request the spyc
 /// doesn't answer within its wait ends nothing but that wait (#2076).
 pub(super) fn proxy_following(
     stdin_reader: impl BufRead + Send + 'static,
@@ -147,6 +148,7 @@ pub(super) fn proxy_following(
     };
     mcp_log("proxy: ready, waiting for stdin");
     let mut agent_open = true;
+    let mut failed = None;
     while agent_open || proxy.waits() {
         // A queued event comes back from `recv_timeout` past its deadline, so
         // the clock is checked first: a backlog lengthens no wait.
@@ -181,14 +183,20 @@ pub(super) fn proxy_following(
                 }
             }
             Event::AgentEnded(None) => agent_open = false,
-            Event::AgentEnded(Some(e)) => return Err(e.into()),
+            Event::AgentEnded(Some(e)) => {
+                failed = Some(e);
+                break;
+            }
             Event::Spyc { conn, msg } if conn == proxy.conn => proxy.on_spyc(&msg)?,
             Event::SpycGone { conn, error } if conn == proxy.conn => proxy.gone(&error)?,
             // From a connection the proxy has left.
             Event::Spyc { .. } | Event::SpycGone { .. } => {}
         }
     }
-    Ok(())
+    if let Some(upstream) = proxy.upstream.take() {
+        upstream.finish();
+    }
+    failed.map_or(Ok(()), |e| Err(e.into()))
 }
 
 /// What a follow reached.
