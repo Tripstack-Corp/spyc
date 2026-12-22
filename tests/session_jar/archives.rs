@@ -96,7 +96,8 @@ fn a_shutdown_names_the_archives_whose_changes_it_drops() {
     let (_, said) = shutdown(&dirs, &[NAME], "n\n");
     let (names, asks) = (said.find("pkg.zip"), said.find("[y/N]"));
     assert!(
-        said.contains("unwritten changes") && names.is_some() && names < asks,
+        said.contains("unwritten changes")
+            && matches!((names, asks), (Some(name), Some(ask)) if name < ask),
         "its question doesn't name the archive: {said}"
     );
     assert!(spyc_runs(&jar) && kept(&dirs), "a no dropped something");
@@ -123,6 +124,14 @@ fn the_next_spyc_says_where_the_changes_are(signal: rustix::process::Signal) {
     let terminal = Terminal::attach(&next, (30, 200), PLAIN);
     terminal.wait_for("the next session drawn", OTHER);
     assert!(kept(&dirs), "the next spyc's start deleted the changes");
+    let left: Vec<_> = std::fs::read_dir(archives(&dirs))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert!(
+        matches!(&left[..], [only] if only.starts_with("unwritten-")),
+        "not kept from the next sweep: {left:?}"
+    );
     terminal.wait_for("it says so", "unwritten changes");
 }
 

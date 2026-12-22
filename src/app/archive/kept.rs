@@ -5,7 +5,7 @@
 //! what the question named ([`App::agree_to_drop`]) and no more. An archive
 //! changed since, as by an agent saving a member while `^d`'s session jar
 //! starts, is found as the staging trees go ([`App::clean_all_staging`]): its
-//! tree is moved to a folder of its own, [`KEPT`]`*`, which no start's sweep
+//! tree is moved to a folder of its own, under [`KEPT`], which no start's sweep
 //! deletes, with a list of the changes beside it.
 //!
 //! A spyc that is killed, terminated or loses its terminal can ask nobody and
@@ -62,14 +62,15 @@ impl App {
     /// [`Self::unwritten_archives`], for a question whose yes drops them.
     pub(in crate::app) fn ask_about_unwritten(&mut self) -> Option<String> {
         self.scan_archive_edits();
-        self.runtime.unwritten.named = self.dirty_mounts();
-        said_unwritten(self.runtime.unwritten.named.len())
+        self.runtime.handover_state.unwritten.named = self.dirty_mounts();
+        said_unwritten(self.runtime.handover_state.unwritten.named.len())
     }
 
     /// spyc ends, the last question answered yes or with nothing to name:
     /// what it named may go.
     pub(in crate::app) fn agree_to_drop(&mut self) {
-        self.runtime.unwritten.agreed = std::mem::take(&mut self.runtime.unwritten.named);
+        let unwritten = &mut self.runtime.handover_state.unwritten;
+        unwritten.agreed = std::mem::take(&mut unwritten.named);
     }
 
     /// The archives with unwritten changes, for `spyc shutdown`'s question to
@@ -83,7 +84,7 @@ impl App {
     /// `spyc shutdown` ends the session, its user having let go the unwritten
     /// changes to `drop`, archives as [`Self::unwritten_named`] names them.
     pub(in crate::app) fn let_go_of(&mut self, drop: &[String]) {
-        self.runtime.unwritten.agreed = (self.state.mounts.iter())
+        self.runtime.handover_state.unwritten.agreed = (self.state.mounts.iter())
             .map(|m| m.archive().to_path_buf())
             .filter(|a| drop.contains(&a.display().to_string()))
             .collect();
@@ -91,7 +92,7 @@ impl App {
 
     /// spyc stays after all: a later end drops nothing on this yes.
     pub(in crate::app) fn withdraw_agreement(&mut self) {
-        self.runtime.unwritten.agreed.clear();
+        self.runtime.handover_state.unwritten.agreed.clear();
     }
 
     /// Bring each archive's list of unwritten changes up to its journal, for
@@ -99,10 +100,12 @@ impl App {
     /// changed since the last pass.
     pub(in crate::app) fn settle_unwritten_notes(&mut self) {
         use crate::state::private;
-        let noted = &mut self.runtime.unwritten.noted;
+        let noted = &mut self.runtime.handover_state.unwritten.noted;
         let mounts = &self.state.mounts;
         noted.retain(|archive, (root, _)| {
-            let still = mounts.get(archive).is_some_and(|m| m.is_dirty());
+            let still = mounts
+                .get(archive)
+                .is_some_and(crate::archive::mount::ArchiveMount::is_dirty);
             if !still {
                 let _ = private::remove(&note_beside(root));
             }
@@ -149,8 +152,9 @@ impl App {
             1 => spyc_jar::clean::shown_name(&super::display_name(first)),
             n => format!("{n} archives"),
         };
-        let mut said =
-            format!("unwritten changes to {of}, from a spyc that ended, are kept (:events says where)");
+        let mut said = format!(
+            "unwritten changes to {of}, from a spyc that ended, are kept (:events says where)"
+        );
         // The restore's own word came first, and isn't lost under this one.
         if let Some(before) = self.state.flash.take() {
             said = format!("{said}; {}", before.text);
@@ -165,10 +169,9 @@ impl App {
     pub(in crate::app) fn clean_all_staging(&mut self) {
         self.scan_archive_edits();
         let mut failed = Vec::new();
-        for archive in self.dirty_mounts() {
-            if self.runtime.unwritten.agreed.contains(&archive) {
-                continue;
-            }
+        let mut unasked = self.dirty_mounts();
+        unasked.retain(|a| !self.runtime.handover_state.unwritten.agreed.contains(a));
+        for archive in unasked {
             let Some(mount) = self.state.mounts.get(&archive) else {
                 continue;
             };
@@ -192,7 +195,7 @@ impl App {
         // A tree that couldn't be moved stays, its list beside it, for the
         // next start to try again.
         self.settle_unwritten_notes();
-        self.runtime.unwritten.noted.clear();
+        self.runtime.handover_state.unwritten.noted.clear();
         for root in self.state.mounts.drain_all() {
             if !failed.contains(&root) {
                 let _ = crate::state::private::remove(&note_beside(&root));
@@ -218,16 +221,14 @@ const PATH_SHOWN: usize = 400;
 /// What [`NOTE`] says: the archive's path on its first line, then a line for
 /// each change, a delete or a rename having no file to show for it.
 fn note_of(archive: &Path, changes: &[Change]) -> String {
-    let mut note = format!("{}\n\n", archive.display());
-    for change in changes {
-        note.push_str(&match change {
-            Change::Added { inner } => format!("added {inner}\n"),
-            Change::Replaced { inner } => format!("changed {inner}\n"),
-            Change::Deleted { inner } => format!("deleted {inner}\n"),
-            Change::Renamed { from, to } => format!("renamed {from} to {to}\n"),
-        });
-    }
-    note
+    let mut lines = vec![archive.display().to_string(), String::new()];
+    lines.extend(changes.iter().map(|change| match change {
+        Change::Added { inner } => format!("added {inner}"),
+        Change::Replaced { inner } => format!("changed {inner}"),
+        Change::Deleted { inner } => format!("deleted {inner}"),
+        Change::Renamed { from, to } => format!("renamed {from} to {to}"),
+    }));
+    lines.join("\n") + "\n"
 }
 
 /// Where the list of the staging tree `root`'s unwritten changes is.

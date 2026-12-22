@@ -141,10 +141,11 @@ impl Unwritten {
 
 /// One line for each of `items`, indented, as text a terminal can be sent.
 fn listed(items: &[String]) -> String {
-    items
+    let lines: Vec<String> = items
         .iter()
-        .map(|item| format!("  {}\n", spyc_jar::clean::seen(item)))
-        .collect()
+        .map(|item| format!("  {}", spyc_jar::clean::seen(item)))
+        .collect();
+    lines.join("\n") + "\n"
 }
 
 /// Say what ends with `session` and ask: no unless the answer starts with `y`.

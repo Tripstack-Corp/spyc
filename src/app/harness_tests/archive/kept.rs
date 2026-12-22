@@ -43,6 +43,28 @@ fn copies_changed(dir: &Path) -> usize {
     found
 }
 
+/// The list of changes in the one folder of kept changes, which has the
+/// changed copy too.
+fn kept_with(archives: &Path) -> String {
+    let kept: Vec<PathBuf> = std::fs::read_dir(archives)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    let [folder] = &kept[..] else {
+        panic!("more than the kept folder is left: {kept:?}");
+    };
+    assert!(
+        folder
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("unwritten-"),
+        "a start's sweep would delete {folder:?}"
+    );
+    assert_eq!(copies_changed(&folder.join("files")), 1, "{folder:?}");
+    std::fs::read_to_string(folder.join("changes.txt")).unwrap()
+}
+
 /// What a handover does once the session's new jar runs.
 fn let_the_jars_go(app: &mut App) {
     let saved = app
@@ -61,6 +83,9 @@ fn a_change_saved_after_a_detach_was_let_through_is_kept() {
         std::fs::write(copy, CHANGED).unwrap();
         let_the_jars_go(app);
         assert_eq!(copies_changed(archives), 1, "the change was dropped");
+        let list = kept_with(archives);
+        assert!(list.contains("/pkg.zip\n"), "{list}");
+        assert!(list.contains("changed README.md\n"), "{list}");
     });
 }
 
@@ -119,6 +144,12 @@ fn a_change_unwritten_when_the_terminal_is_lost_outlives_the_next_start() {
         }
         crate::app::archive::sweep_orphan_staging();
         assert_eq!(copies_changed(archives), 1, "the next start deleted it");
+        assert!(kept_with(archives).contains("changed README.md\n"));
+        app.state.flash_info("1 tab restored");
+        app.say_kept_archives();
+        let said = &app.state.flash.as_ref().expect("a flash").text;
+        assert!(said.starts_with("unwritten changes to pkg.zip"), "{said}");
+        assert!(said.contains("1 tab restored"), "{said}");
     });
 }
 

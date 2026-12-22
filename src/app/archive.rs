@@ -29,9 +29,9 @@ pub(super) use writes::{Held, LateEdits, hold_late_edits};
 use edits::differs;
 pub(super) use edits::on_disk_stats;
 pub(super) use edits::{EditorCopy, StagingWatch};
-pub(super) use kept::Unwritten;
 #[cfg(test)]
 pub(super) use edits::{Seen, staged_stats_taken};
+pub(super) use kept::Unwritten;
 
 pub(super) use reads::Joined;
 
@@ -759,8 +759,8 @@ impl App {
 /// Staging directories are named `<pid>-<hash>`, so a dir whose pid no longer
 /// exists belongs to a crashed or killed run and nothing will ever come back for
 /// it. One with a list of unwritten changes beside it is kept for the person
-/// ([`kept::keep_left`]). Runs at startup, off the hot path, and ignores every error — a stale
-/// directory is untidy, never fatal.
+/// ([`kept::keep_left`]). Runs at startup, off the hot path, and ignores every
+/// error — a stale directory is untidy, never fatal.
 ///
 /// Listed and removed through the folder's handle (`crate::state::private`),
 /// walked down from the root spyc's start checked, so a link swapped in for
@@ -783,7 +783,7 @@ pub fn sweep_orphan_staging() {
         let Ok(pid) = pid.parse::<u32>() else {
             continue;
         };
-        if pid == me || crate::sysinfo::pid_alive(pid) {
+        if pid == me || !ended(pid) {
             continue;
         }
         if let Some(tree) = name.strip_suffix(kept::NOTED) {
@@ -792,6 +792,16 @@ pub fn sweep_orphan_staging() {
             let _ = crate::state::private::remove_tree(&entry.path);
         }
     }
+}
+
+/// Whether the spyc that was `pid` has ended: no process has the pid, or one
+/// that ended and wasn't waited for, as a spyc killed in its session jar stays
+/// while the jar does. One that can't be read counts as running, and so does
+/// every one where this process itself can't be read (no `/proc`).
+fn ended(pid: u32) -> bool {
+    use crate::proc_group::{Start, start_of};
+    let gone = |pid| start_of(pid) == Start::Gone;
+    !crate::sysinfo::pid_alive(pid) || (gone(pid) && !gone(std::process::id()))
 }
 
 /// [`super::archive_route::archive_ancestor`] against the real filesystem.

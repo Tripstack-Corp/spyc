@@ -587,10 +587,7 @@ const SECTIONS: &[Section] = &[
                 "^d  Space d  :detach",
                 "detach: spyc runs on, spyc attach returns",
             ),
-            (
-                ":upgrade",
-                "move the session to the spyc installed since",
-            ),
+            (":upgrade", "move the session to the spyc installed since"),
             (
                 "q",
                 "doesn't quit: flashes a hint (kept for macro recording)",
