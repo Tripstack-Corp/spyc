@@ -2604,5 +2604,7 @@ fn a_session_jar_killed_while_its_spyc_waits_starts_nothing_twice() {
     drop(held);
 }
 
+#[path = "session_jar/archives.rs"]
+mod archives;
 #[path = "session_jar/stalled.rs"]
 mod stalled;
