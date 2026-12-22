@@ -321,6 +321,12 @@ less than a week old, which spyc's own jar is when spyc is published. So the
 `crates` job publishes with `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow`,
 and `scripts/test_jar_version_lockstep.py` runs that step to check it.
 
+A `[patch]` doesn't reach a published package. `vendor/gix-config-value` holds
+upstream's fix for a crash when several threads look a user up for a `~name/`
+path in a git configuration (#1456): the release binaries, and so Homebrew and
+apt, have it; `cargo install spyc` builds crates.io's gix-config-value and
+doesn't, until gix releases the fix.
+
 The three package separately, which is what makes the vendored archives
 affordable: `spyc-vt-sys` measures **3.6 MiB** as a `.crate` (four
 archives — spyc no longer vendors `x86_64-apple-darwin` — 10.7 MiB

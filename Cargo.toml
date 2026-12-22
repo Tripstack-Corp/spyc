@@ -11,7 +11,7 @@
 # join the gate.
 [workspace]
 members = [".", "crates/spyc-jar", "crates/spyc-vt-sys"]
-exclude = ["fuzz", "spikes/shell-attention/probe", "spikes/vt-engine", "spikes/vt-engine/sizeprobe"]
+exclude = ["fuzz", "spikes/shell-attention/probe", "spikes/vt-engine", "spikes/vt-engine/sizeprobe", "vendor/gix-config-value"]
 
 [package]
 name = "spyc"
@@ -390,3 +390,16 @@ unused_self = "allow"
 # Nursery lint that hits every path manipulation against an integration
 # boundary — a tuple/slice of (Path, fallback) would be strictly worse.
 or_fun_call = "allow"
+
+# gix-config-value 0.21.2 as published, but for `src/path.rs`, which is that
+# file as merged upstream in GitoxideLabs/gitoxide#3259 (f9afa54ef7): a
+# `~name/` path in a git configuration is looked up with `getpwnam_r`. 0.21.2
+# calls `getpwnam`, whose answer every thread shares, and two repositories
+# opened at once crashed spyc on musl (#1456). gix takes no lookup of ours, and
+# opens submodules on threads of its own, so no lock of spyc's covers it all.
+# Drop the copy once a release has the fix:
+# `the_build_looks_users_up_with_getpwnam_r` fails when gix moves to another
+# version. A `[patch]` doesn't reach a published package, so `cargo install
+# spyc` builds the registry's gix-config-value (RELEASE_ENGINEERING.md §5a).
+[patch.crates-io]
+gix-config-value = { path = "vendor/gix-config-value" }

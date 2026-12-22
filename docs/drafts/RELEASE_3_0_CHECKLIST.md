@@ -77,7 +77,7 @@ The 3.0 work added about 1,000 tests (1,978 at `v2.4.0`, 2,972 now), each seen f
 
 ## After 3.0.0 (not blockers)
 
-- [ ] Once a `gix-config-value` release includes GitoxideLabs/gitoxide#3259, bump gix.
+- [ ] Once a `gix-config-value` release includes GitoxideLabs/gitoxide#3259, bump gix and drop `vendor/gix-config-value` and its `[patch]`.
 
 ## Known gaps
 

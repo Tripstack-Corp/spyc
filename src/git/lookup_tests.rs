@@ -203,3 +203,22 @@ fn the_build_looks_users_up_with_getpwnam_r() {
         "the copy looks a user up with getpwnam_r alone"
     );
 }
+
+/// The copy's `path.rs` is upstream's as merged in GitoxideLabs/gitoxide#3259
+/// (f9afa54ef7), byte for byte: the lookup its maintainers reviewed.
+#[test]
+fn the_copys_lookup_is_upstreams_as_merged() {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write;
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("vendor/gix-config-value/src/path.rs");
+    let bytes = std::fs::read(path).expect("read the copy");
+    let digest = Sha256::digest(&bytes);
+    let hex = digest.iter().fold(String::new(), |mut s, b| {
+        let _ = write!(s, "{b:02x}");
+        s
+    });
+    assert_eq!(
+        hex,
+        "cb44a413c0f52f1d31905d4d629c13d9aa45ec257287f2285cc96fb2a1bed304"
+    );
+}
