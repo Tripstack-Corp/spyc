@@ -305,6 +305,18 @@ impl JarredLaunch {
             anyhow::ensure!(watch.wanted(), "its tab closed, so nothing was started");
             Ok(seen)
         };
+        // One whose end wasn't seen is kept, named, for the next start to look
+        // for (#2025); never one another spyc's jar runs, which that spyc may
+        // replace.
+        let end_replaced = |old: &Path| {
+            end_replaced(old).inspect_err(|e| {
+                if let Some(program) = program
+                    && e.downcast_ref::<jar::OwnedElsewhere>().is_none()
+                {
+                    watch.end_unseen(program);
+                }
+            })
+        };
         let mut earlier = self.earlier;
         // SPYC-TRAP(jar-off-the-loop): a jar's spec is made only on this
         // worker; with one, the launch waits on the jar.

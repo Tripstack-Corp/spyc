@@ -280,11 +280,14 @@ fn refusal_without_jar(left: &Survivors) -> String {
 }
 
 /// `pane`, the stand-in of a start that failed with `e`, looking on for the
-/// program `e` refused it beside, if any (#1910). That program, or what it
-/// left, was found running as the start refused, so nothing had started in
-/// the tab's place since, and the tab starts once that has gone.
-fn looking_on(mut pane: Pane, e: &anyhow::Error) -> Pane {
-    if let Some(program) = e.downcast_ref::<UnseenEnd>().and_then(|u| u.beside) {
+/// program `e` refused it beside (#1910), or the one `unended` names, which
+/// its restart was to end first and never saw end (#2025). Nothing has
+/// started in the tab's place since either: the first was found running, or
+/// what it left was, as the start refused, and the second's restart stopped
+/// there. So the tab starts once that has gone.
+fn looking_on(mut pane: Pane, e: &anyhow::Error, unended: Option<jar::JarProcess>) -> Pane {
+    let beside = e.downcast_ref::<UnseenEnd>().and_then(|u| u.beside);
+    if let Some(program) = beside.or(unended) {
         pane.host.keep_looking_for(program);
     }
     pane
@@ -308,11 +311,16 @@ pub(super) fn refused_at(
             | Earlier::Unknown { told: true, .. }
             | Earlier::Starting { told: true }
     );
-    let jarred = not_started(e, socket, process, false, forget.forgot(), told, size);
+    let known = Known {
+        told,
+        forgot: forget.forgot(),
+        named: false,
+    };
+    let jarred = not_started(e, socket, process, false, known, size);
     let mut pane = Pane::standing_in(jarred, false, size, wake)?;
     pane.host.forget = forget.clone();
     pane.host.set_told_to_end(told);
-    Ok(looking_on(pane, e))
+    Ok(looking_on(pane, e, None))
 }
 
 /// The stand-in of a tab whose start in the place of one whose jar at
@@ -326,10 +334,15 @@ pub(super) fn refused_beside(
     wake: crate::pane::PaneWake,
 ) -> anyhow::Result<Pane> {
     let told = facts.told_to_end;
-    let jarred = not_started(e, Some(socket), facts.process, false, false, told, size);
+    let known = Known {
+        told,
+        forgot: false,
+        named: false,
+    };
+    let jarred = not_started(e, Some(socket), facts.process, false, known, size);
     let mut pane = Pane::standing_in(jarred, false, size, wake)?;
     pane.host.set_told_to_end(told);
-    Ok(looking_on(pane, e))
+    Ok(looking_on(pane, e, None))
 }
 
 /// What still runs of a program whose jar is gone (#1582).
@@ -499,7 +512,8 @@ pub(super) fn restored_beside_survivors(
 /// `process`; `retake` for a take-back). A kill gone to the tab's program
 /// outlives a start that failed, as the stand-in's restart saw, whatever
 /// stopped the start since (#1792, P7); what the start started, nothing
-/// named.
+/// named. A program the restart was to end first and never saw end is kept,
+/// and once its jar has gone the tab names what still runs of it (#2025).
 pub(super) fn failed_start(
     e: anyhow::Error,
     stand_in: &Pane,
@@ -520,16 +534,42 @@ pub(super) fn failed_start(
     let told = facts.told_to_end
         || e.downcast_ref::<jar::ToldToEnd>().is_some()
         || e.downcast_ref::<UnseenEnd>().is_some_and(|u| u.told);
-    let forgot = stand_in.host.forget.forgot();
+    let unended = stand_in.restart_left();
+    let e = match unended {
+        Some(program)
+            if e.downcast_ref::<UnseenEnd>().is_none() && jar::held(socket, process).is_none() =>
+        {
+            left_unseen(Some(program), told, LastJar::at(socket, process))
+                .err()
+                .unwrap_or(e)
+        }
+        _ => e,
+    };
+    let known = Known {
+        told,
+        forgot: stand_in.host.forget.forgot(),
+        named: unended.is_some(),
+    };
     let mut pane = Pane::standing_in(
-        not_started(&e, socket, process, retake, forgot, told, size),
+        not_started(&e, socket, process, retake, known, size),
         false,
         size,
         wake,
     )?;
     pane.host.forget = stand_in.host.forget.clone();
     pane.host.set_told_to_end(told);
-    Ok(looking_on(pane, &e))
+    Ok(looking_on(pane, &e, unended))
+}
+
+/// What a tab whose start failed knows of the program it had.
+#[derive(Debug, Clone, Copy)]
+struct Known {
+    /// A kill went to it, its end unseen, so the tab never says it still runs.
+    told: bool,
+    /// The start made the tab forget it, then may have started another.
+    forgot: bool,
+    /// Its restart stopped at it, and the tab keeps its name (#2025).
+    named: bool,
 }
 
 /// The stand-in for a tab whose start failed with `e`, labelled by what
@@ -542,8 +582,7 @@ fn not_started(
     socket: Option<&Path>,
     process: Option<jar::JarProcess>,
     retake: bool,
-    forgot: bool,
-    told: bool,
+    known: Known,
     size: (u16, u16),
 ) -> jar::Jarred {
     // Nothing started, so the jar that ended is still the tab's last, and its
@@ -552,18 +591,20 @@ fn not_started(
         .downcast_ref::<UnseenEnd>()
         .and_then(|unseen| unseen.ended);
     let process = ended.or(process);
-    not_started_at(e, socket, process, retake, forgot, told, size).or_process(process)
+    not_started_at(e, socket, process, retake, known, size).or_process(process)
 }
 
-/// [`not_started`]'s stand-in, naming no process; `told` once a kill went
-/// to the tab's program, its end unseen, so it never says that still runs.
+/// [`not_started`]'s stand-in, naming no process.
 fn not_started_at(
     e: &anyhow::Error,
     socket: Option<&Path>,
     process: Option<jar::JarProcess>,
     retake: bool,
-    forgot: bool,
-    told: bool,
+    Known {
+        told,
+        forgot,
+        named,
+    }: Known,
     size: (u16, u16),
 ) -> jar::Jarred {
     if e.downcast_ref::<UnseenEnd>().is_some() {
@@ -584,13 +625,13 @@ fn not_started_at(
                 } else {
                     "Its jar has gone"
                 };
-                (
-                    lost,
-                    format!(
-                        "{jar}, and nothing names its program now, so this tab can't be \
-                         restarted: ^a x closes the tab."
-                    ),
-                )
+                let then = if named {
+                    "nothing of its program was found running: ^a R starts it again."
+                } else {
+                    "nothing names its program now, so this tab can't be restarted: ^a x closes \
+                     the tab."
+                };
+                (lost, format!("{jar}, and {then}"))
             },
             |_| {
                 (

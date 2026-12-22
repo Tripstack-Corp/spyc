@@ -898,6 +898,8 @@ struct Starting {
     told_to_end: std::sync::OnceLock<PathBuf>,
     /// A restore's save says a kill went to the program, its end unseen.
     told_before: std::sync::atomic::AtomicBool,
+    /// The program the restart was to end first and never saw end (#2025).
+    unended: std::sync::OnceLock<super::JarProcess>,
 }
 
 /// A starting tab's stand-in, as the worker starting it sees it: whether the
@@ -944,6 +946,19 @@ impl Watch {
         self.tab
             .upgrade()
             .and_then(|tab| tab.told_to_end.get().cloned())
+    }
+
+    /// The restart stopped at `program`, which it was to end first: its end
+    /// wasn't seen, so nothing was started (#2025).
+    pub fn end_unseen(&self, program: super::JarProcess) {
+        if let Some(tab) = self.tab.upgrade() {
+            let _ = tab.unended.set(program);
+        }
+    }
+
+    /// The program the restart was to end first and never saw end.
+    pub fn unended(&self) -> Option<super::JarProcess> {
+        self.tab.upgrade().and_then(|tab| tab.unended.get().copied())
     }
 
     /// The restored tab's save says a kill went to its program, its end
