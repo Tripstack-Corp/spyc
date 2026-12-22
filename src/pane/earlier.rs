@@ -458,4 +458,46 @@ mod tests {
             );
         }
     }
+
+    /// #2080: a program on a PTY of spyc's, its exit not seen and its start
+    /// unreadable, is its child still: it hasn't ended, whatever the tab
+    /// remembers of its start, so nothing starts in its place and a save
+    /// says it runs. Once its exit is seen, it has.
+    #[test]
+    fn a_program_whose_start_cant_be_read_hasnt_ended_until_its_exit_is_seen() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::proc_group::READ_FAILS.set(Some(rustix::io::Errno::AGAIN.raw_os_error()));
+        let mut pane = crate::pane::Pane::spawn_with_env(
+            "cat",
+            24,
+            80,
+            dir.path(),
+            &dir.path().join("context"),
+            &[],
+            std::sync::Arc::new(|| {}),
+        )
+        .unwrap();
+        let mut seen = Vec::new();
+        for forgot in [true, false] {
+            if !forgot {
+                pane.host.forget = Forget::default();
+            }
+            assert_eq!(pane.host.forget.forgot(), forgot, "premise");
+            let refused = pane.earlier().shown_ended();
+            seen.push((forgot, refused.map_err(|r| r.jarred), pane.program_state()));
+        }
+        pane.end_for_restart();
+        let ended = pane.earlier();
+        crate::proc_group::READ_FAILS.set(None);
+        assert_eq!(
+            seen,
+            [
+                (true, Err(false), State::Running),
+                (false, Err(false), State::Running)
+            ],
+            "(the start remembered, whether a start in its place may go ahead or is refused \
+             beside a jar, what a save says)"
+        );
+        assert_eq!(ended, Earlier::Ended, "its exit was seen");
+    }
 }
