@@ -263,6 +263,77 @@ fn a_copy_of_a_session_saved_elsewhere_starts_its_shell_and_agent_but_no_command
     });
 }
 
+/// Save session 1, holding `tabs`, as another spyc on this machine that
+/// still runs saved it (#1997).
+fn save_running_here(tabs: Vec<crate::state::sessions::SavedTab>) -> std::path::PathBuf {
+    let saved = elsewhere::save_here(1, "COPY_HERE_TEST", crate_root(), tabs);
+    let live = std::os::unix::process::parent_id();
+    elsewhere::set(&saved, "pid", live.into());
+    let started = super::manifest_v2::started_at(live);
+    elsewhere::set(&saved, "process_started", started.into());
+    saved
+}
+
+/// A copy of the `tabs` tabs a session [`save_running_here`] saved holds,
+/// made at `spyc -r` with `/bin/sh` as this machine's `$SHELL`.
+fn copy_of_the_session_running_here(dir: &std::path::Path, tabs: usize) -> App {
+    let mut app = App::test_app(dir.to_path_buf());
+    crate::app::session_restore::shell_tab::with_login_shell(Some("/bin/sh"), || {
+        app.show_session_picker();
+        press(&mut app, KeyCode::Enter);
+    });
+    assert!(restored(&app), "premise: the session was restored");
+    assert_ne!(app.state.session_id, Some(1), "premise: it is a copy");
+    assert_eq!(
+        super::jar_start::tabs(&mut app).len(),
+        tabs,
+        "premise: every tab opened"
+    );
+    app
+}
+
+/// #1997, as the owner agreed to it: a copy of a session another spyc on
+/// this machine still runs starts the user's shell, and its agents fresh,
+/// the ones the user opened too, but no tab's own program, which runs on in
+/// the original. That tab says so, and that `^a R` starts it.
+#[test]
+fn a_copy_of_a_session_running_here_starts_its_shell_and_agent_but_no_command() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let ran = dir.join("ran");
+        let codex = fake_agent(&dir, "codex");
+        // Only the last tab's command is one spyc built.
+        save_running_here(vec![
+            elsewhere::plain_tab("sh", &dir),
+            elsewhere::plain_tab(&format!("sh -c 'touch {}; exec cat'", ran.display()), &dir),
+            elsewhere::codex_tab(&codex, &dir, CONVERSATION),
+            elsewhere::built_tab("cat", &dir),
+        ]);
+        let mut app = copy_of_the_session_running_here(&dir, 4);
+        assert!(!unstarted(&mut app, 0), "the user's shell didn't start");
+        assert!(
+            unstarted(&mut app, 1),
+            "the command started again beside the original's"
+        );
+        assert!(
+            !unstarted(&mut app, 2),
+            "the agent the user opened didn't start"
+        );
+        assert!(
+            !agent_argv(&dir, "codex")
+                .iter()
+                .any(|arg| arg == CONVERSATION),
+            "the agent resumed the conversation the original is in"
+        );
+        assert!(!unstarted(&mut app, 3), "the tab spyc built didn't start");
+        super::jar_start::tabs(&mut app).switch_to(1);
+        super::jar_start::shows(&mut app, "this is a copy");
+        super::jar_start::shows(&mut app, &format!("may still run on {}", elsewhere::HERE));
+        super::jar_start::shows(&mut app, "^a R starts it");
+    });
+}
+
 /// `^a R` starts the program a copy of a session saved elsewhere left
 /// unstarted (#1848), in its own tab, asking nothing first: no program runs
 /// there to lose.
