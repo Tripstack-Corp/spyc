@@ -43,13 +43,13 @@ Otherwise it goes to milestone 3.0.1 and doesn't block rc.1. 3.1 is for features
 - [ ] **The size ratchets held.** At the commit proposed for rc.1, `git diff v2.4.0 -- src/size_guard.rs src/fn_size_guard.rs` shows no pin added or raised, or each one is justified in its PR (#1447).
 - [ ] **`make package-check` passes** with no publish-age override.
 - [ ] **The CHANGELOG reads right:** `make changelog` lists every merged PR under its type. #1504's subject is retyped in `.config/cliff.toml`.
-- [ ] **Intel Macs dropped.** The release ships an Apple silicon macOS tarball only. Before the first release with that change, edit the Homebrew tap's `Formula/spyc.rb` once, so its URL names `macos-aarch64` in place of `macos-universal`. Otherwise `homebrew.yml` stops with "formula layout unexpected".
+- [ ] **Intel Macs dropped.** The release ships an Apple silicon macOS tarball only. `homebrew.yml` moves the tap's formula from `macos-universal` to `macos-aarch64` itself.
 
 ## rc.1
 
 - [ ] `make release-prep VERSION=3.0.0-rc.1` on a release branch; its PR merges.
 - [ ] `make release-tag VERSION=3.0.0-rc.1` on `main`.
-- [ ] `release.yml`, `homebrew.yml`, `apt.yml` and the crates.io publish all succeed; each artifact installs and runs on macOS (Apple silicon) and Linux (x86_64, aarch64).
+- [ ] `release.yml` succeeds, its crates.io publish included. `homebrew.yml` and `apt.yml` skip an rc, so each is dry-run against it (`docs/RELEASE_ENGINEERING.md`, "Rehearsing the channels at rc.1"). Each artifact installs and runs on macOS (Apple silicon) and Linux (x86_64, aarch64).
 - [ ] The soak: daily use with jars on, including `^d`, `:upgrade`, `spyc attach` and `spyc -r` across a logout and a reboot. A fix during the soak is a new rc.
 
 ## Between rc.1 and 3.0.0: keeping the tests honest
@@ -77,7 +77,7 @@ The 3.0 work added about 1,000 tests (1,978 at `v2.4.0`, 2,972 now), each seen f
 
 ## After 3.0.0 (not blockers)
 
-- [ ] Once a `gix-config-value` release includes GitoxideLabs/gitoxide#3259, drop the vendored `[patch.crates-io]` copy and the publish-age override that goes with it, and bump gix.
+- [ ] Once a `gix-config-value` release includes GitoxideLabs/gitoxide#3259, bump gix.
 
 ## Known gaps
 

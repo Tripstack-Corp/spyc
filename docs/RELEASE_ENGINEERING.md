@@ -314,9 +314,12 @@ a tag the jar's version doesn't match, and
 **CI checks this on every PR.** `make package-check` (the `package` job) runs
 `cargo package --workspace`. That packages the three crates and builds each
 from its own tarball, spyc against the others' through cargo's temporary local
-registry, which is exactly what `cargo publish` will do at the tag. A file the
-build needs but the package leaves out (#426) fails there, and so does a
-dependency the registry can't resolve.
+registry. A file the build needs but the package leaves out (#426) fails there,
+and so does a dependency the registry can't resolve. It can't show one thing:
+that registry has no publish times, and `.cargo/config.toml` refuses a version
+less than a week old, which spyc's own jar is when spyc is published. So the
+`crates` job publishes with `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow`,
+and `scripts/test_jar_version_lockstep.py` runs that step to check it.
 
 The three package separately, which is what makes the vendored archives
 affordable: `spyc-vt-sys` measures **3.6 MiB** as a `.crate` (four
