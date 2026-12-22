@@ -225,9 +225,10 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   open as a copy, with their own file, and the session they came from
   keeps every project. Once the directory is back, `spyc -r` opens that
   project, even while the copy runs; the tabs the copy runs in jars stay
-  with it. If that was the project you were in, you land in the first that
-  opened. A project out of view that was inside an archive
-  comes back beside it, cursor on it, one `Enter` from where it was.
+  with it, except one you have restarted there, which starts again. If that
+  was the project you were in, you land in the first that opened. A project
+  out of view that was inside an archive comes back beside it, cursor on
+  it, one `Enter` from where it was.
 - **Tabs that can't come back** — an unsupported Codex tab is left unopened
   while the other tabs resume, and its command and conversation stay saved
   for next time. Session info (`Space s`, or `^a Space s` from a pane) lists
