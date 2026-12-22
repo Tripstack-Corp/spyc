@@ -3,8 +3,9 @@
 `session-3.0-saved.json`, `session-3.0-moved.json`, `session-3.0-kept.json` and
 `session-3.0-copy.json` are saved sessions (`<state>/spyc/sessions/<id>.json`,
 version 3) that spyc wrote on Linux on 2026-12-21, from `main` at
-`f3b0537cc`, the code 3.0 ships, built as the tests build it. Nothing in them
-was written by hand. `src/state/sessions/fixture_3_0_tests.rs` reads them,
+`f3b0537cc`, built as the tests build it. The manifest's fields and what a
+save writes in each were the same on `main` at `7c369548a`, on 2026-12-22.
+Nothing in them was written by hand. `src/state/sessions/fixture_3_0_tests.rs` reads them,
 and `src/state/sessions/frozen_v3.rs` holds their shapes. Like those shapes,
 they are never made again to follow a later build: a later spyc reads them as
 they are.
@@ -54,4 +55,5 @@ Four fields 3.0 writes that the run couldn't make, each listed with why in
 `fixture_3_0_tests.rs`'s `NOT_IN_THE_FIXTURE`: the `start_us` of a jar
 and of the saving spyc (read on macOS alone), `process_place` (the
 container had no machine id) and `codex_home_unresolved` (the fake codex's
-home was learned).
+home was learned). The tests set the first two on the saved session as 3.0
+writes them, and hold what each means.

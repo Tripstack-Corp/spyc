@@ -574,6 +574,96 @@ fn a_3_0_session_saved_before_a_reboot_is_this_machines() {
     }
 }
 
+/// A process record as 3.0 writes it on macOS: its exact start is the stored
+/// one, in microseconds, in place of Linux's boot and ticks. Made here from
+/// its start in seconds, so each record's is its own.
+fn as_macos_writes_it(record: &mut serde_json::Map<String, Value>, prefix: &str) -> u64 {
+    for linux in ["boot_id", "start_ticks"] {
+        assert!(
+            record.remove(&format!("{prefix}{linux}")).is_some(),
+            "premise: the fixture's {prefix}{linux}: {record:?}"
+        );
+    }
+    let secs = record[&format!("{prefix}started")]
+        .as_u64()
+        .expect("premise: a start in seconds");
+    let us = secs * 1_000_000 + 123_456;
+    record.insert(format!("{prefix}start_us"), Value::from(us));
+    us
+}
+
+/// #2078 (a): the saved session as 3.0 writes it on macOS, whose exact starts
+/// the Linux run couldn't make. This build reads each, its own spyc's, each
+/// jar's and each program's, and tells that process by it from one that
+/// started a microsecond later; the frozen 3.0 shapes write each back; and
+/// this build's save keeps each for a 3.0 spyc.
+#[test]
+fn a_3_0_session_saved_on_macos_keeps_each_exact_start() {
+    use crate::proc_group::{Exact, exact_same};
+    let mac = |us| Exact {
+        start_us: Some(us),
+        ..Exact::NONE
+    };
+    let told_apart = |what: &str, saved: Exact, us: u64| {
+        assert_eq!(saved, mac(us), "{what}: its exact start");
+        assert_eq!(exact_same(saved, mac(us)), Some(true), "{what}");
+        assert_eq!(exact_same(saved, mac(us + 1)), Some(false), "{what}");
+    };
+    let mut file = saved_on_a_machine(MAC_PLACE, None);
+    let spyc = as_macos_writes_it(file.as_object_mut().expect("an object"), "process_");
+    let mut processes = Vec::new();
+    for project in file["projects"].as_array_mut().expect("projects") {
+        for tab in project["tabs"].as_array_mut().expect("tabs") {
+            for key in ["jar_process", "jar_program"] {
+                if let Some(record) = tab.get_mut(key).and_then(Value::as_object_mut) {
+                    processes.push(as_macos_writes_it(record, ""));
+                }
+            }
+        }
+    }
+    assert!(
+        processes.len() >= 10,
+        "premise: jarred tabs: {}",
+        processes.len()
+    );
+
+    let m = read("saved", &file.to_string());
+    told_apart("the saving spyc", m.process_exact.into(), spyc);
+    let read_back: Vec<JarProcess> = (m.projects.iter())
+        .flat_map(tabs_of)
+        .flat_map(|t| [t.jar_process, t.jar_program])
+        .flatten()
+        .collect();
+    assert_eq!(read_back.len(), processes.len(), "a process was dropped");
+    for (process, us) in read_back.iter().zip(processes) {
+        told_apart(&format!("pid {}", process.pid), process.exact, us);
+    }
+
+    let frozen: v3::Manifest =
+        serde_json::from_value(file.clone()).expect("the frozen shapes read 3.0's file");
+    let frozen = serde_json::to_value(&frozen).expect("JSON");
+    let diff = differ(&file, &frozen);
+    assert!(
+        diff.is_empty(),
+        "the frozen shapes don't write back 3.0's macOS session:\n{}",
+        diff.join("\n")
+    );
+
+    let dir = tempfile::tempdir().expect("a directory");
+    save_in(dir.path(), &m, |path, bytes| std::fs::write(path, bytes))
+        .expect("this build saves the 3.0 session");
+    let written = std::fs::read_to_string(dir.path().join(session_file_name(m.id)))
+        .expect("the file this build saved");
+    let by_3_0: v3::Manifest =
+        serde_json::from_str(&written).expect("a 3.0 spyc reads this build's save");
+    let diff = differ(&frozen, &serde_json::to_value(&by_3_0).expect("JSON"));
+    assert!(
+        diff.is_empty(),
+        "a 3.0 spyc reads this build's save otherwise than 3.0's own:\n{}",
+        diff.join("\n")
+    );
+}
+
 /// Fields of the manifest's types added since 3.0, as `Type.field`, each with
 /// what this build reads in its place from a 3.0 file, which lacks it.
 const ADDED_SINCE_3_0: &[(&str, &str)] = &[];
@@ -585,11 +675,15 @@ const NOT_IN_THE_FIXTURE: &[(&str, &str)] = &[
     (
         "Exact.start_us",
         "a jar's or its program's start in microseconds, read on macOS alone; \
-         the fixture was made on Linux, which saves the boot and the ticks",
+         the fixture was made on Linux, which saves the boot and the ticks. \
+         a_3_0_session_saved_on_macos_keeps_each_exact_start sets it on the \
+         saved session as 3.0 writes it, and holds its meaning and its frozen \
+         shape",
     ),
     (
         "ProcessExact.start_us",
-        "the saving spyc's start in microseconds, read on macOS alone",
+        "the saving spyc's start in microseconds, read on macOS alone, held by \
+         the same test",
     ),
     (
         "Table.place",
