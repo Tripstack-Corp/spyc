@@ -446,8 +446,8 @@ ends anything: a jar another running spyc has saved in its session since the
 pop-up came up, as a `spyc -r` pick does when it keeps a jar for a later
 restore, is left running, and spyc names the spyc that holds it. A `spyc -r` pick of
 a session whose jars were ended this way while its picker was open names
-each program as ended after its jar was asked, not by this spyc, as the
-pop-up named it, and starts its tab again. A tab whose jar `spyc -r` kept for a later restore
+each program as ended, not by this spyc, as the pop-up named it, and starts
+its tab again. A tab whose jar `spyc -r` kept for a later restore
 stays in the session, unopened (`:session` info names it and why), so `^d`
 and `:upgrade` hand it on with the rest, and the spyc that takes the session
 takes the jar back as that tab. A jar that

@@ -1,6 +1,5 @@
 //! What a session's restore came to, in one flash: whether it was a copy and
-//! why, then what it left out, kept unopened or couldn't open, or found ended
-//! since its jars were asked.
+//! why, then what it left out, kept unopened or couldn't open, or found ended.
 //!
 //! A `spyc -r` pick acts on what its picker asked as it opened, and another
 //! spyc may have ended a jar that was silent then, or that answered with no
@@ -9,11 +8,12 @@
 //! picker is not a claim (#2380, owner ruling 92). The restore looks at
 //! each such jar again first ([`ended_since_asked`]); one gone is neither
 //! kept for a later restore nor said to be, its tab is restored as one whose
-//! jar has gone, and the flash says its program ended after its jar was
-//! asked, not by this spyc, naming it as the offer of jars no spyc owns
-//! names it. A jar with no owner also ends once its program does, and leaves
-//! the same evidence, so the flash doesn't say which ended it. One already
-//! gone as the picker judged the row ended before, and is said as nothing.
+//! jar has gone, and the flash says its program ended, not by this spyc,
+//! naming it as the offer of jars no spyc owns names it. It says neither who
+//! ended it nor when: a jar with no owner also goes once its program has
+//! ended, leaving the same evidence, and it keeps that program's exit a while
+//! first, so the program may have ended before its jar was asked. A jar
+//! already gone as the picker judged the row is said as nothing.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -172,15 +172,14 @@ impl App {
         let mut parts = self.restored_parts(headline, &manifest.name);
         // Never said as kept: its jar has gone (#2380). Said right after
         // the headline, so the copy's name doesn't push it off the line.
-        // Its program may have ended by itself as well as by another spyc:
-        // the jar leaves the same evidence either way.
+        // Its program may have ended by itself as well as by another spyc,
+        // and before its jar, which keeps the exit a while, was asked: the jar
+        // leaves the same evidence each way, so no time is claimed.
         let ended = match others.ended.as_slice() {
             [] => None,
-            [one] => Some(format!(
-                "{one} ended after its jar was asked, not by this spyc"
-            )),
+            [one] => Some(format!("{one} ended, not by this spyc")),
             many => Some(format!(
-                "{} ended after their jars were asked, not by this spyc",
+                "{} ended, not by this spyc",
                 crate::app::orphan_jars::some_of(many)
             )),
         };
@@ -228,8 +227,8 @@ mod tests {
 
     /// #2380, owner ruling 92: of the jars that didn't answer when the
     /// picker asked, one whose socket has gone since, with no lock held,
-    /// ended after it was asked: the restore doesn't keep it and names it as the
-    /// offer would. One still answering at its socket stays unanswered.
+    /// has gone since it was asked: the restore doesn't keep it and names it as
+    /// the offer would. One still answering at its socket stays unanswered.
     #[test]
     fn a_jar_gone_since_it_was_asked_is_named_ended_not_kept() {
         let dir = tempfile::tempdir().expect("a directory for the jars");
@@ -259,9 +258,9 @@ mod tests {
     }
 
     /// #2380, owner ruling 92: of the jars that answered the picker with no
-    /// owner, one whose socket has gone since was ended after it was asked,
-    /// and is named so; one still there stays answered. A jar the judge
-    /// found gone as it asked, in neither set, isn't named.
+    /// owner, one whose socket has gone since is named as ended; one still
+    /// there stays answered. A jar the judge found gone as it asked, in
+    /// neither set, isn't named.
     #[test]
     fn a_jar_that_answered_and_has_gone_since_is_named_ended() {
         let dir = tempfile::tempdir().expect("a directory for the jars");
@@ -294,8 +293,8 @@ mod tests {
     /// #2380 with #2225, owner ruling 92: a picker found a session's jars
     /// held by its running spyc, and the pick, that spyc having gone, asked
     /// them again. A jar the picker found there and gone by the pick, in no
-    /// set of the second ask, ended after it was asked, and is named so. One
-    /// the picker didn't find there isn't named.
+    /// set of the second ask, is named as ended. One the picker didn't find
+    /// there isn't named.
     #[test]
     fn a_jar_a_held_back_picker_found_and_gone_by_the_pick_is_named_ended() {
         let dir = tempfile::tempdir().expect("a directory for the jars");

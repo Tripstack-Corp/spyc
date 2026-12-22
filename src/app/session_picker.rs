@@ -324,7 +324,7 @@ impl App {
     /// answered; until then the pick waits, said in a flash, and the picker
     /// stays. Answers that held the session back, given before the pick, are
     /// asked for again (#2225), and the restore looks again at the jars they
-    /// found there too: one gone by the pick ended after the picker asked
+    /// found there too, to name the program of one gone by the pick as ended
     /// (#2380). `None` when there is no such row.
     pub(super) fn pick_session(&mut self, row: usize) -> Option<Vec<Effect>> {
         let session = self.state.pending_sessions.as_ref()?.get(row)?.clone();

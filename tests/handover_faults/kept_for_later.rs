@@ -665,8 +665,9 @@ fn a_discard_ends_no_jar_a_pick_kept_while_its_question_stood() {
 }
 
 /// What a `-r` pick says of the programs of a picked session's jars that
-/// ended after the picker asked them: neither by this spyc nor kept.
-const ENDED: &str = "endedaftertheirjarswereasked,notbythisspyc";
+/// have gone since the picker asked them: neither ended by this spyc nor
+/// kept, and no word of when they ended.
+const ENDED: &str = "ended,notbythisspyc";
 
 /// #2380, owner ruling 92: a `-r` spyc's picker (D) asks a crashed
 /// session's jars as it opens; the first tab's jar, stopped, doesn't answer,
@@ -784,6 +785,40 @@ fn a_pick_says_nothing_of_a_jar_gone_before_its_picker_asked() {
     );
 }
 
+/// #2380, the refuter's `k1`: a crashed session's program ends, and its jar,
+/// keeping the exit, still answers as a `-r` spyc's picker (D) asks. The jar
+/// has gone by the pick, which names the program as ended and says nothing of
+/// when: it had ended before its jar was asked.
+#[test]
+fn a_pick_claims_no_time_for_a_program_ended_before_its_picker_asked() {
+    let _turn = Turn::take();
+    let (world, name, jars) = crashed_plain();
+    let jar = answered_pid(&jars[0], "pid");
+    let program = answered_pid(&jars[0], "program_pid");
+    signal(program, rustix::process::Signal::KILL);
+    eventually(
+        "premise: the jar keeps the exit of its program, which has ended",
+        || !alive(program) && described(&jars[0], "exit").is_some(),
+        String::new,
+    );
+    let (d, _, number) = spyc_r_row_in(&world, &name, "hd");
+    assert!(
+        described(&jars[0], "exit").is_some(),
+        "premise: the jar still answered once D's picker had judged the row"
+    );
+    signal(jar, rustix::process::Signal::KILL);
+    eventually(
+        "premise: the killed jar's lock is free",
+        || !alive(jar) && spyc_jar::lock::state(&jars[0]) != spyc_jar::lock::LockState::Held,
+        String::new,
+    );
+    let said = pick(&world, &d, number, &jars[..1]);
+    assert!(
+        said.contains(&format!("sessionrestored;sh(inalpha){ENDED}")),
+        "D's pick doesn't say the program ended, and no more: {said}"
+    );
+}
+
 /// #2380, the refuter's probe 5a: of two jars that didn't answer a `-r`
 /// spyc's picker (D), one has gone by the pick and one is still silent. The
 /// pick is a copy, kept for a later restore, under a name of its own. On a
@@ -884,7 +919,7 @@ fn pick(world: &World, d: &Spyc, number: u8, jars: &[PathBuf]) -> String {
 /// but the last tab's, whose jar is stopped while C looks. D's pick asks the
 /// jars again, A having gone, and restores the session whole: it takes back
 /// the jar C didn't end, starts each ended tab again, once, and names each
-/// program C ended as ended after its jar was asked, not by this spyc.
+/// program C ended as ended, not by this spyc.
 fn a_pick_of_a_running_row_names_what_ended_since(two: bool, all: bool) {
     let _turn = Turn::take();
     let world = World::new();
@@ -967,7 +1002,7 @@ fn a_pick_of_a_running_row_names_what_ended_since(two: bool, all: bool) {
     );
     let said = squeezed(&line.expect("found above"));
     let names = match (two, ended.len()) {
-        (false, 1) => "sh(inalpha)endedafteritsjarwasasked,notbythisspyc".to_owned(),
+        (false, 1) => format!("sh(inalpha){ENDED}"),
         (false, _) => format!("sh(inalpha),sh(inalpha){ENDED}"),
         (true, count) => format!("and{}more{ENDED}", count - 2),
     };
@@ -1073,7 +1108,7 @@ fn a_pick_of_a_running_row_whose_program_ended_before(another_since: bool) {
     let said = squeezed(&line.expect("found above"));
     if another_since {
         assert!(
-            said.contains("sessionrestored;sh(inalpha)endedafteritsjarwasasked,notbythisspyc"),
+            said.contains(&format!("sessionrestored;sh(inalpha){ENDED}")),
             "D's pick doesn't name the one program C ended since its picker opened: {said}"
         );
     } else {
