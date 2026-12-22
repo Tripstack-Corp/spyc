@@ -566,6 +566,49 @@ mod checks {
         assert_eq!(owned_elsewhere_now(&socket, WAIT), None, "{word}");
     }
 
+    /// #2410: a host's name names no process table. A jar on another machine
+    /// with this host's name, reached through an ssh forward, and a jar here
+    /// whose owner reaches it from such a machine, each give an owner's word
+    /// with this host's name and a pid no process here has: that spyc may
+    /// run where it is, so it is another spyc, to a take-back (`holder`) and
+    /// to `^a R`'s ask (`owned_elsewhere_now`), never one that has gone.
+    #[test]
+    fn an_owner_of_another_table_with_this_hosts_name_is_never_gone() {
+        use super::super::take::{Holder, OtherSpyc, owned_elsewhere_now};
+        let (gone, word) = gone_spyc();
+        let (owner, here) = (gone.to_string(), std::process::id().to_string());
+        // The far jar's own pid isn't that of the process listening here; the
+        // near one's owner is the forwarding process, whose pid isn't the
+        // word's. Pid 1 is neither's.
+        for (name, jar_pid, owner_pid) in [
+            ("jx", "1", owner.as_str()),
+            ("jy", here.as_str(), "1"),
+            ("jz", "", owner.as_str()),
+        ] {
+            let fields = since_2182(&[
+                ("pid", jar_pid),
+                ("owner", "connected"),
+                ("owner_pid", owner_pid),
+                ("owner_spyc", word.as_str()),
+            ]);
+            assert_eq!(
+                held_by(name, &fields),
+                Some(Holder::Other(Some(gone))),
+                "{word}, its jar's pid {jar_pid:?}, its owner's {owner_pid:?}"
+            );
+            let dir = TestDir::new(name);
+            let place = place_in(dir.path());
+            place.prepare().unwrap();
+            let socket = place.socket(name);
+            let _jar = DescribingJar::at(&socket, &fields);
+            assert_eq!(
+                owned_elsewhere_now(&socket, WAIT),
+                Some(OtherSpyc(Some(gone))),
+                "{word}, its jar's pid {jar_pid:?}, its owner's {owner_pid:?}"
+            );
+        }
+    }
+
     /// #2225 with #2380, owner ruling 92: a jar that answers a `-r` picker
     /// naming, as its owner, a spyc of this host that has gone is held by no
     /// spyc as it was asked, as one naming no owner is. The judge counts it
