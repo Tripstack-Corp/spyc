@@ -1436,6 +1436,39 @@ fn a_fresh_tab_drops_the_resume_its_command_saved() {
     });
 }
 
+/// #2009: the same for a claude tab whose command joins the conversation to its
+/// flag. Its copy would put a second agent in the running one's conversation.
+#[test]
+fn a_copy_of_a_claude_tab_written_with_resume_equals_resumes_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state_root = tmp.path().join("state");
+    crate::state::with_state_root(&state_root, || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let claude = fake_agent(&dir, "claude").display().to_string();
+        let live = std::os::unix::process::parent_id();
+        let resuming = json!({
+            "command": format!("{claude} --resume={UUID} --verbose"), "label": "resuming",
+            "cwd": dir, "agent_kind": "claude", "agent_session_id": UUID
+        });
+        let mut saved = manifest(
+            805,
+            "SAVED_RESUME_EQUALS",
+            1_700_000_100,
+            P1,
+            vec![project(P1, &crate_root(), &crate_root(), vec![resuming])],
+        );
+        saved["pid"] = json!(live);
+        saved["process_started"] = json!(started_at(live));
+        write_v1_decoy(&state_root);
+        write_manifest(&state_root, 805, &saved);
+        let mut app = App::test_app(dir.clone());
+        picker_lines(&mut app);
+        press(&mut app, KeyCode::Char('1'));
+
+        assert_eq!(agent_argv(&dir, "claude"), ["--verbose"]);
+    });
+}
+
 /// **`-r` restores a project whose `.spycrc.toml` can't load** (#827) on the
 /// user's own settings, not the built-in defaults.
 #[test]

@@ -364,6 +364,79 @@ mod claude_resume_tests {
         assert_eq!(command_without_resume("claude -r"), "claude");
     }
 
+    /// #2009: a value can be joined to its flag, and `-c` and `-r` to each
+    /// other.
+    #[test]
+    fn strips_every_spelling_of_resume_and_continue() {
+        let kept: Vec<String> = [
+            "--resume=abc",
+            "--resume='my session'",
+            "--resume=\"$(cat last id)\"",
+            "--resume=$(cat $(last) id)",
+            "--resume=`cat last id`",
+            "--resume 'my session'",
+            "'--resume=abc'",
+            "-r=abc",
+            "-rabc",
+            "-r'my session'",
+            "-cr abc",
+            "-crabc",
+            "--continue=x",
+            "-c=x",
+            "--fork-session=true",
+            "--resume=abc --fork-session",
+        ]
+        .iter()
+        .map(|flags| format!("claude --model opus {flags} --verbose"))
+        .filter(|cmd| command_without_resume(cmd) != "claude --model opus --verbose")
+        .map(|cmd| format!("{cmd} => {}", command_without_resume(&cmd)))
+        .collect();
+        assert!(kept.is_empty(), "{kept:#?}");
+        assert_eq!(command_without_resume("claude --resume="), "claude");
+        assert_eq!(
+            command_without_resume("FOO='a  b' claude -rabc"),
+            "FOO='a  b' claude"
+        );
+    }
+
+    /// What only looks like a resume flag stays: inside another argument's
+    /// quotes, in another program's arguments, or in another option.
+    #[test]
+    fn a_resume_flags_look_alikes_stay_as_written() {
+        let changed: Vec<String> = [
+            "claude --allowedTools \"Bash(grep -rn:*)  Bash(git commit -c *)\"",
+            "claude --disallowedTools 'Bash(rm -rf *)' --verbose",
+            "claude 'what does --resume=abc do'",
+            "claude \"$(grep -rn -c todo .)\"",
+            "claude --resume-later --continued -d=c -",
+            "claude --verbose; grep -rn todo -c",
+            "claude\\ -r",
+        ]
+        .iter()
+        .filter(|cmd| command_without_resume(cmd) != **cmd)
+        .map(|cmd| format!("{cmd} => {}", command_without_resume(cmd)))
+        .collect();
+        assert!(changed.is_empty(), "{changed:#?}");
+    }
+
+    /// The flag goes and the shell's own syntax around it stays.
+    #[test]
+    fn stripping_leaves_the_rest_of_the_shell_line() {
+        for (cmd, stripped) in [
+            ("claude --resume=abc; exec zsh", "claude; exec zsh"),
+            ("claude --resume && exec zsh", "claude && exec zsh"),
+            ("claude --resume 2>err.log", "claude 2>err.log"),
+            ("claude 2>&1 --resume=abc", "claude 2>&1"),
+            ("claude -c || claude", "claude || claude"),
+            (
+                "claude --resume=abc || exec /opt/bin/claude -c --verbose",
+                "claude || exec /opt/bin/claude --verbose",
+            ),
+        ] {
+            assert_eq!(command_without_resume(cmd), stripped, "{cmd}");
+        }
+    }
+
     #[test]
     fn empty_input_falls_back_to_claude() {
         assert_eq!(command_without_resume(""), "claude");
