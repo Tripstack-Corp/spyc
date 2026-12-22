@@ -301,6 +301,39 @@ fn restoring_a_session_whose_directory_is_gone_still_says_so() {
     });
 }
 
+/// A column sent into an archive lists it, though the keyboard is in the other
+/// column, which keeps its own rows.
+#[test]
+fn a_column_without_the_keyboard_lists_the_archive_it_is_sent_into() {
+    use crate::app::state::Side;
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let _cwd = CwdGuard;
+        let dir = std::fs::canonicalize(tmp.path()).unwrap().join("work");
+        std::fs::create_dir(&dir).unwrap();
+        let archive = dir.join("pkg.zip");
+        build_zip(&archive);
+        let mut app = App::test_app(dir.clone());
+        app.open_second_commander_at(&dir);
+        mount_inline(&mut app, &archive, &tmp.path().join("staging"));
+        let listed = |app: &App, side| -> Vec<PathBuf> {
+            let rows = &app.state.col(side).rows;
+            rows.iter().map(|r| r.path.clone()).collect()
+        };
+        assert_eq!(app.state.focused_side(), Side::Right, "premise");
+        let others = listed(&app, Side::Right);
+
+        let src = archive.join("src");
+        app.state.chdir_side(Side::Left, &src).unwrap();
+
+        assert_eq!(
+            listed(&app, Side::Left),
+            [src.join("deep"), src.join("main.rs")]
+        );
+        assert_eq!(listed(&app, Side::Right), others);
+    });
+}
+
 /// Harpoon, the other bookmark: appending inside a mount is allowed now, and the
 /// slot jump comes back the same way a mark does.
 #[test]

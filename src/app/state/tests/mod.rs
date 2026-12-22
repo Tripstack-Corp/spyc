@@ -418,6 +418,56 @@ fn refresh_listing_self_heals_a_column_whose_dir_was_deleted() {
     );
 }
 
+/// A column sent home lists home. The rows are what is drawn and what the keys
+/// act on, so the directory alone isn't enough: the column without the
+/// keyboard kept the deleted folder's rows. Both ways the loop heals one: a
+/// watcher's refresh sends it home and reads off the loop, any other reads
+/// here.
+#[test]
+fn a_column_sent_home_lists_its_new_folder() {
+    let heals: [fn(&mut AppState); 2] = [
+        AppState::reset_orphaned_columns_to_home,
+        AppState::refresh_listing,
+    ];
+    for (case, heal) in heals.into_iter().enumerate() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(tmp.path()).unwrap();
+        let sub = home.join("wt");
+        std::fs::create_dir(&sub).unwrap();
+        std::fs::write(sub.join("gone.txt"), "").unwrap();
+        std::fs::write(home.join("kept.txt"), "").unwrap();
+
+        let mut s = test_state();
+        let left = Commander::for_dir(&home, &s.active_project().config).unwrap();
+        let right = Commander::for_dir(&sub, &s.active_project().config).unwrap();
+        s.active_project_mut().left = left;
+        s.active_project_mut().right = Some(right);
+        s.active_project_mut().home = Some(home.clone());
+        s.rebuild_rows_for(Side::Left);
+        s.rebuild_rows_for(Side::Right);
+        let listed = |s: &AppState, side| -> Vec<PathBuf> {
+            s.col(side).rows.iter().map(|r| r.path.clone()).collect()
+        };
+        assert_eq!(s.focused_side(), Side::Left, "premise");
+        assert_eq!(listed(&s, Side::Right), [sub.join("gone.txt")], "premise");
+        let drawn = s.col(Side::Right).list_generation;
+
+        std::fs::remove_dir_all(&sub).unwrap();
+        heal(&mut s);
+
+        assert_eq!(
+            listed(&s, Side::Right),
+            [home.join("kept.txt")],
+            "case {case}"
+        );
+        assert_ne!(
+            s.col(Side::Right).list_generation,
+            drawn,
+            "case {case}: its row cache still holds the old rows"
+        );
+    }
+}
+
 /// When PROJECT_HOME is *also* unavailable, the heal must not be a no-op (which
 /// would leave the column stranded — the very bug this fixes). It falls back to
 /// the orphaned dir's nearest existing ancestor so the column always lands
