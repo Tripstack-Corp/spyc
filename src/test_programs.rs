@@ -140,15 +140,6 @@ pub fn floods_marked_lines() -> String {
     capped("F=FLOOD; while :; do seq 100 | sed s/^/SPYC_$F-/ || exit 1; sleep 0.02; done")
 }
 
-/// The line [`prints_without_end`] prints.
-pub const LOUD_LINE: &str = "a-line-of-a-loud-program";
-
-/// Prints [`LOUD_LINE`] for ever, as fast as the terminal takes it: megabytes
-/// a second.
-pub fn prints_without_end() -> String {
-    sh_c(&capped(&format!("exec yes {LOUD_LINE}")))
-}
-
 /// Prints `1,2,…,n,` and `end`.
 pub fn counts_to(n: u32) -> String {
     capped(&format!(
@@ -528,7 +519,7 @@ fn p(name: &'static str, script: String, ends: Ends) -> Program {
 /// is a command line, `sh -c` and all, which `sh -c` runs too.
 pub fn catalog(dir: &Path) -> Vec<Program> {
     use Ends::{WithItsDirectory as Dir, WithItsTerminal as Term};
-    let (go, file) = (dir.join("go"), dir.join("file"));
+    let (go, stop, file) = (dir.join("go"), dir.join("stop"), dir.join("file"));
     let mut all = vec![
         p("echoes_lines", echoes_lines(), Term),
         p("echoes_lines_quietly", echoes_lines_quietly(), Term),
@@ -569,6 +560,8 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
             Term,
         ),
         p("says_which_it_holds", says_which_it_holds([3, 4]), Term),
+        p("floods_until", floods_until(&stop, &file), Term),
+        p("floods_marked_lines", floods_marked_lines(), Term),
         p("ignores_hangup", ignores_hangup(), Term),
         p(
             "ignores_terminate_until",
@@ -619,7 +612,6 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
         ),
     ];
     all.push(p("held_until", held_until(&go), Dir));
-    all.extend(floods(dir));
     all.extend(jars(dir));
     all.push(p(
         "spyc_refusing_all_but_restore",
@@ -627,17 +619,6 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
         Term,
     ));
     all
-}
-
-/// The [`catalog`]'s programs that print until they are ended.
-fn floods(dir: &Path) -> Vec<Program> {
-    use Ends::WithItsTerminal as Term;
-    let (stop, file) = (dir.join("stop"), dir.join("file"));
-    vec![
-        p("floods_until", floods_until(&stop, &file), Term),
-        p("floods_marked_lines", floods_marked_lines(), Term),
-        p("prints_without_end", prints_without_end(), Term),
-    ]
 }
 
 /// The [`catalog`]'s stand-ins for `spyc-jar`, each running `/bin/true`

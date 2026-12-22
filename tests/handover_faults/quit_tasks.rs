@@ -21,9 +21,12 @@ use super::*;
 enum Prints {
     /// Nothing: it answers pokes.
     Nothing,
-    /// [`test_programs::LOUD_LINE`], for ever.
+    /// [`LOUD_LINE`], for ever, as fast as its terminal takes it.
     WithoutEnd,
 }
+
+/// The line a program that prints without end repeats.
+const LOUD_LINE: &str = "a-line-of-a-loud-program";
 
 /// A script that runs such a program in its own process, for a `!` command
 /// to `exec`.
@@ -40,9 +43,8 @@ fn script(world: &World, prints: Prints) -> PathBuf {
             )
         }
         Prints::WithoutEnd => format!(
-            "echo $$ $(pwd -P) >> {} || exit 1\nexec {}\n",
-            starts.display(),
-            test_programs::prints_without_end()
+            "echo $$ $(pwd -P) >> {} || exit 1\nexec yes {LOUD_LINE}\n",
+            starts.display()
         ),
     };
     std::fs::write(&script, body).unwrap();
@@ -337,7 +339,7 @@ fn shutdown_ends_the_capture(prints: Prints) {
         "the capture's output shows",
         || {
             let shown = squeezed(&terminal.text());
-            shown.contains("up-42") || shown.contains(test_programs::LOUD_LINE)
+            shown.contains("up-42") || shown.contains(LOUD_LINE)
         },
         || terminal.text(),
     );
