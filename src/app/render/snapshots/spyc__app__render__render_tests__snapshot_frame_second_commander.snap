@@ -25,4 +25,4 @@ expression: "render_to_string(&mut app, 80, 24)"
                                        │                                        
                                        │                                        
                                        │                                        
-second commander (^s x / ^d to close)
+second commander (^s x to close)
