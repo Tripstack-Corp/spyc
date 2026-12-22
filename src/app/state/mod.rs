@@ -405,9 +405,9 @@ pub struct AppState {
     /// asked (#2037).
     pub session_verdicts: Vec<Option<crate::state::sessions::Judged>>,
     /// The `-r` picker's row picked before its jars answered: restored once
-    /// they do. With it, whether they were asked again after the pick
-    /// (#2225).
-    pub session_pick: Option<(usize, bool)>,
+    /// they do. With it, once they were asked again after the pick (#2225),
+    /// the jars the picker found there before (`Judged::asked`, #2380).
+    pub session_pick: Option<(usize, Option<std::collections::HashSet<PathBuf>>)>,
     /// The name of a session taken over from another process table that
     /// waits in the picker for its jars (#1848, #2037).
     pub taking_over: Option<String>,
