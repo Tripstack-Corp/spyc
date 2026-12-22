@@ -309,20 +309,6 @@ fn act(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>, msg: Msg) -> Next {
             send(&Msg::Snapshot(None));
         }
         Msg::Upgrade { binary } => crate::upgrade::begin(shared, conn, binary),
-        Msg::SetInfo { key, value } if owner => {
-            let mut st = shared.lock();
-            // S5 (#1723): a pair past what a jar keeps is refused.
-            match crate::state::pair_fits(&st.info, &key, &value) {
-                Ok(()) => set_info(&mut st, &key, &value),
-                Err(why) => {
-                    drop(st);
-                    send(&Msg::Refused {
-                        reason: reason::INVALID,
-                        why: why.into(),
-                    });
-                }
-            }
-        }
         Msg::Describe => {
             send(&Msg::Description {
                 fields: describe(shared),
@@ -350,7 +336,8 @@ fn not_the_owner() -> Msg {
     }
 }
 
-/// The messages only the owner may send: they reach the program.
+/// The messages only the owner may send: they reach the program, or the
+/// records the jar keeps for its owners.
 fn act_as_owner(shared: &Shared, id: u64, conn: &Conn, msg: Msg) {
     // Taken for the owner's, about to act.
     crate::pause::at("owner-acts");
@@ -389,6 +376,20 @@ fn act_as_owner(shared: &Shared, id: u64, conn: &Conn, msg: Msg) {
                 st.log.push(Event::Resized(at, rows, cols));
                 drop(st);
                 shared.wake();
+            }
+        }
+        Msg::SetInfo { key, value } => {
+            let mut st = shared.lock();
+            // S5 (#1723): a pair past what a jar keeps is refused.
+            match crate::state::pair_fits(&st.info, &key, &value) {
+                Ok(()) => set_info(&mut st, &key, &value),
+                Err(why) => {
+                    drop(st);
+                    send(&Msg::Refused {
+                        reason: reason::INVALID,
+                        why: why.into(),
+                    });
+                }
             }
         }
         Msg::Ack { offset } => {
