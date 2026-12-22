@@ -264,18 +264,23 @@ release carrying `spyc-vt-sys` needed both fixed (#490):
   packaging"*). Bump the requirement whenever the crate's own version moves;
   cargo rejects a path crate whose version no longer satisfies it, so a missed
   bump fails the build rather than shipping.
-- **The crates are published first.** The `crates` job in `release.yml`
-  publishes `spyc-vt-sys`, then `spyc-jar`, then spyc. Each step checks
+- **The two crates go before spyc, and all three after the GitHub release.** A
+  version on crates.io can't be taken back, so a build that fails, or a Mac
+  runner that never comes, leaves nothing there. The `crates` job in
+  `release.yml` publishes `spyc-vt-sys`, then `spyc-jar`, then spyc. Each step checks
   crates.io for that version first and skips it if it's there, so a re-run is
   a no-op and a release that didn't move `spyc-vt-sys` republishes nothing
   for it.
 
-By hand, the same order:
+By hand, the same order. crates.io takes no token while a crate requires
+trusted publishing, so first turn that off on each crate's settings page, and
+on again after:
 
 ```
-cargo publish -p spyc-vt-sys     # first
-cargo publish -p spyc-jar        # second
-cargo publish -p spyc            # then, once the registry has both
+age=CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow
+env $age cargo publish --locked -p spyc-vt-sys     # first
+env $age cargo publish --locked -p spyc-jar        # second
+env $age cargo publish --locked -p spyc            # then, once the registry has both
 ```
 
 `spyc-jar` is the jar that holds a pane's program (`crates/spyc-jar`). spyc's
