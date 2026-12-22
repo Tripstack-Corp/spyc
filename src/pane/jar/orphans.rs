@@ -214,7 +214,7 @@ fn orphan(place: &Place, socket: PathBuf) -> Option<Orphan> {
             .find(|(k, _)| k == key)
             .map_or_else(String::new, |(_, v)| v.clone())
     };
-    if !get("owner").starts_with("none") {
+    if !unowned(&fields) {
         return None;
     }
     if let Some(pid) = super::start_mark::starter_running(place, &socket) {
@@ -239,7 +239,7 @@ fn orphan(place: &Place, socket: PathBuf) -> Option<Orphan> {
             !cwd.is_empty() && !Path::new(&cwd).is_dir()
         },
         cwd: get("cwd"),
-        ended: fields.iter().any(|(k, _)| k == "exit"),
+        ended: exited(&fields),
         held_by: None,
         holder_answered: false,
     })
@@ -249,11 +249,32 @@ fn orphan(place: &Place, socket: PathBuf) -> Option<Orphan> {
 /// [`find`], a jar a spyc has taken since says it is owned. One that no
 /// longer answers isn't offered.
 pub fn still_ownerless(socket: &Path) -> bool {
-    super::place::describe(socket).is_ok_and(|fields| {
-        fields
-            .iter()
-            .any(|(k, v)| k == "owner" && v.starts_with("none"))
+    super::place::describe(socket).is_ok_and(|fields| unowned(&fields))
+}
+
+/// `orphan` as its jar says now, asked again before a person is asked
+/// whether to discard it: with its program's end (#2149), and `None` once a
+/// spyc owns it. One that doesn't answer stays as it last said. Never on the
+/// loop.
+pub fn asked_again(orphan: Orphan) -> Option<Orphan> {
+    let Ok(fields) = super::place::describe(&orphan.socket) else {
+        return Some(orphan);
+    };
+    unowned(&fields).then(|| Orphan {
+        ended: exited(&fields),
+        ..orphan
     })
+}
+
+/// Whether a jar that says `fields` has no owner.
+fn unowned(fields: &[(String, String)]) -> bool {
+    (fields.iter()).any(|(k, v)| k == "owner" && v.starts_with("none"))
+}
+
+/// Whether the program of a jar that says `fields` has ended, its exit kept
+/// for an owner.
+fn exited(fields: &[(String, String)]) -> bool {
+    fields.iter().any(|(k, _)| k == "exit")
 }
 
 /// How long a discarded program has to end on a hangup before it's killed.

@@ -98,6 +98,7 @@ impl App {
                 }
                 Effect::NameSession { name } => self.name_session(name),
                 Effect::OpenDiskTree { root } => self.open_disk_tree(root),
+                Effect::AskOrphanJarsAgain => self.ask_orphans_again(),
                 Effect::DiscardOrphanJars { sockets } => self.discard_orphans(sockets),
                 Effect::RunTabsWithoutJars => self.run_tabs_without_jars(),
                 // A-class: the only side effect of a terminal-title update;
@@ -112,19 +113,7 @@ impl App {
                 // `handle_paste` when it lands.
                 Effect::PasteFromClipboard => self.spawn_clipboard_read(),
                 Effect::SetProcessCwd { dir } => set_process_cwd(&dir),
-                Effect::SetMouseMode { capture } => {
-                    // Mutually exclusive with 1007 alternate-scroll: a terminal
-                    // honouring both could deliver one wheel tick twice.
-                    //
-                    // `set_mouse_capture` records the new terminal state itself, and
-                    // only on success — so a failed write leaves the reconcile
-                    // seeing divergence and retrying, rather than going quiet on a
-                    // state the terminal never reached.
-                    if let Err(e) = crate::set_mouse_capture(terminal, capture) {
-                        self.state
-                            .flash_error(format!("mouse: could not set reporting: {e:#}"));
-                    }
-                }
+                Effect::SetMouseMode { capture } => self.set_mouse_mode(terminal, capture),
                 Effect::SetKeyEventTypes { on } => self.set_key_event_types(terminal, on),
                 Effect::Notify { system, osc9, bell } => notify(system, osc9, bell),
                 // C-class: the chdir de-IO fork (MVU Phase 5). The blocking

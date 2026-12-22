@@ -1847,7 +1847,15 @@ setting alike: nothing decides what a build does by its version
   spyc's saves list the jar with no new saved field: the look of a spyc
   started meanwhile finds it named by a running spyc's session and asks that
   spyc, as for any such jar (#2326), and a handover's save gives the tab to
-  the session's taker, whose restore takes the jar back (#2325). A restore
+  the session's taker, whose restore takes the jar back (#2325). The jars of
+  a session a spyc took over (`t`) are its own from the take-over's save, not
+  from the restore that makes them tabs: it answers that it holds them while
+  it checks them (#2238), and after a take-over dropped then, whose session
+  `spyc -r` restores later, it neither offers them nor gives them up (#2228).
+  A spyc refused that take-over leaves them out of its own look but doesn't
+  say it holds them. `d` asks each offered jar again, off the loop, before its
+  question goes up, which counts programs as they are then and leaves out a
+  jar a spyc has taken (#2149). A restore
   that keeps such a tab saves the session at once, through the autosave's
   own save and in the same loop step, before it sets the flash that says it
   kept the jar, and so before that spyc draws it or answers any look's

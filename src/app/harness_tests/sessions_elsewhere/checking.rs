@@ -116,3 +116,33 @@ fn a_refused_take_over_never_offers_the_winners_jars() {
         );
     });
 }
+
+/// Once a take-over has restored its session, its jars are held by the tabs
+/// that have them and no longer by the take-over: a jar this spyc has no tab
+/// for any more isn't said to be its.
+#[test]
+fn a_restored_take_over_holds_only_what_its_tabs_do() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let (mut app, _first, stopped) = taking_over_a_stopped_jar(dir.path());
+        let sockets = named_by(1, "while the take-over checks its jars");
+        send_signal(stopped, rustix::process::Signal::CONT);
+        settle_pick(&mut app);
+        settle_tabs(&mut app);
+        assert_eq!(
+            app.holds_jars(&sockets),
+            [true, true],
+            "premise: its tabs took both jars back"
+        );
+        let tabs = app.runtime.project_mut().pane_tabs.take().expect("tabs");
+        for t in tabs.tabs() {
+            t.pane.host.sever_jar();
+        }
+        drop(tabs);
+        assert_eq!(
+            app.holds_jars(&sockets),
+            [false, false],
+            "it says it holds jars none of its tabs has"
+        );
+    });
+}

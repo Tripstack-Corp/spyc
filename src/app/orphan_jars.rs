@@ -42,6 +42,15 @@
 //! (#2325). No saved field is new. The jar runs on, `spyc --jars` lists it,
 //! and a later `spyc -r` of its session takes it back.
 //!
+//! The jars of a session this spyc took over (`t`, #1848) are its own from
+//! the save that names it in the session's record until the restore has them
+//! as tabs (#2238), and stay so when the take-over is dropped while it checks
+//! them (#2228), as the drop says `spyc -r` restores that session once this
+//! spyc has quit: it never offers them, and answers another spyc's look that
+//! it holds them. A spyc refused such a session, another having taken it,
+//! doesn't offer its jars either, but doesn't say it holds them: until the
+//! winner's save, the record names no spyc to ask.
+//!
 //! A jar a handover gives is never offered (#1965): one a session saved as no
 //! running spyc's names, handed to the spyc that takes that session
 //! (`:detach`, `^d`, `:upgrade`, `:attach`). It says it has no owner for a
@@ -56,6 +65,13 @@
 //! was written (`note_frame_drawn`, against the counts `run` and `proc`
 //! keep), and ending programs takes a lowercase `d` followed by a capital
 //! `Y`, which no word typed at either case gives.
+//!
+//! What this spyc has is left out when the offer goes up, not only when the
+//! look lands (#2229): a prompt can hold the offer back while a tab takes a
+//! jar. And `d` asks each offered jar again, on a worker, before its question
+//! goes up (#2149): it counts a program that has ended since as ended, and
+//! leaves out a jar a spyc has taken. Until those answers land the offer
+//! stays up and takes only `Esc`.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -65,7 +81,7 @@ use crossterm::event::{KeyCode, KeyEvent};
 use crate::pane::jar::orphans::Orphan;
 use crate::state::sessions::{AgentKind, Judged, Manifest, SavedTab, SavedTask};
 
-use super::landing::spawn_worker;
+use super::landing::{Landing, spawn_worker};
 use super::state::restore::DeferredTab;
 use super::{App, Effect, Mode, OrphanDiscard, Prompt, PromptKind, Wake};
 
@@ -85,6 +101,17 @@ pub(super) struct OrphanJars {
     /// The jars a restore here left alone, as they didn't answer, kept saved
     /// for a later restore of their session (#2239).
     kept: Vec<PathBuf>,
+    /// The jars of a session this spyc took over and hasn't restored, its
+    /// record this spyc's already (#2228, #2238).
+    claimed: Vec<PathBuf>,
+    /// The jars of a session another spyc took over, this one refused it:
+    /// that spyc's, which this one never says it holds (#2238).
+    refused: Vec<PathBuf>,
+    /// `d` was typed at the offer, and its jars are being asked again before
+    /// the question goes up (#2149).
+    asking: bool,
+    /// What the offered jars say, asked again.
+    pub(super) asks: Landing<Vec<Orphan>>,
 }
 
 impl App {
@@ -98,7 +125,7 @@ impl App {
         self.runtime.orphan_jars.looked = true;
         let place = self.runtime.jar_place.clone();
         let links = self.runtime.ssh.links.clone();
-        let kept = self.runtime.orphan_jars.kept.clone();
+        let left = self.jars_left_to_a_restore();
         let sessions = crate::state::sessions::sessions_dir();
         let results = self
             .runtime
@@ -117,7 +144,7 @@ impl App {
                 offered(
                     found,
                     &saved,
-                    &kept,
+                    &left,
                     crate::pane::jar::orphans::still_ownerless,
                 )
             },
@@ -176,7 +203,7 @@ impl App {
     /// What the look found, less the jars this spyc holds; offered. Whether
     /// any landed.
     pub(crate) fn apply_orphan_jars(&mut self) -> bool {
-        let said = self.apply_orphan_discards();
+        let said = self.apply_orphan_discards() | self.apply_orphans_asked_again();
         let landed = self.runtime.orphan_results.drain();
         if landed.is_empty() {
             return said;
@@ -192,22 +219,61 @@ impl App {
             );
             return said;
         }
-        let ours = self.held_jar_sockets();
         let (held, found): (Vec<Orphan>, Vec<Orphan>) = landed
             .into_iter()
             .flatten()
-            .filter(|o| !ours.contains(&o.socket))
             .partition(|o| o.held_by.is_some());
-        let offered = found.len();
-        let named = offered > 0 || !held.is_empty();
         self.runtime.orphan_jars.found = found;
         self.runtime.orphan_jars.held = held;
+        self.leave_out_jars_not_to_offer();
+        let offered = self.runtime.orphan_jars.found.len();
+        let named = offered > 0 || !self.runtime.orphan_jars.held.is_empty();
         // The look's end: `tests/handover_faults/detach_window.rs` reads this line.
         crate::spyc_debug!("orphan jars: the look offers {offered}");
         if !self.offer_orphan_jars() {
             self.say_held_jars();
         }
         named || said
+    }
+
+    /// The jars this spyc never offers though none of its tabs has them: a
+    /// later restore's, or those of a session it or another spyc took over.
+    fn jars_left_to_a_restore(&self) -> Vec<PathBuf> {
+        let jars = &self.runtime.orphan_jars;
+        [&jars.kept, &jars.claimed, &jars.refused]
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect()
+    }
+
+    /// Drop from what the look found the jars this spyc holds now and those
+    /// left to a restore.
+    fn leave_out_jars_not_to_offer(&mut self) {
+        let mut not_offered = self.held_jar_sockets();
+        not_offered.extend(self.jars_left_to_a_restore());
+        let offer = |o: &Orphan| !not_offered.iter().any(|s| same_jar(s, &o.socket));
+        self.runtime.orphan_jars.found.retain(offer);
+        self.runtime.orphan_jars.held.retain(offer);
+    }
+
+    /// The record of `session`, which this spyc took over, is this spyc's
+    /// now: its jars are too, until its restore has them.
+    pub(super) fn claimed_the_jars_of(&mut self, session: &Manifest) {
+        let jars = session.jar_sockets().map(Path::to_path_buf);
+        self.runtime.orphan_jars.claimed.extend(jars);
+    }
+
+    /// `session` is restored now, its jars its tabs' from here.
+    pub(super) fn restoring_the_jars_of(&mut self, session: &Manifest) {
+        let claimed = &mut self.runtime.orphan_jars.claimed;
+        claimed.retain(|c| !session.jar_sockets().any(|s| s == c));
+    }
+
+    /// This spyc was refused `session`: its jars are the spyc's that took it.
+    pub(super) fn refused_the_jars_of(&mut self, session: &Manifest) {
+        let jars = session.jar_sockets().map(Path::to_path_buf);
+        self.runtime.orphan_jars.refused.extend(jars);
     }
 
     /// Name the jars a running spyc holds, when there is no offer to name
@@ -304,8 +370,9 @@ impl App {
 
     /// Whether this spyc holds each of the jars at `asked`, as another
     /// spyc's look asks (`spyc/holds`, #2037): one of its tabs, its capture
-    /// or a task has it, running or being started or taken back, or a
-    /// restore here kept it for a later restore (#2239), by the same name or
+    /// or a task has it, running or being started or taken back, a restore
+    /// here kept it for a later restore (#2239), or it is one of a session
+    /// this spyc took over and hasn't restored (#2238), by the same name or
     /// the same file. A tab detached from it, its jar running on for another
     /// spyc, doesn't hold it.
     pub(super) fn holds_jars(&self, asked: &[PathBuf]) -> Vec<bool> {
@@ -321,6 +388,7 @@ impl App {
             .into_iter()
             .filter(|s| !detached.contains(&s.as_path()))
             .chain(self.runtime.orphan_jars.kept.iter().cloned())
+            .chain(self.runtime.orphan_jars.claimed.iter().cloned())
             .collect();
         asked
             .iter()
@@ -352,14 +420,18 @@ impl App {
         tabs.into_iter().chain(capture).chain(tasks).collect()
     }
 
-    /// Ask what to do with the jars found, when nothing else is being asked.
-    /// Whether it asked.
+    /// Ask what to do with the jars found, when nothing else is being asked,
+    /// less any this spyc has taken since the look (#2229). Whether it asked.
     pub(super) fn offer_orphan_jars(&mut self) -> bool {
-        let found = &self.runtime.orphan_jars.found;
-        if found.is_empty() || !matches!(self.state.mode, Mode::Normal) {
+        if self.runtime.orphan_jars.found.is_empty() || !matches!(self.state.mode, Mode::Normal) {
             return false;
         }
-        let text = offer_text(found, &self.runtime.orphan_jars.held);
+        self.leave_out_jars_not_to_offer();
+        let OrphanJars { found, held, .. } = &self.runtime.orphan_jars;
+        if found.is_empty() {
+            return false;
+        }
+        let text = offer_text(found, held);
         self.ask_about_orphans(PromptKind::OrphanJars, text);
         true
     }
@@ -394,12 +466,17 @@ impl App {
     }
 
     /// The answer: `r` restores them, `d` (lowercase: caps lock gives `D`)
-    /// asks whether to end their programs, `Esc` leaves them as they are, and any other key asks again. A
-    /// key typed before the pop-up appeared answers nothing.
+    /// asks whether to end their programs, once each jar has been asked again
+    /// ([`Self::apply_orphans_asked_again`]), `Esc` leaves them as they are,
+    /// and any other key asks again. A key typed before the pop-up appeared
+    /// answers nothing, nor does one but `Esc` while the jars are asked.
     pub(in crate::app) fn handle_orphan_jars_key(&mut self, key: KeyEvent) -> Vec<Effect> {
         if !self.typed_after_the_ask() {
             // `Spyc::answer` in tests/jar_adopt.rs counts this exact line.
             crate::spyc_debug!("orphan jars: key dropped: read before the pop-up was drawn");
+            return Vec::new();
+        }
+        if self.runtime.orphan_jars.asking && key.code != KeyCode::Esc {
             return Vec::new();
         }
         match key.code {
@@ -413,11 +490,12 @@ impl App {
                     .flash_info(format!("jars: taking back {n} no spyc owned"));
             }
             KeyCode::Char('d') => {
-                let (asks, text) = discard_text(&self.runtime.orphan_jars.found);
-                self.ask_about_orphans(PromptKind::OrphanJarsDiscard { asks }, text);
+                self.runtime.orphan_jars.asking = true;
+                return vec![Effect::AskOrphanJarsAgain];
             }
             KeyCode::Esc => {
                 self.state.mode = Mode::Normal;
+                self.runtime.orphan_jars.asking = false;
                 let left = if self.runtime.orphan_jars.found.iter().any(|o| o.ended) {
                     "jars: left as they are (spyc --jars lists them)"
                 } else {
@@ -430,6 +508,56 @@ impl App {
             _ => {}
         }
         Vec::new()
+    }
+
+    /// Ask each offered jar again, on a worker, as the executor runs it: what
+    /// `d`'s question counts (#2149).
+    pub(super) fn ask_orphans_again(&self) {
+        let found = self.runtime.orphan_jars.found.clone();
+        let as_offered = found.clone();
+        let results = self
+            .runtime
+            .orphan_jars
+            .asks
+            .sender_waking(self.loop_waker(Wake::PaneStart));
+        spawn_worker(
+            results,
+            move || {
+                found
+                    .into_iter()
+                    .filter_map(crate::pane::jar::orphans::asked_again)
+                    .collect()
+            },
+            |_| as_offered,
+        );
+    }
+
+    /// The offered jars, asked again since `d`: the question goes up over
+    /// what they say now. With none left to discard the offer closes, saying
+    /// so. An `Esc` meanwhile left them as they are. Whether the frame
+    /// changed.
+    fn apply_orphans_asked_again(&mut self) -> bool {
+        let Some(found) = self.runtime.orphan_jars.asks.latest() else {
+            return false;
+        };
+        let offered = matches!(
+            &self.state.mode,
+            Mode::Prompting(p) if matches!(p.kind, PromptKind::OrphanJars)
+        );
+        if !std::mem::take(&mut self.runtime.orphan_jars.asking) || !offered {
+            return false;
+        }
+        self.runtime.orphan_jars.found = found;
+        if self.runtime.orphan_jars.found.is_empty() {
+            self.state.mode = Mode::Normal;
+            self.runtime.orphan_jars.held.clear();
+            self.state
+                .flash_info("jars: none left to discard: a spyc has taken each since");
+            return true;
+        }
+        let (asks, text) = discard_text(&self.runtime.orphan_jars.found);
+        self.ask_about_orphans(PromptKind::OrphanJarsDiscard { asks }, text);
+        true
     }
 
     /// The answer to whether to end them: `Y`, shift-y, ends their programs,
@@ -554,20 +682,20 @@ fn remove_gone_links(links: &Path, place: Option<&crate::pane::jar::Place>) {
 }
 
 /// Of `found`, read with no owner before the sessions `saved` were, the
-/// jars to offer or name: none this spyc `kept` for a later restore
-/// (#2239); each `find` found held by a running spyc, to be named as that
+/// jars to offer or name: none `left` to a restore, as one this spyc kept
+/// for a later one (#2239); each `find` found held by a running spyc, to be named as that
 /// spyc's; and of the rest none a handover gives (`held_by_sessions`), and
 /// only those `ownerless` says still have no owner, asked after that read.
 fn offered(
     found: Vec<Orphan>,
     saved: &[Manifest],
-    kept: &[PathBuf],
+    left: &[PathBuf],
     ownerless: impl Fn(&Path) -> bool,
 ) -> Vec<Orphan> {
     let held = held_by_sessions(saved);
     found
         .into_iter()
-        .filter(|o| !kept.iter().any(|k| same_jar(k, &o.socket)))
+        .filter(|o| !left.iter().any(|l| same_jar(l, &o.socket)))
         .filter(|o| o.held_by.is_some() || (!held.contains(&o.socket) && ownerless(&o.socket)))
         .collect()
 }
