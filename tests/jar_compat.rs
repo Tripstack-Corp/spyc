@@ -81,13 +81,21 @@ fn a_later_spyc_drives_a_released_jar() {
     // reads is there.
     let fields = jar.describe();
     for key in [
+        "instance",
         "created",
         "build",
         "pid",
         "program",
         "program_pid",
-        "owner",
+        "cwd",
+        "program_cwd",
+        "foreground_pid",
+        "foreground_command",
+        "foreground_cwd",
         "linger",
+        "record",
+        "owner",
+        "owner_pid",
         "log",
     ] {
         assert!(
@@ -260,6 +268,82 @@ fn a_later_spyc_drives_a_released_jar() {
         Msg::Refused { reason, why } => panic!("the signal was refused ({reason}): {why}"),
         _ => false,
     });
+    owner.send(&Msg::AckExit).expect("ack the exit");
+    jar.ends();
+}
+
+/// The keys a released jar's description has only in some states (#2092):
+/// `kitty_owner` once its program has turned the kitty keyboard flags on,
+/// `owner_left` once its owner has gone, and `exit` once the program has
+/// ended. Beside them, what `owner_pid` and `record` name.
+#[test]
+fn a_released_jar_says_who_left_and_how_its_program_ended() {
+    let value = |fields: &[(String, String)], key: &str| {
+        fields
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.clone())
+    };
+    let mut jar = OldJar::start_with(&[], "printf '\\033[>1uflags-on'; read l; exit 3");
+    let mut owner = jar.owner();
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    owner.until("the program's flags", |m, s| {
+        matches!(m, Msg::Output { .. }) && s.text().contains("flags-on")
+    });
+    let fields = jar.describe();
+    let program = jar.program.expect("the welcome names the program");
+    assert_eq!(
+        value(&fields, "kitty_owner"),
+        Some(program.to_string()),
+        "who turned the kitty keyboard flags on: {fields:?}"
+    );
+    assert_eq!(
+        value(&fields, "owner_pid"),
+        Some(std::process::id().to_string()),
+        "the process at the owner's end: {fields:?}"
+    );
+    assert_eq!(
+        value(&fields, "record"),
+        Some(format!("{}.log", jar.socket.display())),
+        "where a jar that fails says why: {fields:?}"
+    );
+    for key in ["owner_left", "exit"] {
+        assert_eq!(value(&fields, key), None, "{key} too soon: {fields:?}");
+    }
+
+    // Its connection closed, not the program's doing nor a deadline's.
+    drop(owner);
+    let mut last = Vec::new();
+    patience::until_seen(
+        "the jar to say its owner left",
+        READ_POLL,
+        || {
+            last = jar.describe();
+            value(&last, "owner").is_some_and(|o| o.starts_with("none"))
+        },
+        String::new,
+    );
+    assert_eq!(
+        value(&last, "owner_left").as_deref(),
+        Some("closed"),
+        "why its owner left: {last:?}"
+    );
+
+    let mut owner = jar.owner();
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    owner.input(b"\n");
+    owner.until("the program's exit", |m, _| matches!(m, Msg::Exited { .. }));
+    let fields = jar.describe();
+    assert_eq!(
+        value(&fields, "exit").as_deref(),
+        Some("3"),
+        "how its program ended: {fields:?}"
+    );
+    assert_eq!(
+        value(&fields, "owner_left"),
+        None,
+        "an owner that connects clears it: {fields:?}"
+    );
     owner.send(&Msg::AckExit).expect("ack the exit");
     jar.ends();
 }

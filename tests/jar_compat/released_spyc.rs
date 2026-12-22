@@ -567,8 +567,8 @@ impl Proxy {
         }
     }
 
-    /// The pid of the spyc that answers `get_spyc_context` as request `id`.
-    fn answering_spyc(&mut self, id: u32) -> Result<i64, String> {
+    /// What `get_spyc_context` answers as request `id`.
+    fn context(&mut self, id: u32) -> Result<serde_json::Value, String> {
         self.send(&format!(
             "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"tools/call\",\"params\":{{\"name\":\"get_spyc_context\",\"arguments\":{{}}}}}}"
         ));
@@ -576,10 +576,7 @@ impl Proxy {
         let text = reply["result"]["content"][0]["text"]
             .as_str()
             .ok_or_else(|| format!("no context in {reply}"))?;
-        let context: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
-        context["pid"]
-            .as_i64()
-            .ok_or_else(|| format!("no pid in {context}"))
+        serde_json::from_str(text).map_err(|e| e.to_string())
     }
 }
 
@@ -620,15 +617,39 @@ fn a_released_mcp_proxy_reaches_this_builds_spyc_and_follows_its_jar() {
     let init = proxy.reply().expect("the proxy initialized");
     assert!(init.get("result").is_some(), "initialize: {init}");
     proxy.send("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}");
-    assert_eq!(proxy.answering_spyc(2), Ok(i64::from(first.pid())));
+    let pane_id = &agent_env
+        .iter()
+        .find(|(k, _)| k == "SPYC_PANE_ID")
+        .expect("the tab's id")
+        .1;
+    // The answer is about the proxy's own tab (#2092): this build reads the
+    // names a released proxy gives its pane by.
+    let about_its_tab = |context: &serde_json::Value| {
+        assert_eq!(
+            context["pane"]["id"].as_str(),
+            Some(pane_id.as_str()),
+            "the proxy's connection is its tab's: {context}"
+        );
+        let cwd = context["pane"]["cwd"].as_str().expect("the tab's cwd");
+        assert_eq!(
+            std::fs::canonicalize(cwd).expect("the tab's cwd"),
+            std::fs::canonicalize(&dirs.project).expect("the project"),
+            "where the tab runs: {context}"
+        );
+    };
+    let context = proxy.context(2).expect("the first spyc's answer");
+    assert_eq!(context["pid"].as_i64(), Some(i64::from(first.pid())));
+    about_its_tab(&context);
 
     first.crash();
     let second = restore_into(&this_spyc(), &dirs, &socket, &mut left);
+    let context = proxy.context(3).expect("the second spyc's answer");
     assert_eq!(
-        proxy.answering_spyc(3),
-        Ok(i64::from(second.pid())),
+        context["pid"].as_i64(),
+        Some(i64::from(second.pid())),
         "the agent's next tool call reaches the spyc that took its jar back"
     );
+    about_its_tab(&context);
 }
 
 /// A released `spyc attach` brings back a session this build's spyc handed
