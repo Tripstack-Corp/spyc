@@ -1091,6 +1091,7 @@ fn a_take_claims_past_the_highest_claim_never_into_a_gap() {
     });
 }
 
+mod checking;
 mod held;
 
 /// The ids of the tabs of `app`'s project in view.

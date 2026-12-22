@@ -939,3 +939,79 @@ fn the_question_about_a_running_program_offers_to_end_it_on_screen() {
         }
     });
 }
+
+/// #2229: a jar found with no owner, and taken back as a tab of this spyc
+/// while another prompt keeps the offer waiting, isn't offered once that
+/// prompt closes.
+#[test]
+fn a_jar_taken_while_another_prompt_was_up_is_not_offered() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let (program, socket) = left_by_a_crash(dir.path());
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        app.state.mode = Mode::Prompting(Prompt::simple(PromptKind::JarlessFallback, "asked"));
+        look(&mut app);
+        assert!(!offering(&app), "premise: the offer waits on the prompt");
+        let id = jar_says(&socket, "pane_id").expect("the jar knows its tab");
+        let saved = crate::state::sessions::elsewhere::tab("cat", dir.path(), &id, &socket);
+        app.spawn_pane_tab(
+            &saved.command,
+            &saved.cwd,
+            crate::app::pane_tabs::TabSlot::Append,
+            None,
+            Some(&saved),
+            None,
+        );
+        land(&mut app);
+        assert!(
+            tabs(&mut app).active().adopted(),
+            "premise: this spyc took the jar back as a tab"
+        );
+        app.state.mode = Mode::Normal;
+        app.offer_orphan_jars();
+        assert!(!offering(&app), "spyc offered the jar its own tab has");
+        assert_eq!(
+            tabs(&mut app).active().process_id(),
+            u32::try_from(program).ok(),
+            "the tab's program isn't the one it took back"
+        );
+        end(&mut app);
+    });
+}
+
+/// #2149: a program that ends while the offer is up is counted as ended by
+/// the question `d` asks, which offers to end nothing when no other runs.
+#[test]
+fn the_question_to_end_them_counts_a_program_that_ended_since_the_offer() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let (program, socket) = left_by_a_crash(dir.path());
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        look(&mut app);
+        assert!(offering(&app), "premise: the jar is offered");
+        let pid = rustix::process::Pid::from_raw(program).expect("a pid");
+        rustix::process::kill_process(pid, rustix::process::Signal::KILL).expect("its program");
+        eventually("the jar keeps its program's exit", || {
+            jar_says(&socket, "exit").is_some()
+        });
+        drawn(&mut app);
+        typed(&mut app, 'd');
+        eventually("`d` asks", || {
+            app.apply_orphan_jars();
+            asking_to_end(&app)
+        });
+        let Mode::Prompting(asked) = &app.state.mode else {
+            unreachable!("asking to end them is a prompt");
+        };
+        assert!(
+            matches!(
+                asked.kind,
+                PromptKind::OrphanJarsDiscard {
+                    asks: crate::app::OrphanDiscard::Jar
+                }
+            ),
+            "the question offers to end a program that has ended: {}",
+            asked.prefix
+        );
+    });
+}
