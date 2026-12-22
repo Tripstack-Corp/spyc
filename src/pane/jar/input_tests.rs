@@ -466,6 +466,228 @@ mod checks {
         }
     }
 
+    /// The next `count` bytes the jar takes, as the `Input` and `Reply` frames
+    /// they came in, empty ones aside.
+    fn frames_of(jar: &super::super::fake::FakeJar, count: usize) -> Vec<proto::Msg> {
+        use super::super::fake::Heard;
+        use spyc_jar::proto::Msg;
+        let (mut frames, mut taken) = (Vec::new(), 0);
+        while taken < count {
+            match jar.heard_for("the tab's input") {
+                Heard::Frame(m @ (Msg::Input { .. } | Msg::Reply { .. })) => {
+                    let (Msg::Input { bytes } | Msg::Reply { bytes }) = &m else {
+                        unreachable!("matched above");
+                    };
+                    if !bytes.is_empty() {
+                        taken += bytes.len();
+                        frames.push(m);
+                    }
+                }
+                Heard::Frame(_) => {}
+                Heard::Closed => panic!("the connection closed; the jar took {taken} bytes"),
+            }
+        }
+        frames
+    }
+
+    /// `bytes` as one `Input` frame.
+    fn input(bytes: &[u8]) -> proto::Msg {
+        proto::Msg::Input {
+            bytes: bytes.to_vec(),
+        }
+    }
+
+    /// A tab whose jar has yet to answer its first key, `a`: what is typed
+    /// next is all queued by the time the jar answers.
+    fn a_key_unanswered() -> (super::super::fake::FakeJar, PtyHost) {
+        let (jar, mut host) = super::super::fake::host_in_fake_jar(std::process::id());
+        jar.hold_answers();
+        host.write_all(b"a").expect("the first key is queued");
+        assert!(
+            frames_of(&jar, 1) == [input(b"a")],
+            "premise: the first key goes at once"
+        );
+        (jar, host)
+    }
+
+    /// #2349: typing never falls behind a jar that answers late. Two keys are
+    /// typed for each answer, as at a key every 100 ms with the jar's answer
+    /// 200 ms away, thirty in all; the last goes within two answers of being
+    /// typed. Counted in answers, so no clock decides.
+    #[test]
+    fn the_last_of_thirty_keys_typed_two_an_answer_goes_within_two_answers() {
+        use spyc_jar::proto::Msg;
+        let (mut jar, mut host) = super::super::fake::host_in_fake_jar(std::process::id());
+        jar.hold_answers();
+        let keys: Vec<u8> = (b'a'..=b'z').chain(b'0'..=b'3').collect();
+        let mut took = Vec::new();
+        let mut take_a_frame = |jar: &mut super::super::fake::FakeJar| {
+            for frame in frames_of(jar, 1) {
+                if let Msg::Input { bytes } = frame {
+                    took.extend(bytes);
+                }
+            }
+            jar.answer_one();
+            took.len()
+        };
+        let mut gone = 0;
+        for two in keys.chunks(2) {
+            for key in two {
+                host.write_all(&[*key]).expect("the key is queued");
+            }
+            gone = take_a_frame(&mut jar);
+        }
+        let mut answers = 0;
+        while gone < keys.len() {
+            gone = take_a_frame(&mut jar);
+            answers += 1;
+        }
+        assert!(
+            answers <= 2,
+            "the last key went {answers} answers after it was typed"
+        );
+        assert_eq!(took, keys, "every key, in order");
+    }
+
+    /// #2349: a frame of keys that went together, refused while the jar's
+    /// inbox is full, goes again before any later key: no hole.
+    #[test]
+    fn keys_that_go_together_and_are_refused_go_again_before_a_later_key() {
+        use spyc_jar::proto::Msg;
+        let (mut jar, mut host) = a_key_unanswered();
+        for key in b'b'..=b'y' {
+            host.write_all(&[key]).expect("the key is queued");
+        }
+        jar.refuse_inputs(1, proto::reason::INVALID);
+        jar.answer_all();
+        assert!(
+            first_note(&host).ends_with("; 24 bytes held"),
+            "premise: the refused frame held every key typed meanwhile"
+        );
+        host.write_all(b"z").expect("the key is queued");
+        let took: Vec<u8> = frames_of(&jar, 25)
+            .into_iter()
+            .flat_map(|m| match m {
+                Msg::Input { bytes } => bytes,
+                _ => Vec::new(),
+            })
+            .collect();
+        assert_eq!(took, (b'b'..=b'z').collect::<Vec<u8>>());
+    }
+
+    /// #2349: keys that went together in a frame the jar will not take are
+    /// lost together, none of them read without those before it, and the tab
+    /// says so; a key typed after goes on its own.
+    #[test]
+    fn keys_that_go_together_and_are_not_taken_are_lost_together() {
+        let (mut jar, mut host) = a_key_unanswered();
+        for key in b'b'..=b'y' {
+            host.write_all(&[key]).expect("the key is queued");
+        }
+        jar.refuse_inputs(1, proto::reason::ROLE_NOT_PERMITTED);
+        jar.answer_all();
+        assert_eq!(
+            first_note(&host),
+            "input not sent: its jar no longer takes this tab's input"
+        );
+        host.write_all(b"z").expect("the key is queued");
+        assert_eq!(frames_of(&jar, 1), [input(b"z")]);
+    }
+
+    /// #2349: a paste typed around goes whole in one frame, and one that
+    /// would take the frame past 64 KiB goes in a frame of its own.
+    #[test]
+    fn a_paste_queued_among_keys_goes_whole_in_one_frame() {
+        let (mut jar, mut host) = a_key_unanswered();
+        let small = bracketed(&lines(1000, b'p'));
+        let large = bracketed(&lines(64 << 10, b'q'));
+        for typed in [&b"b"[..], &small, b"c", &large, b"d"] {
+            host.write_all(typed).expect("queued");
+        }
+        jar.answer_all();
+        let frames = frames_of(&jar, small.len() + large.len() + 3);
+        let sizes: Vec<usize> = frames
+            .iter()
+            .map(|m| match m {
+                proto::Msg::Input { bytes } => bytes.len(),
+                _ => 0,
+            })
+            .collect();
+        assert!(
+            frames
+                == [
+                    input(&[b"b", &small[..], b"c"].concat()),
+                    input(&large),
+                    input(b"d")
+                ],
+            "the frames held {sizes:?} bytes"
+        );
+    }
+
+    /// #2349: an answer to the program's query and a confirmed pipe each go
+    /// on their own, in the order they came among the keys.
+    #[test]
+    fn a_reply_and_a_confirmed_pipe_keep_their_place_among_keys() {
+        let (mut jar, mut host) = a_key_unanswered();
+        let typed = |host: &mut PtyHost, keys: &[&[u8]]| {
+            for key in keys {
+                host.write_all(key).expect("the key is queued");
+            }
+        };
+        typed(&mut host, &[b"b", b"c"]);
+        host.reply_writer()
+            .send(b"\x1b[?62c".to_vec())
+            .expect("the reply is queued");
+        typed(&mut host, &[b"d", b"e"]);
+        host.write_confirmed_pipe(b"piped".to_vec())
+            .expect("the pipe is queued");
+        typed(&mut host, &[b"f", b"g"]);
+        jar.answer_all();
+        assert_eq!(
+            frames_of(&jar, 17),
+            [
+                input(b"bc"),
+                proto::Msg::Reply {
+                    bytes: b"\x1b[?62c".to_vec()
+                },
+                input(b"de"),
+                input(b"piped"),
+                input(b"fg"),
+            ]
+        );
+    }
+
+    /// #2349: a key whose meaning hangs on what is read with it goes on its
+    /// own: `Esc` then `j`, read together, is Alt+j; an agent takes text and
+    /// its Enter, read together, for a paste; and a terminal drops what is
+    /// unread at a `^C`.
+    #[test]
+    fn escape_enter_and_interrupt_keys_go_in_frames_of_their_own() {
+        let (mut jar, mut host) = a_key_unanswered();
+        let typed: [&[u8]; 14] = [
+            b"b", b"c", b"\r", b"d", b"\x1b", b"j", b"k", b"\x1b[", b"A", b"\x03", b"\x1b[A",
+            b"\x1b[A", b"\x1bb", b"e",
+        ];
+        for key in typed {
+            host.write_all(key).expect("the key is queued");
+        }
+        jar.answer_all();
+        assert_eq!(
+            frames_of(&jar, typed.concat().len()),
+            [
+                input(b"bc"),
+                input(b"\r"),
+                input(b"d"),
+                input(b"\x1b"),
+                input(b"jk"),
+                input(b"\x1b["),
+                input(b"A"),
+                input(b"\x03"),
+                input(b"\x1b[A\x1b[A\x1bbe"),
+            ]
+        );
+    }
+
     /// The control: the same pipe and the same key, with no jar.
     #[test]
     fn a_pipe_over_the_frame_limit_leaves_a_tabs_input_working_without_a_jar() {
