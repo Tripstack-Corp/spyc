@@ -363,9 +363,8 @@ impl App {
         }
         self.record_open_roots();
         // Saved before it says what it kept (#2340).
-        self.save_what_a_restore_kept();
+        self.save_and_settle_claim(claimed.claim, adopt);
         self.flash_restored(manifest, judged, &others);
-        claimed.claim.keep();
         effects
     }
 

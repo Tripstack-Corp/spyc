@@ -123,6 +123,20 @@ impl App {
         }
     }
 
+    /// Save what a restore here kept, and settle its claim. A restore that
+    /// took the session as its own (`adopted`) keeps it. One that left
+    /// something of the session for a later restore gives it up, but only
+    /// once this spyc's own session is saved: that record tells a restore
+    /// which read the session earlier what this one has. While it can't be
+    /// saved the claim is all that does, so it stays.
+    pub(super) fn save_and_settle_claim(&mut self, claim: Holding, adopted: bool) {
+        let leaves_some = !adopted && claim.0.is_some();
+        let saved = self.save_what_a_restore_kept(leaves_some);
+        if !(leaves_some && saved) {
+            claim.keep();
+        }
+    }
+
     /// Make the record of a session this spyc won the claim on its own: this
     /// table's, with this spyc's pid and start, saved at once, and its jars'
     /// tokens, those its spyc's table keeps (`take_over_token` leaves

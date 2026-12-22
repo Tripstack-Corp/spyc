@@ -3703,7 +3703,12 @@ are then of an older session, whose tabs may be fewer. The loser restores a copy
 took the session. A claim stays while its spyc lives, so a restore
 that read the record before that spyc's first save of it is refused too; a
 restore that stops before it acts gives its claim up, and a claim whose spyc
-has gone is passed. A spyc's own claim never refuses it.
+has gone is passed. A spyc's own claim never refuses it. A restore that leaves
+something of the session, a project whose directory has gone or a jar that
+doesn't answer, adopts nothing, and a later `spyc -r` may take the rest while
+it runs, so it gives its claim up too, but only once its own session is saved
+(`save_and_settle_claim`): that record tells a restore which read the session
+earlier what this one has. While it can't be saved, the claim stays.
 
 <!-- SPYC-TRAP: start-counts-from-a-kept-boot -->
 That start time is compared with one saved hours or a reboot earlier, so it
