@@ -561,7 +561,7 @@ is decision D; the field is v1 either way.
 |---|---|---|
 | **Owner** (at most one) | Set the size, store the snapshot and the key/value store, choose the overflow mode and linger policy, answer the program's terminal queries, close the pane. The agent's MCP connection and hooks reach the owner's spyc. | Until its connection drops or it misses the liveness deadline. |
 | **Keyboard** (at most one at a time) | Type. | From its first frame until an idle gap. |
-| **Reader** (any number) | Watch: the snapshot and the events after it, then the live stream. | As long as its connection. |
+| **Reader** (as many as an upgrade carries) | Watch: the snapshot and the events after it, then the live stream. | As long as its connection. |
 | **Lookup** (a few at once) | Ask the jar to describe itself, or ping. Needs no token. | One question. At most sixteen connections that have shown no token are open at once, the oldest closed to admit another, and none crosses an upgrade. |
 
 **A version-1 jar has one token for its owner and every reader,** and a reader
@@ -707,7 +707,11 @@ to upgrade to whatever came after (R33). Nothing else has to stay.
 - **The `hello`,** first on every connection and at most 64 KiB: `version`
   (u16), `role` (u8: owner 1, reader 2, lookup 3, program 4), the token's
   length (u16), the token, then capabilities, which version 1 ignores.
-  `version` is the highest the client speaks.
+  `version` is the highest the client speaks. A client sends a frame whole
+  once it has begun it. A jar may close a connection whose `hello` isn't whole
+  within 5 seconds of the jar taking it, with reason 8 or with none, and one
+  whose later frame isn't whole within 5 seconds of its start, or, from the
+  owner, within the owner's deadline.
 - **The `welcome`'s first field,** the version the connection speaks: the
   lower of the `hello`'s and the jar's. Version 0 is refused.
 - **`refused`:** a reason (u16), then text for people. A client acts on the
@@ -715,7 +719,7 @@ to upgrade to whatever came after (R33). Nothing else has to stay.
 
   | Reason | Meaning |
   |---|---|
-  | 0 | unspecified |
+  | 0 | unspecified: a cause no other reason names. Version 1 gives it to a reader or the program when the jar has as many connections as a handover carries, one place kept for the owner; to a first owner when the jar couldn't start its program's process, and the jar then ends; and to a `detach` the jar had no thread for. A later release may give it for other causes |
   | 1 | wrong token |
   | 2 | the jar has an owner |
   | 3 | no version this jar speaks |
@@ -1009,7 +1013,9 @@ starting from it. Whatever descriptors came are held:
 - A new connection may look the jar up. Its `describe` has a `held` field
   saying why, beside `id`, `jar`, `build`, `commit`, `pid`, `program_pid`
   (the leader of the PTY's session, the program), `record` (the path of the
-  jar's record) and `drained`.
+  jar's record) and `drained`. A client takes the program's pid from
+  `program_pid` (`0` when the jar can't tell), not from the lookup's `welcome`,
+  whose pid, head and base are 0 as built.
   Any other role is refused with reason 7, since nothing can attach.
 - The jar ends with its program. Once no connection that crossed is left,
   it ends the program as a closed terminal would (`SIGHUP`, then `SIGKILL`
@@ -1107,7 +1113,9 @@ owner: `<N> ms`, or `until read` for a capture's), `owner`,
 over a forwarded socket, the forwarding process), `log`, `snapshots`, and
 `exit` once its program has ended, then every pair its owner set (spyc's `is`,
 `command`, `pane_id`, `label`, `agent`, `project`, `project_home`,
-`owner_mcp` and `owner_spyc`). A jar of #2182's build or later also gives,
+`owner_mcp` and `owner_spyc`, and `terminal`, which an attach client sets as
+it connects and which stays after it goes: `ssh` when `SSH_CONNECTION` is in
+the client's environment, else `local`). A jar of #2182's build or later also gives,
 after `size`, where its program is now and what runs in front of it:
 `program_cwd`, `foreground_pid` (the process group in front),
 `foreground_command` and `foreground_cwd` (that group's leader's command line
