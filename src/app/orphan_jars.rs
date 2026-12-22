@@ -33,8 +33,8 @@
 //! offer did. The jars are asked side by side. A `Y` while the picker is
 //! still open, before its pick, ends the jar: no spyc holds it then, as a
 //! listing is not a claim (owner ruling 92). The pick then finds it gone
-//! (`session_restore/flash.rs`) and says its program was ended elsewhere, never
-//! that it kept the jar.
+//! (`session_restore/flash.rs`) and says its program ended after its jar was
+//! asked, not by that spyc, never that it kept the jar.
 //!
 //! The look removes, first, the SSH-agent links of tabs whose jars are gone
 //! (`pane::ssh_agent`), as a crash or a quit leaves them.
