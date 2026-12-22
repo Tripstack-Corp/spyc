@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use super::{App, Wake};
+use super::{App, View, Wake};
 use crate::state::inventory::Inventory;
 
 /// Tier 5: Inventory operations that involve filesystem IO.
@@ -215,9 +215,12 @@ impl App {
         let picks = std::mem::take(&mut self.state.inventory.picks);
         self.state.inventory = Inventory::load();
         self.state.inventory.picks = picks;
-        self.state.rebuild_rows();
-        let row_count = self.state.cur().rows.len();
-        self.state.cur_mut().cursor.clamp(row_count);
+        let focused = self.state.focused_side();
+        for side in self.state.active_sides() {
+            if side == focused || self.state.col(side).view == View::Inventory {
+                self.state.rebuild_rows_for(side);
+            }
+        }
         if is_put {
             // A put into a mount lands in staging, which is where an addition's
             // row gets its size — before the listing is rebuilt, not after.
