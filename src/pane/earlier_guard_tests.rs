@@ -8,7 +8,8 @@
 //! `JarFacts` or a `Jarred` program in production code, or of a whole
 //! `jar_facts`, and each call of those two constructors, is one of the
 //! welcome's or the spawn's; a write of `None` names nothing and isn't
-//! counted. Read with `syn` from `guard_support::production_half`'s copy
+//! counted. The program a refused start keeps looking for (#1910) is set only
+//! where a look has just found it, or what it left, running. Read with `syn` from `guard_support::production_half`'s copy
 //! of each file.
 
 use std::collections::BTreeSet;
@@ -29,6 +30,8 @@ struct Writes {
     /// Each call of a constructor that names a program, by file, function
     /// and constructor.
     named_by: BTreeSet<(String, String, String)>,
+    /// Each place that has a tab look on for a program.
+    looked_for: BTreeSet<(String, String)>,
 }
 
 impl Writes {
@@ -123,6 +126,10 @@ impl<'ast> Visit<'ast> for Writes {
             self.ran_nothing
                 .push((self.file.clone(), func, self.in_err_arm > 0));
         }
+        if m.method == "keep_looking_for" {
+            let func = self.func.last().cloned().unwrap_or_default();
+            self.looked_for.insert((self.file.clone(), func));
+        }
         syn::visit::visit_expr_method_call(self, m);
     }
 
@@ -174,6 +181,7 @@ fn only_a_welcome_or_a_spawns_pid_names_a_tabs_program() {
     let mut found = BTreeSet::new();
     let mut ran_nothing = Vec::new();
     let mut named_by = BTreeSet::new();
+    let mut looked_for = BTreeSet::new();
     let mut files = 0;
     let mut dirs = vec![root.clone()];
     while let Some(dir) = dirs.pop() {
@@ -208,11 +216,13 @@ fn only_a_welcome_or_a_spawns_pid_names_a_tabs_program() {
                 found: BTreeSet::new(),
                 ran_nothing: Vec::new(),
                 named_by: BTreeSet::new(),
+                looked_for: BTreeSet::new(),
             };
             writes.visit_file(&file);
             found.extend(writes.found);
             ran_nothing.extend(writes.ran_nothing);
             named_by.extend(writes.named_by);
+            looked_for.extend(writes.looked_for);
         }
     }
     assert!(files > 100, "premise: the sources were read ({files})");
@@ -241,6 +251,20 @@ fn only_a_welcome_or_a_spawns_pid_names_a_tabs_program() {
     assert_eq!(
         named_by, constructed,
         "what makes a tab's facts name a program: a welcome's stand-ins, or a spawn's pid"
+    );
+    // Beside a survivor the look has just found, and nowhere else (#1910);
+    // `PtyHost`'s own hands it to its facts.
+    let looks: BTreeSet<(String, String)> = [
+        ("app/pane_starts/unseen.rs", "looking_on"),
+        ("app/pane_starts/unseen.rs", "restored_beside_survivors"),
+        ("pane/pty_host/jarred.rs", "keep_looking_for"),
+    ]
+    .into_iter()
+    .map(|(f, n)| (f.to_string(), n.to_string()))
+    .collect();
+    assert_eq!(
+        looked_for, looks,
+        "what has a tab look on for a program: only a refusal that found it running"
     );
     // "Nothing ran" (the owner's (B)): written once, at the spawn's own error.
     assert_eq!(

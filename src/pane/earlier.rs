@@ -8,9 +8,10 @@
 //! A program has ended once its exit was seen, or once its exact process,
 //! by pid and start (`proc_group::left_of_exactly`, as #1708 judges a saved
 //! process), and what ran in its group, run no more. A tab that had a
-//! program spyc can't name, its end unseen, starts nothing. A start makes
-//! the tab forget its program first ([`Forget`]): only the start's welcome
-//! or its spawn's pid names the next one.
+//! program spyc can't name, its end unseen, starts nothing. A start that goes
+//! ahead makes the tab forget its program first ([`Forget`]): only the
+//! start's welcome or its spawn's pid names the next one. One that refuses
+//! started nothing, so the tab looks for the same program again (#1910).
 
 use std::path::{Path, PathBuf};
 
@@ -59,6 +60,7 @@ impl Earlier {
                     Ok(())
                 } else {
                     Err(Refused {
+                        program: Some(program),
                         left: crate::proc_group::commands(left.named()),
                         untied: !left.tied,
                         told,
@@ -69,6 +71,7 @@ impl Earlier {
                 }
             }
             Self::Unknown { told, saved } => Err(Refused {
+                program: None,
                 left: Vec::new(),
                 untied: false,
                 told,
@@ -77,6 +80,7 @@ impl Earlier {
                 starting: false,
             }),
             Self::Starting { told } => Err(Refused {
+                program: None,
                 left: Vec::new(),
                 untied: false,
                 told,
@@ -114,13 +118,15 @@ impl Earlier {
     }
 }
 
-/// A start refused because the program its tab had may still run: what it
+/// A start refused because the program its tab had may still run: that
+/// program, when it was looked for and something of it found, what it
 /// left that runs, each pid with its command (empty when nothing can tell,
 /// or when what runs can't be tied to the program: `untied`, #2048),
 /// whether a kill went to it, whether it ran in a jar, whether a restored
 /// tab's save named none, and whether a start in its place was in flight.
 #[derive(Debug)]
 pub struct Refused {
+    pub program: Option<JarProcess>,
     pub left: Vec<(u32, Option<String>)>,
     pub untied: bool,
     pub told: bool,
@@ -135,7 +141,7 @@ impl std::fmt::Display for Refused {
             f.write_str(
                 "restart: nothing was started; something runs under this tab's program's process \
                  group or session that can't be tied to the program, so this tab can't be \
-                 restarted",
+                 restarted while that runs",
             )
         } else if self.left.is_empty() {
             f.write_str(
@@ -147,7 +153,7 @@ impl std::fmt::Display for Refused {
             write!(
                 f,
                 "restart: nothing was started; what this tab's program left still runs (pid {}), \
-                 and this tab can't be restarted",
+                 and this tab can't be restarted while it does",
                 pids.join(" ")
             )
         }
@@ -188,7 +194,7 @@ pub enum Started {
 }
 
 /// What a tab knows of the program a start in its place may have started:
-/// once [`start_program`] has run, it names none, and only the start's
+/// once [`start_program`] has found the tab's own ended, it names none, and only the start's
 /// welcome or its spawn's pid names one (#1792, owner's option 1); a spawn
 /// the OS refused ran nothing (the owner's (B)). The tab and the start share
 /// it, so a save taken meanwhile says it too.
@@ -250,12 +256,12 @@ impl Forget {
 /// Start a tab's program as `how` says, once the program the tab had
 /// before, `earlier`, has ended as it is now: the one place a tab's program
 /// starts (`one_function_starts_a_tabs_program_and_checks_first`). The
-/// earlier program is looked at, then the tab forgets it, whatever the look
-/// found (`forget`), then the spawn: only its own error says nothing ran.
+/// earlier program is looked at, and one that may still run refuses the
+/// start, the tab knowing what it did; then the tab forgets it (`forget`),
+/// then the spawn: only its own error says nothing ran.
 pub fn start_program(earlier: Earlier, forget: &Forget, how: How<'_>) -> anyhow::Result<Started> {
-    let shown = earlier.shown_ended();
+    earlier.shown_ended()?;
     forget.forget();
-    shown?;
     let spawned = match how {
         How::Pty(pty) => super::pty_host::native::spawn(pty.slave, pty.argv, pty.cwd, pty.env)
             .map(|child| Started::Pty(Box::new(child))),
@@ -364,6 +370,15 @@ impl super::Pane {
         // its earlier program shown ended first.
         if self.host.forget.ran_nothing() {
             return Earlier::None;
+        }
+        // A start refused beside this program, which it found running, or
+        // what it left: nothing has started in the tab's place since (#1910).
+        if let Some(program) = facts.looks_for() {
+            return Earlier::Ran {
+                program,
+                told,
+                jarred: self.jar_socket().is_some(),
+            };
         }
         match lost {
             // A stand-in for a start that ran nothing.
