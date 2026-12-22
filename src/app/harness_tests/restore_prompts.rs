@@ -1,0 +1,243 @@
+//! What a restore starts again and what it doesn't: a tab whose conversation
+//! isn't known isn't started when that would send its prompt again (#2478),
+//! and one spyc can't rebuild is taken back from its jar while that runs
+//! (#2479). Every agent here is a fake.
+
+use super::jar_orphans::{crash, drawn, look, offering, typed};
+use super::jar_start::{built_jar, end, eventually, jar_app, land, short_dir, tabs};
+use super::*;
+use crate::app::state::restore::DeferredTab;
+use crate::state::sessions::{Manifest, SavedTab};
+use std::path::Path;
+
+/// The active project's tab at `i`, as a session saves it.
+fn saved_at(app: &mut App, i: usize) -> SavedTab {
+    let mut claims = std::collections::HashMap::default();
+    crate::app::session::claimed_saved_tab(&tabs(app).tabs()[i], &mut claims, None)
+}
+
+/// A session of `saved`, the crate's directory its own (see
+/// `session_restore::saved_session`).
+fn session_of(saved: &[SavedTab]) -> Manifest {
+    parsed(serde_json::json!({
+        "id": 2478, "name": "PROMPTS", "saved_at": "", "epoch_secs": 0,
+        "cwd": env!("CARGO_MANIFEST_DIR"), "tabs": saved,
+        "active_tab": 0, "pane_height_pct": 50, "pane_focused": true
+    }))
+}
+
+/// A tab in `dir` running `command`, an agent of `kind`, its conversation unknown.
+fn agent_tab(dir: &Path, kind: &str, command: &str) -> SavedTab {
+    serde_json::from_value(serde_json::json!({
+        "command": command, "label": kind, "cwd": dir, "agent_kind": kind
+    }))
+    .unwrap()
+}
+
+/// Whether the tab at `i` runs nothing, as one never started.
+fn unstarted(app: &mut App, i: usize) -> bool {
+    let pane = &tabs(app).tabs()[i].pane;
+    pane.process_id().is_none() && !pane.starting()
+}
+
+/// #2478: an ordinary restore starts no agent whose conversation isn't known
+/// with the prompt its command gives, which it had when it first ran. `^a R`
+/// is the person's word to send it again.
+#[test]
+fn a_restore_with_no_known_conversation_sends_no_prompt_again() {
+    let mut sent = Vec::new();
+    for agent in ["claude", "agy", "zot"] {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let dir = std::fs::canonicalize(tmp.path()).unwrap();
+            let program = fake_agent(&dir, agent).display().to_string();
+            let mut app = App::test_app(dir.clone());
+            app.restore_session(&session_of(&[
+                agent_tab(&dir, agent, &format!("{program} \"fix the tests\"")),
+                agent_tab(&dir, "other", "cat"),
+            ]));
+            assert_eq!(tabs(&mut app).tabs().len(), 2, "{agent}: a tab didn't open");
+            if !unstarted(&mut app, 0) {
+                sent.push(format!(
+                    "{agent} was started with {:?}",
+                    agent_argv(&dir, agent)
+                ));
+                return;
+            }
+            assert!(!unstarted(&mut app, 1), "{agent}: the shell tab starts");
+            let flash = app.flash_text().unwrap_or_default().to_owned();
+            assert!(flash.contains("1 tab(s) not started"), "{agent}: {flash}");
+
+            app.restart_tab_now(0);
+            let argv = agent_argv(&dir, agent);
+            assert!(
+                argv.contains(&"fix the tests".to_owned()),
+                "{agent}: `^a R` starts it with its prompt: {argv:?}"
+            );
+        });
+    }
+    assert!(sent.is_empty(), "{sent:#?}");
+}
+
+/// A tab held for its prompt is held again by the next restore, its record
+/// as it was: no other tab's conversation given to it.
+#[test]
+fn a_tab_held_for_its_prompt_is_saved_as_it_was() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let program = fake_agent(&dir, "claude").display().to_string();
+        let command = format!("{program} \"fix the tests\"");
+        let home = dir.join("claude-home");
+        // A conversation in the same directory, written since the tab opened:
+        // what a save guesses from when a live tab names none.
+        let write = || super::claude_home::conversation(&home, &dir, OTHER, "hello", true);
+        let mut saved = agent_tab(&dir, "claude", &command);
+        saved.claude_home = Some(home.clone());
+        for _ in 0..2 {
+            let mut app = App::test_app(dir.clone());
+            app.restore_session(&session_of(&[
+                saved.clone(),
+                agent_tab(&dir, "other", "cat"),
+            ]));
+            assert!(unstarted(&mut app, 0), "the tab was started");
+            write();
+            saved = saved_at(&mut app, 0);
+            assert_eq!(saved.command, command);
+            assert_eq!(saved.agent_session_id, None, "another tab's conversation");
+            assert_eq!(saved.copy_of, None, "it isn't a copy's");
+        }
+    });
+}
+const OTHER: &str = "c1a0de00-0000-4000-8000-0000000024a8";
+
+/// A tab whose fresh start gives its agent nothing to do starts as before,
+/// and so does one that runs no agent.
+#[test]
+fn a_restore_starts_an_agent_given_no_prompt() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let program = fake_agent(&dir, "claude").display().to_string();
+        let mut app = App::test_app(dir.clone());
+        app.restore_session(&session_of(&[agent_tab(
+            &dir,
+            "claude",
+            &format!("{program} --model opus --resume gone"),
+        )]));
+        assert_eq!(agent_argv(&dir, "claude"), ["--model", "opus"]);
+        assert_eq!(app.flash_text(), Some("session restored"));
+    });
+}
+
+/// A codex tab in a jar whose save was taken before its home was known, its
+/// spyc crashed: its record, its program's pid and the home it runs with.
+fn codex_left_unresolved(dir: &Path) -> (SavedTab, u32, std::path::PathBuf) {
+    let home = dir.join("custom");
+    std::fs::create_dir_all(&home).unwrap();
+    let home = home.canonicalize().unwrap();
+    let mut first = jar_app(dir, built_jar(), crate::pane::jar::place::HOLD);
+    let command = fake_agent(dir, "codex").display().to_string();
+    assert!(first.open_pane_tab_in_home(&command, dir, Some(&home)));
+    land(&mut first);
+    agent_argv(dir, "codex");
+    let pid = tabs(&mut first).active().process_id().unwrap();
+    tabs(&mut first).active_info_mut().codex_home = None;
+    let saved = saved_at(&mut first, 0);
+    assert!(saved.codex_home_unresolved, "premise: its home isn't known");
+    assert!(saved.jar_socket.is_some(), "premise: its jar is recorded");
+    crash(first);
+    (saved, pid, home)
+}
+
+/// #2479: a save taken before a codex tab's home was known, its spyc
+/// crashing next, still brings the tab back while its jar runs: the program
+/// that ran, never a second one, and the home learned from it, so the next
+/// save has it.
+#[test]
+fn a_codex_tab_saved_before_its_home_is_known_comes_back_after_a_crash() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let (saved, pid, home) = codex_left_unresolved(dir.path());
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        app.restore_session(&session_of(&[saved]));
+        assert!(
+            app.runtime.project().pane_tabs.is_some(),
+            "the tab didn't come back: {}",
+            app.flash_text().unwrap_or_default()
+        );
+        land(&mut app);
+        assert!(tabs(&mut app).active().adopted(), "it is taken back");
+        assert_eq!(tabs(&mut app).active().process_id(), Some(pid));
+        assert!(app.state.active_project().deferred_tabs.is_empty());
+        eventually("the tab's home to be learned from its program", || {
+            app.kick_codex_session_scan();
+            app.runtime
+                .codex_pin_pending
+                .wait(std::time::Duration::from_millis(50));
+            app.apply_codex_session_pins();
+            tabs(&mut app).active_info().codex_home.is_some()
+        });
+        let again = saved_at(&mut app, 0);
+        assert_eq!(again.codex_home, Some(home));
+        assert!(!again.codex_home_unresolved, "the next save has its home");
+        end(&mut app);
+    });
+}
+
+/// The same record once its jar has gone starts nothing: spyc doesn't know
+/// which home to start codex in.
+#[test]
+fn a_codex_tab_whose_home_was_never_known_stays_unopened_once_its_jar_has_gone() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let command = fake_agent(dir.path(), "codex").display().to_string();
+        let mut saved = agent_tab(dir.path(), "codex", &command);
+        saved.codex_home_unresolved = true;
+        saved.jar_socket = Some(dir.path().join("spyc").join("jars").join("gone.sock"));
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        app.restore_session(&session_of(&[saved, agent_tab(dir.path(), "other", "cat")]));
+        assert_eq!(tabs(&mut app).tabs().len(), 1, "only the shell tab opens");
+        assert_eq!(app.state.active_project().deferred_tabs.len(), 1);
+        land(&mut app);
+        end(&mut app);
+    });
+}
+
+/// #2479: `r` at the offer of a jar that a tab kept unopened names takes
+/// that tab back: the next save names the jar once, by the tab's own record.
+#[test]
+fn a_jar_restored_from_the_offer_is_named_once_in_the_next_save() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let (mut saved, pid, _) = codex_left_unresolved(dir.path());
+        saved.label = "reviewer".into();
+        let socket = saved.jar_socket.clone().unwrap();
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        app.state
+            .active_project_mut()
+            .deferred_tabs
+            .push(DeferredTab {
+                saved_index: 0,
+                tab: saved,
+                reason: "its jar didn't answer".into(),
+            });
+        look(&mut app);
+        assert!(offering(&app), "premise: the jar is offered");
+        drawn(&mut app);
+        typed(&mut app, 'r');
+        land(&mut app);
+        assert!(tabs(&mut app).active().adopted(), "it is taken back");
+        assert_eq!(tabs(&mut app).active().process_id(), Some(pid));
+        app.save_session();
+        let named: Vec<String> = crate::state::sessions::load_manifests()
+            .iter()
+            .flat_map(|m| &m.projects)
+            .flat_map(|p| &p.tabs)
+            .filter(|t| t.jar_socket.as_deref() == Some(socket.as_path()))
+            .map(|t| format!("{} (unopened: {})", t.label, t.unopened))
+            .collect();
+        assert_eq!(named, ["reviewer (unopened: false)"]);
+        end(&mut app);
+    });
+}

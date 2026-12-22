@@ -580,6 +580,7 @@ mod projects_switcher;
 mod prompt_nudge;
 mod prompt_templates;
 mod restart_resume;
+mod restore_prompts;
 mod second_commander;
 mod send_selection;
 mod sessions_elsewhere;
