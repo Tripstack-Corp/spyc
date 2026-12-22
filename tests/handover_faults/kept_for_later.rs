@@ -1100,3 +1100,70 @@ fn a_pick_of_a_running_row_says_nothing_of_a_program_ended_before_its_picker() {
 fn a_pick_of_a_running_row_names_only_the_program_ended_since_its_picker() {
     a_pick_of_a_running_row_whose_program_ended_before(true);
 }
+
+/// #2380 with #1882: A saves its session again, with a tab the picker (D)
+/// never read of, and is killed; a spyc started then (C) ends every program.
+/// D's pick restores the record saved last, whole, and names the programs
+/// whose jars its picker found there, not the new tab's, whose jar it never
+/// looked at.
+#[test]
+fn a_pick_of_a_session_saved_since_names_what_ended_since_its_picker() {
+    let _turn = Turn::take();
+    let world = World::new();
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let _ = std::process::Command::new(spyc)
+        .arg("--version")
+        .fork_output();
+    let (mut a, n) = plain(&world, spyc, ("ha", "alpha"), Runs::Tabs, None);
+    let _before = running(&world, &[(a.pid(), n)]);
+    let pid = a.pid();
+    let saved_by_a = || (world.saved().into_iter()).find(|m| m.pid == Some(pid));
+    let read = saved_by_a().expect("premise: A's session is saved");
+    assert_eq!(read.jars.len(), TABS, "premise: it names its jars");
+    let (d, status, number) = spyc_r_row_in(&world, &read.name, "hd");
+    assert!(
+        squeezed(&status).starts_with("running"),
+        "premise: the picker's row of A's session says running: {status:?}"
+    );
+    a.type_keys(b"\x01c\x15");
+    a.type_keys(b"cat\r");
+    let mut jars = Vec::new();
+    eventually(
+        "premise: A saves its session again with its new tab",
+        || {
+            jars = saved_by_a().map_or_default(|m| m.jars);
+            jars.len() == TABS + 1 && jars.iter().all(|j| pid_of(j, "program_pid").is_some())
+        },
+        || a.tail(),
+    );
+    let programs: Vec<i32> = jars
+        .iter()
+        .map(|j| answered_pid(j, "program_pid"))
+        .collect();
+    signal(pid, rustix::process::Signal::KILL);
+    let _ = a.exit();
+    eventually(
+        "premise: every jar of the crashed session has no owner",
+        || jars.iter().all(|j| ownerless(j)),
+        String::new,
+    );
+    let c = another_spyc(&world, "hc", "gamma");
+    ends_every_program(&world, &c, &jars, &programs);
+    let _ = pick(&world, &d, number, &jars);
+    let mut line = None;
+    eventually(
+        "D notes what its pick restored",
+        || {
+            line = (noted_by(&world, d.pid()).into_iter())
+                .find(|l| l.contains("restored") && !l.contains("being restored"));
+            line.is_some()
+        },
+        || d.tail(),
+    );
+    let said = squeezed(&line.expect("found above"));
+    assert!(
+        said.contains(&format!("sessionrestored;sh(inalpha),sh(inalpha){ENDED}")),
+        "D's pick doesn't name the two programs whose jars its picker found there: {said}"
+    );
+}
