@@ -4,8 +4,9 @@
 //!
 //! A `spyc -r` pick acts on what its picker asked as it opened, and another
 //! spyc may have ended a jar that was silent then, or that answered with no
-//! owner: a listing in an open picker is not a claim (#2380, owner ruling
-//! 92). The restore looks at each such jar again first
+//! owner or naming a spyc that has gone (#2225): a listing in an open
+//! picker is not a claim (#2380, owner ruling 92). The restore looks at each
+//! such jar again first
 //! ([`ended_since_asked`]); one gone is neither kept for a later restore nor
 //! said to be, its tab is restored as one whose jar has gone, and the flash
 //! says its program ended after its jar was asked, not by this spyc, naming
@@ -21,8 +22,8 @@ use crate::app::App;
 use crate::state::sessions::{Judged, Manifest, SavedProject, SavedTab, Taken};
 
 /// What `judged` said of `manifest`'s jars, without the tabs' and tasks'
-/// jars that didn't answer then, or answered with no owner, and have gone
-/// since, by the evidence a judge takes as gone (`place::socket_state`: a
+/// jars that didn't answer then, or answered with no owner or naming a gone
+/// spyc (`Judged::answered`), and have gone since, by the evidence a judge takes as gone (`place::socket_state`: a
 /// free lock, or no socket and no lock held; never a refused connection,
 /// SPYC-TRAP `jar-gone-on-evidence`), with how each is named. A copy of a
 /// session another spyc has keeps no jar, so nothing is looked at.
