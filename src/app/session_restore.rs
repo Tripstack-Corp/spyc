@@ -16,7 +16,7 @@ mod flash;
 pub(super) mod shell_tab;
 mod take;
 
-use shell_tab::{CopyOf, copy_of, unstarted_in_a_copy, waits_in_a_copy};
+use shell_tab::{CopyOf, copy_of, unstarted_in_a_copy};
 
 impl App {
     /// Restore's spawn: [`Self::spawn_tab_for`], as the saved tab's
@@ -148,7 +148,7 @@ impl App {
         let here = shell.as_deref().unwrap_or_default();
         let start = match (tab.copy_of.as_deref(), copy_of) {
             (Some(host), _) => Err(host),
-            (None, Some(copy)) if waits_in_a_copy(tab, shell.as_deref()) => Err(copy.host.as_str()),
+            (None, Some(copy)) if copy.holds(tab, shell.as_deref()) => Err(copy.host.as_str()),
             // What a copy of a session saved elsewhere starts by itself is
             // found here, never on the PATH its project saved, and runs
             // through this machine's `$SHELL` in this machine's environment
@@ -198,9 +198,7 @@ impl App {
             self.effective_pane_pct(),
             self.state.active_project().config.layout.status_position,
         );
-        let agent = tab.agent_hint.is_some()
-            || tab.effective_kind() != crate::state::sessions::AgentKind::Other;
-        let why = unstarted_in_a_copy(host, agent);
+        let why = unstarted_in_a_copy(host, tab.is_an_agents());
         let stand_in = crate::pane::jar::ended(&why, crate::pane::jar::Lost::Unstarted, size);
         let pane = match super::Pane::standing_in(stand_in, false, size, self.make_pane_wake()) {
             Ok(pane) => pane,
@@ -242,7 +240,7 @@ impl App {
     /// ([`restore_plans`]): a copy leaves its file's pid behind, and restoring
     /// that file again would resume the conversations the copy runs. A copy,
     /// of either kind, starts no tab's own program, which may still run in
-    /// the original ([`waits_in_a_copy`], #1997).
+    /// the original ([`CopyOf::holds`], #1997).
     ///
     /// Its jars are asked here, on the caller's thread; the `-r` picker and a
     /// take-over ask them off the loop, through [`Self::restore_session_judged`].
@@ -350,7 +348,7 @@ impl App {
     /// Bring the active project back as `project` saved it: its settings, its
     /// tabs, any it can't open, or whose jar it keeps for a later restore,
     /// kept saved, unopened, and its split. A copy (`copy_of`) starts no
-    /// tab's own program ([`waits_in_a_copy`]).
+    /// tab's own program ([`CopyOf::holds`]).
     fn restore_project(
         &mut self,
         project: &SavedProject,
@@ -568,10 +566,9 @@ impl App {
     }
 
     /// Spawn one saved tab by its plan, or keep it saved, unopened, when the
-    /// plan refuses it or the spawn fails. In a copy (`copy_of`), a tab that
-    /// [`waits_in_a_copy`] opens on a stand-in instead,
-    /// as one an earlier copy left unstarted (`SavedTab::copy_of`) does in
-    /// any restore.
+    /// plan refuses it or the spawn fails. In a copy (`copy_of`), a tab it
+    /// holds ([`CopyOf::holds`]) opens on a stand-in instead, as one an
+    /// earlier copy left unstarted (`SavedTab::copy_of`) does in any restore.
     fn restore_tab(
         &mut self,
         index: usize,
@@ -956,6 +953,7 @@ fn fresh_tab(tab: &SavedTab) -> SavedTab {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use shell_tab::waits_in_a_copy;
 
     const UUID: &str = "019e8b21-9e7c-7553-a118-d1cdada725fd";
 

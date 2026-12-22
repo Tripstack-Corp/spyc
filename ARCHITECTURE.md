@@ -3679,11 +3679,14 @@ restore is then a copy: this process
 keeps its own id and file, and the manifest stays as it was, so nothing a
 restore didn't open is ever overwritten. A copy of a running session also
 starts its agents fresh and takes none of that spyc's tab ids or scope claims,
-which still belong to its live agents, and holds every tab a copy of a session
-saved elsewhere holds (`session_restore::shell_tab::waits_in_a_copy`, #1997): a program that spyc
-still runs would otherwise run twice. "Running" means the recorded pid is
-alive with the recorded start time: a crashed spyc's pid soon belongs to
-another process, and a pid alone would mark its manifest running forever.
+which still belong to its live agents. It starts the person's shell, but holds
+every other tab that isn't an agent's
+(`session_restore::shell_tab::CopyOf::holds`, #1997): a program that spyc still
+runs would otherwise run twice. A copy of a session saved on another machine
+also holds an agent whose command spyc didn't build (#1848). "Running" means
+the recorded pid is alive with the recorded start time: a crashed spyc's pid
+soon belongs to another process, and a pid alone would mark its manifest
+running forever.
 
 <!-- SPYC-TRAP: start-counts-from-a-kept-boot -->
 That start time is compared with one saved hours or a reboot earlier, so it

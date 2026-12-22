@@ -16,9 +16,10 @@
 //! which is also its `SHELL`.
 //!
 //! A copy of a session another spyc on this process table still has holds
-//! the same tabs (#1997), since their programs run on in the original, but
-//! starts what it does start as any restore does, in the environment its
-//! project saved here ([`CopyOf::elsewhere`]).
+//! those tabs too (#1997), since their programs run on in the original, but
+//! no agent's, which starts fresh, and it starts what it does start as any
+//! restore does, in the environment its project saved here
+//! ([`CopyOf::elsewhere`], [`CopyOf::holds`]).
 
 use crate::state::sessions::{Manifest, SavedTab};
 
@@ -27,8 +28,18 @@ use crate::state::sessions::{Manifest, SavedTab};
 pub(super) struct CopyOf {
     pub(super) host: String,
     /// Saved on another process table (#1848): what the copy starts runs in
-    /// this machine's environment, not the one saved there.
+    /// this machine's environment, not the one saved there, and an agent spyc
+    /// didn't build is held too.
     pub(super) elsewhere: bool,
+}
+
+impl CopyOf {
+    /// Whether this copy leaves `tab` unstarted: one that [`waits_in_a_copy`],
+    /// but in a copy of a session running here an agent's tab, which starts
+    /// fresh whoever built its command (#1997).
+    pub(super) fn holds(&self, tab: &SavedTab, shell: Option<&str>) -> bool {
+        waits_in_a_copy(tab, shell) && (self.elsewhere || !tab.is_an_agents())
+    }
 }
 
 /// What a restore of `manifest` is a copy of, when it is one: a session
@@ -51,13 +62,13 @@ pub(super) fn copy_of(manifest: &Manifest, running: bool) -> Option<CopyOf> {
     })
 }
 
-/// Whether a copy leaves `tab` unstarted (the owner's rulings of 2026-12-14,
-/// #1848, which #1997 applies to a copy of a session running here): every
-/// tab whose record doesn't say spyc built its command
-/// (`SavedTab::built_by_spyc`), since what it runs may still run in the
-/// original, except the person's own shell: a command exactly `shell`, this
-/// machine's `$SHELL`, or its bare name ([`is_the_users_shell`]).
-/// spyc reads no command's arguments.
+/// Whether a copy of a session saved elsewhere leaves `tab` unstarted (the
+/// owner's rulings of 2026-12-14, #1848): every tab whose record doesn't say
+/// spyc built its command (`SavedTab::built_by_spyc`), since what it runs
+/// may still run where it was saved, except the person's own shell: a
+/// command exactly `shell`, this machine's `$SHELL`, or its bare name
+/// ([`is_the_users_shell`]). spyc reads no command's arguments. A copy of a
+/// session running here holds fewer ([`CopyOf::holds`]).
 pub(super) fn waits_in_a_copy(tab: &SavedTab, shell: Option<&str>) -> bool {
     !tab.built_by_spyc && !is_the_users_shell(&tab.command, shell)
 }
@@ -212,7 +223,44 @@ pub(in crate::app) fn with_login_shell<T>(shell: Option<&str>, run: impl FnOnce(
 
 #[cfg(test)]
 mod tests {
-    use super::{is_the_users_shell, started_here};
+    use super::{CopyOf, is_the_users_shell, started_here};
+
+    /// #1997: a copy of a session running here starts every agent's tab,
+    /// one an older spyc recorded only by its conversation and a wrapper
+    /// known by its hint included, whoever built its command; a copy of a
+    /// session saved elsewhere holds each spyc didn't build (#1848). Both
+    /// hold a plain program, and start the person's shell and what spyc built.
+    #[test]
+    fn a_copy_of_a_session_running_here_holds_plain_programs_and_no_agent() {
+        use serde_json::json;
+        let rows = [
+            ("claude", json!({"agent_kind": "claude"}), false, true),
+            ("codex", json!({"agent_kind": "codex"}), false, true),
+            ("claude", json!({"claude_session_id": "x"}), false, true),
+            ("npx x", json!({"agent_hint": "codex"}), false, true),
+            ("make watch", json!({}), true, true),
+            ("zsh -l", json!({}), true, true),
+            ("zsh", json!({}), false, false),
+            ("make watch", json!({"built_by_spyc": true}), false, false),
+        ];
+        for (command, marks, here, there) in rows {
+            let mut tab = json!({"command": command, "label": "t", "cwd": "/tmp"});
+            let fields = tab.as_object_mut().expect("a tab is an object");
+            fields.extend(marks.as_object().expect("marks are an object").clone());
+            let tab = serde_json::from_value(tab).expect("a tab reads");
+            for (elsewhere, held) in [(false, here), (true, there)] {
+                let copy = CopyOf {
+                    host: "h".into(),
+                    elsewhere,
+                };
+                assert_eq!(
+                    copy.holds(&tab, Some("/bin/zsh")),
+                    held,
+                    "{command:?} with {marks}, elsewhere {elsewhere}"
+                );
+            }
+        }
+    }
 
     /// The owner's ruling of 2026-12-14 on #1848: with `$SHELL` `/bin/zsh`,
     /// `zsh` and `/bin/zsh`, spaces around them or not, are the person's
