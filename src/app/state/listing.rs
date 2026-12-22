@@ -247,7 +247,7 @@ impl AppState {
             let listing = mount.listing_for(&inner);
             let side = self.focused_side();
             self.install_listing(side, listing);
-            self.rebuild_rows();
+            self.rebuild_rows_for(side);
             return;
         }
         match Listing::read(&self.cur().listing.dir) {
@@ -466,7 +466,7 @@ impl AppState {
         self.col_mut(side).pending_ghosts.clear();
         self.col_mut(side).cursor = Cursor::new();
         self.col_mut(side).view = View::Dir;
-        self.rebuild_rows();
+        self.rebuild_rows_for(side);
         if users {
             self.frecency.record(&canonical);
         }
@@ -503,7 +503,7 @@ impl AppState {
         self.col_mut(side).pending_ghosts.clear();
         self.col_mut(side).cursor = Cursor::new();
         self.col_mut(side).view = View::Dir;
-        self.rebuild_rows();
+        self.rebuild_rows_for(side);
         if truncated {
             self.flash_info(format!(
                 "archive index capped at {} members — it has more",

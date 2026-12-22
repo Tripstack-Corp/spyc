@@ -80,10 +80,9 @@ impl App {
                 self.view.harpoon_menu = None;
             }
             // If `=h` was active, the now-stale set may render an empty list
-            // silently; rebuild rows so the user sees the new state. Only the
-            // focused column's rows are rebuilt by `rebuild_rows`.
-            if matches!(self.state.cur().temp_filter.as_deref(), Some("h")) {
-                self.state.rebuild_rows();
+            // silently; rebuild rows so the user sees the new state.
+            if matches!(self.state.col(side).temp_filter.as_deref(), Some("h")) {
+                self.state.rebuild_rows_for(side);
             }
         }
     }
