@@ -215,7 +215,7 @@ mod checks {
         (
             "src/app/capture_starts.rs",
             "END_WAIT",
-            "the grace a stand-in or a host nothing will read has to end: a lapsed host's connection is cut first, so it signals no jar",
+            "the grace a stand-in or a host nothing will read has to end, and each task's and capture's program at a quit: a lapsed host's connection is cut first, so it signals no jar",
         ),
         (
             "src/app/jar_upgrades.rs",
@@ -435,7 +435,12 @@ mod checks {
     }
 
     /// The calls that wait on a pane's end, its jar's included.
-    const ENDS: [&str; 3] = ["shutdown", "shutdown_detached", "shutdown_reporting"];
+    const ENDS: [&str; 4] = [
+        "shutdown",
+        "shutdown_detached",
+        "shutdown_or_leave",
+        "shutdown_reporting",
+    ];
 
     /// Waits on a pane's end written inline in `src/app`, by file and the
     /// function they are in, with what running out costs.
@@ -443,9 +448,9 @@ mod checks {
         (
             "src/app/run.rs",
             "end_at_quit",
-            "quitting's grace for each tab's, task's and capture's program to end on a \
-             terminate before it is killed, through its jar for a jarred one: running out \
-             kills it, as quitting means to",
+            "quitting's grace for each tab's program to end on a terminate before it is \
+             killed, through its jar for a jarred one: running out kills it, as quitting \
+             means to",
         ),
         (
             "src/app/projects.rs",

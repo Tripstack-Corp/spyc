@@ -1,8 +1,9 @@
 //! A quit's end of the background tasks and the `!` capture (owner ruling
 //! 93): `:q`, and `spyc shutdown`, end each one's program as they end a
-//! tab's (`run::end_at_quit`). One whose jar is still starting, or being
-//! taken back, is on a stand-in, whose end tells the start it isn't wanted
-//! (`jar::Watch::wanted`): a start not yet past its jar's welcome gives up
+//! tab's (`run::end_at_quit`), but wait only so long for one the kill
+//! doesn't end (`PtyHost::shutdown_or_leave`). One whose jar is still
+//! starting, or being taken back, is on a stand-in, whose end tells the start
+//! it isn't wanted (`jar::Watch::wanted`): a start not yet past its jar's welcome gives up
 //! and ends that jar itself, and a take-back still waiting on its jar leaves
 //! it as it was. The teardown waits for each start to land, with no clock of
 //! its own, as it does for a tab's (`pane_starts::in_flight`), and ends
@@ -135,10 +136,13 @@ struct EndedAtQuit {
 }
 
 impl EndedAtQuit {
-    /// End `host`'s program, `what` on the terminal, as a quit does.
+    /// End `host`'s program, `what` on the terminal, as a quit ends a tab's,
+    /// but one the kill doesn't end is left rather than waited for: before a
+    /// quit ended tasks, none could hold it.
     fn by(what: String, host: &mut PtyHost) -> Self {
         let ran = !host.closed;
-        super::super::run::end_at_quit(&what, host);
+        let waits = super::super::run::says_it_waits(&what, host);
+        host.shutdown_or_leave(END_WAIT, waits);
         let end = host.exit_status.as_ref().map(ProgramEnd::of);
         let may_run = matches!(
             end,

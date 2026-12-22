@@ -585,11 +585,6 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
         p("floods_until", floods_until(&stop, &file), Term),
         p("floods_marked_lines", floods_marked_lines(), Term),
         p("ignores_hangup", ignores_hangup(), Term),
-        p(
-            "ignores_terminate_until",
-            ignores_terminate_until(&go),
-            Term,
-        ),
         p("outlives_its_terminal", outlives_its_terminal(dir), Dir),
         p(
             "outlives_its_terminal_noting_pid",
@@ -634,12 +629,7 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
         ),
     ];
     all.push(p("held_until", held_until(&go), Dir));
-    all.push(p(
-        "prints_much_when_asked_to_end",
-        prints_much_when_asked_to_end(&file),
-        Term,
-    ));
-    all.push(p("leaves_a_job_printing", leaves_a_job_printing(dir), Term));
+    all.extend(asked_to_end(dir));
     all.extend(jars(dir));
     all.push(p(
         "spyc_refusing_all_but_restore",
@@ -647,6 +637,18 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
         Term,
     ));
     all
+}
+
+/// The [`catalog`]'s programs that a test asks to end.
+fn asked_to_end(dir: &Path) -> Vec<Program> {
+    use Ends::WithItsTerminal as Term;
+    let ignores = ignores_terminate_until(&dir.join("go"));
+    let much = prints_much_when_asked_to_end(&dir.join("file"));
+    vec![
+        p("ignores_terminate_until", ignores, Term),
+        p("prints_much_when_asked_to_end", much, Term),
+        p("leaves_a_job_printing", leaves_a_job_printing(dir), Term),
+    ]
 }
 
 /// The [`catalog`]'s stand-ins for `spyc-jar`, each running `/bin/true`

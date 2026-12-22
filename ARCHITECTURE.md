@@ -2569,14 +2569,18 @@ drop: `run_teardown` ends each tab's, task's and capture's program itself
 starting once its start lands (`pane_starts::in_flight`,
 `capture_starts::at_quit`), and only then closes the jars' connections, after
 which a drop's Kill would reach no jar. The loop alone takes a task's and a
-capture's output, so once it has stopped, a host being ended has its jar's
-reader drop the rest (`PtyHost::drop_output`): held at a full channel, it
-would never come to the exit behind that output, and the jar, which keeps an
-exit until it is acknowledged, would stay. So a jarred host
-dropped while a panic that ends spyc unwinds ends its jar's connection as a
-crash would (`PtyHost::sever_jar`) and tells it nothing. The sever is what
-keeps the program: a Kill queued before it goes with the connection
-(`pty_host`'s `a_kill_queued_before_a_crash_goes_with_the_connection`). A host
+capture's output, so once it has stopped, a host being ended has its reader
+read on and drop the rest (`pty_host/ending.rs`). Held at a full channel, a
+jar's reader would never come to the exit behind that output, and the jar,
+which keeps an exit until it is acknowledged, would stay. Without a jar, macOS
+holds even a killed program in its exit until its terminal's output is read,
+and the quit's wait for it wouldn't return. A task without a jar that the kill
+still hasn't ended after two seconds is left to its host's drop; a tab's is
+waited for. So a jarred host dropped while a panic that ends spyc unwinds ends
+its jar's connection as a crash would (`PtyHost::sever_jar`) and tells it
+nothing. The sever is what keeps the program: a Kill queued before it goes with
+the connection (`pty_host`'s
+`a_kill_queued_before_a_crash_goes_with_the_connection`). A host
 without a jar is still killed: its program can't outlive spyc's PTY. Setting
 `panic = "abort"` would leave the jars too, but loses the parser's recovery.
 A panic spyc outlives is no crash. A tab's start, or a `^a R`, that panics
