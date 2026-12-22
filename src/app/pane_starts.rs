@@ -50,7 +50,7 @@ mod unseen;
 pub(super) use codex::note_codex_launch;
 use unseen::{
     LastJar, failed_start, left_unseen, refused_at, refused_beside, restored_beside_survivors,
-    said, unnamed_refusal, unseen_refusal,
+    said, unseen_refusal,
 };
 
 /// A jarred tab's pane, launched on a worker, or why it wasn't.

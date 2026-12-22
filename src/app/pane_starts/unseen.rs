@@ -129,13 +129,6 @@ fn untied() -> String {
     )
 }
 
-/// What a restart of a restored `[detached]` tab says while the program its
-/// save names runs (#1910): it names no pid (#2071).
-const OUTLIVED_UNNAMED: &str = "restart: nothing was started; this tab's program outlived its \
-                                jar, and this tab can't be restarted while that runs. Once it \
-                                has ended, ^a R starts this tab; ^a x closes it and leaves that \
-                                running";
-
 /// What a restart says when its tab was still starting: what that start
 /// began, if anything, nothing names yet (#1792, refuter round 4b).
 const UNSEEN_STARTING: &str = "restart: nothing was started; this tab was still starting, and \
@@ -193,16 +186,6 @@ fn nothing_named(told: bool, jar: LastJar) -> String {
         (LastJar::Unreached(_), true) => UNSEEN_TOLD_UNREACHED,
     };
     naming(why, jar)
-}
-
-/// Why `^a R` on a restored `[detached]` tab starts nothing while `program`,
-/// which its save names, or what it left, runs: [`unseen_refusal`], naming
-/// no pid (#2071).
-pub(super) fn unnamed_refusal(program: jar::JarProcess, jar: LastJar) -> Option<String> {
-    survivors(program).map(|left| match left {
-        Outlived::Untied => naming(&untied(), jar),
-        Outlived::Named(_) => naming(OUTLIVED_UNNAMED, jar),
-    })
 }
 
 /// `why`, naming the jar the start asked for, if any (#1792, option 1).
@@ -882,16 +865,12 @@ mod tests {
     #[test]
     fn a_later_group_on_a_gone_programs_pid_is_refused_beside_and_never_named() {
         let (program, member, _group) = a_later_group_on_a_gone_programs_pid();
-        for why in [
-            super::unseen_refusal(Some(program), false, super::LastJar::Unnamed),
-            super::unnamed_refusal(program, super::LastJar::Unnamed),
-        ] {
-            let why = why.expect("a restart refuses beside what runs under the program's group id");
-            assert!(
-                !names(&why, member),
-                "^a R names pid {member}, a later group's: {why}"
-            );
-        }
+        let why = super::unseen_refusal(Some(program), false, super::LastJar::Unnamed)
+            .expect("a restart refuses beside what runs under the program's group id");
+        assert!(
+            !names(&why, member),
+            "^a R names pid {member}, a later group's: {why}"
+        );
         let refused = crate::pane::earlier::Earlier::Ran {
             program,
             told: false,
