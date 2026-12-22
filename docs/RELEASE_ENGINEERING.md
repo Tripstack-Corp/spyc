@@ -184,8 +184,8 @@ tag RELEASEs directly off `main` until a second major needs `stable/`.
    rc's as much as a release's, kept where the release keeps them: in its
    tarballs on the GitHub release, which nothing prunes or changes (RC
    retention, below, deletes only rcs from before 3.0). CI runs
-   `make test-jar-compat` on Linux (`ci.yml`'s `test` job, the static musl
-   build) and on macOS (`jar-compat.yml`): `scripts/jar_fixtures.py` lists
+   `make test-jar-compat` on Linux (`ci.yml`'s `test-scripts` job, the static
+   musl build) and on macOS (`jar-compat.yml`): `scripts/jar_fixtures.py` lists
    every release and rc from 3.0.0-rc.1 on, fetches each one's binaries for
    the runner's platform into `<build dir>/jar-fixtures/<tag>/`, and runs
    `tests/jar_compat.rs` with `SPYC_OLD_BIN` and `SPYC_JAR_OLD_BIN` naming
@@ -417,7 +417,13 @@ are the source of truth — Actions *call them* so local and CI never drift.
   workflow lint, and is not a required context. Together the two lint jobs cover
   OS-gated code both ways; `make lint-linux` stays as the local check before a
   push.
-- The `test` job also runs `make test-jar-compat`: each released `spyc-jar`
+- **The Linux tests run in parts, side by side:** `test-part` runs
+  `make test-shard SHARD=guards|lib|programs`, and `test-scripts` the scripts'
+  tests, the released jars, and `make test-shards-check`, which fails unless the
+  parts hold each test of `make test` once. The required
+  `Tests (cargo test --all-targets)` is a last job that passes only when every
+  part did.
+- The `test-scripts` job runs `make test-jar-compat`: each released `spyc-jar`
   from 3.0.0 on, fetched from its release, driven by this build's client
   (§5, step 4).
 - **Follow-up:** extend the trigger to `stable/*` / `releng/*` once Stage 2

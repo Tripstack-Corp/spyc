@@ -128,6 +128,18 @@ test: target-cap ## Run all tests (--workspace: spyc-vt-sys is a member and must
 	cargo test --locked --workspace --all-targets
 	$(MAKE) --no-print-directory test-jar-differ
 
+# CI's Linux tests run `test` in parts, side by side (scripts/test-shard.sh):
+# `make test-shard SHARD=guards|lib|programs`; `programs` ends with
+# test-jar-differ, as `test` does. `test-shards-check` fails unless the parts
+# hold each test once.
+.PHONY: test-shard test-shards-check
+test-shard: target-cap ## Run one part of the tests (SHARD=guards|lib|programs), as CI does
+	scripts/test-shard.sh $(SHARD)
+	$(if $(filter programs,$(SHARD)),$(MAKE) --no-print-directory test-jar-differ)
+
+test-shards-check: target-cap ## Check that CI's parts hold each test of `make test` once
+	scripts/test-shard.sh --check
+
 # S3: upgrades both ways between this jar and one built to differ (wire and
 # blob version 2, a frame version 1 doesn't know), built apart so the feature
 # never reaches this build's own jar.
