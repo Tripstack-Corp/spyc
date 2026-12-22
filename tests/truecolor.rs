@@ -56,6 +56,8 @@ enum Kind {
     Quantizes,
     /// Answers its other queries, never DECRQSS or XTGETTCAP.
     NoDcs,
+    /// Answers its other queries as [`Kind::KeepsRgb`] does, never DA1.
+    NoDa1,
     /// Answers nothing at all.
     Mute,
 }
@@ -63,7 +65,7 @@ enum Kind {
 /// The answer `kind` gives to the DCS query `query`, asked after `before`.
 fn dcs_answer(kind: Kind, query: &[u8], before: &[u8]) -> Option<Vec<u8>> {
     match (kind, query) {
-        (Kind::KeepsRgb, DECRQSS_SGR) => {
+        (Kind::KeepsRgb | Kind::NoDa1, DECRQSS_SGR) => {
             let rgb = last_rgb(before)
                 .map_or_else(String::new, |(r, g, b)| format!(";38:2::{r}:{g}:{b}"));
             Some(format!("\x1bP1$r0{rgb}m\x1b\\").into_bytes())
@@ -101,9 +103,10 @@ fn next_query(kind: Kind, bytes: &[u8], from: usize) -> Option<(usize, Option<Ve
             .position(|w| w == q)
             .map(|i| from + i)
     };
-    let csi = ANSWERS
-        .iter()
-        .filter_map(|(q, a)| find(q).map(|at| (at, q.len(), Some(a.to_vec()))));
+    let csi = ANSWERS.iter().filter_map(|(q, a)| {
+        let answer = (kind != Kind::NoDa1 || !q.ends_with(b"c")).then(|| a.to_vec());
+        find(q).map(|at| (at, q.len(), answer))
+    });
     let dcs = [DECRQSS_SGR, XTGETTCAP_RGB, XTGETTCAP_TC]
         .into_iter()
         .filter_map(|q| find(q).map(|at| (at, q.len(), dcs_answer(kind, q, &bytes[..at]))));
@@ -356,6 +359,16 @@ fn a_terminal_that_answers_nothing_gets_256_colours() {
     let (_dir, root) = scratch();
     let spyc = Spyc::start(&root, Kind::Mute, &[]);
     assert!(!spyc.first_frame_in_truecolor(), "{:?}", spyc.text());
+}
+
+/// #2254: a terminal that answers the keyboard question and never DA1 gets a
+/// frame once the probe's wait has ended, drawn by what it did answer. No
+/// wait at start is for that one answer alone.
+#[test]
+fn a_terminal_that_never_answers_da1_gets_its_first_frame() {
+    let (_dir, root) = scratch();
+    let spyc = Spyc::start(&root, Kind::NoDa1, &[]);
+    assert!(spyc.first_frame_in_truecolor(), "{:?}", spyc.text());
 }
 
 /// `COLORTERM=truecolor` keeps its meaning, with no answer to back it.
