@@ -306,13 +306,10 @@ both, an rc's as prereleases. `make release-tag` and the `crates` job refuse
 a tag the jar's version doesn't match, and
 `scripts/test_jar_version_lockstep.py` fails CI while the versions differ.
 
-**`spyc-jar` hasn't had its first publish yet.** It is due at the first tag
-that carries the jar, `v3.0.0-rc.1`: once that release PR has merged, and
-before the tag is pushed, run step 1 above from the merged commit
-(`cargo publish -p spyc-jar`, which publishes `3.0.0-rc.1`) and step 2. The
-`crates` job then finds that version on crates.io, skips it, and publishes
-spyc against it. Without the first publish the job fails at
-`cargo publish -p spyc-jar`.
+**`spyc-jar` had its first publish by hand** (2026-12-22): a placeholder,
+`3.0.0-rc.0`, with this repo's `release.yml` as its trusted publisher. So the
+`crates` job publishes it with every tag that carries the jar, from
+`v3.0.0-rc.1` on.
 
 **CI checks this on every PR.** `make package-check` (the `package` job) runs
 `cargo package --workspace`. That packages the three crates and builds each

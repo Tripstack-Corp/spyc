@@ -313,7 +313,8 @@ platform; fixture coverage does not establish that acceptance.
 
 `spyc -r` restores tabs, agent conversations and the vsplit. **How** each agent
 resumes differs, and the differences leak. A tab whose program still runs in
-its jar comes back as it was, nothing typed or resumed: the table is for a tab
+its jar comes back as it was, nothing typed or resumed, unless another running
+spyc has it: then it stays there. The table is for a tab
 whose program has ended, or ran outside a jar. A shell tab that was running an
 agent restores as its shell: restore relaunches a tab's command, and a
 conversation started inside a shell isn't the shell's to resume.

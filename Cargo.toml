@@ -22,8 +22,8 @@ license = "BSD-3-Clause"
 repository = "https://github.com/Tripstack-Corp/spyc"
 rust-version = "1.100"
 readme = "README.md"
-keywords = ["tui", "file-manager", "mcp", "agent", "agent-ide"]
-categories = ["command-line-utilities", "filesystem"]
+keywords = ["tui", "file-manager", "mcp", "coding-agent", "agent-ide"]
+categories = ["command-line-utilities", "development-tools", "filesystem"]
 # Trim the published crate to what's needed to build + a README: keep `src/`
 # (incl. the `include_str!`'d `src/config/default.spycrc.toml`), Cargo.{toml,lock},
 # README, LICENSE, CHANGELOG. Drop the dev/CI/media bulk (`docs/` alone is ~5 MB
