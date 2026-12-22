@@ -75,12 +75,6 @@ impl App {
         if let Some(unanswered) = unanswered.filter(|_| !others.unopened.is_empty()) {
             parts.push(unanswered);
         }
-        if !judged.panes.is_empty() {
-            parts.push(format!(
-                "{} tab(s) stay with the running spyc that has them",
-                judged.panes.len()
-            ));
-        }
         if !others.held.is_empty() {
             parts.push(format!(
                 "{} tab(s) start fresh: another spyc has their conversations",

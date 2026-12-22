@@ -109,10 +109,6 @@ pub struct Judged {
     /// by its name that didn't answer is here with every jar it names: its
     /// spyc may be taking them (#2225).
     pub unanswered: HashSet<PathBuf>,
-    /// The tabs it names, by pane id, that a running spyc's saved session
-    /// has open: that spyc's, with a jar or without. Read once a restore has
-    /// claimed the session (#1882), never by a judge.
-    pub panes: HashSet<String>,
 }
 
 impl Judged {
@@ -621,24 +617,18 @@ impl Manifest {
     /// another spyc took from it (#2037). The project the user was in, gone,
     /// gives way to the first one left.
     pub fn without_jars(&self, gone: &HashSet<PathBuf>) -> Self {
-        if gone.is_empty() {
-            return self.clone();
-        }
-        let named = |t: &SavedTab| t.jar_socket.as_ref().is_some_and(|s| gone.contains(s));
-        let mut kept = self.without_tabs(named);
-        kept.tasks.retain(|t| !gone.contains(&t.jar_socket));
-        kept
-    }
-
-    /// [`Self::without_jars`], for the tabs that `goes` names and no task.
-    pub fn without_tabs(&self, goes: impl Fn(&SavedTab) -> bool) -> Self {
         let mut kept = self.clone();
+        if gone.is_empty() {
+            return kept;
+        }
+        let named = |s: Option<&Path>| s.is_some_and(|s| gone.contains(s));
+        kept.tasks.retain(|t| !named(Some(t.jar_socket.as_path())));
         let mut owners = HashSet::new();
         let mut emptied = HashSet::new();
         for project in &mut kept.projects {
             let had = project.tabs.len();
             project.tabs.retain(|t| {
-                let goes = goes(t);
+                let goes = named(t.jar_socket.as_deref());
                 if goes && !t.claim_owner.is_empty() {
                     owners.insert(t.claim_owner.clone());
                 }

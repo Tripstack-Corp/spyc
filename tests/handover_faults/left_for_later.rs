@@ -155,7 +155,9 @@ fn x_has_alpha(world: &World, away: &Away, x: &Spyc) {
 
 /// Y restored the session: `beta`'s tabs are Y's, taken back or started
 /// again in their conversations, and `alpha`'s stay X's: Y opens none of
-/// them, not even an agent of its own.
+/// them, not even an agent of its own. With no jar to say that X has them, Y
+/// starts them again, the agent in a conversation of its own, as any later
+/// `spyc -r` does.
 fn y_has_beta(world: &World, away: &Away, (x, y): (&Spyc, &Spyc)) {
     let restored = restore_noted(world, y);
     assert!(
@@ -165,18 +167,19 @@ fn y_has_beta(world: &World, away: &Away, (x, y): (&Spyc, &Spyc)) {
     );
     // Each tab Y opened is in its file, one still starting too.
     let tabs = tabs_saved_by(world, y);
+    let again = if away.went == Went::QuitNoJars {
+        TABS
+    } else {
+        0
+    };
     let is_betas = |t: &serde_json::Value| {
         let socket = t["jar_socket"].as_str().map(Path::new);
         away.went == Went::QuitNoJars || away.betas.iter().any(|j| socket == Some(j))
     };
     assert!(
-        tabs.len() == TABS && tabs.iter().all(is_betas),
-        "Y opened more than beta's tabs, started {:?}: {restored}: {tabs:#?}",
+        tabs.len() == TABS + again && tabs.iter().all(is_betas),
+        "Y opened other tabs than its own, started {:?}: {restored}: {tabs:#?}",
         started(world)
-    );
-    assert!(
-        restored.contains("2 tab(s) stay with the running spyc that has them"),
-        "Y doesn't say it left alpha's tabs to X: {restored}"
     );
     wait_owned(world, &away.betas, y.pid());
     wait_owned(world, &away.alphas, x.pid());
@@ -191,15 +194,16 @@ fn y_has_beta(world: &World, away: &Away, (x, y): (&Spyc, &Spyc)) {
     let times = if away.went == Went::Crashed { 1 } else { 2 };
     eventually(
         "each program has started as often as it was restored",
-        || world.starts().len() >= times * 2 * TABS,
+        || world.starts().len() >= times * 2 * TABS + again,
         || format!("started {:?}; {}", started(world), y.tail()),
     );
     assert_eq!(
         (
             starts_of(world, "program", false),
-            starts_of(world, "codex", true)
+            starts_of(world, "codex", true),
+            starts_of(world, "codex", false)
         ),
-        (times * 2, (times - 1) * 2),
+        (times * 2 + again / 2, (times - 1) * 2, 2 + again / 2),
         "a program started twice, or an agent didn't resume: {:?}",
         started(world)
     );
@@ -297,7 +301,7 @@ fn a_restore_leaves_an_earlier_copys_tabs_to_it_after_a_quit() {
 }
 
 #[test]
-fn a_restore_leaves_an_earlier_copys_tabs_to_it_without_jars() {
+fn without_jars_a_restore_beside_an_earlier_copy_goes_as_a_later_one() {
     let _turn = Turn::take();
     for order in X_FIRST {
         two_restores_in(order, Went::QuitNoJars);

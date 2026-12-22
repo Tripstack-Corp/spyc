@@ -102,3 +102,58 @@ fn a_restore_that_takes_the_session_keeps_its_claim() {
         assert_eq!(claims().len(), 1, "it gave its claim up: {:?}", claims());
     });
 }
+
+/// How many of session 1's two tabs a restore opens, one of them in a jar
+/// that a running spyc's session names too, for a tab `theirs` changes. The
+/// jar isn't there to be asked: it is still starting, or has ended.
+fn tabs_opened_beside(theirs: impl FnOnce(&mut crate::state::sessions::SavedTab)) -> usize {
+    let mut opened = 0;
+    in_a_home(|dir| {
+        let socket = dir.join("a.sock");
+        let jarred = elsewhere::tab("cat", crate_root(), "a-pane", &socket);
+        let tabs = vec![jarred.clone(), elsewhere::plain_tab("cat", crate_root())];
+        elsewhere::save_here(1, "LEFT_FOR_LATER", crate_root(), tabs);
+        let mut their_tab = jarred;
+        theirs(&mut their_tab);
+        let path = elsewhere::save_here(2, "ITS_COPY", crate_root(), vec![their_tab]);
+        let text = std::fs::read(&path).expect("read the copy");
+        let mut json: serde_json::Value = serde_json::from_slice(&text).expect("JSON");
+        let live = std::os::unix::process::parent_id();
+        json["pid"] = live.into();
+        json["process_started"] = super::super::manifest_v2::started_at(live).into();
+        std::fs::write(&path, serde_json::to_vec(&json).expect("JSON")).expect("save the copy");
+        let all = crate::state::sessions::load_manifests();
+        let by_id = |id| {
+            all.iter()
+                .find(|m| m.id == id)
+                .expect("premise: it is read")
+        };
+        assert!(by_id(2).running(), "premise: the copy's spyc runs");
+        let mut app = App::test_app(dir.to_path_buf());
+        let _ = app.restore_session(by_id(1));
+        assert!(restored(&app), "premise: the session was restored");
+        opened = super::super::jar_start::tabs(&mut app).len();
+    });
+    opened
+}
+
+/// A jar still starting has no socket to say whose it is: the session of the
+/// spyc that starts it says so.
+#[test]
+fn a_jar_a_running_spyc_starts_is_left_to_it() {
+    use crate::state::sessions::SavedProgramState as State;
+    for state in [State::Starting, State::StartingTold, State::Running] {
+        let opened = tabs_opened_beside(|t| t.program_state = state);
+        assert_eq!(opened, 1, "{state:?}: the restore opened the other's tab");
+    }
+}
+
+/// A tab whose program ended there, or that the other spyc keeps unopened,
+/// has no jar there: it comes back.
+#[test]
+fn a_tab_a_running_spyc_runs_no_more_comes_back() {
+    use crate::state::sessions::SavedProgramState as State;
+    let ended = tabs_opened_beside(|t| t.program_state = State::Ended);
+    let unopened = tabs_opened_beside(|t| t.unopened = true);
+    assert_eq!((ended, unopened), (2, 2), "a tab was left out");
+}

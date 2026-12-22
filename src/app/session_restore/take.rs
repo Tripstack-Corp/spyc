@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use crate::app::{App, Effect, Mode, Prompt, PromptKind};
 use crate::state::sessions::claim::{self, Shown};
-use crate::state::sessions::{Judged, Manifest, SavedTab, Taken};
+use crate::state::sessions::{Judged, Manifest, SavedProgramState, SavedTab, Taken};
 
 /// How a session is named to a person: its name came off disk, perhaps
 /// another machine's, so through the one cleaner (#1868).
@@ -262,13 +262,13 @@ pub(super) fn claimed(read: &Manifest, judged: &Judged) -> Result<Claimed, Box<M
     Ok(Claimed { judged, by, claim })
 }
 
-/// `judged`, what the jars of `read` said, with what running spycs' saved
-/// sessions have of it now: a restore that left some of the session, and
-/// gave its claim up, may have taken a tab since the jars were asked, one
-/// whose program is still starting or that has no jar to say so. Such a tab
-/// is that spyc's, and so is its jar, whether the jar answered or not. A
-/// session on its way to this spyc in its own jar is still named by the spyc
-/// that hands it over, and is this one's to take.
+/// `judged`, what the jars of `read` said, with the jars that running
+/// spycs' saved sessions name now as theirs: a restore that left some of the
+/// session, and gave its claim up, may have taken one since the jars were
+/// asked, its jar still starting or not answering yet. A tab whose program
+/// ended, or kept unopened, has no jar there. A session on its way to this
+/// spyc in its own jar is still named by the spyc that hands it over, and is
+/// this one's to take.
 fn less_what_others_have(read: &Manifest, judged: &Judged) -> Judged {
     if read.is_own(crate::pane::jar::session::own_session().as_deref()) {
         return judged.clone();
@@ -277,22 +277,13 @@ fn less_what_others_have(read: &Manifest, judged: &Judged) -> Judged {
     let theirs: Vec<&Manifest> = (all.iter())
         .filter(|m| m.id != read.id && m.running())
         .collect();
-    let open = || {
-        let projects = theirs.iter().flat_map(|m| &m.projects);
-        projects.flat_map(|p| &p.tabs).filter(|t| !t.unopened)
-    };
+    let runs = |t: &&SavedTab| !t.unopened && t.program_state != SavedProgramState::Ended;
+    let projects = theirs.iter().flat_map(|m| &m.projects);
+    let tabs = projects.flat_map(|p| &p.tabs).filter(runs);
     let tasks = theirs.iter().flat_map(|m| &m.tasks);
-    let jars: HashSet<&Path> = (open().filter_map(|t| t.jar_socket.as_deref()))
+    let jars: HashSet<&Path> = (tabs.filter_map(|t| t.jar_socket.as_deref()))
         .chain(tasks.map(|t| t.jar_socket.as_path()))
         .collect();
-    let panes: HashSet<&str> = (open().map(|t| t.pane_id.as_str()))
-        .filter(|id| !id.is_empty())
-        .collect();
-    let has = |t: &&SavedTab| {
-        panes.contains(t.pane_id.as_str())
-            || t.jar_socket.as_deref().is_some_and(|s| jars.contains(s))
-    };
-    let tabs = read.projects.iter().flat_map(|p| &p.tabs);
     let held: HashSet<PathBuf> = (read.jar_sockets())
         .filter(|s| jars.contains(s))
         .map(Path::to_path_buf)
@@ -301,7 +292,6 @@ fn less_what_others_have(read: &Manifest, judged: &Judged) -> Judged {
         taken: judged.taken,
         unanswered: judged.unanswered.difference(&held).cloned().collect(),
         held,
-        panes: tabs.filter(has).map(|t| t.pane_id.clone()).collect(),
     }
 }
 

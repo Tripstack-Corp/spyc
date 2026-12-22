@@ -3712,9 +3712,11 @@ it runs, so it gives its claim up too, but only once its own session is saved
 (`save_and_settle_claim`): that record tells a restore which read the session
 earlier what this one has. While it can't be saved, the claim stays. The
 winner of a claim reads every saved session once it has won
-(`less_what_others_have`) and opens none of the tabs that a running spyc's has
-open, not even an agent afresh: what the jars said may be older than that
-spyc's restore, and a jar still starting, or a tab without one, says nothing.
+(`less_what_others_have`) and leaves each jar that a running spyc's names to
+it, not even starting an agent afresh: what the jars said may be older than
+that spyc's restore, and a jar still starting says nothing. It ends as a
+`spyc -r` begun after that restore would. A tab without a jar goes by that
+restore's rules too: a program without one starts again beside the first.
 
 <!-- SPYC-TRAP: start-counts-from-a-kept-boot -->
 That start time is compared with one saved hours or a reboot earlier, so it
