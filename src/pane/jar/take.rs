@@ -1106,6 +1106,31 @@ mod tests {
         assert_eq!(this_since_after(Some(since), Heard::Other, woke), None);
     }
 
+    /// #2061: the process a record names decides whether its jar ended, and a
+    /// free lock file only for a record that names none: a jar that runs is
+    /// never shown ended by a lock file at its path that it doesn't hold.
+    #[test]
+    fn a_named_jar_that_runs_isnt_shown_ended_by_a_free_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("j.sock");
+        let running = super::super::process_of(std::process::id());
+        assert!(running.is_some(), "premise: this test's own start is read");
+        let gone = Some(super::super::test_dir::gone_jar());
+        let shown = |process| shown_ended(&socket, process);
+        assert_eq!(
+            [shown(running), shown(gone), shown(None)],
+            [false, true, false],
+            "with no lock file: (a jar that runs, one that doesn't, none named)"
+        );
+        std::fs::write(spyc_jar::lock::path(&socket), "").unwrap();
+        assert!(lock_is_free(&socket), "premise: nothing holds the lock");
+        assert_eq!(
+            [shown(running), shown(gone), shown(None)],
+            [false, true, true],
+            "with a free one: (a jar that runs, one that doesn't, none named)"
+        );
+    }
+
     /// R4-1, refuter round 3 (D2): a take-back learns its jar's pid from its
     /// owner connection's peer, never from a lookup it would wait on, which
     /// under load could leave the saved tab without it. Fails closed.
