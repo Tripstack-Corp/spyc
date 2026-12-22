@@ -254,6 +254,9 @@ fn parse(command: &str, strict: bool) -> Result<Invocation> {
 pub enum Takes {
     /// A value, the next word unless it is attached (`--model=x`, `-mx`).
     Value,
+    /// A conversation, as [`Self::Value`], but one holding a blank may be a
+    /// prompt instead (`--resume 'fix it'`).
+    Conversation,
     /// Every word up to the next that starts with `-` (`--add-dir a b`), or
     /// the one attached to it.
     Values,
@@ -292,6 +295,12 @@ pub fn gives_a_prompt(command: &str, option: fn(&str) -> Option<Takes>) -> bool 
             // A value that reads as an option is read as one.
             Some(Takes::Value) if !attached => {
                 rest.next_if(|next| !next.value.starts_with('-'));
+            }
+            Some(Takes::Conversation) if !attached => {
+                let taken = rest.next_if(|next| !next.value.starts_with('-'));
+                if taken.is_some_and(|word| word.value.contains(char::is_whitespace)) {
+                    return true;
+                }
             }
             // The word after an attached value is none of the option's.
             Some(Takes::Values) if !attached => {

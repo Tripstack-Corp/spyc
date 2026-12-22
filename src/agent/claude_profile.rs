@@ -86,7 +86,7 @@ impl AgentProfile for ClaudeProfile {
     /// cloud session. The options claude's usage shows as `<x...>` take
     /// every word up to the next option; one it shows as `[x]` (`--debug`)
     /// isn't listed, so a word after it holds the tab, but for `--resume`,
-    /// whose id a fresh start drops.
+    /// whose id a fresh start drops; an id with a blank in it holds it too.
     fn gives_a_prompt(&self, cmd: &str) -> bool {
         use super::codex_command::{Takes, gives_a_prompt};
         gives_a_prompt(cmd, |option| match option {
@@ -94,9 +94,8 @@ impl AgentProfile for ClaudeProfile {
             "--add-dir" | "--allowedTools" | "--allowed-tools" | "--disallowedTools"
             | "--disallowed-tools" | "--betas" | "--file" | "--mcp-config" | "--tools"
             | "--channels" => Some(Takes::Values),
+            "--resume" | "-r" => Some(Takes::Conversation),
             "--model"
-            | "--resume"
-            | "-r"
             | "--fallback-model"
             | "--session-id"
             | "--permission-mode"

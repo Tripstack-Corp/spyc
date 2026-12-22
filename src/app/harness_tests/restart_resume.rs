@@ -85,6 +85,45 @@ fn two_claude_tabs_in_one_directory_each_restart_into_their_own_conversation() {
     });
 }
 
+/// #2009: a tab opened with the conversation joined to its flag saves without
+/// it, and `^a R` starts claude without it and hands it the conversation once,
+/// by `/resume`.
+#[test]
+fn a_claude_tab_opened_with_resume_equals_saves_and_restarts_without_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let home = dir.join("claude-home");
+        conversation(&home, &dir, MINE, "the tab's conversation", false);
+        with_rc_home(&dir, "", || {
+            let mut app = app_with_default(&dir, &home);
+            let claude = fake_agent(&dir, "claude").display().to_string();
+            let written = format!("{claude} --resume={MINE} --verbose");
+            assert!(app.open_pane_tab_in(&written, &dir));
+            assert_eq!(
+                agent_argv(&dir, "claude"),
+                [&format!("--resume={MINE}"), "--verbose"],
+                "premise: the tab starts as written"
+            );
+            let pane = app.runtime.project().pane_tabs.as_ref().unwrap();
+            let pane = pane.active_info().id.clone();
+            hook_reports(
+                &mut app,
+                json!({"status": "idle", "pane_id": pane, "session_id": MINE}),
+            );
+
+            let saved = app.build_manifest().projects[0].tabs[0].clone();
+            assert_eq!(saved.command, format!("{claude} --verbose"));
+            assert_eq!(saved.agent_session_id.as_deref(), Some(MINE));
+
+            std::fs::remove_file(dir.join("claude.argv")).unwrap();
+            app.restart_active_tab_now();
+            assert_eq!(agent_argv(&dir, "claude"), ["--verbose"]);
+            assert_eq!(resumes(&app, 0).as_deref(), Some(MINE));
+        });
+    });
+}
+
 /// A tab whose own conversation isn't known yet never takes another tab's,
 /// even the one claude records as started beside it: it starts fresh.
 #[test]
