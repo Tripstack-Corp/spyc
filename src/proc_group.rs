@@ -273,9 +273,12 @@ fn errno_in(why: &str) -> i32 {
         .unwrap_or(0)
 }
 
-/// `pid`'s start, or the `errno` its read failed with: a zombie has
-/// ended, as macOS says of one, so it reads as no such process. Its ticks
-/// after boot are exact whether or not the boot's start is kept.
+/// `pid`'s start, or the `errno` its read failed with: a zombie (`Z`) has
+/// ended, as macOS says of one, so it reads as no such process, and so does
+/// one its parent is reaping, which Linux shows as dead (`X`, `x` in some
+/// older kernels) until the pid goes: read as running, it would leave a tab
+/// whose jar has gone `[detached]` for good. Its ticks after boot are exact
+/// whether or not the boot's start is kept.
 #[cfg(target_os = "linux")]
 fn read_start(pid: u32) -> Result<Raw, i32> {
     let srch = rustix::io::Errno::SRCH.raw_os_error();
@@ -289,7 +292,7 @@ fn read_start(pid: u32) -> Result<Raw, i32> {
     // `comm` is parenthesized and may hold anything: count from the last `)`.
     let rest = &stat[stat.rfind(')').ok_or(0)? + 1..];
     let mut fields = rest.split_whitespace();
-    if fields.next() == Some("Z") {
+    if matches!(fields.next(), Some("Z" | "X" | "x")) {
         return Err(srch);
     }
     // The 22nd field, `starttime`: clock ticks after boot.
@@ -452,7 +455,10 @@ pub fn saved_without_start(pid: u32, exact: Exact) -> Saved {
 /// What `kill(pid, 0)` answers of `pid`.
 fn signalable(pid: u32) -> Signalable {
     #[cfg(all(test, target_os = "linux"))]
-    if SHOWN_STAT.with_borrow(|s| shown_to(s.as_ref(), pid)).is_some() {
+    if SHOWN_STAT
+        .with_borrow(|s| shown_to(s.as_ref(), pid))
+        .is_some()
+    {
         return Signalable::Yes;
     }
     match i32::try_from(pid)
