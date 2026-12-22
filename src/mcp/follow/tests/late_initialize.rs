@@ -201,8 +201,8 @@ fn a_spyc_that_answers_the_replay_at_a_loaded_pace_takes_the_call_after_the_foll
         json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
         going(),
     ]);
-    // Answered once the proxy has followed the jar, or found no spyc that
-    // takes the replay.
+    // Answered once the first spyc has gone: the proxy follows the jar for
+    // the call after it.
     agent.answer_to(9);
     agent.say(&[json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                "params": {"name": LATER_TOOL, "arguments": {}}})]);
