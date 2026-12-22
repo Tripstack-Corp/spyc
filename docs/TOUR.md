@@ -155,8 +155,8 @@ The essentials. Press `?` in spyc for the full overlay, or see
 ## Configuration
 
 spyc reads `.spycrc.toml` from `~/.spycrc.toml` (user) and `./.spycrc.toml`
-(project), applying changes live. Bootstrap a fully-commented file with every
-default:
+(project), applying changes live. With no `~/.spycrc.toml` yet, start from the
+commented template of every default (this replaces a file already there):
 
 ```sh
 spyc --print-config > ~/.spycrc.toml

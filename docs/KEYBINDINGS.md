@@ -1,7 +1,8 @@
 # spyc keybindings
 
-The complete keymap. Press `?` inside spyc for the same reference as an
-overlay; this file is the browsable version. The keys you'll use most are in the
+The complete keymap, and the `:` commands. Press `?` inside spyc for the same
+reference as an overlay; this file is the browsable version. The keys you'll use
+most are in the
 [tour](TOUR.md#keybindings).
 
 Binding tiers (see [DESIGN.md](../DESIGN.md) → "Binding taxonomy"): **frame**
@@ -14,8 +15,8 @@ bound too, and on by default — see [Mouse](#mouse).
 | Key | Action |
 |-----|--------|
 | `h` `j` `k` `l` / `←` `↓` `↑` `→` | Move (counts work: `5j`, `10k`) |
-| `0`-`9` `<motion>` | Count prefix (e.g. `5j`, `10k`, `5G`) |
-| `gg` / `G` | Top / bottom |
+| `0`-`9` `<motion>` | Count prefix (e.g. `5j`, `10k`) |
+| `gg` / `G` | Top / bottom of the grid column the cursor is in |
 | `^B` / `PageUp` | Previous page |
 | `^F` / `PageDown` | Next page |
 | `Enter` | Descend into dir or view file in pager |
@@ -46,8 +47,9 @@ bound too, and on by default — see [Mouse](#mouse).
 | `O` | Create a new file in `$EDITOR` (prompt) |
 | `L` | Long listing — wide aligned table (name, mode, size, mtime, …); on a single directory, the tree of sizes beneath it |
 | `S` | Cycle sort: name → size → mtime → ext |
-| `:chmod <mode>` | Change mode on the selection |
-| `:filetype` | Show the cursor file's detected type |
+| `:longlist` | The same as `L` |
+| `:chmod` | Make the selection executable (`chmod +x`); it takes no mode |
+| `:filetype` | Show the detected type of the selection |
 
 ## Picks & inventory
 
@@ -84,7 +86,7 @@ graveyard), `Esc` / `i` returns to the directory view.
 Files removed with **`R`** (and items expelled from inventory) go
 to a per-user **graveyard** as compressed `tar.zst` blobs (mode
 bits + mtime preserved). Recover with `:graveyard` or `:undo`. When the
-graveyard exceeds 500 MB the oldest entries cascade to the system
+graveyard exceeds 500 MB at startup, the oldest entries cascade to the system
 trash so OS-native recovery still works.
 
 | Key | Action |
@@ -163,7 +165,7 @@ file view.
 | `^a Esc` | Send a plain `Esc` to the pane, on any terminal: interrupts a working Claude past the vim-mode `Esc` guard |
 | `Shift-Esc` | In a Claude tab, a plain `Esc` past the vim-mode `Esc` guard, on a terminal that reports Shift ([details](features/agents.md#claudes-vim-mode-and-esc)) |
 | `^a !` | Go to the agent that needs you, in any project (as `Space !`) |
-| `^a g` | Image-gallery popup: what the agent received + what you've pasted but not sent (`j`/`k` move, `Enter` view, `q` close) |
+| `^a g` / `:images` | Image-gallery popup: what the agent received + what you've pasted but not sent (`j`/`k` move, `Enter` view, `q` close) |
 | `gf` | Jump to file path in pane output |
 | `gF` | Jump to file + open at referenced line |
 
@@ -237,8 +239,8 @@ Markdown *source*, which the outline doesn't index.
 Inside the pager: `/` search with `n`/`N`, `:N` jump-to-line,
 `V` arms visual line mode — first `V` places a line cursor you
 move to the exact start line, a second `V` anchors the selection
-(`y` yanks the line range); `^v` enters visual block mode for
-rectangular selection.
+(`y` yanks the line range); `^v` places a cursor: move it to a corner and
+press `^v` again to select a rectangle, or `V` to select lines.
 
 ## Shell
 
@@ -250,6 +252,8 @@ rectangular selection.
 | `;` | Foreground command (top, vim, etc.) |
 | `$` | Drop into `$SHELL` |
 | `Space m` | The make menu: the targets of the Makefile under the cursor, or in the column's directory; a row runs one as a `!` capture (`^a Space m` from the pane) |
+| `:exec` | Run the executable under the cursor, its output in the pager |
+| `:setenv [-p] NAME=VALUE` / `:unsetenv NAME` | Set an environment variable for this project (`-p` saves it), or take one back |
 | `:make [target…]` | Run Makefile targets as a `!` capture from the column's directory, each word its own argument (`:make check V=1`); bare, open the make menu |
 | `:` | Command line (`:cd`, `:sort`, `:limit`, `:grep`, `:fg`, `:task`, `:q`) |
 
@@ -275,6 +279,9 @@ Long captured commands shouldn't lock you out of spyc.
 | `:fg` / `:fg N` | resume the most-recent (or specific) backgrounded task |
 | `gB` / `:task N` | open the *task viewer* -- a peek view without taking ownership |
 | `[t` / `]t` | (in pager, chord) cycle the task viewer prev/next by id |
+| `:pause [N]` / `:resume [N]` | pause / continue a backgrounded task, the most recent or task N |
+| `:task-to-pane [N]` | move a backgrounded task to a new pane tab |
+| `:pane-to-task [N]` | move the active pane tab, or tab N, to the background tasks |
 | `S` / `C` | (in task viewer) pause / continue the underlying task |
 | `gp` | reopen the most-recently-closed pager buffer |
 | `:bprev` / `:bnext` | walk pager buffer history back/forward |
@@ -296,6 +303,7 @@ back to it later.
 | `m{a-z}` | Set a bookmark |
 | `'{a-z}` | Jump to bookmark |
 | `''` | Jump back (like `cd -`) |
+| `:marks` | List the bookmarks |
 | `` ` `` | Jump to start dir (set with `gS` or `:startdir`) |
 | `a` | Toggle dotfile filter |
 | `o` | Toggle build artifact filter |
@@ -334,7 +342,7 @@ appear on the top bar and persist across `spyc -r`.
 | `Space ]` / `Space [` | Go to the next / previous project, wrapping |
 | `Space !` / `^a !` | Go to the agent that needs you, in any project: the longest-blocked first, then a done you haven't seen; again for the next one |
 | `gS` | Set start dir (target of `` ` ``) to current directory |
-| `:project [.\|<path>\|clear\|config]` | Manage `PROJECT_HOME`; `config` opens the project's own config file |
+| `:project [.\|<path>\|clear\|config\|name [NEW]]` | Manage `PROJECT_HOME`; `config` opens the project's own config file, `name` shows or changes the project's name |
 | `:startdir [.\|<path>]` | Manage start dir |
 | `:order [N]` | Move the project in view to place N of the open projects; bare, show their order |
 | `:name <NEW>` | Rename the active session, refused while another running session, or a saved one no spyc runs, goes by that name |
@@ -350,19 +358,20 @@ appear on the top bar and persist across `spyc -r`.
 | `:detach project [NAME]` | Move the project in view, or the open one named, into a session of its own, its tabs running on; `spyc attach` reaches it by the name spyc shows |
 | `:attach tab NAME` | Bring session NAME's tabs into the project in view, their programs running on; that session ends |
 | `:detach tab [N]` | Move the active tab, or tab N, into a session of its own, its program running on; its project stays here |
+| `:upgrade` | Move the session to the spyc installed since this one started, its tabs running on. It drops unwritten archive changes without asking, and so does a session's first `^d` |
 | `q` | Doesn't quit: flashes a hint instead, keeping the key for macro recording |
 | `gV` / `:version` | Show the spyc version |
 
 The **leader** (`Space`, or `^a Space` from the agent pane) opens a
 global/workspace menu: `Space w l\|n\|d` (worktree list/new/delete),
-`Space m` (the make menu), `Space p` (project home), `Space n` / `Space x` / `Space j` /
+`Space m` (the make menu), `Space p` (project home), `Space P` (set it here), `Space n` / `Space x` / `Space j` /
 `Space Space` / `Space 1-9` / `Space ]` `Space [` (projects), `Space !` (the agent that needs you),
 `Space s` (session info), `Space d` (detach), `Space ?` (help),
 `Space a` (about). Hold it to see the which-key popup. `W l` / `W n` /
 `W d` is a list-focus alias for the same worktree list / new / delete.
 
-`PROJECT_HOME` is auto-set on startup if the launch directory contains
-`.git`. New pane tabs open in `PROJECT_HOME`, or the project's start dir
+`PROJECT_HOME` starts as the directory you launched spyc in, a repository or
+not. New pane tabs open in `PROJECT_HOME`, or the project's start dir
 when it has none; set `[pane] new_tab_cwd = "worktree_root"` to open them
 at the focused column's worktree/repo root (`gw`'s target) instead, or
 `"browse_dir"` to open them in the current listing dir.
@@ -377,6 +386,10 @@ at the focused column's worktree/repo root (`gw`'s target) instead, or
 | `Esc` (×2) | Cancel a prompt (`Esc`→Normal→`Esc`→cancel) |
 | `:activity` | Toggle the activity monitor; `:activity transparent\|solid` → overlay style (transparent by default); `:activity dump` → per-pane why-status report, plus each MCP connection and the tab it's bound to |
 | `:archive` | Mounted archives: `info` / `list` / `write` / `discard` / `unmount` / `cancel` (mounting is `Enter` on the archive) |
+| `:agent` | `list` / `registry`: the agent tabs and the scope claims, in the pager; `hud off\|compact\|full\|info\|dump`: the agent strip |
+| `:why-status` / `:why-git` | Why the active tab's dot shows what it does / each column's git-marker state, in the pager |
+| `:dump-scrollback` | Write the active pane's scrollback to `spyc-scrollback.txt` in the state directory |
+| `:set KEY=VALUE` | Change a setting for this run: `sort` or `flags` |
 | `:hooks` | Each agent's wiring into spyc: `on` / `on!` / `off` / `ask` `[agent]`; bare lists the answers |
 | `:hints` | The menu hints that have faded, in the pager; `:hints reset` brings them all back |
 | `:startup-tabs` | Where launch's pane tabs come from; `forget` re-asks about a project `.spycrc.toml`'s list |
@@ -425,7 +438,7 @@ focus.
 | Right click on the background tasks' tags, or `bg:` | Open the `tasks` menu: the task viewer, then each task's `:fg N`, which a click brings back |
 | Right click on the split's divider | Open the `split` menu: flip height, focus a column, dim, and close the preview or the second commander |
 | Right click on a project's label (status bar) | Go to that project and open its menu: close, jump home, re-home here, then the projects' list, new, next, previous and the agent that needs you. With one project open, its segment opens the same menu, less close and stepping |
-| Right click on the status bar's count, git, agent or session | The projects' rows; the worktree list and new, delete at the root of a clean linked worktree, and `gd` while the repo has changes; the active tab's menu, as `^a .`; the session's info, and `:name`, which opens the `:` line holding `name` and the session's name to edit |
+| Right click on the status bar's count, git, agent or session | The projects' rows; the worktree list and new, delete at the root of a clean linked worktree, `gd` while the repo has changes, and `gM`, the whole branch's changes; the active tab's menu, as `^a .`; the session's info, and `:name`, which opens the `:` line holding `name` and the session's name to edit |
 | Right click on an open pager | Focus it and open its menu: a running `!` capture's background, interrupt and kill (anywhere on screen); the task viewer's foreground, pause or continue, interrupt, move to a pane tab, next and previous task; save and close |
 | Right click anywhere else | Open the leader menu |
 | Any click outside an open menu | Close it, and nothing else |

@@ -26,7 +26,8 @@ and registers callbacks that fire later:
 
 -- bind a key: one key, as the DSL takes it (`z`, `^x`, `<F5>`)
 spyc.map("<F5>", function()
-  spyc.navigate(spyc.context().project_home)
+  local home = spyc.context().project_home
+  if home then spyc.navigate(home) end
 end)
 
 -- register a runtime ":" command
