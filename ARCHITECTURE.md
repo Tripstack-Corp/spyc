@@ -2056,8 +2056,8 @@ setting alike: nothing decides what a build does by its version
   just found something of the program running sets it, since then no start has
   gone ahead in the tab's place since; it is kept apart from the program the
   tab runs, which a welcome or a spawn's pid alone names. A tab `spyc -r`
-  leaves beside its saved program looks on the same way, naming no pid; one
-  whose save was taken mid-start doesn't, as that start replaced the program
+  leaves beside its saved program looks on the same way, its screen naming no
+  pid; one whose save was taken mid-start doesn't, as that start replaced the program
   the save names; nor does one left to a jar that runs, which may run a
   program started since the save. A restart that never saw its program end
   sets it too, having started nothing (#2025, `restart-refuses-before-kill`).

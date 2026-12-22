@@ -390,11 +390,11 @@ the jars no spyc owns. A closed window or a dropped SSH link ends spyc
 quietly, with no crash report. A tab
 whose jar can't start says why and ends `[not started]`, and `^a R` starts
 it again; a jar that started and then failed before spyc reached it leaves a
-tab that can't be restarted, which `^a x` closes. A tab whose jars'
-directory has too long a path for a socket says so, naming the directory
-and the variable that sets it, and starts nothing. So does a tab whose jar
+tab that can't be restarted, which `^a x` closes. So does a tab whose jar
 ended its lease and has gone by the time spyc takes it back: it reads
-`[jar lost]`, and nothing names its program any more. A jar that can't be
+`[jar lost]`, and nothing names its program any more. A tab whose jars'
+directory has too long a path for a socket says so, naming the directory
+and the variable that sets it, and starts nothing. A jar that can't be
 found or reached when spyc looks for it, with nothing to show that it ended
 (a session that didn't record which process the jar was, after a logout
 removed its socket and lock file), leaves the tab `[jar unreachable]`: the
