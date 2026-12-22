@@ -213,7 +213,7 @@ fn a_tab_whose_program_may_still_run_isnt_only_held_for_its_prompt() {
         let program = fake_agent(&dir, "claude").display().to_string();
         let mut saved = agent_tab(&dir, "claude", &format!("{program} \"fix the tests\""));
         saved.program_state = crate::state::sessions::SavedProgramState::Running;
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app(dir);
         app.restore_session(&session_of(&[saved]));
         assert!(unstarted(&mut app, 0), "the restore started it");
         app.restart_tab_now(0);
