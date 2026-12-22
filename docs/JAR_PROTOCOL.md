@@ -778,7 +778,7 @@ to upgrade to whatever came after (R33). Nothing else has to stay.
     first two fields and ignores the rest. Anything printed before the proof
     line, or a proof whose fields aren't within the first 4,096 bytes, is a
     refusal (reason 6). The line may run on past 4,096 bytes with fields a
-    later validator adds, but the jar reads no more than those, so a
+    later validator adds, but the jar reads only its first 4,096 bytes, so a
     validator that waits for a much longer line to be taken runs out of time
     (reason 5). Exiting 0 without the line, or with
     values that aren't the blob's, is a refusal (reason 6), as is a non-zero
@@ -938,8 +938,9 @@ Each part of the upgrade is placed by where its code runs (decision L):
 3. **The previous image.** `resume-handover` is given the path of the image
    that `exec`ed it: the file it ran from, a store entry for any jar spyc
    started from the store.
-4. **One deadline for the validator.** Its standard error is read under the
-   same deadline as its exit, and a validator that runs out of time is killed
+4. **One deadline for the validator.** The first 4,096 bytes of its standard
+   error are read, under the same deadline as its exit; one that waits for
+   much more to be taken runs out of time. A validator that runs out of time is killed
    with its whole process group, not only the direct child. Each timer is
    sized by what its expiry costs: the first validation, while the program
    is served, has 30 seconds; the parked one has 5. The new binary's copy
