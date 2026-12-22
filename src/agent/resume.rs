@@ -634,6 +634,31 @@ mod claude_resume_tests {
         }
     }
 
+    /// Only a bare `--resume` or `-r` takes the word after it: a prompt after any
+    /// other spelling stays.
+    #[test]
+    fn a_prompt_after_a_flag_that_takes_no_id_stays() {
+        for cmd in [
+            "claude -c hi",
+            "claude --continue hi",
+            "claude -rabc hi",
+            "claude --resume=abc hi",
+        ] {
+            assert_eq!(command_without_resume(cmd), "claude hi", "{cmd}");
+        }
+    }
+
+    /// A backslash is plain text in single quotes, and an escape in double ones.
+    #[test]
+    fn a_backslash_in_quotes_reads_as_the_shell_reads_it() {
+        assert_eq!(
+            command_without_resume(r"claude --add-dir 'a\' -c --verbose"),
+            r"claude --add-dir 'a\' --verbose"
+        );
+        let escaped = r#"claude --append-system-prompt "say \"hi\" -c now" --verbose"#;
+        assert_eq!(command_without_resume(escaped), escaped);
+    }
+
     /// The flag goes and the shell's own syntax around it stays.
     #[test]
     fn stripping_leaves_the_rest_of_the_shell_line() {

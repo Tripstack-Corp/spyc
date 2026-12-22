@@ -1469,6 +1469,57 @@ fn a_copy_of_a_claude_tab_written_with_resume_equals_resumes_nothing() {
     });
 }
 
+/// A quoted argument comes back from a save and `spyc -r` as its user wrote it,
+/// whatever it holds: `-c` and `-r` inside one are its text, not claude's flags.
+#[test]
+fn quoted_arguments_come_back_from_a_save_and_a_restore_as_given() {
+    let given = [
+        ["--allowedTools", "Bash(git commit -c *)"],
+        ["--allowedTools", "Bash(python -c *)"],
+        ["--disallowedTools", "Bash(rm -r *)"],
+        [
+            "--settings",
+            r#"{"permissions":{"deny":["Bash(rm -r *)"],"allow":["Bash(sh -c ls)"]}}"#,
+        ],
+    ];
+    let tmp = tempfile::tempdir().unwrap();
+    in_temp_home(tmp.path(), |state_root| {
+        let root = std::fs::canonicalize(tmp.path()).unwrap();
+        let dirs: Vec<PathBuf> = (0..given.len())
+            .map(|i| root.join(format!("tab{i}")))
+            .collect();
+        let started =
+            || -> Vec<Vec<String>> { dirs.iter().map(|dir| agent_argv(dir, "claude")).collect() };
+        {
+            let mut app = App::test_app(crate_root());
+            app.state.session_id = Some(806);
+            app.state.active_project_mut().home = Some(crate_root());
+            for (dir, [option, value]) in dirs.iter().zip(given) {
+                let claude = fake_agent(dir, "claude").display().to_string();
+                let quote = if value.contains('"') { '\'' } else { '"' };
+                let written = format!("{claude} {option} {quote}{value}{quote}");
+                assert!(app.open_pane_tab_in(&written, dir));
+            }
+            assert_eq!(started(), given, "premise: each tab starts as written");
+            app.save_session();
+        }
+        // The spyc that saved it has gone, so the restore is no copy.
+        let mut saved = read_manifest(state_root, 806);
+        saved["pid"] = json!(dead_pid());
+        write_manifest(state_root, 806, &saved);
+        for dir in &dirs {
+            std::fs::remove_file(dir.join("claude.argv")).unwrap();
+        }
+
+        let mut app = App::test_app(crate_root());
+        app.state.session_id = Some(9001);
+        picker_lines(&mut app);
+        press(&mut app, KeyCode::Char('1'));
+        assert_eq!(app.state.session_id, Some(806), "{:?}", app.flash_text());
+        assert_eq!(started(), given);
+    });
+}
+
 /// **`-r` restores a project whose `.spycrc.toml` can't load** (#827) on the
 /// user's own settings, not the built-in defaults.
 #[test]
