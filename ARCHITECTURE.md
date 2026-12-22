@@ -1115,7 +1115,12 @@ is judged by the same rule (#2225): a spyc of this host, by its own word
 the word names, so a restore takes
 the jar back once the jar reads that spyc's close, never leaving it to a
 copy. The pid a jar gives with no word may be another host's, over an ssh
-forward, and is never judged gone.
+forward, and is never judged gone. Nor, where no process here has it, does it
+say another spyc has the jar: a spyc that dies before its jar has read its
+word leaves one like it. So the judge of a saved session counts that jar as
+one that hasn't answered (`Owned::Unanswered`) and asks it again. If the
+asking ends with no more said, the jar is left alone, neither taken nor its
+program started.
 
 <!-- SPYC-TRAP: jar-sweep-keeps-the-fact -->
 Any spyc's first jar start sweeps the jar place: the restoring spyc's own,

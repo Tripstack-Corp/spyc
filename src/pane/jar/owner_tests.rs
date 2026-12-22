@@ -435,13 +435,13 @@ mod checks {
             "jp",
             &[
                 ("owner", "connected"),
-                ("owner_pid", "4242"),
+                ("owner_pid", "1"),
                 ("owner_spyc", this.as_str()),
             ],
         );
         assert_eq!(
             held,
-            Some(Holder::Other(Some(4242))),
+            Some(Holder::Other(Some(1))),
             "an older jar's word of a gone owner, under another"
         );
     }
