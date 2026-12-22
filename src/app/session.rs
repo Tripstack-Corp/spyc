@@ -209,7 +209,7 @@ pub(super) fn saved_tab(
         jar_socket: listed_jar(t).map(std::path::Path::to_path_buf),
         live: None,
         jar_process: t.pane.host.jar_facts().process,
-        jar_program: t.pane.host.jar_facts().program(),
+        jar_program: t.pane.host.jar_facts().looks_for(),
         program_state: t.pane.program_state(),
         copy_of: t.info.copy_of.clone(),
         built_by_spyc: t.info.built_by_spyc,
@@ -566,6 +566,9 @@ impl App {
                 // A tab's jar lands after the save its opening made.
                 t.pane.host.jar_socket().hash(h);
                 t.pane.host.jar_facts().process.hash(h);
+                // A refused restart's program lands after the save its start
+                // made, which names none (#1910).
+                t.pane.host.jar_facts().looks_for().hash(h);
             }
         }
         let project = self.state.active_project();

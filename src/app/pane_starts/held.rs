@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use crate::pane::jar;
 
 use super::super::{App, Mode, Prompt, PromptKind};
-use super::{ASK_OWNER, LastJar, unseen_refusal};
+use super::{ASK_OWNER, LastJar, unnamed_refusal, unseen_refusal};
 
 /// A restart of a tab whose jar may still hold its program (C2): `^a R`
 /// asks before it ends that program, and refuses, naming the other spyc,
@@ -168,7 +168,13 @@ impl App {
             LastJar::Unnamed if unreached => LastJar::Unreached(None),
             jar => jar,
         };
-        unseen_refusal(facts.program(), facts.told_to_end, jar, false)
+        // Restored beside a program only its save names (#2071).
+        if let (true, None, Some(saved)) =
+            (entry.pane.detached(), facts.program(), facts.looks_for())
+        {
+            return unnamed_refusal(saved, jar);
+        }
+        unseen_refusal(facts.looks_for(), facts.told_to_end, jar)
     }
 
     /// Why `^a R` can't end the program the jar at `socket` holds, if it
