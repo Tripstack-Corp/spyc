@@ -8,7 +8,7 @@ use super::*;
 
 /// `:q` in `a`, answered yes when it asks for the programs still running,
 /// and its exit, a success.
-fn quit(a: &mut Spyc) {
+pub fn quit(a: &mut Spyc) {
     a.type_keys(b":q\r");
     // It asks first while programs run; a key typed once it has gone meets a
     // closed PTY.
@@ -34,7 +34,7 @@ fn quit(a: &mut Spyc) {
 
 /// A plain spyc in a world of its own running [`TABS`] tabs, and a task with
 /// `task`, with `vars` set: it, and what runs before the test acts.
-fn plain_with(world: &World, task: bool, vars: &[(&str, &str)]) -> (Spyc, Before) {
+pub fn plain_with(world: &World, task: bool, vars: &[(&str, &str)]) -> (Spyc, Before) {
     plain_in(world, &world.home("ha", TABS), task, vars)
 }
 
@@ -107,8 +107,7 @@ fn a_panic_is_a_crash_not_a_quit_and_leaves_every_jar_running() {
 
 /// The control for #1875: a quit, unlike a panic, ends every tab's program. A
 /// jar may keep its program's exit a while for an owner to hear, so only the
-/// programs are looked for. No task runs: a quit ends a task's program only
-/// through its host's drop, whose word to the jar can race spyc's exit.
+/// programs are looked for. The tasks' and the capture's: `quit_tasks`.
 #[test]
 fn a_quit_ends_every_tabs_program() {
     let _turn = Turn::take();

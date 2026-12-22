@@ -224,6 +224,14 @@ fn a_quit_while_a_tabs_jar_starts_ends_that_tabs_program_too() {
             )
         },
     );
+    // Asked to end first, as a landed tab is: its program ends on that.
+    let noted = noted_by(&world, pid);
+    assert!(
+        noted
+            .iter()
+            .any(|l| l.ends_with("still starting, ended \u{2014} signal 15")),
+        "the quit didn't note that the tab it waited for ended when asked to: {noted:?}"
+    );
     let home = world.home("next", 0);
     let next = Spyc::start_with(
         &world,

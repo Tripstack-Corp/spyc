@@ -72,6 +72,9 @@ mod kept_for_later;
 #[path = "handover_faults/starting_tab.rs"]
 mod starting_tab;
 
+#[path = "handover_faults/quit_tasks.rs"]
+mod quit_tasks;
+
 #[path = "handover_faults/ready.rs"]
 mod ready;
 use ready::running;
@@ -2864,6 +2867,7 @@ cases! {
     detach_bind_fails_done: DetachBindFails, "", Restore, Tabs;
     detach_renamed_done: DetachRenamed, "", Attach, Tabs;
     upgrade_done: Upgrade, "", Restore, Tabs;
+    upgrade_task_done: Upgrade, "", Restore, Task;
     move_done: DetachProject, "", Attach, Task;
     move_tab_done: DetachTab, "", Attach, Tabs;
     move_refused_done: DetachProjectRefused, "", Restore, Tabs;
