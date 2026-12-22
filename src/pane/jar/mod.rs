@@ -447,6 +447,14 @@ impl Signals {
         self.0.signal(signal)
     }
 
+    /// The program's output is wanted no more: it is read and dropped up to
+    /// the exit, once whoever took it has gone.
+    pub(super) fn drop_output(&self) {
+        self.0
+            .untaken
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
     /// The jar offset just past the last byte this connection handed over.
     pub fn reached(&self) -> u64 {
         self.0
@@ -889,6 +897,7 @@ fn connect(
         replay_note: fake::Reading::default(),
         met: std::sync::OnceLock::new(),
         handed: std::sync::atomic::AtomicBool::new(false),
+        untaken: std::sync::atomic::AtomicBool::new(false),
         answered: std::sync::atomic::AtomicBool::new(false),
         input: link::Answers::default(),
     });

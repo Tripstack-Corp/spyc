@@ -112,6 +112,21 @@ impl PtyHost {
         self.jar.as_ref().map(|jar| jar.close_and_wait(until))
     }
 
+    /// Take no more of a jarred program's output: what its jar still sends is
+    /// dropped, up to the exit. A capture's and a task's is taken by the loop
+    /// alone, so once the loop has stopped a full channel would hold the
+    /// jar's reader short of the exit, and the jar, which keeps an exit
+    /// nobody acknowledged, would stay for good. The mark goes first: a
+    /// reader held at the channel finds it as the receiver goes. The exit of a
+    /// program on a PTY of spyc's own doesn't come behind its output, and
+    /// needs none of this.
+    pub(super) fn drop_output(&mut self) {
+        if let Some(jar) = &self.jar {
+            jar.drop_output();
+            self.event_rx = None;
+        }
+    }
+
     /// End the jar's connection as a crash of spyc would: the program and
     /// its jar run on.
     #[track_caller]

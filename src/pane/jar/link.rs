@@ -82,6 +82,10 @@ pub(super) struct Link {
     /// pane signals nothing through it, and output the pane is gone for is
     /// read and dropped, so the program's exit still comes.
     pub handed: AtomicBool,
+    /// The host is being ended (`PtyHost::shutdown`) and takes no more
+    /// output: what still comes is read and dropped, so the program's exit is
+    /// reached, acknowledged and told.
+    pub untaken: AtomicBool,
     /// The jar answered the restart's ping ([`RESTART_PING`]) over it.
     pub answered: AtomicBool,
     /// The jar's answers to the input sent over it (#2073).
@@ -372,7 +376,9 @@ pub(super) fn read_frames(
     let mut asked: Option<Instant> = None;
     let mut pings = 0u64;
     let pane_gone = |sent: Result<(), mpsc::SendError<Vec<u8>>>| {
-        sent.is_err() && !link.handed.load(Ordering::Acquire)
+        sent.is_err()
+            && !link.handed.load(Ordering::Acquire)
+            && !link.untaken.load(Ordering::Acquire)
     };
     loop {
         let now = Instant::now();

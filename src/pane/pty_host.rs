@@ -67,9 +67,9 @@ const REAP_GRACE: std::time::Duration = std::time::Duration::from_millis(200);
 /// for a capture/task) falls behind. 512 ⇒ ≤4 MiB buffered: far above any
 /// legitimate interactive burst (a full-screen redraw is a few chunks), small
 /// enough that the parser catches up quickly once a firehose is interrupted.
-/// Safe because every container drains continuously (parser worker / per-tick
-/// drain) and teardown drops the receiver, so a blocked `send` is transient
-/// backpressure that always resolves — never a wedge.
+/// Every container drains continuously (parser worker / per-tick drain) while
+/// the loop runs, and a host being ended drops the receiver
+/// ([`PtyHost::drop_output`]), so a `send` blocked there resolves.
 const READER_CHANNEL_CAP: usize = 512;
 
 /// MVU Phase 3b/3c: the wake half of a pty consumer — a lost-wakeup-safe
@@ -745,6 +745,7 @@ impl PtyHost {
             return;
         };
 
+        self.drop_output();
         #[cfg(unix)]
         self.signal_group(pid, JarSignal::Terminate);
         let start = std::time::Instant::now();

@@ -2568,7 +2568,11 @@ drop: `run_teardown` ends each tab's, task's and capture's program itself
 (`run::end_at_quit`, a terminate, a moment's grace, then a kill), one still
 starting once its start lands (`pane_starts::in_flight`,
 `capture_starts::at_quit`), and only then closes the jars' connections, after
-which a drop's Kill would reach no jar. So a jarred host
+which a drop's Kill would reach no jar. The loop alone takes a task's and a
+capture's output, so once it has stopped, a host being ended has its jar's
+reader drop the rest (`PtyHost::drop_output`): held at a full channel, it
+would never come to the exit behind that output, and the jar, which keeps an
+exit until it is acknowledged, would stay. So a jarred host
 dropped while a panic that ends spyc unwinds ends its jar's connection as a
 crash would (`PtyHost::sever_jar`) and tells it nothing. The sever is what
 keeps the program: a Kill queued before it goes with the connection
