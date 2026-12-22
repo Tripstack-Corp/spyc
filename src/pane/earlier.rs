@@ -421,6 +421,49 @@ mod tests {
         tab
     }
 
+    /// A start refused beside the program the tab had started nothing, so the
+    /// tab still looks for that program (#1910); one that finds it ended
+    /// forgets it before its spawn, whose failure alone says nothing ran.
+    #[test]
+    fn only_a_start_that_goes_ahead_forgets_the_tabs_program() {
+        let slave: std::os::fd::OwnedFd = std::fs::File::open("/dev/null").unwrap().into();
+        let start = |earlier, forget: &Forget| {
+            let how = How::Pty(PtyStart {
+                slave: &slave,
+                argv: &["/nonexistent/program".to_string()],
+                cwd: std::path::Path::new("/"),
+                env: &[],
+            });
+            start_program(earlier, forget, how).err()
+        };
+        let refusing = Forget::default();
+        let program = crate::pane::jar::process_of(std::process::id()).unwrap();
+        for earlier in [
+            Earlier::Unknown {
+                told: false,
+                saved: true,
+            },
+            Earlier::Starting { told: false },
+        ] {
+            let e = start(earlier, &refusing).expect("nothing vouches for it");
+            assert!(refused(&e).is_some(), "{e:#}");
+            assert!(!refusing.forgot() && !refusing.ran_nothing());
+        }
+        let gone = Earlier::Ran {
+            program: JarProcess {
+                started: 1,
+                exact: crate::proc_group::Exact::NONE,
+                ..program
+            },
+            told: false,
+            jarred: true,
+        };
+        let going = Forget::default();
+        let e = start(gone, &going).expect("no such program");
+        assert!(refused(&e).is_none(), "{e:#}");
+        assert!(going.ran_nothing(), "{e:#}");
+    }
+
     /// What a restore looks for, as its save says (#1869): only a file written
     /// before saves said it, naming nothing, has nothing to look for, and a
     /// save taken mid-start names nothing that start began.
