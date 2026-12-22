@@ -189,7 +189,7 @@ pub(super) struct Runtime {
     pub(super) handover_state: HandoverState,
     /// Where that worker's start lands.
     pub(super) handover_starts: Landing<super::landing::Progress<super::detach::HandoverStart>>,
-    /// The id of the save the `^d` that started this spyc made.
+    /// The id of the save the `^d` or `:detach` that started this spyc made.
     pub(super) handed_save: Option<u64>,
     /// `:upgrade`, for the loop to look for the new binary.
     pub(super) upgrade_pending: bool,

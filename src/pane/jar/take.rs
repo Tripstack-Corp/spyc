@@ -125,6 +125,18 @@ fn took_over_from_pid(pid: u32) -> bool {
         .contains(&pid)
 }
 
+/// Whether a spyc this one took a session from still runs, which a jar may
+/// name as its owner yet. An `:upgrade`'s image isn't told of it, and would
+/// read such a jar as another spyc's; one that has gone it knows for gone
+/// ([`Holder::Gone`]).
+pub fn a_giver_runs() -> bool {
+    TOOK_OVER_FROM
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .any(|&pid| !gone_here(pid))
+}
+
 /// Who owns a jar, as the jar says.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Holder {

@@ -503,8 +503,9 @@ A plain `^d` doesn't ask about an older one: the session goes to it. From
 the one installed where it runs from, and asks whether to upgrade it before you attach. When the
 one installed is the older of the two, it says so, and no is the default; otherwise yes,
 the default, is an `:upgrade`. When that spyc can't upgrade (no newer spyc where it runs from,
-a tab outside a jar, or an archive with unwritten changes), `spyc attach`
-says why and attaches to it as it is. When that spyc doesn't answer in time, it may be upgrading
+a tab outside a jar, a tab just moved there and still being taken back from its jar, or an
+archive with unwritten changes), `spyc attach` says why and attaches to it as it is; `:upgrade`
+there refuses for such a tab too, and works once it is back. When that spyc doesn't answer in time, it may be upgrading
 all the same: `spyc attach` says so and leaves without attaching, and `spyc attach NAME` a moment
 later reaches it. When it can't reach the session's spyc while the session runs it, or that spyc
 doesn't answer, which happens as it restarts, it says so and waits for it before it attaches, whatever spyc you attach from.
