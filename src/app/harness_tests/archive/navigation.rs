@@ -347,6 +347,42 @@ fn a_harpoon_slot_inside_an_archive_comes_back_to_it() {
     });
 }
 
+/// The `Hh` menu's pick goes where `H1` does, by `Enter` and by its digit.
+#[test]
+fn a_harpoon_menu_pick_inside_an_archive_comes_back_to_it() {
+    for pick in [KeyCode::Enter, KeyCode::Char('1')] {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let _cwd = CwdGuard;
+            let dir = std::fs::canonicalize(tmp.path()).unwrap();
+            let archive = dir.join("pkg.zip");
+            build_zip(&archive);
+            let mut app = App::test_app(dir.clone());
+            app.state.active_project_mut().home = Some(dir);
+            app.reconcile_harpoon();
+            mount_inline(&mut app, &archive, &tmp.path().join("staging"));
+            app.apply(&Action::EnterOrDisplay).unwrap();
+            app.apply(&Action::HarpoonAppend).unwrap();
+            let fx = app.cmd_archive("unmount");
+            settle(&mut app, fx);
+            assert!(!app.state.mounts.contains(&archive), "premise: unmounted");
+
+            app.harpoon_open_menu();
+            let fx = app
+                .handle_key(KeyEvent::new(pick, KeyModifiers::NONE))
+                .unwrap();
+            settle(&mut app, fx);
+            assert!(app.view.harpoon_menu.is_none(), "{pick:?} closes the menu");
+            assert_eq!(
+                app.state.cur().listing.dir,
+                archive.join("src"),
+                "{pick:?}: {:?}",
+                app.flash_text()
+            );
+        });
+    }
+}
+
 // ── an archive inside an archive ──────────────────────────────────────────
 
 /// A zip holding a text file and a second zip.
