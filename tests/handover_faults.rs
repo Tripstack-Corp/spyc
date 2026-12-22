@@ -69,6 +69,13 @@ mod foreground;
 #[path = "handover_faults/kept_for_later.rs"]
 mod kept_for_later;
 
+#[path = "handover_faults/starting_tab.rs"]
+mod starting_tab;
+
+#[path = "handover_faults/ready.rs"]
+mod ready;
+use ready::running;
+
 /// How long one look for an event waits before the wait's patience is told.
 const READ_POLL: Duration = Duration::from_millis(200);
 
@@ -459,6 +466,8 @@ struct Saved {
     pid: Option<i32>,
     epoch: u64,
     jars: Vec<PathBuf>,
+    /// Of `jars`, its tabs': the rest are its tasks'.
+    tabs: Vec<PathBuf>,
     /// Of `jars`, those of the tabs it keeps saved, unopened.
     unopened: Vec<PathBuf>,
     /// How many tabs and tasks it holds, with a jar or without.
@@ -485,6 +494,7 @@ impl Saved {
         // Its tabs' jars and its tasks'.
         let (mut jars, mut unopened) = (Vec::new(), Vec::new());
         walk(v.get("projects")?, &mut jars, &mut unopened);
+        let tab_jars = jars.clone();
         if let Some(tasks) = v.get("tasks") {
             walk(tasks, &mut jars, &mut unopened);
         }
@@ -506,6 +516,7 @@ impl Saved {
                 .and_then(|p| i32::try_from(p).ok()),
             epoch: v.get("epoch_secs")?.as_u64()?,
             jars,
+            tabs: tab_jars,
             unopened,
             held: tabs + tasks,
         })
@@ -910,54 +921,6 @@ struct Before {
     jars: BTreeMap<PathBuf, i32>,
     starts: Vec<(i32, PathBuf)>,
     owners: Vec<i32>,
-}
-
-/// Wait for each spyc in `owning` to own its number of jars, and no other
-/// jar to run, each program started once, and for each a saved session to
-/// name all its jars (its last autosave, which a crash leaves behind): what
-/// runs before the fault. Every jar under the test's directory is in it, the
-/// ones a handover moves and the ones that stay.
-fn running(world: &World, owning: &[(i32, usize)]) -> Before {
-    let total: usize = owning.iter().map(|(_, n)| n).sum();
-    let owned = || {
-        let jars = world.jars();
-        jars.len() == total
-            && world.starts().len() == total
-            && owning.iter().all(|&(owner, n)| {
-                let mine: Vec<&PathBuf> = jars
-                    .iter()
-                    .filter(|s| pid_of(s, "owner_pid") == Some(owner))
-                    .collect();
-                mine.len() == n
-                    && world
-                        .saved()
-                        .iter()
-                        .any(|m| mine.iter().all(|j| m.jars.contains(j)))
-            })
-    };
-    eventually(&format!("{owning:?} own their jars, saved"), owned, || {
-        let owners: Vec<_> = world.jars().iter().map(|s| described(s, "owner")).collect();
-        format!(
-            "jars {:?}, owners {owners:?}, starts {:?}",
-            world.jars(),
-            std::fs::read_to_string(world.starts_file())
-        )
-    });
-    let jars = world
-        .jars()
-        .into_iter()
-        .map(|s| {
-            let program = answered_pid(&s, "program_pid");
-            (s, program)
-        })
-        .collect();
-    let mut starts = world.starts();
-    starts.sort();
-    Before {
-        jars,
-        starts,
-        owners: Vec::new(),
-    }
 }
 
 /// No jar lost, no program started twice: every program that ran still

@@ -32,6 +32,7 @@
 //! has for its address, is refused, so `spyc attach NAME` means one.
 
 mod adopted_name;
+mod unjarred;
 
 use anyhow::Context;
 
@@ -40,7 +41,6 @@ use super::landing::Progress;
 
 mod start_notes;
 use super::proc::ForegroundExec;
-use super::tasks::TaskStatus;
 use crate::Tui;
 use crate::handover_fault::{self, Point};
 use crate::pane::jar::session::Program;
@@ -139,7 +139,8 @@ impl App {
     fn handover_refusal(&self) -> Option<String> {
         if let Some(what) = self.unjarred() {
             return Some(format!(
-                "can't detach: {what} runs outside a jar and would end with spyc"
+                "can't detach: {}",
+                what.said(" and would end with spyc", "; press ^d again in a moment")
             ));
         }
         self.state
@@ -493,35 +494,6 @@ impl App {
             }
             _ => self.detach(),
         }
-    }
-
-    /// What runs outside a jar, which a handover would end: a tab, a `!`
-    /// capture or a background task.
-    pub(super) fn unjarred(&self) -> Option<String> {
-        for (_, tabs) in self.runtime.every_tab_set() {
-            if let Some(entry) = tabs
-                .tabs()
-                .iter()
-                .find(|e| !e.pane.is_closed() && !e.pane.host.jarred())
-            {
-                return Some(format!("the tab {}", entry.info.shown_label()));
-            }
-        }
-        if let Some(capture) = &self.runtime.pending_capture
-            && !capture.finished
-            && !capture.host.jarred()
-        {
-            return Some(format!(
-                "the capture {}",
-                spyc_jar::clean::shown_name(&capture.title)
-            ));
-        }
-        self.runtime
-            .background_tasks
-            .tasks
-            .iter()
-            .find(|t| matches!(t.status, TaskStatus::Running) && !t.host.jarred())
-            .map(|t| format!("task {}", t.id))
     }
 
     /// The handover the loop ended for, if it did.
