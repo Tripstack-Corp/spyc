@@ -176,6 +176,7 @@ impl ActivityScan<'_> {
     /// meanwhile. In view, the tab's unseen done and its `+` are seen, and the
     /// turns it finished out of view are recapped (`Effect::AwayRecap`).
     fn settle_attention(&mut self, info: &mut TabInfo, new: AgentActivity, in_view: bool) {
+        info.settle_state(new, self.now);
         if new == AgentActivity::Blocked {
             info.blocked_since.get_or_insert(self.now);
         } else {

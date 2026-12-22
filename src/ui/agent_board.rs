@@ -1,0 +1,355 @@
+//! The agent board's rows and the lines they draw (`Space b`, #2424): every
+//! agent in every project, under what it needs from the user.
+//!
+//! Pure. `app::agent_board` gathers the rows, in the order they are listed,
+//! and keeps the board on its pager beside the lines drawn from it, so a line
+//! always names the agent it shows. A row is its tab's pane id: a tab moves,
+//! and its number with it, while the board is open.
+
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+
+use crate::ui::project_chips::{ProjectAttention, cell, cut};
+use crate::ui::theme::Theme;
+use crate::ui::{display_pad_right, display_width};
+
+/// What a listed agent wants from the user, the most urgent first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Group {
+    /// Blocked, failed, or finished and not seen: where `Space !` goes.
+    NeedsYou,
+    /// At work, or waiting on work of its own.
+    Working,
+    /// Nothing new: idle, its last turn seen, suspended or ended.
+    Seen,
+}
+
+impl Group {
+    const fn heading(self) -> &'static str {
+        match self {
+            Self::NeedsYou => "Needs you",
+            Self::Working => "Working",
+            Self::Seen => "Seen",
+        }
+    }
+}
+
+/// One agent on the board, its text cleaned already.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Row {
+    /// Its tab's pane id, which is what Enter goes to.
+    pub pane: String,
+    pub group: Group,
+    /// Its tab dot's glyph; none for one with nothing new.
+    pub glyph: Option<ProjectAttention>,
+    /// Its tab's label.
+    pub agent: String,
+    /// Where it is: `web:2`, or `tab 2` with one project open.
+    pub place: String,
+    /// How long it has been so ([`age`]); empty when that isn't known.
+    pub age: String,
+    /// Why it is listed where it is: `permission: Bash`, `finished`.
+    pub why: String,
+    /// Its tab has closed. It stays while it is highlighted, so the highlight
+    /// never passes to another agent by itself.
+    pub gone: bool,
+}
+
+/// The board: its rows, grouped, each group in the order it was given.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Board {
+    rows: Vec<Row>,
+}
+
+/// One line of the board.
+#[derive(Clone, Copy)]
+enum Entry<'a> {
+    /// A group's heading, with how many agents are under it.
+    Heading(Group, usize),
+    Agent(&'a Row),
+}
+
+impl Board {
+    pub fn new(mut rows: Vec<Row>) -> Self {
+        rows.sort_by_key(|row| row.group);
+        Self { rows }
+    }
+
+    pub const fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    /// The board's lines in order: a heading over each group that has agents.
+    fn entries(&self) -> Vec<Entry<'_>> {
+        self.rows
+            .chunk_by(|a, b| a.group == b.group)
+            .flat_map(|group| {
+                std::iter::once(Entry::Heading(group[0].group, group.len()))
+                    .chain(group.iter().map(Entry::Agent))
+            })
+            .collect()
+    }
+
+    /// The agent on `line`: on a heading, the first under it, and past the
+    /// end, the last. `None` only on an empty board.
+    pub fn row_at(&self, line: usize) -> Option<&Row> {
+        let entries = self.entries();
+        entries
+            .iter()
+            .skip(line)
+            .find_map(|entry| match entry {
+                Entry::Agent(row) => Some(*row),
+                Entry::Heading(..) => None,
+            })
+            .or_else(|| self.rows.last())
+    }
+
+    /// The line `pane` is on.
+    pub fn line_of(&self, pane: &str) -> Option<usize> {
+        self.entries()
+            .iter()
+            .position(|entry| matches!(entry, Entry::Agent(row) if row.pane == pane))
+    }
+
+    /// The line of the agent after the one on `line`, or before it: the same
+    /// one's at either end.
+    pub fn step(&self, line: usize, down: bool) -> Option<usize> {
+        let here = &self.row_at(line)?.pane;
+        let at = self.rows.iter().position(|row| row.pane == *here)?;
+        let to = if down { at + 1 } else { at.saturating_sub(1) };
+        self.line_of(&self.rows[to.min(self.rows.len() - 1)].pane)
+    }
+
+    /// This board with `old`'s row for `pane`, marked as gone, where it was in
+    /// its group, if the agent is on this one no longer.
+    pub fn keeping(mut self, old: &Self, pane: &str) -> Self {
+        if self.rows.iter().any(|row| row.pane == pane) {
+            return self;
+        }
+        let Some(row) = old.rows.iter().find(|row| row.pane == pane) else {
+            return self;
+        };
+        let place = old
+            .rows
+            .iter()
+            .filter(|r| r.group == row.group)
+            .position(|r| r.pane == pane)
+            .unwrap_or(0);
+        let start = self.rows.partition_point(|r| r.group < row.group);
+        let end = self.rows.partition_point(|r| r.group <= row.group);
+        let gone = Row {
+            gone: true,
+            glyph: None,
+            age: String::new(),
+            why: "tab closed".to_owned(),
+            ..row.clone()
+        };
+        self.rows.insert((start + place).min(end), gone);
+        self
+    }
+
+    /// The board drawn for `room` columns: each group's heading, and a row for
+    /// each agent with its glyph, name, place and age, then why. The name and
+    /// the place are cut in a narrow terminal, so what the agent needs shows.
+    pub fn lines(&self, room: usize, theme: &Theme) -> Vec<Line<'static>> {
+        let cap = (room.saturating_sub(FIXED_COLS + WHY_COLS) / 2).clamp(NAME_MIN, NAME_MAX);
+        let widest = |text: fn(&Row) -> &str| {
+            let widths = self.rows.iter().map(|row| display_width(text(row)));
+            widths.max().unwrap_or(0).min(cap)
+        };
+        let agent_w = widest(|row| &row.agent);
+        let place_w = widest(|row| &row.place);
+        let heading = Style::default()
+            .fg(theme.prompt_prefix)
+            .add_modifier(Modifier::BOLD);
+        self.entries()
+            .into_iter()
+            .map(|entry| match entry {
+                Entry::Heading(group, n) => {
+                    Line::from(Span::styled(format!("{} ({n})", group.heading()), heading))
+                }
+                Entry::Agent(row) => {
+                    let quiet = row.gone || row.group == Group::Seen;
+                    let style = if quiet {
+                        Style::default().add_modifier(Modifier::DIM)
+                    } else {
+                        Style::default()
+                    };
+                    let agent = display_pad_right(&cut(&row.agent, agent_w), agent_w);
+                    let place = display_pad_right(&cut(&row.place, place_w), place_w);
+                    Line::from(vec![
+                        Span::raw(" "),
+                        cell(row.glyph, theme.prompt_prefix, theme),
+                        Span::styled(
+                            format!(" {agent}  {place}  {:>3}  {}", row.age, row.why),
+                            style,
+                        ),
+                    ])
+                }
+            })
+            .collect()
+    }
+}
+
+/// A row's columns beside its name, its place and why: the glyph with a blank
+/// each side, the age, and two blanks after each of the three.
+const FIXED_COLS: usize = 12;
+
+/// The columns kept for why: `permission`.
+const WHY_COLS: usize = 10;
+
+/// The fewest and the most columns a name and a place each get.
+const NAME_MIN: usize = 6;
+const NAME_MAX: usize = 24;
+
+/// How long an agent has been as it is, in three columns: `<1m`, `12m`,
+/// `3h`, `2d`.
+pub fn age(secs: u64) -> String {
+    match secs {
+        0..60 => "<1m".to_owned(),
+        60..3_600 => format!("{}m", secs / 60),
+        3_600..86_400 => format!("{}h", secs / 3_600),
+        _ => format!("{}d", secs / 86_400),
+    }
+}
+
+/// The seconds after which [`age`] next reads differently than at `secs`.
+pub const fn next_age(secs: u64) -> u64 {
+    let unit = match secs {
+        0..3_600 => 60,
+        3_600..86_400 => 3_600,
+        _ => 86_400,
+    };
+    (secs / unit + 1) * unit
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(pane: &str, group: Group) -> Row {
+        Row {
+            pane: pane.to_owned(),
+            group,
+            glyph: None,
+            agent: "claude".to_owned(),
+            place: "web:1".to_owned(),
+            age: "5m".to_owned(),
+            why: "why".to_owned(),
+            gone: false,
+        }
+    }
+
+    fn board() -> Board {
+        Board::new(vec![
+            row("s", Group::Seen),
+            row("n1", Group::NeedsYou),
+            row("n2", Group::NeedsYou),
+            row("w", Group::Working),
+        ])
+    }
+
+    fn text(board: &Board) -> Vec<String> {
+        let lines = board.lines(80, &Theme::default());
+        lines.iter().map(ToString::to_string).collect()
+    }
+
+    /// The groups come most urgent first, each under its heading, its agents
+    /// in the order given; a group with none has no heading.
+    #[test]
+    fn agents_are_listed_under_what_they_need() {
+        let drawn = text(&board());
+        let headings: Vec<&str> = drawn
+            .iter()
+            .filter(|l| !l.starts_with(' '))
+            .map(String::as_str)
+            .collect();
+        assert_eq!(headings, ["Needs you (2)", "Working (1)", "Seen (1)"]);
+        let at = |pane| board().line_of(pane);
+        assert_eq!(
+            ["n1", "n2", "w", "s"].map(at),
+            [Some(1), Some(2), Some(4), Some(6)]
+        );
+        assert_eq!(text(&Board::new(vec![row("w", Group::Working)])).len(), 2);
+    }
+
+    /// Every line stands for an agent, a heading for the first under it, and
+    /// stepping goes from agent to agent, stopping at either end.
+    #[test]
+    fn every_line_is_an_agents() {
+        let board = board();
+        let pane = |line| board.row_at(line).map(|r| r.pane.as_str());
+        let panes: Vec<_> = (0..8).map(pane).collect();
+        assert_eq!(
+            panes,
+            ["n1", "n1", "n2", "w", "w", "s", "s", "s"].map(Some),
+            "past the end, the last"
+        );
+        assert_eq!(board.step(2, true), Some(4), "over a heading");
+        assert_eq!(board.step(4, false), Some(2));
+        assert_eq!(board.step(1, false), Some(1), "the first");
+        assert_eq!(board.step(6, true), Some(6), "the last");
+        assert_eq!(Board::default().row_at(0), None);
+        assert_eq!(Board::default().step(0, true), None);
+    }
+
+    /// The highlighted agent's row stays, marked, where it was once its tab
+    /// has closed; any other's goes, and one still listed isn't doubled.
+    #[test]
+    fn the_highlighted_agents_row_outlives_its_tab() {
+        let old = board();
+        let without = |gone: &[&str]| {
+            let rows = old.rows.iter().filter(|r| !gone.contains(&r.pane.as_str()));
+            Board::new(rows.cloned().collect())
+        };
+        let kept = without(&["n2"]).keeping(&old, "n2");
+        assert_eq!(kept.line_of("n2"), old.line_of("n2"));
+        assert!(
+            kept.row_at(2)
+                .is_some_and(|r| r.gone && r.why == "tab closed")
+        );
+        let alone = without(&["n1", "n2", "w", "s"]).keeping(&old, "w");
+        assert_eq!(alone.line_of("w"), Some(1), "the only row left");
+        assert_eq!(without(&["n2"]).keeping(&old, "n1"), without(&["n2"]));
+        assert_eq!(without(&["n2"]).keeping(&old, "nobody"), without(&["n2"]));
+    }
+
+    /// In a narrow terminal a long name and place are cut, not why it needs
+    /// the user; a wide one shows them whole.
+    #[test]
+    fn a_narrow_board_keeps_why() {
+        let long = Row {
+            agent: "a-long-name-for-an-agent".to_owned(),
+            place: "a-long-project:12".to_owned(),
+            why: "permission".to_owned(),
+            ..row("n", Group::NeedsYou)
+        };
+        let board = Board::new(vec![long]);
+        for room in [34, 40, 60, 100] {
+            let line = board.lines(room, &Theme::default())[1].to_string();
+            assert!(display_width(&line) <= room, "{room}: {line:?}");
+            assert!(line.contains("permission"), "{room}: {line:?}");
+        }
+        let wide = board.lines(100, &Theme::default())[1].to_string();
+        assert!(wide.contains("a-long-name-for-an-agent  a-long-project:12"));
+    }
+
+    /// Whole units, the largest that fits, and when each next changes.
+    #[test]
+    fn an_age_reads_in_the_largest_whole_unit() {
+        for (secs, reads, next) in [
+            (0, "<1m", 60),
+            (59, "<1m", 60),
+            (60, "1m", 120),
+            (3_599, "59m", 3_600),
+            (3_600, "1h", 7_200),
+            (86_399, "23h", 86_400),
+            (90_000, "1d", 172_800),
+        ] {
+            assert_eq!(age(secs), reads);
+            assert_eq!(next_age(secs), next, "at {secs}");
+            assert_eq!(age(next_age(secs) - 1), reads, "until {next}");
+            assert_ne!(age(next_age(secs)), reads, "at {next}");
+        }
+    }
+}

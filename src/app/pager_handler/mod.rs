@@ -140,6 +140,9 @@ impl App {
         if let Some(r) = self.handle_pager_project_pick(key, viewport) {
             return r;
         }
+        if let Some(r) = self.handle_pager_agent_board(key, viewport) {
+            return r;
+        }
         if let Some(r) = self.handle_pager_history_editor(key, viewport) {
             return r;
         }

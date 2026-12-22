@@ -342,6 +342,7 @@ appear on the top bar and persist across `spyc -r`.
 | `Space 1`..`Space 9` | Go to open project N |
 | `Space ]` / `Space [` | Go to the next / previous project, wrapping |
 | `Space !` / `^a !` | Go to the agent that needs you, in any project: the longest-blocked first, then one that failed, then a done you haven't seen; again for the next one |
+| `Space b` | The agent board: every agent in every open project, under what it needs from you and why (`j`/`k` + Enter to go to one, `/` to search, `q` to close) |
 | `gS` | Set start dir (target of `` ` ``) to current directory |
 | `:project [.\|<path>\|clear\|config\|name [NEW]]` | Manage `PROJECT_HOME`; `config` opens the project's own config file, `name` shows or changes the project's name |
 | `:startdir [.\|<path>]` | Manage start dir |
@@ -367,7 +368,7 @@ The **leader** (`Space`, or `^a Space` from the agent pane) opens a
 global/workspace menu: `Space w l\|n\|d` (worktree list/new/delete),
 `Space m` (the make menu), `Space p` (project home), `Space P` (set it here), `Space n` / `Space x` / `Space j` /
 `Space Space` / `Space 1-9` / `Space ]` `Space [` (projects), `Space !` (the agent that needs you),
-`Space s` (session info), `Space d` (detach), `Space ?` (help),
+`Space b` (the agent board), `Space s` (session info), `Space d` (detach), `Space ?` (help),
 `Space a` (about). Hold it to see the which-key popup. `W l` / `W n` /
 `W d` is a list-focus alias for the same worktree list / new / delete.
 

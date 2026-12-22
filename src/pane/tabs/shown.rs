@@ -1,6 +1,8 @@
 //! What a tab shows: the state its dot has, what a blocked one waits on, and
 //! its label, cleaned, with the mark an exit adds to it.
 
+use std::time::Instant;
+
 use super::{AgentActivity, TabInfo};
 
 impl TabInfo {
@@ -46,6 +48,26 @@ impl TabInfo {
         Some(detail.map_or(std::borrow::Cow::Borrowed(label), |detail| {
             std::borrow::Cow::Owned(format!("{label} · {}", detail.as_str()))
         }))
+    }
+
+    /// Time `new`, the state the walk at `now` settled on, from when it began.
+    /// A done report that decays to idle ends nothing: the agent has been at
+    /// rest since its turn finished.
+    pub fn settle_state(&mut self, new: AgentActivity, now: Instant) {
+        let since = match self.state_since {
+            Some((was, since))
+                if was == new || (was, new) == (AgentActivity::Done, AgentActivity::Idle) =>
+            {
+                since
+            }
+            _ => now,
+        };
+        self.state_since = Some((new, since));
+    }
+
+    /// When the state last settled on began; `None` before the first walk.
+    pub fn state_began(&self) -> Option<Instant> {
+        self.state_since.map(|(_, since)| since)
     }
 
     /// The tab's label as the tab bar, a question or a flash shows it
@@ -137,5 +159,36 @@ pub(super) fn exit_suffix(status: Option<&portable_pty::ExitStatus>) -> String {
             (None, None) => format!("exited {}", s.exit_code()),
         },
         (None, None) => "exited ?".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    /// A state is timed from when it began, not from each walk that sees it.
+    /// A done's decay to idle keeps its time; a turn after that starts anew,
+    /// though it ends as the one before did.
+    #[test]
+    fn a_state_is_timed_from_when_it_began() {
+        use AgentActivity::{Done, Idle, Working};
+        let mut info = TabInfo::new("claude", "/tmp");
+        let start = info.spawn_at;
+        let at = |secs| start + Duration::from_secs(secs);
+        assert_eq!(info.state_began(), None);
+        for (secs, state, began) in [
+            (0, Working, 0),
+            (5, Working, 0),
+            (6, Done, 6),
+            (9, Idle, 6),
+            (12, Idle, 6),
+            (20, Done, 20),
+            (30, Idle, 20),
+            (31, Working, 31),
+        ] {
+            info.settle_state(state, at(secs));
+            assert_eq!(info.state_began(), Some(at(began)), "{state:?} at {secs}");
+        }
     }
 }

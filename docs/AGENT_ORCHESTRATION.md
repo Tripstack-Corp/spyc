@@ -452,6 +452,14 @@ pulses). A project whose agents are idle, or whose done is seen, shows none,
 and a `^z`-suspended agent counts for nothing. The terminal title counts the
 tabs blocked in the projects out of view: `🌶️: spyc (■2) · SAFFRON_CUMIN`.
 
+**The board (#2424).** `Space b` lists every agent in every project, grouped by
+what it needs (`src/app/agent_board.rs`). The agents that need the user are
+`attention::in_order`'s, so the board and `Space !` can't disagree. Why is
+`TabInfo::waiting_for` with its kind in front (`permission: Bash`, `question`,
+`plan`, `error: rate limit`), and an agent's own `blocked` or `waiting` note,
+which stays on the screen here. Nothing is read for it that the dot didn't
+need: no screen, no transcript.
+
 ---
 
 ## 3. Session persistence & resume

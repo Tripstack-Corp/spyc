@@ -24,6 +24,8 @@ which-key popup lists the options:
 - **`Space ]` / `Space [`** — go to the next / previous project, wrapping.
 - **`Space !`** — go to the agent that needs you, in any project (`^a !` from
   the pane, two keys).
+- **`Space b`** — the agent board: every agent in every project, and why each
+  needs you.
 - **`Space m`** — the make menu: a Makefile's targets, to run one.
 - **`Space s`** — session info.
 - **`Space d`** — detach (`^d` in the file list).
@@ -93,6 +95,37 @@ with nothing waiting, it says "nothing needs you". It keeps coming back to a
 tab that failed until you press Enter, Esc or `^c` in it, or until the tab's
 program ends or reports something else. It works with one project open too,
 across its tabs.
+
+**`Space b`**, or **`^a Space b`** from inside an agent's pane, opens the
+**agent board**: every agent in every open project, in three groups.
+
+- **Needs you**: the agents `Space !` goes to, in the order it goes to them.
+- **Working**: those at work (`●`), and those waiting on background work of
+  their own (`○`).
+- **Seen**: those with nothing new for you: idle, finished and seen, suspended
+  or ended.
+
+Each row has the agent's tab dot, its tab's name, where it is (`web:2` is tab 2
+of the project `web`; `tab 2` with one project open), how long it has been so,
+and why:
+
+| It says | The agent |
+|---|---|
+| `permission: Bash` | asks to use a tool, with what for when [`[notify] blocked_detail`](../config/notifications.md) is on |
+| `question`, `plan` | asks you a question, or has a plan for you to approve |
+| `error: rate limit` | stopped on an error |
+| `finished` | ended its turn; under **Needs you** until you have looked at its tab |
+| `needs you` | is blocked, and didn't say on what |
+| `waiting: 2 background tasks` | ended its turn with work running that will wake it |
+
+`j`/`k` step from agent to agent, `Enter` goes to the highlighted one as
+`Space !` would, `/` searches, and `q` closes the board. It follows the agents
+while it is open: a row moves when its agent blocks or finishes, and the
+highlight moves with it. If the highlighted agent's tab closes, its row stays
+and says `tab closed` until you move off it, so `Enter` never goes to another
+agent in its place. A turn that ends while the board covers its tab counts as
+unseen. An agent whose [status hooks](agents.md) aren't set up shows the state
+its dot has, read from its screen and output.
 
 **The status bar shows every open project** while there are several: a chip
 for each, in the order they were opened, the one you're in drawn as a tab in

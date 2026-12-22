@@ -51,16 +51,23 @@ impl Waiting {
     }
 }
 
+/// `waiting` in urgency order: the order `Space !` walks and the agent board
+/// lists.
+pub(super) fn in_order(waiting: &[Waiting]) -> Vec<Waiting> {
+    let mut order = waiting.to_vec();
+    order.sort_by_key(Waiting::key);
+    order
+}
+
 /// The agent to go to: the first after `after` in urgency order, wrapping,
 /// or the most urgent when the user isn't at one. `after` needn't be listed
 /// any more: a done the user has just seen has dropped out.
 pub(super) fn pick(waiting: &[Waiting], after: Option<WaitKey>) -> Option<Waiting> {
-    let mut order: Vec<&Waiting> = waiting.iter().collect();
-    order.sort_by_key(|w| w.key());
+    let order = in_order(waiting);
     after
         .and_then(|key| order.iter().find(|w| w.key() > key))
         .or_else(|| order.first())
-        .map(|w| **w)
+        .copied()
 }
 
 /// Whether a tab needs the user, and for what: it is blocked, or its program
@@ -147,10 +154,8 @@ impl App {
             .count()
     }
 
-    /// `Space !`: go to the agent that needs you ([`pick`]), switching project
-    /// and tab and giving its pane the keyboard, or say that none does. Landing
-    /// on a blocked agent whose hook named its wait, it flashes the tab and
-    /// that: "tab 2: Bash".
+    /// `Space !`: go to the agent that needs you ([`pick`]), or say that none
+    /// does.
     pub(super) fn go_to_attention(&mut self) {
         let ids: Vec<ProjectId> = self.state.open_projects().map(|p| p.id).collect();
         let here = ids.iter().position(|id| *id == self.state.active);
@@ -159,15 +164,31 @@ impl App {
             self.state.flash_info("nothing needs you");
             return;
         };
-        if Some(to.project) != here {
-            self.switch_project(ids[to.project]);
+        self.go_to_agent(ids[to.project], to.tab);
+    }
+
+    /// Go to the agent in `tab` of `project`: its project, its tab, and the
+    /// keyboard in its pane. Landing on a blocked agent whose hook named its
+    /// wait, it flashes the tab and that: "tab 2: Bash". `Space !` goes on from
+    /// it if it was waiting.
+    pub(super) fn go_to_agent(&mut self, project: ProjectId, tab: usize) {
+        let ids: Vec<ProjectId> = self.state.open_projects().map(|p| p.id).collect();
+        let waited = self
+            .waiting_agents(&ids)
+            .iter()
+            .find(|w| (ids[w.project], w.tab) == (project, tab))
+            .map(Waiting::key);
+        if project != self.state.active {
+            self.switch_project(project);
         }
         self.bring_pane_into_view();
-        self.go_to_tab(|tabs| tabs.switch_to(to.tab));
+        self.go_to_tab(|tabs| tabs.switch_to(tab));
         let pane = self.runtime.project().pane_tabs.as_ref();
-        self.view.attention_last = pane.map(|tabs| (tabs.active_info().id.clone(), to.key()));
+        if let Some(key) = waited {
+            self.view.attention_last = pane.map(|tabs| (tabs.active_info().id.clone(), key));
+        }
         if let Some(on) = pane.and_then(|tabs| tabs.active_info().waiting_for()) {
-            self.state.flash_info(format!("tab {}: {on}", to.tab + 1));
+            self.state.flash_info(format!("tab {}: {on}", tab + 1));
         }
     }
 
@@ -201,7 +222,7 @@ impl App {
     /// Every agent waiting on the user, in every project ([`needs_user`]). An
     /// agent that has gone back to work keeps its unseen done but isn't
     /// waiting, as its dot shows. `ids` is the switcher's order.
-    fn waiting_agents(&self, ids: &[ProjectId]) -> Vec<Waiting> {
+    pub(super) fn waiting_agents(&self, ids: &[ProjectId]) -> Vec<Waiting> {
         let mut waiting = Vec::new();
         for (id, tabs) in self.runtime.every_tab_set() {
             let Some(project) = ids.iter().position(|p| *p == id) else {

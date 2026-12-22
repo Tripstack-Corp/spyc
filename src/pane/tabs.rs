@@ -154,6 +154,10 @@ pub struct TabInfo {
     /// blocked: the oldest blocked agent is the one waiting longest. Never
     /// saved.
     pub blocked_since: Option<std::time::Instant>,
+    /// The state the last walk settled on, and when it began
+    /// ([`Self::settle_state`]): how long the agent board says an agent has
+    /// been so. Never saved.
+    pub state_since: Option<(AgentActivity, std::time::Instant)>,
     /// True while this pane is `^z`-suspended: spyc sent `SIGSTOP` to its
     /// process group (the child is stopped, not exited) and the divider shows
     /// 💤 instead of the activity dot. Set/cleared by the `^z` toggle
@@ -393,6 +397,7 @@ impl TabInfo {
             program: ProgramRecords::default(),
             away: None,
             blocked_since: None,
+            state_since: None,
             suspended: false,
             reported: None,
             last_reported: None,
