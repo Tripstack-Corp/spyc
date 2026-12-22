@@ -12,6 +12,7 @@ use super::spawn_native;
 use super::stray_tests::spec;
 use crate::fork_lock::{Fork, pty_command, spawn_on};
 use crate::guard_support::{code_only, production_half, repo_files};
+use crate::test_jars::{LIFELINE, lifeline};
 
 /// Set in the copy of the test binary that runs a case without `SHELL`.
 const ALONE: &str = "PTY_TEST_WITHOUT_SHELL";
@@ -113,6 +114,7 @@ fn commands_together() {
                     cmd.args(["-c", ":"]);
                     // With no SHELL of its own, its start looks one up too.
                     cmd.env_clear();
+                    cmd.env(LIFELINE, lifeline());
                     let mut child = spawn_on(&*pair.slave, cmd).expect("start sh");
                     assert!(child.wait().expect("reap sh").success());
                 }
