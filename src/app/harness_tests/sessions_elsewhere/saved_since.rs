@@ -177,3 +177,37 @@ fn a_copy_of_a_running_session_claims_nothing() {
         assert_eq!(claims(), Vec::<String>::new(), "a copy claimed the session");
     });
 }
+
+/// A session no claim can be made on, as in a state directory spyc can't
+/// write to, comes back as a copy that says so: another spyc may be
+/// restoring the same session, and nothing would keep the two apart.
+#[test]
+fn a_session_no_claim_can_be_made_on_is_restored_as_a_copy() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let session = saved_at(crate_root());
+        let claims =
+            (crate::state::sessions::sessions_dir().expect("a sessions directory")).join("claims");
+        std::fs::write(&claims, "not a directory").expect("block the claims directory");
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        let _ = app.restore_session(&session);
+        let said = app.flash_text().unwrap_or_default().to_owned();
+        assert!(
+            restored(&app),
+            "premise: the session was restored: {said:?}"
+        );
+        assert_ne!(
+            app.state.session_id,
+            Some(1),
+            "it took the session: {said:?}"
+        );
+        assert!(
+            unstarted(&mut app, 0),
+            "its program started again: {said:?}"
+        );
+        assert!(
+            said.contains("no claim on it could be made"),
+            "it doesn't say why it is a copy: {said:?}"
+        );
+    });
+}

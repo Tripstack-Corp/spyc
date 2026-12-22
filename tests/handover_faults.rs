@@ -85,6 +85,9 @@ mod two_restores;
 #[path = "handover_faults/saved_since.rs"]
 mod saved_since;
 
+#[path = "handover_faults/left_for_later.rs"]
+mod left_for_later;
+
 /// How long one look for an event waits before the wait's patience is told.
 const READ_POLL: Duration = Duration::from_millis(200);
 

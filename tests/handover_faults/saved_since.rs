@@ -8,11 +8,8 @@
 
 use super::dead_owner::restore_noted;
 use super::detach_window::{crash, hold, picker_status, spyc_r_row_in};
-use super::two_restores::{session_file, spyc_r_held_at_read};
+use super::two_restores::{read_fifo, session_file, spyc_r_held_at_read};
 use super::*;
-
-/// The point a restore stands at with its session read, before it acts.
-const READ: &str = "restore.read";
 
 /// A program that marks each start as `name` with its arguments, and runs on.
 fn marking(world: &World, name: &str) -> String {
@@ -31,7 +28,7 @@ fn marking(world: &World, name: &str) -> String {
 
 /// Each start of a program, in order: its name, and whether it was asked to
 /// resume a conversation.
-fn started(world: &World) -> Vec<(String, bool)> {
+pub fn started(world: &World) -> Vec<(String, bool)> {
     let mut all: Vec<(String, bool)> = (world.starts().into_iter())
         .map(|(_, what)| {
             let what = what.display().to_string();
@@ -44,7 +41,7 @@ fn started(world: &World) -> Vec<(String, bool)> {
 }
 
 /// How many starts of `name` there were, resuming a conversation or not.
-fn starts_of(world: &World, name: &str, resumed: bool) -> usize {
+pub fn starts_of(world: &World, name: &str, resumed: bool) -> usize {
     let is = |s: &&(String, bool)| s.0 == name && s.1 == resumed;
     started(world).iter().filter(is).count()
 }
@@ -61,7 +58,9 @@ struct Read {
     number: u8,
 }
 
-fn read_while_running(world: &World, jars: bool) -> Read {
+/// A spyc running a program and a codex in project `alpha`, in jars or not,
+/// its session saved: it, the session's name and its file.
+pub fn running(world: &World, jars: bool) -> (Spyc, String, PathBuf) {
     let home = world.root.join("ho");
     std::fs::create_dir(&home).unwrap();
     let tabs = ["program", "codex"].map(|name| format!("{:?}", marking(world, name)));
@@ -84,6 +83,11 @@ fn read_while_running(world: &World, jars: bool) -> Read {
     );
     let name = world.saved().into_iter().find(saved).unwrap().name;
     let file = session_file(world, &name);
+    (owner, name, file)
+}
+
+fn read_while_running(world: &World, jars: bool) -> Read {
+    let (owner, name, file) = running(world, jars);
     // An autosave may come while the picker opens: another is opened then.
     let read = (0..20).find_map(|n| {
         let record = saved_a_minute_ago(&file);
@@ -105,14 +109,17 @@ fn read_while_running(world: &World, jars: bool) -> Read {
     }
 }
 
-/// Whether the session in `file` says which home its codex runs in, which a
+/// Whether the session in `file` says which home each codex runs in, which a
 /// spyc learns as that tab's start lands. A codex tab saved before then
 /// isn't restored: `the saved Codex home was not captured`.
-fn codex_home_saved(file: &Path) -> bool {
+pub fn codex_home_saved(file: &Path) -> bool {
     let record: serde_json::Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
-    let tabs = record["projects"][0]["tabs"].as_array().unwrap();
-    let mut codex = tabs.iter().filter(|t| t["agent_kind"] == "codex");
-    codex.next().is_some_and(|t| t["codex_home"].is_string())
+    let projects = record["projects"].as_array().unwrap();
+    projects.iter().all(|p| {
+        let tabs = p["tabs"].as_array().unwrap();
+        let mut codex = tabs.iter().filter(|t| t["agent_kind"] == "codex");
+        codex.next().is_some_and(|t| t["codex_home"].is_string())
+    })
 }
 
 /// Make the session in `file` one saved a minute earlier, so that its spyc's
@@ -131,7 +138,13 @@ fn saved_a_minute_ago(file: &Path) -> Vec<u8> {
 }
 
 /// Quit spyc `s`, its programs running: it saves its session and ends them.
-fn quit(s: &mut Spyc) {
+/// Then wait until each program and jar in `world` has gone. A quit tells its
+/// jars to end and doesn't wait for them, so for a moment after it one still
+/// answers with no owner, and a restore then takes it back, its tab left
+/// `[exited signal 15]` as its program ends. These tests leave that window
+/// out.
+pub fn quit(world: &World, s: &mut Spyc) {
+    let jars: Vec<PathBuf> = (world.saved().into_iter()).flat_map(|m| m.jars).collect();
     s.type_keys(b":q\r");
     eventually(
         "spyc asks whether to quit with its programs running",
@@ -140,6 +153,14 @@ fn quit(s: &mut Spyc) {
     );
     s.type_keys(b"y");
     let _ = s.exit();
+    eventually(
+        "the programs the quit ended have gone, and their jars",
+        || {
+            world.starts().iter().all(|(pid, _)| !alive(*pid))
+                && jars.iter().all(|j| matches!(ask(j, "pid"), Said::Gone))
+        },
+        || format!("{:?}; {:?}", world.starts(), world.jars()),
+    );
 }
 
 /// The pid of the spyc the session in `file` is saved as.
@@ -157,7 +178,7 @@ fn a_pick_after_a_quit_restores_it_whole(jars: bool) {
     let world = World::new();
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
     let mut read = read_while_running(&world, jars);
-    quit(&mut read.owner);
+    quit(&world, &mut read.owner);
     assert!(
         std::fs::read(&read.file).unwrap() != read.record,
         "premise: the quit saved the session again"
@@ -259,14 +280,7 @@ fn of_two_picks_after_its_spyc_quit_one_takes_the_session() {
     let world = World::new();
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
     let mut read = read_while_running(&world, true);
-    let pauses = world.root.join("rp");
-    std::fs::create_dir(&pauses).unwrap();
-    let fifo = pauses.join(READ);
-    let made = std::process::Command::new("mkfifo")
-        .arg(&fifo)
-        .fork_status()
-        .unwrap();
-    assert!(made.success(), "mkfifo {}", fifo.display());
+    let (pauses, fifo) = read_fifo(&world);
     let x = spyc_r_held_at_read(&world, &pauses);
     let mut number = None;
     eventually(
@@ -278,7 +292,7 @@ fn of_two_picks_after_its_spyc_quit_one_takes_the_session() {
         },
         || x.tail(),
     );
-    quit(&mut read.owner);
+    quit(&world, &mut read.owner);
     x.type_keys(&[number.unwrap()]);
     let gate = hold(&fifo, "X's restore stands with the session read");
     let y = &read.picker;

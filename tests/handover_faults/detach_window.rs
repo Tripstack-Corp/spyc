@@ -1363,7 +1363,7 @@ fn spyc_r(world: &World, home: &str) -> Spyc {
 
 /// Session `name`'s status and number in the `-r` spyc `d`'s picker once
 /// its jars have answered: a row still `checking` is waited out.
-fn judged_row(d: &Spyc, name: &str) -> (String, u8) {
+pub fn judged_row(d: &Spyc, name: &str) -> (String, u8) {
     let mut number = None;
     eventually(
         &format!("the -r picker lists {name}, its jars asked"),

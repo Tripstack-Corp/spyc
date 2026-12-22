@@ -64,6 +64,20 @@ pub fn session_file(world: &World, name: &str) -> PathBuf {
         .expect("premise: the session's file")
 }
 
+/// The directory a spyc's pauses are in, and the FIFO that holds a restore
+/// at [`READ`].
+pub fn read_fifo(world: &World) -> (PathBuf, PathBuf) {
+    let pauses = world.root.join("rp");
+    std::fs::create_dir(&pauses).unwrap();
+    let fifo = pauses.join(READ);
+    let made = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .fork_status()
+        .unwrap();
+    assert!(made.success(), "mkfifo {}", fifo.display());
+    (pauses, fifo)
+}
+
 /// A `-r` spyc that stands at [`READ`] once it has read the session it
 /// restores, while the test holds the FIFO in `pauses`.
 pub fn spyc_r_held_at_read(world: &World, pauses: &Path) -> Spyc {
