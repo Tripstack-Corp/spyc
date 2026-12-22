@@ -363,19 +363,20 @@ impl<W: Write> Proxy<'_, W> {
         to_agent(&mut self.out, msg)
     }
 
-    /// The spyc went: follow the pane's jar to the spyc that owns it now, for
-    /// the requests to come. A request sent to the spyc that went is never
-    /// sent again, to it or to another (#1989): that spyc may have read it and
-    /// run it, and a call sent twice runs twice. The agent hears that its
-    /// outcome is unknown, but for `initialize`, which a follow replays to
-    /// every spyc it reaches; so does an `initialize` sent after a follow, or
-    /// with no jar to follow, or that no spyc takes back within its wait. One
-    /// the spyc answered "not run", by its id, before it went, as its pane
-    /// had moved, goes on once to the spyc followed to (#2107); with none to
-    /// go to, that answer is the agent's. An `initialize` no spyc has
-    /// answered goes on as the follow's bind, so a spyc that refuses it is
-    /// passed by within its wait. One the agent cancelled is let go, and so
-    /// is one it cancels as the proxy follows, never sent on nor answered.
+    /// The spyc went. A request sent to it is never sent again, to it or to
+    /// another (#1989): that spyc may have read it and run it, and a call
+    /// sent twice runs twice. The agent hears at once, before any follow, that
+    /// its outcome is unknown (#2063). Two kinds go on, and for those alone
+    /// the proxy follows the pane's jar here to the spyc that owns it now;
+    /// with neither, the agent's next message has it follow. An `initialize`
+    /// goes on, as a follow replays it to every spyc it reaches, but not one
+    /// sent after a follow, or with no jar to follow; one no spyc has answered
+    /// is the follow's bind, so a spyc that refuses it is passed by within its
+    /// wait. A request the spyc answered "not run", by its id, before it went,
+    /// as its pane had moved, goes on once to the spyc followed to (#2107);
+    /// with none to go to, that answer is the agent's. One the agent cancelled
+    /// is let go, and so is one it cancels as the proxy follows, never sent on
+    /// nor answered.
     fn gone(&mut self, error: &io::Error) -> io::Result<()> {
         mcp_log(&format!("proxy: the spyc went: {error}"));
         self.upstream = None;
@@ -384,16 +385,14 @@ impl<W: Write> Proxy<'_, W> {
             if p.cancelled {
                 continue;
             }
-            if let Some(answer) = p.not_run.as_deref()
-                && self.jar.is_none()
-            {
-                to_agent(&mut self.out, answer)?;
+            let goes_on = p.not_run.is_some() || (p.is_initialize() && !p.followed);
+            if goes_on && self.jar.is_some() {
+                chased.push_back(p);
                 continue;
             }
-            if p.not_run.is_none() && (p.followed || self.jar.is_none()) {
-                self.unanswered(&p.id, &outcome_unknown(ENDED))?;
-            } else {
-                chased.push_back(p);
+            match p.not_run {
+                Some(answer) => to_agent(&mut self.out, &answer)?,
+                None => self.unanswered(&p.id, &outcome_unknown(ENDED))?,
             }
         }
         let mut answered = None;
@@ -434,10 +433,6 @@ impl<W: Write> Proxy<'_, W> {
             }
             if p.not_run.take().is_some() {
                 mcp_log("proxy: a request the spyc that went didn't run goes on, once");
-            } else if !p.is_initialize() {
-                mcp_log("proxy: a request the spyc that went may have read isn't sent again");
-                self.unanswered(&p.id, &outcome_unknown(ENDED))?;
-                continue;
             }
             p.followed = true;
             p.until = None;
@@ -570,7 +565,7 @@ fn outcome_unknown(lost: &str) -> String {
 
 /// The request was sent to the spyc that went.
 const ENDED: &str = "spyc's connection ended during this call";
-/// No spyc took the pane back within the request's wait.
+/// No spyc took the pane back within the wait of an `initialize`.
 const NO_SPYC: &str =
     "spyc's connection ended during this call and no spyc took this pane back in time";
 /// The spyc didn't answer within the request's wait.

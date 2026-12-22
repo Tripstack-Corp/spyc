@@ -18,9 +18,9 @@ within its own wait, then gets an error, and the proxy stays for the next. A
 request sent to the spyc that went is never sent again, to that spyc or to the
 one that takes the pane back (`src/mcp/proxy.rs`, #1989): the spyc that went
 may have read it and run it, and a call sent twice runs twice, a second
-worktree or a second scope claim. The agent hears that the call's outcome is
-unknown and to check before trying it again, as it does for a call whose wait
-runs out; only `initialize` goes again, as the follow replays it to every
+worktree or a second scope claim. The agent hears at once, before the proxy
+looks for the next spyc, that the call's outcome is unknown and to check before
+trying it again (#2063), as it does for a call whose wait runs out; only `initialize` goes again, as the follow replays it to every
 spyc anyway. Never "try again" for a call that may have run. One lost
 request is known not to have run (#2107): the spyc a pane left by `:detach
 project` or `:detach tab`, or that let its jar go for `^d`, `:upgrade` or
