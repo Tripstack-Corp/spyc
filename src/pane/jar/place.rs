@@ -13,7 +13,7 @@
 //! Every client reaches a jar's socket through this one check (the 3.0
 //! review, E2): [`trusted_dir`] before a directory of sockets is read,
 //! [`trusted`] before a socket is reached, and the wrappers [`connect`],
-//! [`connect_while`], [`connect_asking`], [`describe`], [`describe_within`]
+//! [`connect_while`], [`connect_asking`], [`connect_at_most`], [`describe`], [`describe_within`]
 //! and [`attach`], the only places spyc connects to a jar.
 //! Spawn, adopt, retake, a session's start, `spyc attach`, `spyc shutdown`,
 //! `spyc --jars`, the orphan finder, the store's sweep and the MCP proxy that
@@ -418,6 +418,17 @@ pub fn connect_asking(
 ) -> anyhow::Result<(spyc_jar::client::Client, spyc_jar::proto::Msg)> {
     trusted_now(socket)?;
     spyc_jar::client::Client::connect_asking(socket, role, token, waiting)
+}
+
+/// [`connect`], given up at `wait` whatever the jar does.
+pub fn connect_at_most(
+    socket: &Path,
+    role: spyc_jar::proto::Role,
+    wait: std::time::Duration,
+    token: &[u8],
+) -> anyhow::Result<(spyc_jar::client::Client, spyc_jar::proto::Msg)> {
+    trusted_now(socket)?;
+    spyc_jar::client::Client::connect_at_most(socket, role, wait, token)
 }
 
 /// What the jar at `socket` says of itself, asked as a lookup, once

@@ -3,7 +3,8 @@
 //! prints nothing, a worker starts its jar, and the jar's host takes the
 //! stand-in's place when it lands ([`App::apply_capture_starts`]), in the
 //! capture or in the task it was sent to meanwhile. A capture closed
-//! meanwhile takes nothing: the host that lands for it is ended at once. A quit
+//! meanwhile takes nothing: the host that lands for it is ended at once, and a
+//! program it was to take back is ended in its own jar (`jar::LeftJar`). A quit
 //! ends every capture's and task's program, one still starting once it lands
 //! (`at_quit`, ruling 93).
 //!
@@ -19,6 +20,7 @@ use crate::pane::jar;
 use crate::pane::pty_host::PtyHost;
 
 use super::landing::spawn_worker;
+use super::pane_starts::place_while;
 use super::{App, Wake};
 
 pub(super) mod at_quit;
@@ -31,6 +33,9 @@ pub(super) struct CaptureStart {
     host: anyhow::Result<PtyHost>,
     /// The jar a restored task takes back.
     socket: Option<std::path::PathBuf>,
+    /// The same, whose program ends with a task or capture that wants the
+    /// start no more.
+    left: Option<jar::LeftJar>,
 }
 
 /// How long a stand-in, or a host nothing will read, has to end.
@@ -126,6 +131,8 @@ impl App {
             .capture_starts
             .sender_awaited(self.loop_waker(Wake::PaneStart));
         let again = socket.clone();
+        let left = (socket.clone()).and_then(|socket| self.left_jar(socket, None, None));
+        let left_again = left.clone();
         spawn_worker(
             results,
             move || CaptureStart {
@@ -133,11 +140,13 @@ impl App {
                 // What the start waits for is no part of the output.
                 host: start(watch.unsaid()),
                 socket,
+                left,
             },
             move |panic| CaptureStart {
                 id,
                 host: Err(anyhow::anyhow!("the start stopped: {panic}")),
                 socket: again,
+                left: left_again,
             },
         );
         Ok((stand_in, id))
@@ -158,7 +167,14 @@ impl App {
         any
     }
 
-    fn land_capture_start(&mut self, CaptureStart { id, host, socket }: CaptureStart) {
+    fn land_capture_start(&mut self, start: CaptureStart) {
+        if !self.starts_waited_on().contains(&start.id) {
+            self.end_unwanted_capture(start);
+            return;
+        }
+        let CaptureStart {
+            id, host, socket, ..
+        } = start;
         let size = capture_size();
         let host = match host {
             Ok(host) => {
@@ -236,6 +252,26 @@ impl App {
 }
 
 impl App {
+    /// The starts a capture or task waits on.
+    fn starts_waited_on(&self) -> Vec<u64> {
+        let runtime = &self.runtime;
+        (runtime.background_tasks.tasks.iter())
+            .filter_map(|t| t.jar_start)
+            .chain((runtime.pending_capture.as_ref()).and_then(|c| c.jar_start))
+            .collect()
+    }
+
+    /// End what `start`, which nothing waits on, has: the host it launched,
+    /// or the program in the jar it was to take back.
+    fn end_unwanted_capture(&self, start: CaptureStart) {
+        if let Some(left) = start.left.filter(|_| not_taken(&start.host)) {
+            self.end_left_jar(A_CLOSED_CAPTURE.to_string(), left);
+        }
+        if let Ok(host) = start.host {
+            self.end_capture(host);
+        }
+    }
+
     /// End `host`, which no capture or task keeps, off the loop.
     fn end_capture(&self, host: PtyHost) {
         self.closes()
@@ -258,6 +294,11 @@ impl App {
     }
 }
 
+/// Whether a start that was to take a jar back hasn't got it.
+fn not_taken(host: &anyhow::Result<PtyHost>) -> bool {
+    host.as_ref().map_or(true, PtyHost::detached)
+}
+
 /// A capture's PTY size: the terminal's.
 fn capture_size() -> (u16, u16) {
     let (cols, rows) = crossterm::terminal::size().unwrap_or((80, 24));
@@ -276,7 +317,8 @@ fn start_in_jar(
     // SPYC-TRAP(jar-off-the-loop): a capture's jar is asked for only on this
     // worker.
     let name = uuid::Uuid::now_v7().to_string();
-    let mut spec = jar::spec_for(place, &name, None)?.watched(Some(watch));
+    let place = place_while(place.as_ref(), &watch)?;
+    let mut spec = jar::spec_for(Some(place), &name, None)?.watched(Some(watch));
     spec.exit_linger = Some(spyc_jar::cli::UNTIL_READ);
     spec.info = told;
     let host = spawn_capture(cmd, dir, Some(spec), env);
@@ -297,10 +339,7 @@ fn retake_jar(
     // SPYC-TRAP(jar-off-the-loop): only on this worker.
     let name = uuid::Uuid::now_v7().to_string();
     // Taken back whatever `[pane] jars` says of new ones.
-    let place = match place {
-        Some(place) => place,
-        None => jar::Place::for_this_user()?,
-    };
+    let place = place_while(place.as_ref(), &watch)?;
     let spec = jar::spec_for(Some(place), &name, None)?
         .watched(Some(watch))
         .retaking(socket, None)

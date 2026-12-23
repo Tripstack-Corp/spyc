@@ -294,7 +294,10 @@ impl JarredLaunch {
 /// `place`, or this user's once the store has checked its `spyc-jar`, waited
 /// for while the tab `watch` watches wants its start: one closed lands at
 /// once, however slow that `spyc-jar` is.
-fn place_while(place: Option<&jar::Place>, watch: &jar::Watch) -> anyhow::Result<jar::Place> {
+pub(super) fn place_while(
+    place: Option<&jar::Place>,
+    watch: &jar::Watch,
+) -> anyhow::Result<jar::Place> {
     place.map_or_else(
         || jar::Place::for_this_user_while(|| watch.wanted()),
         |place| Ok(place.clone()),

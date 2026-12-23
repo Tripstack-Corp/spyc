@@ -5,9 +5,12 @@
 //!
 //! It ends only the program the start was for: a jar that is another process
 //! than the record names is left alone, and so is one another spyc owns. It is
-//! asked, then killed after a grace, as a landed tab's is. One clock bounds
-//! the whole, [`END_HELD_WAIT`], past the longest a running jar answers
-//! nothing; running out is an error that says why, for the tab to be named by.
+//! asked, then killed after a grace, as a landed tab's is.
+//!
+//! A silent jar is asked again for [`END_HELD_WAIT`], past the longest a
+//! running one answers nothing, while spyc runs on; a spyc that leaves waits
+//! no longer than for a landed tab's: the grace and [`EXIT_WAIT`]. Running
+//! out is an error that says why, for the tab to be named by.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -16,6 +19,7 @@ use anyhow::Context;
 use spyc_jar::client::{Client, Refusal, met_in};
 use spyc_jar::proto::{JarSignal, Msg, Role, reason};
 
+use super::link::EXIT_WAIT;
 use super::take::{Holder, LET_GO_POLL, OwnedElsewhere, holder};
 use super::{END_HELD_WAIT, JarProcess, PING_EVERY, held, place, runs, tokens};
 
@@ -32,13 +36,25 @@ pub struct LeftJar {
 }
 
 impl LeftJar {
-    /// End its program, given `grace` once asked. An error when its end
-    /// wasn't seen, and why.
-    pub fn end(&self, grace: Duration) -> anyhow::Result<()> {
-        let until = Instant::now() + END_HELD_WAIT;
+    /// End its program, given `grace` once asked: whether it has ended, and
+    /// not when another spyc's or another process's jar was left alone. An
+    /// error when its end wasn't seen, and why. `leaving` says since when
+    /// spyc has waited for it to leave.
+    pub fn end(
+        &self,
+        grace: Duration,
+        leaving: impl Fn() -> Option<Instant>,
+    ) -> anyhow::Result<bool> {
+        let start = Instant::now();
+        let due = || {
+            leaving().map_or(start + END_HELD_WAIT, |since| {
+                (since.max(start) + grace + EXIT_WAIT).min(start + END_HELD_WAIT)
+            })
+        };
         let mut last = None;
         while self.held() {
-            if Instant::now() >= until {
+            let left = due().saturating_duration_since(Instant::now());
+            if left.is_zero() {
                 return Err(last.map_or_else(
                     || anyhow::anyhow!("it didn't answer"),
                     |e: anyhow::Error| e.context("it didn't answer"),
@@ -46,18 +62,18 @@ impl LeftJar {
             }
             let token = tokens::load_in(&self.tokens, &self.socket)
                 .context("this spyc has no token for it")?;
-            let waiting = || Instant::now() < until && self.held();
-            match place::connect_asking(&self.socket, Role::Owner, &token, waiting) {
-                Ok((client, _)) if !self.is_its(&client) => return Ok(()),
-                Ok((client, _)) => match end_through(client, grace, until) {
-                    Ok(()) => return Ok(()),
+            let wait = left.min(EXIT_WAIT);
+            match place::connect_at_most(&self.socket, Role::Owner, wait, &token) {
+                Ok((client, _)) if !self.is_its(&client) => return Ok(false),
+                Ok((client, _)) => match end_through(client, grace) {
+                    Ok(()) => return Ok(true),
                     Err(e) if met_in(&e).is_some() => return Err(e),
                     Err(e) => last = Some(e),
                 },
                 Err(e) if met_in(&e).is_some() => return Err(e),
                 Err(e) => match e.downcast_ref::<Refusal>().map(|r| r.reason) {
                     Some(reason::OWNER_PRESENT) => match holder(&self.socket) {
-                        Some(Holder::Other(_)) => return Ok(()),
+                        Some(Holder::Other(_)) => return Ok(false),
                         Some(Holder::NoWord(pid)) => return Err(OwnedElsewhere(pid).into()),
                         Some(Holder::Met(met)) => return Err(met.into()),
                         // This spyc's own connection, or one on its way out.
@@ -74,7 +90,7 @@ impl LeftJar {
             self.program.is_none_or(|p| !runs(p)),
             "it has gone, and its program runs on"
         );
-        Ok(())
+        Ok(true)
     }
 
     /// Whether the jar the record names may still hold the program.
@@ -92,7 +108,7 @@ impl LeftJar {
 }
 
 /// End the program of the jar `client` owns, and see its exit.
-fn end_through(mut client: Client, grace: Duration, until: Instant) -> anyhow::Result<()> {
+fn end_through(mut client: Client, grace: Duration) -> anyhow::Result<()> {
     client.send(&Msg::Signal {
         signal: JarSignal::Terminate as i32,
     })?;
@@ -101,8 +117,9 @@ fn end_through(mut client: Client, grace: Duration, until: Instant) -> anyhow::R
     // newest byte, has it read on to that exit.
     client.send(&Msg::Replay { from: u64::MAX })?;
     client.send(&Msg::Ack { offset: u64::MAX })?;
-    let mut kill_at = Some(Instant::now() + grace);
     let mut sent = Instant::now();
+    let mut kill_at = Some(sent + grace);
+    let until = sent + grace + EXIT_WAIT;
     while Instant::now() < until {
         if kill_at.is_some_and(|at| Instant::now() >= at) {
             kill_at = None;

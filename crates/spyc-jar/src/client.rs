@@ -157,16 +157,22 @@ impl Client {
         token: &[u8],
         mut waiting: impl FnMut() -> bool,
     ) -> anyhow::Result<(Self, Msg)> {
-        let stream = loop {
-            match connect_now(socket) {
-                Ok(stream) => break stream,
-                Err(e) if !waiting() => {
-                    return Err(anyhow::anyhow!("connect {}: {e}", socket.display()));
-                }
-                Err(_) => std::thread::sleep(CONNECT_RETRY),
-            }
-        };
+        let stream = connect_trying(socket, &mut waiting)?;
         Self::hello(stream, role, token)?.welcome_while(waiting)
+    }
+
+    /// [`Self::connect_within`], its connection tried without waiting, as
+    /// [`Self::connect_asking`]'s is: for one that must go on at `wait`,
+    /// whatever the jar does.
+    pub fn connect_at_most(
+        socket: &Path,
+        role: Role,
+        wait: Duration,
+        token: &[u8],
+    ) -> anyhow::Result<(Self, Msg)> {
+        let until = Instant::now() + wait;
+        let stream = connect_trying(socket, &mut || Instant::now() < until)?;
+        Self::hello(stream, role, token)?.welcome_within(wait)
     }
 
     /// The welcome on this connection, waited for as long as `waiting` says,
@@ -207,9 +213,12 @@ impl Client {
         welcome: Duration,
         token: &[u8],
     ) -> anyhow::Result<(Self, Msg)> {
-        let mut client = Self::reach(socket, role, wait, token)?;
-        match client.recv(welcome)? {
-            Some(w @ Msg::Welcome { .. }) => Ok((client, w)),
+        Self::reach(socket, role, wait, token)?.welcome_within(welcome)
+    }
+
+    fn welcome_within(mut self, wait: Duration) -> anyhow::Result<(Self, Msg)> {
+        match self.recv(wait)? {
+            Some(w @ Msg::Welcome { .. }) => Ok((self, w)),
             Some(Msg::Refused { reason, why }) => Err(Refusal {
                 reason,
                 why: clean::shown(&why, SHOWN_AT_MOST),
@@ -729,6 +738,19 @@ impl std::fmt::Display for Unreached {
 }
 
 impl std::error::Error for Unreached {}
+
+/// [`connect_now`], tried again while `waiting` holds.
+fn connect_trying(socket: &Path, waiting: &mut impl FnMut() -> bool) -> anyhow::Result<UnixStream> {
+    loop {
+        match connect_now(socket) {
+            Ok(stream) => return Ok(stream),
+            Err(e) if !waiting() => {
+                return Err(anyhow::anyhow!("connect {}: {e}", socket.display()));
+            }
+            Err(_) => std::thread::sleep(CONNECT_RETRY),
+        }
+    }
+}
 
 /// A connection to `socket` tried at once, as [`reach_now`] tries it, and
 /// kept: one that would wait (a full backlog, on Linux) fails with

@@ -16,6 +16,11 @@ fn left(app: &App, saved: &crate::state::sessions::SavedTab) -> LeftJar {
     }
 }
 
+/// `left`'s end is asked for, and says whether its program `ended`.
+fn ends(left: &LeftJar, ended: bool) {
+    assert_eq!(left.end(END, || None).unwrap(), ended);
+}
+
 /// A tab whose spyc crashed: its program, and its save, the jar's process in
 /// it.
 fn crashed(app: &mut App, dir: &Path) -> (i32, crate::state::sessions::SavedTab) {
@@ -57,7 +62,7 @@ fn a_left_jars_program_is_ended_in_it() {
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
         let (program, saved) = crashed(&mut app, dir.path());
-        left(&app, &saved).end(END).unwrap();
+        ends(&left(&app, &saved), true);
         assert!(!alive(program), "its program runs on");
     });
 }
@@ -82,10 +87,10 @@ fn a_jar_that_is_another_process_than_the_record_names_is_left_alone() {
                 process: Some(process),
                 ..left(&app, &saved)
             };
-            left.end(END).unwrap();
+            ends(&left, false);
             assert!(alive(program), "another tab's program was ended");
         }
-        left(&app, &saved).end(END).unwrap();
+        ends(&left(&app, &saved), true);
     });
 }
 
@@ -97,10 +102,10 @@ fn a_left_jar_another_spyc_owns_is_left_alone() {
         let (program, saved) = crashed(&mut app, dir.path());
         let left = left(&app, &saved);
         let other = OtherSpyc::owning(&left.socket, &token_of(&app, &left.socket));
-        left.end(END).unwrap();
+        ends(&left, false);
         assert!(alive(program), "another spyc's program was ended");
         drop(other);
-        left.end(END).unwrap();
+        ends(&left, true);
     });
 }
 

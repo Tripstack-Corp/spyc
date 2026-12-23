@@ -107,22 +107,33 @@ impl App {
             } => jar::jar_of(saved, self.own_socket(tab)),
             _ => (taking.socket()?.to_path_buf(), known.0),
         };
-        let tokens = match &self.runtime.jar_place {
-            Some(place) => place.tokens.clone(),
-            None => jar::place::tokens_dir().ok()?,
-        };
+        // The program is that jar's only where the record names both.
+        let program = known.1.filter(|_| process.is_some());
+        let left = self.left_jar(socket, process, program)?;
         let command = crate::shell::assignments::without_values(command);
-        let left = jar::LeftJar {
-            socket,
-            process,
-            // The program is that jar's only where the record names both.
-            program: known.1.filter(|_| process.is_some()),
-            tokens,
-        };
         Some((
             format!("tab {}", spyc_jar::clean::shown_name(&command)),
             left,
         ))
+    }
+
+    /// The jar at `socket`, to end what `program` it holds.
+    pub(in crate::app) fn left_jar(
+        &self,
+        socket: std::path::PathBuf,
+        process: Option<jar::JarProcess>,
+        program: Option<jar::JarProcess>,
+    ) -> Option<jar::LeftJar> {
+        let tokens = match &self.runtime.jar_place {
+            Some(place) => place.tokens.clone(),
+            None => jar::place::tokens_dir().ok()?,
+        };
+        Some(jar::LeftJar {
+            socket,
+            process,
+            program,
+            tokens,
+        })
     }
 
     /// End what a start no tab waits for has: the pane it launched, and the
@@ -137,11 +148,16 @@ impl App {
         if let Ok(pane) = pane {
             pane.shutdown_detached(super::END_WAIT, super::A_CLOSED_TAB.into(), self.closes());
         }
-        if let Some((what, left)) = left
-            && !(self.runtime.every_tab_set())
-                .flat_map(|(_, tabs)| tabs.tabs())
-                .any(|e| e.pane.jar_socket() == Some(left.socket.as_path()))
-        {
+        if let Some((what, left)) = left {
+            self.end_left_jar(what, left);
+        }
+    }
+
+    /// End the program in the jar `left` names, off the loop, unless an open
+    /// tab has that jar.
+    pub(in crate::app) fn end_left_jar(&self, what: String, left: jar::LeftJar) {
+        let has = |e: &crate::pane::TabEntry| e.pane.jar_socket() == Some(left.socket.as_path());
+        if !(self.runtime.every_tab_set()).any(|(_, tabs)| tabs.tabs().iter().any(has)) {
             self.closes().end_in_its_jar(what, left);
         }
     }
