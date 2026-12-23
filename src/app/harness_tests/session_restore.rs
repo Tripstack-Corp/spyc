@@ -217,6 +217,7 @@ fn unopened_tabs_survive_debounced_autosave_without_live_panes() {
         let now = std::time::Instant::now();
         app.settle_autosave(now, &mut ctx);
         app.settle_autosave(now + std::time::Duration::from_secs(3), &mut ctx);
+        app.finish_autosave();
         let saved = read_saved(&state_root, original.id);
         assert_eq!(saved.projects[0].tabs.len(), 1);
         assert_eq!(
@@ -227,6 +228,7 @@ fn unopened_tabs_survive_debounced_autosave_without_live_panes() {
         app.state.active_project_mut().deferred_tabs[0].tab.label = "renamed deferred".into();
         app.settle_autosave(now + std::time::Duration::from_secs(4), &mut ctx);
         app.settle_autosave(now + std::time::Duration::from_secs(7), &mut ctx);
+        app.finish_autosave();
         assert_eq!(
             read_saved(&state_root, original.id).projects[0].tabs[0].label,
             "renamed deferred"

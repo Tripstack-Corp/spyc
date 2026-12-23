@@ -188,7 +188,7 @@ spyc auto-saves your workspace on quit and can restore it on startup.
 - **Crash-sufficient autosave** — beyond the quit-time save, spyc
   re-saves the session ~2s after any change (new tab, `cd`, split
   resize, …), so a hard
-  kill (`SIGKILL`, crash, laptop sleep) loses at most that couple of
+  kill (`SIGKILL`, crash, power cut, laptop sleep) loses at most that couple of
   seconds rather than everything since launch. It only writes when
   something actually changed, so an idle spyc does no disk work.
 - **Auto-save** — on quit, spyc saves column `a`'s directory, all pane
@@ -267,8 +267,9 @@ spyc auto-saves your workspace on quit and can restore it on startup.
 - **Checking a session's jars** — the picker asks each session's jars as it
   opens, and a row says `checking` until they answer; picking it then waits
   for them, saying so, while the picker stays drawn. A jar slow to answer,
-  as on a busy machine, is asked again for up to 20 seconds while the row
-  still says `checking`. A jar whose socket turns the picker away at once,
+  as on a busy machine, or that hasn't yet seen that its spyc died, is asked
+  again for up to 20 seconds while the row still says `checking`. A jar
+  whose socket turns the picker away at once,
   with nothing there to hold its lock, isn't waited for. One that still
   doesn't answer is left alone: its
   row says `no answer`, and restoring the session leaves that tab out
@@ -287,10 +288,12 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   twice, once as a copy and then again, doesn't put two spycs in one
   conversation. A codex tab that never learned its conversation, and a
   zot tab, resume the newest one in their directory, so each starts fresh
-  where another spyc runs that agent there. The other spyc's save is a
-  couple of seconds behind it, and names an agent's conversation only once
-  spyc has matched it, so a restore at the very moment it starts can miss
-  it; an agent started inside a shell tab isn't seen at all.
+  where another spyc runs that agent there. A tab whose agent still runs in
+  its jar, as after a crash, comes back with that agent instead, whatever is
+  known of its conversation. The other spyc's save is a couple of seconds
+  behind it, and names an agent's conversation only once spyc has matched it,
+  so a restore at the very moment it starts can miss it; an agent started
+  inside a shell tab isn't seen at all.
 - **Tabs that can't be rebuilt safely** — a tab the restore would refuse,
   such as a codex started with a prompt, stays unopened even when it would
   start fresh, so its prompt is never sent twice. A copy of a running
@@ -463,7 +466,8 @@ ends: a terminal attached to it is let go. It's refused while one of its project
 too, or while it has a tab outside a jar, a tab still starting or an editor open. When that
 session's spyc can't confirm that its answer reached yours, it keeps its session, every tab
 still running in it, and says the handover wasn't confirmed; yours takes nothing and says why,
-and `:attach project NAME` can ask again.
+and `:attach project NAME` can ask again. Until yours has taken the session, `spyc -r` marks it
+`running` and restores only a copy, and another spyc's `:attach` of it is refused.
 
 `:detach tab` does the same for one tab: the active one, or `:detach tab N` for tab N, counted
 as `^a 1` counts. The tab's program keeps running in a new session of its own, with its

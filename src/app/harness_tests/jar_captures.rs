@@ -401,8 +401,7 @@ fn capture_of_a_raw_job(app: &mut App, dir: &std::path::Path, hold: bool) -> (u3
 }
 
 fn alive(pid: u32) -> bool {
-    rustix::process::Pid::from_raw(i32::try_from(pid).unwrap())
-        .is_some_and(|p| rustix::process::test_kill_process(p).is_ok())
+    crate::running::runs(pid)
 }
 
 /// The test's own job, read from its own output: killed if the test fails
@@ -521,8 +520,7 @@ fn a_capture_runs_on_in_its_jar_across_a_handover() {
         eventually("the capture's jar has no owner", || {
             jar_says(&socket, "owner").is_some_and(|o| !o.starts_with("connected"))
         });
-        let ran = rustix::process::Pid::from_raw(program)
-            .is_some_and(|p| rustix::process::test_kill_process(p).is_ok());
+        let ran = crate::running::runs(program);
         let _ = crate::pane::jar::orphans::discard(place, &socket);
         assert!(ran, "the handover ended the capture's program");
     });

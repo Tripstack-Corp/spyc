@@ -1076,7 +1076,7 @@ fn ended_or_killed(pid: i32) -> bool {
         return true;
     };
     let fields: Vec<&str> = after.split_whitespace().collect();
-    if matches!(fields.first().copied(), Some("Z" | "X" | "x")) {
+    if crate::running::stat_has_ended(&stat) {
         return true;
     }
     let flags: u64 = fields.get(6).and_then(|s| s.parse().ok()).unwrap_or(0);

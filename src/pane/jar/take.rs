@@ -174,6 +174,11 @@ pub(super) enum Holder {
     Predecessor(u32),
     /// Another spyc, by the pid the jar gives.
     Other(Option<u32>),
+    /// The jar gives its owner's pid and no word of it, and no process here
+    /// has that pid: a spyc that died before the jar read its word, or one
+    /// on another host, over an ssh forward. Which isn't known, so a judge
+    /// of a saved session asks again, and nothing else takes the jar.
+    NoWord(Option<u32>),
     /// A spyc of this host, by its own word (`owner_spyc`), that this
     /// process table shows gone (#2225): its connection closed as it died,
     /// and the jar says so once it reads the close. Waited for as a
@@ -332,14 +337,17 @@ fn holder_by(owner_spyc: Option<&str>, owner_pid: Option<u32>) -> Holder {
         Some(p) if p == std::process::id() => Holder::This,
         Some(p) if took_over_from_pid(p) => Holder::Predecessor(p),
         Some(p) if by_word && gone_here(p) => Holder::Gone(p),
+        Some(p) if gone_here(p) => Holder::NoWord(Some(p)),
         Some(p) => Holder::Other(Some(p)),
     }
 }
 
-/// Whether no process of this table has `pid`: only "no such process" is
-/// gone, never a start that can't be read.
+/// Whether no process of this table is the spyc `pid`: only "no such process",
+/// or one whose first thread has ended, is gone, never a start that can't be
+/// read. A killed spyc keeps its connection while another thread of it can't
+/// end yet, so its jar goes on naming it.
 fn gone_here(pid: u32) -> bool {
-    crate::proc_group::start_of(pid) == crate::proc_group::Start::Gone
+    crate::proc_group::start_of_spyc(pid) == crate::proc_group::Start::Gone
 }
 
 /// `answer`, as a take-back that heard the jar name a gone spyc (`gone`)
@@ -368,8 +376,9 @@ pub enum Owned {
     /// No other: this spyc, a spyc it took a session from, or a jar whose
     /// lock says it is gone.
     NotByAnother,
-    /// A jar that may be live and didn't answer in time: nothing is
-    /// concluded of it, never that no one owns it.
+    /// A jar that may be live and didn't answer in time, or that names its
+    /// owner only by a pid no process here has ([`Holder::NoWord`]): nothing
+    /// is concluded of it, never that no one owns it, nor that another does.
     Unanswered,
 }
 
@@ -406,6 +415,13 @@ pub fn owned(socket: &Path) -> Owned {
     match holder(socket) {
         Some(Holder::Other(pid)) => Owned::ByAnother(pid),
         Some(Holder::Nobody | Holder::Unnamed | Holder::Gone(_)) => Owned::Nobody,
+        Some(Holder::NoWord(pid)) => {
+            crate::spyc_debug!(
+                "{}: its owner gave no word, and no process here has its pid {pid:?}",
+                socket.display()
+            );
+            Owned::Unanswered
+        }
         Some(_) => Owned::NotByAnother,
         None => match socket_state(socket) {
             SocketState::Stale | SocketState::Missing => Owned::NotByAnother,
@@ -615,7 +631,7 @@ fn back_or_left(spec: &Spec, socket: &Path, size: (u16, u16)) -> anyhow::Result<
             // One try, then no more on spyc's own: `^a R` is the person asking.
             Try::Met(met) => return Ok(Some(met_tab(socket, met, size))),
             Try::Owned => match still_gone(holder(socket), &mut gone) {
-                Some(Holder::Other(pid)) => {
+                Some(Holder::Other(pid) | Holder::NoWord(pid)) => {
                     let why = owned_elsewhere(pid);
                     return Ok(Some(link::detached(socket, &why, size)));
                 }
@@ -821,7 +837,7 @@ pub struct OtherSpyc(pub Option<u32>);
 pub fn owned_elsewhere_now(socket: &Path, wait: Duration) -> Option<OtherSpyc> {
     let fields = spyc_jar::client::describe_within(socket, wait).ok()?;
     match holder_in(&fields) {
-        Holder::Other(pid) => Some(OtherSpyc(pid)),
+        Holder::Other(pid) | Holder::NoWord(pid) => Some(OtherSpyc(pid)),
         Holder::Predecessor(pid) => Some(OtherSpyc(Some(pid))),
         Holder::This | Holder::Gone(_) | Holder::Unnamed | Holder::Nobody | Holder::Met(_) => None,
     }
@@ -1010,7 +1026,7 @@ mod tests {
         );
         assert_eq!(
             holder_by(None, Some(pid)),
-            Holder::Other(Some(pid)),
+            Holder::NoWord(Some(pid)),
             "a pid the jar gives with no word may be another host's"
         );
         assert_eq!(

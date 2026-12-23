@@ -246,6 +246,17 @@ pub fn prints_much_when_asked_to_end(out: &Path) -> String {
     )))
 }
 
+/// A pane's command that waits for `go` to exist, prints `n` bytes of `y`
+/// lines, and at the hangup prints `bye` and ends, as an agent putting its
+/// terminal back prints as it ends.
+pub fn prints_much_then_bye_on_hangup(n: u64, go: &Path) -> String {
+    sh_c(&capped(&format!(
+        "trap \"echo bye || exit 1; exit 0\" HUP; while [ ! -e {go} ]; do [ -t 0 ] || exit 1; sleep 0.05; done; \
+         yes | head -c {n}; while [ -t 0 ]; do sleep 0.05; done",
+        go = go.display()
+    )))
+}
+
 /// A pane's command that ends when asked to, leaving a job on its terminal
 /// that ignores the ask and the hangup and prints until a write fails or
 /// `dir` goes, then writes `dir/unread`.
@@ -644,7 +655,9 @@ fn asked_to_end(dir: &Path) -> Vec<Program> {
     use Ends::WithItsTerminal as Term;
     let ignores = ignores_terminate_until(&dir.join("go"));
     let much = prints_much_when_asked_to_end(&dir.join("file"));
+    let bye = prints_much_then_bye_on_hangup(3_000_000, &dir.join("go"));
     vec![
+        p("prints_much_then_bye_on_hangup", bye, Term),
         p("ignores_terminate_until", ignores, Term),
         p("prints_much_when_asked_to_end", much, Term),
         p("leaves_a_job_printing", leaves_a_job_printing(dir), Term),

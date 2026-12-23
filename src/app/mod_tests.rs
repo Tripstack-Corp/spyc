@@ -844,6 +844,7 @@ mod guard_tests {
             "detach",
             "project_move",
             "render",
+            "session",
             "state",
             "key_dispatch",
             "pager_handler",

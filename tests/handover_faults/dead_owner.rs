@@ -168,3 +168,161 @@ fn a_pick_made_once_the_handing_spyc_died_restores_the_session_whole() {
     taken_back_whole(&world, &before, &r);
     no_check_fired(&world, "after the restore");
 }
+
+/// The jars held as they read the first pair their owner sent
+/// (`owner-pair-read`), as jars starved under load: each names its owner's
+/// pid, and not yet that spyc's own word for itself (`owner_spyc`). Let go
+/// once it drops, however the test ends.
+struct Wordless(std::fs::File);
+
+impl Wordless {
+    /// Every jar `world` starts from here is held.
+    fn hold(world: &World) -> Self {
+        let mut go = std::fs::OpenOptions::new();
+        Self(go.read(true).write(true).open(world.pause_fifo()).unwrap())
+    }
+
+    /// Let the [`TABS`] jars go, the FIFO removed first, so none stops there
+    /// again.
+    fn let_go(mut self, world: &World) {
+        std::fs::remove_file(world.root.join("p/owner-pair-read")).unwrap();
+        self.0.write_all(&[0; TABS]).unwrap();
+    }
+}
+
+/// The line a spyc's debug log gives a jar it asked that named its owner by
+/// a pid no process here has, and by no word of its own.
+const NO_WORD: &str = "its owner gave no word, and no process here has its pid";
+
+/// What the spycs of `world` wrote to their debug logs.
+fn debug_log(world: &World) -> String {
+    (std::fs::read_dir(world.state().join("spyc")).into_iter())
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("spyc-debug-"))
+        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .collect()
+}
+
+/// A session with a program and a codex, saved as no running spyc's by a
+/// `^d` whose spyc died at `session.token-saved`. No jar has read a word its
+/// owner sent, nor its connection's close: each names the dead spyc by its
+/// pid alone, while the `Wordless` holds. What ran, and the session's name.
+fn dead_with_no_word() -> (World, Wordless, Before, String) {
+    let mut world = World::pausing_at("owner-pair-read");
+    let point = "session.token-saved";
+    world.knobs.push(("SPYC_HANDOVER_FAULT", point.into()));
+    world.knobs.push(("SPYC_DEBUG", "1".into()));
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let _ = std::process::Command::new(env!("CARGO_BIN_EXE_spyc"))
+        .arg("--version")
+        .fork_output();
+    let held = Wordless::hold(&world);
+    let (mut a, name, _) = super::saved_since::running(&world, true);
+    let before = running(&world, &[(a.pid(), TABS)]);
+    every_tab_started(&world, &a);
+    a.type_keys(b"\x04");
+    a.killed_at(&world, point);
+    assert!(
+        (world.saved().iter()).any(|m| m.name == name && m.pid.is_none() && m.jars.len() == TABS),
+        "premise: the session is saved as no running spyc's: {:?}",
+        world.saved()
+    );
+    for s in before.jars.keys() {
+        assert_eq!(
+            (pid_of(s, "owner_pid"), described(s, "owner_spyc")),
+            (Some(a.pid()), None),
+            "premise: the jar at {} names the dead spyc by its pid alone",
+            s.display()
+        );
+    }
+    (world, held, before, name)
+}
+
+/// A jar that names its owner by a pid no process here has, and by no word,
+/// may be a dead spyc's, which it hasn't seen go: `spyc -r` asks again, and
+/// once the jars say their owner has gone it takes every one back. It never
+/// restores a copy, which leaves them with no owner and starts the
+/// session's codex a second time beside the one its jar runs.
+#[test]
+fn a_restore_takes_back_jars_whose_dead_owner_gave_them_no_word() {
+    let _turn = Turn::take();
+    let (world, held, before, name) = dead_with_no_word();
+    let home = world.home("restore-h", TABS);
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let r = Spyc::start(&world, spyc, (&home, &world.root), &["-r"], None);
+    let mut number = None;
+    eventually(
+        &format!("the -r picker lists {name}"),
+        || {
+            number = picker_number(&r.text(), &name);
+            number.is_some()
+        },
+        || r.tail(),
+    );
+    r.type_keys(&[number.expect("listed above")]);
+    let restored = || {
+        (noted_by(&world, r.pid()).into_iter())
+            .find(|l| l.contains("restored") && !l.contains("being restored"))
+    };
+    // Held until the restore has read them so: it asks again, or is done.
+    eventually(
+        "the -r spyc asks the jars again, or restores",
+        || debug_log(&world).contains(NO_WORD) || restored().is_some(),
+        || r.tail(),
+    );
+    let early = restored();
+    held.let_go(&world);
+    assert_eq!(
+        early, None,
+        "the restore concluded, every jar naming the dead spyc by its pid alone"
+    );
+    let restored = restore_noted(&world, &r);
+    assert!(!restored.contains("a copy"), "a copy: {restored}");
+    taken_back_whole(&world, &before, &r);
+    nothing_lost(&world, &before, "after the restore");
+    no_check_fired(&world, "after the restore");
+}
+
+/// The jars never say more while they are asked, as one a spyc on another
+/// host owns never would: the asking ends with nothing concluded. The
+/// restore says it left them alone, takes none and starts nothing, and the
+/// session keeps its tabs saved. Once the jars say their owner has gone, a
+/// later `spyc -r` takes every one back.
+#[test]
+fn jars_that_never_say_whose_they_are_are_left_for_a_later_restore() {
+    let _turn = Turn::take();
+    let (world, held, before, name) = dead_with_no_word();
+    let (mut r, status, number) = spyc_r_row_in(&world, &name, "hr");
+    r.type_keys(&[number]);
+    let restored = restore_noted(&world, &r);
+    assert!(
+        restored.contains("2 jar(s) didn't answer, left alone and kept saved for a later restore"),
+        "the row said {status:?}, and the restore: {restored}"
+    );
+    assert!(status.starts_with("noanswer"), "the row said {status:?}");
+    super::saved_since::tabs_saved_by(&world, &r);
+    nothing_lost(
+        &world,
+        &before,
+        "after the restore that left the jars alone",
+    );
+    for s in before.jars.keys() {
+        assert_ne!(pid_of(s, "owner_pid"), Some(r.pid()), "a jar was taken");
+    }
+    assert!(
+        (world.saved().iter())
+            .any(|m| m.name == name && before.jars.keys().all(|j| m.tabs.contains(j))),
+        "the session lost a tab: {:?}",
+        world.saved()
+    );
+    crash(&mut r);
+    held.let_go(&world);
+    let (later, _, number) = spyc_r_row_in(&world, &name, "hl");
+    later.type_keys(&[number]);
+    let restored = restore_noted(&world, &later);
+    assert!(!restored.contains("a copy"), "a copy: {restored}");
+    taken_back_whole(&world, &before, &later);
+    nothing_lost(&world, &before, "after the later restore");
+    no_check_fired(&world, "after the later restore");
+}

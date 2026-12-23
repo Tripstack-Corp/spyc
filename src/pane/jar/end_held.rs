@@ -351,7 +351,9 @@ fn end_as_owner(
         }
         Err(e) => match e.downcast_ref::<Refusal>() {
             Some(r) if r.reason == reason::OWNER_PRESENT => match holder(socket) {
-                Some(Holder::Other(pid)) => return Err(OwnedElsewhere(pid).into()),
+                Some(Holder::Other(pid) | Holder::NoWord(pid)) => {
+                    return Err(OwnedElsewhere(pid).into());
+                }
                 Some(Holder::Met(met)) => return Err(end_met(met.into())),
                 _ => std::thread::sleep(LET_GO_POLL),
             },
@@ -449,8 +451,15 @@ fn end_through(mut client: Client, ending: &mut Ending<'_>) -> anyhow::Result<bo
     }
     ending.told_to_end();
     // From the newest byte: only the exit matters now.
-    if let Err(e) = client.send(&Msg::Replay { from: u64::MAX }) {
-        return closed(e.into());
+    // SPYC-TRAP(new-owner-caught-up): the ack, which the jar takes as its
+    // newest byte, has it read on to that exit.
+    for msg in [
+        Msg::Replay { from: u64::MAX },
+        Msg::Ack { offset: u64::MAX },
+    ] {
+        if let Err(e) = client.send(&msg) {
+            return closed(e.into());
+        }
     }
     // The jar lets an owner silent past its deadline go, closing the
     // connection: one waiting on the exit is heard from as the tab's is.

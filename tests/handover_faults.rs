@@ -15,13 +15,15 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
-use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+use portable_pty::{PtySize, native_pty_system};
 use spyc_jar::client::{Client, Sender};
 use spyc_jar::pause::Gate;
 use spyc_jar::proto::{Msg, Role};
 
 #[path = "../src/patience.rs"]
 mod patience;
+#[path = "../src/running.rs"]
+mod running;
 #[path = "../src/test_jars.rs"]
 mod test_jars;
 #[path = "../src/test_programs.rs"]
@@ -29,7 +31,7 @@ mod test_programs;
 
 #[path = "../src/fork_lock.rs"]
 mod fork_lock;
-use fork_lock::{Fork, copy_program, spawn_on, write_program};
+use fork_lock::{Fork, copy_program, pty_command, spawn_on, write_program};
 
 #[path = "handover_faults/panics.rs"]
 mod panics;
@@ -42,6 +44,9 @@ mod own_start;
 
 #[path = "handover_faults/detach_window.rs"]
 mod detach_window;
+
+#[path = "handover_faults/attach_window.rs"]
+mod attach_window;
 
 #[path = "handover_faults/subshell.rs"]
 mod subshell;
@@ -81,6 +86,10 @@ use ready::running;
 
 #[path = "handover_faults/dead_owner.rs"]
 mod dead_owner;
+
+#[cfg(target_os = "linux")]
+#[path = "handover_faults/held_sync.rs"]
+mod held_sync;
 
 #[path = "handover_faults/two_restores.rs"]
 mod two_restores;
@@ -473,8 +482,7 @@ fn pid_of(socket: &Path, key: &str) -> Option<i32> {
 }
 
 fn alive(pid: i32) -> bool {
-    rustix::process::Pid::from_raw(pid)
-        .is_some_and(|p| rustix::process::test_kill_process(p).is_ok())
+    crate::running::runs(pid)
 }
 
 /// A saved session, as far as these tests read it.
@@ -692,12 +700,12 @@ impl Spyc {
             // The `exit` after spyc keeps it so: bash and busybox's ash run
             // a `-c` string's last command in their own process, a trap set
             // or not, which makes spyc the leader.
-            let mut sh = CommandBuilder::new("/bin/sh");
+            let mut sh = pty_command("/bin/sh");
             sh.args(["-c", "trap '' HUP; \"$0\" \"$@\"; exit $?"]);
             sh.arg(exe);
             sh
         } else {
-            CommandBuilder::new(exe)
+            pty_command(exe)
         };
         cmd.args(args);
         cmd.cwd(cwd);

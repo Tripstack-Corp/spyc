@@ -18,6 +18,8 @@ use spyc_jar::proto::{Msg, Role};
 
 #[path = "../src/patience.rs"]
 mod patience;
+#[path = "../src/running.rs"]
+mod running;
 #[path = "../src/test_jars.rs"]
 mod test_jars;
 #[path = "../src/test_programs.rs"]
@@ -28,7 +30,7 @@ mod saved_sessions;
 
 #[path = "../src/fork_lock.rs"]
 mod fork_lock;
-use fork_lock::{Fork, spawn_on};
+use fork_lock::{Fork, pty_command, spawn_on};
 
 /// How long one look for an event waits before the wait's patience is told.
 const READ_POLL: Duration = Duration::from_millis(200);
@@ -590,7 +592,7 @@ impl Attached {
     /// `program ARGS` on a PTY of the test's own, as [`Self::start_env`]
     /// starts spyc.
     fn start_program(dirs: &Dirs, program: &Path, args: &[&str], extra: &[(&str, &Path)]) -> Self {
-        use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+        use portable_pty::{PtySize, native_pty_system};
         use std::io::Read;
         let pair = native_pty_system()
             .openpty(PtySize {
@@ -600,7 +602,7 @@ impl Attached {
                 pixel_height: 0,
             })
             .unwrap();
-        let mut cmd = CommandBuilder::new(program);
+        let mut cmd = pty_command(program);
         cmd.args(args);
         cmd.cwd(&dirs.project);
         cmd.env_clear();
@@ -775,9 +777,8 @@ impl Drop for Attached {
 /// Whether the session's spyc is still running.
 fn spyc_runs(jar: &Jar) -> bool {
     jar.described("program_pid")
-        .and_then(|p| p.parse().ok())
-        .and_then(rustix::process::Pid::from_raw)
-        .is_some_and(|p| rustix::process::test_kill_process(p).is_ok())
+        .and_then(|p| p.parse::<i32>().ok())
+        .is_some_and(running::runs)
 }
 
 /// #1874: an attached terminal squeezed to every size from 0x0 to 4x12, one
@@ -2227,9 +2228,9 @@ fn held_at(fifo: PathBuf) -> spyc_jar::pause::Gate {
     }
 }
 
-/// Whether process `pid` runs, as `ps` says: a zombie doesn't.
+/// Whether process `pid` runs: a zombie doesn't.
 fn runs(pid: u32) -> bool {
-    test_jars::started_at(pid).is_some()
+    running::runs(pid)
 }
 
 /// The pid of the jar serving `socket`, as the kernel recorded it.

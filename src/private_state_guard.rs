@@ -45,6 +45,7 @@ const CREATES: &[&str] = &[
     "env::temp_dir()",
     "NamedTempFile::new",
     "write_atomic(",
+    "write_atomic_unsynced(",
     "write_atomic_with_permissions(",
     "write_durable(",
     "copy_atomic(",
@@ -81,6 +82,7 @@ const NAMED_CREATES: &[&str] = &[
     "fs::rename",
     "fs::copy",
     "write_atomic",
+    "write_atomic_unsynced",
     "write_atomic_with_permissions",
     "write_durable",
     "copy_atomic",
@@ -237,8 +239,8 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "src/context.rs",
-        "crate::fs::write_atomic(path",
-        "the context file with no state directory, SPYC_CONTEXT's direct mode, beside the launch directory's files: write_atomic's 0600 file put in place whole",
+        "crate::fs::write_atomic_unsynced(path",
+        "the context file with no state directory, SPYC_CONTEXT's direct mode, beside the launch directory's files: write_atomic_unsynced's 0600 file put in place whole",
     ),
     (
         "src/state/mod.rs",
@@ -537,6 +539,7 @@ fn no_private_state_reaches_the_atomic_write() {
         for (n, line) in code_only(&production_half(src)).lines().enumerate() {
             if [
                 "write_atomic",
+                "write_atomic_unsynced",
                 "write_atomic_with_permissions",
                 "write_durable",
                 "copy_atomic",

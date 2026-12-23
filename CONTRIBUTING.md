@@ -275,7 +275,7 @@ all four.
 Moving or splitting a doc? `every_relative_markdown_link_resolves`
 (`src/link_guard.rs`) fails on any relative link or `#anchor` left
 pointing at nothing, and `every_section_reference_resolves` does the same
-for a prose reference to a section (`ARCHITECTURE.md → "MCP server"`,
+for a prose reference to a section (`docs/architecture/mcp.md → "MCP server"`,
 `RELEASE_ENGINEERING.md §8`), as long as the section's name is in quotes.
 
 The other guards on documents: hub links (`every_feature_and_config_page_is_linked_from_its_hub`), `:` commands (`every_command_is_documented_for_users`), default key bindings in `docs/KEYBINDINGS.md` and the `?` overlay (`every_default_binding_is_in_the_keymap_reference`, `every_default_binding_is_in_the_help_overlay`), module docs (`every_module_opens_with_a_module_doc`) and hub size (`hub_pages_stay_overviews`).
@@ -425,6 +425,16 @@ PR, as skipped on one that changes no Rust, so it can be required. All jobs must
 `make check`. The Linux tests run as parallel parts of `make test`
 (`make test-shard`), and `make test-shards-check` fails if a test is in none of
 them or in two.
+
+**A PR that changes only documentation gets a short run.** Every `.md` outside
+`src/`, `tests/` and `fuzz/` counts, and all of `docs/` but its Rust files and
+`docs/ABOUT.md`, which is compiled into spyc. CI's `changes` job decides with
+`scripts/docs_only.py`, and anything else in the PR, or anything it can't tell,
+is the full run. The short run is the lint job, the package check, the scripts'
+tests and one part of the Rust tests, `docs`: every test that reads a doc
+(`make test-shard SHARD=docs`). So **a test that reads one of the repo's docs
+goes in `docs` in `scripts/test-shard.sh`**. On Linux every other part fails if
+one of its tests opens a doc, and names the doc.
 
 **The lint job also lints the workflows themselves** (`make lint-workflows`:
 actionlint, plus shellcheck over every `run:` block). Worth knowing why that

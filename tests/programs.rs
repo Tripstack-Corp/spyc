@@ -8,11 +8,11 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+use portable_pty::{PtySize, native_pty_system};
 
 #[path = "../src/fork_lock.rs"]
 mod fork_lock;
-use fork_lock::{Fork, copy_program, spawn_on};
+use fork_lock::{Fork, copy_program, pty_command, spawn_on};
 
 /// Copies of a program made, each started at once.
 const ROUNDS: usize = 40;
@@ -23,7 +23,7 @@ const STARTERS: usize = 4;
 /// reaped.
 fn start_on_a_pty() {
     let pair = native_pty_system().openpty(PtySize::default()).unwrap();
-    let mut child = spawn_on(&*pair.slave, CommandBuilder::new("true")).unwrap();
+    let mut child = spawn_on(&*pair.slave, pty_command("true")).unwrap();
     drop(pair.slave);
     child.wait().unwrap();
 }

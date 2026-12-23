@@ -264,18 +264,24 @@ release carrying `spyc-vt-sys` needed both fixed (#490):
   packaging"*). Bump the requirement whenever the crate's own version moves;
   cargo rejects a path crate whose version no longer satisfies it, so a missed
   bump fails the build rather than shipping.
-- **The crates are published first.** The `crates` job in `release.yml`
-  publishes `spyc-vt-sys`, then `spyc-jar`, then spyc. Each step checks
-  crates.io for that version first and skips it if it's there, so a re-run is
-  a no-op and a release that didn't move `spyc-vt-sys` republishes nothing
-  for it.
+- **The two crates go before spyc, and all three after the GitHub release.** A
+  version on crates.io can't be taken back, so a build that fails, or a Mac
+  runner that never comes, leaves nothing there. The `crates` job in
+  `release.yml` publishes `spyc-vt-sys`, then `spyc-jar`, then spyc. Each step
+  checks crates.io for that version first and skips it if it's there, so a
+  re-run is a no-op and a release that didn't move `spyc-vt-sys` republishes
+  nothing for it. Use "Re-run failed jobs": "Re-run all jobs" on a tag that
+  isn't the newest stable one sets Homebrew back to that version.
 
-By hand, the same order:
+By hand, the same order. crates.io takes no token while a crate requires
+trusted publishing, so first turn that off on each crate's settings page, and
+on again after:
 
 ```
-cargo publish -p spyc-vt-sys     # first
-cargo publish -p spyc-jar        # second
-cargo publish -p spyc            # then, once the registry has both
+age=CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow
+env $age cargo publish --locked -p spyc-vt-sys
+env $age cargo publish --locked -p spyc-jar
+env $age cargo publish --locked -p spyc
 ```
 
 `spyc-jar` is the jar that holds a pane's program (`crates/spyc-jar`). spyc's
@@ -424,11 +430,18 @@ are the source of truth — Actions *call them* so local and CI never drift.
   OS-gated code both ways; `make lint-linux` stays as the local check before a
   push.
 - **The Linux tests run in parts, side by side:** `test-part` runs
-  `make test-shard SHARD=guards|lib|programs`, and `test-scripts` the scripts'
-  tests, the released jars, and `make test-shards-check`, which fails unless the
-  parts hold each test of `make test` once. The required
+  `make test-shard SHARD=docs|guards|lib|programs`, and `test-scripts` the
+  scripts' tests, the released jars, and `make test-shards-check`, which fails
+  unless the parts hold each test of `make test` once. The required
   `Tests (cargo test --all-targets)` is a last job that passes only when every
   part did.
+- **A PR that changes only documentation runs less:** the `changes` job reads
+  what the PR changes (`scripts/docs_only.py`), and for docs alone `test-part`
+  runs the `docs` part, every test that reads a doc, and `test-scripts` only
+  the scripts' tests. `lint` and `package` run as on any PR, and
+  `shipped-targets.yml` links nothing. A push, a tag, a run by hand and a change
+  the job can't read get the full run, and the required check fails if the job
+  didn't say which run it was.
 - The `test-scripts` job runs `make test-jar-compat`: each released `spyc-jar`
   from 3.0.0 on, fetched from its release, driven by this build's client
   (§5, step 4).
@@ -460,12 +473,14 @@ are the source of truth — Actions *call them* so local and CI never drift.
   GITHUB_TOKEN-created release does NOT fire their `on: release` triggers (GitHub
   blocks token events from cascading), so release.yml runs them via
   `gh workflow run` — the one event a GITHUB_TOKEN can trigger.
-- **Permissions:** `contents: write`, `id-token: write` (attestations),
-  `attestations: write`, `actions: write` (dispatch the channel bumps).
+- **Permissions:** `publish` has `contents: write`, `id-token: write`
+  (attestations) and `attestations: write`; `after-release` has
+  `contents: write` (old rcs) and `actions: write` (dispatch the channel
+  bumps); `crates` has `id-token: write`.
 - **As built (deviations from the sketch above):** the `macos`/`linux` build
   jobs run per-runner and call the platform Makefile targets directly (rather
   than `make dist` / `make dist-checksums`, which build *all* platforms on one
-  host); a final `publish` job downloads the artifacts, computes `SHA256SUMS`,
+  host); a `publish` job downloads the artifacts, computes `SHA256SUMS`,
   and creates the release with `gh release create` (no third-party publish
   action). Three platform tarballs ship, each
   holding `spyc` and `spyc-jar`, which the `.deb`s and the Homebrew formula

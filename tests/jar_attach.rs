@@ -12,11 +12,13 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+use portable_pty::{PtySize, native_pty_system};
 use spyc_jar::pause::Gate;
 
 #[path = "../src/patience.rs"]
 mod patience;
+#[path = "../src/running.rs"]
+mod running;
 #[path = "../src/test_jars.rs"]
 mod test_jars;
 #[path = "../src/test_programs.rs"]
@@ -24,7 +26,7 @@ mod test_programs;
 
 #[path = "../src/fork_lock.rs"]
 mod fork_lock;
-use fork_lock::{Fork, spawn_on};
+use fork_lock::{Fork, pty_command, spawn_on};
 
 const TOKEN: &[u8] = b"attach-test-token-0123456789";
 
@@ -158,7 +160,7 @@ fn keys_typed_before_the_client_attaches_are_dropped() {
     // In the terminal's input before the client starts.
     keys.write_all(b"early\r").unwrap();
     keys.flush().unwrap();
-    let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_spyc-jar"));
+    let mut cmd = pty_command(env!("CARGO_BIN_EXE_spyc-jar"));
     cmd.args(["attach"]);
     cmd.arg(&jar.socket);
     cmd.arg(&token_file);
@@ -256,6 +258,13 @@ impl Attached {
 
     /// [`Self::start`], with `env` set for the client.
     fn start_env(jar: &Jar, env: &[(&str, &std::ffi::OsStr)]) -> Self {
+        let mut attached = Self::owning(jar, env);
+        attached.type_until_shown("ready");
+        attached
+    }
+
+    /// A client the jar has as its owner, whatever its program answers.
+    fn owning(jar: &Jar, env: &[(&str, &std::ffi::OsStr)]) -> Self {
         let token_file = jar.dir.path().join("token");
         std::fs::write(&token_file, TOKEN).unwrap();
         let pair = native_pty_system()
@@ -267,7 +276,7 @@ impl Attached {
             })
             .unwrap();
         let keys = pair.master.take_writer().unwrap();
-        let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_spyc-jar"));
+        let mut cmd = pty_command(env!("CARGO_BIN_EXE_spyc-jar"));
         cmd.args(["attach"]);
         cmd.arg(&jar.socket);
         cmd.arg(&token_file);
@@ -294,7 +303,7 @@ impl Attached {
                 }
             });
         }
-        let mut attached = Self {
+        let attached = Self {
             client,
             master: pair.master,
             keys,
@@ -302,7 +311,6 @@ impl Attached {
             paused,
         };
         attached.wait_attached(jar);
-        attached.type_until_shown("ready");
         attached
     }
 
@@ -415,6 +423,39 @@ fn a_terminal_slow_to_read_keeps_its_session() {
     assert!(term.running(), "the client ended: {}", term.shown());
 }
 
+/// #2521: a client that attaches to a jar whose program printed past the
+/// jar's window since its last owner is shown what the program prints next.
+/// The jar is held between two reads as the client attaches: it has nothing
+/// to send the client, which asks only for what comes next, and what it reads
+/// next waits on the client.
+#[test]
+fn a_client_attaching_a_window_behind_is_shown_what_comes_next() {
+    const WINDOW: u64 = 8192;
+    let pauses = Pauses::new(&[]);
+    let jar = Jar::start_env(
+        &["--window", &WINDOW.to_string()],
+        &test_programs::floods_marked_lines(),
+        &pauses.env("output-logged"),
+    );
+    let printed = || -> u64 {
+        let log = jar.described("log").unwrap_or_default();
+        let head = log.split(" printed").next().unwrap_or_default();
+        head.rsplit(' ').next().unwrap().parse().unwrap_or(0)
+    };
+    patience::until(
+        "the program to print past the window with no owner",
+        Duration::from_millis(20),
+        || printed() >= 3 * WINDOW,
+    );
+    pauses.make("output-logged");
+    let held = pauses.reached("output-logged");
+    let term = Attached::owning(&jar, &[]);
+    // Passed freely from here on.
+    std::fs::remove_file(pauses.dir.path().join("output-logged")).unwrap();
+    drop(held);
+    term.wait_shown("SPYC_FLOOD-");
+}
+
 /// A paste holding `^\` (`0x1c`) reaches the program whole, its end marker
 /// included, and the client stays attached; `^\` read alone still detaches
 /// (#1433). A bracketed paste cut at the byte would leave the program in paste
@@ -509,14 +550,20 @@ impl Pauses {
             .permissions(std::fs::Permissions::from_mode(0o700))
             .tempdir_in("/tmp")
             .unwrap();
+        let pauses = Self { dir };
         for name in names {
-            let made = Command::new("mkfifo")
-                .arg(dir.path().join(name))
-                .fork_status()
-                .unwrap();
-            assert!(made.success(), "mkfifo {name}");
+            pauses.make(name);
         }
-        Self { dir }
+        pauses
+    }
+
+    /// Make the FIFO a process stops at `name` for.
+    fn make(&self, name: &str) {
+        let made = Command::new("mkfifo")
+            .arg(self.dir.path().join(name))
+            .fork_status()
+            .unwrap();
+        assert!(made.success(), "mkfifo {name}");
     }
 
     /// The environment that has a process stop at `name`.
@@ -922,7 +969,7 @@ fn attached_through(
         })
         .unwrap();
     let keys = pair.master.take_writer().unwrap();
-    let mut cmd = CommandBuilder::new("/bin/sh");
+    let mut cmd = pty_command("/bin/sh");
     cmd.args(["-c", script, env!("CARGO_BIN_EXE_spyc-jar")]);
     cmd.arg(socket);
     cmd.arg(&token_file);
