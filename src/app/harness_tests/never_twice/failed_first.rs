@@ -250,19 +250,33 @@ fn a_restore_whose_jar_went_before_it_failed_starts_no_copy() {
     });
 }
 
-/// A restart that found the program ended in its jar and then failed has
-/// nothing left to look for, whatever the tab knew of that program: `^a R`
-/// starts it.
+/// A restart whose jar went before its kill, with nothing of the program left,
+/// and that then failed, has nothing left to look for: `^a R` starts the tab.
 #[test]
-fn a_restart_that_failed_once_it_found_the_program_ended_starts_again() {
+fn a_restart_that_failed_once_it_found_the_program_gone_starts_again() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
-        let (first, _socket) = left_in_its_jar_with_jars_off(&mut app, dir.path());
+        let (first, socket, jar) = hup_tab(&mut app, dir.path());
         let _ends = Ends(vec![first]);
-        app.state.active_project_mut().config.pane.jars = true;
-        end_it(first);
-        restart_fails(&mut app, dir.path());
+        with_no_place(&mut app, dir.path(), |app| {
+            app.restart_active_tab();
+            assert!(restart_asked(app), "premise: ^a R asks");
+            stop(jar);
+            app.handle_key(key('y')).unwrap();
+            eventually("the restart to wait on its jar", || {
+                app.apply_pane_starts();
+                held_text(app).contains("Ending its program in its jar first")
+            });
+            end_it(first);
+            killed(&socket, jar);
+            eventually("the restart to settle", || {
+                app.apply_pane_starts();
+                !tabs(app).active().starting()
+            });
+        });
+        let shown = held_text(&mut app).replace('\n', "");
+        assert!(shown.contains("no place for the tab's jar"), "{shown}");
         starts_one_copy(&mut app, dir.path(), first);
     });
 }
