@@ -543,8 +543,8 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
     (
         "src/pane/closes.rs",
         "end_in_its_jar",
-        false,
-        "ends the program a closed tab's start was to take back, in its old jar; a tab open at a handover keeps its start, and its jar isn't asked",
+        true,
+        "ends the program a closed tab's start was to take back, in its old jar; a tab open at a handover keeps its start, and its jar isn't asked. The write is that jar's start mark, saying it is asked (`start_mark::asking`)",
     ),
     (
         "src/pane/pty_host.rs",

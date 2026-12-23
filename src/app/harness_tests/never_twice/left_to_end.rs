@@ -18,7 +18,7 @@ fn left(app: &App, saved: &crate::state::sessions::SavedTab) -> LeftJar {
 
 /// `left`'s end is asked for, and says whether its program `ended`.
 fn ends(left: &LeftJar, ended: bool) {
-    assert_eq!(left.end(END, || None).unwrap(), ended);
+    assert_eq!(left.end_its_program(END, || None).unwrap(), ended);
 }
 
 /// A tab whose spyc crashed: its program, and its save, the jar's process in

@@ -128,7 +128,7 @@ impl Closes {
         let going = self.begin(what.clone());
         let (ended, seen) = mpsc::channel();
         std::thread::spawn(move || {
-            match left.end(CLOSE_GRACE, || going.closes.0.lock().leaving) {
+            match left.end_its_program(CLOSE_GRACE, || going.closes.0.lock().leaving) {
                 // Nobody may wait to hear it.
                 Ok(true) => {
                     let _ = ended.send(());

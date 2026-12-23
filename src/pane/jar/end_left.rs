@@ -40,7 +40,7 @@ impl LeftJar {
     /// not when another spyc's or another process's jar was left alone. An
     /// error when its end wasn't seen, and why. `leaving` says since when
     /// spyc has waited for it to leave.
-    pub fn end(
+    pub fn end_its_program(
         &self,
         grace: Duration,
         leaving: impl Fn() -> Option<Instant>,
