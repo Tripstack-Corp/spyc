@@ -170,9 +170,9 @@ impl App {
         let here = shell.as_deref().unwrap_or_default();
         // Held as the copy would start it, fresh, so `^a R` sends the prompt
         // and continues no conversation.
-        if let Some(copy) = copy_of.filter(|copy| {
-            tab.copy_of.is_none() && copy.holds_an_agent(tab, shell.as_deref())
-        }) {
+        if let Some(copy) = copy_of
+            .filter(|copy| tab.copy_of.is_none() && copy.holds_an_agent(tab, shell.as_deref()))
+        {
             let why = unstarted_agent(&copy.host, tab);
             return self.open_unstarted_tab(tab, command, cwd, Some(&copy.host), &why);
         }
