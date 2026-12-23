@@ -435,9 +435,11 @@ spyc asking. In a plain spyc, `:upgrade` is a
 If the spyc installed is older than the one running, as after you put an earlier release back,
 `:upgrade` says so and asks before it moves the session to it. Only `y` moves it; any other key
 stays. spyc asks the installed one its version first: one slow to answer, as a new binary can be
-on macOS, is waited for, and one that can't run is refused, saying why. A tab is never moved back
-to an older build unasked: under an older spyc, the tabs of a newer one run on as they are, and
-spyc says so once. The same version built again counts as an upgrade.
+on macOS, is waited for, and one that can't run is refused, saying why. The same version built again counts as an upgrade.
+
+A plain `^d` doesn't ask: with an older spyc installed, the session goes to that one. From
+3.0.0 on, an older spyc leaves a newer one's tabs running as they are, and says so once.
+3.0.0-rc.1 doesn't check: it moves each tab to its own build at once. The programs run on either way.
 
 `spyc attach` notices a session whose spyc is older than
 the one installed where it runs from, and asks whether to upgrade it before you attach. When the
