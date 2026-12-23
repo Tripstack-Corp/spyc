@@ -35,9 +35,13 @@
 mod boot;
 pub mod exact;
 pub mod table;
+use crate::running::signalable;
+pub use crate::running::{Signalable, runs as alive};
 pub use exact::{Exact, same as exact_same};
 #[cfg(test)]
 pub mod exact_tests;
+#[cfg(test)]
+pub mod zombie_tests;
 
 /// One process in a group.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -201,6 +205,15 @@ pub fn start_of(pid: u32) -> Start {
     read_of(pid).start
 }
 
+/// [`start_of`], for a pid known to be a spyc's, which has gone once its first
+/// thread has ended ([`crate::running::spyc_has_ended`]).
+pub fn start_of_spyc(pid: u32) -> Start {
+    if crate::running::spyc_has_ended(pid) {
+        return Start::Gone;
+    }
+    start_of(pid)
+}
+
 /// [`start_of`], with the process's exact start beside it.
 pub fn read_of(pid: u32) -> Read {
     #[cfg(test)]
@@ -273,9 +286,9 @@ fn errno_in(why: &str) -> i32 {
         .unwrap_or(0)
 }
 
-/// `pid`'s start, or the `errno` its read failed with: a zombie has
-/// ended, as macOS says of one, so it reads as no such process. Its ticks
-/// after boot are exact whether or not the boot's start is kept.
+/// `pid`'s start, or the `errno` its read failed with: a process that has
+/// ended ([`crate::running`]) reads as no such process, as macOS's does. Its
+/// ticks after boot are exact whether or not the boot's start is kept.
 #[cfg(target_os = "linux")]
 fn read_start(pid: u32) -> Result<Raw, i32> {
     let srch = rustix::io::Errno::SRCH.raw_os_error();
@@ -288,12 +301,15 @@ fn read_start(pid: u32) -> Result<Raw, i32> {
     })?;
     // `comm` is parenthesized and may hold anything: count from the last `)`.
     let rest = &stat[stat.rfind(')').ok_or(0)? + 1..];
-    let mut fields = rest.split_whitespace();
-    if fields.next() == Some("Z") {
+    if crate::running::stat_has_ended(&stat) {
         return Err(srch);
     }
     // The 22nd field, `starttime`: clock ticks after boot.
-    let ticks: u64 = fields.nth(18).and_then(|t| t.parse().ok()).ok_or(0)?;
+    let ticks: u64 = rest
+        .split_whitespace()
+        .nth(19)
+        .and_then(|t| t.parse().ok())
+        .ok_or(0)?;
     let per_second = rustix::param::clock_ticks_per_second();
     // SPYC-TRAP(start-counts-from-a-kept-boot): counted from the boot's kept
     // start, which a clock step doesn't move, and never from `btime` read
@@ -372,14 +388,6 @@ pub enum Saved {
     Unconfirmed,
 }
 
-/// What `kill(pid, 0)` answers of a pid.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Signalable {
-    Yes,
-    NoSuchProcess,
-    NotPermitted,
-}
-
 /// The one judge of a saved process (R4-1's jars, #1352's spycs): the
 /// process saved as `pid` started at `started`, as it is now, by its
 /// seconds alone (a record without an exact start).
@@ -417,22 +425,21 @@ pub fn saved_without_start(pid: u32, exact: Exact) -> Saved {
     }
 }
 
-/// What `kill(pid, 0)` answers of `pid`.
-fn signalable(pid: u32) -> Signalable {
-    match i32::try_from(pid)
-        .ok()
-        .and_then(rustix::process::Pid::from_raw)
-    {
-        None => Signalable::NoSuchProcess,
-        Some(p) => match rustix::process::test_kill_process(p) {
-            Ok(()) => Signalable::Yes,
-            Err(rustix::io::Errno::PERM) => Signalable::NotPermitted,
-            Err(_) => Signalable::NoSuchProcess,
-        },
+/// What became of a spyc saved as `pid`, with its start in seconds where it
+/// was read, and its exact start: gone once its first thread has ended
+/// ([`crate::running::spyc_has_ended`]), else as [`saved_exactly`] and
+/// [`saved_without_start`] judge any process.
+pub fn saved_spyc(pid: u32, started: Option<u64>, exact: Exact) -> Saved {
+    if crate::running::spyc_has_ended(pid) {
+        return Saved::Gone;
     }
+    started.map_or_else(
+        || saved_without_start(pid, exact),
+        |started| saved_exactly(pid, started, exact),
+    )
 }
 
-/// [`saved_exactly`], given what `kill(pid, 0)` answered, what
+/// [`saved_exactly`], given what [`signalable`] answered, what
 /// [`read_of`] read, and the record's seconds and exact start: another
 /// user's process is no one's here; then a boot that differs, or an exact
 /// start, decides; then a start unread is unconfirmed; then the seconds,
@@ -449,7 +456,7 @@ pub fn judge_exactly(signalable: Signalable, now: Read, started: u64, exact: Exa
     }
 }
 
-/// [`saved`], given what `kill(pid, 0)` answered and what `start_of` read.
+/// [`saved`], given what [`signalable`] answered and what `start_of` read.
 pub const fn judge(signalable: Signalable, start: Start, started: u64) -> Saved {
     match (signalable, start) {
         (Signalable::NotPermitted, _) => Saved::NotOurs,
@@ -493,14 +500,6 @@ pub fn own_start_secs() -> Option<u64> {
     }
     let secs = started_epoch_secs(std::process::id())?;
     Some(*OWN.get_or_init(|| secs))
-}
-
-/// Whether `pid` is still a process.
-pub fn alive(pid: u32) -> bool {
-    i32::try_from(pid)
-        .ok()
-        .and_then(rustix::process::Pid::from_raw)
-        .is_some_and(|pid| rustix::process::test_kill_process(pid).is_ok())
 }
 
 #[cfg(target_os = "macos")]

@@ -9,7 +9,7 @@ use super::*;
 /// plain spyc running [`TABS`] tabs of its own to ask for it: the asking
 /// spyc, the giving spyc's pid, the session's name, the jars it would give
 /// up, and every jar that runs.
-fn giver_and_asker(
+pub fn giver_and_asker(
     world: &World,
     fault: Option<&str>,
 ) -> (Spyc, i32, String, Vec<PathBuf>, Before) {

@@ -1,19 +1,18 @@
 //! What a tab says once a start in its place has refused, or once a kill
 //! has gone to its program (#1792, the last refuter's RL1, RL3 and RL4): a
-//! kill line that leaves the tab unstartable says so and gives `^a x`;
-//! nothing says the tab restarted or started when nothing did; and once a
+//! kill line says what comes after it (#1910), and gives `^a x`; nothing says the tab restarted or started when nothing did; and once a
 //! kill has gone, nothing says its program still runs.
 
 use super::*;
 
 /// A restart of a live tab whose program ignores the hangup, its jar
 /// stopped and then killed while the restart waits on it: nothing starts,
-/// and the refusal's kill line says the kill ends what still runs but
-/// doesn't make the tab startable, and gives `^a x`, since the start has
-/// made the tab forget its program (option 1). Nothing in the flash or the
-/// session's log says the tab restarted or started (the last refuter's RL1).
+/// and the refusal's kill line says `^a R` starts the tab once the kill has
+/// ended what still runs, and gives `^a x`, since the tab still looks for
+/// that program (#1910). Nothing in the flash or the session's log says the
+/// tab restarted or started (the last refuter's RL1).
 #[test]
-fn a_kill_line_beside_a_lost_jar_says_it_leaves_the_tab_unstartable() {
+fn a_kill_line_beside_a_lost_jar_says_what_starts_the_tab_after_it() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
@@ -39,13 +38,13 @@ fn a_kill_line_beside_a_lost_jar_says_it_leaves_the_tab_unstartable() {
         );
         let flat: String = said.split_whitespace().collect();
         let kill_line = flat.contains(&format!("kill{first}"))
-            && flat.contains("doesn'tmakethistabstartable")
-            && flat.contains("can'tberestarted")
+            && flat.contains("then^aRstartsthistab")
+            && !flat.contains("can'tberestarted")
             && flat.contains("^ax");
         let noted_a_start = said.contains("pane: restarted") || said.contains("tab started:");
         assert!(
             kill_line && !noted_a_start,
-            "the kill line says it doesn't make the tab startable, with ^a x ({kill_line}), \
+            "the kill line says ^a R starts the tab after it, with ^a x ({kill_line}), \
              and nothing says the tab restarted or started (said so: {noted_a_start}): {said}"
         );
     });
@@ -55,7 +54,7 @@ fn a_kill_line_beside_a_lost_jar_says_it_leaves_the_tab_unstartable() {
 /// outlived its jar refuses before any start in its place, giving the kill
 /// that ends what still runs, and the tab still names its program: once
 /// that has ended, `^a R` starts the tab, one copy (#1582). Its kill line
-/// says nothing of the tab staying unstartable, since it doesn't.
+/// says so (#1910).
 #[test]
 fn a_lost_jars_tab_refused_before_any_start_starts_once_what_outlived_has_ended() {
     let dir = short_dir();
@@ -88,8 +87,8 @@ fn a_lost_jars_tab_refused_before_any_start_starts_once_what_outlived_has_ended(
             "premise: ^a R refuses before any start, giving the kill: {refused}"
         );
         assert!(
-            !refused.contains("doesn't make this tab startable"),
-            "a kill line said the tab stays unstartable, though it starts once that has ended: {refused}"
+            refused.contains("then ^a R starts this tab"),
+            "a kill line doesn't say ^a R starts the tab once that has ended: {refused}"
         );
         rustix::process::kill_process(
             rustix::process::Pid::from_raw(first).unwrap(),

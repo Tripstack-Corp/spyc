@@ -186,8 +186,33 @@ setting alike: nothing decides what a build does by its version
   it did before), and `jar::held` holds a record whose files are gone while
   that process runs, as `proc_group::saved` judges it, the one judge #1352's
   spycs share: another user's process (`kill(pid, 0)` answers `EPERM`) or
-  one whose start this user can't read is no jar of theirs. Such a tab is left `[detached]`, and `^a R` on it tries the
+  one whose start this user can't read is no jar of theirs. Whether a pid
+  runs at all is asked in one place, `running.rs`, by spyc and its tests: a
+  zombie, which `kill(pid, 0)` still finds and which nothing reaps in a
+  container with no init, has ended there (#1968). Guarded by
+  `one_place_says_whether_a_process_runs`.
+  <!-- SPYC-TRAP: first-thread-gone-is-not-ended -->
+  Linux shows a program whose first thread has called `pthread_exit` as `Z`
+  too, for as long as its other threads run. Taken for ended, `^a R` could
+  start a second copy beside it, so a `Z` counts as ended only when the same
+  `stat` line counts no other thread. Guarded by
+  `a_program_whose_first_thread_has_ended_runs_while_another_does`.
+  Such a tab is left `[detached]`, and `^a R` on it tries the
   take-back again once the jar answers.
+  <!-- SPYC-TRAP: spyc-ends-with-its-first-thread -->
+  A spyc is judged the other way: its first thread runs its loop and ends only
+  with the process, so for a pid saved or named as a spyc's, a `Z` first
+  thread alone says it has gone (`running::spyc_has_ended`, through
+  `proc_group::saved_spyc` and `start_of_spyc`). A killed spyc whose autosave
+  is in a sync the disk holds up stays `Z` with two threads until the sync
+  returns, its connections open. Counted as running, its session was restored
+  as a copy, and its agents started beside the ones its jars still ran. That
+  save can't land later: a killed thread goes no further than the call it is
+  in, and a rename already begun holds the directory's lock, so the next
+  spyc's save comes after it. Guarded by
+  `a_session_whose_killed_spyc_cant_end_yet_is_restored_whole`, and by
+  `every_judge_of_a_saved_pid_says_whose_it_is`, where a new caller says
+  whether its pid is a spyc's.
   What a start read of the jar before decides nothing at the spawn itself
   (#1792, refuter round 4): a jar can go between a restart's read and its
   start, leaving a program that ignored the hangup running. So one function,
@@ -209,9 +234,9 @@ setting alike: nothing decides what a build does by its version
   nothing as one that had no program.
   A start names only what it starts (#1792, the owner's option 1, after
   refuter round 4b's second round found a failed or detached start naming
-  the program it replaced): `start_program` makes the tab forget its program
-  before it checks and spawns (`earlier::Forget`, which the tab's stand-in
-  and a save read), and only the start's welcome (`jar::connect`) or its
+  the program it replaced): once `start_program` has found the tab's program
+  ended, it makes the tab forget it, then spawns (`earlier::Forget`, which the
+  tab's stand-in and a save read), and only the start's welcome (`jar::connect`) or its
   spawn's pid names one, guarded by
   `only_a_welcome_or_a_spawns_pid_names_a_tabs_program`. A failed start, a
   start left `[detached]` and a crash mid-start each leave the tab
@@ -220,6 +245,35 @@ setting alike: nothing decides what a build does by its version
   having made no process (a failed spawn reaps the child it forked), says
   nothing ran, and that tab reads `None` (the owner's (B)):
   `Forget::nothing_ran`, written once, at that error.
+  A start refused beside the tab's program, or what it left, started nothing,
+  so its stand-in looks on for that program (`JarFacts::looks_for`, #1910),
+  and a save names it: the tab starts once that has gone, judged by pid and
+  exact start as any start judges it, never by a clock. Only a look that has
+  just found something of the program running sets it, since then no start has
+  gone ahead in the tab's place since; it is kept apart from the program the
+  tab runs, which a welcome or a spawn's pid alone names. A tab `spyc -r`
+  leaves beside its saved program looks on the same way, naming no pid; one
+  whose save was taken mid-start doesn't, as that start replaced the program
+  the save names; nor does one left to a jar that runs, which may run a
+  program started since the save. Guarded by
+  `a_restart_refused_beside_a_survivor_starts_once_it_has_gone`,
+  `a_tab_restored_beside_a_survivor_starts_once_it_has_gone`,
+  `a_tab_restored_from_a_mid_start_save_beside_a_survivor_never_restarts` and
+  `a_tab_left_to_its_running_jar_never_restarts_by_its_saves_program`.
+  A start that failed before it looked (its jar had no place, its worker
+  panicked) saw nothing end and started nothing, so its stand-in keeps what
+  the start had to look for (`PtyHost::keep_earlier`, #2494): the program,
+  which the next start and a save then name, or, where nothing named one, that
+  nothing does, so the next start refuses as this one would have. A start that
+  saw the program end, or found nothing of it left, with no kill of its own
+  sent, and then failed leaves nothing (`Forget::saw_its_end`). One that
+  failed once its kill had gone, as a live tab's `^a R` whose new jar can't start does, leaves the tab
+  told to end, its end unseen, even where it saw that end (`failed_start` makes
+  its error `ToldToEnd`): with the old jar gone, that tab can't be restarted.
+  A start whose jar ran as the start asked it leaves no name, for the reason
+  above. Guarded by
+  `a_restart_after_a_restore_that_failed_first_looks_for_the_program` and the
+  tests beside it.
 <!-- SPYC-TRAP: jar-client-rule -->
 - **A client that meets a critical kind it doesn't know closes its connection,
   and connects again only when asked** (#1790, #1796, #1797, #1801). A version-1
@@ -361,7 +415,8 @@ that.
   it, and keys held back would reach a program that has since drawn a prompt
   they weren't typed for.
 - **A tab that never started says why.** Its stand-in ends `[not started]`
-  with the error on its screen, and `^a R` starts it again.
+  with the error on its screen, and `^a R` starts it again, unless the tab had
+  a program whose end wasn't seen (`jar-never-twice`).
 - **A tab closed or restarted while it starts takes nothing.** A landing is
   matched to its tab by id, and `^a R` gives the tab a new one, so the pane
   that lands for a tab no longer there is ended at once, its program with it.

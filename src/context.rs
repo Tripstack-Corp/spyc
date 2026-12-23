@@ -107,8 +107,9 @@ pub fn write_context_file(path: &Path, ctx: &SpycContext) -> std::io::Result<()>
     }
     // No state directory: `SPYC_CONTEXT`'s direct mode, beside the launch
     // directory's files, `0600` whatever the umask: an agent's tools read
-    // only a context no one else can write.
-    crate::fs::write_atomic(path, json.as_bytes())
+    // only a context no one else can write. Written from spyc's loop as the
+    // user moves, and of no use once spyc has ended, so not synced.
+    crate::fs::write_atomic_unsynced(path, json.as_bytes())
 }
 
 /// Remove the context file (best-effort, called on quit), through its
