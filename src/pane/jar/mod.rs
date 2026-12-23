@@ -841,14 +841,18 @@ fn answer(
             }
         }
     };
-    while socket.symlink_metadata().is_err() {
-        if let Some(status) = jar.try_wait().context("wait for spyc-jar")? {
-            return Err(jar_ended(status));
-        }
+    loop {
+        // Before the jar is asked, too: it runs nothing until it is.
         anyhow::ensure!(
             watch.is_none_or(Watch::wanted),
             "the tab closed while its jar started"
         );
+        if socket.symlink_metadata().is_ok() {
+            break;
+        }
+        if let Some(status) = jar.try_wait().context("wait for spyc-jar")? {
+            return Err(jar_ended(status));
+        }
         tell();
         std::thread::sleep(ANSWER_TRY);
     }

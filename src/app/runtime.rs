@@ -360,8 +360,8 @@ pub(super) struct Runtime {
     /// (`capture_host`); `apply_capture_starts` puts it in its capture or
     /// task.
     pub(super) capture_starts: Landing<super::capture_starts::CaptureStart>,
-    /// The last capture jar start's id.
-    pub(super) capture_start_seq: u64,
+    /// The capture jar starts' ids, and the signals kept for them.
+    pub(super) capture_start_ids: super::capture_starts::StartIds,
     /// The look for jars no spyc owns, and what it found (`app::orphan_jars`).
     pub(super) orphan_jars: super::orphan_jars::OrphanJars,
     /// Where that look's finds land.
@@ -567,7 +567,7 @@ impl Runtime {
             jump_default_results: Landing::default(),
             pane_starts: Landing::default(),
             capture_starts: Landing::default(),
-            capture_start_seq: 0,
+            capture_start_ids: super::capture_starts::StartIds::default(),
             orphan_jars: super::orphan_jars::OrphanJars::default(),
             orphan_results: Landing::default(),
             orphan_discards: Landing::default(),

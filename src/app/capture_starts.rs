@@ -22,6 +22,7 @@ use super::landing::spawn_worker;
 use super::{App, Wake};
 
 mod at_quit;
+mod cancel;
 
 /// A capture's host, started in a jar on a worker, or why it wasn't.
 pub(super) struct CaptureStart {
@@ -30,6 +31,15 @@ pub(super) struct CaptureStart {
     host: anyhow::Result<PtyHost>,
     /// The jar a restored task takes back.
     socket: Option<std::path::PathBuf>,
+}
+
+/// The starts' ids.
+#[derive(Default)]
+pub(super) struct StartIds {
+    /// The last one given.
+    last: u64,
+    /// The signal kept for the program each start is taking back ([`cancel`]).
+    signals: std::collections::HashMap<u64, spyc_jar::proto::JarSignal>,
 }
 
 /// How long a stand-in, or a host nothing will read, has to end.
@@ -115,8 +125,8 @@ impl App {
         let size = capture_size();
         let (stand_in, watch) = jar::starting_watched("", socket.as_deref(), size);
         let stand_in = PtyHost::around_jar(stand_in, size)?;
-        self.runtime.capture_start_seq += 1;
-        let id = self.runtime.capture_start_seq;
+        self.runtime.capture_start_ids.last += 1;
+        let id = self.runtime.capture_start_ids.last;
         let results = self
             .runtime
             .capture_starts
@@ -223,6 +233,9 @@ impl App {
             end(host);
             return;
         };
+        if let Some(signal) = runtime.capture_start_ids.signals.remove(&id) {
+            let _ = host.signal_foreground(signal);
+        }
         host.set_wake(wake);
         host.fire_wake_now();
         end(std::mem::replace(slot, host));
@@ -269,6 +282,8 @@ fn start_in_jar(
     // SPYC-TRAP(jar-off-the-loop): a capture's jar is asked for only on this
     // worker.
     let name = uuid::Uuid::now_v7().to_string();
+    // A capture closed or cancelled meanwhile waits for no `spyc-jar` (#2579).
+    let place = Some(place.map_or_else(|| jar::Place::for_this_user_while(|| watch.wanted()), Ok)?);
     let mut spec = jar::spec_for(place, &name, None)?.watched(Some(watch));
     spec.exit_linger = Some(spyc_jar::cli::UNTIL_READ);
     spec.info = told;

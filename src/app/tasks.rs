@@ -340,10 +340,15 @@ impl App {
     /// (default) or trap. Returns the human-readable result for the
     /// caller to flash in the right place (pager footer, status
     /// bar, etc.). `None` target = most-recent task.
-    pub fn interrupt_task(&self, target: Option<u32>) -> Result<String, String> {
+    /// One whose jar is still starting is cancelled
+    /// (`capture_starts::cancel`).
+    pub fn interrupt_task(&mut self, target: Option<u32>) -> Result<String, String> {
         let id = target
             .or_else(|| self.runtime.background_tasks.most_recent())
             .ok_or_else(|| "no background tasks".to_string())?;
+        if let Some(said) = self.cancel_task_start(id) {
+            return Ok(said);
+        }
         let task = self
             .runtime
             .background_tasks

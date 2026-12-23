@@ -148,12 +148,15 @@ setting alike: nothing decides what a build does by its version
   started off the loop as a tab's is: the capture opens on a stand-in host
   that prints nothing, and the jar's host takes its place when it lands, in
   the capture or in the task it was sent to meanwhile (each keeps the
-  start's id until then); one closed meanwhile ends the host that lands. Its
-  jar keeps the program's output and exit until an owner collects them (the
-  start's exit linger, `spyc_jar::cli::UNTIL_READ`): with spyc there, the
-  jar ends as spyc acknowledges the exit, which it does as it reads it;
-  after a crash, the jar waits for a spyc to read it. No usable jar fails
-  the capture with why, and offers to run without jars.
+  start's id until then); one closed meanwhile ends the host that lands, and
+  one cancelled (`^C`, `^\`) is closed so (`capture_starts/cancel.rs`,
+  #2579). While its jar is being taken back, its program runs already: the
+  signal is kept, and sent as the host lands. Its jar keeps the program's
+  output and exit until an owner collects them (the start's exit linger,
+  `spyc_jar::cli::UNTIL_READ`): with spyc there, the jar ends as spyc
+  acknowledges the exit, which it does as it reads it; after a crash, the
+  jar waits for a spyc to read it. No usable jar fails the capture with
+  why, and offers to run without jars.
 
 - **Nothing spyc sends waits on the jar** (finding 4). Frames queue for one
   writer thread per connection, which pings whenever it's idle, so a jar that
