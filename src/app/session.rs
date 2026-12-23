@@ -21,6 +21,7 @@ use crate::ui::pager::{self, PagerView};
 
 use std::time::{Duration, Instant};
 
+use super::runtime::AutosaveDue;
 use super::state::{AppState, ProjectId, Side, VsplitMode};
 use super::{App, Deadline, RunCtx};
 
@@ -303,7 +304,7 @@ impl App {
     pub(super) fn autosave_now(&mut self) -> bool {
         let saved = self.autosave_session();
         self.runtime.autosave_last_saved_fp = Some(self.session_fingerprint());
-        self.runtime.autosave_due = None;
+        self.runtime.autosave_due = AutosaveDue::default();
         saved
     }
 
@@ -322,12 +323,12 @@ impl App {
     pub(in crate::app) fn build_manifest(&mut self) -> Manifest {
         self.finish_autosave();
         // Stable per-process session id (see `AppState::session_id`) so every
-        // save overwrites one `<id>.json`; fresh-millis fallback only if it was
+        // save overwrites one `<id>.json`; a fresh one only if it was
         // somehow never assigned.
         let id = self
             .state
             .session_id
-            .unwrap_or_else(|| (crate::sysinfo::epoch_nanos() / 1_000_000) as u64);
+            .unwrap_or_else(crate::state::sessions::new_id);
         debug_assert!(
             !self.state.in_background,
             "a save starts in the user's project"
@@ -624,8 +625,9 @@ impl App {
     /// P3-2 crash-sufficient autosave (PRE-recv settle). Debounce: on a
     /// session-relevant change arm `Deadline::Autosave` `AUTOSAVE_DEBOUNCE` out
     /// (re-armed while changes keep landing); when the quiet window elapses,
-    /// persist, on a worker (`autosave_worker`). Only armed while dirty ⇒ a clean/idle session wakes nothing
-    /// (0 dps). Never needs a redraw.
+    /// persist, on a worker (`autosave_worker`). A start that landed is saved
+    /// without the wait, once no other is under way (#2539). Only armed while
+    /// dirty ⇒ a clean/idle session wakes nothing (0 dps). Never needs a redraw.
     pub(crate) fn settle_autosave(&mut self, now: Instant, ctx: &mut RunCtx) {
         // A bare launch (no tabs, split or scope claims) never writes an empty
         // session, which would take a picker slot. Once this spyc has saved
@@ -635,13 +637,17 @@ impl App {
             self.has_restorable_state() || self.runtime.autosave_last_saved_fp.is_some();
         let dirty =
             worth_saving && Some(self.session_fingerprint()) != self.runtime.autosave_last_saved_fp;
-        match autosave_action(dirty, self.runtime.autosave_due, now) {
+        // Once the last start under way has landed, a burst of them is one save.
+        if self.runtime.autosave_due.start_landed && dirty && !self.jar_start_pending() {
+            self.runtime.autosave_due.at = Some(now);
+        }
+        match autosave_action(dirty, self.runtime.autosave_due.at, now) {
             AutosaveAction::Idle => {
-                self.runtime.autosave_due = None;
+                self.runtime.autosave_due = AutosaveDue::default();
                 ctx.scheduler.disarm(Deadline::Autosave);
             }
             AutosaveAction::Arm(when) => {
-                self.runtime.autosave_due = Some(when);
+                self.runtime.autosave_due.at = Some(when);
                 ctx.scheduler.arm(Deadline::Autosave, when);
             }
             AutosaveAction::Wait => {}
@@ -775,11 +781,18 @@ impl App {
 
     /// What quitting would lose, for a confirm to name: unwritten archive
     /// changes, else the processes it ends (every project's tabs and tasks),
-    /// and that `^d` keeps them when it would (#1846). `None` when nothing
-    /// would be lost.
+    /// then the programs it ends that may still run (`unseen_ends`), and that
+    /// `^d` keeps them when it would (#1846). `None` when nothing would be
+    /// lost.
     pub(super) fn what_quitting_ends(&mut self) -> Option<String> {
-        let what = self.what_quitting_loses()?;
-        Some(if self.detach_keeps_everything() {
+        let unseen = self.unseen_everywhere();
+        // A plain spyc's `^d` hands over jars, and such a program is in none.
+        let kept = unseen.is_none() || self.runtime.own_jar.is_some();
+        let what = match (self.what_quitting_loses(), unseen) {
+            (Some(loses), Some(unseen)) => format!("{loses}; {unseen}"),
+            (loses, unseen) => loses.or(unseen)?,
+        };
+        Some(if kept && self.detach_keeps_everything() {
             format!("{what}; ^d detaches and keeps everything running")
         } else {
             what
@@ -829,13 +842,19 @@ impl App {
     /// `:q` / `:quit`, typed on purpose: it quits at once when nothing would
     /// be lost, and otherwise asks once, `[y/N]`, with no window to beat.
     pub(super) fn quit_command(&mut self) {
+        let unseen = self.unseen_everywhere().is_some();
         match self.what_quitting_ends() {
             None => self.quit_now(),
             Some(what) => {
-                self.state.mode = super::Mode::Prompting(super::Prompt::simple(
+                let prompt = super::Prompt::simple(
                     super::PromptKind::QuitConfirm,
                     format!("{what} — quit anyway? [y/N] "),
-                ));
+                );
+                self.state.mode = super::Mode::Prompting(if unseen {
+                    prompt.answered_once_drawn()
+                } else {
+                    prompt
+                });
             }
         }
     }

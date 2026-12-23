@@ -14,3 +14,15 @@ pub use action::Tier;
 pub use action::{Action, ProjectAction};
 pub use resolver::{ChordEntry, PanePrefix, Resolver, ResolverOutcome};
 pub use user::{BoundAction, UserKeymap};
+
+/// Whether `key` is `^\`, however the terminal sends it. With the kitty
+/// keyboard protocol it is `Ctrl+\`; without, the byte 0x1c, which crossterm
+/// reads as `Ctrl+4` and another reader may pass on as it is.
+pub const fn is_ctrl_backslash(key: crossterm::event::KeyEvent) -> bool {
+    use crossterm::event::{KeyCode, KeyModifiers};
+    match key.code {
+        KeyCode::Char('\\' | '4') => key.modifiers.contains(KeyModifiers::CONTROL),
+        KeyCode::Char('\x1c') => true,
+        _ => false,
+    }
+}

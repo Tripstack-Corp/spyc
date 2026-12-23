@@ -31,8 +31,7 @@ truecolor.
 
 OpenSSH forwards `TERM` but not `COLORTERM`, so a spyc started in an SSH login
 finds no claim. With `auto` it then asks the terminal as it starts, and draws in
-truecolor when the terminal says it can. The session keeps that depth through
-`^d` and `spyc attach`. These answer: spyc's own pane, Ghostty,
+truecolor when the terminal says it can. These answer: spyc's own pane, Ghostty,
 iTerm2, kitty, WezTerm, xterm, foot, GNOME Terminal and other VTE terminals,
 Windows Terminal, mintty and Contour. Alacritty, Konsole and Terminal.app don't,
 and get 256. Inside tmux or GNU screen, here or at the far end of the login,
@@ -42,6 +41,16 @@ To force it either way: `ssh -t host COLORTERM=truecolor spyc`, `--color
 truecolor`, or `color_depth = "truecolor"` in the remote `~/.spycrc.toml`.
 OpenSSH also forwards `COLORTERM` when the client's `SendEnv` and the server's
 `AcceptEnv` both name it.
+
+## After `^d` and `spyc attach`
+
+A session is drawn at the depth of the terminal attached now: `auto` is worked
+out again for each terminal you attach from, so a session you started in a
+truecolor terminal is drawn in 256 colours on one that can't do better, and in
+truecolor again when you come back. A program that takes over the whole
+terminal, such as the `$` shell, gets that terminal's `$COLORTERM` too, unless
+`:setenv` sets one. A tab or a `;` command runs in a pane of spyc's own, which
+always says `truecolor`.
 
 ## The header glyph
 

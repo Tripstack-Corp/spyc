@@ -51,11 +51,21 @@ pub(in crate::app) enum Unjarred {
     /// It runs outside a jar and would end with spyc: `the tab X`, `the
     /// capture X` or `task N`.
     Outside(String),
-    /// `the tab X`, whose jar is still starting.
+    /// `the tab X`, `the capture X` or `task N`, whose jar is still
+    /// starting.
     Starting(String),
 }
 
 impl Unjarred {
+    /// A capture or task with no jar yet: one on its way when `starting`.
+    const fn of_task(what: String, starting: bool) -> Self {
+        if starting {
+            Self::Starting(what)
+        } else {
+            Self::Outside(what)
+        }
+    }
+
     /// It, said with `outside` after one that runs outside a jar and
     /// `starting` after a tab whose jar is still starting.
     pub(in crate::app) fn said(&self, outside: &str, starting: &str) -> String {
@@ -88,17 +98,18 @@ impl App {
             && !capture.finished
             && !capture.host.jarred()
         {
-            return Some(Unjarred::Outside(format!(
+            let what = format!(
                 "the capture {}",
                 spyc_jar::clean::shown_name(&capture.title)
-            )));
+            );
+            return Some(Unjarred::of_task(what, capture.jar_start.is_some()));
         }
         self.runtime
             .background_tasks
             .tasks
             .iter()
             .find(|t| matches!(t.status, TaskStatus::Running) && !t.host.jarred())
-            .map(|t| Unjarred::Outside(format!("task {}", t.id)))
+            .map(|t| Unjarred::of_task(format!("task {}", t.id), t.jar_start.is_some()))
     }
 }
 

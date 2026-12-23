@@ -41,6 +41,10 @@ KNOBS_FOUND = (
     "SPYC_PAUSE", "SPYC_JAR_PAUSE", "SPYC_PANIC_AT", "SPYC_JAR_PANIC_AT",
 )
 
+# Names in debug-only code that are no knobs: release code holds them too, so
+# a release binary may.
+ALSO_IN_RELEASE = {"SPYC_JAR_SOCKET"}
+
 NAME = re.compile(r"SPYC_[A-Z0-9_]+")
 # The hidden argument that hands a debug spyc its knobs (`spyc_jar::knobs`).
 ARG = "--spyc-debug-knob"
@@ -257,11 +261,15 @@ class BinarySizeBudget(unittest.TestCase):
         # Fails closed: each variable a debug build alone reads (a name in an
         # item under #[cfg(debug_assertions)]) is one binary-size.sh looks
         # for, so a knob added the debug-only way can't reach a release
-        # binary unseen.
-        knobs = {name: at for name, at, debug in production_names() if debug}
+        # binary unseen. A name release code holds too is no knob, but each is
+        # named here: it may as well be a knob read outside its cfg.
+        names = production_names()
+        knobs = {name: at for name, at, debug in names if debug}
         self.assertGreaterEqual(len(knobs), 15, f"premise: the debug knobs are found: {knobs}")
-        listed = debug_only()
-        missing = sorted(f"{name} ({at})" for name, at in knobs.items() if name not in listed)
+        unlisted = {name: at for name, at in knobs.items() if name not in debug_only()}
+        release = {name for name, _, debug in names if not debug}
+        self.assertEqual(unlisted.keys() & release, ALSO_IN_RELEASE, "names in debug-only and in release code")
+        missing = sorted(f"{name} ({at})" for name, at in unlisted.items() if name not in ALSO_IN_RELEASE)
         self.assertEqual(missing, [], "debug knobs binary-size.sh doesn't look for")
 
     def test_a_knob_named_in_a_raw_string_is_found(self):

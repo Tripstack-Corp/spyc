@@ -1,0 +1,124 @@
+{
+  "version": 3,
+  "id": 1797868527427,
+  "epoch_secs": 1797868527,
+  "saved_at": "2026-12-21 15:55:27 UTC",
+  "name": "SUMAC_FENNEL",
+  "process_boot": "00000000-0000-4000-8000-000000000001",
+  "process_pid_ns": 4026000001,
+  "process_host": "fixture-host",
+  "active_project": "01a29950-2073-77e3-b71f-08af2e61202f",
+  "projects": [
+    {
+      "id": "01a29950-2073-77e3-b71f-08af2e61202f",
+      "home": "/tmp/spyc-3.0-fixture/delta",
+      "label": "delta",
+      "start_dir": "/tmp/spyc-3.0-fixture/delta",
+      "left_cwd": "/tmp/spyc-3.0-fixture/delta",
+      "left_column": {
+        "cursor": "delta-files.txt"
+      },
+      "pane_height_pct": 70,
+      "pane_focused": false,
+      "tabs": [
+        {
+          "command": "claude",
+          "label": "claude",
+          "cwd": "/tmp/spyc-3.0-fixture/delta",
+          "agent_kind": "claude",
+          "agent_session_id": "7ba8e2f0-bc16-4f69-ab45-d374b7cfa929",
+          "agent_session_name": "fixture-chat",
+          "claude_home": "/tmp/spyc-3.0-fixture/cc",
+          "claim_owner": "01a29950-2073-77e3-b71f-08b1fc1c2f22",
+          "pane_id": "01a29950-2073-77e3-b71f-08b06d03d7f8",
+          "jar_socket": "/tmp/spyc-3.0-fixture/r/spyc/jars/bc00df6f9aa47b66.sock",
+          "jar_process": {
+            "pid": 4190020,
+            "started": 1797868494,
+            "boot_id": "00000000-0000-4000-8000-000000000001",
+            "start_ticks": 30676967
+          },
+          "jar_program": {
+            "pid": 4190021,
+            "started": 1797868494,
+            "boot_id": "00000000-0000-4000-8000-000000000001",
+            "start_ticks": 30676973
+          },
+          "program_state": "running",
+          "live": {
+            "status": "blocked",
+            "note": "fixture note",
+            "left_ms": 269931
+          }
+        },
+        {
+          "command": "claude",
+          "label": "claude",
+          "cwd": "/tmp/spyc-3.0-fixture/delta",
+          "agent_kind": "claude",
+          "agent_session_id": "424bb008-6a83-4008-aec9-a89fe767e578",
+          "agent_session_name": "fixture-chat",
+          "claude_home": "/tmp/spyc-3.0-fixture/cc",
+          "claim_owner": "01a29950-2074-758a-b731-5007dba0a535",
+          "pane_id": "01a29950-2074-758a-b731-5006389e2766",
+          "jar_socket": "/tmp/spyc-3.0-fixture/r/spyc/jars/802ec64f581a48d2.sock",
+          "jar_process": {
+            "pid": 4190022,
+            "started": 1797868494,
+            "boot_id": "00000000-0000-4000-8000-000000000001",
+            "start_ticks": 30676967
+          },
+          "jar_program": {
+            "pid": 4190023,
+            "started": 1797868494,
+            "boot_id": "00000000-0000-4000-8000-000000000001",
+            "start_ticks": 30676973
+          },
+          "program_state": "running",
+          "live": {
+            "status": "blocked",
+            "blocked_on": "Bash",
+            "left_ms": 267606
+          }
+        },
+        {
+          "command": "sh",
+          "label": "sh",
+          "cwd": "/tmp/spyc-3.0-fixture/delta",
+          "agent_kind": "other",
+          "claim_owner": "01a29950-2074-758a-b731-50092ce00150",
+          "pane_id": "01a29950-2074-758a-b731-5008fc937c34",
+          "jar_socket": "/tmp/spyc-3.0-fixture/r/spyc/jars/37d367dbbc714cb2.sock",
+          "jar_process": {
+            "pid": 4190024,
+            "started": 1797868494,
+            "boot_id": "00000000-0000-4000-8000-000000000001",
+            "start_ticks": 30676968
+          },
+          "jar_program": {
+            "pid": 4190025,
+            "started": 1797868494,
+            "boot_id": "00000000-0000-4000-8000-000000000001",
+            "start_ticks": 30676973
+          },
+          "program_state": "running"
+        }
+      ],
+      "active_tab": 0
+    }
+  ],
+  "scope_claims": [
+    {
+      "id": 1,
+      "owner": "01a29950-2073-77e3-b71f-08b1fc1c2f22",
+      "owner_label": "claude",
+      "paths": [
+        "docs/*.md"
+      ],
+      "intent": "editing",
+      "pr": "#2078",
+      "note": "fixture claim",
+      "claimed_at_secs": 1797868497
+    }
+  ]
+}

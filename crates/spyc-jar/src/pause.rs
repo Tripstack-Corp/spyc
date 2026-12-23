@@ -146,16 +146,18 @@ pub fn at_in(vars: &Vars, name: &'static str) {
     let Some(dir) = crate::knobs::var_os(vars.dir) else {
         return;
     };
+    let fifo = std::path::Path::new(&dir).join(name);
+    if !std::fs::metadata(&fifo).is_ok_and(|m| m.file_type().is_fifo()) {
+        return;
+    }
     {
+        // Only a stop counts: a test may make the FIFO once the point has
+        // been passed, for the next time.
         let mut passed = PASSED.lock().unwrap_or_else(PoisonError::into_inner);
         if passed.contains(&name) {
             return;
         }
         passed.push(name);
-    }
-    let fifo = std::path::Path::new(&dir).join(name);
-    if !std::fs::metadata(&fifo).is_ok_and(|m| m.file_type().is_fifo()) {
-        return;
     }
     if let Ok(mut test) = std::fs::File::open(&fifo) {
         use std::io::Read;

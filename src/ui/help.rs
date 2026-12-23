@@ -323,7 +323,7 @@ const SECTIONS: &[Section] = &[
             ("^a C", "new pane tab (prompt for command + cwd)"),
             (
                 "^a K  ^a x",
-                "close active pane tab (confirms if its child is still running; an [exited ?] tab closes with no question, though its program may still run)",
+                "close active pane tab, ending its program (confirms if that still runs, or may: [exited ?])",
             ),
             ("^a 1..9", "switch to tab N"),
             ("^a ^a", "jump to last-active tab"),

@@ -14,9 +14,10 @@ mod checks {
 
     /// Where the waits on a jar are: directories are read whole, test files
     /// and the test jar (`fake.rs`, `test_dir.rs`) left out.
-    const SOURCES: [&str; 10] = [
+    const SOURCES: [&str; 12] = [
         "src/pane/jar",
         "src/app/pane_starts.rs",
+        "src/app/pane_starts/in_flight.rs",
         "src/app/capture_starts.rs",
         "src/app/capture_starts/at_quit.rs",
         "src/app/jar_upgrades.rs",
@@ -24,6 +25,7 @@ mod checks {
         "src/app/jarless.rs",
         "src/app/jar_info.rs",
         "src/app/jarred_tasks.rs",
+        "src/app/pager_handler/pager_action.rs",
         "crates/spyc-jar/src/client.rs",
     ];
 
@@ -40,7 +42,7 @@ mod checks {
     ];
 
     /// The rest, by file and name, with what running out costs.
-    const SHORTER: [(&str, &str, &str); 41] = [
+    const SHORTER: [(&str, &str, &str); 46] = [
         (
             "src/pane/jar/attach.rs",
             "TERM_GRACE",
@@ -57,9 +59,19 @@ mod checks {
             "how often a takeover looks at the jar, not a wait",
         ),
         (
+            "src/pane/jar/described.rs",
+            "ASK_WAIT",
+            "a take-back's ask who owns its jar: running out is no answer, and the jar is asked again",
+        ),
+        (
             "src/pane/jar/link.rs",
             "ANSWER_DUE",
             "how long a jar is silent after a ping before its tab says so: it decides that label, which says only that, never the connection, and the jar's next frame clears it",
+        ),
+        (
+            "src/pane/jar/link.rs",
+            "GOING_WAIT",
+            "how long a jar whose connection ended with its files gone is given for its process to go too: running out reads that it runs, which its process says, and takes the tab back, which finds it gone if it goes later",
         ),
         (
             "src/pane/jar/link.rs",
@@ -75,6 +87,11 @@ mod checks {
             "src/pane/jar/link/input.rs",
             "INBOX_POLL",
             "how often input the jar refused, its inbox full, looks for room there again, not a wait: the jar's answer decides, and the wait ends when the connection does",
+        ),
+        (
+            "src/pane/jar/quit_ended.rs",
+            "REAP_WAIT",
+            "a restore's wait for a jar to say how its ended program ended: running out takes the jar back, and the tab shows the exit once it comes",
         ),
         (
             "src/pane/jar/mod.rs",
@@ -151,6 +168,16 @@ mod checks {
             "src/pane/jar/shutdown.rs",
             "SHUTDOWN_WAIT",
             "a session's spyc quitting, not a wait on a jar: running out says it hasn't ended, and nothing is lost",
+        ),
+        (
+            "src/pane/jar/session.rs",
+            "FORGET_WAIT",
+            "a shutdown's wait for another session's start, not a jar: running out leaves the ended session's token for the sweep",
+        ),
+        (
+            "src/pane/jar/session/own_link.rs",
+            "LINK_RETRY",
+            "how long spyc leaves its own jar between tries to link to it, not a wait: the tries end when nothing says the jar runs",
         ),
         (
             "src/pane/jar/shutdown.rs",
@@ -435,7 +462,8 @@ mod checks {
     }
 
     /// The calls that wait on a pane's end, its jar's included.
-    const ENDS: [&str; 4] = [
+    const ENDS: [&str; 5] = [
+        "end_off_loop",
         "shutdown",
         "shutdown_detached",
         "shutdown_or_leave",

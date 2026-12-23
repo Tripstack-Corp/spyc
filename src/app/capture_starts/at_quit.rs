@@ -16,7 +16,6 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::pane::jar::Lost;
 use crate::pane::pty_host::{ProgramEnd, PtyHost};
 
 use super::{App, CaptureStart, END_WAIT};
@@ -94,6 +93,34 @@ impl App {
         ends
     }
 
+    /// [`Self::end_closed_tabs_starts`], for the captures closed while their
+    /// jars started.
+    pub(in crate::app) fn end_closed_captures_starts(&mut self, leaving: &str) {
+        let mut open = Vec::new();
+        let mut said = false;
+        loop {
+            let waited_on: Vec<u64> = (self.runtime.background_tasks.tasks.iter())
+                .filter_map(|t| t.jar_start)
+                .chain((self.runtime.pending_capture.as_ref()).and_then(|c| c.jar_start))
+                .collect();
+            for start in self.runtime.capture_starts.drain() {
+                if waited_on.contains(&start.id) {
+                    open.push(start);
+                } else if let Ok(host) = start.host {
+                    self.end_capture(host);
+                }
+            }
+            if self.runtime.capture_starts.awaited() <= waited_on.len().saturating_sub(open.len()) {
+                break;
+            }
+            if !std::mem::replace(&mut said, true) {
+                self.say_it_waits(leaving, "a closed capture still starting, to end it");
+            }
+            self.runtime.capture_starts.wait_for_one();
+        }
+        self.runtime.capture_starts.put_back(open);
+    }
+
     /// The capture or task that waits on the start `id`, as a line names it.
     fn starting_name(&self, id: u64) -> String {
         let runtime = &self.runtime;
@@ -107,7 +134,7 @@ impl App {
         };
         capture
             .or_else(task)
-            .unwrap_or_else(|| "a closed capture".to_string())
+            .unwrap_or_else(|| super::A_CLOSED_CAPTURE.to_string())
     }
 
     /// Take the tasks whose jars are `gone` out of this session's file.
@@ -143,11 +170,8 @@ impl EndedAtQuit {
         let ran = !host.closed;
         let waits = super::super::run::says_it_waits(&what, host);
         host.shutdown_or_leave(END_WAIT, waits);
+        let may_run = host.may_run_on();
         let end = host.exit_status.as_ref().map(ProgramEnd::of);
-        let may_run = matches!(
-            end,
-            None | Some(ProgramEnd::Lost(Lost::Held | Lost::Unreached))
-        );
         Self {
             what,
             how: end.map_or_else(|| "no exit came".to_string(), |e| e.to_string()),
@@ -162,7 +186,7 @@ impl EndedAtQuit {
 
 /// A command as the event log and the terminal name it, no assignment's
 /// value shown.
-fn shown(cmd: &str) -> String {
+pub(in crate::app) fn shown(cmd: &str) -> String {
     spyc_jar::clean::shown_name(&crate::shell::assignments::without_values(cmd))
 }
 
@@ -170,6 +194,6 @@ fn task_name(id: u32, shown: &str) -> String {
     format!("task #{id} ({shown})")
 }
 
-fn capture_name(shown: &str) -> String {
+pub(in crate::app) fn capture_name(shown: &str) -> String {
     format!("the capture ({shown})")
 }

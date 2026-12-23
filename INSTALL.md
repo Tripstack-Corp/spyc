@@ -101,6 +101,14 @@ cargo install spyc
 
 The pre-built binaries above are faster if you'd rather not compile.
 
+**A crash the pre-built binaries don't have.** If a path in your git
+configuration names a user, such as `~alex/gitconfig`, a spyc built by
+`cargo install` can crash on Linux when it reads several repositories at once:
+most likely on a musl distribution such as Alpine, or with many submodules
+([#1456](https://github.com/Tripstack-Corp/spyc/issues/1456)). The fix comes
+with the next release of gix, the library spyc reads git with. Until then, use
+a pre-built binary, or write the path with `~/` or in full.
+
 ### Build from source
 
 To compile spyc yourself — to hack on it or run unreleased changes —

@@ -8,7 +8,9 @@
 //! request says so rather than nothing. It drops the changes there were when it
 //! was asked and keeps an archive changed since (`app::archive::kept`). It saves the
 //! session and quits, ending its tabs. Its jar keeps the exit a while for an
-//! owner, so the wait is for the exit, not for the jar.
+//! owner, so the wait is for the exit, not for the jar. The wait is for that
+//! spyc, known by its pid and start, and that jar, by its pid: a session that
+//! takes the name meanwhile is left alone, its token too (#2491).
 //!
 //! Like `spyc attach`, it refuses to run inside spyc (a pane, or anything a
 //! spyc or a pane's program started), by the same check
@@ -57,6 +59,7 @@ pub fn run(name: Option<&str>, yes: bool) -> anyhow::Result<()> {
     };
     let pid = program_pid(&chosen.socket)
         .with_context(|| format!("{}'s jar names no spyc", chosen.name))?;
+    let asked = Asked::at(&chosen.socket, pid);
     let tabs = tabs_of(pid);
     let token = super::session::token_of(&chosen.socket)
         .with_context(|| format!("no token kept for {}", chosen.name))?;
@@ -75,16 +78,20 @@ pub fn run(name: Option<&str>, yes: bool) -> anyhow::Result<()> {
     }
     crate::mcp::ask_shutdown(pid, &token, unwritten.named())
         .with_context(|| format!("shut down {}", chosen.name))?;
+    crate::pause::at("shutdown.asked");
     let until = Instant::now() + SHUTDOWN_WAIT;
-    while socket_state(&chosen.socket) == SocketState::Live && !ended(&chosen.socket) {
-        anyhow::ensure!(
-            Instant::now() < until,
-            "{}'s spyc (pid {pid}) hasn't ended",
-            chosen.name
-        );
+    while !asked.spyc_gone() || asked.jar_awaits_the_exit(&chosen.socket) {
+        if Instant::now() >= until {
+            anyhow::ensure!(
+                asked.spyc_gone(),
+                "{}'s spyc (pid {pid}) hasn't ended",
+                chosen.name
+            );
+            break;
+        }
         std::thread::sleep(SHUTDOWN_POLL);
     }
-    super::session::forget_token(&chosen.socket);
+    super::session::forget_this_token(&chosen.socket, &token);
     eprintln!("spyc: {} has shut down", chosen.name);
     if !unwritten.named().is_empty() {
         eprint!(
@@ -150,6 +157,52 @@ fn listed(archives: &[UnwrittenArchive]) -> String {
         .map(|archive| format!("  {}", spyc_jar::clean::seen(&archive.path)))
         .collect();
     lines.join("\n") + "\n"
+}
+
+/// The session a shutdown asked to end: its spyc, and the pid of the jar that
+/// runs it, as they were before it was asked.
+struct Asked {
+    spyc: u32,
+    was: crate::proc_group::Read,
+    jar: Option<u32>,
+}
+
+impl Asked {
+    fn at(socket: &Path, spyc: i32) -> Self {
+        let spyc = u32::try_from(spyc).unwrap_or_default();
+        Self {
+            spyc,
+            was: crate::proc_group::read_of(spyc),
+            jar: held_by(socket),
+        }
+    }
+
+    /// Whether its spyc has ended: no process at its pid, or a later one.
+    fn spyc_gone(&self) -> bool {
+        use crate::proc_group::{Saved, Start};
+        let started = match self.was.start {
+            Start::Gone => return true,
+            Start::At(secs) => Some(secs),
+            Start::Unreadable => None,
+        };
+        matches!(
+            crate::proc_group::saved_spyc(self.spyc, started, self.was.exact),
+            Saved::Gone | Saved::NotOurs
+        )
+    }
+
+    /// Whether its jar still holds the name and hasn't its spyc's exit yet.
+    fn jar_awaits_the_exit(&self, socket: &Path) -> bool {
+        self.jar.is_some() && held_by(socket) == self.jar && !ended(socket)
+    }
+}
+
+/// The pid of the jar that holds the lock at `socket`.
+fn held_by(socket: &Path) -> Option<u32> {
+    match spyc_jar::lock::holder(socket) {
+        spyc_jar::lock::Holder::Held(pid) => Some(pid),
+        _ => None,
+    }
 }
 
 /// Say what ends with `session` and ask: no unless the answer starts with `y`.
@@ -251,6 +304,44 @@ mod tests {
             socket: "/run/spyc/sessions/CORIANDER_CLOVE.sock".into(),
             client,
         }
+    }
+
+    /// #2491: the jar at the name is awaited only while it is the one that
+    /// was there when the session was asked.
+    #[test]
+    fn only_the_jar_that_was_asked_is_awaited() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("CORIANDER_CLOVE.sock");
+        let _jar = super::super::client_rule_tests::HeldLock::of(&socket);
+        let asked = Asked::at(&socket, 1);
+        assert!(
+            asked.jar_awaits_the_exit(&socket),
+            "the session's own jar, with no exit to say, wasn't awaited"
+        );
+        let before = Asked {
+            jar: Some(std::process::id()),
+            ..asked
+        };
+        assert!(
+            !before.jar_awaits_the_exit(&socket),
+            "a later session's jar was awaited"
+        );
+    }
+
+    /// A spyc that runs hasn't shut down, though nothing is left of its jar's
+    /// files; a pid with a later process has.
+    #[test]
+    fn a_shutdown_judges_the_spyc_by_its_pid_and_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("CORIANDER_CLOVE.sock");
+        let own = i32::try_from(std::process::id()).unwrap();
+        let mut asked = Asked::at(&socket, own);
+        assert!(!asked.spyc_gone(), "a running spyc was said to have ended");
+        asked.was = crate::proc_group::Read {
+            start: crate::proc_group::Start::At(1),
+            exact: crate::proc_group::Exact::NONE,
+        };
+        assert!(asked.spyc_gone(), "a later process at its pid was awaited");
     }
 
     fn answer(text: &str) -> bool {

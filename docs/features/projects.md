@@ -49,9 +49,9 @@ file name becomes the project's name
 an open project is anchored at is that project's, so `Space n` onto it goes
 there instead, and says so when it is the one you're in. **`Space x`** closes
 the project in view and takes you to the one you were in last, else a
-neighbour. While a tab or an editor in it still runs it asks first, since
-closing ends them; its agents' scope claims go, and an agent waiting on one is
-answered. The project is kept as it was, tabs and all, for `Space j` to
+neighbour. While a tab or an editor in it still runs, or an `[exited ?]` tab's
+program may, it asks first, since closing ends them; its agents' scope
+claims go, and an agent waiting on one is answered. The project is kept as it was, tabs and all, for `Space j` to
 reopen. The only project open isn't closed this way (`:q` quits), and
 from inside an editor it says to quit the editor first, since closing would
 end it.
@@ -189,7 +189,10 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   re-saves the session ~2s after any change (new tab, `cd`, split
   resize, …), so a hard
   kill (`SIGKILL`, crash, power cut, laptop sleep) loses at most that couple of
-  seconds rather than everything since launch. It only writes when
+  seconds rather than everything since launch. A tab that starts or that
+  `^a R` restarts is saved as soon as its program runs, and if spyc crashes
+  before that, `spyc -r` still brings the restarted program back. It only
+  writes when
   something actually changed, so an idle spyc does no disk work.
 - **Auto-save** — on quit, spyc saves column `a`'s directory, all pane
   tabs (command, label, directory: a shell tab's where its shell is, an
@@ -223,12 +226,13 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   directory has gone (a worktree removed after its merge, say), or whose
   home another project of the session already has, stays shut: the rest
   open as a copy, with their own file, and the session they came from
-  keeps every project. Once the directory is back, `spyc -r` opens that
-  project, even while the copy runs; the tabs the copy runs in jars stay
-  with it, except one you have restarted there, which starts again. If that
-  was the project you were in, you land in the first that opened. A project
-  out of view that was inside an archive comes back beside it, cursor on
-  it, one `Enter` from where it was.
+  keeps the project that stayed shut. Once the directory is back, `spyc -r`
+  opens that project, even while the copy runs; the tabs the copy runs in
+  jars are the copy's from then on, saved in its file and no longer in the
+  session's, so one you start again there isn't started a second time. If
+  that was the project you were in, you land in the first that opened. A
+  project out of view that was inside an archive comes back beside it, cursor
+  on it, one `Enter` from where it was.
 - **Tabs that can't come back** — an unsupported Codex tab is left unopened
   while the other tabs resume, and its command and conversation stay saved
   for next time. Session info (`Space s`, or `^a Space s` from a pane) lists
@@ -405,7 +409,10 @@ one of its own panes; `spyc attach --force` attaches anyway. Your tabs reach the
 of the terminal attached now: after you attach from a new SSH login, an agent's `git push`
 uses that login's agent, though the program started under another. A tab spyc can't give its
 own way to the agent, as where the path would be too long for a socket's, gets a flash saying
-why and uses the agent spyc started with. Notifications and copies
+why and uses the agent spyc started with. spyc draws for the terminal attached now as well:
+images in the protocol it has, its [colour depth](../config/colour-depth.md), and titles,
+notifications and copies passed through tmux when, and only when, you attach from inside tmux.
+Notifications and copies
 (`yf`, `yd`, `yp`) go to the terminal attached now, as `[notify] desktop_via` and `[clipboard] via`
 route them: through it over SSH, and with none attached, to this machine's notifier.
 
@@ -424,8 +431,10 @@ to detach; spyc says which one doesn't.
 A session's spyc starting in its jar (as `^d` or `:upgrade` hands the session over) waits for
 that jar to answer for as long as the jar runs. After 20 s with no answer it says so on the
 terminal, naming the jar and its pid, and that `^C` stops waiting. `^C`, or a terminate signal,
-stops the wait: spyc says the jar still runs and that `spyc attach NAME` reaches it, and exits
-having started nothing, the jar left as it was.
+stops the wait: spyc says the jar still runs, or that it can't tell, and that `spyc attach NAME`
+reaches it, and exits having started nothing, the jar left as it was. When the jar answers but won't
+take its spyc, or another session has the name by then, spyc says so and exits having started
+nothing. Your tabs run on, and `spyc -r` brings the saved session back.
 
 `:upgrade` moves the session to a spyc you've installed since this one started (`make install`,
 or a package update), and says so when there's none. In a session that runs in its own jar,
@@ -486,7 +495,8 @@ the rest.
 `!` command. Each program is asked to end, then killed if it hasn't after a moment, and one still
 starting is waited for and ended too, which spyc says on the terminal. The programs of a `!` command
 that joins several (`make && ./run`) aren't asked when your shell is bash or zsh: they are killed
-after that moment. While something would end, their
+after that moment. The program of a tab closed just before is waited for the same way, by `^d` and
+`:upgrade` too, and spyc names one it couldn't see end. While something would end, their
 warning says that `^d` detaches and keeps everything running, when it would. `spyc shutdown` does the same
 from outside the session, attached or not: it picks the session as `spyc attach` does, lists
 the tabs and tasks that end with it and the archives whose unwritten changes it would drop, and asks

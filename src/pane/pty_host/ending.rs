@@ -17,7 +17,9 @@ use std::time::{Duration, Instant};
 
 use spyc_jar::proto::JarSignal;
 
-use super::PtyHost;
+use super::reap::END_GRACE;
+use super::{ProgramEnd, PtyHost};
+use crate::pane::jar::Lost;
 
 /// While it lives, the reader of a host whose output nobody takes reads on.
 /// It goes once the program has ended: a job the program left on its terminal
@@ -72,6 +74,38 @@ impl PtyHost {
     /// wait has a limit already.
     pub fn shutdown_or_leave(&mut self, grace: Duration, on_linger: impl FnOnce()) {
         self.end(grace, Some(KILLED_WAIT), on_linger);
+    }
+
+    /// [`Self::shutdown_or_leave`] for `pane::closes`: whether its program
+    /// ran and no end of it was seen, or `None` when a restart holds its jar's
+    /// connection, which ends the program itself. One that let go of its
+    /// terminal has a jar's grace.
+    pub fn end_unless_restarted(&mut self, grace: Duration) -> Option<bool> {
+        if self.handed_to_restart() {
+            self.closed = true;
+            return None;
+        }
+        // A look at spyc's own program would take its exit, and its group is
+        // then signalled no more; a jar's exit is only read.
+        let ran = if let Some(jar) = &self.jar {
+            !jar.severed() && matches!(self.child.try_wait(), Ok(None))
+        } else if self.closed {
+            self.outlived_its_terminal()
+        } else {
+            self.child.process_id().is_some()
+        };
+        let grace = if self.closed { END_GRACE } else { grace };
+        self.shutdown_or_leave(grace, || {});
+        Some(ran && self.may_run_on())
+    }
+
+    /// Whether the program of a host that was ended may run on: no exit came,
+    /// or its jar let spyc go or can't be reached.
+    pub fn may_run_on(&mut self) -> bool {
+        match self.exit_status.as_ref().map(ProgramEnd::of) {
+            Some(end) => matches!(end, ProgramEnd::Lost(Lost::Held | Lost::Unreached)),
+            None => self.jar.is_some() || self.outlived_its_terminal(),
+        }
     }
 
     fn end(&mut self, grace: Duration, killed_wait: Option<Duration>, on_linger: impl FnOnce()) {
@@ -156,7 +190,7 @@ impl PtyHost {
     /// and only a look that finds it running says so, since once its exit is
     /// taken its pid may be another process's. A jarred program's end is its
     /// jar's to give, and a stand-in has no pid.
-    pub(super) fn outlived_its_terminal(&mut self) -> bool {
+    pub(in crate::pane) fn outlived_its_terminal(&mut self) -> bool {
         if self.exit_status.is_some() {
             return false;
         }

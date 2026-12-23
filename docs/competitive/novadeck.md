@@ -76,12 +76,12 @@ a detach; no tool that types into a pane; and no headless run on the user's
 login.
 
 **Take, don't chase.** Worth taking:
-- **Answering from the board** (not filed; it would build on #2424's board and
+- **Answering from the board** (#2442, building on #2424's board and
   #2425's reasons): a permission, a plan or a
   question answered from the list, which spyc would do as the user's own input,
   with novadeck's rule that what is typed must match what the hook said is
   asked.
-- **Who is on this file**: spyc's file view could mark a file an agent has
+- **Who is on this file** (#2443): spyc's file view could mark a file an agent has
   claimed (`register_scope`) or is changing, and flag two agents on one file
   before they collide.
 - **novadeck's messaging rules**, if spyc ever lets agents talk: never as the

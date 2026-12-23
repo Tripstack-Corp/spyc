@@ -26,22 +26,31 @@
 //! owned and its program running, its host not yet landed on the loop
 //! (#2230); `tab.jar-started`, a tab's start (not a take-back) with its
 //! jar owned and its program running, its pane not yet landed on the loop;
+//! `jar-marked`, a start marked and its jar not yet started, and
+//! `jar-spawned`, its jar started and not yet answered (#2541);
 //! and `restore.asking`, the `-r` picker with its sessions read, before it
 //! asks their jars, `restore.read`, a restore with its session read, before
 //! it acts on it, and `restore.saved`, one that left some of its session
-//! with its copy saved, before it gives its claim up (#1882);
+//! with its copy saved, before it takes what it has out of that session's
+//! record (#2481) and gives its claim up (#1882);
 //! `archive.written`, an archive's write run and its outcome not yet landed,
 //! `archive.read-back`, that archive about to be read again, the changed
 //! copies held aside, and `archive.extracted`, that archive read again and the
 //! mount it makes not yet recorded, all on their worker (#2545, #2562);
 //! `archive.restored`, the changes held aside put back in that mount and not
-//! yet in the list beside it; and
+//! yet in the list beside it;
+//! `shutdown.asked`, `spyc shutdown` with its session's spyc having said it
+//! will end, before it looks whether it has (#2491), and `attach.ended`,
+//! `spyc attach` with its attach over, before it looks whether the session
+//! ended;
 //! `autosave.writing`, the first autosave's worker about to write once the
-//! test has made the point's FIFO ([`at_once_made`]). They are the jar's mechanism (`spyc_jar::pause`),
-//! asked for by spyc's own variables: spyc stops at a point named in
-//! `SPYC_PAUSE` (comma-separated), once per process, when the test has made
-//! a FIFO named after it in `SPYC_PAUSE_DIR`, until the test writes it a
-//! byte, or every copy of the test's end has closed.
+//! test has made the point's FIFO ([`at_once_made`]), and `session.writing`,
+//! any other save of a session about to write, on the thread that syncs it,
+//! once the test has made its FIFO (#2549). They are the jar's mechanism
+//! (`spyc_jar::pause`), asked for by spyc's own variables: spyc stops at a
+//! point named in `SPYC_PAUSE` (comma-separated), once per process, when the
+//! test has made a FIFO named after it in `SPYC_PAUSE_DIR`, until the test
+//! writes it a byte, or every copy of the test's end has closed.
 //! No clock ends the pause. spyc passes neither variable on to anything it
 //! starts but the spyc it runs in a session's jar, which it hands every knob
 //! (`spyc_jar::knobs::spyc_args`). A release build holds no pause point.

@@ -82,6 +82,15 @@ struct Terminal {
     /// It answers on time, but spyc is stopped (`SIGSTOP`) from the probe's
     /// questions until `late` has passed.
     stall: bool,
+    inside: Inside,
+}
+
+/// What spyc is in, on the terminal.
+#[derive(Clone, Copy)]
+enum Inside {
+    Nothing,
+    /// A tmux, which passes the probe on to the terminal.
+    Tmux,
 }
 
 /// How a terminal writes a DCS or APC answer, so how spyc's reads split it.
@@ -94,6 +103,8 @@ enum Split {
     /// Its `ESC`, then its start and body, then the `ESC` and the `\` of its
     /// end, `gap` apart: a busy machine's pause between a reply's reads.
     Parts(Duration),
+    /// Its first bytes, that many, then the rest, `gap` later.
+    Cut(usize, Duration),
 }
 
 impl Split {
@@ -101,6 +112,10 @@ impl Split {
         match self {
             Self::Whole => vec![answer],
             Self::Bytes => answer.chunks(1).collect(),
+            Self::Cut(at, _) => {
+                let (start, rest) = answer.split_at(at.min(answer.len()));
+                vec![start, rest]
+            }
             Self::Parts(_) => {
                 let end = answer.len() - 2;
                 vec![
@@ -115,7 +130,7 @@ impl Split {
 
     const fn gap(self) -> Duration {
         match self {
-            Self::Parts(gap) => gap,
+            Self::Parts(gap) | Self::Cut(_, gap) => gap,
             Self::Whole | Self::Bytes => Duration::from_millis(10),
         }
     }
@@ -192,6 +207,12 @@ impl Spyc {
         cmd.env("PATH", "/usr/bin:/bin");
         cmd.env("SHELL", "/bin/sh");
         cmd.env("TERM", "xterm-256color");
+        let in_tmux = matches!(terminal.inside, Inside::Tmux);
+        if in_tmux {
+            cmd.env("TERM", "tmux-256color");
+            cmd.env("TERM_PROGRAM", "tmux");
+            cmd.env("TMUX", root.join("no-tmux.sock"));
+        }
         cmd.env("SPYC_KEY_TRACE", "1");
         if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
             cmd.env("LLVM_PROFILE_FILE", profile);
@@ -216,7 +237,12 @@ impl Spyc {
                     if n == 0 {
                         break;
                     }
-                    seen.extend_from_slice(&buf[..n]);
+                    for &b in &buf[..n] {
+                        // A tmux passes on an `ESC` that spyc wrote twice.
+                        if !(in_tmux && b == 0x1b && seen.last() == Some(&b)) {
+                            seen.push(b);
+                        }
+                    }
                     // Before the probe, its first query (the kitty graphics
                     // one, else the cell size) unseen: answered at once.
                     let probe_at = [KITTY_QUERY, b"\x1b[16t".as_slice()]
@@ -382,6 +408,7 @@ const ON_TIME: Terminal = Terminal {
     late: Duration::ZERO,
     split: Split::Whole,
     stall: false,
+    inside: Inside::Nothing,
 };
 
 /// With no reply due, a string's start that came in one write with keys that
@@ -433,6 +460,7 @@ fn a_late_reply_types_no_keys() {
             late: Duration::from_millis(2500),
             split: Split::Whole,
             stall: false,
+            inside: Inside::Nothing,
         },
     );
     only_the_typed_key(&spyc.keys_after_the_late_answers());
@@ -450,6 +478,7 @@ fn a_late_kitty_graphics_reply_types_no_keys() {
             late: Duration::from_millis(2100),
             split: Split::Whole,
             stall: false,
+            inside: Inside::Nothing,
         },
     );
     only_the_typed_key(&spyc.keys_after_the_late_answers());
@@ -468,6 +497,7 @@ fn a_late_reply_split_across_reads_types_no_keys() {
             late: Duration::from_millis(2100),
             split: Split::Bytes,
             stall: false,
+            inside: Inside::Nothing,
         },
     );
     only_the_typed_key(&spyc.keys_after_the_late_answers());
@@ -487,9 +517,36 @@ fn a_late_reply_whose_parts_come_far_apart_types_no_keys() {
             late: Duration::from_millis(2100),
             split: Split::Parts(Duration::from_millis(450)),
             stall: false,
+            inside: Inside::Nothing,
         },
     );
     only_the_typed_key(&spyc.keys_after_the_late_answers());
+}
+
+/// The kitty graphics answer, 2.1 s late, to a spyc in a tmux that passed the
+/// question on: cut after its start, in its body and before its end, the rest
+/// 450 ms later. Before its end, tmux hands the `ESC` on with the `\`.
+#[test]
+fn a_late_reply_cut_in_two_types_no_keys_in_a_tmux() {
+    std::thread::scope(|s| {
+        for at in [2, 3, 7, 10] {
+            s.spawn(move || {
+                let (_dir, root) = scratch();
+                let spyc = Spyc::start(
+                    &root,
+                    Terminal {
+                        kitty: true,
+                        dcs: false,
+                        late: Duration::from_millis(2100),
+                        split: Split::Cut(at, Duration::from_millis(450)),
+                        stall: false,
+                        inside: Inside::Tmux,
+                    },
+                );
+                only_the_typed_key(&spyc.keys_after_the_late_answers());
+            });
+        }
+    });
 }
 
 /// The answers on time, but spyc stopped from the moment it asks until 2.5 s
@@ -505,6 +562,7 @@ fn a_reply_that_waits_for_a_stalled_spyc_types_no_keys() {
             late: Duration::from_millis(2500),
             split: Split::Whole,
             stall: true,
+            inside: Inside::Nothing,
         },
     );
     only_the_typed_key(&spyc.keys_after_the_late_answers());
@@ -522,6 +580,7 @@ fn a_reply_without_kitty_that_waits_for_a_stalled_spyc_types_no_keys() {
             late: Duration::from_millis(2500),
             split: Split::Whole,
             stall: true,
+            inside: Inside::Nothing,
         },
     );
     only_the_typed_key(&spyc.keys_after_the_late_answers());

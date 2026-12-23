@@ -136,7 +136,9 @@ fn the_moved_session_holds_the_project_its_claims_and_its_agents_reports() {
         let (mine, theirs) = (claim_owner(app, x), claim_owner(app, y));
         claim(app, 1, mine, "src/x.rs");
         claim(app, 2, theirs, "src/y.rs");
+        app.state.session_id = Some(77);
         let manifest = app.moved_manifest(x, "MOVED_NAME");
+        assert_ne!(manifest.id, 77, "saved over this spyc's own file");
         assert_eq!(manifest.name, "MOVED_NAME");
         assert_eq!(manifest.pid, None, "a running spyc's session isn't taken");
         let [project] = manifest.projects.as_slice() else {

@@ -32,8 +32,11 @@
 //! has for its address, is refused, so `spyc attach NAME` means one.
 
 mod adopted_name;
+mod argv;
 mod unjarred;
 mod unwritten;
+pub(super) use argv::handover_argv;
+use argv::{HANDED_OVER_BY, HANDED_OVER_SESSION};
 pub use unwritten::Leaving;
 
 use anyhow::Context;
@@ -106,6 +109,8 @@ const NAME_TRIES: u8 = 8;
 mod upgrade;
 pub use upgrade::BinaryStamp;
 pub(super) use upgrade::cmd_upgrade;
+use upgrade::next_image;
+#[cfg(test)]
 use upgrade::upgrade_args;
 
 impl App {
@@ -535,7 +540,6 @@ impl App {
     /// fails.
     pub fn hand_over(&mut self, handover: &Handover) -> anyhow::Result<()> {
         use std::os::unix::process::CommandExt;
-        self.close_event_log();
         let Handover {
             name,
             in_place,
@@ -547,17 +551,23 @@ impl App {
         } else {
             Point::DetachReleased
         };
+        let leaving = if *in_place {
+            self.flush_events();
+            "upgrade"
+        } else {
+            // The spyc in the session's jar writes the log from here.
+            self.close_event_log();
+            "detach"
+        };
         self.release_jars(saved.clone(), released);
+        // Every thread but this one ends with the `exec` or the exit below.
+        self.end_closed_starts(leaving);
+        self.see_closes_out(leaving);
+        self.close_event_log();
         if *in_place {
             // Between spycs: this image's MCP socket gone, the next's not yet bound.
             crate::pause::at("upgrade.exec");
-            let err = std::process::Command::new(exe)
-                .args(upgrade_args(spyc_jar::knobs::args_os().into_iter().skip(1)))
-                .env(
-                    crate::stderr_capture::UPGRADED_IN_PLACE,
-                    std::process::id().to_string(),
-                )
-                .exec();
+            let err = next_image(exe).exec();
             return Err(err).with_context(|| {
                 format!(
                     "run {}; {name}'s tabs run on in their jars: `spyc -r` takes them back",
@@ -945,14 +955,6 @@ impl App {
     }
 }
 
-/// The flag that tells the spyc a `^d` or a `:detach` starts in a session's
-/// own jar which spyc it takes the session from
-/// (`pane::jar::take::took_over_from`).
-pub const HANDED_OVER_BY: &str = "--handed-over-by";
-
-/// The flag that tells that spyc the id of the save it restores.
-pub const HANDED_OVER_SESSION: &str = "--handed-over-session";
-
 /// What a quit, `spyc shutdown` or an MCP call that changes the session is
 /// told while the jar a `^d` or a `:detach` hands a session to starts.
 pub(super) const MID_HANDOVER: &str = "a session is moving into its own jar: ask again once it has";
@@ -972,20 +974,6 @@ fn own_session_save(
         .filter(|m| handed.map_or(m.name == name || m.name == address, |id| m.id == id))
         .filter(|m| !running(m))
         .max_by_key(|m| m.epoch_secs)
-}
-
-/// The command line of the spyc a `^d` or a `:detach` starts in a session's
-/// own jar: the binary installed, handed a debug build's knobs
-/// (`spyc_jar::knobs`), told this spyc's pid, whose jars it waits for, and
-/// the id of the save it restores when there is one.
-pub(super) fn handover_argv(exe: &std::path::Path, saved: Option<u64>) -> Vec<String> {
-    let mut argv = vec![exe.display().to_string()];
-    argv.extend(spyc_jar::knobs::spyc_args());
-    argv.extend([HANDED_OVER_BY.to_string(), std::process::id().to_string()]);
-    if let Some(saved) = saved {
-        argv.extend([HANDED_OVER_SESSION.to_string(), saved.to_string()]);
-    }
-    argv
 }
 
 /// What a `^d` that stays says.

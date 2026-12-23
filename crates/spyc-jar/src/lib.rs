@@ -38,7 +38,8 @@
 //!   answers kept a number; [`spawn`]: a child started with only the
 //!   descriptors it's handed (#1614).
 //!
-//! `tests/wire_v1.rs` pins version 1's bytes; the `jar_frame`,
+//! `tests/wire_v1.rs` pins version 1's bytes and `tests/v1_numbers.rs` its
+//! numbers; the `jar_frame`,
 //! `jar_handover`, `jar_start` and `jar_handover_lines` fuzz targets hammer
 //! every parser a jar has, and the encoders back to the same bytes.
 

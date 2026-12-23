@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use super::{JarProcess, Place, Watch, held};
+use crate::pane::earlier::Earlier;
 
 /// The jar for the tab `tab`, for a worker: the store's check of the first
 /// jar may still be running. In `place`, or this user's when `None`, and an
@@ -30,6 +31,7 @@ fn spec_in(place: Place, tab: &str, restoring: Option<&crate::state::sessions::S
         adopt: None,
         adopt_process: None,
         retake: false,
+        after_quit: None,
         replay_from: None,
         exit_linger: None,
         watch: None,
@@ -56,6 +58,11 @@ pub struct Spec {
     /// A live tab's whose jar ended its lease: its jar is taken back, or the
     /// tab ends, its program never started afresh.
     pub retake: bool,
+    /// A session's restore: a jar it finds whose program a quit's signal
+    /// ended goes, and the tab starts again (#2480), once what the program its
+    /// save names, this one, left has ended too. Any other take-back, such as
+    /// an orphan's (#2131), shows how its program ended.
+    pub after_quit: Option<Earlier>,
     /// A lapsed capture's or task's (C6): the jar offset its host had read
     /// to, from which the replay starts rather than at the jar's oldest
     /// byte, so what it already shows isn't shown twice.
@@ -99,6 +106,14 @@ impl Spec {
         self.adopt = Some(socket);
         self.adopt_process = process;
         self.retake = true;
+        self
+    }
+
+    /// This spec for a session's restore, `saved` its tab's program as the
+    /// save says, or for any other start.
+    #[must_use]
+    pub const fn after_a_quit(mut self, saved: Option<Earlier>) -> Self {
+        self.after_quit = saved;
         self
     }
 
