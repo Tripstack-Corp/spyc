@@ -24,6 +24,7 @@ use super::pane_starts::place_while;
 use super::{App, Wake};
 
 pub(super) mod at_quit;
+mod cancel;
 mod left;
 
 /// A capture's host, started in a jar on a worker, or why it wasn't.
@@ -36,6 +37,15 @@ pub(super) struct CaptureStart {
     /// The same, whose program ends with a task or capture that wants the
     /// start no more.
     left: Option<jar::LeftJar>,
+}
+
+/// The starts' ids.
+#[derive(Default)]
+pub(super) struct StartIds {
+    /// The last one given.
+    last: u64,
+    /// The signal kept for the program each start is taking back ([`cancel`]).
+    signals: std::collections::HashMap<u64, spyc_jar::proto::JarSignal>,
 }
 
 /// How long a stand-in, or a host nothing will read, has to end.
@@ -125,8 +135,8 @@ impl App {
         let size = capture_size();
         let (stand_in, watch) = jar::starting_watched("", socket.as_deref(), size);
         let stand_in = PtyHost::around_jar(stand_in, size)?;
-        self.runtime.capture_start_seq += 1;
-        let id = self.runtime.capture_start_seq;
+        self.runtime.capture_start_ids.last += 1;
+        let id = self.runtime.capture_start_ids.last;
         let results = self
             .runtime
             .capture_starts
@@ -251,6 +261,9 @@ impl App {
             self.end_capture(host);
             return;
         };
+        if let Some(signal) = runtime.capture_start_ids.signals.remove(&id) {
+            let _ = host.signal_foreground(signal);
+        }
         host.set_wake(wake);
         host.fire_wake_now();
         let stand_in = std::mem::replace(slot, host);

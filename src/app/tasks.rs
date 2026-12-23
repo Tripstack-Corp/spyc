@@ -19,6 +19,9 @@ use super::jarred_tasks::ended_words;
 use super::{App, Effect, PendingCapture, SigOk, buffer_to_lines, eof_marker_line, state};
 use spyc_jar::proto::JarSignal;
 
+mod done_counts;
+pub use done_counts::DoneCounts;
+
 /// Lifecycle state of a backgrounded shell capture.
 #[derive(Debug)]
 pub enum TaskStatus {
@@ -142,39 +145,6 @@ impl BackgroundTasks {
             }
         }
         counts
-    }
-}
-
-/// How many finished tasks ended each way: succeeded, failed (a code, a
-/// signal, or a wait that failed), or with no exit to judge by.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct DoneCounts {
-    pub succeeded: usize,
-    pub failed: usize,
-    pub unknown: usize,
-}
-
-impl DoneCounts {
-    pub const fn total(self) -> usize {
-        self.succeeded + self.failed + self.unknown
-    }
-
-    /// Each count with its verdict's glyph, `M✓K✗J?`, a count of 0 left out.
-    /// An end with no exit to judge by is counted under `?`, apart from both
-    /// others, so its glyph and number say so without colour.
-    pub fn tag(self) -> String {
-        [
-            (self.succeeded, Verdict::Succeeded),
-            (self.failed, Verdict::Failed),
-            (self.unknown, Verdict::Unknown),
-        ]
-        .into_iter()
-        .filter(|(n, _)| *n > 0)
-        .fold(String::new(), |mut tag, (n, verdict)| {
-            use std::fmt::Write as _;
-            let _ = write!(tag, "{n}{}", verdict.glyph());
-            tag
-        })
     }
 }
 
@@ -345,10 +315,15 @@ impl App {
     /// (default) or trap. Returns the human-readable result for the
     /// caller to flash in the right place (pager footer, status
     /// bar, etc.). `None` target = most-recent task.
-    pub fn interrupt_task(&self, target: Option<u32>) -> Result<String, String> {
+    /// One whose jar is still starting is cancelled
+    /// (`capture_starts::cancel`).
+    pub fn interrupt_task(&mut self, target: Option<u32>) -> Result<String, String> {
         let id = target
             .or_else(|| self.runtime.background_tasks.most_recent())
             .ok_or_else(|| "no background tasks".to_string())?;
+        if let Some(said) = self.cancel_task_start(id) {
+            return Ok(said);
+        }
         let task = self
             .runtime
             .background_tasks

@@ -86,6 +86,9 @@ mod restarted;
 #[path = "handover_faults/quit_tasks.rs"]
 mod quit_tasks;
 
+#[path = "handover_faults/cancelled_capture.rs"]
+mod cancelled_capture;
+
 #[path = "handover_faults/closed_pane.rs"]
 mod closed_pane;
 

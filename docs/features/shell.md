@@ -18,8 +18,10 @@ Three modes of running commands, each for a different use case:
   spaces or shell characters stays one word. `^C`
   interrupts; `^\` hard-kills; `^Z` sends the task to the background,
   where it keeps capturing its output (resume with `:fg` -- see
-  Background tasks). When the command ends, the pager's title and its
-  `[EOF]` line say how: `exit N`, or `signal N` when a signal ended it.
+  Background tasks). `^C` or `^\` while the command's jar is still
+  starting cancels it: it never runs. When the command ends, the pager's
+  title and its `[EOF]` line say how: `exit N`, or `signal N` when a
+  signal ended it.
   On Linux, a command run without a jar names the signal instead, as the
   system words it (`Killed`, `Segmentation fault`).
   A command in a jar can end with no exit to show: `exit unknown` when
