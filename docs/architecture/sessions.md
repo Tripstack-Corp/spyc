@@ -172,7 +172,7 @@ jar back marks it the same way: a take-back counts as a change its next
 autosave writes, though nothing the session lists changed, and a take that
 fails removes its mark. The look skips a jar
 whose mark names a spyc that still runs, judged as a saved session's spyc is
-(`sessions::another_spyc_runs`, `proc_group::saved_exactly`), so a dead
+(`sessions::another_spyc_runs`, `proc_group::saved_spyc`), so a dead
 spyc's mark names nobody and its jar is offered as before. A jar a running
 spyc's saved session lists is that spyc's, though it stopped past its lease
 and the jar says it has no owner: the look names it as held by that spyc, not

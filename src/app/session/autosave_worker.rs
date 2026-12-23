@@ -29,7 +29,10 @@ impl App {
                 .sender_awaited(self.loop_waker(Wake::Autosave));
             spawn_worker(
                 landed,
-                move || crate::state::sessions::save_session_in(&dir, &manifest).map(|()| manifest),
+                move || {
+                    crate::pause::at_once_made("autosave.writing");
+                    crate::state::sessions::save_session_in(&dir, &manifest).map(|()| manifest)
+                },
                 |why| Err(std::io::Error::other(why)),
             );
         }

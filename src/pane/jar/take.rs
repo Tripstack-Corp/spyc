@@ -342,10 +342,12 @@ fn holder_by(owner_spyc: Option<&str>, owner_pid: Option<u32>) -> Holder {
     }
 }
 
-/// Whether no process of this table has `pid`: only "no such process" is
-/// gone, never a start that can't be read.
+/// Whether no process of this table is the spyc `pid`: only "no such process",
+/// or one whose first thread has ended, is gone, never a start that can't be
+/// read. A killed spyc keeps its connection while another thread of it can't
+/// end yet, so its jar goes on naming it.
 fn gone_here(pid: u32) -> bool {
-    crate::proc_group::start_of(pid) == crate::proc_group::Start::Gone
+    crate::proc_group::start_of_spyc(pid) == crate::proc_group::Start::Gone
 }
 
 /// `answer`, as a take-back that heard the jar name a gone spyc (`gone`)
