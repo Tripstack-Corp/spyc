@@ -399,10 +399,40 @@ impl Terminal {
         );
     }
 
+    /// Ping the jar, as a terminal's client does, until what this returns
+    /// drops: from then on the terminal says nothing the jar didn't ask for.
+    fn pinging(&self) -> Pinging {
+        let on = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let (tx, pinging) = (self.tx.clone(), Arc::clone(&on));
+        let pinger = std::thread::spawn(move || {
+            let mut n = 0;
+            while pinging.load(std::sync::atomic::Ordering::Relaxed) {
+                n += 1;
+                // A jar that has gone is the test's to see.
+                let _ = tx.send(&Msg::Ping { n });
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        });
+        Pinging(on, Some(pinger))
+    }
+
     /// The terminal leaves: the jar's connection drops, as when a terminal
     /// is closed.
     fn close(self) {
         self.tx.close();
+    }
+}
+
+/// A terminal's pings, which stop as this drops ([`Terminal::pinging`]).
+struct Pinging(
+    Arc<std::sync::atomic::AtomicBool>,
+    Option<std::thread::JoinHandle<()>>,
+);
+
+impl Drop for Pinging {
+    fn drop(&mut self) {
+        self.0.store(false, std::sync::atomic::Ordering::Relaxed);
+        let _ = self.1.take().map(std::thread::JoinHandle::join);
     }
 }
 
@@ -1549,15 +1579,19 @@ fn the_event_log_says_why_a_terminal_left() {
     };
 
     let closing = Terminal::attach(&jar, (30, 100), PLAIN);
+    let pings = closing.pinging();
     // It stays past the jar's deadline, as on a loaded machine.
     std::thread::sleep(DEADLINE + Duration::from_secs(1));
     closing.wait_for("the session drawn", NAME);
     closing.close();
+    drop(pings);
     assert_eq!(next_detach(0), ", its connection closed: spyc runs on");
 
     // Drawn on, then nothing from it.
     let silent = Terminal::attach(&jar, (30, 100), PLAIN);
+    let pings = silent.pinging();
     silent.wait_for("the session drawn again", NAME);
+    drop(pings);
     assert_eq!(
         next_detach(1),
         ", silent past the jar's deadline: spyc runs on"
@@ -1565,6 +1599,7 @@ fn the_event_log_says_why_a_terminal_left() {
     assert_eq!(jar.described("owner_left").as_deref(), Some("silent"));
 
     let detached = Terminal::attach(&jar, (30, 100), PLAIN);
+    let _pings = detached.pinging();
     detached.wait_for("the session drawn a third time", NAME);
     detached.type_keys(b"\x04");
     assert_eq!(next_detach(2), ": spyc runs on");

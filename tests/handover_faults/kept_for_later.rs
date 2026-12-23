@@ -19,8 +19,8 @@
 //! jar listed by a running spyc's session.
 
 use super::detach_window::{
-    LOOKED, Stopped, crashed_plain, crashed_plain_in, hold, jars_kept_unopened_by, listed, made_elsewhere, ownerless,
-    signal, spyc_r_picks, spyc_r_row_in,
+    LOOKED, Stopped, crashed_plain, crashed_plain_in, hold, jars_kept_unopened_by, listed,
+    made_elsewhere, ownerless, signal, spyc_r_picks, spyc_r_row_in,
 };
 use super::*;
 
@@ -903,7 +903,7 @@ fn lock_held(socket: &Path) -> bool {
 }
 
 /// In `c`, `d` then `Y` until every one of `programs`, of `jars`, has
-/// ended and the jars have gone.
+/// ended and the jars have gone, their locks free.
 fn ends_every_program(world: &World, c: &Spyc, jars: &[PathBuf], programs: &[i32]) {
     ends_every_program_while(world, c, jars, programs, || ());
 }
@@ -915,7 +915,7 @@ fn ends_every_program_while(
     c: &Spyc,
     jars: &[PathBuf],
     programs: &[i32],
-    _waiting: impl FnMut(),
+    mut waiting: impl FnMut(),
 ) {
     eventually(
         "C offers the jars as no spyc's",
@@ -932,6 +932,15 @@ fn ends_every_program_while(
     eventually(
         "premise: the ended jars' sockets have gone",
         || jars.iter().all(|j| !j.exists()),
+        || c.tail(),
+    );
+    // A jar lets its lock go after its socket (#2523).
+    eventually(
+        "premise: the ended jars have let their locks go",
+        || {
+            waiting();
+            jars.iter().all(|j| !lock_held(j))
+        },
         || c.tail(),
     );
 }
@@ -1204,10 +1213,14 @@ fn a_pick_of_a_session_saved_since_names_what_ended_since_its_picker() {
     a.type_keys(b"cat\r");
     let mut jars = Vec::new();
     eventually(
-        "premise: A saves its session again with its new tab",
+        "premise: A saves its session again with its new tab and that tab's program",
         || {
-            jars = saved_by_a().map_or_default(|m| m.jars);
-            jars.len() == TABS + 1 && jars.iter().all(|j| pid_of(j, "program_pid").is_some())
+            let saved = saved_by_a();
+            let named = saved.as_ref().is_some_and(|m| m.unnamed.is_empty());
+            jars = saved.map_or_default(|m| m.jars);
+            named
+                && jars.len() == TABS + 1
+                && jars.iter().all(|j| pid_of(j, "program_pid").is_some())
         },
         || a.tail(),
     );

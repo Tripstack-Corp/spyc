@@ -1,16 +1,17 @@
 //! What runs before a handover test acts ([`running`]): every jar owned
-//! and saved, every program started once, and every tab landed on its
-//! spyc's loop.
+//! and saved with its program, every program started once, and every tab
+//! landed on its spyc's loop.
 
 use super::*;
 
 /// Wait for each spyc in `owning` to own its number of jars, and no other
 /// jar to run, each program started once, and for each a saved session to
-/// name all its jars (its last autosave, which a crash leaves behind), and
-/// each of its tabs to have landed on its loop (a `^d` while a tab's jar is
-/// still starting is refused, ruling 89): what runs before the fault. Every
-/// jar under the test's directory is in it, the ones a handover moves and
-/// the ones that stay.
+/// name all its jars, and each tab's program (its last autosave, which a
+/// crash leaves behind: one made while a tab starts names its jar alone,
+/// #2523), and each of its tabs to have landed on its loop (a `^d` while a
+/// tab's jar is still starting is refused, ruling 89): what runs before the
+/// fault. Every jar under the test's directory is in it, the ones a handover
+/// moves and the ones that stay.
 pub fn running(world: &World, owning: &[(i32, usize)]) -> Before {
     let total: usize = owning.iter().map(|(_, n)| n).sum();
     let owned = || {
@@ -24,7 +25,8 @@ pub fn running(world: &World, owning: &[(i32, usize)]) -> Before {
                     .collect();
                 mine.len() == n
                     && world.saved().iter().any(|m| {
-                        mine.iter().all(|j| m.jars.contains(j))
+                        mine.iter()
+                            .all(|j| m.jars.contains(j) && m.names_program_of(j))
                             && tabs_landed(world, owner)
                                 >= mine.iter().filter(|j| m.tabs.contains(j)).count()
                     })
@@ -37,8 +39,9 @@ pub fn running(world: &World, owning: &[(i32, usize)]) -> Before {
             .map(|&(owner, _)| (owner, tabs_landed(world, owner)))
             .collect();
         format!(
-            "jars {:?}, owners {owners:?}, tabs landed {landed:?}, starts {:?}",
+            "jars {:?}, owners {owners:?}, tabs landed {landed:?}, saved {:?}, starts {:?}",
             world.jars(),
+            world.saved(),
             std::fs::read_to_string(world.starts_file())
         )
     });

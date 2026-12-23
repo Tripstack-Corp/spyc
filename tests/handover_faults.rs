@@ -554,6 +554,11 @@ impl Saved {
         })
     }
 
+    /// Whether it names the program of its tab in `jar`.
+    fn names_program_of(&self, jar: &Path) -> bool {
+        !(self.unnamed.iter()).any(|j| j.as_deref() == Some(jar))
+    }
+
     /// Whether the spyc it names runs.
     fn running(&self) -> bool {
         self.pid.is_some_and(alive)
