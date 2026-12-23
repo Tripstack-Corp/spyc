@@ -14,12 +14,13 @@
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::Write;
-use std::sync::PoisonError;
+use std::sync::{MutexGuard, PoisonError};
 
 use super::{Shared, Who, Woke, wait_for};
 // The most the inbox holds when more input arrives: past it the program
 // isn't reading, and the owner hears so.
 use crate::limits::INBOX_CAP;
+use crate::state::State;
 
 /// Bytes on their way to the PTY, and the connection that sent them.
 #[derive(Default)]
@@ -62,8 +63,10 @@ impl Shared {
 
     /// Connection `id` has gone: write what the program takes at once of
     /// what it sent, then forget the rest. A chunk the input's writer holds
-    /// is written here or dropped, never by that writer.
-    pub(crate) fn drop_input(&self, id: u64) {
+    /// is written here or dropped, never by that writer. The caller holds
+    /// the state's lock (`_held`) from the lease's going, so no other owner's
+    /// input is queued behind these bytes first (#2458).
+    pub(crate) fn drop_input(&self, _held: &MutexGuard<'_, State>, id: u64) {
         let mut inbox = self.inbox.lock().unwrap_or_else(PoisonError::into_inner);
         if inbox.from == id && !inbox.bytes.is_empty() {
             self.write_what_is_taken(&mut inbox);
