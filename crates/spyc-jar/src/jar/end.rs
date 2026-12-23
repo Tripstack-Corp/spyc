@@ -55,15 +55,20 @@ pub(super) fn address() -> Address {
 }
 
 /// End the jar with `code`: the socket at `socket` goes, then its lock file,
-/// then the process. A jar that ends well (`code` 0) takes its log with it;
-/// any other end is written there, with `why`.
+/// then the process. A jar that ends well (`code` 0, and no failure of its
+/// own in its log) takes its log with it; an end with any other code is
+/// written there, with `why`.
 // SPYC-TRAP(jar-end-holds-its-address): the address is held from the
 // socket's going to the process's end. A socket check between them would
 // bind the socket again, and the jar would leave a socket with no lock file
 // and nothing listening, which no spyc can tell from a running jar's.
 pub(super) fn end(socket: &Path, code: i32, why: &str) -> ! {
     if code == 0 {
-        crate::record::forget(socket);
+        // One that couldn't reap its program says so there, and nothing else
+        // does once it has gone (#1933).
+        if !crate::record::failed(socket) {
+            crate::record::forget(socket);
+        }
     } else {
         crate::record::note(
             socket,
