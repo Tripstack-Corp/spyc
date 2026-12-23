@@ -931,6 +931,121 @@ mod claude_resume_tests {
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
+    /// The prompt a resume flag kept from the option before it stays the prompt
+    /// once the flag has gone: a last value the shell leaves as one word is
+    /// joined to its option, any other option goes after the prompt.
+    #[test]
+    fn a_prompt_a_resume_kept_from_an_option_stays_the_prompt() {
+        stripped_to(&[
+            (
+                r#"claude --allowedTools "Bash(git *)" -c "fix it""#,
+                r#"claude --allowedTools="Bash(git *)" "fix it""#,
+            ),
+            (
+                r#"claude --allowedTools a Bash\(git\ \*\) -c "fix it""#,
+                r#"claude --allowedTools a --allowedTools=Bash\(git\ \*\) "fix it""#,
+            ),
+            (
+                r#"claude --add-dir ~/a -c "fix it""#,
+                r#"claude "fix it" --add-dir ~/a"#,
+            ),
+            (
+                r#"claude --add-dir ~/a b* -c "fix it" --verbose"#,
+                r#"claude "fix it" --add-dir ~/a b* --verbose"#,
+            ),
+            (
+                r#"claude --add-dir $DIRS -r ID "fix it""#,
+                r#"claude "fix it" --add-dir $DIRS"#,
+            ),
+            (r#"claude -d -c "fix it""#, r#"claude "fix it" -d"#),
+            (r#"claude --debug -c "fix it""#, r#"claude "fix it" --debug"#),
+            (
+                r#"claude -w -r ID "fix it" --model opus"#,
+                r#"claude "fix it" -w --model opus"#,
+            ),
+            (
+                "claude --worktree -c fix -r ID it 2>err.log; exec zsh",
+                "claude fix it --worktree 2>err.log; exec zsh",
+            ),
+            ("claude --debug -c -- hi", "claude --debug -- hi"),
+            // One that has its value, or that nothing follows, stays.
+            ("claude --debug api -c hi", "claude --debug api hi"),
+            ("claude --debug -c --ide", "claude --debug --ide"),
+            ("claude --worktree=a -c hi", "claude --worktree=a hi"),
+        ]);
+    }
+
+    /// `-p` and `-c` or `-r` in one word: only the resume goes.
+    #[test]
+    fn a_resume_typed_in_one_word_with_print_goes_alone() {
+        stripped_to(&[
+            ("claude -cp hi", "claude -p hi"),
+            ("claude -pc hi", "claude -p hi"),
+            ("claude '-pc' hi", "claude -p hi"),
+            ("claude -pr ID hi", "claude -p hi"),
+            ("claude -cprID hi", "claude -p hi"),
+            ("claude -p hi", "claude -p hi"),
+            ("claude --name -cp hi", "claude --name -cp hi"),
+        ]);
+    }
+
+    /// A subcommand's options are its own.
+    #[test]
+    fn a_subcommands_options_stay() {
+        stripped_to(&[
+            ("claude mcp serve -c", "claude mcp serve -c"),
+            (
+                "X=1 /bin/claude --verbose mcp add x -- claude -c",
+                "X=1 /bin/claude --verbose mcp add x -- claude -c",
+            ),
+            (
+                "claude mcp serve -c; claude -c",
+                "claude mcp serve -c; claude",
+            ),
+            ("claude -c mcp list -r", "claude mcp list -r"),
+            ("claude 'mcp serve' -c", "claude 'mcp serve'"),
+            ("claude --name mcp -c", "claude --name mcp"),
+        ]);
+    }
+
+    /// Where a flag may be another option's value, the line stays as written.
+    #[test]
+    fn a_line_spyc_cant_tell_the_resume_of_stays_as_written() {
+        let lines = [
+            r#"claude --unknown -c "fix it""#,
+            "claude --unknown -r ID -c fix",
+            "claude --unknown -rfoo --verbose",
+            "claude --unknown -cp hi",
+            "claude -cd api",
+        ];
+        stripped_to(&lines.map(|line| (line, line)));
+    }
+
+    /// `--name -r` names the session `-r`: the word after it is the prompt.
+    #[test]
+    fn a_value_that_looks_like_an_option_is_still_a_value() {
+        let gives = |line| {
+            crate::agent::AgentProfile::gives_a_prompt(
+                &crate::agent::claude_profile::ClaudeProfile,
+                line,
+            )
+        };
+        assert!(gives(r#"claude --name -r "fix it""#));
+        assert!(!gives("claude --name -r --verbose"));
+        assert!(!gives("claude --name -p"));
+        assert!(!gives("claude --add-dir -a b"));
+    }
+
+    /// Each line without its resume, by a row of `(line, what is left)`.
+    fn stripped_to(rows: &[(&str, &str)]) {
+        let wrong: Vec<String> = rows
+            .iter()
+            .filter(|(cmd, want)| command_without_resume(cmd) != *want)
+            .map(|(cmd, _)| format!("{cmd} => {}", command_without_resume(cmd)))
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
     #[test]
     fn empty_input_falls_back_to_claude() {
         assert_eq!(command_without_resume(""), "claude");
