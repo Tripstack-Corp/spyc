@@ -4,12 +4,13 @@
 //!
 //! An index names each member's place in the file, and a write carries the
 //! untouched members across by those places, as a read of one goes to its own,
-//! so it must be of the very file on disk. A size and a time don't say that: a rebuilt archive can have the old
-//! one's, and a `touch` or a `chmod` changes the archive's own without
-//! changing the archive. The contents do. A zip's directory has a checksum of
-//! each member, so its print is of the directory as parsed, and costs no
-//! more than the index did. A tar has none, so its print is of every byte: the
-//! read that indexes it goes through them all anyway.
+//! so it must be of the very file on disk. A size and a time don't say that: a
+//! rebuilt archive can have the old one's, and a `touch` or a `chmod` changes
+//! the archive's own without changing the archive. The contents do. A zip's
+//! directory has a checksum of each member, so its print is of the directory
+//! as parsed, and costs no more than the index did. A tar has none, so its
+//! print is of every byte: the read that indexes it goes through them all
+//! anyway.
 //!
 //! A write takes the print again whatever the file's [`Stat`]. A read of a
 //! member does only when the stat isn't the one the index was read under, so

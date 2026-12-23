@@ -1002,7 +1002,7 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/archive/read/mod.rs",
-        "stream_mount",
+        "stream_mount_telling",
         "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
     (

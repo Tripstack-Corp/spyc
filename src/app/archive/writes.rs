@@ -172,6 +172,7 @@ impl App {
             }
             pending.push(copy.inner);
         }
+        crate::pause::at("archive.restored");
         let stuck = held.copies.first().map(|copy| held.root.join(&copy.rel));
         held.copies
             .extend(earlier.into_iter().map(|(copy, _, _)| copy));

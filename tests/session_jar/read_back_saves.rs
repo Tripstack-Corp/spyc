@@ -54,12 +54,12 @@ fn extracted_again(dirs: &Dirs, meanwhile: impl FnOnce()) -> (Attached, spyc_jar
     read_again(dirs, NAME, meanwhile)
 }
 
-/// The archive `name` of `a.txt` and `b.txt`, at its place in the project.
-fn put(dirs: &Dirs, name: &str) {
+/// The archive `name` of `members`, at its place in the project.
+fn put(dirs: &Dirs, name: &str, members: &[&str]) {
     let to = std::fs::File::create(dirs.project.join(name)).unwrap();
     if name == ZIP {
         let mut zip = zip::ZipWriter::new(to);
-        for member in ["a.txt", "b.txt"] {
+        for &member in members {
             zip.start_file(member, zip::write::SimpleFileOptions::default())
                 .unwrap();
             zip.write_all(b"as archived\n").unwrap();
@@ -69,7 +69,7 @@ fn put(dirs: &Dirs, name: &str) {
     }
     let gz = flate2::write::GzEncoder::new(to, flate2::Compression::fast());
     let mut tar = tar::Builder::new(gz);
-    for member in ["a.txt", "b.txt"] {
+    for &member in members {
         let text = b"as archived\n";
         let mut h = tar::Header::new_gnu();
         h.set_size(text.len() as u64);
@@ -85,10 +85,19 @@ fn read_again(
     name: &str,
     meanwhile: impl FnOnce(),
 ) -> (Attached, spyc_jar::pause::Gate) {
-    put(dirs, name);
-    let pauses = pauses(dirs, POINTS);
+    let (spyc, pauses) = written(dirs, name, POINTS, meanwhile);
+    let held = held_at(pauses.join("archive.extracted"));
+    (spyc, held)
+}
+
+/// A spyc that pauses at `points` and has written an edit to `a.txt` of the
+/// archive `name`, `meanwhile` done as the write landed; and the folder of its
+/// pauses.
+fn written(dirs: &Dirs, name: &str, points: &str, meanwhile: impl FnOnce()) -> (Attached, PathBuf) {
+    put(dirs, name, &["a.txt", "b.txt"]);
+    let pauses = pauses(dirs, points);
     let env: &[(&str, &Path)] = &[
-        ("SPYC_PAUSE", Path::new(POINTS)),
+        ("SPYC_PAUSE", Path::new(points)),
         ("SPYC_PAUSE_DIR", &pauses),
     ];
     let spyc = Attached::start_program(dirs, Path::new(SPYC), &[], env);
@@ -108,8 +117,7 @@ fn read_again(
     let written = held_at(pauses.join("archive.written"));
     meanwhile();
     drop(written);
-    let held = held_at(pauses.join("archive.extracted"));
-    (spyc, held)
+    (spyc, pauses)
 }
 
 fn save_b(dirs: &Dirs, text: &str) {
@@ -319,4 +327,74 @@ fn a_spyc_killed_as_it_reads_a_zip_again_leaves_a_save_to_the_next() {
     let kept = kept_folders(&dirs);
     assert_eq!(kept.len(), 1, "{kept:?}");
     assert_eq!(copies_of_b(&kept[0], LATEST), 1, "the save is gone");
+}
+
+/// Another program takes `b.txt` out of the archive before it is read again,
+/// so its late edit is put back as a file to add, which no read extracted.
+#[test]
+fn a_spyc_killed_as_it_puts_a_late_edit_back_leaves_it_to_the_next() {
+    let dirs = Dirs::new();
+    let points = "archive.written,archive.read-back,archive.restored";
+    let (mut spyc, pauses) = written(&dirs, NAME, points, || save_b(&dirs, LATE));
+    let held = held_at(pauses.join("archive.read-back"));
+    put(&dirs, NAME, &["a.txt"]);
+    drop(held);
+    let held = held_at(pauses.join("archive.restored"));
+    send_signal(
+        spyc.child.process_id().expect("its pid"),
+        rustix::process::Signal::KILL,
+    );
+    let _ = spyc.exit();
+    drop(held);
+    a_next_start(&dirs);
+    assert_eq!(copies_of_b(&archives(&dirs), LATE), 1, "the edit is gone");
+}
+
+/// The re-read fails: no mount will have the save, so it is held with the
+/// other later changes.
+#[test]
+fn a_save_made_while_a_read_that_fails_runs_outlives_a_kill() {
+    let dirs = Dirs::new();
+    let points = "archive.written,archive.read-back";
+    let mut a = None;
+    let (mut spyc, pauses) = written(&dirs, ZIP, points, || a = extracted(&dirs, "a.txt"));
+    let held = held_at(pauses.join("archive.read-back"));
+    std::fs::write(emptied_tree(&dirs, a).join("b.txt"), LATEST).unwrap();
+    std::fs::write(dirs.project.join(ZIP), "no archive\n").unwrap();
+    drop(held);
+    eventually("the read has failed", || {
+        let mut names = std::fs::read_dir(archives(&dirs)).unwrap().flatten();
+        !names.any(|e| e.file_name().to_string_lossy().ends_with(".reading"))
+    });
+    send_signal(
+        spyc.child.process_id().expect("its pid"),
+        rustix::process::Signal::KILL,
+    );
+    let _ = spyc.exit();
+    a_next_start(&dirs);
+    assert_eq!(copies_of_b(&archives(&dirs), LATEST), 1, "the save is gone");
+}
+
+/// Two saves of one member, before the tree was emptied and after, and no
+/// mount to put either in: both are kept.
+#[test]
+fn both_saves_of_a_member_are_kept_when_spyc_ends_during_the_read() {
+    let dirs = Dirs::new();
+    let (mut spyc, held) = extracted_again(&dirs, || save_b(&dirs, LATE));
+    assert!(
+        says_or_ends(&mut spyc, b":q\r", super::read_back::LATER),
+        ":q asked nothing"
+    );
+    save_b(&dirs, LATEST);
+    spyc.type_keys(b"y");
+    assert!(spyc.exit().success(), "{:?}", spyc.text());
+    drop(held);
+    a_next_start(&dirs);
+    let kept = archives(&dirs);
+    assert_eq!(copies_of_b(&kept, LATEST), 1, "the last save is gone");
+    let earlier = files_named(&kept, "b.txt.earlier");
+    let [earlier] = &earlier[..] else {
+        panic!("not one earlier save: {earlier:?}");
+    };
+    assert_eq!(std::fs::read_to_string(earlier).unwrap(), LATE);
 }

@@ -99,6 +99,8 @@ impl Original {
             ..found
         } == self.was;
         let again = Self::opened(archive)?;
+        #[cfg(test)]
+        LOOKED.with(|run| run.take().map(|run| run()));
         if !chmod || again.is_as_read(index).is_err() || now() != Some(again.was) {
             bail!("another program changed it on disk while spyc was writing it: {CHANGED}");
         }
@@ -222,6 +224,7 @@ fn link_sum(target: &Path) -> Vec<u8> {
 #[cfg(test)]
 thread_local! {
     static PACKED: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
+    static LOOKED: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
 }
 
 /// Have this thread's next write run `then` once the new archive is packed,
@@ -229,6 +232,13 @@ thread_local! {
 #[cfg(test)]
 pub fn once_packed(then: impl FnOnce() + 'static) {
     PACKED.set(Some(Box::new(then)));
+}
+
+/// The same once that write has opened the archive for its last look, before
+/// it says what is in it.
+#[cfg(test)]
+pub fn once_looked(then: impl FnOnce() + 'static) {
+    LOOKED.set(Some(Box::new(then)));
 }
 
 /// Put back the staged copies `steps` carry across that are gone.

@@ -33,7 +33,9 @@
 //! `archive.written`, an archive's write run and its outcome not yet landed,
 //! `archive.read-back`, that archive about to be read again, the changed
 //! copies held aside, and `archive.extracted`, that archive read again and the
-//! mount it makes not yet recorded, all on their worker (#2545, #2562); and
+//! mount it makes not yet recorded, all on their worker (#2545, #2562);
+//! `archive.restored`, the changes held aside put back in that mount and not
+//! yet in the list beside it; and
 //! `autosave.writing`, the first autosave's worker about to write once the
 //! test has made the point's FIFO ([`at_once_made`]). They are the jar's mechanism (`spyc_jar::pause`),
 //! asked for by spyc's own variables: spyc stops at a point named in

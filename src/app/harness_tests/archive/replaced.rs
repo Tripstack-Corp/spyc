@@ -49,6 +49,14 @@ const REPLACED: &[(&str, Members)] = &[
             ("c.txt", "replaced c\n"),
         ],
     ),
+    (
+        "another member given a name as long",
+        &[
+            ("a.txt", "original a\n"),
+            ("b.txt", "original b\n"),
+            ("d.txt", "original c\n"),
+        ],
+    ),
 ];
 
 pub(super) const NAMES: &[&str] = &["pkg.zip", "pkg.tar", "pkg.tar.gz", "pkg.tar.zst"];
@@ -218,6 +226,65 @@ fn a_write_whose_archive_is_replaced_while_it_runs_is_refused() {
                 assert_refused(app, archive, source, &theirs, &how);
             });
         }
+    }
+}
+
+/// A zip another program made a program of, as a self-extracting archive is,
+/// has the members spyc read, each further on: a write would drop what is
+/// before them.
+#[test]
+fn a_write_over_a_zip_with_a_program_put_before_it_is_refused() {
+    with_an_edit("pkg.zip", false, |app, archive, source| {
+        let mut theirs = b"#!/bin/sh\nexec unzip \"$0\"\n".to_vec();
+        theirs.extend(packed("pkg.zip", OPENED));
+        replace(source, &theirs, true);
+        let fx = app.cmd_archive("write");
+        settle(app, fx);
+        assert_refused(app, archive, source, &theirs, "a program put before it");
+    });
+}
+
+/// Another program writes a member as long over the old one while the write
+/// runs, in the same file, and gives that its old time: its change time alone
+/// says so.
+#[test]
+fn a_write_whose_archive_is_rewritten_with_its_old_time_while_it_runs_is_refused() {
+    for name in ["pkg.zip", "pkg.tar", "pkg.tar.gz"] {
+        with_an_edit(name, false, |app, archive, source| {
+            let theirs = packed(name, REPLACED[3].1);
+            let old = std::fs::metadata(source).unwrap();
+            assert_eq!(old.len(), theirs.len() as u64, "premise: as long");
+            let (at, bytes) = (source.to_path_buf(), theirs.clone());
+            crate::archive::write::once_packed(move || {
+                std::fs::write(&at, bytes).unwrap();
+                let file = std::fs::File::options().write(true).open(&at).unwrap();
+                file.set_modified(old.modified().unwrap()).unwrap();
+            });
+            let fx = app.cmd_archive("write");
+            settle(app, fx);
+            assert_refused(app, archive, source, &theirs, name);
+        });
+    }
+}
+
+/// One replaced as the write takes its last look, after a `chmod` made it look
+/// inside: what it has open is the old one.
+#[test]
+fn a_write_whose_archive_is_replaced_under_its_last_look_is_refused() {
+    use std::os::unix::fs::PermissionsExt;
+    for name in NAMES {
+        with_an_edit(name, false, |app, archive, source| {
+            let theirs = packed(name, REPLACED[1].1);
+            let (at, to) = (source.to_path_buf(), source.to_path_buf());
+            let bytes = theirs.clone();
+            crate::archive::write::once_packed(move || {
+                std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o600)).unwrap();
+            });
+            crate::archive::write::once_looked(move || replace(&to, &bytes, true));
+            let fx = app.cmd_archive("write");
+            settle(app, fx);
+            assert_refused(app, archive, source, &theirs, name);
+        });
     }
 }
 
