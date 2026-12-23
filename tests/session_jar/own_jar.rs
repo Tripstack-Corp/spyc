@@ -9,17 +9,17 @@ use super::*;
 
 /// The jar of the session [`NAME`], its program held just before it becomes
 /// spyc, a startup tab whose program writes a line to `starts` configured.
-pub(super) struct Unlinked {
-    pub(super) dirs: Dirs,
-    pub(super) jar: Jar,
-    pub(super) program: spyc_jar::pause::Gate,
-    pub(super) pause: PathBuf,
-    pub(super) starts: PathBuf,
+pub struct Unlinked {
+    pub dirs: Dirs,
+    pub jar: Jar,
+    pub program: spyc_jar::pause::Gate,
+    pub pause: PathBuf,
+    pub starts: PathBuf,
 }
 
 impl Unlinked {
     /// The jar stops at each of `points` too, once its FIFO is made there.
-    pub(super) fn new(points: &[&str]) -> Self {
+    pub fn new(points: &[&str]) -> Self {
         let dirs = Dirs::new();
         let starts = with_a_startup_tab(&dirs);
         let pause = dirs.root.path().join("pause");
@@ -92,7 +92,7 @@ impl Unlinked {
 
 /// Configure a startup tab in `dirs`: the file its program writes a line to
 /// as it starts.
-pub(super) fn with_a_startup_tab(dirs: &Dirs) -> PathBuf {
+pub fn with_a_startup_tab(dirs: &Dirs) -> PathBuf {
     let starts = dirs.root.path().join("starts");
     std::fs::write(
         dirs.home.join(".spycrc.toml"),
@@ -106,7 +106,7 @@ pub(super) fn with_a_startup_tab(dirs: &Dirs) -> PathBuf {
 }
 
 /// Make the FIFO of the pause point `point` in `pause`.
-pub(super) fn fifo(pause: &Path, point: &str) {
+pub fn fifo(pause: &Path, point: &str) {
     let made = Command::new("mkfifo")
         .arg(pause.join(point))
         .fork_status()

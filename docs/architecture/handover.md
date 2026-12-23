@@ -68,8 +68,21 @@ leaves its child to another process. So spyc waits while its parent is a jar,
 known by the name it runs under (`spyc-jar`), or while the jar's lock is held
 (`session/own_link.rs`). A parent whose command line can't be read, with no
 lock file to ask, is waited for too. The wait has no limit: past 20 s spyc says
-on its terminal what it waits for, and `^C` ends it with nothing started. A
-jar that answers and refuses this spyc makes it a plain one at once.
+on its terminal what it waits for, and `^C` ends it with nothing started.
+
+Its own jar may also answer and not take it (`own_link/wont_take.rs`): the jar
+has as many connections as an upgrade carries, it only holds its program after
+a failed upgrade, it sends a critical kind this spyc doesn't know, or another
+session's jar is bound at the name, the files of this one's gone. That spyc is
+no plain one either. It says why and ends, having started nothing. Its jar ends
+with it, its tabs run on in theirs, and `spyc -r` brings the saved session
+back. It ends rather than waits because `spyc attach` doesn't attach to a
+session whose spyc isn't up, so nobody could stop the wait. A refusal is asked
+about once more first, since a jar refuses one connection whose hello came
+late. The jar knows its program by its pid, so a missing or wrong token file,
+or an owner already attached, never has it refuse its spyc. A spyc started by
+hand under a session's spyc inherits that session's `SPYC_JAR_SOCKET` and is
+refused as well; its parent is a shell, and it runs as a plain spyc.
 
 <!-- SPYC-TRAP: takeover-signals-the-client-now -->
 `spyc attach` takes a session over from the terminal attached to it by

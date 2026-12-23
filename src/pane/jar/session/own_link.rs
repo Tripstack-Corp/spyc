@@ -1,7 +1,8 @@
 //! spyc's link to its own session jar, made as spyc starts in it: a jar slow
 //! to answer, or out of reach, is waited for while its lock is held or it is
 //! spyc's parent, spyc says so on its terminal past a [`LINK_WAIT`], and a
-//! `^C` or a terminate signal stops the wait (#1923, #1982, #2513).
+//! `^C` or a terminate signal stops the wait (#1923, #1982, #2513). A jar
+//! that answers and won't take its spyc ends it ([`WontTake`]).
 
 use std::path::Path;
 use std::sync::Arc;
@@ -12,12 +13,16 @@ use spyc_jar::proto::{Msg, Role};
 
 use super::{LINK_WAIT, OwnJar, own_session, shown_name};
 
+mod wont_take;
+use wont_take::{WontTake, wont_take};
+
 /// How long spyc leaves its own jar before it tries again to link to it.
 const LINK_RETRY: Duration = Duration::from_millis(200);
 
 /// Link to spyc's own jar when it runs in one, as its program; `None` for a
 /// plain spyc. [`Stopped`] when the person stopped the wait for a jar that
-/// doesn't answer (#1923): spyc then starts nothing.
+/// doesn't answer (#1923), or the jar won't take spyc: spyc then starts
+/// nothing.
 pub fn link_own() -> Result<Option<OwnJar>, Stopped> {
     let Some(given) = own_session() else {
         return Ok(None);
@@ -25,47 +30,52 @@ pub fn link_own() -> Result<Option<OwnJar>, Stopped> {
     // SPYC-TRAP(own-jar-at-given-path): resolved only to compare. The jar is
     // reached where it was bound, at the path it was given: the resolved one
     // can be too long for a socket (`/tmp` is `/private/tmp` on macOS).
-    let jar = Named::of(&given);
-    match wait_for_link(&given, &jar) {
+    match wait_for_link(&given) {
         Waited::Linked(Ok(own)) => Ok(Some(own)),
         Waited::Linked(Err(e)) => {
             crate::spyc_debug!("own jar: {} won't take this spyc: {e:#}", given.display());
-            Ok(None)
+            e.downcast_ref::<WontTake>().map_or(Ok(None), |why| {
+                Err(Stopped {
+                    line: Named::of(&given).wont_take(why),
+                    status: 1,
+                })
+            })
         }
         Waited::Stopped(signal) => Err(Stopped {
-            line: jar.still_runs(),
-            signal,
+            line: Named::of(&given).still_runs(),
+            status: 128 + signal,
         }),
     }
 }
 
-/// A wait for spyc's own jar that the person stopped with a `^C` or a
-/// terminate signal (#1923): the jar is left as it was, and spyc goes having
-/// started nothing.
+/// A start that goes no further, nothing started: the person stopped spyc's
+/// wait for its own jar with a `^C` or a terminate signal, the jar left as it
+/// was (#1923), or that jar won't take spyc.
 #[derive(Debug)]
 pub struct Stopped {
     line: String,
-    signal: i32,
+    status: i32,
 }
 
 impl Stopped {
-    /// What spyc says as it goes: the jar still runs, and how to reach it.
+    /// What spyc says as it goes: what it knows of the jar, and how to go on.
     pub fn line(&self) -> &str {
         &self.line
     }
 
-    /// The status spyc exits with: the shell's for an end by its signal.
+    /// The status spyc exits with: the shell's for an end by a signal, else 1.
     pub const fn status(&self) -> i32 {
-        128 + self.signal
+        self.status
     }
 }
 
-/// The session jar as spyc names it on its terminal while it waits for it:
-/// its name, through the cleaner a jar's text is shown through, and its pid,
-/// spyc's parent, since the jar starts spyc as its program.
+/// The session jar as spyc names it on its terminal: its name, through the
+/// cleaner a jar's text is shown through, and its pid when it is known to
+/// run: spyc's parent when that is a jar, since the jar starts spyc as its
+/// program, else the process that holds its lock.
 struct Named {
     name: String,
-    pid: String,
+    pid: Option<u32>,
 }
 
 impl Named {
@@ -73,31 +83,65 @@ impl Named {
         Self::under(socket, Parent::now())
     }
 
-    /// [`Self::of`], spyc's parent being `_parent`.
-    fn under(socket: &Path, _parent: Parent) -> Self {
+    /// [`Self::of`], spyc's parent being `parent`.
+    fn under(socket: &Path, parent: Parent) -> Self {
         let name = shown_name(socket).unwrap_or_else(|| socket.display().to_string());
-        let pid = rustix::process::getppid()
-            .map_or_else(|| "unknown".to_string(), |p| p.as_raw_nonzero().to_string());
+        let pid = match (parent, spyc_jar::lock::holder(socket)) {
+            (Parent::Jar, _) => parent_pid(),
+            (_, spyc_jar::lock::Holder::Held(pid)) => Some(pid),
+            _ => None,
+        };
         Self {
             name: spyc_jar::client::shown(&name),
             pid,
         }
     }
 
-    /// The notice of a wait that has gone on for a `LINK_WAIT`.
-    fn waiting(&self) -> String {
-        format!(
-            "spyc: waiting for its session jar {} (pid {}) to answer; ^C stops waiting",
-            self.name, self.pid
+    /// Its name, and its pid when known.
+    fn shown(&self) -> String {
+        self.pid.map_or_else(
+            || self.name.clone(),
+            |pid| format!("{} (pid {pid})", self.name),
         )
     }
 
-    /// The line of a stopped wait.
-    fn still_runs(&self) -> String {
+    /// The notice of a wait that has gone on for a `LINK_WAIT`.
+    fn waiting(&self) -> String {
         format!(
-            "spyc: stopped waiting; session jar {} (pid {}) still runs: spyc attach {} reaches it",
-            self.name, self.pid, self.name
+            "spyc: waiting for its session jar {} to answer; ^C stops waiting",
+            self.shown()
         )
+    }
+
+    /// The line of a stopped wait: the jar still runs, when that is known.
+    fn still_runs(&self) -> String {
+        let (jar, name) = (self.shown(), &self.name);
+        if self.pid.is_some() {
+            format!(
+                "spyc: stopped waiting; session jar {jar} still runs: spyc attach {name} reaches it"
+            )
+        } else {
+            format!(
+                "spyc: stopped waiting for session jar {jar}; if it still runs, spyc attach \
+                 {name} reaches it"
+            )
+        }
+    }
+
+    /// The line of a spyc its jar won't take, for `why`.
+    fn wont_take(&self, why: &WontTake) -> String {
+        let (jar, name) = (self.shown(), &self.name);
+        match why {
+            WontTake::Answered(why) => format!(
+                "spyc: its session jar {jar} won't take it: {why}. Nothing was started; \
+                 `spyc -r` brings a saved session back"
+            ),
+            WontTake::AnotherAnswers => format!(
+                "spyc: another session's jar answers at {name}, so this one can't reach its own. \
+                 Nothing was started; `spyc attach {name}` reaches that session, and `spyc -r` \
+                 brings a saved one back"
+            ),
+        }
     }
 }
 
@@ -117,9 +161,9 @@ enum Waited {
 /// [`link`] to the jar at `socket` on a thread of its own, while this one
 /// waits for it to end, or for a `^C` or a terminate signal, which stops the
 /// wait (#1923). Past the first [`LINK_WAIT`] with neither, spyc says on its
-/// terminal that it waits, naming `jar`. Nothing else ends the wait: the
+/// terminal that it waits, naming the jar. Nothing else ends the wait: the
 /// link ends when the jar answers, or when nothing says it runs ([`waits`]).
-fn wait_for_link(socket: &Path, jar: &Named) -> Waited {
+fn wait_for_link(socket: &Path) -> Waited {
     let (tx, heard) = std::sync::mpsc::channel();
     let stops = StopSignals::hear(tx.clone());
     let to_link = socket.to_path_buf();
@@ -129,7 +173,7 @@ fn wait_for_link(socket: &Path, jar: &Named) -> Waited {
             let _ = tx.send(Heard::Linked(link(&to_link)));
         });
     let waited = match linking {
-        Ok(_) => wait_on(&heard, || eprintln!("{}", jar.waiting())),
+        Ok(_) => wait_on(&heard, || eprintln!("{}", Named::of(socket).waiting())),
         Err(e) => {
             crate::spyc_debug!("own jar: linked on the starting thread: {e:#}");
             Waited::Linked(link(socket))
@@ -213,10 +257,15 @@ enum Parent {
     Unread,
 }
 
+/// The pid of spyc's parent.
+fn parent_pid() -> Option<u32> {
+    let pid = rustix::process::getppid()?;
+    u32::try_from(pid.as_raw_nonzero().get()).ok()
+}
+
 impl Parent {
     fn now() -> Self {
-        rustix::process::getppid()
-            .and_then(|pid| u32::try_from(pid.as_raw_nonzero().get()).ok())
+        parent_pid()
             .and_then(crate::proc_group::argv_of)
             .map_or(Self::Unread, |argv| Self::of(&argv))
     }
@@ -239,7 +288,7 @@ impl Parent {
 
 /// Whether spyc, its link to the jar at `socket` failed with `e`, tries
 /// again. A jar that answered, refusing spyc or in a kind spyc doesn't know,
-/// has decided it.
+/// has decided it ([`wont_take`]).
 // SPYC-TRAP(own-jar-by-parent): files gone say nothing of the jar, which
 // puts them back within a minute; a spyc that gave up on it would start the
 // session's tabs a second time.
@@ -262,18 +311,33 @@ fn waits(e: &anyhow::Error, socket: &Path, parent: Parent) -> bool {
 /// Link to the jar at `socket` as its program, waiting for a jar slow to
 /// answer or out of reach for as long as [`waits`] says: taken for none, spyc
 /// would run as a plain spyc beside the session its jar holds, and start that
-/// session's tabs again (#1923, #1982, #2513).
+/// session's tabs again (#1923, #1982, #2513). A jar that is spyc's own and
+/// won't take it is a [`WontTake`]; any other error is a plain spyc's.
 pub(super) fn link(socket: &Path) -> anyhow::Result<OwnJar> {
     link_under(socket, Parent::now)
 }
 
 /// [`link`], spyc's parent being what `parent` says as it is asked.
 fn link_under(socket: &Path, parent: impl Fn() -> Parent) -> anyhow::Result<OwnJar> {
+    let mut refused = false;
     loop {
-        match link_once(socket, &parent) {
-            Err(e) if waits(&e, socket, parent()) => std::thread::sleep(LINK_RETRY),
-            linked => return linked,
+        let e = match link_once(socket, &parent) {
+            Ok(own) => return Ok(own),
+            Err(e) => e,
+        };
+        let now = parent();
+        match wont_take(&e, now) {
+            // A refusal is asked about once more: a jar that had no hello in
+            // time refuses that connection, and takes the next. An unknown
+            // kind isn't (SPYC-TRAP `jar-client-rule`).
+            Some(why) if refused || spyc_jar::client::met_in(&e).is_some() => {
+                return Err(why.into());
+            }
+            Some(_) => refused = true,
+            None if waits(&e, socket, now) => {}
+            None => return Err(e),
         }
+        std::thread::sleep(LINK_RETRY);
     }
 }
 
@@ -427,6 +491,101 @@ mod tests {
             "a session jar slow to welcome, its lock held, was given up on (still waiting past \
              the hold: {waiting}): {linked:?}"
         );
+    }
+
+    /// Take connections on `listener`, reading each one's hello and sending it
+    /// the next of `answers`, as bytes: the connections that came, open.
+    fn answering(
+        listener: std::os::unix::net::UnixListener,
+        answers: Vec<Vec<u8>>,
+    ) -> Arc<std::sync::Mutex<Vec<std::os::unix::net::UnixStream>>> {
+        use std::io::Write as _;
+        let came = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let kept = Arc::clone(&came);
+        std::thread::spawn(move || {
+            for answer in answers {
+                let Ok((mut conn, _)) = listener.accept() else {
+                    return;
+                };
+                let _ = spyc_jar::proto::read_msg(&mut conn);
+                kept.lock().unwrap().push(conn.try_clone().unwrap());
+                let _ = conn.write_all(&answer);
+            }
+        });
+        came
+    }
+
+    fn bytes(msg: &Msg) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        spyc_jar::proto::write_msg(&mut bytes, msg).unwrap();
+        bytes
+    }
+
+    fn late_hello() -> Vec<u8> {
+        bytes(&Msg::Refused {
+            reason: spyc_jar::proto::reason::INVALID,
+            why: "expected a hello".into(),
+        })
+    }
+
+    /// Why `linked`'s jar won't take spyc, when that is why it failed.
+    fn wont(linked: anyhow::Result<OwnJar>) -> Option<WontTake> {
+        linked.map_or_else(|e| e.downcast_ref::<WontTake>().cloned(), |_| None)
+    }
+
+    /// A jar that refuses one connection, its hello late, and takes the next
+    /// is linked to; one that refuses twice running won't take spyc.
+    #[test]
+    fn a_jar_that_refuses_once_is_asked_again() {
+        let (state, _dir, sessions) = private_sessions();
+        let taken = [
+            bytes(&Msg::Welcome {
+                version: spyc_jar::proto::VERSION,
+                child_pid: 0,
+                head: 0,
+                base: 0,
+                rows: 24,
+                cols: 80,
+            }),
+            bytes(&Msg::Description { fields: Vec::new() }),
+        ]
+        .concat();
+        for (name, second) in [("ONCE", taken), ("TWICE", late_hello())] {
+            let socket = sessions.join(format!("{name}.sock"));
+            let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+            let came = answering(listener, vec![late_hello(), second]);
+            let linked =
+                crate::state::with_state_root(state.path(), || link_under(&socket, || Parent::Jar));
+            assert_eq!(linked.is_ok(), name == "ONCE", "{name}");
+            let why = (name == "TWICE").then(|| WontTake::Answered("expected a hello".into()));
+            assert_eq!(wont(linked), why, "{name}");
+            assert_eq!(came.lock().unwrap().len(), 2, "{name}");
+        }
+    }
+
+    /// A newer jar that sends a critical kind spyc doesn't know won't take
+    /// it, asked once (SPYC-TRAP `jar-client-rule`); under a shell the same
+    /// answer leaves a plain spyc.
+    #[test]
+    fn a_newer_jar_whose_kind_spyc_doesnt_know_wont_take_it() {
+        const LATER_KIND: u8 = 251;
+        let (state, _dir, sessions) = private_sessions();
+        for (name, parent) in [("LATER", Parent::Jar), ("BY_HAND", Parent::Other)] {
+            let socket = sessions.join(format!("{name}.sock"));
+            let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+            let later = vec![0, 0, 0, 2, LATER_KIND, spyc_jar::proto::CRITICAL];
+            let came = answering(listener, vec![later.clone(), later]);
+            let linked =
+                crate::state::with_state_root(state.path(), || link_under(&socket, move || parent));
+            assert!(linked.is_err(), "{name}");
+            let why = wont(linked).map(|why| why.to_string());
+            assert_eq!(
+                why.is_some_and(|why| why.contains(&format!("kind {LATER_KIND}"))),
+                parent == Parent::Jar,
+                "{name}"
+            );
+            assert_eq!(came.lock().unwrap().len(), 1, "{name}: asked again");
+        }
     }
 
     /// What a parent's command line says of it: a session's jar, a tab's, one

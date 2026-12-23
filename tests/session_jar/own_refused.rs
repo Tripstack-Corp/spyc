@@ -55,6 +55,8 @@ fn a_spyc_its_full_jar_refuses_says_so_and_spyc_r_brings_the_session_back() {
     let spyc = held_program(&session);
     let terminal = Watching::attach(&session, &token);
     let readers = fill(&session, &token);
+    // A jar started from here on isn't held: a tab started again would show.
+    std::fs::remove_file(dirs.root.path().join("pause/program-start")).unwrap();
     drop(held);
     ends_having_started_nothing(spyc, &starts, 1);
     terminal.wait_for("spyc to say its jar refuses it", "won't take it");
@@ -137,9 +139,10 @@ fn a_spyc_whose_jar_only_holds_it_ends_having_started_nothing() {
     use spyc_jar::proto::reason;
     let dirs = Dirs::new();
     let starts = with_a_startup_tab(&dirs);
+    own_jar::fifo(dirs.root.path(), "go");
     let go = dirs.root.path().join("go");
     let script = format!(
-        "until [ -e {} ]; do sleep 0.05; done; exec {}",
+        "read _ < {}; exec {}",
         go.display(),
         env!("CARGO_BIN_EXE_spyc")
     );
@@ -151,6 +154,7 @@ fn a_spyc_whose_jar_only_holds_it_ends_having_started_nothing() {
         vec!["/bin/sh".into(), "-c".into(), script],
     );
     keep_token(&dirs, NAME);
+    let go = held_at(go);
     let spyc = program_of(jar.process.id());
     let (mut owner, _) = connect_jar(&jar.socket, Role::Owner, TOKEN);
     let binary = Path::new(env!("CARGO_BIN_EXE_spyc")).with_file_name("spyc-jar");
@@ -172,6 +176,6 @@ fn a_spyc_whose_jar_only_holds_it_ends_having_started_nothing() {
         jar.described("held").is_some(),
         "premise: the jar only holds its program"
     );
-    std::fs::write(&go, "").unwrap();
+    drop(go);
     ends_having_started_nothing(spyc, &starts, 0);
 }

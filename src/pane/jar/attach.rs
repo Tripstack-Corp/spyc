@@ -179,7 +179,7 @@ pub fn run(name: Option<&str>, force: bool) -> anyhow::Result<()> {
     // crashed): its jar, holding only the exit, ends too. Judged on evidence:
     // the jar's lock, or the spyc it ran gone by its start time.
     if session_ended(&chosen.socket) || spyc.is_some_and(gone) {
-        super::session::forget_token(&chosen.socket);
+        super::session::forget_this_token(&chosen.socket, &token);
         if let Some(hint) = ended_hint(&chosen.name) {
             eprintln!("spyc: {hint}");
         }
