@@ -75,7 +75,7 @@ impl NoJarToTake {
     /// still run, as it may.
     pub fn said_of(&self, whose: &str) -> String {
         if self.ended {
-            return format!("{whose} jar has gone, and its program with it");
+            return format!("{whose} jar has gone, and its program's end wasn't seen");
         }
         format!(
             "{whose} jar can't be found or reached at {}, and nothing there says it ended: its \
@@ -92,7 +92,7 @@ impl NoJarToTake {
 impl std::fmt::Display for NoJarToTake {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if self.ended {
-            return f.write_str("this tab's jar has gone, and its program with it");
+            return f.write_str("this tab's jar has gone, and its program's end wasn't seen");
         }
         write!(
             f,
