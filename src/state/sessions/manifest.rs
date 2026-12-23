@@ -261,10 +261,7 @@ pub(super) fn judged(
     started: Option<u64>,
     exact: crate::proc_group::Exact,
 ) -> crate::proc_group::Saved {
-    started.map_or_else(
-        || crate::proc_group::saved_without_start(pid, exact),
-        |started| crate::proc_group::saved_exactly(pid, started, exact),
-    )
+    crate::proc_group::saved_spyc(pid, started, exact)
 }
 
 /// Whether a live spyc holds the handover lock of the session saved in
@@ -1270,6 +1267,39 @@ mod tests {
         let others = judge(Signalable::NotPermitted, Start::At(1), 1);
         assert!(!running_on(others, || false));
         assert!(running_on(others, || true));
+    }
+
+    /// A killed spyc whose other thread can't end yet, in a sync the disk
+    /// holds up, has gone, though a program in that state runs: taken for
+    /// running, its session's restore would be a copy, its agents started twice.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_spyc_whose_first_thread_has_ended_runs_no_session() {
+        use crate::proc_group::{Exact, Saved, saved_exactly};
+        let mut spyc = crate::proc_group::zombie_tests::FirstThreadEnded::start();
+        let (pid, started, exact) = (spyc.pid, spyc.started, spyc.exact);
+        let mut m = parse_manifest(v1()).unwrap();
+        m.pid = Some(pid);
+        m.process_started = Some(started);
+        let judged = [
+            ("running_in", m.running_in(Path::new("/nonexistent"), None)),
+            ("exact", another_spyc_runs(Some(pid), Some(started), exact)),
+            (
+                "seconds",
+                another_spyc_runs(Some(pid), Some(started), Exact::NONE),
+            ),
+            ("no start", another_spyc_runs(Some(pid), None, exact)),
+        ];
+        let as_a_program = saved_exactly(pid, started, exact);
+        assert!(
+            spyc.runs(),
+            "premise: its other thread ran as it was judged"
+        );
+        assert_eq!(as_a_program, Saved::Ours, "a program in that state runs");
+        assert!(
+            judged.iter().all(|(_, runs)| !runs),
+            "a spyc that has gone is taken to run its session: {judged:?}"
+        );
     }
 
     /// #2079: a live spyc of this user's whose start can't be read runs,

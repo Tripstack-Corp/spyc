@@ -12,7 +12,9 @@
 //! called `pthread_exit` shows `Z` for as long as its other threads run, and
 //! it has not ended: taken for ended, a second copy could start beside it. So
 //! the same line's thread count decides with the state. macOS sets `SZOMB` as
-//! the whole process exits, never for a thread.
+//! the whole process exits, never for a thread. A spyc is the exception: its
+//! first thread ends only with the process, so a pid known to be a spyc's is
+//! judged by that thread alone ([`spyc_has_ended`]).
 //!
 //! This judges a pid. Whether the process at it is the one saved is
 //! `proc_group`'s to say, by its start.
@@ -62,22 +64,50 @@ pub fn runs(pid: impl TryInto<i32>) -> bool {
     signalable(pid) == Signalable::Yes
 }
 
+/// Whether `pid`, saved or named as a spyc's, has ended, by its first thread
+/// alone: that thread runs spyc's loop, and ends only as the whole process
+/// does. A killed spyc whose other thread is in a sync the disk holds up shows
+/// `Z` with two threads until the sync returns, and runs nothing more of
+/// spyc's. For a spyc's pid only: ask [`runs`] of a program's.
+//
+// SPYC-TRAP(spyc-ends-with-its-first-thread): counted as running, its session
+// is restored as a copy and its agents start twice.
+#[cfg(target_os = "linux")]
+pub fn spyc_has_ended(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .is_ok_and(|stat| stat_first_thread_ended(&stat))
+}
+
+/// Whether `pid`, saved or named as a spyc's, has ended: elsewhere than on
+/// Linux a zombie's state is its whole process's.
+#[cfg(not(target_os = "linux"))]
+pub fn spyc_has_ended(pid: u32) -> bool {
+    signalable(pid) == Signalable::NoSuchProcess
+}
+
+/// The fields of a `/proc/<pid>/stat` line from the state on. They follow the
+/// name, which is in parentheses and may hold anything: read after the last
+/// `)`.
+fn stat_fields(stat: &str) -> impl Iterator<Item = &str> {
+    (stat.rsplit_once(')').map_or("", |(_, rest)| rest)).split_whitespace()
+}
+
+/// Whether a `/proc/<pid>/stat` line is a process's whose first thread has
+/// ended: a zombie (`Z`) or being reaped (`X`, `x` in some older kernels).
+pub fn stat_first_thread_ended(stat: &str) -> bool {
+    matches!(stat_fields(stat).next(), Some("Z" | "X" | "x"))
+}
+
 /// Whether a `/proc/<pid>/stat` line is a process's that has ended: its first
-/// thread is a zombie (`Z`) or being reaped (`X`, `x` in some older kernels),
-/// and no other thread is left. A line without a thread count says nothing.
-/// The state follows the name, which is in parentheses and may hold anything:
-/// it is read after the last `)`.
+/// thread has, and no other is left. A line without a thread count says
+/// nothing.
 pub fn stat_has_ended(stat: &str) -> bool {
-    let Some((_, rest)) = stat.rsplit_once(')') else {
-        return false;
-    };
-    let mut fields = rest.split_whitespace();
     // SPYC-TRAP(first-thread-gone-is-not-ended): `Z` alone is also a running
     // program's whose first thread has ended.
-    matches!(fields.next(), Some("Z" | "X" | "x"))
+    stat_first_thread_ended(stat)
         // The 20th field, `num_threads`: 1 for a zombie, 0 once it is reaped.
-        && fields
-            .nth(16)
+        && stat_fields(stat)
+            .nth(17)
             .and_then(|threads| threads.parse::<u32>().ok())
             .is_some_and(|threads| threads < 2)
 }
