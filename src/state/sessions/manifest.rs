@@ -261,10 +261,7 @@ pub(super) fn judged(
     started: Option<u64>,
     exact: crate::proc_group::Exact,
 ) -> crate::proc_group::Saved {
-    started.map_or_else(
-        || crate::proc_group::saved_without_start(pid, exact),
-        |started| crate::proc_group::saved_exactly(pid, started, exact),
-    )
+    crate::proc_group::saved_spyc(pid, started, exact)
 }
 
 /// Whether a live spyc holds the handover lock of the session saved in

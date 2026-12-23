@@ -1,6 +1,6 @@
 //! [`crate::running`]'s pure half: what a `stat` line says.
 
-use crate::running::{Signalable, runs, signalable, stat_has_ended};
+use crate::running::{Signalable, runs, signalable, stat_first_thread_ended, stat_has_ended};
 
 /// The state is read after the name's closing parenthesis, whatever the name
 /// holds. Only a zombie's or a dead process's says it has ended, and only
@@ -21,10 +21,12 @@ fn a_stat_line_says_a_process_ended_by_its_state_and_its_threads() {
             !stat_has_ended(&line("sh", state, 2)),
             "{state}, another thread running"
         );
+        assert!(stat_first_thread_ended(&line("a) R 1 (b", state, 2)));
     }
     for state in ["R", "S", "D", "T", "t", "I"] {
         assert!(!stat_has_ended(&line("sh", state, 1)), "{state}");
         assert!(!stat_has_ended(&line("a) Z 1 (b", state, 1)), "{state}");
+        assert!(!stat_first_thread_ended(&line("a) Z 1 (b", state, 1)));
     }
     for unread in ["", "41", "41 (sh)", "41 (sh", "41 (sh) Z 1 41"] {
         assert!(!stat_has_ended(unread), "{unread:?} says nothing");

@@ -196,8 +196,23 @@ setting alike: nothing decides what a build does by its version
   too, for as long as its other threads run. Taken for ended, `^a R` could
   start a second copy beside it, so a `Z` counts as ended only when the same
   `stat` line counts no other thread. Guarded by
-  `a_program_whose_first_thread_has_ended_runs_while_another_does`. Such a tab is left `[detached]`, and `^a R` on it tries the
+  `a_program_whose_first_thread_has_ended_runs_while_another_does`.
+  Such a tab is left `[detached]`, and `^a R` on it tries the
   take-back again once the jar answers.
+  <!-- SPYC-TRAP: spyc-ends-with-its-first-thread -->
+  A spyc is judged the other way: its first thread runs its loop and ends only
+  with the process, so for a pid saved or named as a spyc's, a `Z` first
+  thread alone says it has gone (`running::spyc_has_ended`, through
+  `proc_group::saved_spyc` and `start_of_spyc`). A killed spyc whose autosave
+  is in a sync the disk holds up stays `Z` with two threads until the sync
+  returns, its connections open. Counted as running, its session was restored
+  as a copy, and its agents started beside the ones its jars still ran. That
+  save can't land later: a killed thread goes no further than the call it is
+  in, and a rename already begun holds the directory's lock, so the next
+  spyc's save comes after it. Guarded by
+  `a_session_whose_killed_spyc_cant_end_yet_is_restored_whole`, and by
+  `every_judge_of_a_saved_pid_says_whose_it_is`, where a new caller says
+  whether its pid is a spyc's.
   What a start read of the jar before decides nothing at the spawn itself
   (#1792, refuter round 4): a jar can go between a restart's read and its
   start, leaving a program that ignored the hangup running. So one function,

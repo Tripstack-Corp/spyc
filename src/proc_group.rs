@@ -205,6 +205,15 @@ pub fn start_of(pid: u32) -> Start {
     read_of(pid).start
 }
 
+/// [`start_of`], for a pid known to be a spyc's, which has gone once its first
+/// thread has ended ([`crate::running::spyc_has_ended`]).
+pub fn start_of_spyc(pid: u32) -> Start {
+    if crate::running::spyc_has_ended(pid) {
+        return Start::Gone;
+    }
+    start_of(pid)
+}
+
 /// [`start_of`], with the process's exact start beside it.
 pub fn read_of(pid: u32) -> Read {
     #[cfg(test)]
@@ -414,6 +423,20 @@ pub fn saved_without_start(pid: u32, exact: Exact) -> Saved {
         }
         other => judge(other, Start::Gone, 0),
     }
+}
+
+/// What became of a spyc saved as `pid`, with its start in seconds where it
+/// was read, and its exact start: gone once its first thread has ended
+/// ([`crate::running::spyc_has_ended`]), else as [`saved_exactly`] and
+/// [`saved_without_start`] judge any process.
+pub fn saved_spyc(pid: u32, started: Option<u64>, exact: Exact) -> Saved {
+    if crate::running::spyc_has_ended(pid) {
+        return Saved::Gone;
+    }
+    started.map_or_else(
+        || saved_without_start(pid, exact),
+        |started| saved_exactly(pid, started, exact),
+    )
 }
 
 /// [`saved_exactly`], given what [`signalable`] answered, what

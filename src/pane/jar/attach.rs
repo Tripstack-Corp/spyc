@@ -262,13 +262,13 @@ fn session_spyc(socket: &Path) -> Option<(u32, u64, crate::proc_group::Exact)> {
 
 /// Whether the process `spyc` names has gone: no process at its pid, or
 /// another, started at another time, as the one judge of a saved process
-/// says (`proc_group::saved`, with its slack). A live one of this user's
+/// says (`proc_group::saved_spyc`, with its slack). A live one of this user's
 /// whose start can't be read just now hasn't. An upgrade in place keeps both,
 /// and its exact start (#1708).
 fn gone((pid, started, exact): (u32, u64, crate::proc_group::Exact)) -> bool {
     use crate::proc_group::Saved;
     matches!(
-        crate::proc_group::saved_exactly(pid, started, exact),
+        crate::proc_group::saved_spyc(pid, Some(started), exact),
         Saved::Gone | Saved::NotOurs
     )
 }
@@ -601,7 +601,9 @@ type Identity = (u64, crate::proc_group::Exact);
 
 /// When process `pid` started, in epoch seconds and exactly: two reads
 /// name one process only when they are equal, so a pid reused within the
-/// same second is told apart.
+/// same second is told apart. It names a process and doesn't say whether a
+/// spyc runs, which [`gone`] does: so a spyc whose first thread has ended is
+/// still named, by [`session_spyc`] and to the takeover that ends a client.
 fn identity(pid: u32) -> Option<Identity> {
     let read = crate::proc_group::read_of(pid);
     match read.start {

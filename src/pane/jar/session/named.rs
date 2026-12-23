@@ -89,13 +89,16 @@ pub fn goes_by(socket: &Path, name: &str) -> bool {
             .is_some_and(|stem| stem == OsStr::new(name))
 }
 
-/// Whether the program of the jar at `socket` has ended, on evidence: the
-/// jar holds its exit, or no process runs as the pid it names. The jar is
-/// asked on each side of the read of that pid's start: it keeps the exit
-/// only once it has reaped the program, and only then can the pid be
+/// Whether the program of the session jar at `socket`, a spyc, has ended, on
+/// evidence: the jar holds its exit, or no spyc runs as the pid it names. The
+/// jar is asked on each side of the read of that pid's start: it keeps the
+/// exit only once it has reaped the program, and only then can the pid be
 /// another process's. `None` when the jar doesn't answer the first time.
 pub fn program_ended(socket: &Path) -> Option<bool> {
-    ended_by(|| place::describe(socket).ok(), crate::proc_group::start_of)
+    ended_by(
+        || place::describe(socket).ok(),
+        crate::proc_group::start_of_spyc,
+    )
 }
 
 /// [`program_ended`], the jar's answer read by `describe` (`None` when it
