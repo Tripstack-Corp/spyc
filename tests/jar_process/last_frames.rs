@@ -42,7 +42,7 @@ fn last_frames() -> (Vec<u8>, Snapshot, (String, String)) {
 
 /// An owner's connection made by hand, so the test can shut one side of
 /// it: welcomed, and streaming from the start of the log.
-fn raw_owner(socket: &std::path::Path) -> UnixStream {
+pub fn raw_owner(socket: &std::path::Path) -> UnixStream {
     let mut s = UnixStream::connect(socket).expect("connect");
     s.set_read_timeout(Some(SETTLE_GUARD)).expect("timeout");
     let hello = Msg::Hello {
@@ -61,7 +61,7 @@ fn raw_owner(socket: &std::path::Path) -> UnixStream {
 }
 
 /// Whether `s` has bytes to read, looked at once.
-fn readable(s: &UnixStream) -> bool {
+pub fn readable(s: &UnixStream) -> bool {
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
     let mut fds = [PollFd::new(s, PollFlags::IN)];
     let now = Timespec {
@@ -73,7 +73,7 @@ fn readable(s: &UnixStream) -> bool {
 
 /// Read output on `s` until it holds `needle`: false if the connection
 /// ends first. Its read timeout is the hang guard.
-fn output_until(s: &mut UnixStream, seen: &mut Vec<u8>, needle: &str) -> bool {
+pub fn output_until(s: &mut UnixStream, seen: &mut Vec<u8>, needle: &str) -> bool {
     spyc_jar::patience::install_hang_sampler();
     while !String::from_utf8_lossy(seen).contains(needle) {
         match spyc_jar::proto::read_msg(s) {
@@ -576,4 +576,65 @@ fn the_last_line_of_an_owner_that_closes_mid_frame_reaches_the_program() {
 #[test]
 fn the_last_line_of_an_owner_closed_on_a_full_outbox_reaches_the_program() {
     an_owners_last_line_reaches_a_program_that_reads(Going::OutboxFull);
+}
+
+/// Issue #1838: one answer to one question always fits the outbox. The owner
+/// stores two snapshots of 15 MiB, both of which a jar keeps, and asks for
+/// them once while the jar's writers are held, so the whole answer waits in
+/// its outbox (the pair sent behind the question is kept once it does). Let
+/// go, the owner reads both snapshots and the list's end, and keeps its lease.
+#[test]
+fn one_fetch_of_the_largest_snapshots_a_jar_keeps_is_answered_whole() {
+    let files = socket_dir();
+    let hold = files.path().join("hold");
+    let jar = Jar::start_env(
+        &[("SPYC_JAR_HOLD_WRITERS", &hold)],
+        &["--deadline-ms", "60000"],
+        &["/bin/cat"],
+    );
+    // Welcomed, as a held writer would welcome nobody.
+    let mut owner = raw_owner(&jar.socket);
+    std::fs::write(&hold, "").expect("hold the writers");
+    let formats = [spyc_jar::proto::SNAPSHOT_BINARY, SNAPSHOT_VT];
+    for format in formats {
+        let big = Snapshot {
+            format,
+            offset: 0,
+            rows: 24,
+            cols: 80,
+            blob: vec![b'x'; 15 << 20],
+        };
+        spyc_jar::proto::write_msg(&mut owner, &Msg::StoreSnapshot(big)).expect("a snapshot");
+    }
+    let pair = |key: &str| Msg::SetInfo {
+        key: key.into(),
+        value: "kept".into(),
+    };
+    for msg in [Msg::FetchSnapshot, pair("behind")] {
+        spyc_jar::proto::write_msg(&mut owner, &msg).expect("a question, and a pair behind it");
+    }
+    eventually("the pair behind the question to be kept", || {
+        described(&jar, "behind") == "kept"
+    });
+    std::fs::remove_file(&hold).expect("let the writers go");
+    // An ack wakes them to look.
+    spyc_jar::proto::write_msg(&mut owner, &Msg::Ack { offset: 0 }).expect("an ack");
+    let mut got = Vec::new();
+    let end = loop {
+        match spyc_jar::proto::read_msg(&mut owner) {
+            Ok(Some(Msg::Snapshot(Some(s)))) => got.push((s.format, s.blob.len())),
+            Ok(Some(Msg::Snapshot(None))) => break Ok(()),
+            Ok(_) => {}
+            Err(e) => break Err(e),
+        }
+    };
+    assert!(
+        end.is_ok() && got == formats.map(|f| (f, 15 << 20)),
+        "the jar cut its answer to one question short: {got:?}, then {end:?}"
+    );
+    spyc_jar::proto::write_msg(&mut owner, &pair("after")).expect("a pair after the answer");
+    eventually("the pair sent after the answer to be kept", || {
+        described(&jar, "after") == "kept"
+    });
+    assert_eq!(described(&jar, "owner"), "connected", "the owner's lease");
 }
