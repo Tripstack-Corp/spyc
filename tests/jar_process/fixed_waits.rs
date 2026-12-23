@@ -464,6 +464,14 @@ const KEPT: &[Kept] = &[
         "a session jar held past the 20 s spyc once waited to link to it: a spyc waiting on a live jar reports nothing, and load only lengthens the hold",
     ),
     kept(
+        "tests/session_jar.rs",
+        "the_event_log_says_why_a_terminal_left",
+        Shape::SleepThenAssert,
+        "std::thread::sleep(DEADLINE + Duration::from_secs(1));",
+        1,
+        "a terminal that pings for longer than the jar's deadline: the span is the case, and load only lengthens it",
+    ),
+    kept(
         "tests/jar_adopt.rs",
         "spyc_r_after_a_kill_takes_the_running_program_back",
         Shape::SleepThenAssert,

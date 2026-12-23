@@ -29,6 +29,8 @@ use spyc_jar::proto::JarSignal;
 use super::PaneWake;
 
 #[cfg(test)]
+mod closed_tests;
+#[cfg(test)]
 mod ended_tests;
 mod ending;
 mod exit;
@@ -722,6 +724,13 @@ impl PtyHost {
 impl Drop for PtyHost {
     fn drop(&mut self) {
         if self.closed {
+            // Its terminal closed, which its program can outlive (#1936).
+            if self.outlived_its_terminal() {
+                reap::end_beside(
+                    std::mem::replace(&mut self.child, Box::new(reap::HandedOff)),
+                    reap::END_GRACE,
+                );
+            }
             return;
         }
         // SPYC-TRAP(panic-severs-jars): a host dropped as a panic that ends

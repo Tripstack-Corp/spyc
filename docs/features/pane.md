@@ -296,7 +296,14 @@ Multiple tabs, each running an independent pty:
   Claude tab.
 - **^a K / ^a x** close the active tab — confirms first (`y`/`N`) when the
   tab's child is still running, so a stray keystroke can't kill a live agent
-  session; an already-exited tab closes silently
+  session; an already-exited tab closes silently. So does an `[exited ?]`
+  tab, though its program may still run. On macOS such a tab still counts as
+  running, and asks, if its program or the shell that started it opened
+  `/dev/tty`, as bash does when it starts. Closing a tab ends its program, one
+  that let go of its terminal and runs on (`[exited ?]`) included: without a
+  jar that one is hung up on, and killed if it still runs two seconds later.
+  If spyc itself ends within those two seconds, a program that ignores the
+  hangup runs on
 - **^a 1..9** switch to tab N
 - **^a P** pipe selected file contents to the pane. Content over 8 MiB asks
   for confirmation of its size (`y`/`Y` sends, other keys cancel). A confirmed

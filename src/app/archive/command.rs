@@ -38,6 +38,7 @@ impl App {
             return Vec::new();
         }
         if let Some(staging) = self.state.mounts.remove(archive) {
+            self.state.show_mounts();
             self.state
                 .flash_info(format!("unmounted {}", display_name(archive)));
             clean_effects(vec![staging])
@@ -119,8 +120,9 @@ impl App {
         }
         self.state.flash_info("archive: pending changes discarded");
         // The rows come from the index plus the journal, so they have to be rebuilt
-        // for the deletes and renames to come back.
+        // for the deletes and renames to come back, in either column.
         self.state.refresh_listing();
+        self.state.show_mounts();
     }
 
     /// Which archive `:archive write` / `discard` means.

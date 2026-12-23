@@ -36,6 +36,10 @@ pub(super) struct ReaderHandle {
     pub(super) reader_done: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub(super) read_err: std::sync::mpsc::Receiver<std::io::Error>,
     pub(super) handle: Option<std::thread::JoinHandle<()>>,
+    /// The watch that tells of the terminal's close in the reader's stead
+    /// (#2242), `None` where it couldn't start; it ends with the handle.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    _close_watch: Option<crate::terminal::close_watch::CloseWatch>,
 }
 
 impl ReaderHandle {
@@ -187,6 +191,8 @@ pub(super) fn spawn_input_reader(
     let acked = Arc::new(AtomicBool::new(false));
     let reader_done = Arc::new(AtomicBool::new(false));
     let (err_tx, read_err) = std::sync::mpsc::channel();
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    let close_watch = watch_for_close(&err_tx, &reader_done, &tx);
 
     let handle = {
         let reader = Reader {
@@ -211,7 +217,32 @@ pub(super) fn spawn_input_reader(
         reader_done,
         read_err,
         handle: Some(handle),
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        _close_watch: close_watch,
     }
+}
+
+/// Watch the terminal for its close, which ends the loop as a failed read
+/// does: the error, then the flag, then the wake. On macOS and on Linux the
+/// reader can't say so itself, held in crossterm's reads of the end of file
+/// (#2242); its flag then says only that the reader has nothing more to
+/// give, and [`ReaderHandle::let_go`] lets it be.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn watch_for_close(
+    err_tx: &std::sync::mpsc::Sender<std::io::Error>,
+    done: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+    tx: &std::sync::mpsc::Sender<Message>,
+) -> Option<crate::terminal::close_watch::CloseWatch> {
+    let (err_tx, done, tx) = (err_tx.clone(), done.clone(), tx.clone());
+    let watch = crate::terminal::close_watch::watch(move || {
+        let closed = std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "the terminal closed");
+        let _ = err_tx.send(closed);
+        done.store(true, std::sync::atomic::Ordering::Release);
+        let _ = tx.send(Message::Wake(Wake::ReaderExited));
+    });
+    watch
+        .inspect_err(|e| spyc_debug!("no watch for the terminal's close: {e:#}"))
+        .ok()
 }
 
 /// The input reader's thread: the flags its handle sets and reads, and where
@@ -344,7 +375,7 @@ impl ForegroundExec {
     /// (bounded, ~200 ms) for the ack — at which point the reader has
     /// returned from poll/read AND drained crossterm's buffers, so the
     /// tty is clean for the child. Returns early if the reader has
-    /// already exited (`reader_done`). Bounded so a descheduled reader
+    /// already exited, or the terminal closed (`reader_done`). Bounded so a descheduled reader
     /// can't freeze the UI on an editor/pager launch.
     fn park_and_wait(&self) {
         use std::sync::atomic::Ordering::{Acquire, Release};
@@ -353,7 +384,9 @@ impl ForegroundExec {
         let deadline = std::time::Instant::now() + Duration::from_millis(200);
         while !self.acked.load(Acquire) {
             if self.reader_done.load(Acquire) {
-                break; // reader exited — provably not reading the tty
+                // The reader exited, or the terminal closed (#2242): there
+                // is no tty left to contend for.
+                break;
             }
             if std::time::Instant::now() >= deadline {
                 spyc_debug!("FG park ack timed out; proceeding");

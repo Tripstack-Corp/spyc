@@ -1409,6 +1409,12 @@ fn told_and_outlived(app: &mut App, dir: &Path) -> (i32, PathBuf) {
     });
     assert!(alive(first), "premise: the program outlived its jar");
     assert_eq!(starts(dir), vec![first], "premise: nothing started");
+    // The stand-in's text is read before its end is, and until then the tab
+    // counts as live, so `^a x` asks.
+    eventually("the end of the stand-in to be read", || {
+        app.drain_pane_output();
+        tabs(app).active().exit_status().is_some()
+    });
     std::mem::forget(ends);
     (first, socket)
 }

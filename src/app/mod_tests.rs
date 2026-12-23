@@ -486,6 +486,10 @@ mod guard_tests {
     ///
     /// Inside `state/` the fields are `self.left` / `self.right` / `self.projects`,
     /// and only `state/mod.rs`, where the handles live, may name them.
+    ///
+    /// Naming the column isn't enough if its rows are then rebuilt through
+    /// `rebuild_rows()`, which is the focused one's: a function that names a
+    /// `side` rebuilds with `rebuild_rows_for(side)`.
     #[test]
     fn columns_are_addressed_through_handles() {
         const ALLOW: &[(&str, &str)] = &[
@@ -507,6 +511,7 @@ mod guard_tests {
         let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app");
         let mut offenders = Vec::new();
         let mut matched = std::collections::BTreeSet::new();
+        let mut wrong_rows = Vec::new();
         scan_rs(&app, &mut |path, src| {
             let rel = path
                 .strip_prefix(&app)
@@ -514,7 +519,13 @@ mod guard_tests {
                 .to_string_lossy()
                 .replace('\\', "/");
             let own_fields = rel.starts_with("state/") && rel != "state/mod.rs";
-            let hits = column_field_receivers(&crate::guard_support::production_half(src))
+            let production = crate::guard_support::production_half(src);
+            wrong_rows.extend(
+                focused_rebuilds_naming_a_side(&production)
+                    .into_iter()
+                    .map(|f| format!("{rel}: {f}")),
+            );
+            let hits = column_field_receivers(&production)
                 .into_iter()
                 .filter(|r| {
                     r == "state"
@@ -542,6 +553,12 @@ mod guard_tests {
              `columns_mut()` for every open one. A project is reached the same way: \
              `state.active_project()`, `runtime.project()`, `view.project()`. If the file \
              draws or watches each column separately, add it to ALLOW with why."
+        );
+        wrong_rows.sort();
+        assert!(
+            wrong_rows.is_empty(),
+            "these name a `side` and call `rebuild_rows()`, which rebuilds the focused \
+             column whichever side they name: {wrong_rows:#?}. Use `rebuild_rows_for(side)`."
         );
         let stale: Vec<&str> = ALLOW
             .iter()
@@ -705,6 +722,54 @@ mod guard_tests {
                 !receivers.iter().any(|r| r == "state"),
                 "{src:?} → {receivers:?}"
             );
+        }
+    }
+
+    /// The functions of `src` that name a `side` and call `rebuild_rows()`, each
+    /// by its first line. A field called `side` (`req.side`, `side: req.side`)
+    /// isn't one the function holds.
+    fn focused_rebuilds_naming_a_side(src: &str) -> Vec<String> {
+        let fn_start = regex::Regex::new(
+            r"(?m)^[ \t]*(?:pub(?:\([^)]*\))?\s+)?(?:(?:const|async|unsafe)\s+)*fn\s+\w",
+        )
+        .expect("valid regex");
+        let side =
+            regex::Regex::new(r"(?:^|[^.\w])side(?:\s*[,;)}|=]|\s+in\b|\s*:\s*(?:\w+::)*Side\b)")
+                .expect("valid regex");
+        let code = crate::guard_support::code_only(src);
+        let starts: Vec<usize> = fn_start.find_iter(&code).map(|m| m.start()).collect();
+        let ends = starts.iter().skip(1).copied().chain([code.len()]);
+        starts
+            .iter()
+            .zip(ends)
+            .map(|(&from, to)| &code[from..to])
+            .filter(|f| f.contains(".rebuild_rows()") && side.is_match(f))
+            .map(|f| f.lines().next().unwrap_or_default().trim().to_string())
+            .collect()
+    }
+
+    /// Each way a function comes to hold a side is seen, and neither a
+    /// neighbour's side nor a field of that name is taken for one.
+    #[test]
+    fn a_focused_rebuild_beside_a_side_is_seen() {
+        let held = [
+            "fn f(&mut self, side: Side) {\n    self.rebuild_rows();\n}",
+            "pub fn f(\n    &mut self,\n    side: state::Side,\n) {\n    self.state.rebuild_rows();\n}",
+            "fn f(&mut self) {\n    let side = self.focused_side();\n    self.rebuild_rows();\n}",
+            "fn f(&mut self) {\n    for side in self.active_sides() {\n        self.rebuild_rows();\n    }\n}",
+            "fn f(&mut self) {\n    for (side, dir) in reads {\n        self.rebuild_rows();\n    }\n}",
+        ];
+        for src in held {
+            assert_eq!(focused_rebuilds_naming_a_side(src).len(), 1, "{src}");
+        }
+        let fine = [
+            "fn f(&mut self, side: Side) {\n    self.rebuild_rows_for(side);\n}",
+            "fn f(&mut self, side: Side) {\n    self.col(side);\n}\nfn g(&mut self) {\n    self.rebuild_rows();\n}",
+            "fn f(&mut self) {\n    send(Req { side: req.side, dir });\n    self.rebuild_rows();\n}",
+            "fn f(&mut self) {\n    // the other side, as it was\n    self.rebuild_rows();\n}",
+        ];
+        for src in fine {
+            assert!(focused_rebuilds_naming_a_side(src).is_empty(), "{src}");
         }
     }
 
@@ -2233,6 +2298,7 @@ mod git_key_tests {
             display: display.to_string(),
             kind,
             deleted: false,
+            entry_id: None,
         }
     }
 

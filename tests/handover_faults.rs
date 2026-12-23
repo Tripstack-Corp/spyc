@@ -80,9 +80,12 @@ mod starting_tab;
 #[path = "handover_faults/quit_tasks.rs"]
 mod quit_tasks;
 
+#[path = "handover_faults/closed_pane.rs"]
+mod closed_pane;
+
 #[path = "handover_faults/ready.rs"]
 mod ready;
-use ready::running;
+use ready::{left_session, running};
 
 #[path = "handover_faults/dead_owner.rs"]
 mod dead_owner;
@@ -296,10 +299,14 @@ impl World {
     /// A world whose jars stop at `point` once the test makes its FIFO
     /// ([`Self::pause_fifo`]).
     fn pausing_at(point: &'static str) -> Self {
-        let mut world = Self::new();
-        std::fs::create_dir(world.root.join("p")).unwrap();
-        world.pausing = Some(point);
-        world
+        Self::new().jars_pausing_at(point)
+    }
+
+    /// This world, its jars stopping at `point` as [`Self::pausing_at`] says.
+    fn jars_pausing_at(mut self, point: &'static str) -> Self {
+        std::fs::create_dir(self.root.join("p")).unwrap();
+        self.pausing = Some(point);
+        self
     }
 
     /// Make the FIFO the jars stop at: from now, a jar that reaches the point
@@ -441,8 +448,30 @@ impl World {
     }
 }
 
+impl World {
+    /// Let every jar at the pause point go, and any on its way there pass: one
+    /// whose socket has gone is found by nothing else. A byte for each, and
+    /// this end left open until the test process ends, so that a jar slow to
+    /// wake from its open misses neither.
+    fn let_paused_jars_go(&self) {
+        let Some(point) = self.pausing else { return };
+        let fifo = self.root.join("p").join(point);
+        let Ok(mut go) = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&fifo)
+        else {
+            return;
+        };
+        let _ = std::fs::remove_file(&fifo);
+        let _ = go.write_all(&[0; 64]);
+        std::mem::forget(go);
+    }
+}
+
 impl Drop for World {
     fn drop(&mut self) {
+        self.let_paused_jars_go();
         for socket in self.jars().iter().chain(&self.sessions()) {
             // Best effort: ending what a test left waits on no jar.
             let pid = |key| described(socket, key).and_then(|p| p.parse().ok());
@@ -498,6 +527,9 @@ struct Saved {
     unopened: Vec<PathBuf>,
     /// How many tabs and tasks it holds, with a jar or without.
     held: usize,
+    /// The jar of each tab whose program it doesn't name, `None` for a tab
+    /// in none: a save made while the tab still starts.
+    unnamed: Vec<Option<PathBuf>>,
 }
 
 impl Saved {
@@ -524,12 +556,22 @@ impl Saved {
         if let Some(tasks) = v.get("tasks") {
             walk(tasks, &mut jars, &mut unopened);
         }
-        let tabs: usize = v
+        let tabs: Vec<&serde_json::Value> = v
             .get("projects")?
             .as_array()?
             .iter()
-            .filter_map(|p| p.get("tabs")?.as_array().map(Vec::len))
-            .sum();
+            .filter_map(|p| p.get("tabs")?.as_array())
+            .flatten()
+            .collect();
+        // A tab still starting names the program its start replaced, if any.
+        let names_program = |t: &serde_json::Value| {
+            t["jar_program"].is_object()
+                && !(t["program_state"].as_str()).is_some_and(|s| s.starts_with("starting"))
+        };
+        let unnamed = (tabs.iter())
+            .filter(|t| !names_program(t))
+            .map(|t| t["jar_socket"].as_str().map(PathBuf::from))
+            .collect();
         let tasks = v
             .get("tasks")
             .and_then(serde_json::Value::as_array)
@@ -544,8 +586,14 @@ impl Saved {
             jars,
             tabs: tab_jars,
             unopened,
-            held: tabs + tasks,
+            held: tabs.len() + tasks,
+            unnamed,
         })
+    }
+
+    /// Whether it names the program of its tab in `jar`.
+    fn names_program_of(&self, jar: &Path) -> bool {
+        !(self.unnamed.iter()).any(|j| j.as_deref() == Some(jar))
     }
 
     /// Whether the spyc it names runs.
@@ -719,8 +767,26 @@ impl Spyc {
         }
         let child = spawn_on(&*pair.slave, cmd).unwrap();
         drop(pair.slave);
-        let keys: Arc<Mutex<Box<dyn Write + Send>>> =
-            Arc::new(Mutex::new(pair.master.take_writer().unwrap()));
+        let keys: Arc<Mutex<Box<dyn Write + Send>>> = Arc::new(Mutex::new(if closable {
+            // Not `take_writer`: its writer types a newline and an end of
+            // file as it drops, which a closed window never does, and which
+            // spyc would read as a key and draw for (#2242). A copy of the
+            // master's descriptor types nothing as it closes, and is closed
+            // on exec, so no process the test starts holds the master open.
+            let fd = pair
+                .master
+                .as_raw_fd()
+                .expect("the PTY master's descriptor");
+            // SAFETY: `fd` is the master's, open while `pair.master` is.
+            let own = rustix::io::fcntl_dupfd_cloexec(
+                unsafe { std::os::fd::BorrowedFd::borrow_raw(fd) },
+                0,
+            )
+            .unwrap();
+            Box::new(std::fs::File::from(own))
+        } else {
+            pair.master.take_writer().unwrap()
+        }));
         let seen = Arc::new(Mutex::new(Vec::new()));
         let (reading, read_out) = mpsc::channel::<()>();
         let tty = pair.master.tty_name();
@@ -2045,25 +2111,13 @@ fn squeezed(text: &str) -> String {
 #[test]
 fn an_attach_takes_back_tabs_whose_jars_still_name_the_giver() {
     let _turn = Turn::take();
-    let world = World::pausing_at("owner-leaving");
+    let (world, landing) = World::pausing_spyc_at("tab.jar-started");
+    let world = world.jars_pausing_at("owner-leaving");
     let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
     let _ = std::process::Command::new(spyc)
         .arg("--version")
         .fork_output();
-    let (mut b, _) = plain(&world, spyc, ("hb", "beta"), Runs::Tabs, None);
-    let theirs = running(&world, &[(b.pid(), TABS)]);
-    b.type_keys(b"\x04");
-    assert!(b.exit().success(), "the ^d failed: {}", b.tail());
-    eventually(
-        "the session's jar runs",
-        || world.sessions().len() == 1,
-        String::new,
-    );
-    let socket = world.sessions().remove(0);
-    let name = socket.file_stem().unwrap().to_string_lossy().into_owned();
-    let giver = answered_pid(&socket, "program_pid");
-    let jars: Vec<PathBuf> = theirs.jars.keys().cloned().collect();
-    wait_owned(&world, &jars, giver);
+    let (name, giver, jars) = left_session(&world, &landing);
 
     let (a, _) = plain(&world, spyc, ("ha", "alpha"), Runs::Tabs, None);
     let fifo = world.pause_fifo();
@@ -2184,26 +2238,13 @@ fn a_write_on_a_handovers_worker_with_no_point_after_it_is_found() {
 #[test]
 fn a_stale_jar_swept_at_a_takes_first_jar_fires_no_check() {
     let _turn = Turn::take();
-    let world = World::new();
+    let (world, landing) = World::pausing_spyc_at("tab.jar-started");
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
     let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
     let _ = std::process::Command::new(spyc)
         .arg("--version")
         .fork_output();
-    let (mut b, _) = plain(&world, spyc, ("hb", "beta"), Runs::Tabs, None);
-    let theirs = running(&world, &[(b.pid(), TABS)]);
-    b.type_keys(b"\x04");
-    assert!(b.exit().success(), "the ^d failed: {}", b.tail());
-    eventually(
-        "the session's jar runs",
-        || world.sessions().len() == 1,
-        String::new,
-    );
-    let socket = world.sessions().remove(0);
-    let name = socket.file_stem().unwrap().to_string_lossy().into_owned();
-    let own = answered_pid(&socket, "program_pid");
-    let jars: Vec<PathBuf> = theirs.jars.keys().cloned().collect();
-    wait_owned(&world, &jars, own);
+    let (name, _, jars) = left_session(&world, &landing);
 
     // A jar a crash left: its socket with nothing listening, its lock free,
     // its token, all older than the sweep's age.

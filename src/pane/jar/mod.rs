@@ -44,6 +44,7 @@ mod confirmed;
 mod end_held;
 mod ending;
 mod facts;
+pub mod image;
 mod kitty_owner;
 mod link;
 pub mod listing;
@@ -419,13 +420,18 @@ impl Signals {
             }
         };
         *link.upgrade.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        // The reader keeps an exit before it answers with one, so an end this
+        // doesn't see is answered after the line above.
+        if link.has_ended() {
+            return UpgradeAnswer::Ended;
+        }
         link.upgrades_unanswered
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         let ask = Msg::Upgrade {
             binary: binary.display().to_string(),
         };
         if link.out.send(&ask).is_err() {
-            return UpgradeAnswer::Lost;
+            return UpgradeAnswer::Ended;
         }
         let until = Instant::now() + wait;
         let mut answer = link.upgrade.lock().unwrap_or_else(PoisonError::into_inner);
@@ -443,6 +449,28 @@ impl Signals {
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
         }
+    }
+
+    /// The answer to an upgrade [`Self::upgrade`] gave up waiting for, however
+    /// late: no clock ends the wait, the connection's end does.
+    pub fn late_upgrade_answer(&self) -> UpgradeAnswer {
+        let link = &self.0;
+        let mut answer = link.upgrade.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            if let Some(a) = answer.take() {
+                return a;
+            }
+            answer = link
+                .upgrade_answered
+                .wait(answer)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    /// End [`Self::upgrade`]'s wait as its clock would, now.
+    #[cfg(test)]
+    pub fn time_out_upgrade(&self) {
+        self.0.answer_upgrade(UpgradeAnswer::NoAnswer);
     }
 
     pub fn send(&self, signal: JarSignal) -> std::io::Result<()> {
