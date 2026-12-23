@@ -13,7 +13,7 @@ const STILL_STARTING: &str = "can'tdetach:thetabsh'sjarisstillstarting;press^dag
 
 /// What spyc drew after its first `at` bytes (`seen`, all it drew), words
 /// run together.
-fn drawn_since(seen: &Mutex<Vec<u8>>, at: usize) -> String {
+pub fn drawn_since(seen: &Mutex<Vec<u8>>, at: usize) -> String {
     let seen = seen.lock().unwrap();
     squeezed(&String::from_utf8_lossy(&seen[at.min(seen.len())..]))
 }

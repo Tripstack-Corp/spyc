@@ -530,6 +530,7 @@ mod handover;
 mod harpoon_columns;
 mod history_editor;
 mod hostile_label;
+mod jar_cancel;
 mod jar_captures;
 mod jar_ends;
 // macOS only: Linux makes each descriptor close-on-exec as it makes it.
