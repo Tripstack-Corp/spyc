@@ -19,7 +19,8 @@ Part of [ARCHITECTURE.md](../../ARCHITECTURE.md): a hosted program's PTY and eng
   terminal ends whenever it does, so the look the loop takes at the close can
   find no status, and the tab says `[exited ?]`. `src/pane/end_wake.rs` then
   waits for the program's end on a thread of its own, reaping nothing
-  (`waitid` with `WNOWAIT`), and wakes the loop. The pane takes the status at
+  (`waitid` with `WNOWAIT`, through spyc-jar's `child_end`, which takes no
+  stop for an end), and wakes the loop. The pane takes the status at
   each drain until it has it, and `mark_exited` gives it to the tab's mark. A
   jarred tab's exit comes from its jar instead.
 - **A closed terminal isn't an ended program (#1936).** A host with no jar

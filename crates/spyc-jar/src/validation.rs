@@ -240,11 +240,9 @@ pub fn validate(
     // name another process group, so ending its group reaches no stranger.
     let pid = rustix::process::Pid::from_child(child.child());
     let status = loop {
-        use rustix::process::{WaitId, WaitIdOptions};
-        let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
-        match rustix::process::waitid(WaitId::Pid(pid), options) {
+        match crate::child_end::look(pid) {
             Ok(Some(s)) => break s,
-            Ok(None) | Err(rustix::io::Errno::INTR) => {}
+            Ok(None) => {}
             Err(e) => {
                 child.end();
                 return Err(busy(anyhow!("wait for {}: {e}", binary.display())));

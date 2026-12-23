@@ -280,13 +280,11 @@ pub enum HolderWent {
 /// How `holder`, whose socket ended before it answered, went: its status
 /// read without reaping it, waited for until `until` at most.
 pub fn holder_went(holder: &std::process::Child, until: Instant) -> HolderWent {
-    use rustix::process::{WaitId, WaitIdOptions};
     let pid = rustix::process::Pid::from_child(holder);
-    let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
     loop {
-        match rustix::process::waitid(WaitId::Pid(pid), options) {
+        match crate::child_end::look(pid) {
             Ok(Some(s)) => return how_it_went(&s),
-            Ok(None) | Err(rustix::io::Errno::INTR) => {}
+            Ok(None) => {}
             Err(_) => return HolderWent::Failed,
         }
         if Instant::now() >= until {
@@ -382,16 +380,12 @@ mod tests {
     /// status is read once it has gone, before it is reaped, as the jar
     /// reads it; it dumps no core.
     fn answer_when_ended_by(signal: &str) -> u16 {
-        use rustix::process::{WaitId, WaitIdOptions};
         let mut holder = std::process::Command::new("/bin/sh")
             .args(["-c", &format!("ulimit -c 0; kill -{signal} $$")])
             .spawn()
             .unwrap();
         let pid = rustix::process::Pid::from_child(&holder);
-        let options = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
-        let status = rustix::process::waitid(WaitId::Pid(pid), options)
-            .unwrap()
-            .unwrap();
+        let status = crate::child_end::wait(pid).unwrap();
         holder.wait().unwrap();
         let went = how_it_went(&status);
         let (why, e) = unanswered(Path::new("/x/spyc-jar"), went, &"the socket ended");

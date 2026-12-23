@@ -10,31 +10,27 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use rustix::io::Errno;
-use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+use rustix::process::Pid;
+use spyc_jar::child_end;
 
 use super::PaneWake;
 
 /// Wake with `wake` once `pid`, a child of this process, has ended, unless
 /// `stop` is set by then. A program that has ended already, or is no child
 /// of this process, gets no wake here: the close's own wake, fired after
-/// this returns, finds its status. Nothing is reaped (`NOWAIT`): the tab's
-/// own wait takes the status.
+/// this returns, finds its status. A stopped one hasn't ended. Nothing is
+/// reaped: the tab's own wait takes the status.
 pub(super) fn wake_at_end(pid: u32, wake: PaneWake, stop: Arc<AtomicBool>) {
     let Some(pid) = i32::try_from(pid).ok().and_then(Pid::from_raw) else {
         return;
     };
-    let ended = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
-    if !matches!(
-        waitid(WaitId::Pid(pid), ended | WaitIdOptions::NOHANG),
-        Ok(None)
-    ) {
+    if !matches!(child_end::look(pid), Ok(None)) {
         return;
     }
     let waiter = std::thread::Builder::new()
         .name("spyc-pane-end".into())
         .spawn(move || {
-            while matches!(waitid(WaitId::Pid(pid), ended), Err(Errno::INTR)) {}
+            let _ = child_end::wait(pid);
             if !stop.load(Ordering::Acquire) {
                 wake();
             }
