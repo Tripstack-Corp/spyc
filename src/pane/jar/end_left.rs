@@ -161,7 +161,6 @@ mod tests {
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
-    use std::sync::mpsc;
 
     use spyc_jar::proto::{self, Role};
 
@@ -242,6 +241,18 @@ mod tests {
         })
     }
 
+    /// Stops the jar at its socket as it drops, a failed test's included, so
+    /// the directory's end asks nothing of it.
+    struct StopsJar(std::path::PathBuf, Arc<AtomicBool>);
+
+    impl Drop for StopsJar {
+        fn drop(&mut self) {
+            self.1.store(true, SeqCst);
+            let _ = UnixStream::connect(&self.0);
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
     /// A spyc that leaves asks such a jar to end its program: whether it was
     /// told to be killed, once the end is given up as not seen.
     fn killed_at_a_jar_that_stops(at: StopsIn) -> bool {
@@ -252,24 +263,23 @@ mod tests {
         tokens::save(&place, &socket, b"t").unwrap();
         let stop = Arc::new(AtomicBool::new(false));
         let jar = jar_that_stops(UnixListener::bind(&socket).unwrap(), at, stop.clone());
+        let stops = StopsJar(socket.clone(), stop);
         let left = LeftJar {
-            socket: socket.clone(),
+            socket,
             process: None,
             program: None,
             tokens: place.tokens,
         };
-        let (tx, ended) = mpsc::channel();
-        std::thread::spawn(move || {
-            let since = Instant::now();
-            let _ = tx.send(left.end(LET_GO_POLL, || Some(since)));
-        });
-        let ended = ended.recv_timeout(crate::patience::HANG_GUARD);
-        stop.store(true, SeqCst);
-        let _ = UnixStream::connect(&socket);
-        // So the directory's end asks nothing of this jar.
-        std::fs::remove_file(&socket).unwrap();
-        let ended = ended.unwrap_or_else(|_| panic!("a jar stopped in its {at:?} holds the end"));
-        assert!(ended.is_err(), "seen to end: {ended:?}");
+        let closes = crate::pane::Closes::default();
+        closes.end_in_its_jar("tab x".into(), left);
+        closes.leaving();
+        crate::patience::until(
+            &format!("the end to give up on a jar stopped in its {at:?}"),
+            LET_GO_POLL,
+            || closes.going().is_empty(),
+        );
+        drop(stops);
+        assert_eq!(closes.wait().len(), 1, "seen to end");
         let kill = JarSignal::Kill as i32;
         (jar.join().unwrap().iter()).any(|m| matches!(m, Msg::Signal { signal } if *signal == kill))
     }
