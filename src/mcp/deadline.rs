@@ -159,7 +159,7 @@ pub(super) fn proxy_wait(
     // reads to the agent as an unknown outcome, and a reply that comes later
     // is dropped, so it must outwait every reply budget, a later spyc's too.
     // What a 3.0.0 proxy relies on from a later spyc:
-    // ARCHITECTURE.md → "What a running proxy relies on from a later spyc".
+    // docs/architecture/mcp.md → "What a running proxy relies on from a later spyc".
     let budget = if request["method"] == "tools/call" {
         let params = &request["params"];
         Some(budget_for(

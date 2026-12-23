@@ -33,6 +33,7 @@ on:
       - build.rs
       - "crates/*/build.rs"
       - "crates/spyc-vt-sys/**"
+      - "!crates/spyc-vt-sys/README.md"
       - ".cargo/**"
       - Makefile
       - .config/clippy.toml

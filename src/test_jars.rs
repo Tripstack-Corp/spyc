@@ -37,13 +37,34 @@ pub fn groups_its_children_lead(parent: u32) -> Vec<Pid> {
         .collect()
 }
 
-/// When process `pid` started, as `ps` says while it runs (`lstart`),
-/// which names the process with its pid: a pid is reused once its process
-/// has gone. `None` once no process has that pid, or it is a zombie.
+/// When process `pid` started, which names the process with its pid: a pid
+/// is reused once its process has gone. `None` once no process has that
+/// pid, or it is a zombie. On Linux it is the kernel's `starttime`, clock
+/// ticks after boot, and not `ps`'s `lstart`: `lstart` is boot time plus
+/// those ticks, so a wall-clock step (a host waking from sleep, #2266)
+/// moves it while the process is the same.
 pub fn started_at(pid: u32) -> Option<String> {
-    let said = ps_says(&["-o", "stat=", "-o", "lstart=", "-p", &pid.to_string()]);
-    let (stat, started) = said.trim().split_once(char::is_whitespace)?;
-    (!stat.starts_with('Z')).then(|| started.trim().to_string())
+    #[cfg(target_os = "linux")]
+    {
+        proc_started_at(pid)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let said = ps_says(&["-o", "stat=", "-o", "lstart=", "-p", &pid.to_string()]);
+        let (stat, started) = said.trim().split_once(char::is_whitespace)?;
+        (!stat.starts_with('Z')).then(|| started.trim().to_string())
+    }
+}
+
+/// Linux's `starttime` for `pid`: field 22 of `/proc/<pid>/stat`, after the
+/// `(comm)` field, which may hold spaces, so the split is from its last `)`.
+#[cfg(target_os = "linux")]
+fn proc_started_at(pid: u32) -> Option<String> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let mut fields = stat.rsplit_once(')')?.1.split_whitespace();
+    let state = fields.next()?;
+    let started = fields.nth(18)?;
+    (!state.starts_with('Z')).then(|| started.to_string())
 }
 
 /// The pids of the processes whose parent is `parent`, sorted.

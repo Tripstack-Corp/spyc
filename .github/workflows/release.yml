@@ -35,7 +35,8 @@ env:
   CARGO_INCREMENTAL: "0"
   CARGO_TERM_COLOR: always
 
-# Least-privilege default; the publish job widens it (contents/id-token/…).
+# Least-privilege default; the publish, after-release and crates jobs each widen
+# it to what they need.
 permissions:
   contents: read
 
@@ -51,7 +52,7 @@ jobs:
       - name: Build the arm64 binary
         run: make release-macos
       # The binary takes the C library functions in vendor/LIBC_SYMBOLS from
-      # libSystem, none from the vendored archive (ARCHITECTURE.md,
+      # libSystem, none from the vendored archive (docs/architecture/build.md,
       # vendored-libc-symbols).
       - name: Check the artifact's libSystem bindings
         run: scripts/check-libsystem-binding.sh dist/spyc-macos-aarch64
@@ -128,7 +129,6 @@ jobs:
       contents: write # create the release + upload assets
       id-token: write # OIDC for attestations + cosign keyless signing
       attestations: write # build-provenance attestations
-      actions: write # dispatch homebrew.yml / apt.yml (below)
     steps:
       - uses: actions/checkout@v7
         with:
@@ -176,7 +176,13 @@ jobs:
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+        # A published release can't be made again under its tag, so a re-run of
+        # every job passes over one that is out.
         run: |
+          if [ "$(gh release view "${GITHUB_REF_NAME}" --json isDraft --jq .isDraft 2>/dev/null)" = false ]; then
+            echo "${GITHUB_REF_NAME} is already released."
+            exit 0
+          fi
           args=()
           case "${GITHUB_REF_NAME}" in
             *-alpha*|*-beta*|*-rc*) args+=(--prerelease) ;;
@@ -188,6 +194,19 @@ jobs:
             dist/spyc-*.tar.gz \
             dist/SHA256SUMS \
             dist/SHA256SUMS.cosign.bundle
+
+  # A job of its own, so a failure here doesn't hold the `crates` job, which
+  # waits for the release alone.
+  after-release:
+    name: Homebrew, apt, and old rcs
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # delete an old rc's release and tag
+      actions: write # dispatch homebrew.yml / apt.yml
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
       - name: Bump downstream channels (homebrew tap + apt)
         # A release created with GITHUB_TOKEN does NOT fire `on: release`
         # workflows (GitHub blocks token events from cascading), so dispatch
@@ -225,9 +244,11 @@ jobs:
 
   crates:
     name: Publish to crates.io
+    needs: publish
     runs-on: ubuntu-latest
-    # Independent of the GitHub release (only needs the tag's source), so a
-    # crates.io hiccup never blocks shipping the binaries. Idempotent — a
+    # After the GitHub release: a version on crates.io can't be taken back, so
+    # nothing goes there until every binary is built and released. A crates.io
+    # hiccup still never blocks the binaries. Idempotent — a
     # re-run of an already-published version is a no-op, not a failure. rc/beta
     # tags publish too. crates.io keeps prereleases out of the default
     # `cargo install` resolution, and an rc publishes spyc and spyc-jar as
@@ -276,8 +297,12 @@ jobs:
               return 0
             fi
             # cargo waits for the new version to reach the index before
-            # returning, so the spyc publish below can resolve it.
-            cargo publish --locked -p "${crate}"
+            # returning, so the spyc publish below can resolve it. Publishing
+            # resolves the packaged crate again, and `.cargo/config.toml`
+            # refuses a version under a week old: spyc's own jar, minutes old.
+            # Everything else keeps the version Cargo.lock has.
+            CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow \
+              cargo publish --locked -p "${crate}"
           }
           version_of() {
             cargo metadata --no-deps --format-version 1 \

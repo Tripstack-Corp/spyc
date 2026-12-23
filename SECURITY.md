@@ -484,8 +484,10 @@ matches a file someone published alongside it.
 attestation and cosign), `attestations: write`, and `actions: write`
 (to dispatch the homebrew and apt workflows, because a release created
 by `GITHUB_TOKEN` does not fire `on: release`). The crates.io job holds
-`id-token: write` and nothing else. `apt.yml` holds `contents: write`
-solely to push the index to `gh-pages`.
+`id-token: write` and nothing else. `apt.yml` holds `contents: read`, and
+`pages: write` and `id-token: write` to deploy the archive as a Pages
+artifact. They are set for the whole workflow, so its build job, which signs
+the index, holds them too.
 
 **The apt signing key is the one real stored secret.** A dedicated
 RSA-4096 key signs the apt `Release` file; its public half is published

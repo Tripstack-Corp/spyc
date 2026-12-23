@@ -1,0 +1,589 @@
+# Architecture: Sessions
+
+Part of [ARCHITECTURE.md](../../ARCHITECTURE.md): save, restore, prune, process identity, and jars no spyc owns.
+
+## A jar holds a lock for its life, across every upgrade
+
+<!-- SPYC-TRAP: session-gone-only-here -->
+A saved session names the process table its spyc ran in (`proc_group::table`,
+#1848): on Linux the boot and the pid namespace, with the machine id; on macOS
+the boot session and the APFS volume group's UUID. A home shared with another
+machine, or with a container on the same kernel, holds sessions whose pids
+name nothing here, and a pid judged gone here deleted that machine's live
+session token. So only this table says a spyc is gone (`Manifest::running_in`):
+a session saved here is judged by its pid, one from an earlier boot of this
+machine is gone, and one from another table counts as running. Such a
+session is never pruned and its token and name are never swept. `-r` asks
+about it: a copy leaves it alone and starts no tab whose command spyc didn't
+build itself, which may still run there, but the person's shell (the owner's
+rulings of 2026-12-14): a tab is saved with `SavedTab::built_by_spyc` only
+when spyc built its command, and a copy compares a command, trimmed of spaces,
+only with `$SHELL` as spyc's own environment has it on this machine, or its
+bare name, never with a project's `:setenv`, and parses no arguments. What a
+copy starts by itself runs from this machine's environment, never from the
+`PATH` a project saved with `:setenv -p` where it ran
+(`session_restore::shell_tab::started_here`): the shell starts as the
+`$SHELL` path, a built tab's program word is looked up on spyc's own `PATH`
+and the tab is held when it isn't there, and the tab records what it started,
+so a save and `^a R` run the same. One rule covers the environment (the
+owner's ruling of 2026-12-15): what a copy starts by itself, and its restarts
+(`^a R`, `:hooks on!`, `^a F`), get this machine's environment and none of the
+variables the project saved where it ran. The copy's project starts with
+none of them (`restore_project_settings`), so whatever reads the project's
+environment reads this machine's, and the copy saves this machine's for the
+project: a later restore of the copy's own record brings none of the other
+machine's back, with no new saved field. Such a tab runs through this
+machine's `$SHELL` (`shell_tab::wrapper`), which is also its `SHELL`
+(`shell_tab::start_env`); the shell that wraps a tab's command
+(`shell::pane_invocation`) is otherwise the starting project's own, read
+from the variables its start is given. A tab keeps how it started
+(`TabInfo::start_env`, never saved), and its restarts and forks start the
+same way. A held tab alone keeps every variable the project saved
+(`StartEnv::Saved`), and only `^a R` starts it, as saved, its `$SHELL`
+among them: `^a F` on it refuses, and `:hooks on!` skips it. Each tab it
+leaves unstarted is saved with the host (`SavedTab::copy_of`), and every later
+restore of that record, by any path, leaves it unstarted too: the copy's own
+record is this table's, so nothing else would hold it. Taking it over, on the person's word
+that it no longer runs there, makes its record and its jar tokens this
+table's before restoring it as it was. The take is one step only one spyc
+wins (`sessions::claim`): a `link(2)` to a name the record's generation
+gives, exclusive on a local filesystem and on NFS, so two spycs at the
+question, or one asked before another took the session, can't both take it.
+A generation's claims are numbered slots, its holder the highest, every
+slot read; a take links the slot one past the holder, never a free one
+below it. A taker that stops before it writes the record leaves its claim,
+and one whose spyc this table judges gone is claimed past, never removed.
+A holder another table made can't be judged: the question shows it, by
+host and when, and `t` passes only the holder the person was shown
+(`claim::Shown`), as it was read, so a claim made since asks again, and
+with no person asked it is refused. Only a failed take giving its claim up
+leaves a free slot below the holder, and it counts for nothing. A container with
+no machine id reads
+its own earlier boot as another table, and that choice is how it gets its
+session back. A jar token records the table of the spyc that wrote it
+(`jar-token-owners/`), and one another table keeps is never replaced or
+forgotten unless the person took its session over. An older spyc's record
+says nothing of where it ran and is judged by its pid as before, so a home
+shared with a machine still on an older build isn't protected. A jar's owner
+is judged by the same rule (#2225): a spyc of this host, by its own word
+(`owner_spyc`), whose pid no process here has is gone, whatever instance
+the word names, so a restore takes
+the jar back once the jar reads that spyc's close, never leaving it to a
+copy. The pid a jar gives with no word may be another host's, over an ssh
+forward, and is never judged gone. Nor, where no process here has it, does it
+say another spyc has the jar: a spyc that dies before its jar has read its
+word leaves one like it. So the judge of a saved session counts that jar as
+one that hasn't answered (`Owned::Unanswered`) and asks it again. If the
+asking ends with no more said, the jar is left alone, neither taken nor its
+program started.
+
+<!-- SPYC-TRAP: jar-sweep-keeps-the-fact -->
+Any spyc's first jar start sweeps the jar place: the restoring spyc's own,
+before any of its take-backs reads a lock, another session's, or the new
+image an `:upgrade` `exec`s. A sweep that took a killed jar's socket and
+free lock file would leave a later take-back nothing to tell that jar from
+one a logout's cleanup left running (`jar unreachable`), and a fact the
+sweeping spyc kept in memory would reach no other process and no `exec`. So
+a sweep leaves a gone jar whose socket a saved session names, a tab's, a
+closed project's tab's or a task's (`place::saved_sockets`): its free lock
+stays on the disk, where any spyc's take-back reads that the jar ended (`jar
+lost`), whichever spyc swept and however long after. What is kept is bounded
+by the saved sessions (`MAX_SESSIONS`, and those running spycs saved): once
+no saved session names a socket, because its session was saved again
+without it or is gone, the next sweep takes it, and a jar started at that
+socket replaces it. The ten seconds decide only when an unnamed socket goes,
+never what a take-back says (#1934).
+
+What the sweep can't be sure no saved session names, it keeps
+(`state::sessions::jar_sockets_named_in`). It lists and reads the sessions
+through `state::private`, as `load_manifests_in` reads them for a restore,
+and passes over what a restore passes over: a link, a FIFO, a directory or
+another user's file, which `state::private` opens none of, names nothing a
+restore takes back, and is never opened, so a FIFO is never waited on. Each
+file it reads, it parses as the restore does (`parse_manifest`), and it
+names the sockets a restore takes back from it (`Manifest::jar_sockets`):
+its projects' tabs', its closed projects' tabs' and its tasks', and nothing
+else, so a project's saved variable named `jar_socket_bytes` is a variable.
+A file the parse refuses keeps every gone jar: one it can't read, or finds
+empty, cut short or not a session, one of a version this spyc doesn't read,
+a newer spyc's among them, or one whose socket field holds no path the parse
+reads (a `jar_socket` that isn't text, `jar_socket_bytes` that aren't
+bytes 0 to 255). So does a sessions directory it can't list. A
+`jar_socket_bytes` of `null` reads as none, as the restore reads it. A
+session a spyc saved before #1821 names a socket whose path isn't UTF-8 by
+its text alone, U+FFFD for each byte that isn't, so a gone jar whose socket
+path reads as a named text is kept too.
+
+That is bounded by the prune (`prune_old`), which ranks every session file
+by its write time alone, never by what it holds
+(`session-prune-by-last-save`): a save prunes on the loop thread, which
+reads no file to rank it. A file the parse refuses goes after
+`MAX_SESSIONS` later saves, as any file does. One dated ahead of the clock
+outlives newer saves until the clock passes its date or later saves outrank
+it (#2116), and every sweep meanwhile keeps every gone jar: that fails safe,
+only gone jars' files pile up. With no save at all, nothing prunes a bad
+file, and every sweep keeps every gone jar until a spyc saves again. A save
+renames a new file into place, and `:attach project` saves its own file
+before it removes the other's while its first jar start sweeps on a worker,
+so the read lists the directory, reads each file, and lists it again, until
+a listing matches the one before it with every file read; a file gone
+before its read is another pass, what every pass read counts, and a listing
+that never settles in eight passes is unsure. A listing knows a file by its
+name, inode, size, and write and change times to the nanosecond, so a file
+saved in its place lists as changed even at the inode it had; the times are
+compared for equality, never for how old they are. A socket compares by its
+directory resolved, so a session that spelled its `TMPDIR` through a link
+names the same socket.
+
+The kept fact covers the spycs that share a state directory
+(`XDG_STATE_HOME`, else `HOME`): a sweep reads that directory's sessions
+alone, while the sockets are in the runtime directory (`XDG_RUNTIME_DIR`,
+else `TMPDIR`). Two spycs of one user that share a
+runtime directory but not a state directory don't read each other's
+sessions: one's sweep can take a gone jar only the other's session names,
+and that session's restore reads it `jar unreachable`, not `jar lost`.
+
+A session's token is forgotten by whichever spyc sees its jar end (the 3.0
+review, E7): the session's own spyc as it quits for good or lets its session
+go, `spyc shutdown` once the session has ended, `spyc attach` when the session
+has ended on evidence, and the sweep above. A token kept for a gone session is
+what a socket planted under its name would collect. "Ended" is decided on
+evidence only, as the trap above says (`session::gone_on_evidence`): the jar's
+lock free, or the jar holding only its spyc's exit, or, with nothing left of
+the jar (a jar ends by removing its socket and lock, and a logout or reboot may
+empty the runtime directory), the spyc the session's newest saved file names,
+gone by its start time; `spyc attach` also checks the spyc it attached to, by
+its pid and start time. A socket file a cleaner removed, its lock held, is a
+running session. A session no file speaks for keeps its token.
+
+## A jar's start is marked before the jar runs
+
+<!-- SPYC-TRAP: jar-start-marked-first -->
+From the moment a jar binds its socket until the spyc starting it connects,
+the jar has no owner, and a new jar describes itself just as one whose owner
+went does ("none for 0 s"): version 1's description can't tell them apart.
+Another spyc's look for jars no spyc owns (S2c) ran into that window and
+offered the starting spyc's new tab as an orphan, where `d` then `Y` would
+end it (#1781). So `jar::spawn` writes a mark beside the jar's token
+(`jar::start_mark`), the starting spyc's pid and start, before it starts the
+jar. A start that fails or panics removes it; one that succeeds keeps it until
+a save of that spyc's session lists the jar (#1793), and a spyc that takes a
+jar back marks it the same way: a take-back counts as a change its next
+autosave writes, though nothing the session lists changed, and a take that
+fails removes its mark. The look skips a jar
+whose mark names a spyc that still runs, judged as a saved session's spyc is
+(`sessions::another_spyc_runs`, `proc_group::saved_exactly`), so a dead
+spyc's mark names nobody and its jar is offered as before. A jar a running
+spyc's saved session lists is that spyc's, though it stopped past its lease
+and the jar says it has no owner: the look names it as held by that spyc, not
+answering, and offers neither to restore nor to discard it. Between them the
+mark and the session cover a jar from before it runs for as long as its spyc
+runs, as long as that spyc's saves succeed: a save held back (a session
+handed on) or one that fails leaves the mark, which hides the jar rather
+than naming it. The session covers it only while its spyc, asked
+(`spyc/holds`), says it holds every jar its saves list: a tab whose start
+hasn't landed names its jar only as the jar that start asked for
+(`session::listed_jar`, which the save and the answer both read), and an
+answer that read only a tab's running jar let the look offer it once a save
+had taken its mark (#2387,
+`a_look_after_a_held_starts_save_lists_its_jar_leaves_the_jar`). Written after the jar starts, or removed before a save lists
+the jar, the mark would leave a window open again:
+`a_look_while_a_start_is_held_past_its_jars_spawn_leaves_the_jar` holds a
+start in that window (the `jar-spawned` pause point, `src/pause.rs`) while
+another spyc looks.
+A mark a crashed spyc leaves goes with the jar's token (`tokens::forget`: a
+discard, an ending, the sweep of its stale socket), or when a spyc takes the
+jar back, whose mark takes its place. A start that fails or panics between
+starting its jar and making its pane tells that jar to end and forgets it,
+token and mark (`jar::start_mark::Unfinished`, #2050): this spyc's own mark
+names no other spyc, so the look would offer the jar it had just ended. A jar
+the start took back is not its own, and is left running with its token, for
+a spyc to offer or take back.
+
+<!-- SPYC-TRAP: jar-look-reads-sessions-last -->
+The look asks each jar first, reads its mark next, and reads the running
+spycs' saved sessions last, once every jar has answered. A spyc drops a mark
+only after a save lists the jar, and a jar that says it has no owner belongs
+to a spyc stopped past its lease, which saves nothing more: so a jar found
+ownerless and then unmarked is in its running spyc's session by the time the
+sessions are read. Read in another order, a save made between two reads
+would leave the jar neither marked nor listed, offered as no spyc's:
+`a_look_held_between_its_reads_while_a_start_saves_and_stops_leaves_the_jar`
+holds a look between its reads (`orphans-between-reads`) while the spyc
+starting a jar saves it and stops.
+
+## A pane in a jar
+
+- **`spyc -r` takes captures and tasks back** (S2c,
+  `src/app/jarred_tasks.rs`). A save records each capture or background
+  task whose program runs in a jar and hasn't ended (the manifest's
+  `tasks`), and counts it as something to restore. A quit saves before it
+  ends them, so that a crash part-way finds them listed, then takes each one
+  it ended out of the file (`sessions::forget_tasks`); one whose program may
+  run on stays. A restore of a session
+  no other spyc runs reopens each as a background task, its jar taken back
+  on a worker as a retake (`Spec::retaking`), so a jar that's gone ends the
+  task saying so and nothing starts afresh; the output replays from the
+  oldest byte the jar holds.
+- **Jars no spyc owns are offered back** (S2c, `src/app/orphan_jars.rs`,
+  `jar::orphans`). Once startup has settled (no `-r` picker, nor its
+  question whether to take over a session saved elsewhere, #2215; no
+  `spyc -c` queued) and none of this spyc's jars is still starting or
+  being taken back, a worker looks once for live jars with no owner whose
+  token this spyc keeps: a crash's that no `spyc -r` took back. A pop-up names them;
+  `r` takes each pane back as a tab in the open project its `project_home`
+  names (else the one in view), and each task or capture as a background
+  task, through the same adoption a restore uses; `d` ends each, a hangup
+  then a kill, its exit collected so the jar ends; `Esc` leaves them
+  running. A jar whose token isn't here is another spyc's, and is never
+  offered, nor is one a running spyc is still starting (#1781, see "A jar's
+  start is marked before the jar runs"). Nor is a jar a saved session still
+  holds (#1965): one a session saved as no running spyc's names, which a
+  handover (`^d`, `:upgrade`, `:detach`, `:attach`) lets go before the spyc
+  that takes the session takes it back, and one a running spyc's session
+  names, which the look names as that spyc's (#1793) unless that spyc says it
+  doesn't hold it (#2037). The look asks each such spyc on its MCP socket
+  (`spyc/holds`), and the spyc answers from its tabs, capture and tasks, a
+  tab detached from the jar, which runs on for another spyc, holding nothing.
+  Only that answer gives the jar up, as when the spyc that took it from the
+  session has ended: an error, a spyc that predates the question, or no
+  answer within the wait (one stopped past its lease) keeps it held. The
+  wait bounds the ask and decides nothing. The look reads the
+  jars before the sessions, and a handover saves the session it gives before
+  it lets any jar go, so a jar seen with no owner mid-handover is named by a
+  session the look then reads; no clock decides it. Then it asks each jar
+  again, and one a spyc has taken since (a taker that has saved the session
+  as its own) is owned, not offered. The pop-up says the programs still run
+  only when no jar it names says its program has ended, and names each such
+  one as ended (#2050). A jar a restore left alone because it didn't answer,
+  kept saved for a later restore as the restore says, is held by the spyc
+  that restored (#2239): kept in its runtime, never offered by its look and
+  answered as held to `spyc/holds`. The restore keeps the jar's tab saved,
+  unopened, as it keeps a tab it can't open (`DeferredTab`), so that
+  spyc's saves list the jar with no new saved field: the look of a spyc
+  started meanwhile finds it named by a running spyc's session and asks that
+  spyc, as for any such jar (#2326), and a handover's save gives the tab to
+  the session's taker, whose restore takes the jar back (#2325). A restore
+  that keeps such a tab saves the session at once, through the autosave's
+  own save and in the same loop step, before it sets the flash that says it
+  kept the jar, and so before that spyc draws it or answers any look's
+  `spyc/holds` (#2340). Until then only the crashed spyc's record names
+  the jar, so a look elsewhere offers it if it answers: the window left runs
+  from the restore's ask that found the jar silent to that save. For a
+  take-over, and a restore that asks on the loop, that is the hop of the
+  asks' result to the loop (none when the restore asks on the loop) and the
+  restore's work before its save, and no debounce or clock widens it. A
+  `spyc -r` pick acts on what the jars said when its picker opened, so for
+  a pick the window starts at the picker's ask and runs as long as the
+  picker stays open (#2380). So `d`'s `Y` asks again before it ends
+  anything: it reads the saved sessions again and asks each running spyc
+  whose session lists the jar, as the look does, and leaves running a jar
+  one of them holds, by its answer or its silence, saying which, the
+  jars asked side by side. A `Y` answered before the pick, or between the
+  pick and its save, still ends the jar: a listing in an open picker is not
+  a claim (owner ruling 92). The pick then finds the jar gone, by the
+  evidence a judge takes (`socket_state`: a free lock, or no socket and no
+  lock held), whether it answered the picker with no owner or naming a
+  spyc that has gone (#2225), or didn't answer, or held the session back
+  as another spyc's, so the pick asked again and acts on that second
+  answer: the picker's first finding is kept for this look
+  (`Judged::asked`). A verdict given without asking the jars, as the
+  session's spyc runs, looks which are still there by the same evidence,
+  since that spyc keeps the tab of a program that has ended and its saves go
+  on naming the jar. So the pick neither keeps the
+  jar nor says it did: it says the program ended, not by this spyc, and
+  restores the tab as one whose jar has gone. A jar with no owner also ends once its program
+  does, leaving the same evidence, and keeps the program's exit a while
+  first. So the pick can't tell which ended it, nor whether that was before
+  the jar was asked, and its words, which name no time, are true of each.
+  A jar already gone when the picker judged its row ended before, and the pick says nothing of it, whatever the row said. That check sits in the restore (`ended_since_asked`), so a
+  take-over and any restore that acts on an earlier ask make it too. A restore that
+  keeps no jar leaves its save to the autosave, unless it claimed the session
+  and left a project of it: that one saves at once too, before its claim goes
+  (`one-restore-adopts`, #1882). Once that spyc has gone, a later `spyc -r` of
+  either record takes the jar back.
+- **A session a handover gives is its taker's at once** (#2037). `^d` and
+  `:upgrade` start, or keep, the session jar going by the session's name
+  before they let any jar go, and its lock is held while its spyc runs. So
+  a session saved as no running spyc's, whose session jar holds its lock and
+  still runs its program, is that jar's spyc's (`Manifest::taken`): the
+  `-r` picker marks it `running` and a restore of it is a copy, taking no
+  jar and leaving the file to its spyc. The lock alone doesn't say so: a
+  session jar lingers once its spyc has died, holding its exit and its lock
+  (`exit_linger`), as when an `:attach project` giver dies having saved its
+  session. A jar holding its program's exit, or naming a program no process
+  runs as (read by its pid and start, a zombie gone), runs no spyc, and
+  `spyc -r` takes that session whole; no clock decides it. `:detach
+  project` and `:detach tab` start the moved session's jar before they let
+  any jar go too, so their session is its jar's spyc's from then on. Before
+  that jar runs, the session is taken on one of two facts. A `:detach` holds
+  the moved session's handover lock (`state::handover_lock::hold`, a
+  `flock` beside its file) from before it saves it until it lets its jars
+  go, since its own file names those jars meanwhile. And a live process
+  other than this spyc owns a jar it names (`pane::jar::owned`) that no
+  running spyc's saved session names: the giver of `^d` or `:attach`,
+  until it lets go. A jar a running spyc's session names is that spyc's, as
+  when `spyc -r` of a dead giver's file took it: it doesn't hold the moved
+  session, and a restore of that session leaves it out, so no program
+  starts twice. A giver that dies lets go of the lock and leaves its jars
+  with no owner, and `spyc -r` takes the session whole. Its own jar's
+  spyc, by the session's name, takes it whoever holds the jars meanwhile.
+  And a restore leaves out what a running spyc owns and its saved session
+  names (`Judged::held`, `Manifest::without_jars`):
+  a giver that dies after the moved session's jar runs and before it saves
+  its session without what moved leaves a file naming jars that jar's spyc
+  takes, and `spyc -r` of that file restores the rest, never a second copy
+  of the moved project or tab. No clock decides either.
+  Every jar is asked off spyc's loop (`Manifest::judge`, one worker per
+  session in the `-r` picker, `session_picker.rs`, whose pick the take-over
+  of a session saved on another machine restores through too): a jar that
+  is stopped or slow holds its describe for seconds, and would hold every
+  frame. The
+  row says `checking` until its answers land, and a pick made meanwhile
+  waits for them. A jar whose socket may be live and that doesn't answer in
+  time (`pane::jar::Owned::Unanswered`) says nothing: the restore leaves
+  it out, never taking it as no one's or starting it again, and the row
+  says `no answer`. Nor does a session jar holding its lock that doesn't
+  answer (`SpycNamed::Unanswered`) say its spyc runs: whether that spyc is
+  taking the session isn't known, so the restore leaves every jar the
+  session names out with it, never a copy that starts them fresh (#2225).
+  The picker's worker asks again while any jar doesn't answer
+  (`Manifest::judge_asking_again`), for `ASK_AGAIN_FOR`, past the longest
+  a live jar is silent: under load a jar misses one describe's wait and
+  answers the next. That clock bounds the asking and concludes nothing,
+  and bounds all of it: another check starts only when one as long as the
+  last would end in time, and a session jar is asked once per check
+  however many of its files are there (#2245). Only a jar that may answer
+  later is waited for (`pane::jar::may_answer_later`): its lock is held,
+  or a connection to it isn't refused at once. A socket that refuses with
+  no lock held has no slow answer to wait for, so the picker doesn't wait
+  on it; refusal still isn't evidence that the jar is gone
+  (`jar-gone-on-evidence`), so it stays unanswered.
+  A dead jar whose lock file a cleaner removed answers no differently, so the restore doesn't adopt the file either: like a
+  project it couldn't open, the tab stays saved there for a later `-r`
+  (the refuter's round 6). A jar any other live process owns that no
+  running spyc's saved session names isn't left out, by any restore (a
+  take-over's, and every later `spyc -r` of that record): its tab comes back
+  `[detached]` and stays in the file, so a record names every tab whose jar
+  may still run (the refuter's round 9). A take-over waits for its jars in
+  the picker, its one row, as a pick does: a modal pager, so no tab is
+  opened meanwhile that the restore, which replaces the project's tabs,
+  would end. Closing it drops the take-over and says so; the record is this
+  spyc's already, so `spyc -r` restores it once this spyc has quit. The
+  restore's message names only what was found: a running pid, a session jar
+  running its spyc, or a jar another process owns.
+
+<!-- SPYC-TRAP: partial-restore-keeps-saved-tabs -->
+## Partial restore must keep unopened tabs in the next save
+
+A session restore refuses unsupported agent commands per tab. The valid tabs
+can resume, but autosave and quit overwrite the same session file. Saving only
+the live panes would silently erase the refused records. The pure Model keeps
+those records verbatim and the shared snapshot builder merges them back into
+the saved list, mapping the selected live tab past inserted records. Spawn
+failures receive the same protection. Session info lists the unopened tabs and
+their reasons; none of their commands are executed. A wholly refused tab set
+leaves the current session and its identity intact. The records belong to the
+project they were restored into (`Project::deferred_tabs`), so a save with
+several projects open merges each project's own back into its own tabs.
+
+A refusal is about starting the tab again. While the jar its record names may
+still hold its program, the restore takes the tab back from it instead
+(`Record::TakingBack`), and a jar gone by then starts nothing
+(`Spec::only_back`). So a codex saved before its home was known comes back after
+a crash, and its home is read from the running process
+(`LaunchEnvironment::of_program`), never from spyc's own environment. A tab
+whose start would send its agent a prompt again is brought back the same way;
+with its jar gone it opens unstarted, for `^a R` to start. A jar the user takes
+back from the offer of jars no spyc owns comes back as the kept tab that names
+it, so no save names one jar twice.
+
+The same rule applies one level up, to whole projects. A restore opens every
+project in the file, so it adopts the file only when every one of them opened
+and no other live spyc is writing it. A project whose directories have gone, or
+whose home or start directory another project already has, stays shut, and the
+restore is then a copy: this process
+keeps its own id and file, and the manifest stays as it was, so nothing a
+restore didn't open is ever overwritten. A copy of a running session also
+starts its agents fresh and takes none of that spyc's tab ids or scope claims,
+which still belong to its live agents. It starts the person's shell, but holds
+every other tab that isn't an agent's
+(`session_restore::shell_tab::CopyOf::holds`, #1997): a program that spyc still
+runs would otherwise run twice. It also holds an agent's tab whose command gives
+the agent a prompt or runs it once, or may do so, since the original has sent
+that prompt already. A copy of a session saved on another machine
+also holds an agent whose command spyc didn't build (#1848). "Running" means
+the recorded pid is alive with the recorded start time: a crashed spyc's pid
+soon belongs to another process, and a pid alone would mark its manifest
+running forever.
+
+<!-- SPYC-TRAP: one-restore-adopts -->
+Two `spyc -r` that read one session whose spyc has gone would each take it as
+their own: both adopt its file and start every tab's program, and nothing says
+so (#1882). So a restore that would take a session saved here as its own first
+claims the record's generation, as a take-over does (`state::sessions::claim`:
+one `link(2)` wins), and the winner reads the record again
+(`session_restore::take::claimed`): one saved since is another spyc's while that
+spyc runs, or can't be told to have gone. One saved since by a spyc that has
+gone, as a quit saves it, is restored instead of the record read: its own jars
+asked, and claimed in its turn. What the picker read, and what its jars said,
+are then of an older session, whose tabs may be fewer; which jars its picker
+found there is kept, to name the programs ended since (#2380). The loser restores a copy
+(`Taken::Claimed`), which starts no tab's own program, and names the spyc that
+took the session. A claim stays while its spyc lives, so a restore
+that read the record before that spyc's first save of it is refused too; a
+restore that stops before it acts gives its claim up, and a claim whose spyc
+has gone is passed. A spyc's own claim never refuses it. A restore that leaves
+something of the session, a project whose directory has gone or a jar that
+doesn't answer, adopts nothing, and a later `spyc -r` may take the rest while
+it runs, so it gives its claim up too, but only once its own session is saved
+(`save_and_settle_claim`): that record tells a restore which read the session
+earlier what this one has. While it can't be saved, the claim stays. The
+winner of a claim reads every saved session once it has won
+(`less_what_others_have`) and leaves each jar that a running spyc's names to
+it, not even starting an agent afresh: what the jars said may be older than
+that spyc's restore, and a jar still starting says nothing. It ends as a
+`spyc -r` begun after that restore would. A tab without a jar goes by that
+restore's rules too: a program without one starts again beside the first.
+
+<!-- SPYC-TRAP: start-counts-from-a-kept-boot -->
+That start time is compared with one saved hours or a reboot earlier, so it
+must read the same for as long as its process runs (#1697). macOS keeps the
+time a process forked. Linux gives only clock ticks after boot, and its boot
+time (`/proc/stat`'s `btime`) is the wall clock less the time since boot,
+so a step of the clock, forward or back (NTP correcting a VM its host
+paused, a clock set by hand), moved every start counted from it. A suspend
+moves neither, as both clocks count it. A step alone reached
+`Manifest::running` and the session prune's `another_spyc_runs` (a live
+spyc's session read as not running: a restore could resume its
+conversations a second time, a prune remove its file), `left_of` for a
+`[jar lost]` tab's restart (nothing of a running program counted, so the
+restart started beside it), `spyc attach` once its terminal detaches (the
+session's spyc read as gone, and its token forgotten while it ran), and
+`take_over`'s check of the client it signals (a step between its reads left
+the old client unsignalled). `jar::held` and `jar::unreached` ask the jar's
+lock and socket first and judge its saved process only once those files
+are gone, so there a step mattered only together with a logout or a cleaner.
+
+So `src/proc_group/boot.rs` keeps the first `btime` read in a boot in
+`<state>/boot/<boot_id>`, made exclusively (the first spyc wins, no file is
+replaced), and every start counts from it: `start_of`, `left_of`'s boot
+check and a group's members (`sysinfo`'s own start time, counted from
+`btime` as it reads now, is read nowhere). A saved start still means seconds
+since the epoch, so no saved file changed form. Making a boot's file removes
+only boot files untouched for 90 days, so another machine's on a shared
+home stays, and each spyc touches its boot's file as it first reads it. The
+one way back to a moved start: a boot's file that goes mid-boot anyway (a
+cleaner, or a peer's sweep on a shared home when no spyc has started in
+that boot for 90 days) is made again by the next spyc from `btime` as it
+reads then, while spycs already running hold the old start, so after a step
+the two disagree. Where the start can't be kept or read, every Linux start reads
+as unreadable, said once on `:stderr`, and nothing falls back to `btime`
+read now: a gone process still reads as gone (its `/proc` entry is read
+first), a live one of the user's is held, `left_of` counts a process whose
+start can't be read, and a session saved without its spyc's start is
+running while that pid is a live process of the user's, whatever its session
+jar's lock says (#2079): a free lock tells only that its jar has gone.
+
+Seconds can't tell a process from a later one that took its pid within
+`START_SLACK_SECS`, so a record also carries the process's exact start
+(#1708, `src/proc_group/exact.rs`): on Linux the boot's id and the
+`starttime` ticks, on macOS the stored start in microseconds, neither of
+which a clock step moves. They are flat optional fields beside the seconds,
+which are still always written (`boot_id`, `start_ticks`, `start_us` on a
+jar record; `process_boot_id`, `process_start_ticks`, `process_start_us`
+on a manifest), so 3.0 ignores them and `MANIFEST_VERSION` stays 3. Where
+the record and the read both carry them, `proc_group::judge_exactly`
+decides by them: a boot that differs is a process gone, an exact start
+equal is the one saved, any other is gone, with no slack. `left_of` takes
+a program of another boot to have left nothing, needs no boot time read for
+one of this boot, and orders a survivor by ticks. `take_over` signals only
+a client whose exact start reads as the jar named it. A jar's record gains
+the fields when a restore takes the jar back and judges it the one saved.
+
+What remains. A record without the exact fields (written by 3.0, or carried
+forward without being judged, as a `[jar lost]` tab's), or with ticks but no
+boot id, or with a field of the wrong shape or 0 (read as none, so a
+session is never lost to one), is judged by its seconds within the slack,
+for good: a pid reused within it reads as the
+saved process, and a start an older build saved before a step mismatches
+until that boot ends. macOS has no boot id here (`kern.bootsessionuuid`
+needs an `unsafe` sysctl), so `left_of`'s boot check there still reads
+`kern.boottime`, which a step moves: for a program already gone, a step
+forward past its start reads as a boot after it, and the look counts
+nothing it left; a program that still runs as saved passes it. macOS's
+stored start is the wall clock at the fork, so a step back between a
+program's fork and a survivor's can misorder them past the slack.
+
+<!-- SPYC-TRAP: restore-skips-held-conversations -->
+## A restore never resumes into a conversation another spyc runs
+
+A copy leaves its file's pid behind, so the file reads as not running while the
+copy runs its conversations, and restoring it again would resume them a second
+time: two processes in one conversation, which splits it without a word.
+`restore_session` therefore reads every manifest whose spyc is running
+(`Held::by_running`), and `restore_plans` starts fresh any tab whose plan would
+resume into something one of them holds, in whichever file the tab was saved:
+
+- its saved conversation: by uuid anywhere, or by claude's name for it within
+  the directory the name is claude's in, since a name is unique only there;
+- with no conversation saved, its agent's newest in the directory it spawns
+  in, where a running spyc has that agent with the same codex home: codex's
+  `resume --last` and zot's `--continue` pick that one.
+
+A tab whose jar runs isn't started at all, so none of this holds it back
+(#2482): after a crash its agent is still in its own conversation, saved or
+not, and a fresh start gave up the record of its jar and left it running with
+no owner. Such a tab keeps its record, by `jar::held` as every start asks it
+(SPYC-TRAP `jar-never-twice`), and its start takes the jar back. Its command is
+the fresh one, so should the jar go first, it still resumes nothing held. A
+copy of a running session leaves that spyc's jars alone, as ever.
+
+The check reads the plan the agent rebuilds (`reconstruct_saved_tab`), not the
+id alone, so a tab its plan wouldn't resume (a non-claude wrapper, a claude
+with nothing written yet) isn't counted. A tab its plan refuses stays refused,
+its record whole, even when it would start fresh: a copy of a running session
+once relaunched a codex's saved command verbatim, initial prompt included, so
+a copy now keeps unopened whatever a restore of the file would. A fresh start
+drops any resume an older save kept in the command (`fresh_command`). A held
+tab leaves its tab id and scope claims with the holder, as a running copy's
+tabs do. A record its spyc couldn't open is saved `unopened` and holds nothing.
+
+A holder's tab names its conversation once spyc has pinned it: codex's and
+agy's to the id in their resume command, claude's to the id it typed, a new
+codex's once its rollout is matched. Until then, and for zot, which saves no
+id, the holder is known only by its directory, which holds only a tab saved
+with no conversation. An agent started inside a shell tab is saved as the
+shell and holds nothing. A file is only as fresh as its last autosave, a
+couple of seconds behind, so two restores at the same moment can still miss
+each other.
+
+<!-- SPYC-TRAP: session-prune-by-last-save -->
+## Session pruning ranks by last save, not by id
+
+Each session lives in `<id>.json`, where the id is the session's creation time
+in epoch millis, and `save_session` prunes the directory back to
+`MAX_SESSIONS`. A restore that adopts the file keeps the id so later saves
+overwrite one file (a copy keeps its own; see the partial-restore trap). The
+filename therefore says nothing about recency: a session restored every day has
+the lowest name in the directory while being the one saved most recently.
+Ranking the prune by name deleted that file in the same call that wrote it,
+whenever the directory already held `MAX_SESSIONS` newer-named files. Nothing
+reported it, and the quit summary still said "session saved". `prune_sparing`
+ranks by file write time instead, and never selects the file the current save
+just wrote, whatever its timestamp says.
+
+Nor does it select a file whose spyc still runs (`another_spyc_runs`, on the
+file's `pid` and `process_started` read on their own, so a form this build
+can't read whole is spared too). The autosave writes only on a change, so a
+detached session left idle is the least recently written file, and any
+other spyc's save deleted it while its spyc ran: `:attach tab` then said the
+session hadn't saved yet, a crash left `spyc -r` nothing to restore, and
+`Held::by_running` couldn't see its conversations. While more than
+`MAX_SESSIONS` spycs run, the directory holds one file for each.
+
+The quit save skips a session with nothing to restore — no tabs, split or scope
+claims — unless a file already exists under its id. Each file holds one of the
+`MAX_SESSIONS` slots, so an empty quit would push out a real session. An
+existing file is still overwritten, so tabs closed before quitting don't come
+back on `-r`.

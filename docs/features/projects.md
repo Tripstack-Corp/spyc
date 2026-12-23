@@ -24,7 +24,9 @@ which-key popup lists the options:
 - **`Space ]` / `Space [`** — go to the next / previous project, wrapping.
 - **`Space !`** — go to the agent that needs you, in any project (`^a !` from
   the pane, two keys).
+- **`Space m`** — the make menu: a Makefile's targets, to run one.
 - **`Space s`** — session info.
+- **`Space d`** — detach (`^d` in the file list).
 - **`Space ?`** — open this help.
 - **`Space a`** — open the about page.
 
@@ -131,9 +133,9 @@ Both are shown on the top bar, the session name first (while several
 projects are open, their chips take the project's place) and persist across
 `spyc -r`.
 
-- **Auto-detect** — `PROJECT_HOME` is set to the launch directory
-  automatically when that directory contains a `.git` entry. No
-  upward walk — the concept is explicit and predictable.
+- **At launch** — `PROJECT_HOME` starts as the directory you launched
+  spyc in, a repository or not. `:project <path>` changes it, and
+  `:project clear` clears it.
 - **Keys** — `Space p` jumps to `PROJECT_HOME`; `gP` (or `Space P`) sets it
   to the current directory; `gS` re-points the start directory (target of `` ` ``).
   A directory is one project's home: setting another open project's home (or
@@ -223,9 +225,10 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   open as a copy, with their own file, and the session they came from
   keeps every project. Once the directory is back, `spyc -r` opens that
   project, even while the copy runs; the tabs the copy runs in jars stay
-  with it. If that was the project you were in, you land in the first that
-  opened. A project out of view that was inside an archive
-  comes back beside it, cursor on it, one `Enter` from where it was.
+  with it, except one you have restarted there, which starts again. If that
+  was the project you were in, you land in the first that opened. A project
+  out of view that was inside an archive comes back beside it, cursor on
+  it, one `Enter` from where it was.
 - **Tabs that can't come back** — an unsupported Codex tab is left unopened
   while the other tabs resume, and its command and conversation stay saved
   for next time. Session info (`Space s`, or `^a Space s` from a pane) lists
@@ -272,8 +275,9 @@ spyc auto-saves your workspace on quit and can restore it on startup.
 - **Checking a session's jars** — the picker asks each session's jars as it
   opens, and a row says `checking` until they answer; picking it then waits
   for them, saying so, while the picker stays drawn. A jar slow to answer,
-  as on a busy machine, is asked again for up to 20 seconds while the row
-  still says `checking`. A jar whose socket turns the picker away at once,
+  as on a busy machine, or that hasn't yet seen that its spyc died, is asked
+  again for up to 20 seconds while the row still says `checking`. A jar
+  whose socket turns the picker away at once,
   with nothing there to hold its lock, isn't waited for. One that still
   doesn't answer is left alone: its
   row says `no answer`, and restoring the session leaves that tab out
@@ -292,10 +296,12 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   twice, once as a copy and then again, doesn't put two spycs in one
   conversation. A codex tab that never learned its conversation, and a
   zot tab, resume the newest one in their directory, so each starts fresh
-  where another spyc runs that agent there. The other spyc's save is a
-  couple of seconds behind it, and names an agent's conversation only once
-  spyc has matched it, so a restore at the very moment it starts can miss
-  it; an agent started inside a shell tab isn't seen at all.
+  where another spyc runs that agent there. A tab whose agent still runs in
+  its jar, as after a crash, comes back with that agent instead, whatever is
+  known of its conversation. The other spyc's save is a couple of seconds
+  behind it, and names an agent's conversation only once spyc has matched it,
+  so a restore at the very moment it starts can miss it; an agent started
+  inside a shell tab isn't seen at all.
 - **Tabs that can't be rebuilt safely** — a tab the restore would refuse,
   such as a codex started with a prompt, stays unopened even when it would
   start fresh, so its prompt is never sent twice. A copy of a running
@@ -399,7 +405,9 @@ as they do after you quit the terminal a spyc not in a jar of its own ran in.
 If an attached session's spyc crashes, `spyc attach` gives your terminal back and says
 `spyc -r`, which brings the session back with its tabs' programs still running.
 For a session that last ran on another machine sharing your home, it says which.
-A session attached somewhere else moves to the terminal you attach from. From inside spyc,
+A session attached somewhere else moves to the terminal you attach from. Over SSH,
+`ServerAliveInterval 30` for that host in your `~/.ssh/config` keeps an idle connection from
+being dropped. From inside spyc,
 a pane or a shell spyc started, `spyc attach` refuses, since the session would show inside
 one of its own panes; `spyc attach --force` attaches anyway. Your tabs reach the SSH agent
 of the terminal attached now: after you attach from a new SSH login, an agent's `git push`
@@ -413,6 +421,7 @@ The first `^d` moves spyc into a jar of its own and frees your terminal like any
 printing the name `spyc attach` takes. Your tabs come with it, their programs
 untouched, an agent that was waiting on you still shows it, and each column's cursor, picks and
 filter come back, but what `spyc -r` doesn't keep (open pagers, a `/` search) starts afresh.
+Changes to an archive you haven't written are lost, without spyc asking: run `:archive write` first.
 When spyc can't save the session or start its jar, `^d` says why and spyc stays as it was, its
 tabs with it; `:upgrade` does the same when it can't save the session.
 After that, detaching and attaching don't change anything in spyc. Every tab must run in a jar
@@ -427,10 +436,12 @@ having started nothing, the jar left as it was.
 `:upgrade` moves the session to a spyc you've installed since this one started (`make install`,
 or a package update), and says so when there's none. In a session that runs in its own jar,
 spyc restarts in place: your terminal stays attached, your tabs come back with their programs
-untouched, and what `spyc -r` doesn't keep starts afresh. In a plain spyc, `:upgrade` is a
+untouched, and what `spyc -r` doesn't keep starts afresh, unwritten archive changes lost without
+spyc asking. In a plain spyc, `:upgrade` is a
 `^d` whose jar runs the new spyc. `spyc attach` notices a session whose spyc is older than
-the one installed where it runs from, and asks whether to upgrade it before you attach. When
-that spyc can't upgrade (no newer spyc where it runs from, or a tab outside a jar), `spyc attach`
+the one installed where it runs from, and asks whether to upgrade it before you attach. Yes,
+the default, is an `:upgrade`: it drops unwritten archive changes too, so say no if you have
+any, and write them first. When that spyc can't upgrade (no newer spyc where it runs from, or a tab outside a jar), `spyc attach`
 says why and attaches to it as it is. When that spyc doesn't answer in time, it may be upgrading
 all the same: `spyc attach` says so and leaves without attaching, and `spyc attach NAME` a moment
 later reaches it. When it can't reach the session's spyc while the session runs it, or that spyc

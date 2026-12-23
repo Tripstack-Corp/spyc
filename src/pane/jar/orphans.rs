@@ -302,15 +302,27 @@ pub fn discard(place: Option<Place>, socket: &Path) -> anyhow::Result<()> {
         _ => 0,
     };
     jar.send(&Msg::Replay { from: head })?;
+    // SPYC-TRAP(new-owner-caught-up): without it, a jar whose program printed
+    // past the window since its last owner never reads on to the exit.
+    jar.send(&Msg::Ack { offset: head })?;
     jar.send(&Msg::Signal {
         signal: JarSignal::Hangup as i32,
     })?;
     let hung_up = Instant::now();
     let mut killed: Option<Instant> = None;
     loop {
-        if let Some(Msg::Exited { .. }) = jar.recv(DISCARD_POLL)? {
-            let _ = jar.send(&Msg::AckExit);
-            break;
+        match jar.recv(DISCARD_POLL)? {
+            Some(Msg::Exited { .. }) => {
+                let _ = jar.send(&Msg::AckExit);
+                break;
+            }
+            // What it prints as it ends, dropped: the jar reads on.
+            Some(Msg::Output { offset, bytes }) => {
+                let _ = jar.send(&Msg::Ack {
+                    offset: offset + bytes.len() as u64,
+                });
+            }
+            _ => {}
         }
         match killed {
             None if hung_up.elapsed() >= HANGUP_GRACE => {

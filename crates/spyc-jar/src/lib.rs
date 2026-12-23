@@ -3,6 +3,9 @@
 //! parses terminal output. The design is `docs/JAR_PROTOCOL.md`, whose
 //! version 1 is frozen.
 //!
+//! Internal to spyc: this crate's Rust API isn't a public interface. Its
+//! version is spyc's, and any release may change any of it.
+//!
 //! - [`proto`]: the frames on the jar's socket, and the messages they carry.
 //! - [`state`]: what a jar is, apart from its threads and descriptors.
 //! - [`jar`]: the jar itself: the program, the event log, the owner's lease.
