@@ -74,6 +74,14 @@ const fn consent_frame(kind: &PromptKind) -> Option<(&'static str, u16, &'static
                 ("[n] ", "no", KeyCode::Char('n')),
             ],
         ),
+        PromptKind::OlderUpgrade => (
+            " spyc — an older spyc is installed ",
+            76,
+            &[
+                ("[y] ", "move to it     ", KeyCode::Char('y')),
+                ("[n] ", "no, stay", KeyCode::Char('n')),
+            ],
+        ),
         PromptKind::JarlessFallback => (
             " spyc — no usable spyc-jar ",
             76,

@@ -97,7 +97,7 @@ const WRITES: &[(&str, &str, &str, usize, &str)] = &[
         "src/mcp/protocol.rs",
         "dispatch_for/BEHIND_METHOD",
         1,
-        "`spyc/behind`'s bool and the path spyc runs from, which `spyc attach` compares and never shows",
+        "`spyc/behind`'s bool, the path spyc runs from, which `spyc attach` compares and never shows, and spyc's version, shown only once read as one",
     ),
     (
         "send_result(",

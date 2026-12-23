@@ -4,7 +4,8 @@
 //! versioned 3.0.0 would have run every tab outside a jar.
 //!
 //! So every read of spyc's version is named here, by its file, the item it
-//! sits in and its text, with why; each prints or names the version whole.
+//! sits in and its text, with why; each prints or names the version whole, but
+//! for the one that asks before an older build takes over (#1439).
 //! Any other read fails, however it would test the version (a `'-'`, a
 //! `"-beta."`, a `cfg` a build script sets from `CARGO_PKG_VERSION_PRE`),
 //! and so does a listed line that moves to another item or is gone. Build
@@ -189,6 +190,12 @@ const READERS: &[(&str, &str, &str, &str)] = &[
         "xtversion",
         "len: XTVERSION.len(),",
         "handed to the terminal",
+    ),
+    (
+        "src/version_order.rs",
+        "ours",
+        r#"env!("CARGO_PKG_VERSION").parse().ok()"#,
+        "the one comparison, the owner's (#1439): asked before an older build takes over, and changes nothing else",
     ),
     (
         "src/pane/jar/snapshots.rs",

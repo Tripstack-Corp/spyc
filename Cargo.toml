@@ -218,6 +218,9 @@ signal-hook = "0.4"
 # The jar binary store names each entry by its SHA-256 (decision L); already
 # built for termwiz and pest.
 sha2 = "0.11"
+# Which of two spyc versions is older, asked before an older build takes over
+# (#1439); already built for the build scripts' `rustc_version`.
+semver = "1"
 # Portable process stats (RSS / thread count) for the activity HUD — OS
 # APIs via a safe wrapper instead of shelling out to `ps` (whose `thcount`
 # keyword isn't portable). Trimmed to the `system` feature only (no

@@ -8,6 +8,11 @@ A jar replaces its binary only when spyc asks (R33), and spyc asks only for its
 own build: the store entry it starts jars from (`app::jar_upgrades`). An
 upgrade has no rollback, so spyc takes one tab at a time, and never one whose
 agent is mid-turn (working, blocked or waiting) or whose jar is still starting.
+Nor one whose jar runs a newer version than that entry (`crate::version_order`,
+semver's order over the version the jar's build name or `jar` field gives): the
+owner ruled that a running tab is never moved back on its own, and that
+`:upgrade` and `spyc attach` ask before an older install, no by default
+(#1439). The same version from other sources is still an upgrade.
 No other jar is asked while one that may run the new binary hasn't answered.
 Each look asks the jar what it runs first, and confirms after an upgrade that it
 runs this build: the entry by name, or a copy with its bytes beside the jar's

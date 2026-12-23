@@ -73,6 +73,7 @@ use anyhow::Context;
 use super::place::{SocketState, socket_state, this_users_sessions, tokens_dir};
 use crate::state::sessions::Manifest;
 
+mod offer;
 mod restart;
 
 #[cfg(test)]
@@ -143,13 +144,9 @@ pub fn run(name: Option<&str>, force: bool) -> anyhow::Result<()> {
     // client be, and a client attached during the wait is taken over.
     let offer = behind(&chosen.socket).map_err(|e| unattached(&chosen.name, &e))?;
     take_over_or_say(&chosen)?;
-    if let Some((program, at)) = offer
-        && agrees(
-            &format!(
-                "spyc: {} runs a spyc older than the one installed at {}. Upgrade it? [Y/n] ",
-                chosen.name,
-                at.display()
-            ),
+    if let Some(offer) = offer
+        && offer.taken(
+            &chosen.name,
             &mut std::io::stdin().lock(),
             &mut std::io::stderr(),
         )?
@@ -158,7 +155,7 @@ pub fn run(name: Option<&str>, force: bool) -> anyhow::Result<()> {
             &chosen.name,
             upgrade_first(
                 &chosen.name,
-                program,
+                offer.pid,
                 &token,
                 crate::mcp::UPGRADE_ANSWER_WAIT,
                 &chosen.socket,
@@ -315,15 +312,15 @@ fn follow_this_agent(address: &str) {
     }
 }
 
-/// The pid of the session's spyc and the path this spyc runs from, when that
-/// spyc answers that the file it runs from was replaced after it started (an
+/// This spyc, offered to the session's ([`offer`]), when that spyc
+/// answers that the file it runs from was replaced after it started (an
 /// install it hasn't taken), and names a path that is this spyc's file now
 /// ([`same_file`]). A spyc that predates the question, or names no path, is
 /// offered nothing. A session's spyc that can't be asked at its MCP socket,
 /// or doesn't answer there, while its jar runs it is waited for first,
 /// whatever it runs from ([`after_restart`]): an error when that wait runs
 /// out, before any takeover, so an attached client is left be (#1991).
-fn behind(socket: &Path) -> anyhow::Result<Option<(u32, PathBuf)>> {
+fn behind(socket: &Path) -> anyhow::Result<Option<offer::Offer>> {
     let Ok(fields) = super::place::describe(socket) else {
         return Ok(None);
     };
@@ -347,8 +344,8 @@ fn behind(socket: &Path) -> anyhow::Result<Option<(u32, PathBuf)>> {
     let Ok(here) = crate::paths::installed_spyc() else {
         return Ok(None);
     };
-    let offer = answer.is_some_and(|a| a.behind && same_file(&a.runs_from, &here));
-    Ok(offer.then_some((pid, here)))
+    let behind = answer.filter(|a| a.replaced && same_file(&a.runs_from, &here));
+    Ok(behind.map(|a| offer::Offer::of(pid, here, a.version)))
 }
 
 /// Whether `answered`, the path a session's spyc says it runs from, and
@@ -2078,11 +2075,7 @@ mod tests {
     /// What `behind` offers for a session whose jar runs the spyc `pid`,
     /// with `program` as its command line when there is one, and whose spyc
     /// answers `spyc/behind` with `answer`.
-    fn offered(
-        pid: u32,
-        program: Option<&str>,
-        answer: serde_json::Value,
-    ) -> Option<(u32, PathBuf)> {
+    fn offered(pid: u32, program: Option<&str>, answer: serde_json::Value) -> Option<offer::Offer> {
         let dir = super::super::test_dir::TestDir::new("bp");
         crate::state::with_state_root(dir.path(), || {
             spyc_replying(dir.path(), pid, "result", answer);
@@ -2109,7 +2102,7 @@ mod tests {
         for program in [None, Some("/elsewhere/spyc --handed-over-by 4242")] {
             assert_eq!(
                 offered(999_020, program, answer.clone()),
-                Some((999_020, here.clone())),
+                Some(offer::Offer::of(999_020, here.clone(), None)),
                 "its jar's command line: {program:?}"
             );
         }

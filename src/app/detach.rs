@@ -102,9 +102,11 @@ pub(super) enum Refused {
 const NAME_TRIES: u8 = 8;
 
 mod upgrade;
+mod upgrade_ask;
 pub use upgrade::BinaryStamp;
 pub(super) use upgrade::cmd_upgrade;
 use upgrade::upgrade_args;
+pub(super) use upgrade_ask::UpgradeAsk;
 
 impl App {
     /// Quit, or with `detach`, detach: the keys and commands that leave spyc.
@@ -452,13 +454,17 @@ impl App {
     }
 
     /// `:upgrade`, with the loop: only to a binary installed since spyc
-    /// started, in place in spyc's own jar, else by `^d`'s handover.
+    /// started, in place in spyc's own jar, else by `^d`'s handover, and to an
+    /// older one only once the user agreed (`upgrade_ask`).
     fn upgrade(&mut self) {
         let (newer, now) = self.newer_install();
         if !newer {
             let at = now.map_or_else(String::new, |n| format!(" at {}", n.path.display()));
             self.state
                 .flash_error(format!("upgrade: no newer spyc is installed{at}"));
+            return;
+        }
+        if now.as_ref().is_some_and(|at| !self.may_go_to(at)) {
             return;
         }
         if let Some(at) = &now {

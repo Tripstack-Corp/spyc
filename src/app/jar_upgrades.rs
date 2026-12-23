@@ -6,8 +6,9 @@
 //! upgrade, and its `upgraded` answer must name this build.
 //!
 //! Never a jar mid-turn (its tab working, waiting on the user or on its
-//! background work), one still starting, or one another spyc owns (only a tab
-//! this spyc holds is looked at). One look at a time, though not one upgrade: a
+//! background work), one still starting, one on a newer version than this
+//! spyc's (#1439), or one another spyc owns (only a tab this spyc holds is
+//! looked at). One look at a time, though not one upgrade: a
 //! jar that hasn't answered and ran its old build when its wait ended may still
 //! take its upgrade, however many others have been asked since. A busy refusal
 //! (no safe point in time) is asked again after a growing pause, a bounded
@@ -59,6 +60,8 @@ pub(super) struct JarUpgrades {
     silent: HashMap<String, Runs>,
     /// Why upgrades stopped this session.
     stopped: Option<String>,
+    /// That a jar on a newer build stays on it has been said.
+    newer_said: bool,
     /// The store's fallback to the `spyc-jar` beside spyc has been said.
     store_said: bool,
 }
@@ -80,6 +83,8 @@ pub(super) enum Looked {
     Current,
     /// Its jar runs this build now.
     Upgraded(String),
+    /// Its jar runs a newer version than this build, and isn't asked (#1439).
+    Newer { jar: String, build: String },
     /// Its jar's answer short of that, or the tab's end.
     Short(UpgradeAnswer),
     /// Its jar hasn't answered in time, and runs this.
@@ -282,6 +287,17 @@ impl App {
                     .flash_info(format!("{shown}: its jar runs {build} now"));
                 true
             }
+            Looked::Newer { jar, build } => {
+                ups.busy.remove(&id);
+                ups.settled.insert(id);
+                if std::mem::replace(&mut ups.newer_said, true) {
+                    return false;
+                }
+                self.state.flash_info(format!(
+                    "{shown}: its jar runs {jar}, newer than this spyc's {build}, and stays on it"
+                ));
+                true
+            }
             Looked::Short(UpgradeAnswer::Busy(why)) if late => {
                 self.state.flash_info(format!(
                     "{shown}: its jar stays on its build: {why}; the next spyc asks it again"
@@ -392,11 +408,31 @@ fn own_copy(named: &str, socket: &Path, entry: &Path) -> bool {
         .is_ok_and(|entry| spyc_jar::store::still_a_copy_of(&copy, &entry, &copies))
 }
 
-/// On the worker: what the jar at `socket` runs; when not `build`, or its own
-/// copy of it ([`own_copy`]), its upgrade to `entry`, confirmed by the build
-/// its `upgraded` frame names. An
-/// answer that hasn't come after `wait` is told to `waited`, with what the jar's
-/// process, `jar`, runs then, and waited for on.
+/// That the jar `says` a newer version than `build`'s, the store entry's: a
+/// running tab is never moved to an older build on its own (#1439, the owner's
+/// ruling). A jar outside a store has no version in its build's name, and says
+/// it first in its `jar` field. One that names none is upgraded as any other.
+fn newer(says: &[(String, String)], build: &str) -> Option<Looked> {
+    use crate::version_order::{of_build, older};
+    let field = |name: &str| {
+        says.iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
+    };
+    let named = field("build").and_then(of_build);
+    let jar = named.or_else(|| field("jar")?.split(' ').next()?.parse().ok())?;
+    let ours = of_build(build)?;
+    older(&ours, &jar).then(|| Looked::Newer {
+        jar: spyc_jar::clean::shown_name(&jar.to_string()),
+        build: ours.to_string(),
+    })
+}
+
+/// On the worker: what the jar at `socket` runs; when not `build`, nor its own
+/// copy of it ([`own_copy`]), nor a newer version ([`newer`]), its upgrade to
+/// `entry`, confirmed by the build its `upgraded` frame names. An answer that
+/// hasn't come after `wait` is told to `waited`, with what the jar's process,
+/// `jar`, runs then, and waited for on.
 fn look(
     signals: &Signals,
     socket: &std::path::Path,
@@ -410,6 +446,9 @@ fn look(
     let ours = |named: &str| named == build || own_copy(named, socket, entry);
     if says.iter().any(|(k, v)| k == "build" && ours(v)) {
         return Looked::Current;
+    }
+    if let Some(newer) = newer(&says, build) {
+        return newer;
     }
     let before = Image::of_jar(jar);
     // C9: the jar's `upgraded` frame names the build it resumed as, the
@@ -512,6 +551,38 @@ mod tests {
         let looked = looking.join().expect("the look ends");
         assert_eq!(looked, Looked::Upgraded(build));
         drop(host);
+    }
+
+    /// #1439: a jar's version is its entry's, or, outside a store, the one its
+    /// `jar` field starts with. Only a newer one is left alone: not the same
+    /// version from other sources, nor a jar or an entry that names none.
+    #[test]
+    fn only_a_jar_that_says_a_newer_version_is_left_on_it() {
+        let ours = "3.0.0-rc.2-0123456789ab";
+        let left = |build: &str, jar: &str, entry: &str| {
+            let says =
+                [("build", build), ("jar", jar)].map(|(k, v)| (k.to_string(), v.to_string()));
+            newer(&says, entry).is_some()
+        };
+        assert!(left("3.0.0-aaaaaaaaaaaa", "3.0.0 /s/spyc-jar", ours));
+        assert!(left("", "3.0.0 /usr/bin/spyc-jar", ours));
+        assert!(left("spyc-jar.1.a", "3.0.0 /r/spyc-jar", ours));
+        assert!(!left(
+            "3.0.0-rc.2-aaaaaaaaaaaa",
+            "3.0.0-rc.2 /s/spyc-jar",
+            ours
+        ));
+        assert!(!left(
+            "3.0.0-rc.1-aaaaaaaaaaaa",
+            "3.0.0-rc.1 /s/spyc-jar",
+            ours
+        ));
+        assert!(!left("", "", ours));
+        assert!(!left(
+            "3.0.0-aaaaaaaaaaaa",
+            "3.0.0 /s/spyc-jar",
+            "new-build"
+        ));
     }
 
     /// #2069: only a copy beside the jar's socket with the entry's bytes is the

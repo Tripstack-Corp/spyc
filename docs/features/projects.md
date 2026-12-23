@@ -430,8 +430,18 @@ or a package update), and says so when there's none. In a session that runs in i
 spyc restarts in place: your terminal stays attached, your tabs come back with their programs
 untouched, and what `spyc -r` doesn't keep starts afresh, unwritten archive changes lost without
 spyc asking. In a plain spyc, `:upgrade` is a
-`^d` whose jar runs the new spyc. `spyc attach` notices a session whose spyc is older than
-the one installed where it runs from, and asks whether to upgrade it before you attach. Yes,
+`^d` whose jar runs the new spyc.
+
+If the spyc installed is older than the one running, as after you put an earlier release back,
+`:upgrade` says so and asks before it moves the session to it. Only `y` moves it; any other key
+stays. spyc asks the installed one its version first: one slow to answer, as a new binary can be
+on macOS, is waited for, and one that can't run is refused, saying why. A tab is never moved back
+to an older build unasked: under an older spyc, the tabs of a newer one run on as they are, and
+spyc says so once. The same version built again counts as an upgrade.
+
+`spyc attach` notices a session whose spyc is older than
+the one installed where it runs from, and asks whether to upgrade it before you attach. When the
+one installed is the older of the two, it says so, and no is the default; otherwise yes,
 the default, is an `:upgrade`: it drops unwritten archive changes too, so say no if you have
 any, and write them first. When that spyc can't upgrade (no newer spyc where it runs from, or a tab outside a jar), `spyc attach`
 says why and attaches to it as it is. When that spyc doesn't answer in time, it may be upgrading

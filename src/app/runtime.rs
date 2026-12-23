@@ -103,6 +103,8 @@ pub(super) struct HandoverState {
     pub(super) first_name: Option<String>,
     /// A handover, for `lib.rs` once the loop ends.
     pub(super) handover: Option<super::detach::Handover>,
+    /// `:upgrade`'s look at the installed spyc.
+    pub(super) upgrade_ask: super::detach::UpgradeAsk,
 }
 
 impl HandoverState {

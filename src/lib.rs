@@ -67,6 +67,7 @@ mod test_jars_tests;
 #[cfg(test)]
 mod test_programs;
 mod ui;
+mod version_order;
 mod wiring;
 
 /// Human-readable build identity, e.g. `1.59.0 (25abd0a)`.

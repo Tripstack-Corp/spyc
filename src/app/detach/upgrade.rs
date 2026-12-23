@@ -59,6 +59,7 @@ impl App {
             self.state.flash_error(said.clone());
             return McpResponse::Error { message: said };
         }
+        self.agree_to_installed();
         self.runtime.upgrade_pending = true;
         McpResponse::Ok {
             message: serde_json::json!({ "upgrading": true }).to_string(),

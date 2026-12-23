@@ -126,7 +126,7 @@ fn lands(app: &mut App) -> (String, Looked) {
     (id, looked)
 }
 
-/// Upgrade tab `id`'s jar, the next to be looked at, to `new-build`.
+/// Upgrade tab `id`'s jar, the next to be looked at, to the entry `new`.
 pub(super) fn upgrades(app: &mut App, new: &Path, id: &str) {
     let mut patience = crate::patience::Patience::new("the other tab's jar to upgrade");
     loop {
@@ -135,7 +135,8 @@ pub(super) fn upgrades(app: &mut App, new: &Path, id: &str) {
         assert_eq!(tab, id, "the silent jar isn't asked again by this spyc");
         match looked {
             Looked::Upgraded(build) => {
-                assert_eq!(build, "new-build");
+                let entry = new.parent().unwrap().file_name().unwrap();
+                assert_eq!(build, entry.to_string_lossy());
                 return;
             }
             // A loaded machine's answer: asked again, as the loop would.

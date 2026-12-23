@@ -125,6 +125,7 @@ impl App {
             | self.apply_orphan_jars()
             | self.apply_orphan_discards()
             | self.apply_jar_upgrades()
+            | self.apply_upgrade_looks()
             | self.apply_moved_starts()
             | self.apply_handover_starts()
             | self.apply_attach_releases()
@@ -251,7 +252,7 @@ impl App {
 
         // A tab with no usable jar, its offer held while another prompt was
         // open (`app::jarless`).
-        if self.offer_jarless() {
+        if self.offer_jarless() | self.offer_older_upgrade() {
             ctx.draw.mark(3);
         }
         // Jars no spyc owns: looked for once startup settles, and offered once

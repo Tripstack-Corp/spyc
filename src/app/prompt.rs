@@ -188,6 +188,9 @@ pub enum PromptKind {
     /// starts again each tab that failed for it; `n` or `Esc` leaves them
     /// `[not started]`; any other key re-raises it.
     JarlessFallback,
+    /// `:upgrade` found an older spyc installed (`detach::upgrade_ask`): move
+    /// the session to it? Only `y` does; any other key stays.
+    OlderUpgrade,
     /// Jars no spyc owns were found at the start (`app::orphan_jars`): `r`
     /// restores them, a lowercase `d` asks [`Self::OrphanJarsDiscard`], `Esc` leaves
     /// them running; any other key re-raises it. A letter with `Ctrl` or
@@ -231,6 +234,7 @@ impl PromptKind {
             Self::HookConsent { .. }
                 | Self::ProjectTabsConsent { .. }
                 | Self::JarlessFallback
+                | Self::OlderUpgrade
                 | Self::OrphanJars
                 | Self::OrphanJarsDiscard { .. }
         )
