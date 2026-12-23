@@ -14,9 +14,10 @@ mod checks {
 
     /// Where the waits on a jar are: directories are read whole, test files
     /// and the test jar (`fake.rs`, `test_dir.rs`) left out.
-    const SOURCES: [&str; 10] = [
+    const SOURCES: [&str; 12] = [
         "src/pane/jar",
         "src/app/pane_starts.rs",
+        "src/app/pane_starts/in_flight.rs",
         "src/app/capture_starts.rs",
         "src/app/capture_starts/at_quit.rs",
         "src/app/jar_upgrades.rs",
@@ -24,6 +25,7 @@ mod checks {
         "src/app/jarless.rs",
         "src/app/jar_info.rs",
         "src/app/jarred_tasks.rs",
+        "src/app/pager_handler/pager_action.rs",
         "crates/spyc-jar/src/client.rs",
     ];
 
@@ -435,7 +437,8 @@ mod checks {
     }
 
     /// The calls that wait on a pane's end, its jar's included.
-    const ENDS: [&str; 4] = [
+    const ENDS: [&str; 5] = [
+        "end_off_loop",
         "shutdown",
         "shutdown_detached",
         "shutdown_or_leave",

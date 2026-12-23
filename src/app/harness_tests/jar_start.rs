@@ -341,7 +341,10 @@ fn a_tab_closed_while_it_starts_leaves_nothing_running() {
         let program = noting_pid(&pid);
         assert!(app.open_pane_tab_in(&program, dir.path()));
         eventually("the jar began", || dir.path().join("began").exists());
-        assert!(!tabs(&mut app).remove_at(0), "the only tab closed");
+        assert!(
+            !tabs(&mut app).remove_at(0, &crate::pane::Closes::default()),
+            "the only tab closed"
+        );
         app.runtime.project_mut().pane_tabs = None;
         std::fs::write(dir.path().join("go"), "").unwrap();
         land(&mut app);

@@ -613,7 +613,7 @@ mod tests {
             two_claude_tabs(app, root);
             app.hooks_command("on! claude");
             let tabs = app.runtime.project_mut().pane_tabs.as_mut().expect("tabs");
-            tabs.remove_at(0);
+            tabs.remove_at(0, &crate::pane::Closes::default());
             app.state.flash = None;
             app.apply_wiring_outcomes();
             assert!(

@@ -526,6 +526,31 @@ fn a_capture_runs_on_in_its_jar_across_a_handover() {
     });
 }
 
+/// A tab moved to another session is closed here, its jar let go first: its
+/// program runs on as it should, so no later quit names it as one whose end
+/// wasn't seen.
+#[test]
+fn a_tab_whose_jar_was_let_go_is_not_named_as_unseen_to_end() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        assert!(app.open_pane_tab_in("cat", dir.path()));
+        super::jar_start::land(&mut app);
+        let tab = app.runtime.project().pane_tabs.as_ref().unwrap().active();
+        let pid = i32::try_from(tab.host.process_id().expect("premise: cat runs")).unwrap();
+        tab.host.sever_jar();
+        app.drop_active_tab();
+        let unseen = app.runtime.handover_state.closes.wait();
+        let ran_on = crate::running::runs(pid);
+        let _ = rustix::process::kill_process_group(
+            rustix::process::Pid::from_raw(pid).unwrap(),
+            rustix::process::Signal::KILL,
+        );
+        assert!(ran_on, "the close ended a program that was let go");
+        assert!(unseen.is_empty(), "{unseen:?}");
+    });
+}
+
 /// A task whose jar is still starting runs in it a moment later: `^d` says
 /// so, never that it runs outside a jar.
 #[test]

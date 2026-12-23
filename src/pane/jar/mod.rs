@@ -528,8 +528,17 @@ impl Signals {
     /// then the end, and the lease goes as at any close.
     #[track_caller]
     pub fn sever(&self) {
+        self.0
+            .severed
+            .store(true, std::sync::atomic::Ordering::Release);
         self.0.out.abort();
         crate::handover_fault::wrote(crate::handover_fault::Wrote::Released);
+    }
+
+    /// Whether [`Self::sever`] ended the connection: what runs on in the jar
+    /// was meant to.
+    pub(super) fn severed(&self) -> bool {
+        self.0.severed.load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// Tell the jar what it holds (R18): each key whose value it hasn't
@@ -928,6 +937,7 @@ fn connect(
         met: std::sync::OnceLock::new(),
         handed: std::sync::atomic::AtomicBool::new(false),
         untaken: std::sync::atomic::AtomicBool::new(false),
+        severed: std::sync::atomic::AtomicBool::new(false),
         answered: std::sync::atomic::AtomicBool::new(false),
         input: link::Answers::default(),
     });

@@ -158,6 +158,23 @@ fn a_closed_hosts_program_the_kill_doesnt_end_holds_no_shutdown() {
     cat.wait().expect("reap cat");
 }
 
+/// A closed tab's program the kill doesn't end holds no quit for ever, and is
+/// named to it by its tab and pid.
+#[test]
+fn a_closed_tabs_program_the_kill_doesnt_end_is_named() {
+    let (steps_tx, _steps) = mpsc::channel();
+    let (host, release, mut cat) = host_whose_exit_is_held(steps_tx);
+    let pid = host.process_id().expect("cat's pid");
+    let closes = crate::pane::Closes::default();
+    closes.end_off_loop(Duration::ZERO, "tab cat".into(), host.into());
+    let unseen = closes.wait();
+    let _ = release.send(());
+    let _ = cat.kill();
+    cat.wait().expect("reap cat");
+    let named: Vec<&str> = unseen.iter().map(|u| u.what.as_str()).collect();
+    assert_eq!(named, [format!("tab cat (pid {pid})")]);
+}
+
 /// A quit ends a task so: a program the kill doesn't end, as one in an
 /// uninterruptible call, is left without an exit, and the host's drop has a
 /// thread wait for it.

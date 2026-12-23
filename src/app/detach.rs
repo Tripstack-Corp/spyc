@@ -510,7 +510,6 @@ impl App {
     /// fails.
     pub fn hand_over(&mut self, handover: &Handover) -> anyhow::Result<()> {
         use std::os::unix::process::CommandExt;
-        self.close_event_log();
         let Handover {
             name,
             in_place,
@@ -522,7 +521,19 @@ impl App {
         } else {
             Point::DetachReleased
         };
+        let leaving = if *in_place {
+            self.flush_events();
+            "upgrade"
+        } else {
+            // The spyc in the session's jar writes the log from here.
+            self.close_event_log();
+            "detach"
+        };
         self.release_jars(saved.clone(), released);
+        // Every thread but this one ends with the `exec` or the exit below.
+        self.end_closed_starts(leaving);
+        self.see_closes_out(leaving);
+        self.close_event_log();
         if *in_place {
             // Between spycs: this image's MCP socket gone, the next's not yet bound.
             crate::pause::at("upgrade.exec");
