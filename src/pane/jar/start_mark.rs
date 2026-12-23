@@ -236,10 +236,11 @@ pub(in crate::pane) fn mark_native(forget: &Forget) -> Option<Marked> {
 /// Note in `forget` the ids its tab had before, as the marks of its last jar,
 /// `adopt`, and of the one at `socket` say.
 pub(super) fn note_replaced(forget: &Forget, place: &Place, adopt: Option<&Path>, socket: &Path) {
-    let said = (adopt.into_iter().chain([socket]))
-        .filter_map(|socket| read(&path_in(&place.tokens, socket)?))
-        .flat_map(|s| s.start.replaces);
-    forget.replacing(said.collect::<Vec<_>>());
+    for path in (adopt.into_iter().chain([socket])).filter_map(|s| path_in(&place.tokens, s)) {
+        if let Some(said) = read(&path) {
+            forget.replacing(said.start.replaces);
+        }
+    }
 }
 
 /// Add to `ids` each of `more` it lacks.
