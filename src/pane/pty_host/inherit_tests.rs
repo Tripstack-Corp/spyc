@@ -182,3 +182,57 @@ fn a_program_on_a_pty_starts_with_six_signals_at_their_defaults() {
         "trap '' CHLD HUP INT QUIT TERM ALRM",
     );
 }
+
+/// What spyc may be started with that isn't its tabs' programs': a service
+/// manager's word to the service it started, and the size of the terminal
+/// spyc is in.
+const NOT_THEIRS: [&str; 7] = [
+    "NOTIFY_SOCKET",
+    "LISTEN_FDS",
+    "LISTEN_PID",
+    "LISTEN_FDNAMES",
+    "INVOCATION_ID",
+    "COLUMNS",
+    "LINES",
+];
+
+/// Run by [`a_program_on_a_pty_sees_no_service_manager_variable`] in a
+/// process started with [`NOT_THEIRS`] and `A_USERS_OWN` set.
+#[test]
+#[ignore = "run in a process of its own, started with a service manager's variables"]
+fn variables_spyc_was_started_with() {
+    if std::env::var_os(ALONE).is_none() {
+        return;
+    }
+    for name in NOT_THEIRS {
+        assert!(std::env::var_os(name).is_some(), "premise: {name} is set");
+    }
+    let on_a_pty = output_on_a_pty(&["env".to_string()]);
+    let said = tempfile::NamedTempFile::new().expect("a file for a jar's output");
+    let jar = spyc_jar::spawn::Spawn::new("env").stdout(said.reopen().expect("open it"));
+    let mut jar = crate::fork_lock::forking(|| jar.spawn()).expect("start env as a jar is");
+    jar.wait().expect("reap it");
+    let as_a_jar = std::fs::read_to_string(said.path()).expect("its output");
+    for (how, seen) in [("on a PTY", on_a_pty), ("as a jar", as_a_jar)] {
+        assert!(seen.contains("A_USERS_OWN=1"), "premise, {how}: {seen}");
+        for name in NOT_THEIRS {
+            let set = format!("{name}=");
+            assert!(
+                !seen.lines().any(|l| l.starts_with(&set)),
+                "a program started {how} sees {name}"
+            );
+        }
+    }
+}
+
+/// #1850: a program spyc starts, on a PTY of its own or as a jar, sees no
+/// variable a service manager set for spyc, nor the size of spyc's own
+/// terminal (#1849).
+#[test]
+fn a_program_on_a_pty_sees_no_service_manager_variable() {
+    let set = NOT_THEIRS.map(|name| format!("{name}=1")).join(" ");
+    run_alone(
+        "pane::pty_host::inherit_tests::variables_spyc_was_started_with",
+        &format!("export A_USERS_OWN=1 {set}"),
+    );
+}

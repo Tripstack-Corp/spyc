@@ -162,6 +162,35 @@ fn a_jars_files_are_its_users_alone_whatever_the_umask() {
     }
 }
 
+/// #1850, #1849: a jar started with a service manager's variables, or with
+/// the size of its starter's terminal, passes none of them to its program.
+#[test]
+fn a_tabs_program_sees_no_service_manager_variable() {
+    const NOT_ITS: [&str; 7] = [
+        "NOTIFY_SOCKET",
+        "LISTEN_FDS",
+        "LISTEN_PID",
+        "LISTEN_FDNAMES",
+        "INVOCATION_ID",
+        "COLUMNS",
+        "LINES",
+    ];
+    let one = std::path::Path::new("1");
+    let mut env = NOT_ITS.map(|name| (name, one)).to_vec();
+    env.push(("A_USERS_OWN", one));
+    let mut jar = Jar::start_env(&env, &[], &sh("env; echo all-said; exec sleep 100"));
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    let seen = read_until(&mut owner, true, |s| s.contains("all-said"));
+    let text = String::from_utf8_lossy(&seen.text).into_owned();
+    assert!(text.contains("A_USERS_OWN=1"), "premise: {text}");
+    let given: Vec<_> = NOT_ITS
+        .into_iter()
+        .filter(|name| text.lines().any(|l| l.starts_with(&format!("{name}="))))
+        .collect();
+    assert!(given.is_empty(), "the program was given {given:?}");
+}
+
 /// #1845: an upgrade's new image starts clean too, so one of a later build
 /// mends a jar whose image didn't: here the old image leaves it `SIGTERM`
 /// ignored and a umask of 000. It keeps the lock and the program it is

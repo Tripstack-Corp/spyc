@@ -1115,6 +1115,30 @@ mod tests {
         assert_eq!(host.last_size, (30, 100));
     }
 
+    /// #1849: after a resize, what a tab's program starts reads the new size
+    /// from its terminal, and no starting size from its environment.
+    #[test]
+    fn a_tabs_program_reads_the_size_after_a_resize_not_the_start() {
+        let mut host = PtyHost::spawn(PtySpec {
+            command: "read go; env | grep -E '^(COLUMNS|LINES)='; stty size",
+            ..echo_spec()
+        })
+        .expect("spawn the program");
+        host.resize(27, 160).expect("resize");
+        host.write_all(b"\n").expect("let it go on");
+        let events = host.event_rx.take().expect("the output");
+        let mut out = Vec::new();
+        while let Ok(PtyEvent::Bytes(bytes)) = events.recv() {
+            out.extend_from_slice(&bytes);
+        }
+        let out = String::from_utf8_lossy(&out);
+        assert!(out.contains("27 160"), "premise: the new size: {out:?}");
+        assert!(
+            !out.contains("COLUMNS=") && !out.contains("LINES="),
+            "a size that can't follow a resize: {out:?}"
+        );
+    }
+
     #[test]
     fn process_id_is_some_after_spawn() {
         let host = PtyHost::spawn(echo_spec()).expect("spawn echo");
