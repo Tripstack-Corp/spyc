@@ -98,10 +98,10 @@ fn two_deaf_tabs(world: &World, exe: &Path) -> (Spyc, Before, Vec<PathBuf>) {
     (a, before, tabs)
 }
 
-/// The first tab brought forward and its close asked about, by `type_keys`.
-fn asks_to_close_the_first(type_keys: impl Fn(&[u8]), text: impl Fn() -> String) {
+/// The `n`th tab brought forward and its close asked about, by `type_keys`.
+pub(super) fn asks_to_close(n: u8, type_keys: impl Fn(&[u8]), text: impl Fn() -> String) {
     let from = text().len();
-    type_keys(b"\x011\x01x");
+    type_keys(&[1, b'0' + n, 1, b'x']);
     eventually(
         "spyc asks whether to close the tab",
         || squeezed(&text()[from..]).contains("closerunningtab"),
@@ -172,7 +172,7 @@ fn an_upgrade_right_after_a_close_ends_the_closed_tabs_program_and_names_it() {
         || terminal.text().contains("alpha-files.txt"),
         || terminal.text(),
     );
-    asks_to_close_the_first(|k| terminal.type_keys(k), || terminal.text());
+    asks_to_close(1, |k| terminal.type_keys(k), || terminal.text());
     let stopped = Stopped::stop(answered_pid(&tabs[0], "pid"));
     terminal.type_keys(b"y\x01k:upgrade\r");
     let name = socket.file_stem().unwrap().to_string_lossy().into_owned();
@@ -203,7 +203,7 @@ fn a_detach_right_after_a_close_ends_the_closed_tabs_program_and_names_it() {
     let world = World::new();
     let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
     let (mut a, before, tabs) = two_deaf_tabs(&world, spyc);
-    asks_to_close_the_first(|k| a.type_keys(k), || a.text());
+    asks_to_close(1, |k| a.type_keys(k), || a.text());
     let stopped = Stopped::stop(answered_pid(&tabs[0], "pid"));
     a.type_keys(b"y\x01k\x04");
     assert!(a.exit().success(), "the ^d failed: {}", a.tail());
