@@ -82,12 +82,12 @@ fn a_jar_that_is_another_process_than_the_record_names_is_left_alone() {
             exact: crate::proc_group::Exact::default(),
             ..jar
         };
-        for process in [runs, gone] {
+        for (process, ended) in [(runs, false), (gone, true)] {
             let left = LeftJar {
                 process: Some(process),
                 ..left(&app, &saved)
             };
-            ends(&left, false);
+            ends(&left, ended);
             assert!(alive(program), "another tab's program was ended");
         }
         ends(&left(&app, &saved), true);

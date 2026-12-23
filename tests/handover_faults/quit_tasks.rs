@@ -36,7 +36,7 @@ pub fn script(world: &World, prints: Prints) -> PathBuf {
     let body = match prints {
         Prints::Nothing => {
             let pokes = world.root.join("pokes");
-            std::fs::create_dir(&pokes).unwrap();
+            std::fs::create_dir_all(&pokes).unwrap();
             format!(
                 "exec {}\n",
                 test_programs::answers_pokes_at(&pokes, &starts)

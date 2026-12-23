@@ -100,8 +100,10 @@ fn a_quit_ends_the_program_a_waiting_restart_was_to_replace() {
     );
     w.terminal.type_keys(b"y");
     eventually(
+        // The words past those of the note it is drawn over: a letter the
+        // two share in place isn't drawn again.
         "the restart waits to end the tab's program",
-        || since().contains("Endingthistab'sprogram"),
+        || since().contains("startingitagain"),
         since,
     );
     quits(&w);
