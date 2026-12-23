@@ -280,6 +280,7 @@ Long captured commands shouldn't lock you out of spyc.
 | `gB` / `:task N` | open the *task viewer* -- a peek view without taking ownership |
 | `[t` / `]t` | (in pager, chord) cycle the task viewer prev/next by id |
 | `:pause [N]` / `:resume [N]` | pause / continue a backgrounded task, the most recent or task N |
+| `:task-drop [N]` | take an ended or detached task out of the list; a detached one's program runs on, and `:resume` (or `C`) takes it back instead |
 | `:task-to-pane [N]` | move a backgrounded task to a new pane tab |
 | `:pane-to-task [N]` | move the active pane tab, or tab N, to the background tasks |
 | `S` / `C` | (in task viewer) pause / continue the underlying task |

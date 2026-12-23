@@ -46,7 +46,8 @@
 //! spyc holds it, as it holds a tab's jar: its look never offers it, to
 //! restore or to discard, even once it answers again, and it answers
 //! another spyc's look that it holds it. The restore keeps the jar's tab
-//! saved, unopened, as it keeps a tab it can't open, and saves the session
+//! saved, unopened, as it keeps a tab it can't open, and a task, or a closed
+//! project with such a tab, saved too (#2339), and saves the session
 //! at once, before it says it kept the jar (#2340), so this spyc's saves
 //! list the jar: the look of a spyc started while this one runs finds it
 //! listed by a running spyc's session, asks, and leaves it to this spyc
@@ -92,11 +93,12 @@ use std::path::{Path, PathBuf};
 use crossterm::event::{KeyCode, KeyEvent};
 
 use crate::pane::jar::orphans::Orphan;
-use crate::state::sessions::{AgentKind, Judged, Manifest, SavedTab, SavedTask};
+use crate::state::sessions::{AgentKind, Manifest, SavedTab, SavedTask};
 
 use super::landing::{Landing, spawn_worker};
-use super::state::restore::DeferredTab;
 use super::{App, Effect, Mode, OrphanDiscard, Prompt, PromptKind, Wake};
+
+mod kept;
 
 /// Where this session's look for jars no spyc owns is.
 #[derive(Default)]
@@ -114,6 +116,9 @@ pub(super) struct OrphanJars {
     /// The jars a restore here left alone, as they didn't answer, kept saved
     /// for a later restore of their session (#2239).
     kept: Vec<PathBuf>,
+    /// The tasks whose jars are `kept`: this spyc's saves name each, as they
+    /// name a kept tab, so a handover carries it (#2339).
+    kept_tasks: Vec<SavedTask>,
     /// The jars `Y` last asked to end, each with the name the offer gave
     /// it, for what the discard says of one it couldn't end.
     discarding: Vec<(PathBuf, String)>,
@@ -265,17 +270,6 @@ impl App {
         named || said
     }
 
-    /// The jars this spyc never offers though none of its tabs has them: a
-    /// later restore's, or those of a session it or another spyc took over.
-    fn jars_left_to_a_restore(&self) -> Vec<PathBuf> {
-        let jars = &self.runtime.orphan_jars;
-        [&jars.kept, &jars.claimed, &jars.refused]
-            .into_iter()
-            .flatten()
-            .cloned()
-            .collect()
-    }
-
     /// Drop from what the look found the jars this spyc holds now and those
     /// left to a restore.
     fn leave_out_jars_not_to_offer(&mut self) {
@@ -284,25 +278,6 @@ impl App {
         let offer = |o: &Orphan| !not_offered.iter().any(|s| same_jar(s, &o.socket));
         self.runtime.orphan_jars.found.retain(offer);
         self.runtime.orphan_jars.held.retain(offer);
-    }
-
-    /// The record of `session`, which this spyc took over, is this spyc's
-    /// now: its jars are too, until its restore has them.
-    pub(super) fn claimed_the_jars_of(&mut self, session: &Manifest) {
-        let jars = session.jar_sockets().map(Path::to_path_buf);
-        self.runtime.orphan_jars.claimed.extend(jars);
-    }
-
-    /// `session` is restored now, its jars its tabs' from here.
-    pub(super) fn restoring_the_jars_of(&mut self, session: &Manifest) {
-        let claimed = &mut self.runtime.orphan_jars.claimed;
-        claimed.retain(|c| !session.jar_sockets().any(|s| s == c));
-    }
-
-    /// This spyc was refused `session`: its jars are the spyc's that took it.
-    pub(super) fn refused_the_jars_of(&mut self, session: &Manifest) {
-        let jars = session.jar_sockets().map(Path::to_path_buf);
-        self.runtime.orphan_jars.refused.extend(jars);
     }
 
     /// Name the jars a running spyc holds, when there is no offer to name
@@ -331,62 +306,6 @@ impl App {
         self.state.flash_info(format!("jars: {}", said.join("; ")));
     }
 
-    /// `manifest` as its restore brings it back, given what its jars said
-    /// (`judged`): without what a running spyc's session holds, and without
-    /// the tasks of the jars that didn't answer. The restore says it keeps
-    /// those jars saved for a later restore of their session: this spyc holds
-    /// them for it (#2239), and their tabs stay, for the restore to keep
-    /// saved, unopened ([`Self::keeps_for_a_later_restore`], #2325).
-    pub(super) fn kept_for_a_later_restore(
-        &mut self,
-        manifest: &Manifest,
-        judged: &Judged,
-    ) -> Manifest {
-        let left_out = judged.left_out();
-        let kept: HashSet<PathBuf> = left_out.intersection(&judged.unanswered).cloned().collect();
-        let gone: HashSet<PathBuf> = left_out.difference(&kept).cloned().collect();
-        let mut restored = manifest.without_jars(&gone);
-        restored.tasks.retain(|t| !kept.contains(&t.jar_socket));
-        self.runtime.orphan_jars.kept.extend(kept);
-        restored
-    }
-
-    /// Whether a restore here kept `tab`'s jar for a later restore: the
-    /// restore keeps the tab saved, unopened, and leaves its jar alone.
-    pub(super) fn keeps_for_a_later_restore(&self, tab: &SavedTab) -> bool {
-        let kept = &self.runtime.orphan_jars.kept;
-        (tab.jar_socket.as_deref()).is_some_and(|s| kept.iter().any(|k| same_jar(k, s)))
-    }
-
-    /// Keep `tab`, the restored project's tab at `index`, saved and
-    /// unopened, its jar kept for a later restore: this spyc's saves list it,
-    /// and `:session` info says why.
-    pub(super) fn keep_unopened_for_a_later_restore(&mut self, index: usize, tab: &SavedTab) {
-        self.state
-            .active_project_mut()
-            .deferred_tabs
-            .push(DeferredTab {
-                saved_index: index,
-                tab: tab.clone(),
-                reason: "its jar didn't answer: kept for a later restore, which takes it back"
-                    .into(),
-            });
-    }
-
-    /// Save the session at once when a restore here has kept a tab's jar
-    /// for a later restore, not at the autosave's debounce (#2340). Until a
-    /// save of this spyc's lists the jar, only the record of the spyc that
-    /// crashed does, and the look of a spyc started meanwhile that finds the
-    /// jar answering offers it as no running spyc's. A restore that leaves
-    /// some of the session it claimed (`leaves_some`, #1882) is saved at once
-    /// too; any other leaves its save to the autosave. Whether this saved it.
-    pub(super) fn save_what_a_restore_kept(&mut self, leaves_some: bool) -> bool {
-        let kept = (self.state.open_projects())
-            .flat_map(|p| &p.deferred_tabs)
-            .any(|d| self.keeps_for_a_later_restore(&d.tab));
-        (kept || leaves_some) && self.autosave_now()
-    }
-
     /// A save of this spyc's session listed the tabs and tasks in `manifest`:
     /// the marks of their starts go (#1793), and with them the ids those tabs
     /// had before (#2541).
@@ -402,58 +321,6 @@ impl App {
                 }
             }
         }
-    }
-
-    /// Whether this spyc holds each of the jars at `asked`, as another
-    /// spyc's look asks (`spyc/holds`, #2037): one of its tabs, its capture
-    /// or a task has it, running or being started or taken back, a restore
-    /// here kept it for a later restore (#2239), or it is one of a session
-    /// this spyc took over and hasn't restored (#2238), by the same name or
-    /// the same file. A tab detached from it, its jar running on for another
-    /// spyc, doesn't hold it.
-    pub(super) fn holds_jars(&self, asked: &[PathBuf]) -> Vec<bool> {
-        let detached: Vec<&Path> = self
-            .runtime
-            .every_tab_set()
-            .flat_map(|(_, tabs)| tabs.tabs().iter())
-            .filter(|e| e.pane.detached())
-            .filter_map(super::session::listed_jar)
-            .collect();
-        let held: Vec<PathBuf> = self
-            .held_jar_sockets()
-            .into_iter()
-            .filter(|s| !detached.contains(&s.as_path()))
-            .chain(self.runtime.orphan_jars.kept.iter().cloned())
-            .chain(self.runtime.orphan_jars.claimed.iter().cloned())
-            .collect();
-        asked
-            .iter()
-            .map(|a| held.iter().any(|h| same_jar(a, h)))
-            .collect()
-    }
-
-    /// The jar sockets this spyc's tabs, capture and tasks hold: each that a
-    /// save of this spyc's lists, a tab's start that hasn't landed included
-    /// (#2387).
-    fn held_jar_sockets(&self) -> Vec<PathBuf> {
-        let tabs: Vec<PathBuf> = self
-            .runtime
-            .every_tab_set()
-            .flat_map(|(_, tabs)| tabs.tabs().iter())
-            .filter_map(|e| super::session::listed_jar(e).map(Path::to_path_buf))
-            .collect();
-        let capture = self
-            .runtime
-            .pending_capture
-            .iter()
-            .filter_map(|c| c.host.jar_socket().map(Path::to_path_buf));
-        let tasks = self
-            .runtime
-            .background_tasks
-            .tasks
-            .iter()
-            .filter_map(|t| t.host.jar_socket().map(Path::to_path_buf));
-        tabs.into_iter().chain(capture).chain(tasks).collect()
     }
 
     /// Ask what to do with the jars found, when nothing else is being asked,

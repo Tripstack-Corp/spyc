@@ -189,9 +189,10 @@ impl App {
 
     /// The jars `read` names of the tabs and tasks this spyc has now: a tab
     /// by its jar, or by the id it took back, which it has with no jar too.
+    /// Not those it keeps for a later restore, which the record keeps too.
     fn jars_taken_of(&self, read: &Manifest) -> HashSet<PathBuf> {
         let mut jars: HashSet<PathBuf> =
-            (self.saved_tasks().into_iter().map(|t| t.jar_socket)).collect();
+            (self.own_jarred_tasks().into_iter().map(|t| t.jar_socket)).collect();
         let mut ids = HashSet::new();
         for entry in (self.runtime.every_tab_set()).flat_map(|(_, tabs)| tabs.tabs()) {
             jars.extend(crate::app::session::listed_jar(entry).map(Path::to_path_buf));

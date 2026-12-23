@@ -400,7 +400,8 @@ impl App {
         // Task viewer special close: if the viewed task has
         // exited (and the user has seen it), promote -- snapshot
         // its rendered view into buffer history and drop the
-        // task from the bg list. Running tasks stay in bg.
+        // task from the bg list. Running tasks stay in bg, and so
+        // do those let go, whose programs may run on (#1806).
         // Reads the ACTIVE pager (the focused column's), not a hardcoded
         // `view.pager` — else closing `b`'s pager would promote `a`'s task.
         let promote_task: Option<u32> = self.active_pager_ref().and_then(|v| {
@@ -411,7 +412,10 @@ impl App {
                 .tasks
                 .iter()
                 .find(|t| t.id == id)?;
-            if task.viewed_in_task_viewer && !matches!(task.status, TaskStatus::Running) {
+            if task.viewed_in_task_viewer
+                && !matches!(task.status, TaskStatus::Running)
+                && !task.status.let_go()
+            {
                 Some(id)
             } else {
                 None

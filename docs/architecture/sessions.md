@@ -296,7 +296,10 @@ starting a jar saves it and stops.
   spyc's saves list the jar with no new saved field: the look of a spyc
   started meanwhile finds it named by a running spyc's session and asks that
   spyc, as for any such jar (#2326), and a handover's save gives the tab to
-  the session's taker, whose restore takes the jar back (#2325). The jars of
+  the session's taker, whose restore takes the jar back (#2325). A task's
+  record, and a closed project with such a tab, go into those saves the same
+  way (#2339); such a task is in no list of that spyc's, and leaves the
+  restored session's record only as a restore takes it back. The jars of
   a session a spyc took over (`t`) are its own from the take-over's save, not
   from the restore that makes them tabs: it answers that it holds them while
   it checks them (#2238), and after a take-over dropped then, whose session

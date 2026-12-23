@@ -47,7 +47,8 @@ quick-select and `y` in the pager are the mouse-free yank paths.
   (`^\`). The task viewer (`gB`) offers what applies to its task: interrupt,
   bring it to the foreground or move it to a pane tab (`:fg N` and
   `:task-to-pane N`, typed from the file list once the pager is closed,
-  since in a pager `:` jumps to a line), pause or continue (`S`, `C`), and
+  since in a pager `:` jumps to a line), pause or continue (`S`, `C`), for
+  a detached one take back (`C`) or drop (`:task-drop N`), and
   step to the next or previous task (`]t`, `[t`). Any other pager, a
   `^a v` scrollback or a `D` file among them, offers save (`s`) where its
   text can be saved, and close (`q`). Other full-screen views (the finder,

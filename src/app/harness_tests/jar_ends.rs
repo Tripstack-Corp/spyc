@@ -1420,3 +1420,49 @@ fn a_quit_leaves_a_detached_task_in_the_saved_session() {
         host.shutdown(std::time::Duration::from_millis(500));
     });
 }
+
+/// #1806: `C` in a detached task's viewer takes it back here, its output from
+/// the start, once its jar can be taken; `:task-drop` takes one out of the
+/// list and the saved session, its program running on.
+#[test]
+fn a_detached_task_is_taken_back_or_dropped_on_request() {
+    use crate::app::pager_handler::{PagerAction, pager_menu};
+    let dir = short_dir();
+    let _program = EndIfOutlived(dir.path());
+    crate::state::with_state_root(dir.path(), || {
+        let mut first = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        start(&mut first, dir.path(), End::Lost);
+        let saved = first.build_manifest().tasks;
+        let program = noted(dir.path());
+        crash_with_its_capture(&mut first);
+        for take_back in [false, true] {
+            let mut app = without_tokens(dir.path());
+            app.restore_tasks(&saved);
+            land(&mut app);
+            finished(&mut app);
+            std::fs::remove_dir(dir.path().join("no-tokens")).unwrap();
+            app.runtime.jar_place.as_mut().unwrap().tokens = dir.path().join("tokens");
+            let id = app.runtime.background_tasks.tasks[0].id;
+            app.foreground_task(Some(id));
+            let (facts, _) = app.pager_facts().expect("its viewer is open");
+            let rows = pager_menu(facts);
+            assert!(
+                rows.contains(&PagerAction::Continue) && rows.contains(&PagerAction::Drop),
+                "its menu: {rows:?}"
+            );
+            if take_back {
+                app.apply_pager_action(PagerAction::Continue);
+                land(&mut app);
+                app.drain_background_tasks();
+                assert_eq!(noted(dir.path()), program, "a second program was started");
+                assert_eq!(app.build_manifest().tasks, saved, "taken back, not saved");
+                it_runs_on_here(&mut app);
+            } else {
+                app.apply_pager_action(PagerAction::Drop);
+                assert_eq!(app.build_manifest().tasks, [], "dropped, still saved");
+                assert!(app.view.project().pager.is_none(), "its viewer stays open");
+                assert!(program.is_some_and(alive), "dropping it ended its program");
+            }
+        }
+    });
+}
