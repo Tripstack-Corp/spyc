@@ -414,17 +414,25 @@ fn own_copy(named: &str, socket: &Path, entry: &Path) -> bool {
 /// That the jar `says` a newer version than `build`'s, the store entry's: a
 /// running tab is never moved to an older build on its own (#1439, the owner's
 /// ruling). A jar outside a store has no version in its build's name, and says
-/// it first in its `jar` field. One that names none is upgraded as any other.
-fn newer(says: &[(String, String)], build: &str) -> Option<Looked> {
+/// it first in its `jar` field. One that says neither, a stopped one, is known
+/// by the entry its process `runs`; one no version is found for is upgraded as
+/// any other.
+fn newer(
+    says: &[(String, String)],
+    runs: impl FnOnce() -> Option<String>,
+    build: &str,
+) -> Option<Looked> {
     use crate::version_order::{of_build, older};
     let field = |name: &str| {
         says.iter()
             .find(|(k, _)| k == name)
             .map(|(_, v)| v.as_str())
     };
-    let named = field("build").and_then(of_build);
-    let jar = named.or_else(|| field("jar")?.split(' ').next()?.parse().ok())?;
     let ours = of_build(build)?;
+    let named = field("build").and_then(of_build);
+    let jar = named
+        .or_else(|| field("jar")?.split(' ').next()?.parse().ok())
+        .or_else(|| of_build(&runs()?))?;
     older(&ours, &jar).then(|| Looked::Newer {
         jar: spyc_jar::clean::shown_name(&jar.to_string()),
         build: ours.to_string(),
@@ -450,7 +458,7 @@ fn look(
     if says.iter().any(|(k, v)| k == "build" && ours(v)) {
         return Looked::Current;
     }
-    if let Some(newer) = newer(&says, build) {
+    if let Some(newer) = newer(&says, || image::entry_of(jar), build) {
         return newer;
     }
     let before = Image::of_jar(jar);
@@ -565,7 +573,7 @@ mod tests {
         let left = |build: &str, jar: &str, entry: &str| {
             let says =
                 [("build", build), ("jar", jar)].map(|(k, v)| (k.to_string(), v.to_string()));
-            newer(&says, entry).is_some()
+            newer(&says, || None, entry).is_some()
         };
         assert!(left("3.0.0-aaaaaaaaaaaa", "3.0.0 /s/spyc-jar", ours));
         assert!(left("", "3.0.0 /usr/bin/spyc-jar", ours));
