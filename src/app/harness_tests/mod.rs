@@ -528,6 +528,7 @@ mod jump_default;
 mod list_double_click;
 mod manifest_v2;
 mod mcp;
+mod newer_sessions;
 mod pager_click_away;
 mod pane;
 mod pane_fork;

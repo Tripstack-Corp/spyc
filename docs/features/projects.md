@@ -218,6 +218,12 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   Enter to restore, n for a new session, 1-9 for direct selection.
 - Capped at the 20 most recently saved sessions. A session you restore
   keeps its place by when it was last saved, not when it was created.
+  A session file this spyc can't read, such as one a newer spyc saved,
+  is never removed to keep the cap and doesn't count towards it.
+- **Sessions a newer spyc saved** — this spyc can't restore them, so the
+  picker doesn't list them. It says how many there are and that a newer
+  spyc restores them: in its title, or, when there is nothing it can
+  restore, instead of `no saved sessions`.
 - **Agent session resume** — for tabs running `claude`, `codex`,
   `agy`, or `zot`, quitting spyc and launching with `spyc -r`
   will restore. A claude tab resumes its own conversation (spyc types

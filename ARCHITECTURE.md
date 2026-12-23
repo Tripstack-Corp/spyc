@@ -1524,6 +1524,11 @@ reported it, and the quit summary still said "session saved". `prune_victims`
 ranks by file write time instead, and never selects the file the current save
 just wrote, whatever its timestamp says.
 
+`prune_old` ranks only the files this build reads. One it can't, such as a
+newer spyc's session or a file that doesn't parse, is neither deleted nor
+counted: a newer spyc's detached session may have no other record, and an
+older spyc's trim deleted it whenever it was the least recently written.
+
 The quit save skips a session with nothing to restore — no tabs, split or scope
 claims — unless a file already exists under its id. Each file holds one of the
 `MAX_SESSIONS` slots, so an empty quit would push out a real session. An

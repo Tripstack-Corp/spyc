@@ -138,6 +138,18 @@ pub(super) fn tab_conversation(
     }
 }
 
+/// What `-r` says of the `count` sessions a newer spyc saved, or `None` when
+/// there are none.
+fn newer_sessions_note(count: usize) -> Option<String> {
+    match count {
+        0 => None,
+        1 => Some("1 session saved by a newer spyc: a newer spyc restores it".into()),
+        n => Some(format!(
+            "{n} sessions saved by a newer spyc: a newer spyc restores them"
+        )),
+    }
+}
+
 /// One `-r` picker row. With one project it reads as a session always has: the
 /// project's path, its tab labels and its agents' conversations. With several,
 /// the projects take the path's place. `running_column` makes room for the
@@ -619,9 +631,13 @@ impl App {
 
     pub fn show_session_picker(&mut self) {
         use crate::state::sessions;
-        let manifests = sessions::load_manifests();
+        let sessions::SavedSessions { manifests, newer } = sessions::load_saved();
+        let newer = newer_sessions_note(newer);
         if manifests.is_empty() {
-            self.state.flash_info("no saved sessions");
+            self.state.flash_info(newer.as_ref().map_or_else(
+                || "no saved sessions".to_string(),
+                |note| format!("no sessions this spyc can restore · {note}"),
+            ));
             return;
         }
         let running: Vec<bool> = manifests.iter().map(Manifest::running).collect();
@@ -635,10 +651,13 @@ impl App {
         self.state.pending_sessions = Some(manifests);
         let mut all_lines = vec!["  [n]  new session".to_string()];
         all_lines.extend(lines);
-        let mut view = pager::PagerView::new_plain(
-            "sessions — j/k navigate, Enter restore, n new, q close",
-            all_lines,
+        // The note goes in the title: every row is a choice.
+        let keys = "j/k navigate, Enter restore, n new, q close";
+        let title = newer.map_or_else(
+            || format!("sessions — {keys}"),
+            |note| format!("sessions · {note} — {keys}"),
         );
+        let mut view = pager::PagerView::new_plain(title, all_lines);
         // Opens on the newest session.
         view.picker_cursor = Some(Self::SESSION_PICKER_HEADER_ROWS);
         view.picker = Some(pager::PickerKind::Sessions);

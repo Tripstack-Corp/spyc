@@ -1,0 +1,71 @@
+{
+  "version": 3,
+  "id": 1797909902434,
+  "epoch_secs": 1797909936,
+  "saved_at": "2026-12-22 03:25:36 UTC",
+  "name": "SAGE_FENUGREEK",
+  "pid": 12244,
+  "process_started": 1797909933,
+  "process_start_us": 1797909933989782,
+  "process_boot": "00000000-0000-4000-8000-000000000001",
+  "process_place": "00000000-0000-4000-8000-000000000002",
+  "process_host": "host.example",
+  "active_project": "01a29bc8-70ba-7502-8eb2-a58e42808bdc",
+  "projects": [
+    {
+      "id": "01a29bc8-70ba-7502-8eb2-a58e42808bdc",
+      "home": "/home/user/proj",
+      "label": "proj",
+      "start_dir": "/home/user/proj",
+      "left_cwd": "/home/user/proj",
+      "left_column": {
+        "cursor": "src"
+      },
+      "pane_height_pct": 70,
+      "pane_focused": false,
+      "tabs": [
+        {
+          "command": "/bin/sh",
+          "label": "/bin/sh",
+          "cwd": "/home/user/proj",
+          "agent_kind": "other",
+          "claim_owner": "01a29bc8-19ac-74d4-928c-793020710d1a",
+          "pane_id": "01a29bc8-19ac-74d4-928c-792f1077200c",
+          "jar_socket": "/tmp/user/spyc/jars/3a3e35036efacf3b.sock",
+          "jar_process": {
+            "pid": 8004,
+            "started": 1797909911,
+            "start_us": 1797909911984715
+          },
+          "jar_program": {
+            "pid": 8011,
+            "started": 1797909912,
+            "start_us": 1797909912038043
+          },
+          "program_state": "running"
+        },
+        {
+          "command": "/bin/sh",
+          "label": "/bin/sh",
+          "cwd": "/home/user/proj",
+          "agent_kind": "other",
+          "claim_owner": "01a29bc8-42e7-73a0-a910-77876eeda6ba",
+          "pane_id": "01a29bc8-42e7-73a0-a910-77860c630285",
+          "jar_socket": "/tmp/user/spyc/jars/2731fe859f90b671.sock",
+          "jar_process": {
+            "pid": 9953,
+            "started": 1797909922,
+            "start_us": 1797909922537092
+          },
+          "jar_program": {
+            "pid": 9966,
+            "started": 1797909922,
+            "start_us": 1797909922589692
+          },
+          "program_state": "running"
+        }
+      ],
+      "active_tab": 1
+    }
+  ]
+}

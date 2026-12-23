@@ -221,44 +221,100 @@ pub fn session_exists(id: u64) -> bool {
 
 /// Every saved session this build can read, newest first.
 pub fn load_manifests() -> Vec<Manifest> {
-    sessions_dir().map_or_else(Vec::new, |dir| load_manifests_in(&dir))
+    load_saved().manifests
+}
+
+/// The saved sessions: those this build can read, and how many a newer spyc
+/// saved, which only a newer spyc restores.
+pub struct SavedSessions {
+    /// Newest first.
+    pub manifests: Vec<Manifest>,
+    pub newer: usize,
+}
+
+/// [`SavedSessions`] from the [`sessions_dir`].
+pub fn load_saved() -> SavedSessions {
+    sessions_dir().map_or_else(
+        || SavedSessions {
+            manifests: Vec::new(),
+            newer: 0,
+        },
+        |dir| load_saved_in(&dir),
+    )
 }
 
 /// [`load_manifests`] from `dir`, a [`sessions_dir`].
 pub fn load_manifests_in(dir: &std::path::Path) -> Vec<Manifest> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut sessions: Vec<Manifest> = entries
-        .filter_map(Result::ok)
-        .filter(|e| e.path().extension().is_some_and(|ext| ext == "json"))
-        .filter_map(|e| {
-            let text = std::fs::read_to_string(e.path()).ok()?;
-            parse_manifest(serde_json::from_str(&text).ok()?)
-        })
-        .collect();
+    load_saved_in(dir).manifests
+}
+
+fn load_saved_in(dir: &std::path::Path) -> SavedSessions {
+    let mut sessions = Vec::new();
+    let mut newer = 0;
+    for path in session_files(dir) {
+        match read_saved(&path) {
+            Ok(manifest) => sessions.push(manifest),
+            Err(Unread::Newer) => newer += 1,
+            Err(Unread::Other) => {}
+        }
+    }
     sessions.sort_by_key(|s| std::cmp::Reverse(s.epoch_secs));
     // No dedup: every saved session is a distinct restore point (its own
     // `<id>.json` with its own agent transcripts / vsplit), so collapsing by
     // cwd + commands would silently drop genuinely-different sessions that
     // happen to share a directory and tab layout. `prune_old` (MAX_SESSIONS)
     // already bounds how many accumulate.
-    sessions
+    SavedSessions {
+        manifests: sessions,
+        newer,
+    }
 }
 
+/// Why this build doesn't read a saved session file.
+enum Unread {
+    /// A newer spyc saved it.
+    Newer,
+    /// It can't be read, or doesn't parse as a session of a version this
+    /// build knows.
+    Other,
+}
+
+/// The `<id>.json` files in `dir`.
+fn session_files(dir: &std::path::Path) -> Vec<PathBuf> {
+    std::fs::read_dir(dir).map_or_else(
+        |_| Vec::new(),
+        |entries| {
+            entries
+                .filter_map(Result::ok)
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|ext| ext == "json"))
+                .collect()
+        },
+    )
+}
+
+fn read_saved(path: &std::path::Path) -> Result<Manifest, Unread> {
+    let text = std::fs::read_to_string(path).map_err(|_| Unread::Other)?;
+    let value: serde_json::Value = serde_json::from_str(&text).map_err(|_| Unread::Other)?;
+    let version = value.get("version").and_then(serde_json::Value::as_u64);
+    if version.is_some_and(|v| v > u64::from(MANIFEST_VERSION)) {
+        return Err(Unread::Newer);
+    }
+    parse_manifest(value).ok_or(Unread::Other)
+}
+
+/// Trims the sessions this build reads back to [`MAX_SESSIONS`]. A file it
+/// can't read, a newer spyc's among them, is neither deleted nor counted: it
+/// may be the only record of a session that spyc can still restore.
 fn prune_old(dir: &std::path::Path, just_saved: &std::path::Path) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    let files: Vec<(PathBuf, std::time::SystemTime)> = entries
-        .filter_map(Result::ok)
-        .filter(|e| e.path().extension().is_some_and(|ext| ext == "json"))
-        .map(|e| {
-            let saved = e
-                .metadata()
+    let files: Vec<(PathBuf, std::time::SystemTime)> = session_files(dir)
+        .into_iter()
+        .filter(|path| read_saved(path).is_ok())
+        .map(|path| {
+            let saved = std::fs::metadata(&path)
                 .and_then(|m| m.modified())
                 .unwrap_or(std::time::UNIX_EPOCH);
-            (e.path(), saved)
+            (path, saved)
         })
         .collect();
     for path in prune_victims(files, just_saved, MAX_SESSIONS) {
@@ -853,3 +909,5 @@ pub fn format_relative_time(epoch_secs: u64) -> String {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod trim_tests;
