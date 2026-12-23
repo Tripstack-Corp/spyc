@@ -116,10 +116,10 @@ fn refused_by_a_silent_jar(app: &mut App, jar: rustix::process::Pid) {
 
 /// The refuter's P4: a restart refused by a silent jar leaves the jar
 /// running without this spyc; another spyc takes the tab back, restarts it,
-/// and then loses that jar, the new copy running on. The first spyc can't
-/// see that copy, so its `^a R` starts nothing.
-#[test]
-fn a_restart_refused_by_a_silent_jar_never_starts_beside_another_spycs_copy() {
+/// and then loses that jar, the new copy running on. `then`, given the first
+/// spyc and its save of the tab as refused, starts nothing beside that copy;
+/// it returns what the tab shows.
+fn beside_another_spycs_copy(then: impl FnOnce(&mut App, &Path, &SavedTab) -> String) {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let mut one = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
@@ -127,6 +127,7 @@ fn a_restart_refused_by_a_silent_jar_never_starts_beside_another_spycs_copy() {
         let _ends = Ends(vec![first]);
         let saved = saved_now(&mut one);
         refused_by_a_silent_jar(&mut one, jar);
+        let refused = saved_now(&mut one);
         eventually("the jar has no owner", || owner_none(&socket));
         let mut two = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
         restored(&mut two, dir.path(), &saved, 1);
@@ -151,12 +152,38 @@ fn a_restart_refused_by_a_silent_jar_never_starts_beside_another_spycs_copy() {
             !runs(first) && runs(second),
             "premise: only the second runs"
         );
-        let shown = restart_shows(&mut one, dir.path(), 2);
+        let shown = then(&mut one, dir.path(), &refused);
         let _started = Ends(starts(dir.path()));
         assert_eq!(
             starts(dir.path()),
             vec![first, second],
             "a copy started beside the other spyc's: {shown}"
         );
+    });
+}
+
+/// The first spyc can't see that copy, so its `^a R` starts nothing.
+#[test]
+fn a_restart_refused_by_a_silent_jar_never_starts_beside_another_spycs_copy() {
+    beside_another_spycs_copy(|one, dir, _| restart_shows(one, dir, 2));
+}
+
+/// A save of the refused tab says neither that its program ended, which
+/// nothing saw, nor which it was: the program has ended since, so a restore
+/// that went by it would start a copy beside the other spyc's.
+#[test]
+fn a_save_never_ends_or_names_a_program_its_restart_never_saw_end() {
+    beside_another_spycs_copy(|one, dir, refused| {
+        std::mem::forget(one.runtime.project_mut().pane_tabs.take());
+        let shown = restored(one, dir, refused, 2);
+        let all = starts(dir);
+        let _started = Ends(all.clone());
+        assert_eq!(
+            (refused.program_state, refused.jar_program, all.len()),
+            (SavedProgramState::Running, None, 2),
+            "(what the save says of the program, the program it names, the copies started \
+             once it was restored): {shown}"
+        );
+        shown
     });
 }

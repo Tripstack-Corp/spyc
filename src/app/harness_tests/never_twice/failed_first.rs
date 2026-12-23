@@ -86,7 +86,10 @@ fn stopped(app: &mut App, dir: &Path, saved: &SavedTab) {
     ));
     restored(app, dir, saved, 1);
     assert!(
-        held.lock().unwrap().iter().all(|(t, _)| *t != saved.pane_id),
+        held.lock()
+            .unwrap()
+            .iter()
+            .all(|(t, _)| *t != saved.pane_id),
         "premise: the worker panicked"
     );
 }
