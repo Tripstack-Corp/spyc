@@ -4,7 +4,9 @@
 //! long for its exit, so for a while after it a jar can be there with no
 //! owner, its program ended by the quit's signal. Taken back, its tab would
 //! stand at `[exited signal 15]` where its agent should resume; the tab is
-//! started again instead, as one whose jar has gone is.
+//! started again instead, as one whose jar has gone is. Only a session's
+//! restore asks (`Spec::after_quit`): a live tab's jar and one no spyc owned
+//! show how their program ended, whatever signal ended it (#2131).
 //!
 //! Version 1 has no word for a jar told to end, so the exit decides, as the
 //! jar gives it over the owner connection the take-back just made. A clock

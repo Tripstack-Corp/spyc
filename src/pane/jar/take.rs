@@ -549,10 +549,10 @@ enum Try {
 
 /// One ask of the jar at `socket` to be taken, from `from` when given;
 /// `known`, the jar as a process, is read from the owner connection's peer
-/// if not known yet. Only a restore (`starts_again`) finds its program ended
-/// by a quit.
+/// if not known yet. Only a session's restore (`after_quit`) finds its
+/// program ended by a quit.
 fn try_once(
-    (place, starts_again): (&Place, bool),
+    (place, after_quit): (&Place, bool),
     socket: &Path,
     size: (u16, u16),
     from: Option<u64>,
@@ -591,7 +591,7 @@ fn try_once(
             .and_then(super::process_of);
     }
     if let Msg::Welcome { child_pid, .. } = welcome
-        && starts_again
+        && after_quit
     {
         match super::quit_ended::ended_by_quit(&mut client, child_pid) {
             Ok(true) => return Try::EndedByQuit,
@@ -616,8 +616,9 @@ fn silent_or_met(e: &anyhow::Error) -> Try {
 
 /// Take back the running jar at `socket` for `spec`'s tab: its program,
 /// untouched, or a detached stand-in saying why it can't be. `None` once
-/// the jar has gone, or once one whose program a quit ended has (#2480): a
-/// restore then starts the program afresh, a retake ends the tab.
+/// the jar has gone, or once one whose program a quit ended has, for a
+/// session's restore (#2480): a restore then starts the program afresh, a
+/// retake ends the tab.
 pub(super) fn back(spec: &Spec, socket: &Path, size: (u16, u16)) -> anyhow::Result<Option<Jarred>> {
     let back = back_or_left(spec, socket, size)?;
     Ok(back.map(|jarred| jarred.or_process(spec.adopt_process)))
@@ -666,7 +667,13 @@ fn back_or_left(spec: &Spec, socket: &Path, size: (u16, u16)) -> anyhow::Result<
             SocketState::Live => {}
         }
         let from = spec.replay_from;
-        match try_once((&spec.place, !spec.retake), socket, size, from, &mut known) {
+        match try_once(
+            (&spec.place, spec.after_quit),
+            socket,
+            size,
+            from,
+            &mut known,
+        ) {
             Try::Taken(jarred) => return Ok(Some(*jarred)),
             Try::NoToken => return Ok(Some(no_token(socket, spec, size))),
             Try::Untrusted(why) => return Ok(Some(untrusted_tab(socket, &why, size))),

@@ -553,13 +553,14 @@ impl App {
                 .map_or(self.state.active, |p| p.id);
             let saved = saved_tab(orphan);
             self.land_in(project, |app| {
-                app.spawn_pane_tab(
+                app.spawn_tab_for(
                     &saved.command,
                     &saved.cwd,
                     super::pane_tabs::TabSlot::Append,
                     None,
-                    Some(&saved),
+                    super::pane_starts::Record::Orphan(&saved),
                     None,
+                    crate::pane::tabs::StartEnv::Project,
                 )
             });
         }
