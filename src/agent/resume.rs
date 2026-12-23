@@ -1283,6 +1283,8 @@ mod claude_resume_tests {
             "claude --unknown -rfoo --verbose",
             "claude --unknown -cp hi",
             "claude -cd api",
+            // The option would go after the subcommand, which has its own.
+            "claude --debug -c mcp list",
         ];
         stripped_to(&lines.map(|line| (line, line)));
     }

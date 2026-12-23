@@ -528,11 +528,13 @@ fn a_codex_tab_started_here_learns_its_home_though_its_codex_ended() {
         std::fs::create_dir_all(&home).unwrap();
         let home = home.canonicalize().unwrap();
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
-        let codex = script(dir.path(), "codex", "exit 0").display().to_string();
+        let waits = "until [ -e \"$(dirname \"$0\")/go\" ]; do sleep 0.02; done";
+        let codex = script(dir.path(), "codex", waits).display().to_string();
         assert!(app.open_pane_tab_in_home(&codex, dir.path(), Some(&home)));
         land(&mut app);
         let program = tabs(&mut app).active().host.jar_facts().program();
         let program = program.expect("premise: its program is known");
+        std::fs::write(dir.path().join("go"), "").unwrap();
         eventually("codex to end", || !crate::pane::jar::runs(program));
         tabs(&mut app).active_info_mut().codex_home = None;
         learn_its_home(&mut app);
