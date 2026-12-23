@@ -108,7 +108,8 @@ const UNSEEN_LOST: &str = "restart: nothing was started; this tab's jar has gone
                            closes the tab";
 
 /// What a restored tab says when its save named no program spyc can look
-/// for, written while one ran or while a start was in flight (#1869).
+/// for, written while one ran or while a start was in flight (#1869), and no
+/// kill had gone to it.
 const UNSEEN_SAVED: &str = "restart: nothing was started; this tab's save names no program spyc \
                             can look for, so this tab can't be restarted. Ending anything of it \
                             you know still runs doesn't make it startable; ^a x closes the tab";
@@ -250,7 +251,7 @@ pub(super) fn said(e: anyhow::Error, jar: LastJar) -> anyhow::Error {
     };
     let why = if refused.starting {
         naming(UNSEEN_STARTING, jar)
-    } else if refused.saved {
+    } else if refused.saved && !refused.told {
         naming(UNSEEN_SAVED, jar)
     } else if refused.untied {
         naming(&untied(), jar)
