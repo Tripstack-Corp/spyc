@@ -138,6 +138,13 @@ pub fn has_ancestor(pid: u32, matches: impl Fn(u32, &[String]) -> bool) -> bool 
     false
 }
 
+/// `pid`'s command line; `None` when no process has it or it can't be read.
+pub fn argv_of(pid: u32) -> Option<Vec<String>> {
+    read_process(&mut sysinfo_crate::System::new(), pid)
+        .map(|(argv, _)| argv)
+        .filter(|argv| !argv.is_empty())
+}
+
 /// `pid`'s argv and parent. A lookup can miss on a process that is busy, and
 /// a miss ends the walk, so a live process of ours that can't be read yet is
 /// tried again before the walk gives up on it.

@@ -145,7 +145,8 @@ and that session's restore reads it `jar unreachable`, not `jar lost`.
 
 A session's token is forgotten by whichever spyc sees its jar end (the 3.0
 review, E7): the session's own spyc as it quits for good or lets its session
-go, `spyc shutdown` once the session has ended, `spyc attach` when the session
+go, `spyc shutdown` once the session it asked has ended (that session's token
+only, never a later one's at its name, #2491), `spyc attach` when the session
 has ended on evidence, and the sweep above. A token kept for a gone session is
 what a socket planted under its name would collect. "Ended" is decided on
 evidence only, as the trap above says (`session::gone_on_evidence`): the jar's
