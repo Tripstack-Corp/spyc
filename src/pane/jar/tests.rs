@@ -1634,7 +1634,7 @@ fn a_replayed_query_is_not_answered_again() {
     let socket = place.socket(TAB);
     let first = pane_in(
         &place,
-        "sh -c 'printf \"\\033[c\"; exec cat -v'",
+        "sh -c 'printf \"\\033[>1u\\033[c\"; exec cat -v'",
         dir.path(),
         None,
     );
@@ -1649,7 +1649,13 @@ fn a_replayed_query_is_not_answered_again() {
     // answer to it is already queued for the program, ahead of what's typed.
     shows(&second, "?62");
     let mut second = second;
+    // The jar says who turned the kitty flags on only once it is typed: the
+    // typing is held till then, as on a loaded machine (#1887). The program
+    // turned them on, so the replay's end doesn't make the question moot.
+    let (jar_says, answer) = std::sync::mpsc::channel();
+    second.kitty_owner_asked = Some(answer);
     second.send_bytes(b"done\n").unwrap();
+    jar_says.send(None).unwrap();
     shows(&second, "cdone");
     let text = screen(&second);
     let line = text.lines().find(|l| l.ends_with("cdone")).unwrap();
