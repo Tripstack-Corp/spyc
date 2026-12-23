@@ -227,6 +227,66 @@ fn the_first_press_of_a_quit_names_a_program_that_may_still_run() {
     });
 }
 
+/// `handover`, asked of the session with such a tab: refused, saying which
+/// tab and what to do, its program running on. `said` is what it answers.
+fn refused(handover: impl Fn(&mut App) -> String) {
+    with_three(|t| {
+        let app = &mut t.app;
+        app.state.session_name = Some("ANISE".into());
+        let pid = unseen_tab(app, &t.x_home);
+        let said = handover(app);
+        assert!(
+            said.contains("close the tab vite first, as it may still run and would end"),
+            "{said}"
+        );
+        assert!(!app.runtime.handover_state.asked, "it went on: {said}");
+        assert!(!app.state.should_quit, "spyc quits: {said}");
+        assert_eq!(app.state.open_projects().count(), 2, "{said}");
+        assert!(crate::sysinfo::pid_alive(pid), "its program was ended");
+    });
+}
+
+fn release(app: &mut App) -> String {
+    match app.release_session(crate::mcp_cmd::ReleaseAnswer::written()) {
+        crate::mcp_cmd::McpResponse::Error { message } => message,
+        other => format!("released: {other:?}"),
+    }
+}
+
+/// `^d`, `:detach project` and another spyc's `:attach project`.
+#[test]
+fn a_detach_is_refused_for_a_program_that_may_still_run() {
+    let flashed = |app: &App| app.flash_text().unwrap_or_default().to_owned();
+    refused(|app| {
+        app.detach();
+        flashed(app)
+    });
+    refused(|app| {
+        app.detach_project("xproj");
+        flashed(app)
+    });
+    refused(release);
+}
+
+#[test]
+fn a_detach_with_a_program_seen_to_end_is_not_refused() {
+    let named = |app: &mut App| app.state.session_name = Some("ANISE".into());
+    asks_nothing_once_ended(
+        |app| {
+            named(app);
+            app.detach();
+        },
+        |app| app.runtime.handover_state.asked,
+    );
+    asks_nothing_once_ended(
+        |app| {
+            named(app);
+            release(app);
+        },
+        |app| app.state.should_quit,
+    );
+}
+
 #[test]
 fn a_tab_whose_program_was_seen_to_end_closes_with_no_question() {
     asks_nothing_once_ended(prefixed('x'), no_tab);
