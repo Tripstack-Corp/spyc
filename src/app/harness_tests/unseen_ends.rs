@@ -319,6 +319,43 @@ fn a_detach_is_refused_for_a_program_that_may_still_run() {
     refused(release);
 }
 
+/// `:detach project` of one out of view is refused for that project's tab.
+#[test]
+fn a_detach_by_name_looks_at_the_project_named() {
+    with_three(|t| {
+        let app = &mut t.app;
+        let pid = unseen_tab(app, &t.x_home);
+        app.switch_project(t.y);
+        app.detach_project("xproj");
+        assert_eq!(
+            app.flash_text(),
+            Some("can't detach xproj: close the tab vite first, as it may still run and would end")
+        );
+        assert_eq!(app.state.open_projects().count(), 2, "it went");
+        assert!(crate::sysinfo::pid_alive(pid), "its program was ended");
+    });
+}
+
+/// A jar keeps its program through a handover, its terminal closed or not: a
+/// jarred tab whose output has ended, its exit not yet read, holds up none.
+#[test]
+fn a_jarred_tab_with_its_exit_unread_holds_up_no_detach() {
+    use super::jar_start::{built_jar, jar_app, live_tab, short_dir, tabs};
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        live_tab(&mut app, dir.path());
+        let host = &mut tabs(&mut app).active_mut().host;
+        assert!(host.jarred() && host.exit_status.is_none(), "premise");
+        host.closed = true;
+        assert_eq!(app.unjarred(), None);
+        assert_eq!(app.ends_in_place(), None);
+        // So that the close below ends the program.
+        tabs(&mut app).active_mut().host.closed = false;
+        app.close_active_tab_now();
+    });
+}
+
 /// A tab in a project out of view is said with its project's name, or, when
 /// that is long, as another project's, so what to do still fits the line.
 #[test]
