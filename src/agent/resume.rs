@@ -85,30 +85,118 @@ pub fn reconstruct_saved_tab(
 /// `--resume`/`-r` the following token is dropped **only** when it's an id, not
 /// another flag — `claude --resume --verbose` must keep `--verbose` rather than
 /// eating it.
+///
+/// A flag is a shell word of its own, written without quotes: a `-c` inside
+/// `"Bash(git commit -c *)"` is that argument's text (#2009). Only the words
+/// that go are cut out; the rest of the line, its quotes, blanks and escapes,
+/// stays byte for byte. A flag joined to its value (`--resume=ID`, `-rID`,
+/// `-cr ID`) is none of these words and stays, as it always has.
 pub fn command_without_resume(cmd: &str) -> String {
-    let parts: Vec<&str> = cmd.split_whitespace().collect();
-    let mut out: Vec<&str> = Vec::with_capacity(parts.len());
+    let words = shell_words(cmd);
+    let mut goes = vec![false; words.len()];
     let mut i = 0;
-    while i < parts.len() {
-        match parts[i] {
+    while i < words.len() {
+        match &cmd[words[i].clone()] {
             "--resume" | "-r" => {
+                goes[i] = true;
                 // Drop an optional session-id argument too, but not a following
                 // flag (a bare `--resume`/`-r` takes no id).
-                if parts.get(i + 1).is_some_and(|n| !n.starts_with('-')) {
+                if words
+                    .get(i + 1)
+                    .is_some_and(|n| !cmd[n.clone()].starts_with('-'))
+                {
                     i += 1;
+                    goes[i] = true;
                 }
             }
-            "--continue" | "-c" | "--fork-session" => {} // no argument to drop
-            other => out.push(other),
+            "--continue" | "-c" | "--fork-session" => goes[i] = true, // no argument to drop
+            _ => {}
         }
         i += 1;
     }
-    let stripped = out.join(" ");
-    if stripped.is_empty() {
+    let mut out = String::with_capacity(cmd.len());
+    let mut copied = 0;
+    // Where the word before ends, once a word has been kept.
+    let mut before = None;
+    for (n, (word, goes)) in words.iter().zip(goes).enumerate() {
+        match before {
+            // The word goes with the blanks before it.
+            Some(end) if goes => {
+                out.push_str(&cmd[copied..end]);
+                copied = word.end;
+            }
+            // Nothing kept before it: it goes with the blanks after it.
+            None if goes => {
+                copied = words.get(n + 1).map_or(cmd.len(), |next| next.start);
+                continue;
+            }
+            _ => {}
+        }
+        before = Some(word.end);
+    }
+    out.push_str(&cmd[copied..]);
+    if out.trim().is_empty() {
         "claude".to_string()
     } else {
-        stripped
+        out
     }
+}
+
+/// The byte ranges of `cmd`'s shell words: split at blanks outside quotes
+/// (`'…'`, `"…"`, `$'…'`) and escapes, each word with its quotes. An
+/// unclosed quote runs to the end.
+fn shell_words(cmd: &str) -> Vec<std::ops::Range<usize>> {
+    #[derive(PartialEq)]
+    enum Quote {
+        Single,
+        Double,
+        AnsiC,
+    }
+    let mut words = Vec::new();
+    let mut start = None;
+    let mut quote = None;
+    let mut chars = cmd.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        match quote {
+            Some(Quote::Single) => {
+                if c == '\'' {
+                    quote = None;
+                }
+            }
+            Some(ref q) => match c {
+                '\\' => {
+                    chars.next();
+                }
+                '"' if *q == Quote::Double => quote = None,
+                '\'' if *q == Quote::AnsiC => quote = None,
+                _ => {}
+            },
+            None if c.is_whitespace() => {
+                if let Some(start) = start.take() {
+                    words.push(start..i);
+                }
+            }
+            None => {
+                start.get_or_insert(i);
+                match c {
+                    '\\' => {
+                        chars.next();
+                    }
+                    '\'' => quote = Some(Quote::Single),
+                    '"' => quote = Some(Quote::Double),
+                    '$' if chars.peek().is_some_and(|&(_, n)| n == '\'') => {
+                        chars.next();
+                        quote = Some(Quote::AnsiC);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    if let Some(start) = start {
+        words.push(start..cmd.len());
+    }
+    words
 }
 
 /// Strip Codex's old conversation selector, preserving general options and
@@ -121,10 +209,12 @@ pub fn command_without_codex_resume(cmd: &str) -> String {
 /// through the CLI flag, unlike restore's typed `/resume`, because the slash
 /// command has no fork form.
 pub fn claude_fork_command(cmd: &str, sid: &str) -> String {
-    format!(
-        "{} --resume {sid} --fork-session",
-        command_without_resume(cmd)
-    )
+    let mut base = command_without_resume(cmd);
+    // Past a trailing newline the shell would take the flags for a second
+    // command. An escaped blank is inside its word, so it stays.
+    let end = shell_words(&base).last().map_or(0, |word| word.end);
+    base.truncate(end);
+    format!("{base} --resume {sid} --fork-session")
 }
 
 /// `^a F` for codex: `codex fork <uuid>` starts a new thread from `sid`'s.
@@ -307,7 +397,7 @@ pub fn resolve_claude_resume_target(
 
 #[cfg(test)]
 mod claude_resume_tests {
-    use super::command_without_resume;
+    use super::{claude_fork_command, command_without_resume};
 
     #[test]
     fn strips_resume_and_session_id() {
@@ -351,6 +441,145 @@ mod claude_resume_tests {
     #[test]
     fn empty_input_falls_back_to_claude() {
         assert_eq!(command_without_resume(""), "claude");
+        assert_eq!(command_without_resume("  "), "claude");
+    }
+
+    /// A TOML `"""…"""` leaves a newline at a command's end, and `^a F`'s
+    /// flags belong before it: after it, the shell never reads them.
+    #[test]
+    fn a_fork_of_a_command_ending_in_blanks_gets_its_flags() {
+        for (written, forked) in [
+            ("echo -v\n", "echo -v --resume S --fork-session"),
+            ("echo -v -c\n", "echo -v --resume S --fork-session"),
+            ("echo -v \t\r\n\n", "echo -v --resume S --fork-session"),
+            // An escaped blank is its argument's own.
+            (r"echo -v\ ", r"echo -v\  --resume S --fork-session"),
+        ] {
+            let fork = claude_fork_command(written, "S");
+            let (shell, args) = crate::shell::pane_invocation(&fork, true);
+            let out = std::process::Command::new(shell)
+                .args(args)
+                .output()
+                .unwrap();
+            let said = String::from_utf8(out.stdout).unwrap();
+            assert!(
+                said.ends_with(" --resume S --fork-session\n"),
+                "{written:?} started with {said:?}"
+            );
+            assert_eq!(fork, forked, "{written:?}");
+        }
+        assert_eq!(
+            claude_fork_command(" \n", "S"),
+            "claude --resume S --fork-session"
+        );
+    }
+}
+
+/// #2009: a claude tab's command, saved and restored, starts as 2.4.0's did,
+/// and resumes as it did; only what is inside quotes, and its blanks, come
+/// back as written instead of split up.
+#[cfg(test)]
+mod claude_save_and_restore_tests {
+    use crate::state::sessions::{AgentKind, SavedTab};
+
+    const U: &str = "c1a0de00-0000-4000-8000-0000000001a1";
+    /// A conversation the save found, by name, so the restore types it
+    /// without looking for its transcript.
+    const S: &str = "found-by-the-save";
+
+    /// The command a tab written as `written` starts with after a save and a
+    /// restore, and the conversation the restore types.
+    fn saved_and_restored(written: &str, found: Option<&str>) -> (String, Option<String>) {
+        let profile = super::super::profile_for(AgentKind::Claude);
+        let tab = SavedTab {
+            command: profile.command_without_resume(written),
+            label: "c".into(),
+            cwd: "/tmp".into(),
+            agent_kind: AgentKind::Claude,
+            agent_session_id: found.map(String::from),
+            agent_session_name: None,
+            codex_home: None,
+            codex_home_unresolved: false,
+            claude_home: None,
+            claim_owner: String::new(),
+            pane_id: String::new(),
+            agent_hint: None,
+            unopened: false,
+        };
+        let plan = super::reconstruct_saved_tab(&tab, std::path::Path::new("/tmp"), None);
+        let typed = match plan.resume {
+            super::super::ResumeAction::ClaudeStdin { session_id } => Some(session_id),
+            _ => None,
+        };
+        (plan.command, typed)
+    }
+
+    /// Each way to write claude's resume flags, and quoted arguments beside
+    /// them, with the command 2.4.0 started for it; where 2.4.0 broke a quoted
+    /// argument, that command with the argument kept whole.
+    #[test]
+    fn every_spelling_starts_and_resumes_as_in_2_4_0() {
+        let rows: Vec<(String, String)> = [
+            // Nothing quoted: 2.4.0's own results.
+            ("claude -r U", "claude"),
+            ("claude -rU", "claude -rU"),
+            ("claude --resume U", "claude"),
+            ("claude --resume=U", "claude --resume=U"),
+            ("claude -c", "claude"),
+            ("claude --continue", "claude"),
+            ("claude -cr U", "claude -cr U"),
+            ("claude -r=U", "claude -r=U"),
+            ("claude --verbose -r U", "claude --verbose"),
+            ("claude --verbose -rU", "claude --verbose -rU"),
+            ("claude --verbose -rNAME", "claude --verbose -rNAME"),
+            ("claude --verbose --resume U", "claude --verbose"),
+            ("claude --verbose --resume=U", "claude --verbose --resume=U"),
+            ("claude --verbose -c", "claude --verbose"),
+            ("claude --verbose --continue", "claude --verbose"),
+            ("claude --verbose -cr U", "claude --verbose -cr U"),
+            ("claude --verbose -r=U", "claude --verbose -r=U"),
+            ("claude --verbose -r=NAME", "claude --verbose -r=NAME"),
+            // Quoted: as 2.4.0, but for the text inside the quotes.
+            (
+                r#"claude --allowedTools "Bash(git commit -c *)" -r U"#,
+                r#"claude --allowedTools "Bash(git commit -c *)""#,
+            ),
+            (
+                r#"claude --settings '{"permissions":{"deny":["Bash(rm -r *)"]}}' --model opus -c"#,
+                r#"claude --settings '{"permissions":{"deny":["Bash(rm -r *)"]}}' --model opus"#,
+            ),
+            (
+                r#"claude --append-system-prompt "-reply in French" --continue"#,
+                r#"claude --append-system-prompt "-reply in French""#,
+            ),
+            (
+                r#"claude --add-dir "notes  with blanks" --resume U --verbose"#,
+                r#"claude --add-dir "notes  with blanks" --verbose"#,
+            ),
+            (
+                "claude --disallowedTools 'Bash(rm -r *)' -rU",
+                "claude --disallowedTools 'Bash(rm -r *)' -rU",
+            ),
+            (
+                r"claude --add-dir notes\ -c\ dir -c",
+                r"claude --add-dir notes\ -c\ dir",
+            ),
+            (r#"claude -r "my  session" --verbose"#, "claude --verbose"),
+        ]
+        .iter()
+        .map(|(written, started)| (written.replace('U', U), started.replace('U', U)))
+        .collect();
+        let mut wrong = Vec::new();
+        for (written, started) in &rows {
+            for found in [Some(S), None] {
+                let got = saved_and_restored(written, found);
+                let want = (started.clone(), found.map(String::from));
+                if got != want {
+                    wrong.push(format!("{written}, found {found:?}: {got:?}, not {want:?}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 }
 

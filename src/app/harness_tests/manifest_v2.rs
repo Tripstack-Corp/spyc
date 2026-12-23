@@ -1380,6 +1380,80 @@ fn a_fresh_tab_drops_the_resume_its_command_saved() {
     });
 }
 
+/// A quoted argument comes back from a save, `spyc -r`, a second save and
+/// `spyc -r`, and `^a R` after them, as its user wrote it, whatever it holds:
+/// `-c` and `-r` inside one are its text, not claude's flags, and its blanks
+/// are its own (#2009).
+#[test]
+fn quoted_arguments_come_back_from_a_save_and_a_restore_as_given() {
+    let given = [
+        ["--allowedTools", "Bash(git commit -c *)"],
+        ["--allowedTools", "Bash(python -c *)"],
+        ["--disallowedTools", "Bash(rm -r *)"],
+        [
+            "--settings",
+            r#"{"permissions":{"deny":["Bash(rm -r *)"],"allow":["Bash(sh -c ls)"]}}"#,
+        ],
+        ["--append-system-prompt", "-reply in French"],
+        ["--add-dir", "notes  with blanks"],
+    ];
+    let tmp = tempfile::tempdir().unwrap();
+    in_temp_home(tmp.path(), |state_root| {
+        let root = std::fs::canonicalize(tmp.path()).unwrap();
+        let dirs: Vec<PathBuf> = (0..given.len())
+            .map(|i| root.join(format!("tab{i}")))
+            .collect();
+        let started =
+            || -> Vec<Vec<String>> { dirs.iter().map(|dir| agent_argv(dir, "claude")).collect() };
+        let forget_starts = || {
+            for dir in &dirs {
+                std::fs::remove_file(dir.join("claude.argv")).unwrap();
+            }
+        };
+        // The spyc that saved it has gone, so the restore is no copy.
+        let restore = || {
+            let mut saved = read_manifest(state_root, 806);
+            saved["pid"] = json!(dead_pid());
+            write_manifest(state_root, 806, &saved);
+            forget_starts();
+            let mut app = App::test_app(crate_root());
+            app.state.session_id = Some(9001);
+            picker_lines(&mut app);
+            press(&mut app, KeyCode::Char('1'));
+            assert_eq!(app.state.session_id, Some(806), "{:?}", app.flash_text());
+            app
+        };
+        {
+            let mut app = App::test_app(crate_root());
+            app.state.session_id = Some(806);
+            app.state.active_project_mut().home = Some(crate_root());
+            for (dir, [option, value]) in dirs.iter().zip(given) {
+                let claude = fake_agent(dir, "claude").display().to_string();
+                let quote = if value.contains('"') { '\'' } else { '"' };
+                let written = format!("{claude} {option} {quote}{value}{quote}");
+                assert!(app.open_pane_tab_in(&written, dir));
+            }
+            assert_eq!(started(), given, "premise: each tab starts as written");
+            app.save_session();
+        }
+
+        let mut app = restore();
+        assert_eq!(started(), given, "spyc -r");
+        app.save_session();
+        drop(app);
+
+        let mut app = restore();
+        assert_eq!(started(), given, "a second spyc -r");
+        forget_starts();
+        for i in 0..given.len() {
+            let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+            tabs.switch_to(i);
+            app.restart_active_tab_now();
+        }
+        assert_eq!(started(), given, "^a R");
+    });
+}
+
 /// **`-r` restores a project whose `.spycrc.toml` can't load** (#827) on the
 /// user's own settings, not the built-in defaults.
 #[test]
