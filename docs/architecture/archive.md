@@ -74,7 +74,17 @@ per entry. A compressed tar cannot be listed without decompressing it, so it
 extracts as it streams under `[archive] extract_budget_mb` — the budget counts
 bytes that *arrive*, not bytes a header declares. What a mount records as
 spyc's own, each staged copy's size and modification time, is read on the
-worker as its read finishes, so the event loop never stats every member.
+worker from the open file as it is extracted, so the event loop never stats
+every member and a save since is an edit (`app/archive/extracted.rs`).
+
+**A member is read only from the archive its index is of**
+(`archive/read/print.rs`, `Origin`). An index names a member by its place, and
+another program may have put another file at the archive's path. A read opens
+the archive once and works from that open file: its identity, size and times are
+those the index was read under, or its contents are compared as a write's are,
+below. They are looked at again after the bytes are read, so a file rewritten
+meanwhile isn't believed. Any other archive refuses the read; an unchanged one
+costs two stats of an open file.
 
 **A mount's staging tree is watched** (`app/archive/edits.rs`), so a check for
 changes stats only the members the watch named, not every member spyc
@@ -113,7 +123,14 @@ before the copies move, and the tree's own list goes after, so a kill at any
 step leaves each copy named by one of them. The worker and the loop share the
 held copies behind a lock (`ReadBack`): a question asked before the worker has
 moved them moves them itself, and what an ending spyc takes, the worker leaves
-alone. **A read-only mount refuses an edit when it is made**, with its
+alone. **The new tree can be saved to as well**, before any mount or journal
+knows of it. The files the read puts there are listed beside it
+(`<pid>-<hash>.reading`), each with its size and time, until the mount has
+landed and its own list is written. A file with others is a save: a question
+counts it, a read that fails and an ending spyc hold it with the late edits,
+and the next start keeps it from a killed spyc's tree. A late edit doesn't go
+over such a save of the same member: the save is pending, and the late edit
+moves to a kept folder. **A read-only mount refuses an edit when it is made**, with its
 capability's reason: at the key through
 `AppState::mount_refusal`, which the entry menu filters on, and at the effect
 screen, which every change the journal records passes through. An edit saved
