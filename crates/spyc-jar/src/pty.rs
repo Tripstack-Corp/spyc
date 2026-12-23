@@ -241,9 +241,11 @@ pub fn start_notice(secs: u64, helper: &str) -> String {
 const UMASK_FLAG: &str = "--umask";
 
 /// `spyc-jar pty-child [--umask MASK] -- PROGRAM [ARGS…]`, its arguments in
-/// `words`, with the PTY's slave on standard input, output and error: a new
-/// session, the PTY as its controlling terminal, the umask, then the program
-/// in this process's place.
+/// `words`.
+///
+/// The PTY's slave is on standard input, output and error: a new session, the
+/// PTY as its controlling terminal, the umask, then the program in this
+/// process's place.
 pub fn child(words: &[String]) -> anyhow::Result<()> {
     let (umask, argv) = match words {
         [flag, mask, dashes, argv @ ..] if flag == UMASK_FLAG && dashes == "--" => {

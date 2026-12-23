@@ -151,7 +151,9 @@ fn a_jars_files_are_its_users_alone_whatever_the_umask() {
         assert_eq!(umask_of(jar.process.id()), "0077", "the jar's own umask");
         let lock = jar.socket.with_extension("sock.lock");
         for file in [&jar.socket, &lock] {
-            let mode = std::fs::metadata(file).expect("the jar's file").permissions();
+            let mode = std::fs::metadata(file)
+                .expect("the jar's file")
+                .permissions();
             assert_eq!(
                 mode.mode() & 0o777,
                 0o600,
@@ -214,7 +216,6 @@ fn a_new_image_starts_clean_whatever_the_old_one_left() {
     );
     owner.send(&Msg::Ping { n: 1845 }).expect("ping");
     recv_matching(&mut owner, |m| matches!(m, Msg::Pong { n: 1845 }));
-    let program = Pid::from_raw(i32::try_from(program).expect("a pid"));
-    rustix::process::test_kill_process(program.expect("a pid")).expect("the program runs on");
+    assert!(crate::running::runs(program), "the program runs on");
     ends_on(&mut jar, Signal::SIGTERM, "ignored by the old image");
 }
