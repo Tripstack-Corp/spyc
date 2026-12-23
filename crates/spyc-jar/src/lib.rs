@@ -33,6 +33,7 @@
 //!   with one `exec`s itself without it, so nothing it starts gets one.
 //! - `patience`: a test's wait for a state, under a hang guard, for this
 //!   crate's tests and, behind the `test-support` feature, spyc's.
+//! - `dead_socket`: a socket that refuses every connection, for the same tests.
 //! - [`record`]: a jar's log of how it failed, beside its socket.
 //! - [`process`]: what the jar asks about another process, a 0 the kernel
 //!   answers kept a number; [`spawn`]: a child started with only the
@@ -52,6 +53,8 @@ pub mod attach;
 pub mod clean;
 pub mod cli;
 pub mod client;
+#[cfg(any(test, feature = "test-support"))]
+pub mod dead_socket;
 pub mod handover;
 mod held;
 mod holder;

@@ -6,6 +6,8 @@
 
 use std::path::{Path, PathBuf};
 
+pub use spyc_jar::dead_socket::dead_socket;
+
 /// A jar's process that runs no more: its pid is another process's now,
 /// this test's.
 pub fn gone_jar() -> crate::state::sessions::JarProcess {
@@ -14,34 +16,6 @@ pub fn gone_jar() -> crate::state::sessions::JarProcess {
         started: 1,
         exact: crate::proc_group::Exact::NONE,
     }
-}
-
-/// A socket bound at `path` that never listens: what a killed jar leaves,
-/// refusing every connection. A listener bound and closed instead can
-/// still answer for a moment, held by a child another test's thread forked
-/// meanwhile until that child execs.
-pub fn dead_socket(path: &Path) {
-    use rustix::net::{AddressFamily, SocketAddrUnix, SocketType};
-    // Close-on-exec, so a child started meanwhile doesn't keep the socket:
-    // at once on Linux, straight after elsewhere, where rustix has no flag.
-    #[cfg(target_os = "linux")]
-    let socket = rustix::net::socket_with(
-        AddressFamily::UNIX,
-        SocketType::STREAM,
-        rustix::net::SocketFlags::CLOEXEC,
-        None,
-    )
-    .expect("a socket");
-    #[cfg(not(target_os = "linux"))]
-    let socket = {
-        let socket =
-            rustix::net::socket(AddressFamily::UNIX, SocketType::STREAM, None).expect("a socket");
-        rustix::io::fcntl_setfd(&socket, rustix::io::FdFlags::CLOEXEC)
-            .expect("the socket closed on exec");
-        socket
-    };
-    let at = SocketAddrUnix::new(path).expect("a socket's path");
-    rustix::net::bind(&socket, &at).expect("a socket bound at its path");
 }
 
 /// The `spyc-jar` this build made, in the profile's directory, which holds
@@ -312,6 +286,22 @@ pub fn jar_stand_in(path: &Path, env: &str) -> PathBuf {
 #[cfg(test)]
 mod checks {
     use std::os::unix::fs::PermissionsExt;
+
+    /// The tests' dead socket refuses while something holds its descriptor,
+    /// as a child another test forked does, and once nothing does (#1959).
+    #[test]
+    fn a_dead_socket_refuses_whoever_holds_it() {
+        let dir = super::TestDir::new("ds");
+        let path = dir.path().join("d.sock");
+        let connected = || {
+            let answer = std::os::unix::net::UnixStream::connect(&path);
+            answer.map(drop).map_err(|e| e.kind())
+        };
+        let held = spyc_jar::dead_socket::bound(&path);
+        assert_eq!(connected(), Err(std::io::ErrorKind::ConnectionRefused));
+        drop(held);
+        assert_eq!(connected(), Err(std::io::ErrorKind::ConnectionRefused));
+    }
 
     /// A `spyc-jar` left by another build is refused, saying how to build
     /// this one's: the jar tests would otherwise drive an old jar and fail for
