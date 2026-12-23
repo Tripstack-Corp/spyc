@@ -1176,6 +1176,17 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
          its address (in KEPT), and in the sweep, never inside a step of a handover",
     ),
     (
+        "src/pane/jar/session/terminal_file.rs",
+        "name_terminal",
+        "says what terminal `spyc attach` is in, before it attaches: read for how to draw on it, \
+         never to find or take a session",
+    ),
+    (
+        "src/pane/jar/session/terminal_file.rs",
+        "forget_terminal",
+        "removes what terminal an ended session was attached to, read for how to draw on it",
+    ),
+    (
         "src/pane/jar/place.rs",
         "sweep_dir",
         "removes ended jars' sockets and locks, never inside a step of a handover (`jar::sweep_once` \

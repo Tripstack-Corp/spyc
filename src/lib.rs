@@ -452,7 +452,10 @@ fn take_terminal() -> Result<(Tui, Option<pane::jar::session::OwnJar>, bool)> {
     let probe = own_jar
         .as_ref()
         .is_none_or(pane::jar::session::OwnJar::attached);
-    Ok((terminal_or_why(setup_terminal(probe))?, own_jar, probe))
+    if let Some(jar) = own_jar.as_ref().filter(|_| probe) {
+        jar.follow_terminal();
+    }
+    Ok((terminal_or_why(setup_terminal())?, own_jar, probe))
 }
 
 /// The terminal `setup` took, or why spyc couldn't take one: with none
@@ -622,7 +625,7 @@ pub fn run() -> Result<()> {
     app.queue_startup_commands(cli.cmd);
     app.set_picker(picker);
     app.set_shift_esc(crate::terminal::keyboard_enhancement_supported());
-    app.set_own_jar(own_jar);
+    app.set_own_jar(own_jar, color_mode);
     app.set_handed_save(cli.handed_over_session);
     let result = app.run(&mut terminal);
     finish(&mut app, &mut terminal, result)

@@ -66,6 +66,15 @@ const KITTY: &[(&[u8], &[u8])] = &[
     (b"\x1b[c", b"\x1b[?62;22c"),
     (b"\x1b[5n", b"\x1b[0n"),
     (b"\x1b[6n", b"\x1b[1;1R"),
+    (
+        b"\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\",
+        b"\x1b_Gi=31;OK\x1b\\",
+    ),
+    // The same, passed on by tmux.
+    (
+        b"\x1b\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\x1b\\",
+        b"\x1b_Gi=31;OK\x1b\\",
+    ),
 ];
 const PLAIN: &[(&[u8], &[u8])] = &[
     (b"\x1b[16t", b"\x1b[6;16;8t"),
@@ -198,6 +207,17 @@ impl Jar {
         flags: &[&str],
         extra: &[(&str, &Path)],
     ) -> Self {
+        Self::start_spyc(dirs, socket, flags, extra, &[])
+    }
+
+    /// [`Self::start_with_env`], spyc in it given `args`.
+    fn start_spyc(
+        dirs: &Dirs,
+        socket: PathBuf,
+        flags: &[&str],
+        extra: &[(&str, &Path)],
+        args: &[&str],
+    ) -> Self {
         let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
         let binary = spyc.with_file_name("spyc-jar");
         let mut process = Command::new(&binary)
@@ -220,7 +240,9 @@ impl Jar {
             cols: 80,
             hold: None,
             exit_linger: None,
-            argv: vec![spyc.display().to_string()],
+            argv: std::iter::once(spyc.display().to_string())
+                .chain(args.iter().map(ToString::to_string))
+                .collect(),
         };
         let mut stdin = process.stdin.take().unwrap();
         stdin.write_all(&start.encode()).unwrap();
@@ -622,6 +644,18 @@ impl Attached {
     /// `program ARGS` on a PTY of the test's own, as [`Self::start_env`]
     /// starts spyc.
     fn start_program(dirs: &Dirs, program: &Path, args: &[&str], extra: &[(&str, &Path)]) -> Self {
+        Self::start_answering(dirs, program, args, extra, KITTY)
+    }
+
+    /// [`Self::start_program`], its terminal giving `answers` to spyc's
+    /// queries.
+    fn start_answering(
+        dirs: &Dirs,
+        program: &Path,
+        args: &[&str],
+        extra: &[(&str, &Path)],
+        answers: &'static [(&'static [u8], &'static [u8])],
+    ) -> Self {
         use portable_pty::{PtySize, native_pty_system};
         use std::io::Read;
         let pair = native_pty_system()
@@ -661,6 +695,7 @@ impl Attached {
                 let _master = held;
                 let _reading = reading;
                 let mut buf = [0u8; 8192];
+                let mut carry = Vec::new();
                 loop {
                     drop(
                         gate.lock()
@@ -673,11 +708,8 @@ impl Attached {
                         break;
                     }
                     let chunk = &buf[..n];
-                    for (query, answer) in KITTY {
-                        let asked = chunk.windows(query.len()).filter(|w| w == query).count();
-                        for _ in 0..asked {
-                            let _ = keys.lock().unwrap().write_all(answer);
-                        }
+                    for (_, answer) in asked_in(&mut carry, chunk, answers) {
+                        let _ = keys.lock().unwrap().write_all(answer);
                     }
                     seen.lock().unwrap().extend_from_slice(chunk);
                 }
@@ -1497,7 +1529,7 @@ fn each_terminal_that_attaches_to_spycs_own_jar_is_set_up_probed_and_drawn_on() 
         second.text()
     );
 
-    // Keys reach spyc after both probes: none were taken by them.
+    // Keys reach spyc after the probe: none were taken by it.
     quit_with_q(
         "spyc quits when told to",
         |typed| second.type_keys(typed),
@@ -2688,5 +2720,9 @@ fn spycs_started_together_each_save_a_session_of_their_own() {
     assert_eq!(saved, pids, "a spyc's session is in no saved file");
 }
 
+#[path = "session_jar/late_reply.rs"]
+mod late_reply;
+#[path = "session_jar/other_terminal.rs"]
+mod other_terminal;
 #[path = "session_jar/stalled.rs"]
 mod stalled;

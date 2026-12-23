@@ -3,9 +3,11 @@
 //! handlers that restore all of it when spyc is killed. Every hand-over moves
 //! fd 2 with the screen (`crate::stderr_capture`).
 
+mod ask;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub mod close_watch;
 mod image_probe;
+pub mod named;
 pub mod reply_strings;
 
 use std::io;
@@ -21,12 +23,15 @@ use crossterm::{
     execute,
     terminal::{
         Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode,
-        enable_raw_mode, supports_keyboard_enhancement,
+        enable_raw_mode,
     },
 };
 use ratatui::{Terminal, backend::CrosstermBackend};
 
 use crate::term_title;
+
+pub use ask::ask_at_start;
+pub use named::Named;
 
 pub type Tui = Terminal<CrosstermBackend<crate::term_out::TermOut>>;
 
@@ -192,9 +197,10 @@ fn record_mouse_capture(on: bool) {
 }
 
 /// Whether the real terminal replied to the kitty keyboard-enhancement query
-/// `setup_terminal` makes once at startup. Cached so `suspend_tui`/`resume_tui`
-/// don't repeat that round-trip on every `$EDITOR`/`;`/`$` handoff — a plain
-/// `AtomicBool` for the same cross-function reason as `MOUSE_CAPTURE_ON`.
+/// the probe makes at startup and on each attach (`ask`). Cached so
+/// `suspend_tui`/`resume_tui` don't repeat that round-trip on every
+/// `$EDITOR`/`;`/`$` handoff — a plain `AtomicBool` for the same
+/// cross-function reason as `MOUSE_CAPTURE_ON`.
 static KEYBOARD_ENHANCEMENT_SUPPORTED: AtomicBool = AtomicBool::new(false);
 
 /// Read the terminal's actual mouse-reporting state. The `settle_mouse_mode`
@@ -261,15 +267,21 @@ fn mouse_mode_seq(capture: bool) -> String {
     s
 }
 
-/// Everything [`restore_terminal`] writes, precomputed at startup so the
-/// SIGTERM/SIGHUP handler can restore the terminal with one `write`.
+/// Everything [`restore_terminal`] writes, precomputed at startup, and as
+/// each terminal attaches, so the SIGTERM/SIGHUP handler can restore the
+/// terminal with one `write`: outside tmux, then in it.
 ///
 /// SPYC-TRAP(signal-teardown-precomputed): built here, never inside the
 /// handler. A signal handler may only call async-signal-safe functions, and
-/// building this calls into crossterm's formatting and reads `$TMUX` — neither
-/// is safe there. Nothing but `write` + `tcsetattr` + `_exit` may run in the
-/// handler itself.
-static RESTORE_SEQ: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+/// building this calls into crossterm's formatting and asks whether the
+/// terminal is tmux — neither is safe there. Nothing but `write` +
+/// `tcsetattr` + `_exit` may run in the handler itself.
+static RESTORE_SEQ: [std::sync::OnceLock<String>; 2] = [const { std::sync::OnceLock::new() }; 2];
+
+/// Which of [`RESTORE_SEQ`] is the terminal's: the second in tmux, whose
+/// title is popped through its passthrough. A session may go from one to the
+/// other (#1864).
+static RESTORE_IN_TMUX: AtomicBool = AtomicBool::new(false);
 
 /// The pre-raw-mode terminal settings, captured before `enable_raw_mode`.
 ///
@@ -373,7 +385,7 @@ extern "C" fn signal_noop(_: libc::c_int) {}
 /// defaults on — with `?1000h` still armed, so every pointer move and click
 /// emits escape garbage into the shell for the rest of the session.
 ///
-/// Async-signal-safe by construction: an atomic read, one `write` of a string built at startup
+/// Async-signal-safe by construction: two atomic reads, one `write` of a string built at startup
 /// to a descriptor that never waits (`RESTORE_OUT`), one `tcsetattr`, then `_exit`. No allocation, no locks, no stdio (`exit`
 /// would run atexit handlers and flush buffers — neither is safe here).
 extern "C" fn signal_terminate(sig: libc::c_int) {
@@ -386,7 +398,8 @@ extern "C" fn signal_terminate(sig: libc::c_int) {
     // async-signal-safe per POSIX. The statics are read-only by now; an
     // uninitialized one (signal before `setup_terminal`) just skips its step.
     unsafe {
-        if let Some(seq) = RESTORE_SEQ.get() {
+        let in_tmux = RESTORE_IN_TMUX.load(Ordering::SeqCst);
+        if let Some(seq) = RESTORE_SEQ[usize::from(in_tmux)].get() {
             // Best-effort: a partial or failed write can't be retried safely,
             // and we're about to exit regardless.
             let out = RESTORE_OUT
@@ -465,92 +478,9 @@ pub fn install_signal_handlers() {
     }
 }
 
-/// What spyc knows of its terminal before its first frame: with one attached
-/// (`probe`), the image protocol it speaks and, for `--color auto` with
-/// nothing in the environment to go on (an SSH login: OpenSSH doesn't forward
-/// `COLORTERM`), whether it draws 24-bit colour (#2185). Asked before the
-/// input reader spawns, as the probe reads the replies from stdin.
-pub fn ask_at_start(
-    probe: bool,
-    cli: crate::config::ColorMode,
-) -> (
-    Option<ratatui_image::picker::Picker>,
-    crate::ui::color_depth::Hints,
-) {
-    let mut colour = colour_hints();
-    if !probe {
-        return (None, colour);
-    }
-    let (picker, truecolor) = ask(colour.asks_terminal(cli));
-    colour.answered_24bit = truecolor;
-    (picker, colour)
-}
-
-/// What the environment says of the terminal's colours.
-fn colour_hints() -> crate::ui::color_depth::Hints {
-    let set = |var| std::env::var_os(var).is_some();
-    let term = std::env::var("TERM").unwrap_or_default();
-    crate::ui::color_depth::Hints {
-        colorterm: std::env::var("COLORTERM").ok(),
-        in_screen: set("STY") && !set("TMUX"),
-        multiplexer: set("STY")
-            || set("TMUX")
-            || term.starts_with("screen")
-            || term.starts_with("tmux"),
-        answered_24bit: false,
-    }
-}
-
-/// Detect the terminal graphics protocol + font cell size for inline mermaid
-/// rendering, by asking the terminal (`image_probe`), as a terminal attaches.
-pub fn detect_image_picker() -> Option<ratatui_image::picker::Picker> {
-    ask(false).0
-}
-
-/// The terminal's image protocol and, when `truecolor` asks, whether it kept a
-/// 24-bit colour. iTerm2 answers none of
-/// the Kitty/Sixel queries and so falls back to `Halfblocks` (which renders
-/// nothing useful for a diagram). iTerm2 has its own inline-image protocol, so
-/// when the env identifies iTerm2 we force it. The protocol is `None` only if
-/// the query couldn't be written (→ mermaid `i` reports "no image protocol").
-fn ask(truecolor: bool) -> (Option<ratatui_image::picker::Picker>, bool) {
-    use ratatui_image::picker::{Picker, ProtocolType};
-    let set = |var| std::env::var(var).is_ok_and(|v| !v.is_empty());
-    let steer = image_probe::Steer {
-        tmux: Picker::halfblocks().tmux_detected(),
-        no_kitty_or_sixel: set("WEZTERM_EXECUTABLE") || set("KONSOLE_VERSION"),
-        truecolor,
-    };
-    // SPYC-TRAP(probe-reader-ends-with-probe): read the replies on this thread
-    // and stop at the DA1 reply; a reader left on stdin takes the user's keys.
-    let Ok(probed) =
-        image_probe::probe(io::stdin(), &mut io::stdout(), steer, image_probe::BACKSTOP)
-    else {
-        return (None, false);
-    };
-    // Answers it stopped before may still come, to the input reader (#2208).
-    reply_strings::post_owed(probed.owed);
-    let mut picker = probed.picker;
-    // SPYC-TRAP(iterm-osc1337): do not drop the iTerm2 override below — iTerm2
-    // answers the Kitty probe but only its native OSC 1337 actually paints, so
-    // images silently fail to render on iTerm2 without it.
-    // iTerm2 (3.5+) also implements the Kitty graphics protocol, so the probe
-    // detects Kitty — but iTerm2's Kitty emulation doesn't paint reliably here,
-    // while its native inline-image protocol (OSC 1337) does. And without a
-    // graphics response it falls back to Halfblocks. Either way, prefer the
-    // native iTerm2 protocol whenever the env identifies iTerm2 (the detected
-    // font size from the successful query is kept).
-    let is_iterm = std::env::var("TERM_PROGRAM").is_ok_and(|t| t.contains("iTerm"))
-        || std::env::var("LC_TERMINAL").is_ok_and(|t| t.contains("iTerm"));
-    if is_iterm && picker.protocol_type() != ProtocolType::Iterm2 {
-        picker.set_protocol_type(ProtocolType::Iterm2);
-    }
-    (Some(picker), probed.truecolor)
-}
-
-/// Take the terminal for the TUI. With `probe` false, nothing is asked of it:
-/// spyc in its own jar with no terminal attached, where nothing would answer.
-pub fn setup_terminal(probe: bool) -> Result<Tui> {
+/// Take the terminal for the TUI. Nothing is asked of it here: the one probe
+/// asks everything ([`ask_at_start`]).
+pub fn setup_terminal() -> Result<Tui> {
     stash_restore();
 
     enable_raw_mode()?;
@@ -572,21 +502,6 @@ pub fn setup_terminal(probe: bool) -> Result<Tui> {
         EnableAlternateScroll,
         HideMousePointer
     )?;
-    // Kitty keyboard protocol: ask the terminal to send unambiguous
-    // modifier info on every key. The big practical win is
-    // Option+Enter on macOS -- without this, terminals like Ghostty,
-    // Kitty, WezTerm, foot, and modern iTerm2 either fold it into
-    // Alt+Enter or send it as ESC+Enter ambiguously. With
-    // DISAMBIGUATE_ESCAPE_CODES, we get an unambiguous Alt+Enter
-    // KeyEvent every time, and `pane::input::encode_key` folds it
-    // to a `\n` newline (multi-line input in Claude). Best-effort:
-    // terminals that don't support the protocol (Terminal.app, older
-    // Alacritty) simply don't reply to the request -- no harm done.
-    //
-    // The query result is cached in `KEYBOARD_ENHANCEMENT_SUPPORTED` so
-    // `resume_tui` can re-push it after a `$EDITOR`/`;`/`$` handoff without
-    // repeating the round-trip query on every return.
-    push_keyboard_enhancement(probe);
     // Save the current window title so we can restore it on quit.
     // Best-effort: terminals that don't implement xterm CSI 22;0t just
     // ignore it.
@@ -610,7 +525,9 @@ fn stash_restore() {
         // SAFETY: `tcgetattr` succeeded, so it filled `termios`.
         let _ = ORIGINAL_TERMIOS.set(unsafe { termios.assume_init() });
     }
-    let _ = RESTORE_SEQ.set(terminal_restore_seq());
+    let in_tmux = named::in_tmux();
+    let _ = RESTORE_SEQ[usize::from(in_tmux)].set(terminal_restore_seq());
+    RESTORE_IN_TMUX.store(in_tmux, Ordering::SeqCst);
     if RESTORE_OUT.get().is_none()
         && let Some(fd) = own_terminal()
     {
@@ -639,19 +556,6 @@ pub fn detach_reset(terminal: &mut Tui) -> Result<()> {
 pub fn restore_on_signal() {
     stash_restore();
     install_signal_handlers();
-}
-
-/// Ask the terminal whether it takes the kitty keyboard flag, and push the
-/// flag when it does. With `probe` false, take it that it doesn't.
-fn push_keyboard_enhancement(probe: bool) {
-    let supported = probe && supports_keyboard_enhancement().unwrap_or(false);
-    KEYBOARD_ENHANCEMENT_SUPPORTED.store(supported, Ordering::Relaxed);
-    if supported {
-        let _ = execute!(
-            io::stdout(),
-            PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
-        );
-    }
 }
 
 /// Whether spyc's process group holds the terminal's foreground, so it may
@@ -715,9 +619,18 @@ pub fn continued(terminal: &mut Tui) -> Result<()> {
 /// image protocol: set every mode again, probe it and repaint in full, as
 /// `setup_terminal` did for the first. Mouse reporting and key event types
 /// come back through their reconciles. The input reader must be parked, since
-/// both probes read the terminal's replies. The image protocol it found is
-/// returned, `None` when its probe couldn't be written.
-pub fn reattach(terminal: &mut Tui) -> Result<Option<ratatui_image::picker::Picker>> {
+/// the probe reads the terminal's replies, and the terminal named
+/// (`named::attached`). The image protocol it found is returned, `None` when
+/// the probe couldn't be written, and what is known of its colours, asked for
+/// `cli`, the `--color` spyc was given.
+pub fn reattach(
+    terminal: &mut Tui,
+    cli: crate::config::ColorMode,
+) -> Result<(
+    Option<ratatui_image::picker::Picker>,
+    crate::ui::color_depth::Hints,
+)> {
+    stash_restore();
     record_mouse_capture(false);
     KEY_EVENT_TYPES_ON.store(false, Ordering::Relaxed);
     enable_raw_mode()?;
@@ -730,14 +643,11 @@ pub fn reattach(terminal: &mut Tui) -> Result<Option<ratatui_image::picker::Pick
         EnableAlternateScroll,
         HideMousePointer
     )?;
-    // The probes write and read the terminal themselves.
-    crate::term_out::drain();
-    let picker = detect_image_picker();
-    push_keyboard_enhancement(true);
+    let known = ask_at_start(true, cli);
     let _ = term_title::push();
     terminal.hide_cursor()?;
     force_full_repaint(terminal)?;
-    Ok(picker)
+    Ok(known)
 }
 
 pub fn restore_terminal(terminal: &mut Tui) -> Result<()> {
@@ -950,7 +860,7 @@ pub fn resume_tui(terminal: &mut Tui) -> Result<()> {
         EnableAlternateScroll
     )?;
     // Re-push the kitty keyboard-enhancement flag `suspend_tui` popped, iff
-    // the terminal answered the one-time query in `setup_terminal` (cached,
+    // the terminal answered the probe's query (`ask`, cached,
     // so no reply is awaited on every return). Only once back on the
     // alternate screen: a terminal keeps one flag stack per screen, and a
     // child that exits on the main screen (vim's `rmcup`) would otherwise
@@ -1469,7 +1379,7 @@ mod keyboard_enhancement_tests {
             resume_body.contains("PushKeyboardEnhancementFlags")
                 && resume_body.contains("KEYBOARD_ENHANCEMENT_SUPPORTED"),
             "resume_tui must re-push the flag, gated on the cached support \
-             bit from setup_terminal's one-time query: {resume_body:?}"
+             bit from the probe's query: {resume_body:?}"
         );
     }
 

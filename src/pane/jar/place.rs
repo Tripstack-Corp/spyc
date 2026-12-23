@@ -567,6 +567,7 @@ pub(super) fn sweep(place: &Place, age: std::time::Duration) -> usize {
     let sessions = sessions_dir(&place.dirs);
     let swept =
         sweep_dir(place, place.sockets(), age, &saved) + sweep_dir(place, &sessions, age, &saved);
+    super::session::sweep_terminals(&sessions);
     swept + sweep_session_tokens(place) + super::session::sweep_names(&sessions)
 }
 
