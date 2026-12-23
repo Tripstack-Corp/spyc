@@ -128,6 +128,10 @@ fn check_paired_dir(
         {
             payload_stems.insert(stem.to_string());
             payload_files.push((stem.to_string(), path));
+        } else if let Some(stem) = moved_aside_stem(name, payload_suffixes) {
+            // A payload refused and moved aside keeps its metadata, which
+            // says what it was and where it goes back to.
+            payload_stems.insert(stem.to_string());
         }
         // else: ignore unexpected files
     }
@@ -162,6 +166,21 @@ fn check_paired_dir(
     }
 
     (removed, total_bytes)
+}
+
+/// The stem of `name` when it is a payload `state::private` moved aside:
+/// `<stem>.<suffix>.open-to-others`, or that and `.<n>`.
+fn moved_aside_stem<'a>(name: &'a str, payload_suffixes: &[&str]) -> Option<&'a str> {
+    let (before, after) = name.split_once(".open-to-others")?;
+    let numbered = after
+        .strip_prefix('.')
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    if !after.is_empty() && !numbered {
+        return None;
+    }
+    payload_suffixes
+        .iter()
+        .find_map(|suf| before.strip_suffix(&format!(".{suf}")))
 }
 
 /// Check marks.toml — warn if it exists but can't be parsed.

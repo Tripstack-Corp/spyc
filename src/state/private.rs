@@ -26,6 +26,7 @@ mod linked;
 mod listed_times;
 mod run;
 mod settle;
+mod stored;
 #[cfg(test)]
 mod tests;
 pub use held_folder::{HeldFolder, MAX_READ_BACK, edit_folder, note_beside};
@@ -34,6 +35,7 @@ pub use run::{held_path, jar_path, member_path, run_path};
 pub use settle::settle_root;
 #[cfg(test)]
 pub use settle::{settle_root_at, settle_root_in};
+pub use stored::{open_stored, say_refused, stored_refused};
 
 #[cfg(test)]
 thread_local! {
@@ -467,9 +469,10 @@ fn exposed(st: &rustix::fs::Stat) -> Option<String> {
 /// or other could write, or with a second link (`why`, from [`exposed`]),
 /// `st` what an open of it saw: what they wrote isn't trusted, nor a handle
 /// one of them may still hold, and it is never read, nor emptied or
-/// replaced, which would lose what is the user's own in it. It is moved to
-/// `<name>.open-to-others` (`.open-to-others.2` and on when that is taken:
-/// an earlier one is never replaced), said once.
+/// replaced, which would lose what is the user's own in it. It is closed to
+/// group and other, through every name, and moved to `<name>.open-to-others`
+/// (`.open-to-others.2` and on when that is taken: an earlier one is never
+/// replaced), said once.
 ///
 /// Two spycs, or two threads, can find the same file at once: under a lock
 /// on the folder, only the file that open saw is moved, so one that another
@@ -496,6 +499,9 @@ fn set_aside(
         Ok(_) | Err(rustix::io::Errno::NOENT) => return Ok(()),
         Err(e) => return Err(e.into()),
     }
+    // Closed first: a second name made while its folder was open lets no one in.
+    let closed = Mode::from_raw_mode(st.st_mode & 0o700);
+    rustix::fs::chmodat(dir, name, closed, AtFlags::empty())?;
     let mut n = 1;
     let aside = loop {
         let mut aside = name.to_os_string();
