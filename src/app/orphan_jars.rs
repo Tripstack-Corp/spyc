@@ -96,6 +96,7 @@ use crate::pane::jar::orphans::Orphan;
 use crate::state::sessions::{AgentKind, Manifest, SavedTab, SavedTask};
 
 use super::landing::{Landing, spawn_worker};
+use super::state::restore::DeferredTab;
 use super::{App, Effect, Mode, OrphanDiscard, Prompt, PromptKind, Wake};
 
 mod kept;
