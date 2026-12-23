@@ -1424,7 +1424,15 @@ mod tests {
         }
         out.send(&Msg::Ack { offset: 1 }).unwrap();
         stall_from_now(&out, &mut jar);
-        let unsent = out.close_and_wait(Duration::from_secs(60));
+        // Past the hang guard, so only the writer's end returns it (#1986).
+        let close = closing(&out, Duration::from_secs(3600));
+        crate::patience::until(
+            "the close to return as its writer ended at its stall",
+            Duration::from_millis(10),
+            || close.is_finished(),
+        );
+        assert!(out.writing.lock().ended, "the close outran its writer");
+        let unsent = close.join().unwrap();
         assert!(unsent.0.len() >= 2, "{unsent}");
         assert!(
             unsent.0[..unsent.0.len() - 1].iter().all(|&k| k == 2),
