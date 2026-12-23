@@ -426,8 +426,8 @@ setting alike: nothing decides what a build does by its version
 
 <!-- SPYC-TRAP: jar-off-the-loop -->
 Starting a tab's jar, or taking a restored tab's back, waits on the jar: the
-store's check of this session's first jar (up to 60 s a `build-info` run, and
-it may run two), a new binary's first run, the 30 s a jar holds its program,
+store's check of this session's first jar (a `build-info` run, for as long as
+it takes: spyc never calls a slow binary broken, #1926), a new binary's first run, the 30 s a jar holds its program,
 an upgrade it's parked in (up to 15 s).
 None of that may freeze the loop (finding 5), so `app::pane_starts` opens the
 tab at once on a stand-in pane that says it's starting, launches the real pane

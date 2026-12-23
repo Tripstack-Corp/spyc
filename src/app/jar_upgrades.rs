@@ -62,6 +62,9 @@ pub(super) struct JarUpgrades {
     stopped: Option<String>,
     /// That a jar on a newer build stays on it has been said.
     newer_said: bool,
+    /// That starts wait for a slow `spyc-jar` has been said
+    /// (`pane_starts::store_wait`).
+    pub(super) store_wait_said: bool,
     /// The store's fallback to the `spyc-jar` beside spyc has been said.
     store_said: bool,
 }
@@ -806,14 +809,13 @@ mod tests {
         let mut app = App::test_app(dir.path().to_path_buf());
         let beside = Binary::Beside(
             PathBuf::from("/opt/spyc/spyc-jar"),
-            "/x build-info didn't answer within 60 s; it may be slow to start under load, not broken"
-                .into(),
+            "/x build-info failed: exit status: 126".into(),
         );
         assert!(!app.say_store_fallback(None));
         assert!(app.say_store_fallback(Some(&beside)));
         let said = app.flash_text().unwrap_or_default().to_string();
         assert!(
-            said.contains("/opt/spyc/spyc-jar") && said.contains("may be slow"),
+            said.contains("/opt/spyc/spyc-jar") && said.contains("build-info failed"),
             "{said}"
         );
         assert!(!app.say_store_fallback(Some(&beside)), "said once");

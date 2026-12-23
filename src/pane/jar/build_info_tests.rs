@@ -59,6 +59,47 @@ mod checks {
         assert!(why.contains("build-info failed"), "{why}");
     }
 
+    /// #1926: a quit ends the wait for a `spyc-jar` that never answers: it is
+    /// killed, the one beside spyc isn't tried, and no jar is usable.
+    #[test]
+    fn a_wait_no_longer_wanted_ends_the_binary_it_waited_for() {
+        use rustix::process::{Pid, Signal, WaitOptions, waitpid};
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TestDir::new("jbq");
+        let source = dir.path().join("spyc-jar");
+        let runs = dir.path().join("runs");
+        crate::fork_lock::write_file(
+            &source,
+            format!(
+                "#!/bin/sh\necho $$ >> '{}'\nexec sleep 3600\n",
+                runs.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&source, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let ran = || std::fs::read_to_string(&runs).unwrap_or_default();
+        let outcome =
+            store::install_while(&dir.path().join("jar-bin"), &source, store::OURS, &|| {
+                !ran().ends_with('\n')
+            });
+        assert!(matches!(outcome, store::Binary::None(_)), "{outcome:?}");
+        let pids: Vec<i32> = ran().lines().map(|l| l.parse().unwrap()).collect();
+        let [pid] = pids[..] else {
+            panic!("run once: {pids:?}");
+        };
+        let mut ended = None;
+        crate::patience::until(
+            "the binary ends",
+            std::time::Duration::from_millis(5),
+            || {
+                ended = waitpid(Pid::from_raw(pid), WaitOptions::NOHANG).unwrap();
+                ended.is_some()
+            },
+        );
+        let (_, status) = ended.unwrap();
+        assert_eq!(status.terminating_signal(), Some(Signal::KILL.as_raw()));
+    }
+
     /// One start of `true` on a PTY of its own, reaped, as other tests start
     /// their programs.
     fn start_on_a_pty() {

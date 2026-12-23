@@ -85,13 +85,21 @@ impl Place {
     /// This user's: the jar beside the running spyc, sockets in the runtime
     /// directory, tokens in spyc's state directory.
     pub fn for_this_user() -> anyhow::Result<Self> {
+        Self::for_this_user_while(|| true)
+    }
+
+    /// [`Self::for_this_user`], waiting for the store's check of the jar
+    /// while `wait_on` says so; an error once it doesn't.
+    pub fn for_this_user_while(wait_on: impl FnMut() -> bool) -> anyhow::Result<Self> {
         let dirs = socket_dirs(
             std::env::var_os("XDG_RUNTIME_DIR"),
             std::env::var_os("TMPDIR"),
             rustix::process::getuid().as_raw(),
         );
         start_store()?;
-        let binary = match super::store::binary() {
+        let ready = super::store::binary_while(wait_on)
+            .context("stopped waiting for spyc-jar to start; nothing was started")?;
+        let binary = match ready {
             super::store::Binary::Entry(e) | super::store::Binary::Beside(e, _) => e,
             super::store::Binary::None(why) => return Err(super::NoUsableJar(why).into()),
         };

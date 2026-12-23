@@ -483,13 +483,23 @@ pub fn start_noting(
     program: Program,
     cwd: &Path,
     size: (u16, u16),
-    notes: impl StartNotes,
+    mut notes: impl StartNotes,
 ) -> anyhow::Result<PathBuf> {
     let place = match place {
         Some(place) => place,
-        None => super::place::Place::for_this_user()?,
+        None => this_users(&mut notes)?,
     };
     start_in(&place, name, (program, cwd), size, notes)
+}
+
+/// This user's place, once the store's check of `spyc-jar` is done: a slow
+/// one is told to `notes`, and waited for until they say to stop (#1926).
+fn this_users(notes: &mut impl StartNotes) -> anyhow::Result<super::place::Place> {
+    let mut slow = Slow::past(super::START_NOTICE);
+    super::place::Place::for_this_user_while(|| {
+        slow.tell(notes);
+        !notes.stopped()
+    })
 }
 
 /// [`start`], with the jar and its directories `place` names.
@@ -695,9 +705,13 @@ impl Slow {
     /// hold if that is shorter: the jar's own wait for an owner would end
     /// first.
     fn after(place: &super::place::Place) -> Self {
+        Self::past(super::START_NOTICE.min(place.hold))
+    }
+
+    fn past(after: Duration) -> Self {
         Self {
             began: Instant::now(),
-            after: super::START_NOTICE.min(place.hold),
+            after,
             told: false,
         }
     }

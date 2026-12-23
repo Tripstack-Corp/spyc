@@ -577,6 +577,8 @@ impl App {
             // is, and one still starting once it lands. Before the queues are
             // sent, which closes each jar's connection: a kill asked for
             // later, by a host's drop, would reach no jar.
+            // A start that waits for a slow `spyc-jar` lands at once (#1926).
+            crate::pane::jar::store::give_up();
             self.end_starts_in_flight();
             self.end_tasks_at_quit();
             self.send_each_jar_its_queue(&mut std::io::stderr());

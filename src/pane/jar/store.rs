@@ -9,7 +9,9 @@
 //! as `spyc-jar build-info`. That checks the copy is this build's, not one a
 //! package upgrade landed meanwhile, and pays a new file's first run (about
 //! 263 ms on macOS, and seconds behind other new executables) away from any
-//! pane. The first jar waits for it. An entry
+//! pane. The first jar waits for it, however long it runs (#1926): the loop
+//! says so after a minute (`app::pane_starts`), and a quit ends the wait
+//! ([`give_up`]). An entry
 //! that exists already is hashed again, never rewritten, and only run when it
 //! is this user's own file that no one else can write and not a link. The directory holds
 //! `spyc_jar::store::MARKER`, which is how a jar knows it runs from a store.
@@ -24,8 +26,9 @@
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Condvar, Mutex, PoisonError};
-use std::time::{Duration, SystemTime};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Condvar, Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, bail};
 use sha2::{Digest, Sha256};
@@ -103,36 +106,49 @@ fn held_by_a_spyc(dir: &Path) -> bool {
 
 /// How long an entry may go untouched before a sweep may take it.
 pub const UNTOUCHED: Duration = Duration::from_hours(24);
-/// How long `build-info` has to answer. macOS scans a new executable before
-/// its first run, one at a time, so a fresh entry's first run waits behind
-/// every new executable started meanwhile: 72 at once took up to 15.8 s. A
-/// binary that can't run fails at once; only a hung one waits all of this.
-const BUILD_INFO_WAIT: Duration = Duration::from_secs(60);
-/// How often `build-info` is looked at, within [`BUILD_INFO_WAIT`].
+/// How often a running `build-info` is looked at. No clock ends the wait for
+/// it (#1926): macOS scans a new executable before its first run, one at a
+/// time, so a fresh entry's first run waits behind every new executable
+/// started meanwhile: 72 at once took up to 15.8 s. A binary that can't run
+/// fails at once.
 const BUILD_INFO_POLL: Duration = Duration::from_millis(5);
+/// How often [`binary_while`] asks whether to wait on.
+const BINARY_POLL: Duration = Duration::from_millis(50);
 
 /// Copy `source` into the store at `root`, check it, and say what jars start
 /// from: the entry, or `source` when the store can't hold a copy that runs,
 /// or nothing when `source` is missing, can't run or isn't `build`'s.
-pub fn install(root: &Path, source: &Path, build: Build) -> Binary {
+/// A copy slow to run is waited for while it runs and `wanted` says so.
+pub(super) fn install_while(
+    root: &Path,
+    source: &Path,
+    build: Build,
+    wanted: &dyn Fn() -> bool,
+) -> Binary {
     let entry = match put(root, source) {
         Ok(entry) => entry,
-        Err(e) => return beside(source, build, format!("{e:#}")),
+        Err(e) => return beside(source, build, format!("{e:#}"), wanted),
     };
-    match build_info(&entry) {
+    match says_its_build(&entry, wanted) {
         Ok(said) if build.said_by(&said) => Binary::Entry(entry),
         Ok(said) => Binary::None(another_build(source, &said, build)),
-        Err(e) => beside(source, build, format!("{e:#}")),
+        Err(e) => beside(source, build, format!("{e:#}"), wanted),
     }
+}
+
+/// [`install_while`] for as long as it takes.
+#[cfg(test)]
+pub fn install(root: &Path, source: &Path, build: Build) -> Binary {
+    install_while(root, source, build, &|| true)
 }
 
 /// `source` itself, when the store has no copy that runs (`why`): only if it
 /// runs as `build`.
-fn beside(source: &Path, build: Build, why: String) -> Binary {
+fn beside(source: &Path, build: Build, why: String, wanted: &dyn Fn() -> bool) -> Binary {
     if !source.is_file() {
         return Binary::None(format!("there is no {}", source.display()));
     }
-    match build_info(source) {
+    match says_its_build(source, wanted) {
         Ok(said) if build.said_by(&said) => Binary::Beside(source.to_path_buf(), why),
         Ok(said) => Binary::None(another_build(source, &said, build)),
         Err(e) => Binary::None(format!("{} can't run ({e:#})", source.display())),
@@ -244,8 +260,17 @@ fn copy_hashing(from: &mut impl Read, to: &mut impl Write) -> anyhow::Result<Str
 /// The most of `build-info`'s answer read: two short lines.
 const BUILD_INFO_MAX: u64 = 4096;
 
-/// What `binary build-info` says it is: its commit and build time.
+/// [`says_its_build`] for as long as it takes.
+#[cfg(test)]
 pub(super) fn build_info(binary: &Path) -> anyhow::Result<(String, String)> {
+    says_its_build(binary, &|| true)
+}
+
+/// What `binary build-info` says it is: its commit and build time. Waited for
+/// while it runs, unless `wanted` says no more: then it is killed, and not
+/// waited for, since macOS's scan may hold it from ending.
+fn says_its_build(binary: &Path, wanted: &dyn Fn() -> bool) -> anyhow::Result<(String, String)> {
+    anyhow::ensure!(wanted(), "{} isn't wanted any more", binary.display());
     // A file, never a pipe: a pipe's end could wait on a child another
     // thread spawned (`crate::child_io`).
     let (mut said, theirs) = crate::child_io::output().context("a file for build-info")?;
@@ -261,20 +286,13 @@ pub(super) fn build_info(binary: &Path) -> anyhow::Result<(String, String)> {
     })
     .with_context(|| format!("run {}", binary.display()))?;
     drop(theirs);
-    let until = std::time::Instant::now() + BUILD_INFO_WAIT;
     let status = loop {
         if let Some(s) = child.try_wait()? {
             break s;
         }
-        if std::time::Instant::now() >= until {
+        if !wanted() {
             let _ = child.kill();
-            let _ = child.wait();
-            bail!(
-                "{} build-info didn't answer within {} s; it may be slow to start under load, \
-                 not broken",
-                binary.display(),
-                BUILD_INFO_WAIT.as_secs()
-            );
+            bail!("{} build-info was ended, not wanted", binary.display());
         }
         std::thread::sleep(BUILD_INFO_POLL);
     };
@@ -417,18 +435,25 @@ fn reported_builds(sockets: &Path) -> Option<std::collections::HashSet<String>> 
 static READY: Mutex<Option<Binary>> = Mutex::new(None);
 static READY_CV: Condvar = Condvar::new();
 static STARTED: std::sync::Once = std::sync::Once::new();
+/// When the worker was started.
+static SINCE: OnceLock<Instant> = OnceLock::new();
+/// spyc is quitting: the worker waits for no binary ([`give_up`]).
+static GIVEN_UP: AtomicBool = AtomicBool::new(false);
 
 /// Start the store's worker, once a session: copy, check, then sweep.
 pub fn start(root: PathBuf, source: PathBuf, sockets: PathBuf) {
     STARTED.call_once(|| {
+        let _ = SINCE.set(Instant::now());
         std::thread::spawn(move || {
-            let binary = install(&root, &source, OURS);
+            let wanted = || !GIVEN_UP.load(Ordering::Relaxed);
+            let binary = install_while(&root, &source, OURS, &wanted);
             match &binary {
                 Binary::Entry(_) => {}
                 Binary::Beside(at, why) => eprintln!(
                     "spyc: jars start from {} this session; the store's copy can't run ({why})",
                     at.display()
                 ),
+                Binary::None(_) if !wanted() => {}
                 Binary::None(why) => eprintln!("spyc: no usable spyc-jar this session: {why}"),
             }
             let ours = match &binary {
@@ -452,13 +477,38 @@ pub fn ready() -> Option<Binary> {
     READY.lock().unwrap_or_else(PoisonError::into_inner).clone()
 }
 
-/// What jars start from this session, waiting for the worker [`start`]ed.
-pub fn binary() -> Binary {
+/// Since when the worker [`start`]ed is at work; `None` once it is done, or
+/// before it starts.
+pub fn waited_on_since() -> Option<Instant> {
+    ready().is_none().then(|| SINCE.get().copied()).flatten()
+}
+
+/// Wait for no binary any more, as a quit does: a `spyc-jar` still slow to
+/// say its build is ended, no jar is usable, and every start that waits on
+/// the store lands. Changes nothing once the worker is done.
+pub fn give_up() {
+    GIVEN_UP.store(true, Ordering::Relaxed);
+}
+
+/// What jars start from this session, waiting for the worker [`start`]ed
+/// while `wait_on`, asked every [`BINARY_POLL`], says so; `None` once it
+/// doesn't.
+pub fn binary_while(mut wait_on: impl FnMut() -> bool) -> Option<Binary> {
     let mut ready = READY.lock().unwrap_or_else(PoisonError::into_inner);
-    loop {
-        if let Some(b) = ready.as_ref() {
-            return b.clone();
+    while ready.is_none() {
+        // Asked with the lock let go: what it does may take a while.
+        drop(ready);
+        if !wait_on() {
+            return None;
         }
-        ready = READY_CV.wait(ready).unwrap_or_else(PoisonError::into_inner);
+        ready = READY_CV
+            .wait_timeout_while(
+                READY.lock().unwrap_or_else(PoisonError::into_inner),
+                BINARY_POLL,
+                |ready| ready.is_none(),
+            )
+            .unwrap_or_else(PoisonError::into_inner)
+            .0;
     }
+    ready.clone()
 }

@@ -304,6 +304,9 @@ impl App {
         // S3: one jar at a time to this build, once its tab is between turns
         // (after the activity settle above).
         self.settle_jar_upgrades(now_pre, ctx);
+        if self.settle_store_wait(now_pre, ctx) {
+            ctx.draw.mark(3);
+        }
 
         // P3-1 visual bell: advance/decay the spice-heat border-pulse flash
         // (armed only after a Blocked/Done transition when `[notify].visual`

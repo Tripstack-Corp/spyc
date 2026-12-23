@@ -47,6 +47,7 @@ use super::{App, Pane, Wake};
 mod codex;
 mod held;
 mod in_flight;
+mod store_wait;
 mod unseen;
 
 pub(super) use codex::note_codex_launch;
