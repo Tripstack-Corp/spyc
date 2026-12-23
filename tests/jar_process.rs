@@ -2176,6 +2176,8 @@ mod rewritten;
 mod room;
 #[path = "jar_process/state_end.rs"]
 mod state_end;
+#[path = "jar_process/stopped.rs"]
+mod stopped;
 #[path = "jar_process/upgrade_claim.rs"]
 mod upgrade_claim;
 #[path = "jar_process/upgrade_states.rs"]

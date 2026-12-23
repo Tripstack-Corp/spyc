@@ -137,12 +137,12 @@ pub(super) fn pump_pty(shared: &Shared, mut reader: File) {
     shared.wake_parked();
 }
 
-/// Record the program's exit, waiting for it with no timer (issue #1425).
+/// Record the program's exit, waiting for it with no timer (issue #1425),
+/// but for a look now and then while macOS says it is stopped.
 /// While it waits it holds nothing an upgrade carries, so it counts as
 /// parked; an exit that comes while an upgrade runs is left unreaped, for
 /// the new image, which keeps the pid and its children across the `exec`.
 pub(super) fn wait_child(shared: &Shared) {
-    use rustix::process::{WaitId, WaitIdOptions};
     // A program held for its first owner has no pid yet: its start wakes
     // this.
     drop(
@@ -159,14 +159,9 @@ pub(super) fn wait_child(shared: &Shared) {
         shared.parked().insert(Who::Waiter);
         shared.wake_parked();
         if let Some(pid) = pid {
-            // Returns at the exit, leaving it to be reaped.
-            while matches!(
-                rustix::process::waitid(
-                    WaitId::Pid(pid),
-                    WaitIdOptions::EXITED | WaitIdOptions::NOWAIT
-                ),
-                Err(rustix::io::Errno::INTR)
-            ) {}
+            // Returns at the exit, leaving it to be reaped, and never at a
+            // stop. An error is the reaping's below to tell.
+            let _ = crate::child_end::wait(pid);
         }
         {
             let mut parked = shared.parked();

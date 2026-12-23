@@ -572,9 +572,14 @@ being taken back, which a quit waits for (`jar/end_left.rs`).
   have no timeout, every change they wait for wakes them (the B9 rule, SPYC-TRAP
   `jar-wake-takes-the-lock`). The waiter blocks in `waitid` without
   reaping, counted as parked meanwhile, and reaps only when no upgrade
-  runs. What keeps a timeout is a deadline it can name: an owner's lease, a
-  lookup's question, the reaper's linger, and the acceptor's look at
-  its socket's path, once a minute (a cleaner of `$TMPDIR` works in days,
+  runs. macOS's `waitid`, asked for an end alone, answers at once for a
+  program that has only stopped, as `^z` stops a tab's: the waiter asked
+  again at once, and the jar used most of a core until the program went on.
+  Every such wait, spyc's own among them, now asks `child_end.rs`, which
+  takes no stop for an end and looks again each 100 ms while the system
+  answers for one. What keeps a timeout is a deadline it can name: an
+  owner's lease, a lookup's question, the reaper's linger, and the
+  acceptor's look at its socket's path, once a minute (a cleaner of `$TMPDIR` works in days,
   and the check keeps the jar's files fresh for it, SPYC-TRAP
   `jar-files-stay-fresh`, and in 2 s while it can't put them back, SPYC-TRAP
   `jar-address-back-soon`; a debug build's `SPYC_JAR_SOCKET_CHECK_MS`
