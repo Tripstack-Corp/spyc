@@ -167,6 +167,46 @@ mod tests {
         (quit, jar.join().unwrap())
     }
 
+    /// The tab closes once the ended jar was told its exit was read, that jar
+    /// still there, its lock held: the take-back waits for the jar and starts
+    /// nothing for a tab that has gone.
+    #[test]
+    fn a_tab_closed_while_its_ended_jar_goes_starts_nothing() {
+        use crate::pane::jar::client_rule_tests::HeldLock;
+        let dir = crate::pane::jar::test_dir::TestDir::new("jqe");
+        let place = crate::pane::jar::Place {
+            binary: "/nonexistent".into(),
+            dirs: vec![
+                dir.path().join("spyc"),
+                dir.path().join("spyc").join("jars"),
+            ],
+            tokens: dir.path().join("tokens"),
+            hold: crate::pane::jar::place::HOLD,
+            repaint_hold: Duration::from_secs(2),
+        };
+        place.prepare().unwrap();
+        let socket = place.socket("jqe");
+        crate::pane::jar::tokens::save(&place, &socket, b"t").unwrap();
+        let _lock = HeldLock::of(&socket);
+        let jar = jar(&socket, 0, &["signal 15"]);
+        let (tab, watch) = crate::pane::jar::starting_watched("", Some(&socket), (24, 80));
+        let spec = crate::pane::jar::spec_for(Some(place), "jqe", None)
+            .unwrap()
+            .after_a_quit(true)
+            .watched(Some(watch));
+        let back = std::thread::spawn(move || {
+            crate::pane::jar::take::back(&spec, &socket, (24, 80)).map(|jarred| jarred.is_some())
+        });
+        assert_eq!(jar.join().unwrap(), (1, true), "premise: its exit was read");
+        drop(tab);
+        let back = back.join().unwrap();
+        assert!(
+            back.as_ref()
+                .is_err_and(|e| e.to_string().contains("the tab closed")),
+            "a program would start for a closed tab, its last jar still there: {back:?}"
+        );
+    }
+
     /// A program that has ended, its jar not yet saying so (it hasn't
     /// collected the exit), is asked about again until the jar gives the
     /// exit, and the jar is told it was read. One that runs is taken back at

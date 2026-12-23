@@ -570,6 +570,26 @@ mod checks {
         assert_eq!(owned_elsewhere_now(&socket, WAIT), None, "{word}");
     }
 
+    /// #2518: an owner that gave no word, by a pid no process here has, may run
+    /// on another host: `^a R`'s ask (`owned_elsewhere_now`) finds the jar
+    /// another spyc's, so the restart ends nothing there.
+    #[test]
+    fn an_owner_with_no_word_and_a_pid_not_here_is_another_spyc_to_a_restart() {
+        use super::super::take::{OtherSpyc, owned_elsewhere_now};
+        let (gone, _) = gone_spyc();
+        let pid = gone.to_string();
+        let dir = TestDir::new("jw");
+        let place = place_in(dir.path());
+        place.prepare().unwrap();
+        let socket = place.socket("jw");
+        let fields = since_2182(&[("owner", "connected"), ("owner_pid", pid.as_str())]);
+        let _jar = DescribingJar::at(&socket, &fields);
+        assert_eq!(
+            owned_elsewhere_now(&socket, WAIT),
+            Some(OtherSpyc(Some(gone)))
+        );
+    }
+
     /// #2410: a host's name names no process table. A jar on another machine
     /// with this host's name, reached through an ssh forward, and a jar here
     /// whose owner reaches it from such a machine, each give an owner's word
