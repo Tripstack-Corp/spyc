@@ -1,0 +1,255 @@
+# Architecture: Panes
+
+Part of [ARCHITECTURE.md](../../ARCHITECTURE.md): a hosted program's PTY and engine.
+
+## Repaint strategy: event-driven, dirty-frame
+
+- Inbound, the pane honours a child's own DEC 2026: while its update is
+  open the engine presents the last frame it finished and the parser
+  worker publishes nothing, so a redraw that erases a line before
+  rewriting it (brew's download list) never paints half-done. An update
+  left open past a second is ended, Ghostty's own bound. Detail in the
+  `pane::engine_ghostty` module doc.
+
+## Process & TTY ownership
+
+- **A tab's close and its program's end are two events (#2311).** The
+  reader's EOF is the close. On macOS it comes during the session leader's
+  exit, before that exit can be waited for, and a program that lets go of its
+  terminal ends whenever it does, so the look the loop takes at the close can
+  find no status, and the tab says `[exited ?]`. `src/pane/end_wake.rs` then
+  waits for the program's end on a thread of its own, reaping nothing
+  (`waitid` with `WNOWAIT`), and wakes the loop. The pane takes the status at
+  each drain until it has it, and `mark_exited` gives it to the tab's mark. A
+  jarred tab's exit comes from its jar instead.
+- **Child input never waits for the child on the UI thread.** `PtyHost`
+  queues keys, wheel commands and complete pastes to its private input worker.
+  Ordinary input is bounded to 512 waiting batches and 8 MiB including the
+  batch being written. A single larger paste is rejected with a size-limit
+  error; queue pressure has a separate retryable error. File piping (`^a P`)
+  above that limit asks for explicit confirmation of the payload size. A
+  confirmed large pipe requires an empty queue and moves its existing allocation
+  to the worker as one exclusive batch, preserving its bracketed-paste envelope.
+  No other input is accepted until that batch finishes. A jarred tab's writer
+  sends input to the jar as frames of at most 1 MiB, and waits while its
+  connection holds more than 8 MiB unwritten, so the bound covers the link to
+  the jar; input the jar refuses is flashed in the same words. Acceptance means queued,
+  not consumed by the child; prompt tracking and attention settlement commit
+  only after acceptance. A rejected batch sends no prefix. The worker preserves
+  FIFO order and owns both the OS writer and its destructor (which may write
+  EOF). Host close never joins it. Process-group teardown normally releases the
+  blocked write, but a background job in another group can retain the slave and
+  leave the detached writer blocked until that job closes it.
+- `!` captured commands also use a slave PTY now (since v1.12.0),
+  so programs that open `/dev/tty` for prompts (sudo, ssh, gpg)
+  flow through the master into the pager instead of bleeding onto
+  spyc's screen. Typed keys are forwarded to the child via the
+  master writer while the capture is live.
+- **Background tasks** (since v1.20.0) reuse the captured-shell
+  plumbing exactly: `^Z` from a streaming `!` pager moves the
+  `(child, writer, output_rx, buffer)` tuple from `App.pending_capture`
+  into a `BackgroundTasks` collection on `App`. The reader thread
+  spawned by `spawn_capture` is unchanged — it keeps draining into
+  the per-task buffer regardless of whether the pager is attached.
+  No new threads. `:fg` reverses the move; the task viewer (`gB` /
+  `[t]t`) reads the buffer non-destructively for live peek. Buffer
+  is head-truncated at 1 MB (the tail of a `cargo build` is what
+  the user wants).
+
+<!-- SPYC-TRAP: ghostty-terminal-send -->
+`GhosttyEngine` carries a raw `GhosttyTerminal` from `spyc-vt-sys`, which the C
+API makes neither `Send` nor `Sync`. `unsafe impl Send` is what lets `Pane`
+keep its shape: the engine lives in an `Arc<Mutex<PaneEngine>>`, the parser
+worker thread writes bytes into it, and the render pass locks it to read.
+
+**Why this is sound, and what would break it.** The library never asks for
+thread *affinity* — it asks for *serialization*, repeatedly and in writing:
+`ghostty_terminal_compression_step` is documented as "not thread-safe with
+other operations on the same terminal. The caller must serialize it with
+writes, rendering, searches, and other terminal access." Serialized access from
+several threads is exactly `Send` without `Sync`, and the mutex is what
+provides it. The terminal is never shared unlocked and never reached from two
+threads at once.
+
+It would stop being sound if the library grew thread-local state, or if any
+code path reached the terminal outside the mutex. The second is the one to
+watch, because it is an ordinary-looking mistake: every read goes through
+`Pane::with_screen` / `with_screen_mut`, and a new accessor that captures the
+raw handle instead would compile.
+
+**Why not an actor.** The alternative was to confine the terminal to the worker
+thread and hand the renderer a copy. It was rejected on measurement, not taste.
+The render path now reads through `ghostty_render_state_*`, whose two-phase
+`begin_update` / `end_update` split exists (in its own documentation) for
+"callers that synchronize access to the terminal state (e.g. with a lock shared
+with an IO thread)": only `begin_update` touches the terminal, so the lock
+window is one call rather than a whole frame walk. With the window that small
+an actor buys nothing measurable and costs a message protocol and a copy — and
+it would not even remove the `unsafe`, because the main thread still calls
+`begin_update` on the terminal, so the handle still crosses threads either way.
+
+<!-- SPYC-TRAP: pty-open-cloexec -->
+A PTY spyc opens for a program of its own (an overlay, or a tab or capture
+without a jar) is close-on-exec from its open: `pty_host::native::open` opens
+the master with `O_CLOEXEC` (macOS's `posix_openpt` passes it to its
+`open("/dev/ptmx")`) and the slave by name with `O_CLOEXEC`. spyc starts
+processes from many threads; a PTY marked close-on-exec only after it was
+opened, as portable-pty's `openpty` does, can be inherited by a process
+another thread starts in between, which then holds the slave open, so the
+program's output doesn't end until that process does (#1844). portable-pty
+can't start a program on a pair it didn't open, so `native::spawn` does what
+its `spawn_command` did, in one `unsafe` `pre_exec` of async-signal-safe
+calls: a session of its own with the PTY as its controlling terminal, six
+signals back at their defaults, an empty mask, and no descriptor above 2.
+`pty_host::stray_tests` starts PTYs beside a thread starting processes.
+
+<!-- SPYC-TRAP: pane-shell-rc-double-source -->
+An interactive pane spawns as `$SHELL -i -c 'exec <command>'`
+(`shell::pane_invocation`): `-i` so the wrapper loads the user's rc-file PATH
+and aliases before resolving the command, `exec` so no job-control wrapper
+survives to fight `^z` (see "Pane I/O" in AGENTS.md). When `<command>` is
+*itself* a shell that sources an interactive startup file, `-i` is dropped and
+only the target does an interactive rc pass.
+
+Load-bearing because `exec` **preserves the pid** while resetting every shell
+variable. Two rc passes therefore run under one pid with a fresh variable
+space each time, which silently breaks any rc machinery that keys temp state
+on pid plus a per-process counter. p10k's gitstatus is the live casualty: its
+lock/fifo prefix is `$sysparams[pid].$EPOCHSECONDS.$((++_GITSTATUS_START_COUNTER))`,
+so both passes compute the *same* path; the first pass's orphaned daemon then
+hits its stale-client watchdog (`flock && sleep 5 && [[ -e lock ]]`), deletes
+what is now the *second* instance's live lock, and the second client's
+success-path `zf_rm` fails — surfacing as "gitstatus failed to initialize"
+in a pane that works fine outside spyc. Restoring `-i` for a shell command
+reintroduces it. The symptom is always third-party (spyc logs nothing), so
+"pane-only rc weirdness + pid-keyed temp files" is the signature.
+
+## Grapheme clustering (DEC mode 2027)
+
+Pane terminals run mode 2027 **on**, which is not libghostty's default, so a
+cluster costs the columns `ui::display_width` budgets for it rather than one wide
+cell per codepoint.
+
+The choice is forced. spyc is both a terminal emulator and a client of the host,
+so the engine's model has to match the host's — but ratatui is the only writer to
+the host, and its `Buffer` stores one grapheme per cell and skips continuations
+using `unicode-width` on that grapheme, the same rules `display_width` applies to
+the chrome. Emitting a four-column flag through that path would mean
+hand-splitting clusters in the render pass, so the alternative (summing
+`ghostty_unicode_codepoint_width` to match the engine) could only move the
+disagreement to the ratatui boundary. The engine was the one component modelling
+the mode disabled ([#484](https://github.com/Tripstack-Corp/spyc/issues/484)).
+
+The cost is real: that commitment was previously exercised only by the chrome,
+whose sole cluster is the status-bar chilli, and now covers pane content, where
+agents print emoji constantly. A host that does not cluster now disagrees over
+far more cells. Accepted because the alternative is unavailable, not because the
+risk is imaginary.
+
+Set via `OPT_MODE_DEFAULT`, not `OPT_MODE`: it sets the current value *and* the
+one RIS restores, so a child running `reset` keeps clustering.
+
+A child that asks with `CSI ? 2027 $ p` is told the mode is set (see "Answering
+the child's queries" below), though the common producers emit and assume rather
+than ask, which is what made the bug visible. It is a capability beyond the
+seam's contract (vt100, the engine before 2.2, laid the flag out as two narrow
+cells, the ZWJ family across six columns and the VS16 heart in one), so its test
+is scoped to the ghostty engine rather than the `E: Engine` conformance suite.
+
+## Answering the child's queries
+
+The pane answers a child's terminal queries, but only with answers that are true
+of spyc's pane ([#486](https://github.com/Tripstack-Corp/spyc/issues/486)).
+libghostty-vt answers once a `write_pty` callback is installed. spyc installs
+one in `pane::engine_ghostty::replies` and passes what the engine produces
+through an allowlist:
+
+| Answered | Why it's true |
+|---|---|
+| DECRQM mode reports | the engine's own modes, so 2026 and 2027 report what spyc does |
+| DSR operating status, cursor position | engine state |
+| DA1 `?62;22c`, DA2 `>1;10;0c` | Ghostty's own answers less clipboard access (52) |
+| XTVERSION `spyc <version>` | not `ghostty` or `kitty`, the names children key image support on |
+| DECRQSS | engine state |
+| kitty keyboard flags `CSI ? flags u` | spyc encodes keys by them for the program that pushed them (below) |
+| program status support (`OSC 7501 ; ?`) | spyc keeps the reports it names (below) |
+
+Left unanswered: XTGETTCAP (answered from Ghostty's terminfo, which advertises OSC 52 clipboard
+spyc lacks), colour reports (Ghostty's palette, not the host's), size reports
+(the engine's cell pixel size is a placeholder), the title report (an injection
+path), and DA3, which Ghostty doesn't answer either. Kitty graphics and the
+glyph protocol are switched off in the engine, so it doesn't answer their queries
+at all. Left on, the engine replies `OK` to a graphics query, and image tools
+then send pictures spyc never draws.
+
+An allowlist rather than a denylist, so an answer a pin bump teaches the engine
+stays unsent until someone judges it.
+
+The callback fires inside `ghostty_terminal_vt_write`, on the parser worker,
+with the engine lock held, so it only buffers (64 KiB at most). The worker takes
+the buffer, releases the lock, and queues it on the pty's input writer as a
+second producer beside the keyboard. That queue never blocks and shares input's
+8 MiB limit, so a child that never reads its input can't stall the worker.
+Replies go out even while a synchronized update holds the output: a child may
+wait on one before it closes the update.
+
+## Keys for a program that asks for the kitty keyboard protocol
+
+<!-- SPYC-TRAP: kitty-keys-follow-the-owner -->
+A program that pushes kitty keyboard flags (`CSI > flags u`) gets its keys
+encoded by them ([#1176](https://github.com/Tripstack-Corp/spyc/issues/1176)):
+`Pane::send_key` hands the key to libghostty-vt's own encoder
+(`pane::engine_ghostty::keys`), which reads the flags and every key mode from
+the terminal. Everyone else gets `pane::input::encode_key`, the legacy encoder,
+unchanged. spyc hears keys as crossterm events, a character plus modifiers, so
+the mapping names the physical key only where the character does on a US
+layout, and leaves a shifted symbol as its own codepoint rather than guess its
+base key on a layout spyc can't see.
+
+Flags outlive a program that crashes or is stopped without popping them, and
+a shell handed kitty-encoded keys can't read its own Enter: the classic stuck
+protocol. So the flags belong to the process group in the foreground when
+they appear (noted at the drain after the push), and only that group gets
+kitty keys. While another group has the terminal (a `^z`'d editor, its shell
+back in front) keys go the legacy way and the flags stay for the owner's
+return; once no process is left in the owner's group, the flags are popped.
+`pane::kitty_route` is that decision, pure and tested.
+
+A tab taken back from its jar learns the owner from the jar's description,
+asked on a thread of its own so a jar parked in an upgrade never holds the
+tab's return. Until the answer lands, `pane::send` holds what the program is
+sent, keys, pastes and mouse reports in the order they came, and the loop goes
+on drawing; the asking thread wakes the loop when it is done, and the pane
+then sends what it held, each key encoded by the owner named. No answer within
+the jar's describe bound falls back to the group in front, and the event log
+says so. Input is held only while the flags are on or the replay runs: once
+the pane has replayed to where the jar was, flags that were off there, or are
+off now, drop the question and the wait. A confirmed file-pipe waits in the
+same queue, and a tab taken back again hands what it held, through its
+stand-in, to the next pane.
+
+Key repeats and releases (flag 2) take three steps. spyc pushes
+disambiguation on the host terminal, and the loop-bottom reconcile
+`settle_key_event_types` adds repeats and releases to that entry
+(`CSI = 3 ; 1 u`) only while the active tab or an open top overlay holds a
+program that pushed flag 2, whatever has focus, so the host sends spyc no
+releases otherwise. A release reaching the
+loop skips `handle_key` and the redraw: `handle_key_release` sends it where its
+press would have gone (the pane in front, never spyc's own prefix, `^z`, a
+stopped tab or the last key of a chord that focused the pane) as its own
+`PaneInput::KeyRelease`, which nothing that reads typed keys mistakes for one.
+`Pane::send_key` drops a release that isn't kitty-encoded: legacy keys have no
+release, and sending one would type the key again.
+
+<!-- SPYC-TRAP: pty-input-never-waits -->
+## Child input must not wait on the UI thread
+
+A child that stops reading can fill its PTY. Blocking writes or a writer
+whose destructor sends EOF must belong to the private `pty-input` worker,
+including for captured commands. The UI enqueues complete batches with
+`try_send`, never waits for capacity and never joins the writer on tab close.
+A confirmed large file pipe changes only admission of that one allocation;
+it cannot change the execution thread. A real raw-mode non-reading child
+regression reaches the pane executor and `PtyHost::write_all`, with an owned-child
+watchdog so a regression fails within a deadline. Rejected input must flash its
+cause, preserve attention and leave prompt replay unchanged.

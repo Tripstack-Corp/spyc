@@ -22,7 +22,7 @@ use super::protocol::PANE_ID_META;
 /// A "not run" answer's JSON-RPC code. A proxy of one install reads it from
 /// a spyc of another, so the number is fixed. It is outside the range
 /// JSON-RPC reserves (-32768 to -32000), where MCP takes its own codes and
-/// leaves others to each server: ARCHITECTURE.md → `mcp-follows-jar`.
+/// leaves others to each server: docs/architecture/mcp.md → "An agent's MCP follows its pane's jar".
 pub(super) const NOT_RUN: i32 = -31001;
 
 /// The key a "not run" answer's `error.data` holds `true` under: with the

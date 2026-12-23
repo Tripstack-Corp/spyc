@@ -19,7 +19,7 @@ the agent's activity dot while it runs, drops its status and session when it
 exits, reads as a shell while it is stopped with `^Z`, and is saved as the shell
 it was launched as. An agent that outlived its spyc (a Claude Code background
 session across `spyc -r`) reaches the restarted one instead. How the entry finds
-the right spyc: [ARCHITECTURE.md → "MCP server"](../../ARCHITECTURE.md#mcp-server).
+the right spyc: [docs/architecture/mcp.md → "MCP server"](../architecture/mcp.md#mcp-server).
 
 **`spyc --install-agents`** does the same from the command line, without
 waiting for a launch: claude's `settings.json` (in `$CLAUDE_CONFIG_DIR`, else
