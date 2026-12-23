@@ -47,42 +47,56 @@ pub fn fresh_start_gives_a_prompt(tab: &crate::state::sessions::SavedTab) -> boo
 /// value, so spyc leaves it as written: a start by it may go on in some other
 /// conversation.
 pub fn resume_is_unclear(tab: &crate::state::sessions::SavedTab) -> bool {
+    !is_wrapper(tab)
+        && selectors_of(tab).is_some_and(|agent| Line::read(&tab.command, agent).unclear)
+}
+
+/// How `tab`'s agent names the conversation it resumes, for one whose line
+/// [`Line`] reads.
+fn selectors_of(tab: &crate::state::sessions::SavedTab) -> Option<&'static Selectors> {
     use crate::state::sessions::AgentKind;
-    let agent = match tab.effective_kind() {
-        AgentKind::Claude => &CLAUDE,
-        AgentKind::Agy => &AGY,
-        AgentKind::Zot => &ZOT,
-        _ => return false,
-    };
-    !is_wrapper(tab) && Line::read(&tab.command, agent).unclear
+    match tab.effective_kind() {
+        AgentKind::Claude => Some(&CLAUDE),
+        AgentKind::Agy => Some(&AGY),
+        AgentKind::Zot => Some(&ZOT),
+        _ => None,
+    }
+}
+
+/// Whether `plan` goes back to the conversation spyc knows to be `tab`'s.
+/// Zot's `--continue`, the newest in its directory, is none.
+pub fn resumes_its_own(tab: &crate::state::sessions::SavedTab, plan: &super::RestorePlan) -> bool {
+    match plan.resume {
+        super::ResumeAction::ClaudeStdin { .. } => true,
+        super::ResumeAction::Refuse { .. } => false,
+        super::ResumeAction::None => {
+            tab.agent_session_id.is_some() && plan.command != fresh_command(tab)
+        }
+    }
 }
 
 /// Whether restoring `tab` by `plan` would send its agent a prompt it had
-/// when it first ran (#2478): [`fresh_start_gives_a_prompt`], and the plan
-/// resumes no conversation spyc knows to be the tab's. Zot's `--continue`,
-/// the newest in its directory, is none, and a resume spyc can't tell leaves
-/// what the line sends unknown. A wrapper is relaunched as written (#610).
+/// when it first ran (#2478): [`fresh_start_gives_a_prompt`], unless the plan
+/// goes back to the tab's own conversation without its prompt
+/// ([`reconstruct_saved_tab`]). A wrapper is relaunched as written (#610).
 pub fn sends_its_prompt_again(
     tab: &crate::state::sessions::SavedTab,
     plan: &super::RestorePlan,
 ) -> bool {
-    let known = match plan.resume {
-        super::ResumeAction::ClaudeStdin { .. } => true,
-        super::ResumeAction::Refuse { .. } => return false,
-        super::ResumeAction::None => {
-            tab.agent_session_id.is_some() && plan.command != fresh_command(tab)
-        }
-    };
-    (!known || resume_is_unclear(tab))
-        && tab.is_an_agents()
-        && !is_wrapper(tab)
-        && fresh_start_gives_a_prompt(tab)
+    if matches!(plan.resume, super::ResumeAction::Refuse { .. }) {
+        return false;
+    }
+    let resumed_only = resumes_its_own(tab, plan)
+        && selectors_of(tab).is_none_or(|agent| without_prompt(&tab.command, agent).is_some());
+    !resumed_only && tab.is_an_agents() && !is_wrapper(tab) && fresh_start_gives_a_prompt(tab)
 }
 
 /// Modern saves with an unresolved Codex home cannot adopt a new launch home.
 /// Legacy saves retain their inherited-home compatibility. A claude tab's
 /// conversation is looked for in the home it was saved with, else in
-/// `claude_home`, spyc's own.
+/// `claude_home`, spyc's own. A plan that goes back to the tab's own
+/// conversation gives no prompt: the conversation has it already. One spyc
+/// can't tell in the command stays ([`sends_its_prompt_again`]).
 pub fn reconstruct_saved_tab(
     tab: &crate::state::sessions::SavedTab,
     cwd: &std::path::Path,
@@ -121,12 +135,21 @@ pub fn reconstruct_saved_tab(
             },
         };
     }
-    super::profile_for(tab.effective_kind()).reconstruct_restore(
-        &tab.command,
-        tab.agent_session_id.as_deref(),
-        cwd,
-        claude_home,
-    )
+    let rebuilt = |command: &str| {
+        super::profile_for(tab.effective_kind()).reconstruct_restore(
+            command,
+            tab.agent_session_id.as_deref(),
+            cwd,
+            claude_home,
+        )
+    };
+    let plan = rebuilt(&tab.command);
+    if !resumes_its_own(tab, &plan) {
+        return plan;
+    }
+    selectors_of(tab)
+        .and_then(|agent| without_prompt(&tab.command, agent))
+        .map_or(plan, |command| rebuilt(&command))
 }
 
 /// Strip claude's resume flags from a command line. Used to derive a
@@ -252,6 +275,21 @@ fn without_resume(cmd: &str, agent: &Selectors) -> String {
     } else {
         edits.extend(line.found.into_iter().map(|s| (s.span, String::new())));
     }
+    edited(cmd, edits, agent)
+}
+
+/// `cmd` without the prompt it gives `agent`, its resume flags left in it.
+/// `None` when it gives one no word of it is, as `-p` and a pipe do, or when
+/// spyc can't tell ([`Line::unread`]).
+fn without_prompt(cmd: &str, agent: &Selectors) -> Option<String> {
+    let line = Line::read(cmd, agent);
+    let told = !line.unclear && !line.unread && line.given.is_some();
+    let words = line.prompt.into_iter().map(|span| (span, String::new()));
+    told.then(|| edited(cmd, words.collect(), agent))
+}
+
+/// `cmd` with `edits` made, or `agent`'s bare program when nothing is left.
+fn edited(cmd: &str, mut edits: Vec<Edit>, agent: &Selectors) -> String {
     edits.sort_by_key(|(span, _)| (span.start, span.end));
     let mut out = String::with_capacity(cmd.len());
     let mut copied = 0;
@@ -283,6 +321,9 @@ enum Next {
     Either,
     /// The option's value, whatever it looks like.
     Value,
+    /// A word of its own, whatever it looks like, and so is every later one:
+    /// `--` came before it.
+    Rest,
 }
 
 /// An option that would take the next word unless that is an option too: one
@@ -317,8 +358,13 @@ struct Line<'a> {
     /// Whether spyc can't tell a resume flag in it from another option's
     /// value, so what the line means without it isn't known.
     unclear: bool,
+    /// The words that are the agent's prompt, and a `--` before them, each
+    /// from the end of the word before it.
+    prompt: Vec<std::ops::Range<usize>>,
+    /// Whether the line may give a prompt `prompt` doesn't hold: it runs the
+    /// agent once, feeds its input, or has a word that may be something else.
+    unread: bool,
     next: Next,
-    after_dashes: bool,
     open: Option<Open>,
     /// Options to be written after the prompt they would take, and where the
     /// prompt ends so far.
@@ -337,8 +383,9 @@ impl<'a> Line<'a> {
             found: Vec::new(),
             edits: Vec::new(),
             unclear: false,
+            prompt: Vec::new(),
+            unread: false,
             next: Next::Own,
-            after_dashes: false,
             open: None,
             moving: None,
             doubtful: false,
@@ -348,14 +395,20 @@ impl<'a> Line<'a> {
         // whatever the program is called; a later one's only once the agent is
         // named, and none after a subcommand of the agent's.
         let (mut ours, mut subcommand) = (true, false);
+        // Whether what runs before the agent writes to it.
+        let mut piped = false;
         let mut end = 0;
         let mut pieces = shell_pieces(cmd).into_iter().peekable();
         while let Some((piece, span)) = pieces.next() {
             let from = std::mem::replace(&mut end, span.end);
             if piece != Piece::Word {
+                let operator = &cmd[span];
                 if piece == Piece::Separator {
                     line.settle();
                     (ours, subcommand) = (false, false);
+                    piped = operator.replace("||", "").contains('|');
+                } else {
+                    line.unread |= operator.contains('<');
                 }
                 // The file a redirection names is none of the agent's words.
                 if let Some((_, file)) = pieces.next_if(|(piece, _)| ours && *piece == Piece::Word)
@@ -368,8 +421,9 @@ impl<'a> Line<'a> {
             if !ours {
                 ours = !subcommand && line.names_the_agent(&word);
                 if ours {
-                    (line.next, line.after_dashes, line.open) = (Next::Own, false, None);
+                    (line.next, line.open) = (Next::Own, None);
                     (line.doubtful, line.given) = (false, Some(0));
+                    line.unread |= piped;
                 }
             } else if let Some((takes, print)) = line.resume(&span, &word) {
                 let id = pieces.next_if(|(piece, span)| {
@@ -385,8 +439,8 @@ impl<'a> Line<'a> {
                     unquoted(&cmd[span])
                 });
                 line.resumed(from, span, end, word, id, print);
-            } else if line.next == Next::Value || !word.starts_with('-') {
-                subcommand = line.word(span, &word);
+            } else if matches!(line.next, Next::Value | Next::Rest) || !word.starts_with('-') {
+                subcommand = line.word(from, span, &word);
                 ours = !subcommand;
                 // An option after a subcommand is the subcommand's.
                 line.unclear |= subcommand && line.moving.is_some();
@@ -405,7 +459,7 @@ impl<'a> Line<'a> {
     /// Whether `word`, at `span`, is a resume flag: whether the next is its
     /// id, and whether it is `-p` too.
     fn resume(&mut self, span: &std::ops::Range<usize>, word: &str) -> Option<(Id, bool)> {
-        if self.next == Next::Value {
+        if matches!(self.next, Next::Value | Next::Rest) {
             return None;
         }
         let bundle = (self.agent.bundle)(word);
@@ -437,6 +491,7 @@ impl<'a> Line<'a> {
         print: bool,
     ) {
         if print {
+            self.unread = true;
             self.settle();
             self.open = None;
             self.edits.push((span.clone(), "-p".to_owned()));
@@ -459,11 +514,16 @@ impl<'a> Line<'a> {
         self.settle();
         let chain = self.open.take().map_or(span.start, |open| open.chain);
         self.doubtful = false;
-        self.after_dashes = word == "--";
         let (name, attached) = super::codex_command::option_parts(word);
-        let takes = (self.agent.option)(name).filter(|_| !attached);
+        let takes = (self.agent.option)(name);
+        self.unread |= takes == Some(Takes::OneShot);
+        let takes = takes.filter(|_| !attached);
+        if word == "--" {
+            self.next = Next::Rest;
+            self.prompt.push(span);
+            return;
+        }
         self.next = match takes {
-            _ if self.after_dashes => Next::Value,
             Some(Takes::Value | Takes::Values) => Next::Value,
             None if !attached => Next::Either,
             _ => Next::Own,
@@ -480,14 +540,20 @@ impl<'a> Line<'a> {
         }
     }
 
-    /// `word`, at `span`, a value or a word of the agent's own. Whether it is
-    /// a subcommand.
-    fn word(&mut self, span: std::ops::Range<usize>, word: &str) -> bool {
+    /// `word`, at `span`, a value or a word of the agent's own, the word
+    /// before it ending at `from`. Whether it is a subcommand.
+    fn word(&mut self, from: usize, span: std::ops::Range<usize>, word: &str) -> bool {
+        let rest = self.next == Next::Rest;
+        self.unread |= self.next == Next::Either;
+        // The shell may make options of a word it expands.
+        let expands = expands(&self.cmd[span.clone()]);
+        let own = from..span.end;
         self.unclear |= self.doubtful;
         if let Some((_, end)) = &mut self.moving {
             *end = span.end;
         }
-        let value = self.next != Next::Own || self.open.as_ref().is_some_and(|open| !open.ended);
+        let value = matches!(self.next, Next::Value | Next::Either)
+            || self.open.as_ref().is_some_and(|open| !open.ended);
         match self.open.take() {
             Some(open) if open.ended => self.keep_from(&open, span.end),
             Some(open) if open.several => {
@@ -496,20 +562,19 @@ impl<'a> Line<'a> {
             }
             _ => {}
         }
-        self.next = if self.after_dashes {
-            Next::Value
-        } else {
-            Next::Own
-        };
+        self.next = if rest { Next::Rest } else { Next::Own };
         if value {
             return false;
         }
-        let first = self.given == Some(0);
-        self.given = match self.given {
-            Some(given) => Some(given + 1),
-            None => self.names_the_agent(word).then_some(0),
+        let Some(given) = self.given else {
+            self.given = self.names_the_agent(word).then_some(0);
+            return false;
         };
-        first && self.agent.subcommands.contains(&word)
+        self.given = Some(given + 1);
+        let subcommand = !rest && given == 0 && self.agent.subcommands.contains(&word);
+        self.unread |= subcommand || expands;
+        self.prompt.push(own);
+        subcommand
     }
 
     /// Keep the word ending at `end` from `open`, which a resume flag did till
@@ -920,7 +985,7 @@ pub fn resolve_claude_resume_target(
 
 #[cfg(test)]
 mod claude_resume_tests {
-    use super::command_without_resume;
+    use super::{AGY, CLAUDE, command_without_resume, without_prompt};
 
     #[test]
     fn strips_resume_and_session_id() {
@@ -1312,6 +1377,59 @@ mod claude_resume_tests {
             .map(|(cmd, _)| format!("{cmd} => {}", command_without_resume(cmd)))
             .collect();
         assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// The prompt goes where spyc knows every word: a prompt is what no option
+    /// takes. The resume flags stay, for the stripper.
+    #[test]
+    fn a_line_loses_its_prompt_and_nothing_else() {
+        let wrong: Vec<String> = [
+            (r#"claude "fix the tests""#, "claude"),
+            (
+                r#"claude --model opus "fix it" --verbose"#,
+                "claude --model opus --verbose",
+            ),
+            (r#"claude --debug -c "fix it""#, "claude --debug -c"),
+            ("claude --debug api hi", "claude --debug api"),
+            ("claude --add-dir a b -c hi", "claude --add-dir a b -c"),
+            (r#"claude --name -r "fix it""#, "claude --name -r"),
+            ("claude --ide -- -r what", "claude --ide"),
+            (r#"claude "$(cat todo.md)""#, "claude"),
+            (
+                "cd x && claude hi 2>err.log; exec zsh",
+                "cd x && claude 2>err.log; exec zsh",
+            ),
+            ("claude --model opus", "claude --model opus"),
+            ("claude | tee log", "claude | tee log"),
+        ]
+        .iter()
+        .filter(|(cmd, want)| without_prompt(cmd, &CLAUDE).as_deref() != Some(*want))
+        .map(|(cmd, _)| format!("{cmd} => {:?}", without_prompt(cmd, &CLAUDE)))
+        .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+        assert_eq!(without_prompt("agy hi -c", &AGY).as_deref(), Some("agy -c"));
+    }
+
+    /// Where a prompt may be something else, or isn't a word, spyc takes none.
+    #[test]
+    fn a_prompt_spyc_cant_tell_is_left() {
+        let taken: Vec<&str> = [
+            "claude -p hi",
+            "claude --print=x",
+            "claude -cp hi",
+            "claude --unknown hi",
+            "claude --unknown -c hi",
+            "claude $OPTIONS",
+            "claude < todo.md",
+            "claude <<< hi",
+            "cat todo.md | claude",
+            "claude mcp serve",
+            "my-claude hi",
+        ]
+        .into_iter()
+        .filter(|cmd| without_prompt(cmd, &CLAUDE).is_some())
+        .collect();
+        assert!(taken.is_empty(), "{taken:#?}");
     }
 
     #[test]

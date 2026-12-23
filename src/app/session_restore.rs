@@ -620,7 +620,7 @@ impl App {
         // agent.
         let spawned = match back {
             ComesBack::FromItsJar => self.take_back_restored_tab(&plan.command, cwd, tab),
-            ComesBack::Unstarted => self.open_unstarted_for_its_prompt(tab, cwd),
+            ComesBack::Unstarted => self.open_unstarted_for_its_prompt(tab, &plan, cwd),
             _ => self.spawn_restored_tab(&plan.command, cwd, tab, copy_of),
         };
         if spawned
