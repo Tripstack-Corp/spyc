@@ -151,7 +151,12 @@ fn a_paste_whose_last_frames_were_never_sent_is_closed() {
     let begun = [START, b"abc"].concat();
     p.owner_sends(&[&begun], Some(&begun));
     let got = p.then_types(false);
-    assert_eq!(got, [START, b"abc", END, b"x\r"].concat(), "{}", shown(&got));
+    assert_eq!(
+        got,
+        [START, b"abc", END, b"x\r"].concat(),
+        "{}",
+        shown(&got)
+    );
 }
 
 /// The end is typed only for a paste whose start went in: one dropped whole,
@@ -159,7 +164,10 @@ fn a_paste_whose_last_frames_were_never_sent_is_closed() {
 #[test]
 fn a_paste_dropped_whole_is_given_no_end() {
     let mut p = Pasted::new();
-    p.owner_sends(&[&vec![b'f'; MORE_THAN_FITS], b"\x1b[200~abc\x1b[201~"], None);
+    p.owner_sends(
+        &[&vec![b'f'; MORE_THAN_FITS], b"\x1b[200~abc\x1b[201~"],
+        None,
+    );
     let got = p.then_types(true);
     assert!(
         got.strip_suffix(b"x\r")

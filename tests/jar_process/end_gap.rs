@@ -161,7 +161,11 @@ fn an_acceptor_that_panics_with_the_end_gap_set_ends_the_jar() {
         "the panicked acceptor waits in the end's gap for its own next check"
     );
     let status = jar.process.wait().expect("the jar's status");
-    assert_eq!(status.code(), Some(101), "the jar's exit status: {status:?}");
+    assert_eq!(
+        status.code(),
+        Some(101),
+        "the jar's exit status: {status:?}"
+    );
     let text = std::fs::read_to_string(spyc_jar::record::path(&jar.socket)).unwrap_or_default();
     assert!(
         text.contains("a panic at socket-checked"),

@@ -746,11 +746,13 @@ fn an_ack_before_the_exit_is_not_taken_for_it() {
             Err(e) => panic!("the jar went with its program's exit unsent: {e:#}"),
         }
     }
-    let answered = owner.send(&Msg::Ping { n: 1 }).map(|()| loop {
-        match next_msg(&mut owner) {
-            Ok(Some(Msg::Pong { n: 1 })) => break true,
-            Ok(_) => {}
-            Err(_) => break false,
+    let answered = owner.send(&Msg::Ping { n: 1 }).map(|()| {
+        loop {
+            match next_msg(&mut owner) {
+                Ok(Some(Msg::Pong { n: 1 })) => break true,
+                Ok(_) => {}
+                Err(_) => break false,
+            }
         }
     });
     assert!(
