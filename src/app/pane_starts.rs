@@ -260,25 +260,7 @@ impl JarredLaunch {
                 .map_err(|e| said(e.into(), LastJar::at(asked.as_deref(), jar_process)))?;
             watch.found_ended();
         }
-        // SPYC-TRAP(jar-off-the-loop): a jar's spec is made only on this
-        // worker; with one, the launch waits on the jar.
-        let spec = match taking {
-            Taking::Start {
-                restoring,
-                after_quit,
-                ..
-            } => Some(
-                jar::spec_for(place.clone(), tab, restoring.as_deref())?
-                    .after_a_quit(*after_quit)
-                    .watched(Some(watch.clone())),
-            ),
-            Taking::Native(..) => None,
-            Taking::Retake(socket, process) => Some(
-                jar::spec_for(place.clone(), tab, None)?
-                    .retaking(socket.clone(), *process)
-                    .watched(Some(watch.clone())),
-            ),
-        };
+        let spec = jar_spec(taking, place.as_ref(), tab, watch)?;
         let env: Vec<(&str, &str)> = self
             .extra_env
             .iter()
@@ -305,6 +287,30 @@ impl JarredLaunch {
         )
         .map_err(|e| said(e, LastJar::at(asked.as_deref(), jar_process)))
     }
+}
+
+/// What `taking` asks of `tab`'s jar, in `place` (this user's when `None`);
+/// `None` for a program on a PTY of spyc's.
+fn jar_spec(
+    taking: &Taking,
+    place: Option<&jar::Place>,
+    tab: &str,
+    watch: &jar::Watch,
+) -> anyhow::Result<Option<jar::Spec>> {
+    // SPYC-TRAP(jar-off-the-loop): a jar's spec is made only on this start's
+    // worker; with one, the launch waits on the jar.
+    let spec = match taking {
+        Taking::Start {
+            restoring,
+            after_quit,
+            ..
+        } => jar::spec_for(place.cloned(), tab, restoring.as_deref())?.after_a_quit(*after_quit),
+        Taking::Native(..) => return Ok(None),
+        Taking::Retake(socket, process) => {
+            jar::spec_for(place.cloned(), tab, None)?.retaking(socket.clone(), *process)
+        }
+    };
+    Ok(Some(spec.watched(Some(watch.clone()))))
 }
 
 impl JarredLaunch {

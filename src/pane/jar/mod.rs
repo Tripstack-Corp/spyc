@@ -128,6 +128,7 @@ mod wait_guard_tests;
 mod window_ahead_tests;
 
 use std::io::Write;
+use std::ops::ControlFlow;
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
@@ -676,20 +677,10 @@ pub fn spawn(
     let socket = place.socket(&spec.name);
     // Read before its last jar's mark goes with that jar's token.
     start_mark::note_replaced(forget, place, spec.adopt.as_deref(), &socket);
-    let mut earlier = earlier;
-    if let Some(at) = held(spec.adopt.as_deref(), spec.adopt_process) {
-        match take::back(spec, at, (rows, cols))? {
-            take::Back::Taken(jarred) => return Ok(*jarred),
-            // The jar said its program ended, so what the save names is looked
-            // for: only a jar that went with no word may have run another.
-            take::Back::EndedByQuit => earlier = spec.after_quit.unwrap_or(earlier),
-            take::Back::Gone => {}
-        }
-    }
-    if spec.retake {
-        return Err(no_jar_to_take(spec));
-    }
-    find_ended(spec, earlier)?;
+    let earlier = match take_back_or_look(spec, (rows, cols), earlier)? {
+        ControlFlow::Break(jarred) => return Ok(*jarred),
+        ControlFlow::Continue(earlier) => earlier,
+    };
     let socket = place.bindable_socket(&spec.name)?;
     ending::clear_for_start(place, &socket, spec.watch.as_ref())?;
     set_last_record_aside(&socket, spec.watch.as_ref());
@@ -786,6 +777,30 @@ pub fn spawn(
     marked.runs(jarred.program);
     marked.keep();
     Ok(jarred.or_process(process))
+}
+
+/// The jar `spec` takes back, once it's had; or what a start in its place goes
+/// by, the program that names found ended.
+fn take_back_or_look(
+    spec: &Spec,
+    size: (u16, u16),
+    earlier: crate::pane::earlier::Earlier,
+) -> anyhow::Result<ControlFlow<Box<Jarred>, crate::pane::earlier::Earlier>> {
+    let mut earlier = earlier;
+    if let Some(at) = held(spec.adopt.as_deref(), spec.adopt_process) {
+        match take::back(spec, at, size)? {
+            take::Back::Taken(jarred) => return Ok(ControlFlow::Break(jarred)),
+            // The jar said its program ended, so what the save names is looked
+            // for: only a jar that went with no word may have run another.
+            take::Back::EndedByQuit => earlier = spec.after_quit.unwrap_or(earlier),
+            take::Back::Gone => {}
+        }
+    }
+    if spec.retake {
+        return Err(no_jar_to_take(spec));
+    }
+    find_ended(spec, earlier)?;
+    Ok(ControlFlow::Continue(earlier))
 }
 
 /// Look for the program the tab had, `earlier`, before anything else can
