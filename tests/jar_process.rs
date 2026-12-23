@@ -2174,6 +2174,8 @@ mod remote;
 mod rewritten;
 #[path = "jar_process/room.rs"]
 mod room;
+#[path = "jar_process/stopped.rs"]
+mod stopped;
 #[path = "jar_process/upgrade_claim.rs"]
 mod upgrade_claim;
 #[path = "jar_process/upgrade_states.rs"]
