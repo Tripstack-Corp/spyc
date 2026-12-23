@@ -869,13 +869,31 @@ mod tests {
     /// What [`next`] waits for, as the guard on its read names it.
     const NEXT: &str = "the client's next frame, or its connection's end";
 
+    /// The client's next frame, or `None` once its connection has ended.
     fn next(jar: &mut UnixStream) -> Option<Msg> {
-        next_within(jar, Duration::from_secs(5))
+        next_within(jar, crate::patience::HANG_GUARD)
     }
 
+    /// [`next`], a read that outlasts `guard` failing the test, which names
+    /// [`NEXT`]: only the end of the connection reads as the end.
     fn next_within(jar: &mut UnixStream, guard: Duration) -> Option<Msg> {
-        jar.set_read_timeout(Some(guard)).unwrap();
-        proto::read_msg(jar).unwrap_or_default()
+        // macOS refuses a timeout on a socket whose peer has closed, whose
+        // reads then don't wait.
+        let _ = jar.set_read_timeout(Some(guard));
+        match proto::read_msg(jar) {
+            Ok(Some(msg)) => Some(msg),
+            Ok(None) => panic!("the client sent a frame of a kind it doesn't know"),
+            Err(proto::ReadError::Io(e)) if e.kind() == io::ErrorKind::UnexpectedEof => None,
+            Err(proto::ReadError::Io(e))
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                panic!("hang guard, not a verdict: still waiting for {NEXT} after {guard:?}")
+            }
+            Err(e) => panic!("the jar's read of {NEXT}: {e}"),
+        }
     }
 
     /// A read that times out is no end of the connection (#2055): it fails at
