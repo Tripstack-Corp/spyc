@@ -319,6 +319,36 @@ fn a_detach_is_refused_for_a_program_that_may_still_run() {
     refused(release);
 }
 
+/// A tab in a project out of view is said with its project's name, or, when
+/// that is long, as another project's, so what to do still fits the line.
+#[test]
+fn a_refusal_names_the_project_of_a_tab_out_of_view() {
+    with_three(|t| {
+        let app = &mut t.app;
+        app.state.session_name = Some("ANISE".into());
+        unseen_tab(app, &t.x_home);
+        app.switch_project(t.y);
+        let mut says = |whose: &str| {
+            app.detach();
+            assert_eq!(
+                app.flash_text(),
+                Some(
+                    format!(
+                        "can't detach: close {whose} tab vite first, as it may still run \
+                         and would end with spyc"
+                    )
+                    .as_str()
+                )
+            );
+            let long = std::path::PathBuf::from("/").join("x".repeat(31));
+            let mut open = app.state.open_projects_mut();
+            open.find(|p| p.id == t.x).expect("xproj").home = Some(long);
+        };
+        says("xproj's");
+        says("another project's");
+    });
+}
+
 #[test]
 fn a_detach_with_a_program_seen_to_end_is_not_refused() {
     let named = |app: &mut App| app.state.session_name = Some("ANISE".into());

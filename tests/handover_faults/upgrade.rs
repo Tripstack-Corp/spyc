@@ -219,7 +219,7 @@ fn moved_into_its_jar(world: &World) -> (PathBuf, PathBuf, Vec<PathBuf>) {
 }
 
 /// A newer install: another file at the path spyc runs from.
-fn newer_install(installed: &Path) {
+pub fn newer_install(installed: &Path) {
     let file = std::fs::File::open(installed).unwrap();
     file.set_modified(std::time::SystemTime::now() + Duration::from_secs(3600))
         .unwrap();

@@ -35,7 +35,7 @@ pub enum Runs {
 pub type Family = (u32, Option<u32>);
 
 /// Where each program notes itself.
-fn notes(world: &World) -> PathBuf {
+pub fn notes(world: &World) -> PathBuf {
     world.root.join("let-go")
 }
 
