@@ -9,7 +9,7 @@ mod lists;
 use lists::*;
 
 /// Every point, as the enum lists them.
-const ALL: [Point; 23] = [
+const ALL: [Point; 24] = [
     Point::DetachSaved,
     Point::SessionTokenSaved,
     Point::DetachJarStarted,
@@ -33,6 +33,7 @@ const ALL: [Point; 23] = [
     Point::TakeRemoved,
     Point::TakeTabsSaved,
     Point::TakeTabsRemoved,
+    Point::StartAsked,
 ];
 
 /// A line of a function: its number, as written, with each string emptied,
@@ -1386,11 +1387,15 @@ fn every_fault_point_is_placed_and_has_a_case() {
         .count();
     assert_eq!(variants, ALL.len(), "`ALL` doesn't list every point");
     let code: String = sources().into_iter().map(|(_, s)| s).collect();
-    let cases = include_str!("../../tests/handover_faults.rs");
+    let cases = [
+        include_str!("../../tests/handover_faults.rs"),
+        include_str!("../../tests/handover_faults/restarted.rs"),
+    ];
     assert!(
-        cases.contains("#[test]"),
-        "no case read in tests/handover_faults.rs"
+        cases.iter().all(|c| c.contains("#[test]")),
+        "no case read in tests/handover_faults.rs or its restarted.rs"
     );
+    let cases = cases.concat();
     for point in ALL {
         let variant = format!("Point::{point:?}");
         assert!(
