@@ -227,7 +227,7 @@ impl App {
                     )
                 } else {
                     let title = view.title.clone();
-                    match view.write_to_temp() {
+                    match edit_copy(&mut self.runtime.capture_spill_dir, view) {
                         Ok(tmp) => (
                             tmp.clone(),
                             PagerReturn::TempFile {
@@ -531,6 +531,17 @@ pub(super) fn scrolled_down(
     let before = view.scroll;
     view.scroll_by(delta, viewport);
     view.scroll != before
+}
+
+/// `view`'s text, written for `$EDITOR` into the session's private spill
+/// folder (`slot`, made on first use).
+fn edit_copy(
+    slot: &mut Option<tempfile::TempDir>,
+    view: &crate::ui::pager::PagerView,
+) -> std::io::Result<std::path::PathBuf> {
+    let dir = crate::app::tasks::spill_dir(slot)
+        .ok_or_else(|| std::io::Error::other("no private folder to write it in"))?;
+    view.write_edit_copy(&dir)
 }
 
 #[cfg(test)]

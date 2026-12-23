@@ -98,7 +98,7 @@ impl Follow {
 
     fn read_appended(&mut self) -> io::Result<()> {
         if self.file.is_none() {
-            let file = File::options().read(true).write(true).open(&self.path)?;
+            let file = crate::fs::private::open_own_rw(&self.path)?;
             self.file = Some(file);
         }
         let Some(file) = self.file.as_mut() else {
@@ -490,5 +490,50 @@ mod tests {
                 Some("stderr: not captured this run")
             );
         });
+    }
+
+    /// A file past the cap, which a follow would read and then empty.
+    fn long_file(path: &Path) {
+        std::fs::write(path, "someone's secret line\n".repeat(4)).unwrap();
+    }
+
+    #[test]
+    fn the_follower_neither_reads_nor_empties_a_link_in_place_of_the_log() {
+        let tmp = tempfile::tempdir().unwrap();
+        let target = tmp.path().join("elsewhere.txt");
+        long_file(&target);
+        let before = std::fs::read(&target).unwrap();
+        let log = tmp.path().join("1.log");
+        std::os::unix::fs::symlink(&target, &log).unwrap();
+
+        let reading = Follow::new(log, 16).refresh();
+        assert!(
+            reading.lines.is_empty(),
+            "nothing read: {:?}",
+            reading.lines
+        );
+        assert_eq!(
+            std::fs::read(&target).unwrap(),
+            before,
+            "the target is untouched"
+        );
+    }
+
+    #[test]
+    fn the_follower_neither_reads_nor_empties_another_users_log() {
+        let tmp = tempfile::tempdir().unwrap();
+        let log = tmp.path().join("1.log");
+        long_file(&log);
+        let before = std::fs::read(&log).unwrap();
+        let someone_else = rustix::process::getuid().as_raw() + 1;
+
+        let reading =
+            crate::fs::private::as_uid(someone_else, || Follow::new(log.clone(), 16).refresh());
+        assert!(
+            reading.lines.is_empty(),
+            "nothing read: {:?}",
+            reading.lines
+        );
+        assert_eq!(std::fs::read(&log).unwrap(), before, "the log is untouched");
     }
 }

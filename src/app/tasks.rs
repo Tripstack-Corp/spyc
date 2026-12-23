@@ -191,27 +191,11 @@ impl App {
     }
 
     /// Create a fresh on-disk spill file for a new `!` capture inside the
-    /// session-scoped spill dir (lazily creating the dir via `tempfile`, which
-    /// makes a private `0700` dir with a randomized name). Returns the open
+    /// session-scoped spill dir ([`Self::spill_dir`]). Returns the open
     /// append handle + path, or `None` if the dir / file couldn't be created —
     /// the capture then degrades to the front-trimmed in-memory `buffer`.
     fn new_capture_spill(&mut self) -> Option<super::capture::CaptureSpill> {
-        if self.runtime.capture_spill_dir.is_none() {
-            self.runtime.capture_spill_dir = tempfile::Builder::new()
-                .prefix("spyc-capture-")
-                .tempdir()
-                .ok();
-        }
-        let dir = self.runtime.capture_spill_dir.as_ref()?;
-        let path = dir
-            .path()
-            .join(format!("{}.log", uuid::Uuid::now_v7().simple()));
-        let file = std::fs::File::create(&path).ok()?;
-        Some(super::capture::CaptureSpill {
-            file,
-            path,
-            bytes: 0,
-        })
+        capture_spill_in(&spill_dir(&mut self.runtime.capture_spill_dir)?).ok()
     }
 
     /// `^Z` from inside a streaming `!` capture pager. Move the running
@@ -844,6 +828,32 @@ fn spawn_capture(cmd: &str, cwd: &std::path::Path) -> Result<crate::pane::pty_ho
     })
 }
 
+/// The session's spill folder (`Runtime::capture_spill_dir`), made on first
+/// use: the `!` captures' files and a pager's copy for `$EDITOR` go in it.
+pub fn spill_dir(slot: &mut Option<tempfile::TempDir>) -> Option<std::path::PathBuf> {
+    if slot.is_none() {
+        *slot = capture_spill_dir().ok();
+    }
+    Some(slot.as_ref()?.path().to_path_buf())
+}
+
+/// The folder a session's `!` captures spill into, `0700` with a random
+/// name: a running capture's output is the user's alone.
+pub fn capture_spill_dir() -> std::io::Result<tempfile::TempDir> {
+    crate::fs::private::temp_dir("spyc-capture-")
+}
+
+/// A new capture's spill file in `dir`, `0600`, open to write.
+pub fn capture_spill_in(dir: &std::path::Path) -> std::io::Result<super::capture::CaptureSpill> {
+    let path = dir.join(format!("{}.log", uuid::Uuid::now_v7().simple()));
+    let file = crate::fs::private::create_file(&path, rustix::fs::OFlags::EXCL)?;
+    Ok(super::capture::CaptureSpill {
+        file,
+        path,
+        bytes: 0,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::{BackgroundTasks, TaskStatus, status_glyph};
@@ -914,6 +924,17 @@ mod tests {
             tasks.tasks[1].status = TaskStatus::Crashed("signal".into());
             assert_eq!((tasks.running_count(), tasks.done_count()), (1, 2));
         });
+    }
+
+    /// Another local user can't read a running capture's output.
+    #[test]
+    fn a_captures_spill_folder_and_file_are_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let dir = super::capture_spill_dir().unwrap();
+        let spill = super::capture_spill_in(dir.path()).unwrap();
+        assert_eq!(mode(dir.path()), 0o700, "the folder");
+        assert_eq!(mode(&spill.path), 0o600, "the file");
     }
 }
 

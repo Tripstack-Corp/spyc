@@ -55,6 +55,36 @@ run only once the user approves that exact list. A repo can't plant a
 per-project file: spyc reads them only from the user's config directory, and
 writes nothing into a project's. CONFIGURATION.md has the detail.
 
+### spyc's state is the user's alone
+
+spyc's state folder (`$XDG_STATE_HOME/spyc`, else `~/.local/state/spyc`)
+holds what another local user shouldn't see or change: saved sessions, which
+`spyc -r` runs; the MCP context, which decides where the read tools reach;
+the user's answers about startup tabs and agent hooks; the graveyard's deleted
+files; the inventory's copies. So:
+
+- Every folder spyc makes there is `0700` and every file `0600`, whatever the
+  umask. So are its own temp folders: the `!` capture output (and the pager's
+  copy for `$EDITOR`), the safe-remove staging of a worktree's uncommitted
+  files, and the graveyard's folder for emptying to the trash.
+- At start, spyc closes the folders and files an older spyc left open, without
+  following a link or touching another user's file.
+- What spyc saved there (sessions, the context, stored copies, those answers,
+  marks, harpoon lists, history and the like) is read only from a plain file of
+  the user's own, not a link and not a FIFO. One that isn't counts as absent,
+  so spyc asks about the startup tabs or hooks again. stderr names it, unless
+  it is an inventory item's or graveyard entry's own record, or the file in
+  which another running spyc lists its projects. spyc leaves it where it is
+  until its own next write of that same file replaces it, or its start-up check
+  clears it away as a leftover: an inventory or graveyard file without its
+  other half, an empty record, or a file of a spyc that is no longer running.
+- spyc stops at start, before writing anything, when the state folder itself is
+  a link or isn't the user's, naming the folder and why. A link above it, such
+  as a linked `~/.local`, is the user's choice and works as before.
+
+The checks are on the file or folder itself: a folder above the state folder
+that others can write to is outside what spyc checks.
+
 ### MCP is not a privilege boundary against the connected agent
 
 The MCP read tools take an optional `root` argument to scope a query to

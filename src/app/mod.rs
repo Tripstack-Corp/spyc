@@ -193,7 +193,7 @@ mod stderr_log;
 mod streaming;
 mod subshell_banner;
 mod tab_completion;
-mod tasks;
+pub mod tasks;
 #[cfg(test)]
 mod test_harness;
 mod update;
@@ -202,7 +202,7 @@ mod view_state;
 mod vsplit;
 mod watch;
 mod wiring;
-mod worktree_clean;
+pub mod worktree_clean;
 mod worktree_ops;
 
 /// The event loop's own scratch type. Defined in [`run`] with the loop it

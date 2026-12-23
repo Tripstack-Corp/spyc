@@ -115,7 +115,7 @@ pub(super) fn collect_project_pids_in(start: &Path, state_dir: &Path) -> Vec<u32
         else {
             continue;
         };
-        let Ok(recorded) = std::fs::read_to_string(entry.path()) else {
+        let Ok(recorded) = crate::fs::private::read_own_to_string(&entry.path()) else {
             continue;
         };
         for line in recorded.lines().map(str::trim).filter(|l| !l.is_empty()) {
@@ -501,7 +501,7 @@ pub fn start_socket_server(
 
     // Ensure the parent directory exists.
     if let Some(parent) = sock.parent() {
-        std::fs::create_dir_all(parent)?;
+        crate::fs::private::make_dir(parent)?;
     }
 
     // Remove stale socket from a previous run.

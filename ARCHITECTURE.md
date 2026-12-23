@@ -864,6 +864,42 @@ All persistent state lives under XDG paths (`$XDG_STATE_HOME` or
   start, rewritten when a root moves, removed on cleanup; a crashed
   spyc's is swept at the next start.
 
+<!-- SPYC-TRAP: state-files-through-fs-private -->
+### State folders are private, and state is read only from this user's files
+
+Every folder spyc makes in the state root is `0700` and every file it writes
+there `0600`, at any umask: `crate::fs::private` makes them (`make_dir`,
+`create_file`, `copy_in`). A plain `create_dir_all`, `File::create` or
+`fs::write` takes the umask's mode, which is `0755`/`0644` at the usual `022`
+and open to everyone at `000`, so another local user could read the sessions,
+the context, the graveyard's deleted files and the inventory's copies. The
+same holds for spyc's own temp folders: the `!` capture spill (with the
+pager's copy for `$EDITOR`), the safe-remove staging and the graveyard's
+empty-to-trash folder are `0700` (`private::temp_dir`).
+
+What spyc saved there is read only from plain files of this user's
+(`read_own`): opened with `O_NOFOLLOW | O_NONBLOCK`, then checked with `fstat`
+on the descriptor, so a link, a FIFO or another user's file is refused without
+a race. The context decides which roots the read tools reach, a session is what
+`spyc -r` runs, and the consent files decide which startup tabs open and which
+agents are wired. A refused session is one spyc can't read, so neither the trim
+nor the start-up check deletes it. A state file spyc keeps one of (the consents,
+marks, a project's harpoon list, the histories, frecency, pager positions,
+`learned.json`) goes through `read_own_or_say`: refused, it reads as absent, is
+named on stderr once a run, and stays until the next save replaces it. The
+`:stderr` follower opens its log the same way, since it empties the file at its
+cap. An archive's staging tree holds extracted members, not saved state, and
+isn't read through this check.
+
+At start, before anything is written, a state root that is a link or another
+user's stops spyc (`check_state_root`); a link above the root is the user's
+choice and is followed. Then `tighten_state_dirs` closes what an older spyc
+left open: the root and the entries one and two levels down, without following
+a link or touching another user's entry. Only the last part of a path is
+checked; the folders above it are this user's `0700` ones.
+`state::private_state_guard` scans the writing modules for a plain create and
+the reading ones for a plain read.
+
 The debug log is the exception: `spyc_debug!` output goes to
 `/tmp/spyc-debug-<ts>.log` (timestamped per run, not under XDG) so
 a log can be attached to a bug report without digging in state dirs.

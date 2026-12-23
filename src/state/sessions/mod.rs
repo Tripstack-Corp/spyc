@@ -199,7 +199,7 @@ pub fn save_session(manifest: &Manifest) -> std::io::Result<()> {
     let Some(dir) = sessions_dir() else {
         return Ok(());
     };
-    std::fs::create_dir_all(&dir)?;
+    crate::fs::private::make_dir(&dir)?;
     let path = dir.join(session_file_name(manifest.id));
     let json = serde_json::to_string_pretty(manifest).map_err(std::io::Error::other)?;
     // Atomic write (temp + rename) so a SIGKILL mid-write can't leave a
@@ -216,7 +216,11 @@ fn session_file_name(id: u64) -> String {
 
 /// Whether a restore point is already saved under `id`.
 pub fn session_exists(id: u64) -> bool {
-    sessions_dir().is_some_and(|dir| dir.join(session_file_name(id)).is_file())
+    sessions_dir().is_some_and(|dir| {
+        dir.join(session_file_name(id))
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_file())
+    })
 }
 
 /// Every saved session this build can read, newest first.
@@ -255,6 +259,8 @@ fn load_saved_in(dir: &std::path::Path) -> SavedSessions {
         match read_saved(&path) {
             Ok(manifest) => sessions.push(manifest),
             Err(Unread::Newer) => newer += 1,
+            // While the TUI is up, stderr is the run's log: the bar's `⚠N`.
+            Err(Unread::Refused(why)) => eprintln!("spyc: sessions: {why}"),
             Err(Unread::Other) => {}
         }
     }
@@ -274,6 +280,8 @@ fn load_saved_in(dir: &std::path::Path) -> SavedSessions {
 enum Unread {
     /// A newer spyc saved it.
     Newer,
+    /// It is a link, another user's, or not a plain file, and says which.
+    Refused(String),
     /// It can't be read, or doesn't parse as a session of a version this
     /// build knows.
     Other,
@@ -294,7 +302,13 @@ fn session_files(dir: &std::path::Path) -> Vec<PathBuf> {
 }
 
 fn read_saved(path: &std::path::Path) -> Result<Manifest, Unread> {
-    let text = std::fs::read_to_string(path).map_err(|_| Unread::Other)?;
+    let text = crate::fs::private::read_own_to_string(path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::PermissionDenied {
+            Unread::Refused(e.to_string())
+        } else {
+            Unread::Other
+        }
+    })?;
     let value: serde_json::Value = serde_json::from_str(&text).map_err(|_| Unread::Other)?;
     let version = value.get("version").and_then(serde_json::Value::as_u64);
     if version.is_some_and(|v| v > u64::from(MANIFEST_VERSION)) {
@@ -907,6 +921,8 @@ pub fn format_relative_time(epoch_secs: u64) -> String {
     }
 }
 
+#[cfg(test)]
+mod refused_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

@@ -28,7 +28,7 @@ impl History {
 
     pub fn load_file(filename: &str) -> Self {
         let mut entries = disk_path(filename)
-            .and_then(|p| std::fs::read_to_string(&p).ok())
+            .and_then(|p| crate::fs::private::read_own_or_say(&p, "history").ok())
             .map(|text| {
                 text.lines()
                     .filter(|l| !l.is_empty())
@@ -141,7 +141,7 @@ impl History {
             return Ok(());
         };
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
+            crate::fs::private::make_dir(parent)?;
         }
         let text: String = self.entries.join("\n") + "\n";
         crate::fs::write_atomic(&path, text.as_bytes())

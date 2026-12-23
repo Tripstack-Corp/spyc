@@ -111,12 +111,14 @@ impl PagerView {
         self.source_text() + "\n"
     }
 
-    /// Write the source content to a temp file for editing.
-    pub fn write_to_temp(&self) -> std::io::Result<std::path::PathBuf> {
-        let dir = std::env::temp_dir();
-        let filename = format!("spyc_pager_{}.txt", std::process::id());
+    /// Write the source content to a new `0600` file in `dir`, the session's
+    /// private spill folder, for editing.
+    pub fn write_edit_copy(&self, dir: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+        use std::io::Write as _;
+        let filename = format!("spyc_pager_{}.txt", uuid::Uuid::now_v7().simple());
         let path = dir.join(filename);
-        std::fs::write(&path, self.source_text() + "\n")?;
+        crate::fs::private::create_file(&path, rustix::fs::OFlags::EXCL)?
+            .write_all((self.source_text() + "\n").as_bytes())?;
         Ok(path)
     }
 

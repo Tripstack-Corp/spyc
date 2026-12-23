@@ -498,6 +498,39 @@ mod app_tests {
         });
     }
 
+    /// The user said no, and then a file that isn't theirs says yes in its
+    /// place: nothing opens, the next launch asks again, and the new answer is
+    /// the user's own file.
+    #[test]
+    fn an_answer_in_a_file_that_is_not_the_users_own_opens_nothing_and_asks_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut app = launch(tmp.path(), &[], &["cat"]);
+            press(&mut app, KeyCode::Char('n'));
+            assert_eq!(answer(tmp.path(), &["cat"]), Consent::Denied);
+
+            let file = tmp.path().join("tab_consent.json");
+            let yes = std::fs::read_to_string(&file)
+                .unwrap()
+                .replace("\"allow\":false", "\"allow\":true");
+            std::fs::remove_file(&file).unwrap();
+            std::fs::write(&file, &yes).unwrap();
+            assert_eq!(answer(tmp.path(), &["cat"]), Consent::Allowed);
+            let someone_else = rustix::process::getuid().as_raw() + 1;
+            crate::fs::private::owned_by(someone_else, &file);
+
+            let mut again = launch(tmp.path(), &[], &["cat"]);
+            assert!(opened(&again).is_empty(), "the declined tab opened");
+            assert!(asking(&again), "asked again");
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), yes, "left alone");
+
+            press(&mut again, KeyCode::Char('n'));
+            assert_eq!(answer(tmp.path(), &["cat"]), Consent::Denied);
+            let third = launch(tmp.path(), &[], &["cat"]);
+            assert!(!asking(&third) && opened(&third).is_empty());
+        });
+    }
+
     /// What the user is shown is what runs: every command draws in the pop-up,
     /// and a control character in one reaches the screen escaped, never raw.
     #[test]

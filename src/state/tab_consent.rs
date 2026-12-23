@@ -68,7 +68,7 @@ fn disk_path() -> Option<PathBuf> {
 
 fn load() -> HashMap<String, Record> {
     disk_path()
-        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|p| crate::fs::private::read_own_or_say(&p, "startup tabs").ok())
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default()
 }
@@ -78,7 +78,7 @@ fn save(map: &HashMap<String, Record>) {
         return;
     };
     if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+        let _ = crate::fs::private::make_dir(parent);
     }
     if let Ok(text) = serde_json::to_string(map) {
         let _ = crate::fs::write_atomic(&path, text.as_bytes());

@@ -97,18 +97,17 @@ pub fn process_context_path(launch_dir: &Path, project: ProjectId) -> PathBuf {
     ))
 }
 
-/// Write context atomically: write to a temp file in the same directory,
-/// then rename over the target. This prevents readers from seeing partial
-/// JSON.
+/// Write context atomically, as a `0600` file: a temp file in the same
+/// directory, renamed over the target, so a reader never sees partial JSON.
+/// The state root is made `0700` if missing; the launch folder, the fallback
+/// with no state root, is the user's own and is left as it is.
 pub fn write_context_file(path: &Path, ctx: &SpycContext) -> std::io::Result<()> {
     let json = serde_json::to_string_pretty(ctx).map_err(std::io::Error::other)?;
     let dir = path.parent().unwrap_or(Path::new("."));
-    std::fs::create_dir_all(dir)?;
-    // Named after its target, so two projects' writes never share one.
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, json.as_bytes())?;
-    std::fs::rename(&tmp, path)?;
-    Ok(())
+    if crate::state::state_root().is_some_and(|root| dir.starts_with(root)) {
+        crate::fs::private::make_dir(dir)?;
+    }
+    crate::fs::write_atomic(path, json.as_bytes())
 }
 
 /// Remove the context file (best-effort, called on quit).

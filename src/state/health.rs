@@ -163,7 +163,8 @@ fn check_paired_dir(
 
 /// Check marks.toml — warn if it exists but can't be parsed.
 fn check_marks(path: &Path, warnings: &mut Vec<String>) {
-    let Ok(text) = std::fs::read_to_string(path) else {
+    // A file that isn't the user's own reads as missing; its loader says so.
+    let Ok(text) = crate::fs::private::read_own_to_string(path) else {
         return; // missing is fine
     };
     if text.is_empty() {
@@ -186,7 +187,8 @@ fn check_sessions(dir: &Path, warnings: &mut Vec<String>) {
         if path.extension().and_then(|e| e.to_str()) != Some("json") {
             continue;
         }
-        let Ok(text) = std::fs::read_to_string(&path) else {
+        // A link or another user's file isn't read, so it is never deleted.
+        let Ok(text) = crate::fs::private::read_own_to_string(&path) else {
             continue;
         };
         if serde_json::from_str::<serde_json::Value>(&text).is_err() {
@@ -239,7 +241,7 @@ fn check_frecency(path: &Path, warnings: &mut Vec<String>) {
     if !path.exists() {
         return;
     }
-    if let Ok(text) = std::fs::read_to_string(path)
+    if let Ok(text) = crate::fs::private::read_own_to_string(path)
         && serde_json::from_str::<crate::state::frecency::Frecency>(&text).is_err()
     {
         warnings.push(format!("frecency: corrupt {}", path.display()));
@@ -249,7 +251,7 @@ fn check_frecency(path: &Path, warnings: &mut Vec<String>) {
 /// Validate `learned.json`: one that doesn't parse loads as empty, so the menu
 /// hints start over, and the user hears why.
 fn check_learned(path: &Path, warnings: &mut Vec<String>) {
-    if let Ok(text) = std::fs::read_to_string(path)
+    if let Ok(text) = crate::fs::private::read_own_to_string(path)
         && crate::state::Learned::parse(&text).is_err()
     {
         warnings.push(format!(
@@ -309,6 +311,19 @@ mod tests {
         assert_eq!(warnings.len(), 1, "got: {warnings:?}");
         // The heads-up has to land before the cascade, not after.
         const { assert!(WARN_ABOVE_BYTES < GRAVEYARD_CAP_BYTES) };
+    }
+
+    /// What isn't the user's own reads as absent, so there is nothing to warn of.
+    #[test]
+    fn another_users_broken_files_are_not_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        for name in ["marks.toml", "frecency.json", "learned.json"] {
+            std::fs::write(tmp.path().join(name), "{ not").unwrap();
+        }
+        assert_eq!(check(tmp.path()).warnings.len(), 3, "one's own are read");
+        let someone_else = rustix::process::getuid().as_raw() + 1;
+        let report = crate::fs::private::as_uid(someone_else, || check(tmp.path()));
+        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
     }
 
     #[test]

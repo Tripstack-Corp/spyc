@@ -45,6 +45,9 @@ use serde::{Deserialize, Serialize};
 /// a stray `R` on a build dir doesn't hide there for weeks.
 pub const GRAVEYARD_CAP_BYTES: u64 = 500 * 1024 * 1024;
 
+/// The tarball an entry is written through.
+type Tar = tar::Builder<zstd::stream::write::AutoFinishEncoder<'static, std::fs::File>>;
+
 /// What the entry held. Files and dirs share the same on-disk
 /// shape (a tarball with one or many entries); the kind drives the
 /// human-facing label (e.g. "file foo.txt" vs "dir src/ (12 files)").
@@ -136,10 +139,6 @@ impl Graveyard {
         display_name: &str,
         orig_path: PathBuf,
     ) -> std::io::Result<Entry> {
-        let dir = graveyard_dir()
-            .ok_or_else(|| std::io::Error::other("no $HOME / $XDG_STATE_HOME for graveyard"))?;
-        std::fs::create_dir_all(&dir)?;
-
         let md = std::fs::symlink_metadata(src)?;
         let kind = if md.file_type().is_symlink() {
             EntryKind::Symlink
@@ -148,6 +147,53 @@ impl Graveyard {
         } else {
             EntryKind::File
         };
+        // Single root inside the archive — the display name. On
+        // restore we untar into a destination dir and that name
+        // appears there (file or dir). For dirs we MUST use
+        // `append_dir_all` — `append_path_with_name` only writes
+        // the dir entry itself, not the contents.
+        let append = |builder: &mut Tar| match kind {
+            EntryKind::Dir => builder.append_dir_all(display_name, src),
+            EntryKind::File | EntryKind::Symlink => {
+                builder.append_path_with_name(src, display_name)
+            }
+        };
+        // Walk to count files + sum uncompressed bytes. Done
+        // separately from the tar pass so failures during the walk
+        // (permissions, races) don't leave a half-written archive.
+        let sizes = || match kind {
+            EntryKind::File | EntryKind::Symlink => (1, md.len()),
+            EntryKind::Dir => walk_size(src),
+        };
+        Self::write_with(display_name, orig_path, kind, append, sizes)
+    }
+
+    /// Like `write_entry_as`, for one plain file read from `file`, already
+    /// open: the inventory's stored copy, checked on that open.
+    pub fn write_file_entry(
+        mut file: std::fs::File,
+        display_name: &str,
+        orig_path: PathBuf,
+    ) -> std::io::Result<Entry> {
+        let len = file.metadata()?.len();
+        let append = |builder: &mut Tar| builder.append_file(display_name, &mut file);
+        Self::write_with(display_name, orig_path, EntryKind::File, append, || {
+            (1, len)
+        })
+    }
+
+    /// Writes a new entry: `append` puts its content in the tarball, and
+    /// `sizes` counts its files and bytes.
+    fn write_with(
+        display_name: &str,
+        orig_path: PathBuf,
+        kind: EntryKind,
+        append: impl FnOnce(&mut Tar) -> std::io::Result<()>,
+        sizes: impl FnOnce() -> (u64, u64),
+    ) -> std::io::Result<Entry> {
+        let dir = graveyard_dir()
+            .ok_or_else(|| std::io::Error::other("no $HOME / $XDG_STATE_HOME for graveyard"))?;
+        crate::fs::private::make_dir(&dir)?;
 
         let id = uuid::Uuid::now_v7().to_string();
         let tar_path = dir.join(format!("{id}.tar.zst"));
@@ -156,37 +202,20 @@ impl Graveyard {
         // Wrap an output file in zstd compressor in tar builder.
         // Default level (3) is a good speed/ratio balance for the
         // source-y files this typically holds.
-        let tar_file = std::fs::File::create(&tar_path)?;
+        let tar_file = crate::fs::private::create_file(&tar_path, rustix::fs::OFlags::EXCL)?;
         let zstd_writer = zstd::stream::write::Encoder::new(tar_file, 0)?.auto_finish();
         let mut builder = tar::Builder::new(zstd_writer);
         // Capture full metadata (mode, mtime, uid, gid). UID/GID
         // restore is best-effort and silently no-ops without root.
         builder.mode(tar::HeaderMode::Complete);
         builder.follow_symlinks(false);
-
-        // Single root inside the archive — the display name. On
-        // restore we untar into a destination dir and that name
-        // appears there (file or dir). For dirs we MUST use
-        // `append_dir_all` — `append_path_with_name` only writes
-        // the dir entry itself, not the contents.
-        match kind {
-            EntryKind::Dir => builder.append_dir_all(display_name, src)?,
-            EntryKind::File | EntryKind::Symlink => {
-                builder.append_path_with_name(src, display_name)?;
-            }
-        }
+        append(&mut builder)?;
         // Drop the builder to flush; the auto-finishing zstd writer
         // closes its frame.
         let zstd_writer = builder.into_inner()?;
         drop(zstd_writer);
 
-        // Walk to count files + sum uncompressed bytes. Done
-        // separately from the tar pass so failures during the walk
-        // (permissions, races) don't leave a half-written archive.
-        let (file_count, uncompressed_size) = match kind {
-            EntryKind::File | EntryKind::Symlink => (1, md.len()),
-            EntryKind::Dir => walk_size(src),
-        };
+        let (file_count, uncompressed_size) = sizes();
         let compressed_size = std::fs::metadata(&tar_path).map_or(0, |m| m.len());
 
         let entry = Entry {
@@ -211,12 +240,13 @@ impl Graveyard {
     /// Restore `entry`'s tarball into `dest_dir`. Refuses to
     /// overwrite existing files (`set_overwrite(false)`) — caller
     /// can flash a clear error and let the user pick a different
-    /// destination. Preserves mode bits and mtime.
+    /// destination. Preserves mode bits and mtime. A tarball that isn't
+    /// this user's own plain file is refused.
     pub fn restore(entry: &Entry, dest_dir: &Path) -> std::io::Result<()> {
         let dir = graveyard_dir()
             .ok_or_else(|| std::io::Error::other("no $HOME / $XDG_STATE_HOME for graveyard"))?;
         let tar_path = dir.join(format!("{}.tar.zst", entry.id));
-        let tar_file = std::fs::File::open(&tar_path)?;
+        let tar_file = open_copy(&tar_path)?;
         let zstd_reader = zstd::stream::read::Decoder::new(tar_file)?;
         let mut archive = tar::Archive::new(zstd_reader);
         archive.set_preserve_permissions(true);
@@ -232,13 +262,18 @@ impl Graveyard {
     /// by the cascade after the content has been handed to the
     /// system trash, and by the viewer's `dd`/`x` purge. Failures
     /// are swallowed (best-effort cleanup; the orphan path will
-    /// be cleared by the next health check).
+    /// be cleared by the next health check). An entry whose tarball isn't
+    /// this user's own plain file is left as it is, both files.
     pub fn delete_entry(entry: &Entry) {
         let Some(dir) = graveyard_dir() else {
             return;
         };
+        let tar_path = dir.join(format!("{}.tar.zst", entry.id));
+        if open_copy(&tar_path).is_err_and(|e| e.kind() != std::io::ErrorKind::NotFound) {
+            return;
+        }
         let _ = std::fs::remove_file(dir.join(format!("{}.json", entry.id)));
-        let _ = std::fs::remove_file(dir.join(format!("{}.tar.zst", entry.id)));
+        let _ = std::fs::remove_file(tar_path);
     }
 
     /// Push `entry` into the system trash by unpacking the tarball
@@ -249,7 +284,7 @@ impl Graveyard {
     /// On success, the spyc artifacts are removed. On failure, the
     /// entry stays put so the user can retry.
     pub fn cascade_entry_to_trash(entry: &Entry) -> std::io::Result<()> {
-        let temp = tempfile::tempdir()?;
+        let temp = trash_staging()?;
         Self::restore(entry, temp.path())?;
         // Hand each top-level path to the system trash. Usually
         // there's just one (the basename we tarred).
@@ -307,6 +342,12 @@ impl Graveyard {
         }
         (trashed, errors)
     }
+}
+
+/// The folder an entry is unpacked into on its way to the system trash,
+/// `0700`: it holds the deleted files.
+pub fn trash_staging() -> std::io::Result<tempfile::TempDir> {
+    crate::fs::private::temp_dir(".spyc-trash-")
 }
 
 /// Hand `paths` to the system trash.
@@ -396,19 +437,29 @@ fn read_entries(dir: &Path) -> Vec<Entry> {
         .filter_map(Result::ok)
         .filter(|e| e.path().extension().is_some_and(|ext| ext == "json"))
         .filter_map(|e| {
-            let text = std::fs::read_to_string(e.path()).ok()?;
+            // This user's own file only, and only an entry whose `id` is its
+            // file's stem, so every path built from it stays in `dir`.
+            let text = crate::fs::private::read_own_to_string(&e.path()).ok()?;
             let entry: Entry = serde_json::from_str(&text).ok()?;
-            // Drop entries whose tarball is missing — orphaned by a
+            if e.path().file_stem()? != entry.id.as_str() {
+                return None;
+            }
+            // Drop entries whose tarball isn't this user's own plain file,
+            // or is missing — orphaned by a
             // mid-write crash or a manual rm. The next health check
             // will clean these up; here we just don't surface them.
             let dir = e.path().parent()?.to_path_buf();
             let tar_path = dir.join(format!("{}.tar.zst", entry.id));
-            if !tar_path.exists() {
-                return None;
-            }
+            open_copy(&tar_path).ok()?;
             Some(entry)
         })
         .collect()
+}
+
+/// An entry's stored copy `<id>.tar.zst`, opened when it is this user's own
+/// plain file. Anything else is said on stderr and left as it is.
+fn open_copy(path: &Path) -> std::io::Result<std::fs::File> {
+    crate::fs::private::open_own_or_say(path, "graveyard")
 }
 
 fn walk_size(root: &Path) -> (u64, u64) {
@@ -609,6 +660,161 @@ mod tests {
             let g = Graveyard::load();
             assert!(g.entries.is_empty());
         });
+    }
+
+    /// A real `.tar.zst` holding one file, `name`.
+    fn real_tarball(name: &str) -> Vec<u8> {
+        let scratch = fresh_root();
+        crate::state::with_state_root(scratch.path(), || {
+            let src = scratch.path().join(name);
+            std::fs::write(&src, name).unwrap();
+            let entry = Graveyard::write_entry(&src).unwrap();
+            std::fs::read(
+                graveyard_dir()
+                    .unwrap()
+                    .join(format!("{}.tar.zst", entry.id)),
+            )
+            .unwrap()
+        })
+    }
+
+    /// Every file under `root`: its path and bytes.
+    fn files(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+        let mut out = Vec::new();
+        let mut dirs = vec![root.to_path_buf()];
+        while let Some(dir) = dirs.pop() {
+            for path in std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()) {
+                if path.is_dir() {
+                    dirs.push(path);
+                } else {
+                    out.push((path.clone(), std::fs::read(&path).unwrap()));
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// A planted entry whose `id` leads out of the graveyard, or isn't its
+    /// own file's name, is not listed, so a restore and its clean-up reach
+    /// nothing outside; a real entry still restores.
+    #[test]
+    fn a_planted_entrys_id_reaches_nothing_outside_the_graveyard() {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path().join("spyc");
+        let outside = tmp.path().join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("backup.tar.zst"), real_tarball("one.txt")).unwrap();
+        std::fs::write(outside.join("backup.json"), r#"{"user":"backup"}"#).unwrap();
+        std::fs::write(outside.join("x.tar.zst"), real_tarball("two.txt")).unwrap();
+        std::fs::write(outside.join("x.json"), r#"{"user":"x"}"#).unwrap();
+        let before = files(&outside);
+        let dest = tempdir().unwrap();
+        let three = real_tarball("three.txt");
+        crate::state::with_state_root(&root, || {
+            let real = tmp.path().join("real.txt");
+            std::fs::write(&real, "real").unwrap();
+            Graveyard::write_entry(&real).unwrap();
+            let dir = graveyard_dir().unwrap();
+            std::fs::write(dir.join("q3.tar.zst"), three).unwrap();
+            let plant = |stem: &str, id: &str| {
+                let entry = Entry {
+                    id: id.to_string(),
+                    orig_path: PathBuf::from("/p"),
+                    filename: "p".into(),
+                    kind: EntryKind::File,
+                    file_count: 1,
+                    uncompressed_size: 1,
+                    compressed_size: 1,
+                    timestamp: 1,
+                };
+                std::fs::write(
+                    dir.join(format!("{stem}.json")),
+                    serde_json::to_string(&entry).unwrap(),
+                )
+                .unwrap();
+                std::fs::write(dir.join(format!("{stem}.tar.zst")), b"").unwrap();
+            };
+            plant("p1", "../../outside/backup");
+            plant("p2", &outside.join("x").to_string_lossy());
+            plant("p3", "q3");
+
+            for entry in Graveyard::load().entries {
+                if Graveyard::restore(&entry, dest.path()).is_ok() {
+                    Graveyard::delete_entry(&entry);
+                }
+            }
+        });
+
+        assert_eq!(files(&outside), before);
+        assert_eq!(
+            files(dest.path()),
+            [(dest.path().join("real.txt"), b"real".to_vec())]
+        );
+        assert!(root.join("graveyard/q3.tar.zst").exists());
+    }
+
+    /// An entry whose stored copy, beside this user's own JSON, is another
+    /// user's, a link or not a plain file, as one swapped in under 2.4.0's
+    /// group-writable graveyard: it is not listed, restored or deleted, and
+    /// both its files are left as they are. This user's own entry still
+    /// restores with its mode. The cascade to the trash goes through the
+    /// same `restore` and `delete_entry`.
+    #[test]
+    fn an_entry_whose_stored_copy_isnt_this_users_own_plain_file_is_left_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempdir().unwrap();
+        let root = tmp.path().join("spyc");
+        let elsewhere = tmp.path().join("elsewhere.tar.zst");
+        std::fs::write(&elsewhere, real_tarball("linked.txt")).unwrap();
+        let swapped = real_tarball("swapped.txt");
+        let dest = tempdir().unwrap();
+        let someone_else = rustix::process::getuid().as_raw() + 1;
+        crate::state::with_state_root(&root, || {
+            let mut entries = Vec::new();
+            for name in ["own.sh", "theirs.txt", "link.txt", "folder.txt"] {
+                let src = tmp.path().join(name);
+                std::fs::write(&src, name).unwrap();
+                std::fs::set_permissions(&src, std::fs::Permissions::from_mode(0o755)).unwrap();
+                entries.push(Graveyard::write_entry(&src).unwrap());
+            }
+            let dir = graveyard_dir().unwrap();
+            let tar = |e: &Entry| dir.join(format!("{}.tar.zst", e.id));
+            for entry in &entries[1..] {
+                std::fs::remove_file(tar(entry)).unwrap();
+            }
+            std::fs::write(tar(&entries[1]), &swapped).unwrap();
+            crate::fs::private::owned_by(someone_else, &tar(&entries[1]));
+            std::os::unix::fs::symlink(&elsewhere, tar(&entries[2])).unwrap();
+            std::fs::create_dir(tar(&entries[3])).unwrap();
+            std::fs::write(tar(&entries[3]).join("inside"), "inside").unwrap();
+            let mut kept = files(&dir);
+            kept.retain(|(p, _)| !p.to_string_lossy().contains(&entries[0].id));
+
+            let listed: Vec<String> = Graveyard::load()
+                .entries
+                .into_iter()
+                .map(|e| e.filename)
+                .collect();
+            assert_eq!(listed, ["own.sh"], "only the entry whose copy is its own");
+            // As though listed before the swap: `P`, then its clean-up.
+            for entry in &entries {
+                let restored = Graveyard::restore(entry, dest.path());
+                assert_eq!(restored.is_ok(), entry.id == entries[0].id, "{entry:?}");
+                Graveyard::delete_entry(entry);
+            }
+            assert_eq!(files(&dir), kept, "left as they were");
+        });
+        assert_eq!(
+            files(dest.path()),
+            [(dest.path().join("own.sh"), b"own.sh".to_vec())],
+            "only this user's own entry is restored"
+        );
+        let mode = std::fs::metadata(dest.path().join("own.sh"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o755, "with its mode");
     }
 
     // ── the system-trash seam ─────────────────────────────────────

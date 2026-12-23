@@ -18,7 +18,7 @@ fn disk_path() -> Option<PathBuf> {
 #[must_use]
 pub fn declined(fingerprint: &str) -> bool {
     disk_path()
-        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|p| crate::fs::private::read_own_or_say(&p, "skill").ok())
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
         .and_then(|v| {
             v.get("declined_fingerprint")
@@ -35,7 +35,7 @@ pub fn decline(fingerprint: &str) {
         return;
     };
     if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+        let _ = crate::fs::private::make_dir(parent);
     }
     let body = serde_json::json!({ "declined_fingerprint": fingerprint });
     if let Ok(text) = serde_json::to_string(&body) {

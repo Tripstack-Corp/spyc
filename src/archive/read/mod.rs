@@ -147,7 +147,7 @@ pub fn stream_mount(
         ArchiveFormat::TarZst => Box::new(zstd::stream::read::Decoder::new(BufReader::new(file))?),
         _ => bail!("{} is not a streamed format", format.label()),
     };
-    std::fs::create_dir_all(staging_root)
+    crate::fs::private::make_dir(staging_root)
         .with_context(|| format!("creating staging dir {}", staging_root.display()))?;
 
     let mut builder = IndexBuilder::new(cap);
@@ -293,7 +293,7 @@ fn write_member<R: Read>(
     };
     match draft.kind {
         ArchiveEntryKind::Dir => {
-            std::fs::create_dir_all(&dest)
+            crate::fs::private::make_dir(&dest)
                 .with_context(|| format!("creating {}", dest.display()))?;
         }
         ArchiveEntryKind::Symlink => {
@@ -310,8 +310,8 @@ fn write_member<R: Read>(
         }
         ArchiveEntryKind::File => {
             create_parent(&dest)?;
-            let mut out =
-                File::create(&dest).with_context(|| format!("writing {}", dest.display()))?;
+            let mut out = crate::fs::private::create_file(&dest, rustix::fs::OFlags::TRUNC)
+                .with_context(|| format!("writing {}", dest.display()))?;
             // One byte past the allowance: enough for the caller to see the
             // budget was exceeded, without copying the rest of a bomb to find out.
             let wrote = std::io::copy(&mut entry.take(allowance.saturating_add(1)), &mut out)
@@ -336,7 +336,8 @@ pub fn materialize(archive: &Path, entry: &IndexEntry, staging_root: &Path) -> R
         return Ok(dest);
     }
     if entry.kind == ArchiveEntryKind::Dir {
-        std::fs::create_dir_all(&dest).with_context(|| format!("creating {}", dest.display()))?;
+        crate::fs::private::make_dir(&dest)
+            .with_context(|| format!("creating {}", dest.display()))?;
         return Ok(dest);
     }
     if !entry.readable {
@@ -541,7 +542,7 @@ fn contained_dest(staging_root: &Path, inner: impl AsRef<Path>) -> Result<PathBu
     // container nothing has created it yet — the old code brought it into being
     // as a side effect of `create_parent`. Creating it here keeps that, and it is
     // the one directory in the walk we know is ours rather than the archive's.
-    std::fs::create_dir_all(staging_root)
+    crate::fs::private::make_dir(staging_root)
         .with_context(|| format!("creating staging dir {}", staging_root.display()))?;
     let root = std::fs::canonicalize(staging_root)
         .with_context(|| format!("resolving staging root {}", staging_root.display()))?;
@@ -693,7 +694,7 @@ fn link_target_contained(staging_root: &Path, dest: &Path, target: &str) -> bool
 
 fn create_parent(dest: &Path) -> Result<()> {
     if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent)
+        crate::fs::private::make_dir(parent)
             .with_context(|| format!("creating {}", parent.display()))?;
     }
     Ok(())

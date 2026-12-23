@@ -357,6 +357,12 @@ pub fn run() -> Result<()> {
     // Disable the embedded Lua engine if requested (no worker thread spawned).
     lua::set_enabled(!cli.no_lua);
 
+    // Before anything is written: a state root that is a link or another
+    // user's stops spyc, its hooks and its MCP bridge included.
+    if let Some(root) = state::state_root() {
+        fs::private::check_state_root(&root)?;
+    }
+
     if let Some(done) = run_setup_command(&cli) {
         return done;
     }
@@ -415,6 +421,10 @@ pub fn run() -> Result<()> {
     // on rebase. No-op when not in a git repo or already configured.
     if let Ok(cwd) = std::env::current_dir() {
         let _ = merge_driver::ensure_installed(&cwd);
+    }
+    // An older spyc left its state folders `0755` and some files `0644`.
+    if let Some(root) = state::state_root() {
+        fs::private::tighten_state_dirs(&root);
     }
     if let Some(p) = debug_log::init(cli.debug) {
         eprintln!("spyc: debug log → {p}");

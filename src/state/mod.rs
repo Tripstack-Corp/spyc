@@ -119,16 +119,9 @@ pub fn state_file_path(name: &str) -> Option<PathBuf> {
 /// replaces it (one-shot dumps).
 #[cfg(unix)]
 fn open_state_file(name: &str, write: rustix::fs::OFlags) -> Option<std::fs::File> {
-    use rustix::fs::{Mode, OFlags};
     let dir = state_root()?;
-    std::fs::create_dir_all(&dir).ok()?;
-    let fd = rustix::fs::open(
-        dir.join(name),
-        OFlags::CREATE | OFlags::WRONLY | OFlags::NOFOLLOW | write,
-        Mode::RUSR | Mode::WUSR, // 0600 (applied only when CREATE makes the file)
-    )
-    .ok()?;
-    Some(std::fs::File::from(fd))
+    crate::fs::private::make_dir(&dir).ok()?;
+    crate::fs::private::create_file(&dir.join(name), write).ok()
 }
 
 #[cfg(unix)]
@@ -529,6 +522,12 @@ pub fn with_config_root<R>(root: &std::path::Path, body: impl FnOnce() -> R) -> 
 pub fn config_root_override() -> Option<PathBuf> {
     CONFIG_ROOT_OVERRIDE.with(|c| c.borrow().clone())
 }
+
+#[cfg(test)]
+mod private_state_guard;
+
+#[cfg(test)]
+mod own_files_tests;
 
 #[cfg(test)]
 mod state_writes_are_atomic {

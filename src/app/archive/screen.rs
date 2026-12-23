@@ -121,7 +121,7 @@ impl App {
                     return None;
                 }
                 for dir in self.staged_dirs(&changes) {
-                    if let Err(e) = std::fs::create_dir_all(&dir) {
+                    if let Err(e) = crate::fs::private::make_dir(&dir) {
                         self.state
                             .flash_error(format!("archive: staging {}: {e:#}", dir.display()));
                         return None;

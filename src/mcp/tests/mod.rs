@@ -19,6 +19,7 @@ use super::*;
 mod attribution;
 mod coexistence;
 mod git_diff_base;
+mod private_context;
 mod slow_replies;
 mod status_events;
 

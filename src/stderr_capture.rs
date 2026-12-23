@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
 
-use rustix::fs::{Mode, OFlags};
+use rustix::fs::OFlags;
 
 /// The run's log, and the stderr spyc started with.
 struct Redirect {
@@ -44,18 +44,7 @@ fn start_in(dir: &Path) -> io::Result<PathBuf> {
     if let Some(redirect) = REDIRECT.get() {
         return Ok(redirect.path.clone());
     }
-    std::fs::create_dir_all(dir)?;
-    let path = dir.join(format!("{}.log", std::process::id()));
-    let log = rustix::fs::open(
-        &path,
-        OFlags::CREATE
-            | OFlags::WRONLY
-            | OFlags::APPEND
-            | OFlags::TRUNC
-            | OFlags::NOFOLLOW
-            | OFlags::CLOEXEC,
-        Mode::RUSR | Mode::WUSR,
-    )?;
+    let (log, path) = open_log(dir)?;
     let original = io::stderr().as_fd().try_clone_to_owned()?;
     rustix::stdio::dup2_stderr(&log)?;
     Ok(REDIRECT
@@ -66,6 +55,14 @@ fn start_in(dir: &Path) -> io::Result<PathBuf> {
         })
         .path
         .clone())
+}
+
+/// This run's log in `dir`, made empty, and its path.
+pub fn open_log(dir: &Path) -> io::Result<(OwnedFd, PathBuf)> {
+    crate::fs::private::make_dir(dir)?;
+    let path = dir.join(format!("{}.log", std::process::id()));
+    let log = crate::fs::private::create_file(&path, OFlags::APPEND | OFlags::TRUNC)?;
+    Ok((OwnedFd::from(log), path))
 }
 
 /// Hand fd 2 back to the stderr spyc started with, for a child taking the
