@@ -323,12 +323,12 @@ impl App {
     pub(in crate::app) fn build_manifest(&mut self) -> Manifest {
         self.finish_autosave();
         // Stable per-process session id (see `AppState::session_id`) so every
-        // save overwrites one `<id>.json`; fresh-millis fallback only if it was
+        // save overwrites one `<id>.json`; a fresh one only if it was
         // somehow never assigned.
         let id = self
             .state
             .session_id
-            .unwrap_or_else(|| (crate::sysinfo::epoch_nanos() / 1_000_000) as u64);
+            .unwrap_or_else(crate::state::sessions::new_id);
         debug_assert!(
             !self.state.in_background,
             "a save starts in the user's project"

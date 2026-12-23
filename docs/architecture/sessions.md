@@ -640,17 +640,19 @@ binaries, `tests/handover_faults/held_sync.rs`.
 <!-- SPYC-TRAP: session-prune-by-last-save -->
 ## Session pruning ranks by last save, not by id
 
-Each session lives in `<id>.json`, where the id is the session's creation time
-in epoch millis, and `save_session` prunes the directory back to
-`MAX_SESSIONS`. A restore that adopts the file keeps the id so later saves
-overwrite one file (a copy keeps its own; see the partial-restore trap). The
-filename therefore says nothing about recency: a session restored every day has
-the lowest name in the directory while being the one saved most recently.
-Ranking the prune by name deleted that file in the same call that wrote it,
-whenever the directory already held `MAX_SESSIONS` newer-named files. Nothing
-reported it, and the quit summary still said "session saved". `prune_sparing`
-ranks by file write time instead, and never selects the file the current save
-just wrote, whatever its timestamp says.
+Each session lives in `<id>.json`, and `save_session` prunes the directory back
+to `MAX_SESSIONS`. A new session's id is a random number (`sessions::new_id`):
+2.x and early 3.0 builds took the clock's milliseconds, and two spycs started in
+one millisecond then saved over each other's file (#2488). Their files keep
+their ids. A restore that adopts the file keeps the id so later saves overwrite
+one file (a copy keeps its own; see the partial-restore trap). The filename
+therefore says nothing about recency: among the older ids, a session restored
+every day has the lowest name in the directory while being the one saved most
+recently. Ranking the prune by name deleted that file in the same call that
+wrote it, whenever the directory already held `MAX_SESSIONS` newer-named files.
+Nothing reported it, and the quit summary still said "session saved".
+`prune_sparing` ranks by file write time instead, and never selects the file the
+current save just wrote, whatever its timestamp says.
 
 Nor does it select a file whose spyc still runs (`another_spyc_runs`, on the
 file's `pid` and `process_started` read on their own, so a form this build

@@ -17,7 +17,7 @@ All persistent state lives under XDG paths (`$XDG_STATE_HOME` or
   (one entry per line).
 - `frecency.json` — directory frecency scores for the `J` jump.
 - `pager_positions.json` — persisted pager scroll offsets (LRU).
-- `sessions/<epoch-ms>.json` — recovery manifests, written at quit and by the
+- `sessions/<id>.json` — recovery manifests, written at quit and by the
   debounced autosave: one per spyc process, holding every open project's
   columns (column `a`'s directory included), split, pane and tabs, plus the
   writer's pid and start time (#99). A file without a `version` is a version 1

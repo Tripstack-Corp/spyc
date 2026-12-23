@@ -2644,5 +2644,49 @@ fn a_session_jar_killed_while_its_spyc_waits_starts_nothing_twice() {
     drop(held);
 }
 
+/// #2488: spycs started at one moment, as by a terminal that restores its
+/// windows, each save their session in a file of its own. Each is held just
+/// before it builds its state, and all are let go together.
+#[test]
+fn spycs_started_together_each_save_a_session_of_their_own() {
+    const TOGETHER: usize = 8;
+    let dirs = Dirs::new();
+    std::fs::write(
+        dirs.home.join(".spycrc.toml"),
+        "[pane]\njars = false\ntabs = [\"cat\"]\n",
+    )
+    .unwrap();
+    let (mut spycs, gates): (Vec<_>, Vec<_>) = (0..TOGETHER)
+        .map(|n| {
+            let pause = dirs.root.path().join(format!("pause-{n}"));
+            std::fs::create_dir(&pause).unwrap();
+            let fifo = pause.join("app.new");
+            let made = Command::new("mkfifo").arg(&fifo).fork_status().unwrap();
+            assert!(made.success(), "mkfifo");
+            let spyc = Attached::start_env(
+                &dirs,
+                &[],
+                &[
+                    ("SPYC_PAUSE", Path::new("app.new")),
+                    ("SPYC_PAUSE_DIR", &pause),
+                ],
+            );
+            (spyc, held_at(fifo))
+        })
+        .unzip();
+    let mut pids: Vec<_> = (spycs.iter())
+        .map(|s| s.child.process_id().map(i64::from))
+        .collect();
+    drop(gates);
+    for spyc in &mut spycs {
+        spyc.wait_drawn(&dirs.mark());
+        spyc.quit_spyc();
+    }
+    let mut saved = saved_sessions::saved_pids(&dirs.state);
+    saved.sort_unstable();
+    pids.sort_unstable();
+    assert_eq!(saved, pids, "a spyc's session is in no saved file");
+}
+
 #[path = "session_jar/stalled.rs"]
 mod stalled;
