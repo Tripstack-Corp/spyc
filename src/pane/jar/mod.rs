@@ -803,7 +803,7 @@ fn take_back_or_look(
             take::Back::Gone => {}
         }
     }
-    if spec.retake {
+    if spec.retake || spec.only_back {
         return Err(no_jar_to_take(spec));
     }
     find_ended(spec, earlier)?;

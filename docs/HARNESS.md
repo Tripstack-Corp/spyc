@@ -326,13 +326,23 @@ conversation started inside a shell isn't the shell's to resume.
 | **agy** | baked into the spawn command — `--conversation <uuid>` for the conversation pinned to the tab: the one its status hook reported, or the one a `--conversation` launch named. With no pin, or a conversation agy never wrote, the tab restores as a fresh `agy`: `--continue` would resume the workspace's newest conversation, which another tab may own. |
 | **zot** | `--continue`. spyc doesn't capture a specific session path yet, so restore always continues the most recent. |
 
+A claude, agy or zot tab whose command gives it a prompt or runs it once, with
+no conversation spyc knows to be its own, isn't started: `^a R` starts it
+([restoring a session](features/projects.md)). A claude or agy tab that goes
+back to its own conversation, by a restore or `^a R`, is started without the
+prompt its command gave. What each agent's options take is listed in
+`src/agent/options.rs`, from the agent's own help: a word after an option that
+isn't there may be a prompt, so it holds the tab.
+
 Codex's launch home is captured after the pane shell loads its rc, including
 inherited and runtime `:setenv` values. Explicit per-pane home overrides are
 reapplied after rc loading. `CODEX_HOME` selects it, with
 `$HOME/.codex` as the default. Save/restore, restart and fork retain that home
 instead of reading the current spyc environment. Older saves without a home
-inherit the new launch environment. A new save made before its home was captured
-keeps that tab unopened on restore and explains why; fork and restart also wait
+inherit the new launch environment. A tab saved before its home was captured
+is taken back while its jar runs, and spyc then reads the home from the running
+codex; once that jar has gone the tab stays unopened and says why. Fork and
+restart also wait
 for a known home. Rollout readers use an exact pinned or explicit resume id; a missing session tree or rollout produces a diagnostic and
 returns to the live pane. Spawn-ordered discovery claims within each home;
 simultaneous same-cwd launches and ambiguous unnamed resumes wait for explicit
@@ -409,7 +419,8 @@ and recognized interactive options. Shell operators, substitutions, wrappers,
 unknown options, repeated singleton options, initial prompts and initial image
 inputs require a manual reopen rather than a guessed launch or replayed input.
 A refused fork opens nothing. Restore preflights every tab and opens supported
-tabs while keeping refused or unspawned entries saved verbatim. The selected
+tabs while keeping refused or unspawned entries saved verbatim. A refused tab
+whose jar still runs is taken back from it, and nothing is started. The selected
 tab follows its saved identity; if it cannot open, the next supported tab is
 selected, falling back to the previous one. Session info (`Space s` from the
 file list, `^a Space s` from a pane) lists unopened tabs and their reasons.

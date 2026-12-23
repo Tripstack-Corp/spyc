@@ -93,14 +93,14 @@ impl App {
                     info.launched_agent().kind() != info.agent().kind(),
                     info.claim_owner.clone(),
                     info.built_by_spyc,
-                    info.copy_of.is_some(),
+                    info.held(),
                 )
             })
         else {
             return;
         };
-        // A tab a copy held starts only by `^a R` (#1848), and reads the hooks
-        // when it does.
+        // A tab a restore held starts only by `^a R` (#1848, #2478), and reads
+        // the hooks when it does.
         if kind != crate::state::sessions::AgentKind::Claude || held {
             return;
         }

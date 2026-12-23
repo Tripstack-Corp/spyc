@@ -8,6 +8,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use super::{Closes, Pane};
 
+mod agent;
 mod given;
 mod label;
 mod program_status;
@@ -220,6 +221,9 @@ pub struct TabInfo {
     pub carried_live: Option<crate::state::sessions::SavedLive>,
     /// A tab a copy left unstarted (#1848): where its program may still run.
     pub copy_of: Option<String>,
+    /// A restore left this tab unstarted, so its command's prompt isn't sent
+    /// again (#2478). Never saved: its record says as much.
+    pub held_for_its_prompt: bool,
     /// spyc built this tab's command itself (#1848): `Action::ResumePane`'s,
     /// or what a restart, fork or restore carries from such a tab.
     pub built_by_spyc: bool,
@@ -400,28 +404,6 @@ impl TabInfo {
         }))
     }
 
-    /// The agent this tab runs now: the one detected in a shell tab's
-    /// foreground, else the one its launch command names. Every question about
-    /// an existing tab's agent (its dot, reports, resume, transcript, paste and
-    /// scroll keys) asks here. A command about to be spawned has no tab yet and
-    /// goes to `agent::detect` directly.
-    pub fn agent(&self) -> &'static dyn crate::agent::AgentProfile {
-        match self.running {
-            Some(running) if !running.backgrounded => crate::agent::profile_for(running.kind),
-            _ => self.launched_agent(),
-        }
-    }
-
-    /// The agent the tab was launched as: its `agent_hint`, else the one its
-    /// command names. What restore and restart bring back, so a shell tab
-    /// running an agent is saved as its shell.
-    pub fn launched_agent(&self) -> &'static dyn crate::agent::AgentProfile {
-        self.agent_hint.map_or_else(
-            || crate::agent::detect(&self.command),
-            crate::agent::profile_for,
-        )
-    }
-
     /// Label the tab `label`, as given: the label is data other code
     /// compares, so it is cleaned only where it is shown ([`Self::shown_label`]).
     pub fn relabel(&mut self, label: &str) {
@@ -432,14 +414,6 @@ impl TabInfo {
     /// ([`shown_label`]).
     pub fn shown_label(&self) -> String {
         self.label.shown()
-    }
-
-    /// Whether the tab's command wraps its agent: a hint the command doesn't
-    /// name itself (`npx @openai/codex` as codex). spyc adds nothing to such a
-    /// command: no resume or fork flags, no `--no-daemon`.
-    pub fn wraps_agent(&self) -> bool {
-        self.agent_hint
-            .is_some_and(|kind| crate::agent::detect(&self.command).kind() != kind)
     }
 
     /// When the tab's agent started, in epoch seconds: a shell tab's detected
@@ -488,6 +462,7 @@ impl TabInfo {
             pending_resume_send: None,
             carried_live: None,
             copy_of: None,
+            held_for_its_prompt: false,
             built_by_spyc: false,
             start_env: StartEnv::Project,
             anim_phase_offset,

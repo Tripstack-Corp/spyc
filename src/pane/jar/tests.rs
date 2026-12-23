@@ -692,6 +692,23 @@ pub(super) fn spawn_in(place: &Place, command: &str, cwd: &Path) -> anyhow::Resu
     spawn_named(place, "0123456789abcdef", command, cwd)
 }
 
+/// A first start of the tab `name`, its jar in `place`.
+fn new_spec(place: &Place, name: &str) -> Spec {
+    Spec {
+        place: place.clone(),
+        name: name.into(),
+        adopt: None,
+        adopt_process: None,
+        retake: false,
+        only_back: false,
+        after_quit: None,
+        replay_from: None,
+        exit_linger: None,
+        watch: None,
+        info: Vec::new(),
+    }
+}
+
 /// [`spawn_in`], for the tab `name`.
 fn spawn_named(place: &Place, name: &str, command: &str, cwd: &Path) -> anyhow::Result<PtyHost> {
     PtyHost::spawn(crate::pane::pty_host::PtySpec {
@@ -707,18 +724,7 @@ fn spawn_named(place: &Place, name: &str, command: &str, cwd: &Path) -> anyhow::
         debug_dump: false,
         exec_replace: false,
         capture_launch_env: false,
-        jar: Some(Spec {
-            place: place.clone(),
-            name: name.into(),
-            adopt: None,
-            adopt_process: None,
-            retake: false,
-            after_quit: None,
-            replay_from: None,
-            exit_linger: None,
-            watch: None,
-            info: Vec::new(),
-        }),
+        jar: Some(new_spec(place, name)),
         record: None,
         record_process: None,
         earlier: crate::pane::earlier::Earlier::None,
@@ -1207,18 +1213,7 @@ fn a_quiet_pane_leaves_both_snapshots_in_its_jar() {
             cwd: dir.path(),
             context_path: &dir.path().join("context"),
             extra_env: &[],
-            jar: Some(Spec {
-                place: place.clone(),
-                name: "0123456789abcdef".into(),
-                adopt: None,
-                adopt_process: None,
-                retake: false,
-                after_quit: None,
-                replay_from: None,
-                exit_linger: None,
-                watch: None,
-                info: Vec::new(),
-            }),
+            jar: Some(new_spec(&place, "0123456789abcdef")),
             record: None,
             record_process: None,
             earlier: crate::pane::earlier::Earlier::None,
@@ -1349,16 +1344,8 @@ fn pane_in(place: &Place, command: &str, cwd: &Path, adopt: Option<PathBuf>) -> 
             context_path: &cwd.join("context"),
             extra_env: &[],
             jar: Some(Spec {
-                place: place.clone(),
-                name: TAB.into(),
                 adopt,
-                adopt_process: None,
-                retake: false,
-                after_quit: None,
-                replay_from: None,
-                exit_linger: None,
-                watch: None,
-                info: Vec::new(),
+                ..new_spec(place, TAB)
             }),
             record: None,
             record_process: None,

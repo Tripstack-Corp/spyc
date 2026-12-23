@@ -244,6 +244,50 @@ fn a_part_restore_takes_its_tabs_out_of_the_record() {
     assert_eq!(labels_left_in_the_record(false, true), ["unjarred", "left"]);
 }
 
+/// A tab the restore held for its prompt, its jar gone (#2478), is the
+/// restoring spyc's too: left in the record, the next restore of what this one
+/// left would open it a second time, beside it or beside what `^a R` made of it.
+#[test]
+fn a_part_restore_takes_a_tab_it_held_out_of_the_record() {
+    in_a_home(|dir| {
+        let held = crate::state::sessions::SavedTab {
+            label: "held".into(),
+            agent_kind: crate::state::sessions::AgentKind::Claude,
+            program_state: crate::state::sessions::SavedProgramState::Ended,
+            ..elsewhere::tab(
+                "claude 'fix the tests'",
+                crate_root(),
+                "held-pane",
+                &dir.join("held.sock"),
+            )
+        };
+        let path = elsewhere::save_here(1, "LEFT_FOR_LATER", crate_root(), vec![held]);
+        add_a_project_away(&path, &dir.join("away"));
+        edit_json(&path, |json| {
+            json["projects"][1]["tabs"][0]["label"] = "left".into();
+            json["projects"][1]["tabs"][0]["pane_id"] = "left-pane".into();
+            json["projects"][1]["tabs"][0]["jar_socket"] =
+                dir.join("left.sock").display().to_string().into();
+        });
+        let labels = |id| -> Vec<String> {
+            let all = crate::state::sessions::load_manifests();
+            let session = all.iter().find(|m| m.id == id).expect("it is saved");
+            let tabs = session.projects.iter().flat_map(|p| &p.tabs);
+            tabs.map(|t| t.label.clone()).collect()
+        };
+        let session = (crate::state::sessions::load_manifests().into_iter())
+            .find(|m| m.id == 1)
+            .expect("premise: `-r` reads the session");
+        let mut app = App::test_app(dir.to_path_buf());
+        app.state.session_id = Some(COPY);
+        let _ = app.restore_session(&session);
+        let tab = super::super::jar_start::tabs(&mut app).active_info();
+        assert!(tab.held_for_its_prompt, "premise: the tab is held");
+        assert_eq!(labels(COPY), ["held"], "the restoring spyc's own record");
+        assert_eq!(labels(1), ["left"], "the record it came from");
+    });
+}
+
 /// A tab whose jar had gone, started again with no jar (`[pane] jars =
 /// false`), is the restoring spyc's as well: its id says so.
 #[test]

@@ -48,6 +48,7 @@ mod codex;
 mod held;
 mod in_flight;
 mod left;
+mod still_there;
 mod store_wait;
 mod taking;
 mod unseen;
@@ -90,6 +91,9 @@ pub(super) enum Record<'a> {
     None,
     /// A restored tab, whose saved jar is taken back while it runs.
     Restoring(&'a SavedTab),
+    /// A restored tab whose program is only taken back from its saved jar,
+    /// never started in its place (`session_restore::unsent`).
+    TakingBack(&'a SavedTab),
     /// A tab for a jar no spyc owned, taken back from the pop-up that offers
     /// it: a program that ended there, killed or not, is shown at its end
     /// (#2131), never taken for one a quit ended.
@@ -109,7 +113,9 @@ impl<'a> Record<'a> {
     pub(super) fn socket(self) -> Option<&'a Path> {
         match self {
             Self::None | Self::Lost(..) => None,
-            Self::Restoring(saved) | Self::Orphan(saved) => saved.jar_socket.as_deref(),
+            Self::Restoring(saved) | Self::TakingBack(saved) | Self::Orphan(saved) => {
+                saved.jar_socket.as_deref()
+            }
             Self::Replacing(socket, _) => Some(socket),
         }
     }
@@ -131,14 +137,16 @@ impl<'a> Record<'a> {
     pub(super) const fn process(self) -> Option<jar::JarProcess> {
         match self {
             Self::None | Self::Lost(..) => None,
-            Self::Restoring(saved) | Self::Orphan(saved) => saved.jar_process,
+            Self::Restoring(saved) | Self::TakingBack(saved) | Self::Orphan(saved) => {
+                saved.jar_process
+            }
             Self::Replacing(_, process) => process,
         }
     }
 
     pub(super) const fn restoring(self) -> Option<&'a SavedTab> {
         match self {
-            Self::Restoring(saved) | Self::Orphan(saved) => Some(saved),
+            Self::Restoring(saved) | Self::TakingBack(saved) | Self::Orphan(saved) => Some(saved),
             Self::None | Self::Replacing(..) | Self::Lost(..) => None,
         }
     }
@@ -147,7 +155,7 @@ impl<'a> Record<'a> {
     const fn told(self) -> bool {
         use crate::state::sessions::SavedProgramState as State;
         match self {
-            Self::Restoring(saved) | Self::Orphan(saved) => {
+            Self::Restoring(saved) | Self::TakingBack(saved) | Self::Orphan(saved) => {
                 matches!(saved.program_state, State::ToldToEnd | State::StartingTold)
             }
             Self::Lost(_, facts) => facts.told_to_end,
@@ -318,9 +326,15 @@ fn jar_spec(
     let spec = match taking {
         Taking::Start {
             restoring,
+            back_only,
             after_quit,
             ..
-        } => jar::spec_for(place()?, tab, restoring.as_deref())?.after_a_quit(*after_quit),
+        } => {
+            let mut spec =
+                jar::spec_for(place()?, tab, restoring.as_deref())?.after_a_quit(*after_quit);
+            spec.only_back = *back_only;
+            spec
+        }
         Taking::Native(..) => return Ok(None),
         Taking::Retake(socket, process) => {
             jar::spec_for(place()?, tab, None)?.retaking(socket.clone(), *process)
@@ -373,7 +387,11 @@ impl App {
             .or_else(|| match record {
                 // The replaced tab's own connection holds its program (#1825).
                 Record::Replacing(socket, _) => self.own_link_to(socket).map(|_| socket),
-                Record::None | Record::Restoring(_) | Record::Orphan(_) | Record::Lost(..) => None,
+                Record::None
+                | Record::Restoring(_)
+                | Record::TakingBack(_)
+                | Record::Orphan(_)
+                | Record::Lost(..) => None,
             })
             .map(Path::to_path_buf);
         // #1582: a restored tab whose jar has gone while what its program
@@ -397,6 +415,11 @@ impl App {
                 owned.earlier = owned.kept;
             }
         }
+        // Without a jar to ask, there is no program to take back.
+        anyhow::ensure!(
+            jarred || held.is_some() || !matches!(record, Record::TakingBack(_)),
+            "its jar has gone, so nothing was started"
+        );
         let taking = match (jarred, held, record) {
             (false, None, _) => {
                 if let Record::Lost(socket, facts) = record {
@@ -430,7 +453,11 @@ impl App {
             (
                 false,
                 Some(socket),
-                Record::Restoring(_) | Record::Orphan(_) | Record::None | Record::Lost(..),
+                Record::Restoring(_)
+                | Record::TakingBack(_)
+                | Record::Orphan(_)
+                | Record::None
+                | Record::Lost(..),
             ) => {
                 let why = self.left_in_its_jar(jars, &socket, record.told());
                 let left = jar::detached(&socket, &why, size).or_process(record.process());
@@ -446,6 +473,7 @@ impl App {
                 let replacing = held.filter(|_| matches!(record, Record::Replacing(..)));
                 Taking::Start {
                     restoring: record.restoring().cloned().map(Box::new),
+                    back_only: matches!(record, Record::TakingBack(_)),
                     after_quit: matches!(record, Record::Restoring(_)).then_some(launch.earlier),
                     own: replacing.as_deref().and_then(|s| self.own_link_to(s)),
                     replacing,
@@ -964,6 +992,7 @@ mod tests {
         let gone = crate::pane::jar::test_dir::gone_jar();
         let taking = super::Taking::Start {
             restoring: None,
+            back_only: false,
             replacing: None,
             replacing_process: Some(gone),
             own: None,

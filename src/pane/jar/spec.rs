@@ -31,6 +31,7 @@ fn spec_in(place: Place, tab: &str, restoring: Option<&crate::state::sessions::S
         adopt: None,
         adopt_process: None,
         retake: false,
+        only_back: false,
         after_quit: None,
         replay_from: None,
         exit_linger: None,
@@ -75,6 +76,9 @@ pub struct Spec {
     /// A live tab's whose jar ended its lease: its jar is taken back, or the
     /// tab ends, its program never started afresh.
     pub retake: bool,
+    /// A restored tab whose program a restore never starts again: with its jar
+    /// gone, the start fails. It waits for its jar as any restored tab does.
+    pub only_back: bool,
     /// A session's restore: a jar it finds whose program a quit's signal
     /// ended goes, and the tab starts again (#2480), once what the program its
     /// save names, this one, left has ended too. Any other take-back, such as

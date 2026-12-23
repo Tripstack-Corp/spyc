@@ -31,6 +31,7 @@ pub mod codex_records;
 pub mod codex_recovery;
 pub mod detect_rules;
 pub mod metrics;
+mod options;
 pub mod resume;
 pub mod status_hook;
 pub mod tail;
@@ -234,7 +235,7 @@ pub trait AgentProfile: Sync {
     /// session still running here holds its tab. Default: any word that
     /// isn't an option ([`codex_command::gives_a_prompt`]).
     fn gives_a_prompt(&self, cmd: &str) -> bool {
-        codex_command::gives_a_prompt(cmd, |_| None)
+        codex_command::gives_a_prompt(cmd)
     }
 
     /// FORK: how `^a F` branches this agent's conversation. Default: it can't.
@@ -780,12 +781,7 @@ impl AgentProfile for AgyProfile {
         }
     }
     fn gives_a_prompt(&self, cmd: &str) -> bool {
-        use codex_command::Takes;
-        codex_command::gives_a_prompt(cmd, |option| match option {
-            "-p" | "--print" => Some(Takes::OneShot),
-            "-m" | "--mode" | "--model" | "--conversation" => Some(Takes::Value),
-            _ => None,
-        })
+        resume::gives_a_prompt(cmd, &options::AGY)
     }
     fn resolve_short_id(
         &self,
@@ -861,34 +857,6 @@ impl AgentProfile for AgyProfile {
     }
 }
 
-/// Strip zot's resume flags so a saved baseline restores cleanly:
-/// `-c`/`--continue` and `-r`/`--resume` (no-arg) plus `--session
-/// <path>` / `--session=<path>` (a specific session file). Restore
-/// re-decorates with `--continue`.
-fn command_without_zot_resume(cmd: &str) -> String {
-    let parts: Vec<&str> = cmd.split_whitespace().collect();
-    let mut out: Vec<&str> = Vec::with_capacity(parts.len());
-    let mut skip_next = false;
-    for p in parts {
-        if skip_next {
-            skip_next = false;
-            continue;
-        }
-        match p {
-            "-c" | "--continue" | "-r" | "--resume" => {}
-            "--session" => skip_next = true,
-            _ if p.starts_with("--session=") => {}
-            _ => out.push(p),
-        }
-    }
-    let stripped = out.join(" ");
-    if stripped.is_empty() {
-        "zot".to_string()
-    } else {
-        stripped
-    }
-}
-
 pub struct ZotProfile;
 impl AgentProfile for ZotProfile {
     fn kind(&self) -> AgentKind {
@@ -901,7 +869,7 @@ impl AgentProfile for ZotProfile {
         "zot"
     }
     fn command_without_resume(&self, cmd: &str) -> String {
-        command_without_zot_resume(cmd)
+        resume::command_without_zot_resume(cmd)
     }
     fn reconstruct_restore(
         &self,
@@ -916,17 +884,12 @@ impl AgentProfile for ZotProfile {
         // at save time yet, so restore always continues-most-recent —
         // same shape as codex `resume --last` / agy `--continue`.
         RestorePlan {
-            command: format!("{} --continue", command_without_zot_resume(cmd)),
+            command: format!("{} --continue", resume::command_without_zot_resume(cmd)),
             resume: ResumeAction::None,
         }
     }
     fn gives_a_prompt(&self, cmd: &str) -> bool {
-        use codex_command::Takes;
-        codex_command::gives_a_prompt(cmd, |option| match option {
-            "-p" | "--print" => Some(Takes::OneShot),
-            "--model" | "--session" => Some(Takes::Value),
-            _ => None,
-        })
+        resume::gives_a_prompt(cmd, &options::ZOT)
     }
     // No transcript / short-id / save-target yet: zot's session-file
     // layout (`<cwd-hash>` scheme) and JSONL schema need a real session
@@ -996,6 +959,7 @@ pub fn detect(cmd: &str) -> &'static dyn AgentProfile {
 
 #[cfg(test)]
 mod tests {
+    use super::resume::command_without_zot_resume;
     use super::*;
 
     /// The flag goes straight after the program, which codex parses before a
@@ -1281,6 +1245,24 @@ mod tests {
             "zot"
         );
         assert_eq!(command_without_zot_resume(""), "zot");
+    }
+
+    /// #2009: zot's line is read as the shell reads it.
+    #[test]
+    fn zot_strips_what_the_shell_reads_as_a_resume() {
+        let wrong: Vec<String> = [
+            ("zot \"what does -r  do\"", "zot \"what does -r  do\""),
+            ("zot --session 'a b.jsonl' --model x", "zot --model x"),
+            ("zot '--session=a b.jsonl'", "zot"),
+            ("zot --resume=true --continue=true", "zot"),
+            ("zot --model -c", "zot --model -c"),
+            ("zot --model x \\\n  -c", "zot --model x"),
+        ]
+        .iter()
+        .filter(|(cmd, want)| command_without_zot_resume(cmd) != *want)
+        .map(|(cmd, _)| format!("{cmd} => {}", command_without_zot_resume(cmd)))
+        .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     #[test]

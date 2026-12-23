@@ -237,7 +237,27 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   while the other tabs resume, and its command and conversation stay saved
   for next time. Session info (`Space s`, or `^a Space s` from a pane) lists
   the unopened tabs and why. If every saved tab is refused, the current
-  session stays as it was.
+  session stays as it was. Such a tab whose program still runs in its jar,
+  after a crash say, is taken back from it as any other is.
+- **Tabs given a prompt** — a claude, agy or zot tab whose command gives it a
+  prompt or runs it once, `claude "fix the tests"` or `claude -p` say, isn't
+  started again when spyc knows no conversation of it to resume, since that
+  would send the prompt a second time. spyc never knows zot's. The tab says
+  so, the restore's message counts it, and `^a R` starts it, sending any prompt
+  again. A command with options and no prompt, `zot --provider anthropic` or
+  `claude mcp serve` say, starts as before: spyc knows the options of each
+  agent and what they take. After one it doesn't know, a newer agent's say, it
+  can't tell a prompt from the option's value, so `claude --new-option word` is
+  held, and the tab says that spyc can't tell. So is a resume flag it can't
+  tell from another option's value (`claude --new-option -c "fix it"`), known
+  conversation or not. While its
+  program still runs in its jar the tab is taken back. A claude or agy tab
+  whose conversation spyc knows goes back to it without the prompt, which the
+  conversation has, and so does `^a R`; it is saved without it from then on.
+  Where spyc can't leave the prompt out (`claude -p`, a prompt read from a
+  file, an option spyc doesn't know with a word after it) the tab is held. A
+  command of your own that you told spyc is an agent is started again as you
+  wrote it.
 - **Running sessions** — a session another spyc is still writing is
   marked `running` in the picker, and so is one `^d` or `:upgrade` is
   handing to the spyc in its own jar, from the moment it is saved for that
@@ -252,10 +272,12 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   original has sent that prompt already: the tab says the original runs
   here and that `^a R` sends any prompt again. A command that
   starts a cloud session, `claude --cloud`, isn't started either. A word
-  spyc can't tell from a prompt holds the tab too: one after an option it doesn't know, or after
-  one whose value is optional, `claude --debug api` say. An agent with only
-  options, `claude --model opus` or `claude --add-dir ../a ../b`, starts
-  fresh with them. A copy of a session saved on another machine (below)
+  spyc can't tell from a prompt, one after an option it doesn't know, holds the
+  tab too. So does a command that goes to one of the agent's own sessions,
+  `claude attach` or `zot --continuous` say, which the original may have open.
+  An agent with only options, `claude --model opus` or `claude
+  --add-dir ../a ../b`, starts fresh with them, but without the name of a
+  session, so `zot -s NAME` starts as `zot`. A copy of a session saved on another machine (below)
   holds the agents you opened back as well. A session whose spyc died while it moved a project
   or tab out comes back without what moved, which the new session's spyc
   has. A `running` row is checked again when you pick it: if the spyc that

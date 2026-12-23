@@ -503,6 +503,11 @@ fn untied_note(starts: bool) -> String {
     )
 }
 
+/// Whether [`restored_beside_survivors`] leaves `saved` beside its program.
+pub(super) fn left_beside(saved: &crate::state::sessions::SavedTab) -> bool {
+    saved.jar_socket.is_some() && saved.jar_program.and_then(survivors).is_some()
+}
+
 /// A restored tab's stand-in when its jar has gone, or can't be found, while
 /// what its program left still runs (#1582): `[detached]`, nothing started,
 /// its note saying the program ran on only while that is tied to it (#2048),

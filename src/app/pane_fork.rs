@@ -63,8 +63,8 @@ impl App {
         };
         let active = tabs.active_index();
         let entry = &tabs.tabs()[active];
-        // A tab a copy held starts only by `^a R` (#1848).
-        if entry.info.copy_of.is_some() {
+        // A tab a restore held starts only by `^a R` (#1848, #2478).
+        if entry.info.held() {
             self.state
                 .flash_info("fork: this tab hasn't started: press ^a R first");
             return;

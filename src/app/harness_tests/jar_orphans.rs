@@ -29,7 +29,7 @@ fn tab_left_by_a_crash(dir: &Path, program: &str) -> std::path::PathBuf {
 
 /// `first` crashes, its tab's jar and program running on, the jar told what
 /// it holds: that jar's socket.
-fn crash(mut first: App) -> std::path::PathBuf {
+pub(super) fn crash(mut first: App) -> std::path::PathBuf {
     let socket = tabs(&mut first)
         .active()
         .jar_socket()
@@ -145,7 +145,7 @@ fn on_screen(app: &mut App) -> String {
 }
 
 /// What is up now drawn, as the loop draws a frame.
-fn drawn(app: &mut App) {
+pub(super) fn drawn(app: &mut App) {
     let sent = app
         .runtime
         .inputs_read
@@ -154,7 +154,7 @@ fn drawn(app: &mut App) {
 }
 
 /// `c` typed now: read by the input reader, then taken by the loop.
-fn typed(app: &mut App, c: char) {
+pub(super) fn typed(app: &mut App, c: char) {
     app.runtime
         .inputs_read
         .fetch_add(1, std::sync::atomic::Ordering::SeqCst);

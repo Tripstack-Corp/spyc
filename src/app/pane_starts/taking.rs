@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
+use super::still_there::jar_there;
 use crate::pane::earlier::Earlier;
 use crate::pane::jar;
 use crate::state::sessions::SavedTab;
@@ -14,6 +15,9 @@ pub(super) enum Taking {
     /// replaces has ended in its jar at `replacing`.
     Start {
         restoring: Option<Box<SavedTab>>,
+        /// `restoring`'s program is taken back or nothing is started
+        /// (`Record::TakingBack`).
+        back_only: bool,
         /// Set when `restoring` is a session's (`Record::Restoring`), whose
         /// quit may have ended its program: that program, as its save says.
         after_quit: Option<Earlier>,
@@ -132,14 +136,7 @@ impl Taking {
                 restoring: Some(saved),
                 replacing: None,
                 ..
-            } => {
-                let own = place.map_or_else(
-                    || jar::place::this_users_socket(tab),
-                    |place| place.socket(tab),
-                );
-                jar::held(saved.jar_socket.as_deref(), saved.jar_process).is_some()
-                    || jar::caught_starting(saved, &own)
-            }
+            } => jar_there(saved, tab, place),
             Self::Start { .. } | Self::Native(..) => false,
             Self::Retake(..) => true,
         }

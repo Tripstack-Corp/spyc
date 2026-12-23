@@ -121,7 +121,8 @@ fn autosave_action(dirty: bool, due: Option<Instant>, now: Instant) -> AutosaveA
 /// Never returns an id in `claimed`. Two tabs pinned to one conversation would
 /// otherwise both save it and both restore into it, which is the collapse this
 /// exists to prevent; `^a F` passes the other tabs' ids for the same reason.
-/// `claude_home` is where a claude tab's conversations are.
+/// `claude_home` is where a claude tab's conversations are. A tab held for
+/// its prompt runs nothing, so nothing is guessed for it.
 pub(super) fn tab_conversation(
     tab: &crate::pane::tabs::TabEntry,
     claimed: &std::collections::HashSet<String>,
@@ -135,6 +136,7 @@ pub(super) fn tab_conversation(
         .and_then(|id| profile.validate_live_session_id(&tab.info.cwd, id, claude_home))
     {
         Some((id, name)) => (Some(id), name),
+        None if tab.info.held_for_its_prompt => (None, None),
         None => profile.resolve_resume_target(
             &tab.pane,
             &tab.info.cwd,
