@@ -6,6 +6,8 @@
 //! close is seen to end one tab's program and what it started, and to leave
 //! the other's running.
 
+use rustix::process::{Pid, Signal, kill_process_group};
+
 use super::*;
 
 /// What each tab runs.
@@ -90,11 +92,7 @@ fn ready(world: &World, a: &Spyc, runs: Runs, jars: bool, count: usize) {
     );
     if runs == Runs::Stopped {
         for (pid, _) in families(world) {
-            let pid = i32::try_from(pid)
-                .ok()
-                .and_then(rustix::process::Pid::from_raw);
-            rustix::process::kill_process_group(pid.unwrap(), rustix::process::Signal::STOP)
-                .expect("stop a tab's program");
+            signal_group(pid, Signal::STOP).expect("stop a tab's program");
         }
     }
     // Without a jar the tab learns of the terminal's close; a jar tells
@@ -110,6 +108,24 @@ fn ready(world: &World, a: &Spyc, runs: Runs, jars: bool, count: usize) {
             },
             || format!("{:?}\n{}", noted_by(world, a.pid()), a.tail()),
         );
+    }
+}
+
+fn signal_group(pid: u32, signal: Signal) -> rustix::io::Result<()> {
+    let pid = i32::try_from(pid).ok().and_then(Pid::from_raw);
+    kill_process_group(pid.expect("a program's pid"), signal)
+}
+
+/// Kills the stopped programs a test leaves as it ends. Linux's hangup
+/// continues one, whose `cat` then reads its terminal's end; macOS's doesn't,
+/// and it would stay stopped for good.
+struct EndsStopped<'a>(&'a World);
+
+impl Drop for EndsStopped<'_> {
+    fn drop(&mut self) {
+        for left in families(self.0).into_iter().filter(|f| !gone(*f)) {
+            let _ = signal_group(left.0, Signal::KILL);
+        }
     }
 }
 
@@ -147,6 +163,7 @@ fn closes_one(runs: Runs, jars: bool, keys: &[u8]) {
 fn closes_one_by(runs: Runs, jars: bool, close: impl FnOnce(&Spyc)) {
     let _turn = Turn::take();
     let world = World::new();
+    let _ends = (runs == Runs::Stopped).then(|| EndsStopped(&world));
     let a = with_tabs(&world, runs, jars, 2);
     let every = families(&world);
     let from = a.text().len();
