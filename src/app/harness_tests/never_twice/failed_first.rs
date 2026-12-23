@@ -8,7 +8,8 @@
 
 use super::saved::{restored, saved_now};
 use super::survivors::{
-    end_it, gives_its_kill, restart_shows, saved_and_crashed, starts_one_copy,
+    end_it, gives_its_kill, outlived_its_spyc_and_jar, restart_shows, saved_and_crashed,
+    starts_one_copy,
 };
 use super::*;
 use crate::state::sessions::{SavedProgramState, SavedTab};
@@ -342,6 +343,58 @@ fn a_restore_whose_jar_went_before_it_failed_starts_no_copy() {
             !shown.contains("kill") && shown.contains("can't be restarted"),
             "the refusal goes by the save's program: {shown}"
         );
+    });
+}
+
+/// The jar a save names runs a program started since the save, as one a
+/// restore of an older save finds may, and has gone by the time the restore's
+/// start looks, that program outliving it. The save's own program has ended,
+/// which says nothing of the newer one, so the restore starts nothing.
+#[test]
+fn a_restore_whose_jar_went_running_a_newer_program_starts_no_copy() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let program = hup_ignoring(dir.path());
+        let (first, saved) = outlived_its_spyc_and_jar(&mut app, dir.path(), &program);
+        end_it(first);
+        restored(&mut app, dir.path(), &saved, 1);
+        eventually("the newer program started", || {
+            starts(dir.path()).len() == 2
+        });
+        let second = starts(dir.path())[1];
+        let _ends = Ends(vec![second]);
+        let socket = saved.jar_socket.clone().unwrap();
+        let jar: i32 = jar_says(&socket, "pid").unwrap().parse().unwrap();
+        crash_away(&mut app, &socket);
+        assert!(
+            crate::pane::jar::held(Some(&socket), saved.jar_process).is_some(),
+            "premise: the save's jar runs as the restore asks it"
+        );
+        let jar_goes = Box::new(move || {
+            panics_away(&socket, rustix::process::Pid::from_raw(jar).unwrap());
+            eventually("the jar to have gone", || {
+                !runs(jar) && crate::pane::jar::held(Some(&socket), None).is_none()
+            });
+        });
+        crate::app::pane_starts::BEFORE_LAUNCH
+            .lock()
+            .unwrap()
+            .push((saved.pane_id.clone(), jar_goes));
+        let shown = restored(&mut app, dir.path(), &saved, 2);
+        let all = starts(dir.path());
+        let _started = Ends(all.clone());
+        assert!(runs(second), "premise: the newer program runs on");
+        assert_eq!(
+            all,
+            vec![first, second],
+            "a copy started beside the newer program: {shown}"
+        );
+        assert!(shown.contains("can't be restarted"), "{shown}");
+        let state = saved_now(&mut app).program_state;
+        assert_ne!(state, SavedProgramState::Ended, "{shown}");
+        let shown = restart_shows(&mut app, dir.path(), 2);
+        assert_eq!(starts(dir.path()), vec![first, second], "{shown}");
     });
 }
 
