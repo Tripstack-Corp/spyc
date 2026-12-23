@@ -91,6 +91,7 @@ mod tests {
 
     use super::*;
     use crate::fork_lock::Fork;
+    use crate::pane::earlier::Earlier;
 
     /// Only the quit's own signals are a quit's end: a program that crashed,
     /// was interrupted, or ended by itself shows how it did.
@@ -167,14 +168,13 @@ mod tests {
         (quit, jar.join().unwrap())
     }
 
-    /// A restore's take-back of a jar whose program a signal ended, up to
-    /// its exit being read: the tab's stand-in and the take-back, its jar's
-    /// lock held until what's returned with them is dropped.
-    fn restore_of_an_ended_jar(
+    /// A place under `dir`, and a jar's socket there with its token saved and
+    /// its lock held until what's returned with it is dropped.
+    fn held_jar(
         dir: &Path,
     ) -> (
-        crate::pane::jar::Jarred,
-        std::thread::JoinHandle<anyhow::Result<bool>>,
+        crate::pane::jar::Place,
+        std::path::PathBuf,
         crate::pane::jar::client_rule_tests::HeldLock,
     ) {
         let place = crate::pane::jar::Place {
@@ -188,11 +188,25 @@ mod tests {
         let socket = place.socket("jqe");
         crate::pane::jar::tokens::save(&place, &socket, b"t").unwrap();
         let lock = crate::pane::jar::client_rule_tests::HeldLock::of(&socket);
+        (place, socket, lock)
+    }
+
+    /// A restore's take-back of a jar whose program a signal ended, up to
+    /// its exit being read: the tab's stand-in and the take-back, its jar's
+    /// lock held until what's returned with them is dropped.
+    fn restore_of_an_ended_jar(
+        dir: &Path,
+    ) -> (
+        crate::pane::jar::Jarred,
+        std::thread::JoinHandle<anyhow::Result<bool>>,
+        crate::pane::jar::client_rule_tests::HeldLock,
+    ) {
+        let (place, socket, lock) = held_jar(dir);
         let jar = jar(&socket, 0, &["signal 15"]);
         let (tab, watch) = crate::pane::jar::starting_watched("", Some(&socket), (24, 80));
         let spec = crate::pane::jar::spec_for(Some(place), "jqe", None)
             .unwrap()
-            .after_a_quit(Some(crate::pane::earlier::Earlier::Ended))
+            .after_a_quit(Some(Earlier::Ended))
             .watched(Some(watch));
         let back = std::thread::spawn(move || {
             crate::pane::jar::take::back(&spec, &socket, (24, 80))
@@ -238,6 +252,74 @@ mod tests {
             ),
             "the tab said {said:?}"
         );
+    }
+
+    /// Whether a restored tab starts, the program its save names being `saved`.
+    /// Its jar was held as the restore looked, so the start is told only that
+    /// the program's end wasn't seen (#2494); it is what `serve` makes of it,
+    /// and goes once that is done.
+    fn starts_after<T>(
+        dir: &str,
+        saved: Earlier,
+        serve: impl FnOnce(&Path) -> std::thread::JoinHandle<T>,
+    ) -> anyhow::Result<bool> {
+        let dir = crate::pane::jar::test_dir::TestDir::new(dir);
+        let (place, socket, lock) = held_jar(dir.path());
+        let served = serve(&socket);
+        let mut spec = crate::pane::jar::spec_for(Some(place), "jqe", None)
+            .unwrap()
+            .after_a_quit(Some(saved));
+        spec.adopt = Some(socket);
+        let unseen = Earlier::Unknown {
+            told: false,
+            saved: false,
+            jarred: true,
+        };
+        let start = std::thread::spawn(move || {
+            crate::pane::jar::take_back_or_look(&spec, (24, 80), unseen)
+                .map(|found| found.is_continue())
+        });
+        assert!(served.join().is_ok(), "premise: the jar was asked");
+        drop(lock);
+        start.join().unwrap()
+    }
+
+    /// SPYC-TRAP `jar-never-twice` (#2494): a jar that goes with no word
+    /// while a start waits for it may have run a newer program than the save
+    /// names. It isn't taken for one whose program a quit ended: the start
+    /// stays refused, where that one's goes on.
+    #[test]
+    fn a_jar_gone_with_no_word_isnt_one_a_quit_ended() {
+        let quit = starts_after("jqq", Earlier::Ended, |s| jar(s, 0, &["signal 15"]));
+        assert!(quit.unwrap(), "premise: after a quit's end the tab starts");
+        let gone = starts_after("jqg", Earlier::Ended, |s| {
+            let listener = UnixListener::bind(s).unwrap();
+            std::thread::spawn(move || drop(listener.accept().unwrap()))
+        });
+        assert!(
+            gone.as_ref()
+                .is_err_and(|e| crate::pane::earlier::refused(e).is_some()),
+            "a program would start beside what the lost jar may have run: {gone:?}"
+        );
+    }
+
+    /// SPYC-TRAP `jar-never-twice`: a quit ended the program the jar had, and
+    /// the one the save names still runs. The start looks for that one, and is
+    /// refused beside it.
+    #[test]
+    fn a_start_after_a_quits_end_looks_for_the_program_the_save_names() {
+        let me = std::process::id();
+        let saved = Earlier::Ran {
+            program: crate::pane::jar::process_of(me).unwrap(),
+            told: false,
+            jarred: true,
+        };
+        let start = starts_after("jqr", saved, |s| jar(s, 0, &["signal 15"]));
+        let beside = (start.as_ref().err())
+            .and_then(crate::pane::earlier::refused)
+            .and_then(|refused| refused.program)
+            .map(|program| program.pid);
+        assert_eq!(beside, Some(me), "{start:?}");
     }
 
     /// A program that has ended, its jar not yet saying so (it hasn't
