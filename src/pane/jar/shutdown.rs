@@ -67,6 +67,7 @@ pub fn run(name: Option<&str>, yes: bool) -> anyhow::Result<()> {
     let token = super::session::token_of(&chosen.socket)
         .with_context(|| format!("no token kept for {}", chosen.name))?;
     crate::mcp::ask_shutdown(pid, &token).with_context(|| format!("shut down {}", chosen.name))?;
+    crate::pause::at("shutdown.asked");
     let until = Instant::now() + SHUTDOWN_WAIT;
     while socket_state(&chosen.socket) == SocketState::Live && !ended(&chosen.socket) {
         anyhow::ensure!(

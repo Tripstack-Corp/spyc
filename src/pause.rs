@@ -30,6 +30,8 @@
 //! asks their jars, `restore.read`, a restore with its session read, before
 //! it acts on it, and `restore.saved`, one that left some of its session
 //! with its copy saved, before it gives its claim up (#1882);
+//! `shutdown.asked`, `spyc shutdown` with its session's spyc having said it
+//! will end, before it looks whether it has (#2491);
 //! `autosave.writing`, the first autosave's worker about to write once the
 //! test has made the point's FIFO ([`at_once_made`]). They are the jar's mechanism (`spyc_jar::pause`),
 //! asked for by spyc's own variables: spyc stops at a point named in
