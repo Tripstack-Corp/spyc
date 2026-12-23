@@ -2,6 +2,13 @@
 
 All notable changes to spyc, generated from the conventional-commit history by [git-cliff](https://git-cliff.org) (config in `cliff.toml`); regenerate the pending section with `make changelog` and cut a release with `make release-prep` then `make release-tag` (see `docs/RELEASE_ENGINEERING.md`). Releases before 2.0.0 are in [`docs/changelog/1.x.md`](docs/changelog/1.x.md).
 
+## [2.4.1] - 2026-12-23
+
+### Bug Fixes
+- **sessions**: The trim never deletes a session file it can't read, and -r counts a newer spyc's
+- **state**: State folders are 0700 and files 0600 at any umask, and saved state is read only from the user's own files
+- **sessions**: A save and a restore keep a claude tab's quoted arguments as written (#2009)
+
 ## [2.4.0] - 2026-11-09
 
 ### Features
