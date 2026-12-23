@@ -171,6 +171,8 @@ class ReleaseWaitsForTests(unittest.TestCase):
                 self.assertNotEqual(faults(self.edited(release, old, new)), [])
         part = "    name: Tests, ${{ matrix.part }}\n    needs: changes\n    runs-on: "
         every = "    needs: [changes, test-part, test-scripts]\n"
+        shard = "        run: make test-shard SHARD=${{ matrix.part }}\n"
+        scripts = "        run: make test-scripts\n"
         for old, new in (
             ("  workflow_call:\n", ""),
             (every, "    needs: [changes, test-scripts]\n"),
@@ -180,6 +182,13 @@ class ReleaseWaitsForTests(unittest.TestCase):
             (part, "    continue-on-error: true\n" + part),
             (part, "    if: github.event_name == 'pull_request'\n" + part),
             ("      actions: read\n", "      actions: write\n"),
+            # A step passed over, or one whose command passes whatever the tests did.
+            (shard, "        if: github.event_name == 'pull_request'\n" + shard),
+            (shard, shard.replace("\n", " || true\n")),
+            (shard, shard + "          || true\n"),
+            (scripts, "        if: github.ref_type == 'branch'\n" + scripts),
+            (scripts, scripts.replace("\n", " || true\n")),
+            (scripts, "        run: |\n          make test-scripts\n          true\n"),
         ):
             with self.subTest(ci=old, becomes=new):
                 self.assertNotEqual(faults(release, lambda _: self.edited(ci, old, new)), [])
