@@ -32,6 +32,7 @@ use serde::{Deserialize, Serialize};
 
 use super::JarProcess;
 use super::place::Place;
+use crate::pane::earlier::Forget;
 use crate::proc_group::Exact;
 use crate::state::sessions::{Manifest, SavedProgramState, SavedTab};
 
@@ -213,7 +214,7 @@ pub(super) fn mark_taken(place: &Place, socket: &Path) -> Marked {
 /// Mark a restart whose program runs on a PTY of spyc's, by its tab's id:
 /// `None` for a start that is no restart, which the session on disk already
 /// names, or never did.
-pub(in crate::pane) fn mark_native(forget: &crate::pane::earlier::Forget) -> Option<Marked> {
+pub(in crate::pane) fn mark_native(forget: &Forget) -> Option<Marked> {
     let tab = forget.tab()?;
     let path = path_of_tab(&super::place::tokens_dir().ok()?, tab);
     let mut replaces = forget.replaced();
@@ -232,13 +233,13 @@ pub(in crate::pane) fn mark_native(forget: &crate::pane::earlier::Forget) -> Opt
     Some(Marked::new(Some(path), start, None))
 }
 
-/// The ids a tab had before, as the marks of its last jar, `adopt`, and of
-/// the one at `socket` say.
-pub(super) fn replaced_at(place: &Place, adopt: Option<&Path>, socket: &Path) -> Vec<String> {
-    (adopt.into_iter().chain([socket]))
+/// Note in `forget` the ids its tab had before, as the marks of its last jar,
+/// `adopt`, and of the one at `socket` say.
+pub(super) fn note_replaced(forget: &Forget, place: &Place, adopt: Option<&Path>, socket: &Path) {
+    let said = (adopt.into_iter().chain([socket]))
         .filter_map(|socket| read(&path_in(&place.tokens, socket)?))
-        .flat_map(|s| s.start.replaces)
-        .collect()
+        .flat_map(|s| s.start.replaces);
+    forget.replacing(said.collect::<Vec<_>>());
 }
 
 /// Add to `ids` each of `more` it lacks.
@@ -646,7 +647,9 @@ mod tests {
             said,
             "a take-back's mark lost what the start's said"
         );
-        assert_eq!(super::replaced_at(&place, None, &socket), ["old"]);
+        let forget = crate::pane::earlier::Forget::default();
+        super::note_replaced(&forget, &place, None, &socket);
+        assert_eq!(forget.replaced(), ["old"]);
         drop(super::mark_start(
             &place,
             &socket,

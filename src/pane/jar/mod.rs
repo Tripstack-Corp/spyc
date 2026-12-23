@@ -624,7 +624,7 @@ pub fn spawn(
     sweep_once(place);
     let socket = place.socket(&spec.name);
     // Read before its last jar's mark goes with that jar's token.
-    forget.replacing(start_mark::replaced_at(place, spec.adopt.as_deref(), &socket));
+    start_mark::note_replaced(forget, place, spec.adopt.as_deref(), &socket);
     if let Some(at) = held(spec.adopt.as_deref(), spec.adopt_process)
         && let Some(jarred) = take::back(spec, at, (rows, cols))?
     {
