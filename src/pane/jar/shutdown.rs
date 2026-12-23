@@ -88,9 +88,9 @@ pub fn run(name: Option<&str>, yes: bool) -> anyhow::Result<()> {
     eprintln!("spyc: {} has shut down", chosen.name);
     if !unwritten.named().is_empty() {
         eprint!(
-            "spyc: dropped the unwritten changes to:\n{}\
-             (one changed since it was named here is kept instead, and the next spyc you \
-             start says where)\n",
+            "spyc: the unwritten changes listed for these archives were dropped:\n{}\
+             An archive changed again after it was listed was kept whole instead: the next \
+             spyc you start says so, and :events says where.\n",
             listed(unwritten.named())
         );
     }
