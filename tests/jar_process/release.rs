@@ -332,7 +332,7 @@ fn the_next_owners_first_input_never_carries_the_last_owners() {
 
 /// A FIFO `name` in `dir`, open here to read and write, so neither end's
 /// open waits for the other.
-fn fifo_in(dir: &tempfile::TempDir, name: &str) -> (PathBuf, std::fs::File) {
+pub fn fifo_in(dir: &tempfile::TempDir, name: &str) -> (PathBuf, std::fs::File) {
     let at = dir.path().join(name);
     let made = Command::new("mkfifo")
         .arg(&at)
