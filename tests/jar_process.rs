@@ -507,6 +507,20 @@ impl Seen {
     }
 }
 
+/// The next message, or none within 200 ms. A failed read (the jar gone, its
+/// connection ended) panics saying what `seen` holds and how it ends.
+fn recv_saying(client: &mut Client, seen: &Seen) -> Option<Msg> {
+    client.recv(Duration::from_millis(200)).unwrap_or_else(|e| {
+        let tail = &seen.text[seen.text.len().saturating_sub(200)..];
+        panic!(
+            "recv: {e:#}; saw {} bytes, frames {:?}, ending {:?}",
+            seen.text.len(),
+            seen.frames,
+            String::from_utf8_lossy(tail)
+        )
+    })
+}
+
 /// Read a program's finite output until `done` holds, acknowledging it as it
 /// arrives when `ack`. The wait bounds each silence, never the whole: a
 /// loaded machine slows a long transfer, and only one that stops fails.
@@ -521,7 +535,7 @@ fn read_while_it_comes(client: &mut Client, ack: bool, done: impl Fn(&Seen) -> b
                 seen.frames
             )
         });
-        if let Some(msg) = client.recv(Duration::from_millis(200)).expect("recv") {
+        if let Some(msg) = recv_saying(client, &seen) {
             patience.heard();
             seen.take(msg);
             if ack && let Some(next) = seen.next_offset {
@@ -590,7 +604,7 @@ fn read_bounded(
     let mut seen = Seen::default();
     while !done(&seen) {
         bound(&seen);
-        if let Some(msg) = client.recv(Duration::from_millis(200)).expect("recv") {
+        if let Some(msg) = recv_saying(client, &seen) {
             seen.take(msg);
             if ack && let Some(next) = seen.next_offset {
                 client.send(&Msg::Ack { offset: next }).expect("ack");
