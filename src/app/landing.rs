@@ -38,6 +38,15 @@ impl<T> Default for Landing<T> {
     }
 }
 
+impl<T> Drop for Landing<T> {
+    /// A panic that ends spyc leaves what lands, as `App::end_loop` does.
+    fn drop(&mut self) {
+        if std::thread::panicking() && crate::terminal::a_panic_here_ends_spyc() {
+            self.leave();
+        }
+    }
+}
+
 impl<T> Landing<T> {
     /// A sender for one worker: what it sends lands here, then `wake` carries
     /// `kind` to the loop. `wake` is `None` before `run()` and in the test
@@ -80,6 +89,16 @@ impl<T> Landing<T> {
         if let Ok(value) = self.rx.recv() {
             self.held.push(value);
         }
+    }
+
+    /// Keep what lands from now on, and what has landed undrained, from ever
+    /// being dropped: a start's drop would end its program, and spyc is
+    /// ending as a crash does (SPYC-TRAP `panic-severs-jars`).
+    pub fn leave(&mut self) {
+        let (tx, rx) = mpsc::channel();
+        self.tx = tx;
+        std::mem::forget(std::mem::replace(&mut self.rx, rx));
+        std::mem::forget(std::mem::take(&mut self.held));
     }
 
     /// Land `value` from the loop itself, which needs no wake.

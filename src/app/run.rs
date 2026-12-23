@@ -646,7 +646,8 @@ impl App {
     /// (SPYC-TRAP `panic-severs-jars`). `spyc -r` takes back the tabs and
     /// tasks the saved session names. A saved session names no capture: the
     /// next spyc offers the capture's jar among the jars no spyc owns, to take
-    /// back as a background task.
+    /// back as a background task. A start or a take-back still under way is
+    /// left as it stands (#2556, `pane_starts::left`).
     pub fn end_loop(&mut self, result: &Result<()>) {
         let crash = match super::proc::ending(result) {
             Ending::Quit => return self.run_teardown(),
@@ -656,8 +657,16 @@ impl App {
         for (_, host) in self.jar_hosts() {
             host.sever_jar();
         }
-        self.state
-            .note_event(&format!("{crash}: every tab runs on in its jar"));
+        let starting = self.leave_starts_in_flight() + self.leave_task_starts_in_flight();
+        let runs_on = if starting == 0 {
+            "every tab runs on in its jar".to_string()
+        } else {
+            format!(
+                "every tab that had started runs on in its jar; {starting} still starting or \
+                 being taken back, left as they stood"
+            )
+        };
+        self.state.note_event(&format!("{crash}: {runs_on}"));
         self.close_event_log();
     }
 

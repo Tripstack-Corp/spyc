@@ -286,6 +286,19 @@ a plain spyc's terminal while its session's leader holds the `SIGHUP` back,
 idle as well as drawing, and with tabs in jars checks an idle close keeps
 every one running for `spyc -r`.
 
+A tab, task or capture still starting then, or being taken back, is on a
+stand-in with no jar to sever, and dropping the stand-in reads as its tab's
+close: the start gives up and ends the jar it started. So
+`App::leave_starts_in_flight` first marks each such start left
+(`jar::Watch::leave`), and its worker stops at its next look, a `^a R`'s
+last one just before its kill. It then severs what had landed undrained, and
+keeps the landing from being dropped, so nothing that lands later is ended
+(#2556). The process's exit ends the workers, as a `kill -9` would. The UI
+thread's panic does the same as the `App` drops. The event log then counts
+those starts apart from the tabs that run on.
+`tests/handover_faults/close_while_starting.rs` holds a restore, a first
+start, a `^a R` and a capture at each step as spyc goes.
+
 A saved session names no capture, so `spyc -r` takes back
 the tabs and tasks, and the capture's jar is among the jars no spyc owns that
 the next spyc offers back. In a session's own jar (`spyc attach`) the

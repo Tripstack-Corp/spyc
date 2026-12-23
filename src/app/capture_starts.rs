@@ -22,6 +22,7 @@ use super::landing::spawn_worker;
 use super::{App, Wake};
 
 mod at_quit;
+mod left;
 
 /// A capture's host, started in a jar on a worker, or why it wasn't.
 pub(super) struct CaptureStart {

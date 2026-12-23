@@ -14,11 +14,13 @@ mod checks {
 
     /// Where the waits on a jar are: directories are read whole, test files
     /// and the test jar (`fake.rs`, `test_dir.rs`) left out.
-    const SOURCES: [&str; 10] = [
+    const SOURCES: [&str; 12] = [
         "src/pane/jar",
         "src/app/pane_starts.rs",
+        "src/app/pane_starts/left.rs",
         "src/app/capture_starts.rs",
         "src/app/capture_starts/at_quit.rs",
+        "src/app/capture_starts/left.rs",
         "src/app/jar_upgrades.rs",
         "src/app/orphan_jars.rs",
         "src/app/jarless.rs",
