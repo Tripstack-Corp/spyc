@@ -15,11 +15,14 @@ fn stat(pid: u32) -> String {
 }
 
 /// A jar whose program its owner has stopped, once the system says so. The
-/// owner may be silent for as long as a test looks on.
+/// owner may be silent for as long as a test looks on. The program is known
+/// to run first: macOS can lose a stop sent as a program starts.
 fn stopped() -> (Jar, Client) {
-    let mut jar = Jar::start(&["--deadline-ms", "600000"], &["/bin/sleep", "1000"]);
-    let owner = jar.connect(Role::Owner);
+    let program = sh("echo ready; until read -r line; do :; done");
+    let mut jar = Jar::start(&["--deadline-ms", "600000"], &program);
+    let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    read_until(&mut owner, true, |s| s.contains("ready"));
     let pid = jar.program.expect("the program's pid");
     owner.send(&Msg::Signal { signal: 4 }).expect("stop");
     eventually("the program to stop", || stat(pid).starts_with('T'));

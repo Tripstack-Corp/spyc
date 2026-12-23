@@ -72,9 +72,9 @@ mod tests {
         let looked = look(pid);
         // The status itself can't leave its thread: on macOS it holds a pointer.
         let ended_by = |s: &WaitIdStatus| s.terminating_signal();
-        let waiter = std::thread::spawn(move || wait(pid).as_ref().map(ended_by).map_err(|e| *e));
+        let thread = std::thread::spawn(move || wait(pid).as_ref().map(ended_by).map_err(|e| *e));
         child.kill().expect("end it");
-        let waited = waiter.join().expect("the wait");
+        let waited = thread.join().expect("the wait");
         let after = look(pid);
         child.wait().expect("reap it");
 
