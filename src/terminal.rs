@@ -3,6 +3,8 @@
 //! handlers that restore all of it when spyc is killed. Every hand-over moves
 //! fd 2 with the screen (`crate::stderr_capture`).
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub mod close_watch;
 mod image_probe;
 pub mod reply_strings;
 
