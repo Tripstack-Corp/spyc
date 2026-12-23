@@ -15,12 +15,14 @@ use rustix::process::{Pid, Signal, kill_process_group};
 use super::reap_tests::{Seen, look};
 use super::{ExitOutcome, ProgramEnd, PtyHost, PtySpec, stray_tests::spec};
 use crate::patience::{HANG_GUARD, until, until_seen};
-use crate::test_programs::{drops_its_terminal, echoes_lines_quietly, sh_c};
+use crate::test_programs::{
+    LETS_GO_SHELL, drops_a_terminal_that_stays_open, drops_its_terminal, echoes_lines_quietly, sh_c,
+};
 
 const EVERY: Duration = Duration::from_millis(10);
 
-/// A host told its terminal closed, its program running on.
-struct Closed {
+/// A host whose program let go of its terminal and runs on.
+struct LetGo {
     host: PtyHost,
     program: Pid,
     /// The program's child, in its process group.
@@ -35,14 +37,20 @@ fn pid_of(host: &PtyHost) -> Pid {
         .expect("the program's pid")
 }
 
-/// `command` on a PTY of spyc's, the host drained until its terminal closed.
-fn drained_to_its_close(command: &str) -> PtyHost {
-    let mut host = PtyHost::spawn(PtySpec {
+/// `command` on a PTY of spyc's, under a shell that lets its terminal close.
+fn started(command: &str) -> PtyHost {
+    PtyHost::spawn(PtySpec {
         command,
         exec_replace: true,
+        shell: Some(LETS_GO_SHELL),
         ..spec()
     })
-    .expect("start the program on a PTY");
+    .expect("start the program on a PTY")
+}
+
+/// [`started`], the host drained until its terminal closed.
+fn drained_to_its_close(command: &str) -> PtyHost {
+    let mut host = started(command);
     until("the program's terminal to close", EVERY, || {
         host.drain(|_| {});
         host.closed
@@ -50,9 +58,28 @@ fn drained_to_its_close(command: &str) -> PtyHost {
     host
 }
 
-fn closed(deaf: bool) -> Closed {
+/// A host told its terminal closed, its program running on.
+fn closed(deaf: bool) -> LetGo {
     let dir = tempfile::tempdir().unwrap();
     let host = drained_to_its_close(&drops_its_terminal(dir.path(), deaf));
+    let_go(host, dir)
+}
+
+/// The same program in a session that opened `/dev/tty`: macOS keeps its
+/// terminal open, so its host is never told of a close. Linux closes it.
+fn still_open(deaf: bool) -> LetGo {
+    let dir = tempfile::tempdir().unwrap();
+    let host = started(&drops_a_terminal_that_stays_open(dir.path(), deaf));
+    let mut c = let_go(host, dir);
+    if cfg!(target_os = "macos") {
+        c.host.drain(|_| {});
+        assert!(!c.host.closed, "premise: the terminal stays open");
+    }
+    c
+}
+
+/// `host`, once its program has said in `dir` that it let go.
+fn let_go(host: PtyHost, dir: tempfile::TempDir) -> LetGo {
     let program = pid_of(&host);
     let mut child = None;
     until("the program to say it let go", EVERY, || {
@@ -62,7 +89,7 @@ fn closed(deaf: bool) -> Closed {
     });
     assert_eq!(look(program), Seen::Running, "premise: the program runs on");
     assert!(host.exit_status.is_none(), "premise: with no exit seen");
-    Closed {
+    LetGo {
         host,
         program,
         child: child.expect("the child's pid"),
@@ -160,6 +187,37 @@ fn a_closed_host_dropped_as_its_program_ended_leaves_no_zombie() {
     });
     drop(c.host);
     assert_eq!(look(c.program), Seen::Reaped);
+}
+
+/// A quit, or a tab's close, where the terminal still reads as open: the ask
+/// to end comes first.
+#[test]
+fn a_shutdown_asks_a_program_that_let_go_of_an_open_terminal_to_end_first() {
+    let mut c = still_open(false);
+    c.host.shutdown(HANG_GUARD);
+    let end = c.host.exit_status.as_ref().map(ProgramEnd::of);
+    assert_eq!(end, Some(ProgramEnd::Code(0)));
+    let asked = std::fs::read_to_string(c.dir.path().join("asked")).unwrap();
+    assert_eq!(asked.trim(), c.program.as_raw_nonzero().to_string());
+    until_gone(c.child);
+}
+
+/// One deaf to the ask and to the hangup is killed, and so is its child.
+#[test]
+fn a_deaf_program_that_let_go_of_an_open_terminal_has_ended_once_a_shutdown_returns() {
+    let mut c = still_open(true);
+    c.host.shutdown(Duration::ZERO);
+    assert_eq!(look(c.program), Seen::Reaped);
+    until_gone(c.child);
+}
+
+/// So is one whose host is dropped with no shutdown.
+#[test]
+fn a_dropped_hosts_deaf_program_that_let_go_of_an_open_terminal_ends_and_is_reaped() {
+    let c = still_open(true);
+    drop(c.host);
+    until_reaped(c.program);
+    until_gone(c.child);
 }
 
 /// Another tab's program, which answers each line it's sent.
