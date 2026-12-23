@@ -167,6 +167,8 @@ ignore = "0.4"
 # networking, credentials, worktree archive/stream, progress reporting,
 # and ~40 other default features stay off. `worktree-mutation` is on for
 # the hand-rolled worktree create/remove (gix-worktree-state checkout).
+# A bump that moves gix-config-value goes past the copy of it in `vendor/`:
+# `[patch.crates-io]`, at the end of this file, says when to drop that.
 gix = { version = "0.91", default-features = false, features = [
     "sha1",
     "status",
@@ -397,6 +399,7 @@ or_fun_call = "allow"
 # calls `getpwnam`, whose answer every thread shares, and two repositories
 # opened at once crashed spyc on musl (#1456). gix takes no lookup of ours, and
 # opens submodules on threads of its own, so no lock of spyc's covers it all.
+# Upstream's two licence files are with it (MIT or Apache-2.0).
 # Drop the copy once a release has the fix:
 # `the_build_looks_users_up_with_getpwnam_r` fails when gix moves to another
 # version. A `[patch]` doesn't reach a published package, so `cargo install

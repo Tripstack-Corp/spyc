@@ -331,7 +331,15 @@ A `[patch]` doesn't reach a published package. `vendor/gix-config-value` holds
 upstream's fix for a crash when several threads look a user up for a `~name/`
 path in a git configuration (#1456): the release binaries, and so Homebrew and
 apt, have it; `cargo install spyc` builds crates.io's gix-config-value and
-doesn't, until gix releases the fix.
+doesn't, until gix releases the fix. INSTALL.md tells those users, and the
+release notes say it too.
+
+The gix bump that brings the fix, dependabot's as a rule, shows the copy is
+due to go: once `gix-config-value` moves to another version, cargo leaves the
+`[patch]` unused, and `the_build_looks_users_up_with_getpwnam_r` fails on that
+PR and says what to do. Drop the copy, its `[patch]` and `exclude` entries in
+`Cargo.toml`, the two tests that read it, and what INSTALL.md, SECURITY.md,
+`.config/deny.toml` and this page say about it.
 
 The three package separately, which is what makes the vendored archives
 affordable: `spyc-vt-sys` measures **3.6 MiB** as a `.crate` (four
@@ -371,7 +379,9 @@ and **Security Advisories**. spyc's equivalents:
   Deliberately **not** in `ci.yml`'s PR gate (the fetch made commits
   network-dependent and segfaulted a runner mid-check). **Dispatch it before
   cutting a release**, and after merging anything that moves `Cargo.lock`;
-  optionally Dependabot for the Actions themselves.
+  optionally Dependabot for the Actions themselves. It reports no advisory on
+  `vendor/gix-config-value`: before a release, look that crate up by hand
+  (SECURITY.md, "Supply-chain controls").
 
 ## 7. Support & EOL policy
 
