@@ -325,9 +325,32 @@ fn save_waited_for(dir: &std::path::Path, manifest: &Manifest) -> std::io::Resul
     Ok(())
 }
 
+/// [`save_in`], synced; asked by spyc's first thread, on another, which it
+/// waits for.
+//
+// SPYC-TRAP(first-thread-syncs-no-save): a spyc killed with its first thread
+// in a sync reads as running until the disk is done, and `spyc -r` then
+// starts its agents again.
 fn save_aside(dir: &std::path::Path, manifest: &Manifest) -> std::io::Result<()> {
-    crate::pause::at_once_made("session.writing");
-    save_in(dir, manifest, crate::state::private::write_synced)
+    let save = || {
+        crate::pause::at_once_made("session.writing");
+        save_in(dir, manifest, crate::state::private::write_synced)
+    };
+    if !crate::terminal::on_the_first_thread() {
+        return save();
+    }
+    std::thread::scope(|s| {
+        let saving = std::thread::Builder::new()
+            .name("spyc-save".into())
+            .spawn_scoped(s, save);
+        match saving {
+            Ok(saving) => saving
+                .join()
+                .unwrap_or_else(|_| Err(std::io::Error::other("the save stopped unexpectedly"))),
+            // No thread to be had: saved here, rather than not at all.
+            Err(_) => save(),
+        }
+    })
 }
 
 fn save_in(

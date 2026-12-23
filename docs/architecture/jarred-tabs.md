@@ -203,7 +203,7 @@ setting alike: nothing decides what a build does by its version
   A spyc is judged the other way: its first thread runs its loop and ends only
   with the process, so for a pid saved or named as a spyc's, a `Z` first
   thread alone says it has gone (`running::spyc_has_ended`, through
-  `proc_group::saved_spyc` and `start_of_spyc`). A killed spyc whose autosave
+  `proc_group::saved_spyc` and `start_of_spyc`). A killed spyc one of whose saves
   is in a sync the disk holds up stays `Z` with two threads until the sync
   returns, its connections open. Counted as running, its session was restored
   as a copy, and its agents started beside the ones its jars still ran. That

@@ -787,6 +787,12 @@ pub fn this_thread_runs_the_tui() {
 /// ends. The input reader's ends spyc through `App::end_loop`, which severs
 /// the jars itself.
 pub fn a_panic_here_ends_spyc() -> bool {
+    on_the_first_thread()
+}
+
+/// Whether this is spyc's first thread, which runs the TUI, and by which
+/// other spycs judge whether this one runs (`running::spyc_has_ended`).
+pub fn on_the_first_thread() -> bool {
     RUNS_THE_TUI.get()
 }
 

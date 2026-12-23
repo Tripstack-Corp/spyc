@@ -560,17 +560,34 @@ A save syncs, and a sync takes as long as the disk does: a few milliseconds
 on a server's disk, more on macOS, where it is `F_FULLFSYNC`. So the debounced
 autosave writes on a worker (`src/app/session/autosave_worker.rs`) and the loop
 goes on reading keys (#2101). A quit's save, a `^d`'s, a handover's and any
-other a step needs before it goes on still write in place.
+other a step needs before it goes on is waited for where it is made.
 
 The worker and the loop then write one file. An autosave landing over a later
 save would put back what that save dropped: a session given to another spyc
 would name this one again, or a quit would keep a tab closed before it. No
 error shows. So one autosave is in flight at a time, and `build_manifest`, which
 every save of this session is made from, first waits for it to land
-(`App::finish_autosave`). No clock ends that wait: it is the disk's, as the save
-in place that follows is. A quit waits before it looks for the session's file,
-since the autosave may be making it. A save of another session's file (a moved
-project's) needs no wait: no autosave writes it.
+(`App::finish_autosave`). No clock ends that wait: it is the disk's, as the
+wait for the save that follows is. A quit waits before it looks for the
+session's file, since the autosave may be making it. A save of another
+session's file (a moved project's) needs no wait: no autosave writes it.
+
+<!-- SPYC-TRAP: first-thread-syncs-no-save -->
+## No save syncs on spyc's first thread
+
+A thread in a sync can't be ended until the disk is done, whatever kills its
+process. A spyc is judged by its first thread
+(`spyc-ends-with-its-first-thread` in [Jarred tabs](jarred-tabs.md)), so one
+killed while that thread synced a quit's save or a `^d`'s, or whose terminal
+closed then, read as running for as long as the disk took. `spyc -r` meanwhile
+restored a copy, and its agents started beside the ones the jars still ran
+(#2549). So a save the first thread asks for is made on a thread of its own,
+and the first thread waits for that one (`sessions::save_aside`): the caller
+goes on only once the save is on disk or has failed, as before, and a kill ends
+the wait at once. A save another thread asks for, the autosave's worker or a
+handover's, is made there. Guarded by
+`a_save_the_first_thread_waits_for_is_synced_on_another` and, with the real
+binaries, `tests/handover_faults/held_sync.rs`.
 
 <!-- SPYC-TRAP: session-prune-by-last-save -->
 ## Session pruning ranks by last save, not by id

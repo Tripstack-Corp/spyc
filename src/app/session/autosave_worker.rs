@@ -4,8 +4,10 @@
 //!
 //! One autosave is in flight at a time. A change due while one is waits for it
 //! to land, whose wake brings [`App::settle_autosave`] round again. Every other
-//! save, a quit's, a `^d`'s and a handover's among them, writes in place, and
-//! only once the autosave in flight has landed ([`App::finish_autosave`]).
+//! save, a quit's, a `^d`'s and a handover's among them, is waited for where it
+//! is made, and starts only once the autosave in flight has landed
+//! ([`App::finish_autosave`]). It syncs off the loop's thread too
+//! (`sessions::save_aside`, #2549).
 
 use crate::app::landing::spawn_worker;
 use crate::app::{App, Wake};
@@ -56,7 +58,7 @@ impl App {
 
     /// Wait for the autosave in flight, if one is, to reach the disk.
     //
-    // SPYC-TRAP(session-saves-in-order): a save made in place first waits here,
+    // SPYC-TRAP(session-saves-in-order): a save waited for first waits here,
     // or the older autosave could land over it.
     pub(in crate::app) fn finish_autosave(&mut self) {
         while self.autosave_in_flight() {
