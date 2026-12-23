@@ -886,8 +886,8 @@ mod tests {
                     }
                 })
             })
-                .map(|own| own.attached())
-                .map_err(|e| format!("{e:#}"))
+            .map(|own| own.attached())
+            .map_err(|e| format!("{e:#}"))
         })
     }
 

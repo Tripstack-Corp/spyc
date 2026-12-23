@@ -330,7 +330,10 @@ fn a_tab_closed_as_its_jar_hangs_mid_upgrade_ends_once_the_jar_goes_on() {
         eventually("the jar to hang as the new binary", || hung.exists());
         app.drop_active_tab();
         app.run_teardown();
-        assert!(crate::running::runs(program), "premise: the jar still hangs");
+        assert!(
+            crate::running::runs(program),
+            "premise: the jar still hangs"
+        );
         std::fs::write(&go, "").unwrap();
         eventually("the program to end once its jar goes on", || {
             !crate::running::runs(program)
