@@ -273,8 +273,11 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   here and that `^a R` sends any prompt again. A command that
   starts a cloud session, `claude --cloud`, isn't started either. A word
   spyc can't tell from a prompt, one after an option it doesn't know, holds the
-  tab too. An agent with only options, `claude --model opus` or `claude
-  --add-dir ../a ../b`, starts fresh with them. A copy of a session saved on another machine (below)
+  tab too. So does a command that goes to one of the agent's own sessions,
+  `claude attach` or `zot --continuous` say, which the original may have open.
+  An agent with only options, `claude --model opus` or `claude
+  --add-dir ../a ../b`, starts fresh with them, but without the name of a
+  session, so `zot -s NAME` starts as `zot`. A copy of a session saved on another machine (below)
   holds the agents you opened back as well. A session whose spyc died while it moved a project
   or tab out comes back without what moved, which the new session's spyc
   has. A `running` row is checked again when you pick it: if the spyc that

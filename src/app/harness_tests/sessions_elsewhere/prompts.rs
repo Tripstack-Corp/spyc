@@ -232,7 +232,7 @@ fn a_tab_held_for_its_session_says_so() {
         let index = ROWS.iter().position(|row| row.args == ATTACH);
         let index = index.expect("a row that attaches");
         super::super::jar_start::tabs(&mut app).switch_to(index);
-        super::super::jar_start::shows(&mut app, "goes to a session");
+        super::super::jar_start::shows(&mut app, "this command may go to");
         let screen = super::super::jar_start::tabs(&mut app)
             .active()
             .with_screen(crate::pane::engine::TerminalScreen::contents);

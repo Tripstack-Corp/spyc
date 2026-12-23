@@ -33,6 +33,7 @@ pub(super) enum Takes {
 }
 
 /// How an agent's command line is read.
+#[derive(Clone, Copy)]
 pub(super) struct Agent {
     /// The program's name, by which a later command of the line is told, and
     /// what an empty line starts.
@@ -49,9 +50,24 @@ pub(super) struct Agent {
     /// Those of a job a second start would do again, or that may have a
     /// prompt among their words.
     pub(super) jobs: &'static [&'static str],
+    /// The commands and options that go to a session of its own that runs
+    /// already, or end one.
+    pub(super) sessions: &'static [&'static str],
+    /// Whether its long options may have one dash.
+    pub(super) one_dash: bool,
 }
 
 impl Agent {
+    /// `word` with the two dashes of the long option it is, if it has one.
+    pub(super) fn long(&self, word: String) -> String {
+        if !self.one_dash || !word.starts_with('-') || word.starts_with("--") {
+            return word;
+        }
+        let long = format!("-{word}");
+        let known = self.reads(&long).1.is_some() || (self.selector)(&long).is_some();
+        if known { long } else { word }
+    }
+
     /// The name of the option `word`, what it takes when it is known, and
     /// whether that is joined to it.
     pub(super) fn reads<'w>(&self, word: &'w str) -> (&'w str, Option<Takes>, bool) {
@@ -245,6 +261,8 @@ pub(super) static CLAUDE: Agent = Agent {
         "upgrade",
     ],
     jobs: &["import", "ultrareview"],
+    sessions: &["attach", "kill", "respawn", "rm", "stop"],
+    one_dash: false,
 };
 
 /// Agy 1.5.25's `--help`, read by what it says of each option, as it names no
@@ -312,6 +330,9 @@ pub(super) static AGY: Agent = Agent {
         "usage",
     ],
     jobs: &[],
+    sessions: &[],
+    // Not in its help, which writes two.
+    one_dash: true,
 };
 
 /// Zot 0.2.3's `--help`, and its README and docs/continuous.md
@@ -388,6 +409,24 @@ pub(super) static ZOT: Agent = Agent {
         "update",
     ],
     jobs: &["continuous", "run"],
+    sessions: &[
+        "--continuous",
+        "--continuous-workspace",
+        "--continuous-conversation",
+    ],
+    one_dash: false,
+};
+
+/// Zot as a fresh start reads it: `-s NAME` "creates or resumes" the session
+/// of that name, so it would go on in one that is there. A save and a restore
+/// of its own tab keep it, by [`ZOT`].
+pub(super) static FRESH_ZOT: Agent = Agent {
+    selector: |word| match option_parts(word) {
+        ("-s" | "--session-name", false) => Some(Id::Required),
+        ("-s" | "--session-name", true) => Some(Id::Joined),
+        _ => (ZOT.selector)(word),
+    },
+    ..ZOT
 };
 
 /// Whether `word` is one of claude's resume flags: `--resume`/`-r`, `--from-pr`

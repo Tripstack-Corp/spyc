@@ -7,7 +7,7 @@
 //! that call them, rather than in `crate::app` (MVU Stage 4: the agent layer
 //! shouldn't reach back up into `app` for its own behaviour).
 
-use super::options::{AGY, Agent, Bundle, CLAUDE, Id, Takes, ZOT};
+use super::options::{AGY, Agent, Bundle, CLAUDE, FRESH_ZOT, Id, Takes, ZOT};
 
 /// Whether `tab`'s command is a wrapper around its agent (#610): its
 /// `[[pane.tab]] agent` hint names an agent the command itself isn't.
@@ -17,10 +17,13 @@ fn is_wrapper(tab: &crate::state::sessions::SavedTab) -> bool {
 }
 
 /// `tab`'s command as a restore that starts it fresh spawns it: without any
-/// resume an older save kept in it. A wrapper's is relaunched as written.
+/// resume an older save kept in it, or the name of a session zot would go on
+/// in. A wrapper's is relaunched as written.
 pub fn fresh_command(tab: &crate::state::sessions::SavedTab) -> String {
     if is_wrapper(tab) {
         tab.command.clone()
+    } else if tab.effective_kind() == crate::state::sessions::AgentKind::Zot {
+        without_resume(&tab.command, &FRESH_ZOT)
     } else {
         super::profile_for(tab.effective_kind()).command_without_resume(&tab.command)
     }
@@ -84,6 +87,18 @@ pub fn fresh_start_gives_a_prompt(tab: &crate::state::sessions::SavedTab) -> boo
 pub fn resume_is_unclear(tab: &crate::state::sessions::SavedTab) -> bool {
     !is_wrapper(tab)
         && selectors_of(tab).is_some_and(|agent| Line::read(&tab.command, agent).unclear)
+}
+
+/// Whether `tab`'s fresh start may still go to a session of its agent's that
+/// runs already: its command is for one (`claude attach ID`), or spyc can't
+/// tell the option that names one.
+pub fn goes_to_a_session(tab: &crate::state::sessions::SavedTab) -> bool {
+    !is_wrapper(tab)
+        && selectors_of(tab).is_some_and(|agent| {
+            let zot = agent.program == ZOT.program;
+            let line = Line::read(&tab.command, if zot { &FRESH_ZOT } else { agent });
+            line.to_a_session || line.unclear
+        })
 }
 
 /// How `tab`'s agent names the conversation it resumes, for one whose line
@@ -311,6 +326,8 @@ struct Line<'a> {
     prompt: Vec<std::ops::Range<usize>>,
     /// What it gives the agent.
     gives: Gives,
+    /// Whether it goes to a session that runs already.
+    to_a_session: bool,
     next: Next,
     open: Option<Open>,
     /// Options to be written after the prompt they would take, and where the
@@ -332,6 +349,7 @@ impl<'a> Line<'a> {
             unclear: false,
             prompt: Vec::new(),
             gives: Gives::Nothing,
+            to_a_session: false,
             next: Next::Own,
             open: None,
             moving: None,
@@ -365,7 +383,7 @@ impl<'a> Line<'a> {
                 }
                 continue;
             }
-            let word = unquoted(&cmd[span.clone()]);
+            let word = agent.long(unquoted(&cmd[span.clone()]));
             if !ours {
                 ours = !subcommand && line.names_the_agent(&word);
                 if ours {
@@ -477,6 +495,7 @@ impl<'a> Line<'a> {
             return;
         }
         let (name, takes, attached) = self.agent.reads(word);
+        self.to_a_session |= self.agent.sessions.contains(&name);
         // Text joined to an option spyc doesn't know may be a prompt, and the
         // shell makes words of its own of a substitution outside quotes.
         if attached
@@ -562,6 +581,7 @@ impl<'a> Line<'a> {
             return true;
         }
         if first && self.agent.commands.contains(&word) {
+            self.to_a_session |= self.agent.sessions.contains(&word);
             return true;
         }
         if expands {
@@ -652,7 +672,7 @@ fn outside_quotes(raw: &str, found: impl Fn(&str) -> bool) -> bool {
 /// UUID.
 fn may_be_text(raw: &str, word: &str, operand: bool) -> bool {
     let quoted = !raw.starts_with('-');
-    let joined = !word.starts_with("--") && !matches!(word, "-r" | "-c");
+    let joined = !word.starts_with("--") && !matches!(word, "-r" | "-c" | "-s");
     if !operand {
         return quoted && joined && word.contains(char::is_whitespace);
     }

@@ -19,7 +19,7 @@ mod take;
 mod unsent;
 
 use plans::{TabPlans, restore_plans};
-use shell_tab::{CopyOf, copy_of, unstarted_for_its_prompt, unstarted_in_a_copy};
+use shell_tab::{CopyOf, copy_of, unstarted_agent, unstarted_in_a_copy};
 use unsent::ComesBack;
 
 impl App {
@@ -171,9 +171,9 @@ impl App {
         // Held as the copy would start it, fresh, so `^a R` sends the prompt
         // and continues no conversation.
         if let Some(copy) = copy_of.filter(|copy| {
-            tab.copy_of.is_none() && copy.holds_for_its_prompt(tab, shell.as_deref())
+            tab.copy_of.is_none() && copy.holds_an_agent(tab, shell.as_deref())
         }) {
-            let why = unstarted_for_its_prompt(&copy.host);
+            let why = unstarted_agent(&copy.host, tab);
             return self.open_unstarted_tab(tab, command, cwd, Some(&copy.host), &why);
         }
         let start = match (tab.copy_of.as_deref(), copy_of) {
@@ -229,8 +229,8 @@ impl App {
     /// of a session another spyc has also
     /// leaves that spyc's agents alone: their
     /// conversations, tab ids and scope claims stay with it, and the copy's
-    /// agents start fresh (one whose command gives it a prompt it holds:
-    /// [`CopyOf::holds_for_its_prompt`]). So does any tab that would resume into a
+    /// agents start fresh (one whose command gives it a prompt, or goes to a
+    /// session by name, it holds: [`CopyOf::holds_an_agent`]). So does any tab that would resume into a
     /// conversation another running spyc is in, whichever file saved it
     /// ([`restore_plans`]): a copy leaves its file's pid behind, and restoring
     /// that file again would resume the conversations the copy runs. A copy,
