@@ -15,17 +15,25 @@ pub const LATER: &str = "may have later changes";
 /// The terminal a spyc is on.
 pub trait Screen {
     fn keys(&self, keys: &[u8]);
+    /// All it has been sent.
+    fn shown(&self) -> String;
 }
 
 impl Screen for Attached {
     fn keys(&self, keys: &[u8]) {
         self.type_keys(keys);
     }
+    fn shown(&self) -> String {
+        self.text()
+    }
 }
 
 impl Screen for Terminal {
     fn keys(&self, keys: &[u8]) {
         self.type_keys(keys);
+    }
+    fn shown(&self) -> String {
+        self.text()
     }
 }
 
@@ -79,7 +87,7 @@ fn reading_back(dirs: &Dirs, screen: &impl Screen, pauses: &Path) -> spyc_jar::p
             .any(|e| e.file_name().to_string_lossy().ends_with(".changed"))
     });
     screen.keys(b":archive write\r");
-    let written = held_at(pauses.join("archive.written"));
+    let written = held_at_showing(pauses.join("archive.written"), || screen.shown());
     std::fs::write(copy("b.txt").unwrap(), LATE).unwrap();
     drop(written);
     held_at(pauses.join("archive.read-back"))
