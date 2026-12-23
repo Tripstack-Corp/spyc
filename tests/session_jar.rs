@@ -1509,13 +1509,15 @@ fn a_name_too_long_for_a_socket_is_refused_in_the_sessions_own_jar() {
 /// one spyc detached, which says nothing more.
 #[test]
 fn the_event_log_says_why_a_terminal_left() {
+    /// How long a terminal may be silent before the jar drops it.
+    const DEADLINE: Duration = Duration::from_secs(2);
     let dirs = Dirs::new();
     let jar = Jar::start_with(
         &dirs,
         dirs.runtime
             .join("spyc/sessions")
             .join(format!("{NAME}.sock")),
-        &["--deadline-ms", "2000"],
+        &["--deadline-ms", &DEADLINE.as_millis().to_string()],
     );
     jar.wait_for_spyc();
     let log = dirs.state.join(format!("spyc/events/{NAME}.log"));
@@ -1547,6 +1549,8 @@ fn the_event_log_says_why_a_terminal_left() {
     };
 
     let closing = Terminal::attach(&jar, (30, 100), PLAIN);
+    // It stays past the jar's deadline, as on a loaded machine.
+    std::thread::sleep(DEADLINE + Duration::from_secs(1));
     closing.wait_for("the session drawn", NAME);
     closing.close();
     assert_eq!(next_detach(0), ", its connection closed: spyc runs on");

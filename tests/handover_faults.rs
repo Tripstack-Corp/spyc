@@ -490,6 +490,9 @@ struct Saved {
     unopened: Vec<PathBuf>,
     /// How many tabs and tasks it holds, with a jar or without.
     held: usize,
+    /// The jar of each tab whose program it doesn't name, `None` for a tab
+    /// in none: a save made while the tab still starts.
+    unnamed: Vec<Option<PathBuf>>,
 }
 
 impl Saved {
@@ -516,12 +519,22 @@ impl Saved {
         if let Some(tasks) = v.get("tasks") {
             walk(tasks, &mut jars, &mut unopened);
         }
-        let tabs: usize = v
+        let tabs: Vec<&serde_json::Value> = v
             .get("projects")?
             .as_array()?
             .iter()
-            .filter_map(|p| p.get("tabs")?.as_array().map(Vec::len))
-            .sum();
+            .filter_map(|p| p.get("tabs")?.as_array())
+            .flatten()
+            .collect();
+        // A tab still starting names the program its start replaced, if any.
+        let names_program = |t: &serde_json::Value| {
+            t["jar_program"].is_object()
+                && !(t["program_state"].as_str()).is_some_and(|s| s.starts_with("starting"))
+        };
+        let unnamed = (tabs.iter())
+            .filter(|t| !names_program(t))
+            .map(|t| t["jar_socket"].as_str().map(PathBuf::from))
+            .collect();
         let tasks = v
             .get("tasks")
             .and_then(serde_json::Value::as_array)
@@ -536,7 +549,8 @@ impl Saved {
             jars,
             tabs: tab_jars,
             unopened,
-            held: tabs + tasks,
+            held: tabs.len() + tasks,
+            unnamed,
         })
     }
 
