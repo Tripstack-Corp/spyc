@@ -66,6 +66,8 @@ enum Whose {
 /// pid. One given a spyc's asks `saved_spyc` or `start_of_spyc`
 /// (SPYC-TRAP `spyc-ends-with-its-first-thread`).
 const JUDGES: &[(&str, Whose)] = &[
+    // The program a tab ran on a PTY of spyc's.
+    ("src/pane/earlier.rs", Whose::Other),
     // The session's spyc; `identity` names a process by its start.
     ("src/pane/jar/attach.rs", Whose::Spyc),
     // A tab's jar.

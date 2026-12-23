@@ -1,15 +1,20 @@
 //! A start that fails before it looks for the program its tab had has started
 //! nothing, and seen nothing end (#2494): its stand-in keeps that program, so
-//! the next start looks for it, and a save made meanwhile names it. Every test
-//! counts the starts of one program that outlives its spyc, or its jar.
+//! the next start looks for it, and a save made meanwhile names it. A start
+//! looks before it asks for a place (#1851), so one with no place refuses
+//! beside the program it found, and one that stops before its look is one
+//! whose worker panicked. Every test counts the starts of one program that
+//! outlives its spyc, or its jar.
 
 use super::saved::{restored, saved_now};
-use super::survivors::{end_it, restart_shows, saved_and_crashed, starts_one_copy};
+use super::survivors::{
+    end_it, gives_its_kill, restart_shows, saved_and_crashed, starts_one_copy,
+};
 use super::*;
 use crate::state::sessions::{SavedProgramState, SavedTab};
 
-/// `f`, while no jar has a place: a start of a tab in a jar fails before it
-/// looks for anything.
+/// `f`, while no jar has a place: a start of a tab in a jar fails, once it has
+/// looked for the program the tab had.
 fn with_no_place<T>(app: &mut App, dir: &Path, f: impl FnOnce(&mut App) -> T) -> T {
     let nowhere = vec![dir.join("missing").join("spyc")];
     let place = app.runtime.jar_place.as_mut().unwrap();
@@ -52,10 +57,14 @@ fn says(app: &mut App, why: &str) -> String {
 /// What a tab whose start failed for want of a place says.
 const NO_PLACE: &str = "no place for the tab's jar";
 
-/// The tab's start failed for want of a place, starting nothing beside
-/// `first`: what the tab shows.
+/// What a tab whose start looked first and refused says.
+const REFUSED: &str = "nothing was started";
+
+/// The tab's start looked before it asked for a place, and refused, starting
+/// nothing beside `first`: what the tab shows.
 fn failed_beside(app: &mut App, dir: &Path, first: i32) -> String {
-    let shown = says(app, NO_PLACE);
+    let shown = says(app, REFUSED);
+    assert!(!shown.contains(NO_PLACE), "it asked for a place: {shown}");
     assert_eq!(starts(dir), vec![first], "premise: nothing started");
     assert!(runs(first), "premise: the program runs");
     shown
@@ -65,6 +74,29 @@ fn failed_beside(app: &mut App, dir: &Path, first: i32) -> String {
 fn restore_fails(app: &mut App, dir: &Path, saved: &SavedTab, first: i32) -> String {
     with_no_place(app, dir, |app| restored(app, dir, saved, 1));
     failed_beside(app, dir, first)
+}
+
+/// Restore `saved`, the start's worker panicking before it looks.
+fn stopped(app: &mut App, dir: &Path, saved: &SavedTab) {
+    let held = &crate::app::pane_starts::BEFORE_LAUNCH;
+    held.lock().unwrap().push((
+        saved.pane_id.clone(),
+        Box::new(|| panic!("before the look")),
+    ));
+    restored(app, dir, saved, 1);
+    assert!(
+        held.lock().unwrap().iter().all(|(t, _)| *t != saved.pane_id),
+        "premise: the worker panicked"
+    );
+}
+
+/// [`stopped`], and what a tab whose save names its program then says.
+fn restore_stops(app: &mut App, dir: &Path, saved: &SavedTab, first: i32) -> String {
+    stopped(app, dir, saved);
+    let shown = says(app, "the tab's start stopped: before the look");
+    assert_eq!(starts(dir), vec![first], "premise: nothing started");
+    assert!(runs(first), "premise: the program runs");
+    shown
 }
 
 /// `^a R` on the active tab with no place for its jar, once it has failed.
@@ -80,7 +112,7 @@ fn restart_fails(app: &mut App, dir: &Path) {
             !tabs(app).active().starting()
         });
     });
-    says(app, NO_PLACE);
+    says(app, REFUSED);
 }
 
 /// Nothing started beside `first`, which runs on; `shown` says what did.
@@ -109,21 +141,26 @@ fn looks_first(app: &mut App, dir: &Path, first: i32) {
     starts_one_copy(app, dir, first);
 }
 
-/// A restore that failed before it looked, then `failing` restarts that did.
+/// A restore that failed, with no place for its jar or, where `failing`
+/// restarts then have none, before it looked.
 fn fails_then_looks(failing: usize) {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
         let (first, saved) = outlived_its_spyc(&mut app, dir.path());
         let _ends = Ends(vec![first]);
-        let mut said = restore_fails(&mut app, dir.path(), &saved, first);
+        let mut said = if failing == 0 {
+            restore_fails(&mut app, dir.path(), &saved, first)
+        } else {
+            restore_stops(&mut app, dir.path(), &saved, first)
+        };
         for _ in 0..failing {
             restart_fails(&mut app, dir.path());
             said = failed_beside(&mut app, dir.path(), first);
         }
         looks_first(&mut app, dir.path(), first);
         assert!(
-            said.contains("once the program this tab had has ended"),
+            gives_its_kill(&said, first) && said.contains("and then ^a R starts this tab"),
             "the tab promised a start its program holds up: {said}"
         );
     });
@@ -159,6 +196,10 @@ fn a_restart_after_a_restore_whose_worker_panicked_first_looks_for_the_program()
         restored(&mut app, dir.path(), &saved, 1);
         let said = says(&mut app, "the tab's start stopped: before the look");
         still_one_copy(dir.path(), first, &said);
+        assert!(
+            said.contains("once the program this tab had has ended"),
+            "the tab promised a start its program holds up: {said}"
+        );
         let named = saved_now(&mut app).jar_program;
         looks_first(&mut app, dir.path(), first);
         assert_eq!(named, saved.jar_program, "the failed tab's save");
@@ -174,7 +215,7 @@ fn the_offer_to_run_without_jars_looks_for_a_failed_tabs_program() {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
         let (first, saved) = outlived_its_spyc(&mut app, dir.path());
         let _ends = Ends(vec![first]);
-        restore_fails(&mut app, dir.path(), &saved, first);
+        restore_stops(&mut app, dir.path(), &saved, first);
         let tab = tabs(&mut app).active_info().id.clone();
         app.tab_has_no_usable_jar(app.state.active, tab, (None, None), "none here");
         app.handle_key(key('y')).unwrap();
@@ -200,7 +241,7 @@ fn a_failed_tabs_save_names_its_program(state: SavedProgramState) {
         let (first, mut saved) = outlived_its_spyc(&mut app, dir.path());
         let _ends = Ends(vec![first]);
         saved.program_state = state;
-        restore_fails(&mut app, dir.path(), &saved, first);
+        restore_stops(&mut app, dir.path(), &saved, first);
         restart_fails(&mut app, dir.path());
         let again = saved_and_crashed(&mut app);
         let shown = restored(&mut app, dir.path(), &again, 1);
@@ -224,16 +265,30 @@ fn a_save_of_a_told_tab_whose_start_failed_first_says_it_was_told() {
 }
 
 /// A save that names nobody spyc can look for refuses the tab at a restore,
-/// and still does once that restore failed before it looked: `^a R` starts
-/// nothing, and a save of the tab doesn't say its program ended.
-fn names_nobody_after_a_failed_start(edit: impl FnOnce(&mut SavedTab)) {
+/// and still does once that restore failed, with no place or before it looked:
+/// `^a R` starts nothing, and a save of the tab doesn't say its program ended.
+fn names_nobody_after_a_failed_start(edit: fn(&mut SavedTab)) {
+    names_nobody_after(restore_fails, edit);
+    names_nobody_after(
+        |app, dir, saved, first| {
+            stopped(app, dir, saved);
+            failed_beside(app, dir, first)
+        },
+        edit,
+    );
+}
+
+fn names_nobody_after(
+    fails: fn(&mut App, &Path, &SavedTab, i32) -> String,
+    edit: fn(&mut SavedTab),
+) {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
         let (first, mut saved) = outlived_its_spyc(&mut app, dir.path());
         let _ends = Ends(vec![first]);
         edit(&mut saved);
-        let said = restore_fails(&mut app, dir.path(), &saved, first);
+        let said = fails(&mut app, dir.path(), &saved, first);
         let state = saved_now(&mut app).program_state;
         let shown = restart_shows(&mut app, dir.path(), 1);
         still_one_copy(dir.path(), first, &shown);

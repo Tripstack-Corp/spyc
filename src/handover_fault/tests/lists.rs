@@ -109,26 +109,50 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
         "the `ignore` crate's parallel walker: `WalkParallel::run`",
     ),
     (
-        "src/pane/jar/link.rs",
+        "src/pane/jar/watch.rs",
         "told",
         "upgrade",
         "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
     ),
     (
-        "src/pane/jar/link.rs",
+        "src/pane/jar/watch.rs",
         "told_before",
         "upgrade",
         "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
     ),
     (
-        "src/pane/jar/link.rs",
+        "src/pane/jar/watch.rs",
         "told_to_end",
         "upgrade",
         "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
     ),
     (
-        "src/pane/jar/link.rs",
+        "src/pane/jar/watch.rs",
         "told_to_end_at",
+        "upgrade",
+        "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
+    ),
+    (
+        "src/pane/jar/watch.rs",
+        "end_unseen",
+        "upgrade",
+        "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
+    ),
+    (
+        "src/pane/jar/watch.rs",
+        "unended",
+        "upgrade",
+        "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
+    ),
+    (
+        "src/pane/jar/watch.rs",
+        "found_ended",
+        "upgrade",
+        "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
+    ),
+    (
+        "src/pane/jar/watch.rs",
+        "has_found_ended",
         "upgrade",
         "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
     ),
@@ -484,6 +508,12 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "hears ^C and a terminate signal while spyc waits for its own jar at its start: it writes nothing",
     ),
     (
+        "src/pane/jar/exit_watch.rs",
+        "on",
+        false,
+        "waits for a jar's process to end, then wakes the loop: it writes nothing",
+    ),
+    (
         "src/pane/jar/store.rs",
         "start",
         false,
@@ -658,6 +688,12 @@ pub(super) const HANDED_WORK: &[(&str, &str, &str, &str)] = &[
         "(master, reader, input, child)",
         "the program's pty or jar ends (`Spawned`): only `reader` goes to the \
          thread, which reads the program's output from it",
+    ),
+    (
+        "src/pane/jar/exit_watch.rs",
+        "on",
+        "wake",
+        "a tab's `PaneWake` (`make_pane_wake`): sends one `Wake::Pane` to the loop",
     ),
     (
         "src/pane/jar/session.rs",

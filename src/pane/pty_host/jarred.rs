@@ -5,6 +5,7 @@
 use std::path::Path;
 
 use super::PtyHost;
+use crate::pane::PaneWake;
 
 impl PtyHost {
     /// That jar as a process, whether it couldn't be reached, the program it
@@ -22,6 +23,32 @@ impl PtyHost {
     /// found running: the next start in its place looks for it (#1910).
     pub const fn keep_looking_for(&mut self, program: crate::pane::jar::JarProcess) {
         self.jar_facts.keep_looking_for(program);
+    }
+
+    /// This stand-in's restart never saw `program` end: the tab names what of
+    /// it still runs, and starts by nothing it says (#2025).
+    pub const fn left_unended(&mut self, program: crate::pane::jar::JarProcess) {
+        self.jar_facts.left_unended(program);
+    }
+
+    /// Have `wake` called when the jar of this stand-in, which runs and
+    /// couldn't be reached, ends (#1800): nothing else would tell the tab.
+    /// Where the kernel won't watch it, `^a R` finds it gone.
+    pub fn watch_unreached_jar(&mut self, wake: PaneWake) {
+        let Some(jar) = self.jar_facts.process.filter(|_| self.jar_facts.unreached) else {
+            return;
+        };
+        match crate::pane::jar::ExitWatch::on(jar, wake) {
+            Ok(watch) => self.unreached_exit = Some(watch),
+            Err(e) => crate::spyc_debug!("jar pid {}: its end isn't watched: {e}", jar.pid),
+        }
+    }
+
+    /// Whether the jar this stand-in couldn't reach has ended since.
+    pub fn unreached_jar_ended(&self) -> bool {
+        self.unreached_exit
+            .as_ref()
+            .is_some_and(crate::pane::jar::ExitWatch::ended)
     }
 
     /// This stand-in's start failed before it looked for `earlier`: the next

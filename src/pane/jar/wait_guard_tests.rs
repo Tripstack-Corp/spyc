@@ -40,7 +40,7 @@ mod checks {
     ];
 
     /// The rest, by file and name, with what running out costs.
-    const SHORTER: [(&str, &str, &str); 41] = [
+    const SHORTER: [(&str, &str, &str); 42] = [
         (
             "src/pane/jar/attach.rs",
             "TERM_GRACE",
@@ -60,6 +60,11 @@ mod checks {
             "src/pane/jar/link.rs",
             "ANSWER_DUE",
             "how long a jar is silent after a ping before its tab says so: it decides that label, which says only that, never the connection, and the jar's next frame clears it",
+        ),
+        (
+            "src/pane/jar/link.rs",
+            "GOING_WAIT",
+            "how long a jar whose connection ended with its files gone is given for its process to go too: running out reads that it runs, which its process says, and takes the tab back, which finds it gone if it goes later",
         ),
         (
             "src/pane/jar/link.rs",

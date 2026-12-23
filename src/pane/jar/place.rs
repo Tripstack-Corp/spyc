@@ -50,6 +50,21 @@ fn socket_in(dir: &Path, name: &str) -> PathBuf {
     dir.join(format!("{}.sock", short_name(name)))
 }
 
+/// What is said of a jar's socket no jar can bind, its path longer than a
+/// socket's can be: `sun_path` holds at most 103 bytes of one on macOS and
+/// 107 on Linux. `None` for one that fits (#1851).
+pub(super) fn too_long(socket: &Path) -> Option<String> {
+    std::os::unix::net::SocketAddr::from_pathname(socket)
+        .is_err()
+        .then(|| {
+            format!(
+                "its jar's socket, {}, would be {} bytes, longer than a socket's path can be",
+                socket.display(),
+                socket.as_os_str().len()
+            )
+        })
+}
+
 /// The first 16 hex digits of `name`'s SHA-256: the name of the socket of
 /// the jar named `name`, without its `.sock`.
 pub fn short_name(name: &str) -> String {
@@ -122,6 +137,21 @@ impl Place {
     /// millisecond and a counter, the same for tabs made together.
     pub fn socket(&self, name: &str) -> PathBuf {
         socket_in(self.sockets(), name)
+    }
+
+    /// [`Self::socket`], when a jar can bind it; otherwise why not, naming
+    /// the directory and what sets it. Asked before a start saves a token or
+    /// runs a jar, which would fail on it saying nothing of its length (#1851).
+    pub(super) fn bindable_socket(&self, name: &str) -> anyhow::Result<PathBuf> {
+        let socket = self.socket(name);
+        if let Some(long) = too_long(&socket) {
+            anyhow::bail!(
+                "the directory for jars' sockets, {}, is too long: {long}. Set $XDG_RUNTIME_DIR \
+                 to a shorter one, or $TMPDIR where that isn't set, and start spyc again",
+                self.sockets().display()
+            );
+        }
+        Ok(socket)
     }
 
     /// Make the sessions' directory (`super::session`) this user's alone, and

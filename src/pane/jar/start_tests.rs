@@ -408,7 +408,7 @@ mod checks {
     #[test]
     fn no_reader_waits_for_the_end_of_a_pipe_another_spawn_can_hold() {
         /// Where a pipe stays, and why.
-        const EXCEPTIONS: [(&str, usize, &str); 12] = [
+        const EXCEPTIONS: [(&str, usize, &str); 13] = [
             (
                 "crates/spyc-jar/src/cli.rs",
                 3,
@@ -438,6 +438,12 @@ mod checks {
                 2,
                 "the session-file followers' stop lines: each ends by `shutdown`, \
                  which reaches the reader whoever else holds a copy",
+            ),
+            (
+                "src/pane/jar/exit_watch.rs",
+                1,
+                "a jar's exit watch's stop line (#1800): it ends by `shutdown`, which \
+                 reaches the reader whoever else holds a copy",
             ),
             (
                 "src/mcp/statusline.rs",

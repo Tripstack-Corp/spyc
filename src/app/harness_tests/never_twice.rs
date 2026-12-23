@@ -17,12 +17,15 @@ mod earlier;
 mod failed_first;
 mod files_gone;
 mod landed;
+mod looks_first;
 mod refuted;
 mod replaced;
 mod said;
 mod saved;
 mod starting;
 mod survivors;
+mod told_right;
+mod unreached;
 
 /// A test's program is ended before the test is: a pane's jar outlives it.
 const END: Duration = Duration::from_millis(500);
@@ -1423,16 +1426,15 @@ fn told_and_outlived(app: &mut App, dir: &Path) -> (i32, PathBuf) {
 /// while its program, which ignored the hangup, outlived the jar: the tab
 /// isn't labelled `[detached]`, as its jar has gone, and neither `^a R`
 /// again nor `:hooks on!`'s restart starts a second copy beside the
-/// program, whose end nothing saw: they refuse, naming the tab's jar and
-/// `^a x`, since nothing names the program once a start has refused in its
-/// place (#1792, D3 and D5; option 1).
+/// program, whose end nothing saw: they refuse, naming the program and the
+/// `kill` that ends it (#1792, D3 and D5; #2025).
 #[test]
 fn a_restart_after_a_kill_whose_end_wasnt_seen_starts_no_second_copy() {
     let dir = short_dir();
     let jar = pausing_at(dir.path(), "signal-looked");
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), jar, crate::pane::jar::place::HOLD);
-        let (first, socket) = told_and_outlived(&mut app, dir.path());
+        let (first, _socket) = told_and_outlived(&mut app, dir.path());
         let _ends = Ends(vec![first]);
         let label = tabs(&mut app)
             .active()
@@ -1459,10 +1461,8 @@ fn a_restart_after_a_kill_whose_end_wasnt_seen_starts_no_second_copy() {
             wrong.push(format!(
                 "^a R started a second copy beside the program: {said}"
             ));
-        } else if !names_its_jar(&said, &socket) {
-            wrong.push(format!(
-                "^a R refused without naming the tab's jar and ^a x: {said}"
-            ));
+        } else if !names_what_outlived(&said, first) {
+            wrong.push(format!("^a R refused without naming the program: {said}"));
         }
         if !app.refuses_restart_beside_its_jar(idx) {
             wrong.push(":hooks on!'s restart goes ahead beside the program".to_string());
@@ -2400,7 +2400,7 @@ fn a_told_tabs_restart_confirmed_once_its_jar_is_seen_gone_starts_no_second_copy
             vec![first],
             "a second copy started beside the program: {shown}"
         );
-        assert!(names_its_jar(&shown, &socket), "{shown}");
+        assert!(names_what_outlived(&shown, first), "{shown}");
     });
 }
 

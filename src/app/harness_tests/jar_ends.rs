@@ -1080,3 +1080,115 @@ fn a_tab_whose_take_back_found_its_jar_gone_promises_no_restart() {
         );
     });
 }
+
+/// Take away the socket and lock file of the jar at `socket`, as someone
+/// who empties its directory does; the jar, `End::Unreached`'s, doesn't put
+/// them back within a test.
+fn files_go(socket: &Path) {
+    std::fs::remove_file(socket).unwrap();
+    std::fs::remove_file(spyc_jar::lock::path(socket)).unwrap();
+}
+
+/// #2060: a tab's lease that ends after its jar's socket and lock file went,
+/// the jar running on, is a lapse: the tab never reads `[jar lost]`, and its
+/// take-back finds the jar that runs and says it can't be reached.
+#[test]
+fn a_lease_that_lapses_after_its_socket_and_lock_file_went_is_a_lapse() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let binary = End::Unreached.jar(dir.path());
+        let mut app = jar_app(dir.path(), binary, crate::pane::jar::place::HOLD);
+        live_tab(&mut app, dir.path());
+        let socket = tabs(&mut app).active().jar_socket().unwrap().to_path_buf();
+        let jar = crate::pane::jar::process_of(u32::try_from(jar_pid(&socket)).unwrap())
+            .expect("the jar runs");
+        let _both = EndJarAndProgram {
+            jar,
+            dir: dir.path(),
+        };
+        files_go(&socket);
+        tabs(&mut app).active().host.sever_jar();
+        eventually("the tab's connection ended", || {
+            app.drain_pane_output();
+            tabs(&mut app).mark_exited();
+            tabs(&mut app).active().exit_status().is_some()
+        });
+        let read = tabs(&mut app)
+            .active()
+            .exit_status()
+            .and_then(|s| s.signal().map(str::to_string));
+        assert!(crate::pane::jar::runs(jar), "premise: the jar runs on");
+        assert!(
+            tabs(&mut app).active().lease_lapsed(),
+            "a lease that ended while its jar runs reads {read:?}"
+        );
+        assert!(app.retake_lapsed_tabs(), "the tab is taken back");
+        super::jar_start::land(&mut app);
+        eventually("the tab says its jar can't be reached", || {
+            app.drain_pane_output();
+            tab_text(&mut app).contains("can'tbereached")
+        });
+        assert!(tabs(&mut app).active().detached());
+    });
+}
+
+/// #2060 for a capture: a lease that ends after its jar's files went, the
+/// jar running on, is one it takes its jar back from, not a lost jar.
+#[test]
+fn a_captures_lease_that_lapses_after_its_jars_files_went_is_a_lapse() {
+    let dir = short_dir();
+    let _program = EndIfOutlived(dir.path());
+    crate::state::with_state_root(dir.path(), || {
+        let binary = End::Unreached.jar(dir.path());
+        let mut app = jar_app(dir.path(), binary, crate::pane::jar::place::HOLD);
+        let socket = start(&mut app, dir.path(), End::Unreached);
+        let jar = crate::pane::jar::process_of(u32::try_from(jar_pid(&socket)).unwrap())
+            .expect("the jar runs");
+        let _both = EndJarAndProgram {
+            jar,
+            dir: dir.path(),
+        };
+        files_go(&socket);
+        let host = &mut app.runtime.pending_capture.as_mut().unwrap().host;
+        host.sever_jar();
+        let mut read = None;
+        eventually("the capture's connection ended", || {
+            read = host.child.try_wait().unwrap();
+            read.is_some()
+        });
+        assert!(crate::pane::jar::runs(jar), "premise: the jar runs on");
+        assert!(
+            host.lapsed_lease().is_some(),
+            "a lease that ended while its jar runs reads {read:?}"
+        );
+    });
+}
+
+/// A jar that takes its socket and lock file with it, as one that panics
+/// does, leaves its tab `[jar lost]` when its connection ends, though its
+/// process goes a moment after that: never a lapse.
+#[test]
+fn a_jar_that_ends_with_its_files_gone_reads_jar_lost() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let binary = End::Unreached.jar(dir.path());
+        let mut app = jar_app(dir.path(), binary, crate::pane::jar::place::HOLD);
+        live_tab(&mut app, dir.path());
+        let socket = tabs(&mut app).active().jar_socket().unwrap().to_path_buf();
+        let pid = rustix::process::Pid::from_raw(jar_pid(&socket)).unwrap();
+        files_go(&socket);
+        rustix::process::kill_process(pid, rustix::process::Signal::KILL).unwrap();
+        eventually("the tab's connection ended", || {
+            app.drain_pane_output();
+            tabs(&mut app).mark_exited();
+            tabs(&mut app).active().exit_status().is_some()
+        });
+        assert_eq!(
+            tabs(&mut app)
+                .active()
+                .exit_status()
+                .and_then(portable_pty::ExitStatus::signal),
+            Some("jar lost")
+        );
+    });
+}

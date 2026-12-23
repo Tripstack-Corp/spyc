@@ -7,6 +7,8 @@
 //! - `tokens`: each jar's token, on its standard input and in a `0600` file
 //!   (R26).
 //! - [`attach`]: `spyc attach`, a terminal attached to a session's own jar.
+//! - `exit_watch`: the end of a jar that can't be reached, heard from the
+//!   kernel (#1800).
 //! - `link`: the connection, its reader thread and the `portable-pty` traits.
 //! - [`listing`]: `spyc --jars`.
 //! - `offsets`: the jar offset of what the pane has parsed (finding 8).
@@ -43,6 +45,7 @@ mod closing;
 mod confirmed;
 mod end_held;
 mod ending;
+mod exit_watch;
 mod facts;
 pub mod image;
 mod kitty_owner;
@@ -65,6 +68,7 @@ pub mod store;
 mod take;
 mod tokens;
 mod upgrade_answer;
+mod watch;
 mod welcome;
 
 #[cfg(test)]
@@ -106,6 +110,8 @@ mod reply_tests;
 #[cfg(test)]
 mod session_start_tests;
 #[cfg(test)]
+mod socket_path_tests;
+#[cfg(test)]
 mod start_tests;
 #[cfg(test)]
 mod store_tests;
@@ -134,22 +140,25 @@ use attach::TAKEOVER_WAIT;
 #[cfg(test)]
 pub use end_held::STOPS_ONCE_TOLD;
 pub use end_held::{GoneFirst, GoneUnseen, OwnLink, ToldToEnd, end_held};
+pub use exit_watch::ExitWatch;
 pub use facts::JarFacts;
 pub use kitty_owner::{KittyOwnerAnswer, KittyWake};
-pub use link::{EXIT_UNKNOWN, Lost, Watch};
+pub use link::{EXIT_UNKNOWN, Lost};
 pub use place::Place;
 use session::LINK_WAIT;
 pub use snapshots::{SnapshotSink, Snapshotter};
 pub use spec::{Spec, spec_for};
 pub use take::{
     ASK_AGAIN_EVERY, ASK_AGAIN_FOR, NoJarToTake, NoToken, OtherSpyc, Owned, OwnedElsewhere,
-    held_says, may_answer_later, owned, owned_elsewhere_now, take_back_found_ended, took_over_from,
+    held_says, may_answer_later, owned, owned_elsewhere_now, shown_ended, take_back_found_ended,
+    took_over_from,
 };
 pub use tokens::{
     give_back_all as give_back_tokens, known as token_known, take_notes as take_token_notes,
     take_over as take_over_token,
 };
 pub use upgrade_answer::UpgradeAnswer;
+pub use watch::Watch;
 pub use welcome::Unwelcomed;
 use welcome::{closed_after_hello, jar_ended, unwelcomed_after};
 
@@ -658,7 +667,8 @@ pub fn spawn(
     if spec.retake {
         return Err(no_jar_to_take(spec));
     }
-    let socket = place.socket(&spec.name);
+    find_ended(spec, earlier)?;
+    let socket = place.bindable_socket(&spec.name)?;
     ending::clear_for_start(place, &socket, spec.watch.as_ref())?;
     set_last_record_aside(&socket, spec.watch.as_ref());
     if let Some(entry) = place.binary.parent()
@@ -752,6 +762,20 @@ pub fn spawn(
     let jarred = connect(client, from, &socket, (rows, cols), place.repaint_hold)?;
     marked.keep();
     Ok(jarred.or_process(process))
+}
+
+/// Look for the program the tab had, `earlier`, before anything else can
+/// refuse the start, as the jar `spec` was to take back may have gone since
+/// the start's own look; `start_program` looks again as it spawns.
+///
+/// SPYC-TRAP(jar-never-twice): a start refused before its look would read as
+/// a tab that never ran a program (#1851).
+fn find_ended(spec: &Spec, earlier: crate::pane::earlier::Earlier) -> anyhow::Result<()> {
+    earlier.shown_ended()?;
+    if let Some(watch) = &spec.watch {
+        watch.found_ended();
+    }
+    Ok(())
 }
 
 /// Set aside the record the last jar at `socket` left (#1427), apart from
@@ -881,6 +905,11 @@ fn connect(
     // Read before the replay starts: a repaint's sizes go out as it arrives,
     // and a pane that lands late leaves the jar to read them together.
     let program = process_of(from.pid);
+    let jar = client
+        .peer_pid()
+        .ok()
+        .filter(|pid| *pid != 0)
+        .and_then(process_of);
     let (rx, out) = client
         .split_queued(PING_EVERY, WRITE_STALL)
         .map_err(|unsplit| unsplit.error)?;
@@ -902,6 +931,7 @@ fn connect(
     let link = Arc::new(Link {
         out,
         pid: from.pid,
+        jar,
         fg: std::sync::atomic::AtomicU32::new(0),
         exit: Mutex::new(None),
         exited: Condvar::new(),

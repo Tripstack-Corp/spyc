@@ -10,8 +10,9 @@
 //! welcome's or the spawn's; a write of `None` names nothing and isn't
 //! counted. The program a refused start keeps looking for (#1910) is set only
 //! where a look has just found it, or what it left, running, or where a start
-//! failed before it looked (#2494). Read with `syn` from `guard_support::production_half`'s copy
-//! of each file.
+//! failed before it looked (#2494); one whose end a restart never saw (#2025)
+//! is kept apart, to name and never to start by. Read with `syn` from
+//! `guard_support::production_half`'s copy of each file.
 
 use std::collections::BTreeSet;
 use std::path::Path;

@@ -31,9 +31,10 @@ use spyc_jar::client::{Client, Refusal, UnknownKind};
 use spyc_jar::proto::{Msg, Role, reason};
 
 use super::confirmed::confirmed;
-use super::link::{self, Watch};
+use super::link;
 use super::owner_word::{self, Read, Spyc};
 use super::place::{SocketState, socket_state};
+use super::watch::Watch;
 use super::{
     ADOPT_WAIT, Adoption, JarProcess, Jarred, Place, ReplayGate, Resume, Spec, choose, connect,
     offsets, snapshots, tokens,
@@ -65,7 +66,7 @@ impl NoJarToTake {
     pub(super) fn found(socket: &Path, process: Option<JarProcess>) -> Self {
         Self {
             socket: socket.to_path_buf(),
-            ended: process.is_some() || lock_is_free(socket),
+            ended: shown_ended(socket, process),
         }
     }
 
@@ -74,7 +75,7 @@ impl NoJarToTake {
     /// still run, as it may.
     pub fn said_of(&self, whose: &str) -> String {
         if self.ended {
-            return format!("{whose} jar has gone, and its program with it");
+            return format!("{whose} jar has gone, and its program's end wasn't seen");
         }
         format!(
             "{whose} jar can't be found or reached at {}, and nothing there says it ended: its \
@@ -85,18 +86,18 @@ impl NoJarToTake {
     }
 }
 
-/// A tab's take-back, as its `[jar lost]` stand-in says it: the label a
-/// restart's refusal reads (#1792), so one with no fact that its jar ended
-/// says its jar is lost to spyc and its program's end unseen.
+/// A tab's take-back, as its stand-in says it, `[jar lost]` or, with no fact
+/// that its jar ended, `[jar unreachable]` (#2061): the label a restart's
+/// refusal reads (#1792).
 impl std::fmt::Display for NoJarToTake {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if self.ended {
-            return f.write_str("this tab's jar has gone, and its program with it");
+            return f.write_str("this tab's jar has gone, and its program's end wasn't seen");
         }
         write!(
             f,
-            "this tab's jar is lost: it can't be found or reached at {}, and nothing there \
-             says whether it ended, so its program's end wasn't seen; nothing was started",
+            "this tab's jar can't be found or reached at {}, and nothing there says whether it \
+             ended, so its program's end wasn't seen; nothing was started",
             self.socket.display()
         )
     }
@@ -109,6 +110,15 @@ impl std::error::Error for NoJarToTake {}
 /// names the socket (SPYC-TRAP `jar-sweep-keeps-the-fact`).
 fn lock_is_free(socket: &Path) -> bool {
     spyc_jar::lock::state(socket) == spyc_jar::lock::LockState::Free
+}
+
+/// Whether a fact shows that the jar at `socket` ended: the process its
+/// record names, `process`, doesn't run, or, for a record that names none,
+/// its lock file is there and nothing holds it. Without one, a jar whose
+/// socket and lock file are gone may run on (R4-1), so nothing says that it
+/// has gone (#2061).
+pub fn shown_ended(socket: &Path, process: Option<JarProcess>) -> bool {
+    process.map_or_else(|| lock_is_free(socket), |jar| !super::runs(jar))
 }
 
 /// Whether a take-back of the jar at `socket` that failed with `e` found the
@@ -1115,6 +1125,31 @@ mod tests {
             "\"no owner\" sends the retake back to the jar"
         );
         assert_eq!(this_since_after(Some(since), Heard::Other, woke), None);
+    }
+
+    /// #2061: the process a record names decides whether its jar ended, and a
+    /// free lock file only for a record that names none: a jar that runs is
+    /// never shown ended by a lock file at its path that it doesn't hold.
+    #[test]
+    fn a_named_jar_that_runs_isnt_shown_ended_by_a_free_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("j.sock");
+        let running = super::super::process_of(std::process::id());
+        assert!(running.is_some(), "premise: this test's own start is read");
+        let gone = Some(super::super::test_dir::gone_jar());
+        let shown = |process| shown_ended(&socket, process);
+        assert_eq!(
+            [shown(running), shown(gone), shown(None)],
+            [false, true, false],
+            "with no lock file: (a jar that runs, one that doesn't, none named)"
+        );
+        std::fs::write(spyc_jar::lock::path(&socket), "").unwrap();
+        assert!(lock_is_free(&socket), "premise: nothing holds the lock");
+        assert_eq!(
+            [shown(running), shown(gone), shown(None)],
+            [false, true, true],
+            "with a free one: (a jar that runs, one that doesn't, none named)"
+        );
     }
 
     /// R4-1, refuter round 3 (D2): a take-back learns its jar's pid from its

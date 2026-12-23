@@ -24,6 +24,7 @@ use spyc_jar::record::Said;
 use super::offsets::Offsets;
 use super::place::{SocketState, state_after_end};
 use super::repaint::Repaint;
+use super::watch::{Starting, Watch};
 
 mod gone;
 mod input;
@@ -37,6 +38,9 @@ pub(super) use input::Answers;
 pub(super) struct Link {
     pub out: Outbox,
     pub pid: u32,
+    /// The jar's process, learned as the connection was made; `None` when
+    /// the socket or the process table couldn't say.
+    pub jar: Option<super::JarProcess>,
     /// The foreground process group the jar last reported (R4); 0 unknown.
     pub fg: AtomicU32,
     pub exit: Mutex<Option<ExitStatus>>,
@@ -485,8 +489,30 @@ pub(super) fn read_frames(
     link.answer_upgrade(super::UpgradeAnswer::Ended);
 }
 
+/// How long a jar whose files have gone with its connection is looked at
+/// for its process to go too: one that ends closes both a moment before.
+const GOING_WAIT: Duration = Duration::from_secs(1);
+
+/// Whether a jar, whose connection has ended and whose socket and lock file
+/// have gone, runs on, as `runs` says of its process each look: one that is ending is
+/// still there a moment after its connections close. Whether it runs is never
+/// the wait's to say: one that goes later is found gone by the take-back
+/// (#2060).
+fn runs_on(runs: impl Fn() -> bool, wait: Duration) -> bool {
+    let until = Instant::now() + wait;
+    while runs() {
+        if Instant::now() >= until {
+            return true;
+        }
+        std::thread::sleep(super::ENDING_POLL);
+    }
+    false
+}
+
 /// The connection lost with `e`: the exit labels the tab `[detached]` while
-/// the jar runs, `[jar lost]` once it's gone, and the tab says why. Under the
+/// the jar runs, its files gone or not (someone who empties its directory
+/// takes them from a running jar, #2060), `[jar lost]` once it's gone, and
+/// the tab says why. Under the
 /// client rule (SPYC-TRAP `jar-client-rule`) a critical kind spyc doesn't
 /// know is kept on the link, the tab's fact, which keeps it from being taken
 /// back on spyc's own, and named on the tab's screen. The rule has closed the
@@ -500,6 +526,11 @@ fn connection_lost(
 ) {
     let lost = match state_after_end(socket) {
         SocketState::Live | SocketState::Unknown => Lost::Held,
+        SocketState::Missing
+            if (link.jar).is_some_and(|jar| runs_on(|| super::runs(jar), GOING_WAIT)) =>
+        {
+            Lost::Held
+        }
         SocketState::Stale | SocketState::Missing => Lost::Gone,
     };
     crate::spyc_debug!("jar {}: {} after {e:#}", socket.display(), lost.label());
@@ -631,7 +662,7 @@ pub enum Lost {
     /// ended the lease (decision G), or spyc closed the connection under the
     /// client rule and the lease goes once the jar has read to its end.
     Held,
-    /// The jar is gone, and its program with it.
+    /// The jar is gone, its program's end unseen.
     Gone,
     /// The jar never started the program: it couldn't run, or didn't answer.
     Unstarted,
@@ -873,92 +904,25 @@ pub(super) fn stand_in(
     (jarred, watch)
 }
 
-/// What a starting tab's stand-in and the worker starting it share.
-#[derive(Debug, Default)]
-struct Starting {
-    /// The jar whose program the restart has sent a kill.
-    told_to_end: std::sync::OnceLock<PathBuf>,
-    /// A restore's save says a kill went to the program, its end unseen.
-    told_before: std::sync::atomic::AtomicBool,
-}
-
-/// A starting tab's stand-in, as the worker starting it sees it: whether the
-/// tab still wants what's being started, and lines to add to its screen.
-#[derive(Clone, Debug)]
-pub struct Watch {
-    notes: mpsc::Sender<Vec<u8>>,
-    tab: std::sync::Weak<Starting>,
-}
-
-impl Watch {
-    /// Whether the tab's stand-in is still there: a tab closed or restarted
-    /// meanwhile wants nothing.
-    pub fn wanted(&self) -> bool {
-        self.tab.strong_count() > 0
-    }
-
-    /// This watch, adding nothing to the stand-in's screen.
-    #[must_use]
-    pub fn unsaid(self) -> Self {
-        Self {
-            notes: mpsc::channel().0,
-            tab: self.tab,
-        }
-    }
-
-    /// Whether `other` watches the same start: a stand-in's `Starting` is
-    /// its start's identity, in memory only, so a landing lands only on the
-    /// stand-in of the start that launched it (#1792).
-    pub fn same_start(&self, other: &Self) -> bool {
-        std::sync::Weak::ptr_eq(&self.tab, &other.tab)
-    }
-
-    /// The program in the jar at `socket` has been sent a kill: by this
-    /// restart, or by one before it whose end wasn't seen (#1792).
-    pub fn told_to_end(&self, socket: &std::path::Path) {
-        if let Some(tab) = self.tab.upgrade() {
-            let _ = tab.told_to_end.set(socket.to_path_buf());
-        }
-    }
-
-    /// The jar whose program the restart has sent a kill, once it has.
-    pub fn told_to_end_at(&self) -> Option<PathBuf> {
-        self.tab
-            .upgrade()
-            .and_then(|tab| tab.told_to_end.get().cloned())
-    }
-
-    /// The restored tab's save says a kill went to its program, its end
-    /// unseen (#1792).
-    pub fn told_before(&self) {
-        if let Some(tab) = self.tab.upgrade() {
-            tab.told_before
-                .store(true, std::sync::atomic::Ordering::Release);
-        }
-    }
-
-    /// Whether a kill went to the tab's program, its end unseen, as the
-    /// restart or the restored tab's save says: what the start says of the
-    /// program never says it still runs.
-    pub fn told(&self) -> bool {
-        self.told_to_end_at().is_some()
-            || self
-                .tab
-                .upgrade()
-                .is_some_and(|tab| tab.told_before.load(std::sync::atomic::Ordering::Acquire))
-    }
-
-    /// Add `line` to the stand-in's screen.
-    pub fn say(&self, line: &str) {
-        let _ = self
-            .notes
-            .send(super::as_screen(&format!("\n{line}")).into_bytes());
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::test_dir::TestDir;
+    use std::time::Duration;
+
+    /// #2060: a jar whose files went with its connection, its process there
+    /// for a look or two more, has gone; one still there when the wait is out
+    /// runs on.
+    #[test]
+    fn a_jar_that_goes_a_moment_after_its_files_has_gone_and_one_that_stays_runs_on() {
+        let looks = std::cell::Cell::new(0);
+        let going = || {
+            looks.set(looks.get() + 1);
+            looks.get() < 3
+        };
+        assert!(!super::runs_on(going, Duration::from_secs(600)));
+        assert_eq!(looks.get(), 3, "it was looked at until it went");
+        assert!(super::runs_on(|| true, Duration::ZERO));
+    }
 
     /// #1792: a jar lost after its program ended didn't fail: the tab says
     /// how its program ended, where the record's last line says it.
