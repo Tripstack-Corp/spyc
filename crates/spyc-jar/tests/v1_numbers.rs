@@ -11,7 +11,7 @@ use std::time::Duration;
 use spyc_jar::proto::{self, JarSignal, Msg, ReadError, Role, Snapshot, reason};
 use spyc_jar::{cli, handover, limits, state, store, upgrade};
 
-fn hello(role: Role) -> Msg {
+const fn hello(role: Role) -> Msg {
     Msg::Hello {
         version: 1,
         role,
@@ -279,6 +279,11 @@ fn the_time_limits_a_client_relies_on_keep_their_values() {
 fn the_times_the_jar_keeps_to_itself_keep_their_values() {
     const UPGRADE: &str = include_str!("../src/upgrade.rs");
     for (source, line, what) in [
+        (
+            include_str!("../src/jar/mod.rs"),
+            "const FRAME_DEADLINE: Duration = Duration::from_secs(5);",
+            "a hello, or a frame that has begun",
+        ),
         (
             include_str!("../src/jar/conn.rs"),
             "const LOOKUP_DEADLINE: Duration = Duration::from_secs(5);",
