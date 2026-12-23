@@ -222,6 +222,11 @@ pub struct Waiting {
 
 impl Waiting {
     pub fn on_a_slow_spyc_jar(world: &World) -> Self {
+        Self::after(world, |_| {})
+    }
+
+    /// The same, once `first` has done what it does in the first spyc.
+    pub fn after(world: &World, first: impl FnOnce(&Spyc)) -> Self {
         let bin = world.root.join("bin");
         std::fs::create_dir(&bin).unwrap();
         let installed = bin.join("spyc");
@@ -229,6 +234,7 @@ impl Waiting {
         copy_program(env!("CARGO_BIN_EXE_spyc"), &installed).unwrap();
         copy_program(jar, bin.join("spyc-jar")).unwrap();
         let (mut a, before, tabs) = two_deaf_tabs(world, &installed);
+        first(&a);
         let (asked, go) = (world.root.join("jar-asked"), world.root.join("jar-go"));
         let slow = bin.join("spyc-jar.new");
         write_program(&slow, test_programs::gated_jar(Some(&asked), &go, jar)).unwrap();
