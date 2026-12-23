@@ -6,19 +6,38 @@ Part of [ARCHITECTURE.md](../../ARCHITECTURE.md): spyc's side of a jar.
 
 A jar replaces its binary only when spyc asks (R33), and spyc asks only for its
 own build: the store entry it starts jars from (`app::jar_upgrades`). An
-upgrade has no rollback, so spyc takes one tab at a time, the first proving the
-step before any other is touched, and never one whose agent is mid-turn
-(working, blocked or waiting) or whose jar is still starting. Each look asks
-the jar what it runs first, and confirms after an upgrade that it runs this
-build. A busy refusal (no safe point in time) is asked again after 10 s, 30 s
-and 90 s, then left for the next start; a rejected or failed upgrade stops
-upgrades for the session, since the next would meet the same binary. spyc
-waits for an answer past `spyc_jar::limits::UPGRADE_AT_MOST`, the sum of the
-jar's deadlines on the way to one, by 10 s for the steps that have none (the
-binary's copy, the `exec`, the new image's resume): `UPGRADE_WAIT`, asserted
-when it compiles. A requester that gives up sooner reports a failed upgrade
-that then succeeds. The
-connection's own threads keep pinging and taking output while it waits.
+upgrade has no rollback, so spyc takes one tab at a time, and never one whose
+agent is mid-turn (working, blocked or waiting) or whose jar is still starting.
+No other jar is asked while one that may run the new binary hasn't answered.
+Each look asks the jar what it runs first, and confirms after an upgrade that it
+runs this build. A busy refusal (no safe point in time) is asked again after
+10 s, 30 s and 90 s, then left for the next start, and the user is told what
+each try was answered. A rejected or failed upgrade stops upgrades for the
+session, since the next would meet the same binary.
+
+No answer in time is no answer (#1962): a clock bounds the wait, and what that
+jar's process runs by then decides what comes next (`pane::jar::image`: the
+running file's device and inode, before the upgrade was asked and after). On
+its old build, as a stopped jar is, it hasn't taken the upgrade and says nothing
+of the new binary: the rest are asked in turn. It may still take the upgrade
+later, with another jar's under way, and spyc doesn't look at its image again:
+a binary that hangs then takes that tab beside the one asked meanwhile. On the
+new build, or when it can't be told (the tab doesn't know its jar's process, the
+image can't be read, or it is a copy the jar made for a store of its own), the
+binary may hang every jar that takes it: no other is asked until this one
+answers, and the user is told so. A connection lost with no answer is looked at
+the same way (#2483), but no answer can follow it: unless the jar's process runs
+the old build still, upgrades stop for the session. A tab that ended, its
+program's exit reported or the tab closed, says nothing of the binary. An answer
+that comes late, a refusal too, is waited for with no clock and lands as one in
+time does, except that a busy jar isn't asked again until the next start.
+
+spyc's wait for an answer goes past `spyc_jar::limits::UPGRADE_AT_MOST`, the sum
+of the jar's deadlines on the way to one, by 10 s for the steps that have none
+(the binary's copy, the `exec`, the new image's resume): `UPGRADE_WAIT`,
+asserted when it compiles. A requester that gives up sooner reports a failed
+upgrade that then succeeds. The connection's own threads keep pinging and taking
+output while it waits.
 
 ## A jar holds a lock for its life, across every upgrade
 

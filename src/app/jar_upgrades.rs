@@ -9,15 +9,27 @@
 //! background work), one still starting, or one another spyc owns (only a tab
 //! this spyc holds is looked at); never two at once. A busy refusal (no safe
 //! point in time) is asked again after a growing pause, a bounded number of
-//! times, then left for the next start. A rejected or failed upgrade stops
-//! upgrades for the session: the rest run on their build, as before.
+//! times, then left for the next start, the user told what each try was
+//! answered. A rejected or failed upgrade stops upgrades for the session: the
+//! rest run on their build, as before.
+//!
+//! A clock bounds the wait for an answer and concludes nothing (#1962). What a
+//! jar that gave none runs by then, as the kernel says ([`image`]), decides
+//! what comes next. On its old build, it never took the upgrade: it says
+//! nothing of the new binary, and the others are asked. On the new one, or
+//! when that can't be told, the binary may hang every jar that takes it: no
+//! other is asked until this one answers. A jar whose connection is lost before
+//! it answers is looked at the same way, and can't answer any more: unless it
+//! runs its old build still, upgrades stop for the session (#2483). The worker
+//! waits on for a late answer, which lands as any other does.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use crate::pane::jar::image::{self, Image, Runs};
 use crate::pane::jar::store::Binary;
-use crate::pane::jar::{Signals, UPGRADE_WAIT, UpgradeAnswer};
+use crate::pane::jar::{JarProcess, Signals, UPGRADE_WAIT, UpgradeAnswer};
 use crate::pane::tabs::AgentActivity;
 
 use super::landing::spawn_worker;
@@ -39,12 +51,24 @@ pub(super) struct JarUpgrades {
     in_flight: Option<String>,
     /// Tabs whose jar runs this build, or was given up on this session.
     settled: HashSet<String>,
-    /// Busy refusals so far, and when to ask again, by tab.
-    busy: HashMap<String, (usize, Instant)>,
+    /// What each busy refusal so far said, and when to ask again, by tab.
+    busy: HashMap<String, (Vec<String>, Instant)>,
+    /// Tabs whose jar hasn't answered, and what it ran when the wait ended.
+    silent: HashMap<String, Runs>,
     /// Why upgrades stopped this session.
     stopped: Option<String>,
     /// The store's fallback to the `spyc-jar` beside spyc has been said.
     store_said: bool,
+}
+
+impl JarUpgrades {
+    /// Whether another jar may be looked at: upgrades haven't stopped, no look
+    /// is under way, and no jar that may run the new build has yet to answer.
+    fn may_look(&self) -> bool {
+        self.stopped.is_none()
+            && self.in_flight.is_none()
+            && self.silent.values().all(|runs| *runs == Runs::Old)
+    }
 }
 
 /// What one tab's look came to.
@@ -54,8 +78,13 @@ pub(super) enum Looked {
     Current,
     /// Its jar runs this build now.
     Upgraded(String),
-    /// Its jar's answer, or none, short of that.
+    /// Its jar's answer short of that, or the tab's end.
     Short(UpgradeAnswer),
+    /// Its jar hasn't answered in time, and runs this.
+    Silent(Runs),
+    /// Its jar's connection was lost before an answer, and its process runs
+    /// this.
+    Lost(Runs),
 }
 
 /// One tab, as the choice of which jar to look at next sees it.
@@ -110,36 +139,56 @@ impl App {
         if self.say_store_fallback(crate::pane::jar::store::ready().as_ref()) {
             ctx.draw.mark(3);
         }
-        let ups = &self.runtime.jar_upgrades;
-        if ups.stopped.is_some() || ups.in_flight.is_some() || !self.startup_settled_for_jars() {
+        if !self.runtime.jar_upgrades.may_look() || !self.startup_settled_for_jars() {
             return;
         }
         let Some(entry) = upgrade_target(crate::pane::jar::store::ready()) else {
             return;
         };
-        let Some((id, label, signals, socket)) = self.next_jar_to_look_at(now, ctx) else {
-            return;
+        self.look_at_next_jar(entry, UPGRADE_WAIT, now, ctx);
+    }
+
+    /// Look at the next tab's jar on a worker, and ask it to upgrade to
+    /// `entry` when it runs another build, its answer waited for `wait` at
+    /// most. Whether there was one to look at. A jar that doesn't answer in
+    /// time lands twice: as silent, then with its answer, however late.
+    pub(super) fn look_at_next_jar(
+        &mut self,
+        entry: PathBuf,
+        wait: Duration,
+        now: Instant,
+        ctx: &mut RunCtx,
+    ) -> bool {
+        if !self.runtime.jar_upgrades.may_look() {
+            return false;
+        }
+        let Some((id, label, signals, socket, jar)) = self.next_jar_to_look_at(now, ctx) else {
+            return false;
         };
         let build = entry
             .parent()
             .and_then(std::path::Path::file_name)
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         self.runtime.jar_upgrades.in_flight = Some(id.clone());
-        let results = self
-            .runtime
-            .jar_upgrade_results
-            .sender_waking(self.loop_waker(Wake::PaneStart));
+        let results = || {
+            self.runtime
+                .jar_upgrade_results
+                .sender_waking(self.loop_waker(Wake::PaneStart))
+        };
+        let (silent, tab) = (results(), (id.clone(), label.clone()));
+        let waited = move |looked| {
+            let _ = silent.send((tab.0, tab.1, looked));
+        };
+        let tab = (id.clone(), label.clone());
         spawn_worker(
-            results,
-            move || (id, label, look(&signals, &socket, &entry, &build)),
-            |why| {
-                (
-                    String::new(),
-                    String::new(),
-                    Looked::Short(UpgradeAnswer::Refused(why)),
-                )
+            results(),
+            move || {
+                let looked = look(&signals, &socket, jar, &entry, &build, wait, waited);
+                (id, label, looked)
             },
+            |why| (tab.0, tab.1, Looked::Short(UpgradeAnswer::Refused(why))),
         );
+        true
     }
 
     /// Say, once a session, that jars start from the `spyc-jar` beside spyc
@@ -165,7 +214,7 @@ impl App {
         &self,
         now: Instant,
         ctx: &mut RunCtx,
-    ) -> Option<(String, String, Signals, PathBuf)> {
+    ) -> Option<(String, String, Signals, PathBuf, Option<JarProcess>)> {
         let entries: Vec<_> = self
             .runtime
             .every_tab_set()
@@ -195,6 +244,7 @@ impl App {
             entry.info.shown_label(),
             entry.pane.host.jar_signals()?,
             entry.pane.jar_socket()?.to_path_buf(),
+            entry.pane.host.jar_facts().process,
         ))
     }
 
@@ -203,17 +253,22 @@ impl App {
         let landed = self.runtime.jar_upgrade_results.drain();
         let mut drawn = false;
         for (id, shown, looked) in landed {
-            self.runtime.jar_upgrades.in_flight = None;
-            let origin = (!id.is_empty()).then(|| self.tab_origin(&id));
-            drawn |= self.noting_from(origin, |app| app.land_jar_upgrade(id, &shown, looked));
+            let ups = &mut self.runtime.jar_upgrades;
+            // A late answer lands while another tab's look may be under way.
+            if ups.in_flight.as_ref() == Some(&id) {
+                ups.in_flight = None;
+            }
+            let origin = self.tab_origin(&id);
+            drawn |= self.noting_from(Some(origin), |app| app.land_jar_upgrade(id, &shown, looked));
         }
         drawn
     }
 
     fn land_jar_upgrade(&mut self, id: String, shown: &str, looked: Looked) -> bool {
         let ups = &mut self.runtime.jar_upgrades;
+        let late = ups.silent.remove(&id).is_some();
         match looked {
-            Looked::Current | Looked::Short(UpgradeAnswer::Lost) => {
+            Looked::Current | Looked::Short(UpgradeAnswer::Ended) | Looked::Lost(Runs::Old) => {
                 ups.busy.remove(&id);
                 ups.settled.insert(id);
                 false
@@ -225,42 +280,112 @@ impl App {
                     .flash_info(format!("{shown}: its jar runs {build} now"));
                 true
             }
-            Looked::Short(UpgradeAnswer::Busy(why)) => {
-                let tries = ups.busy.get(&id).map_or(0, |(n, _)| *n);
-                if let Some(pause) = BUSY_RETRY.get(tries) {
-                    ups.busy.insert(id, (tries + 1, Instant::now() + *pause));
-                } else {
-                    crate::spyc_debug!("jar upgrade: {shown} stayed busy ({why}); next start");
-                    ups.busy.remove(&id);
-                    ups.settled.insert(id);
-                }
-                false
-            }
-            Looked::Short(answer) => {
-                let why = match answer {
-                    UpgradeAnswer::Refused(why) => why,
-                    UpgradeAnswer::NoAnswer => {
-                        format!("no answer within {} s", UPGRADE_WAIT.as_secs())
-                    }
-                    other => format!("{other:?}"),
-                };
-                ups.stopped = Some(why.clone());
-                self.state.flash_error(format!(
-                    "jar upgrade stopped: {shown}'s jar: {why}; the other jars run on their build"
+            Looked::Short(UpgradeAnswer::Busy(why)) if late => {
+                self.state.flash_info(format!(
+                    "{shown}: its jar stays on its build: {why}; the next spyc asks it again"
                 ));
+                true
+            }
+            Looked::Short(UpgradeAnswer::Busy(why)) => {
+                let mut tries = ups.busy.remove(&id).map_or_else(Vec::new, |(t, _)| t);
+                let pause = BUSY_RETRY.get(tries.len());
+                tries.push(why);
+                if let Some(pause) = pause {
+                    ups.busy.insert(id, (tries, Instant::now() + *pause));
+                    return false;
+                }
+                ups.settled.insert(id);
+                self.state.flash_info(format!(
+                    "{shown}: its jar stays on its build, busy {} times when asked to upgrade: {}; the next spyc asks it again",
+                    tries.len(),
+                    counted(&tries)
+                ));
+                true
+            }
+            // The wait has ended, not the jar: its answer lands when it comes.
+            Looked::Silent(runs) => {
+                ups.busy.remove(&id);
+                ups.settled.insert(id.clone());
+                ups.silent.insert(id, runs);
+                self.say_silent(shown, runs);
+                true
+            }
+            Looked::Lost(Runs::New | Runs::Unknown) => {
+                self.stop_jar_upgrades(shown, "its connection was lost before it answered");
+                true
+            }
+            Looked::Short(UpgradeAnswer::Refused(why)) => {
+                self.stop_jar_upgrades(shown, &why);
+                true
+            }
+            // `look` gives the rest a result of its own each.
+            Looked::Short(answer) => {
+                self.stop_jar_upgrades(shown, &format!("{answer:?}"));
                 true
             }
         }
     }
+
+    /// Say that a tab's jar hasn't answered in time, and what that means for
+    /// the others.
+    fn say_silent(&mut self, shown: &str, runs: Runs) {
+        let quiet = format!("hasn't answered an upgrade in {} s", UPGRADE_WAIT.as_secs());
+        let held = "no other jar is asked until it answers";
+        match runs {
+            Runs::Old => self.state.flash_info(format!(
+                "{shown}: its jar {quiet} and runs its old build still; the next spyc asks it again"
+            )),
+            Runs::New => self.state.flash_error(format!(
+                "{shown}: its jar runs the new build but {quiet}; {held}"
+            )),
+            Runs::Unknown => self.state.flash_error(format!(
+                "{shown}: its jar {quiet}, and which build it runs can't be told; {held}"
+            )),
+        }
+    }
+
+    /// Ask no jar again this session, and say why.
+    fn stop_jar_upgrades(&mut self, shown: &str, why: &str) {
+        self.runtime.jar_upgrades.stopped = Some(why.to_string());
+        self.state.flash_error(format!(
+            "jar upgrade stopped: {shown}'s jar: {why}; the other jars run on their build"
+        ));
+    }
+}
+
+/// What a busy jar's tries were answered, for the user to read: each text
+/// once, in the order first heard, with how often when more than once. Texts
+/// are told apart only to be shown; nothing is decided from what one says.
+fn counted(tries: &[String]) -> String {
+    let mut heard: Vec<(&str, usize)> = Vec::new();
+    for text in tries {
+        match heard.iter_mut().find(|(t, _)| t == text) {
+            Some((_, n)) => *n += 1,
+            None => heard.push((text, 1)),
+        }
+    }
+    let shown: Vec<String> = heard
+        .into_iter()
+        .map(|(text, n)| match n {
+            1 => text.to_string(),
+            n => format!("{text} ({n} times)"),
+        })
+        .collect();
+    shown.join("; ")
 }
 
 /// On the worker: what the jar at `socket` runs; when not `build`, its
-/// upgrade to `entry`, confirmed by the build its `upgraded` frame names.
+/// upgrade to `entry`, confirmed by the build its `upgraded` frame names. An
+/// answer that hasn't come after `wait` is told to `waited`, with what the jar's
+/// process, `jar`, runs then, and waited for on.
 fn look(
     signals: &Signals,
     socket: &std::path::Path,
+    jar: Option<JarProcess>,
     entry: &std::path::Path,
     build: &str,
+    wait: Duration,
+    waited: impl FnOnce(Looked),
 ) -> Looked {
     let runs = |socket: &std::path::Path| {
         crate::pane::jar::place::describe(socket)
@@ -271,9 +396,10 @@ fn look(
     if runs(socket).as_deref() == Some(build) {
         return Looked::Current;
     }
+    let before = Image::of_jar(jar);
     // C9: the jar's `upgraded` frame names the build it resumed as, the
     // same name its description gives: no second, clocked look.
-    match signals.upgrade(entry, UPGRADE_WAIT) {
+    let read = |answer| match answer {
         UpgradeAnswer::Upgraded(now) if now == build => Looked::Upgraded(now),
         UpgradeAnswer::Upgraded(now) => Looked::Short(UpgradeAnswer::Refused(format!(
             "it resumed as {}, not {build}",
@@ -283,8 +409,16 @@ fn look(
                 &now
             }
         ))),
+        UpgradeAnswer::NoAnswer => Looked::Silent(image::runs(before, entry)),
+        UpgradeAnswer::Lost => Looked::Lost(image::runs(before, entry)),
         other => Looked::Short(other),
+    };
+    let looked = read(signals.upgrade(entry, wait));
+    if !matches!(looked, Looked::Silent(_)) {
+        return looked;
     }
+    waited(looked);
+    read(signals.late_upgrade_answer())
 }
 
 #[cfg(test)]
@@ -322,10 +456,10 @@ mod tests {
     fn a_settled_tab_is_never_looked_at_again() {
         let mut ups = JarUpgrades::default();
         ups.settled.insert("a".into());
-        let tabs = [tab("a"), tab("b")];
-        assert_eq!(choose(&tabs, &ups, Instant::now()), (Some("b"), None));
+        let (tabs, now) = ([tab("a"), tab("b")], Instant::now());
+        assert_eq!(choose(&tabs, &ups, now), (Some("b"), None));
         ups.settled.insert("b".into());
-        assert_eq!(choose(&tabs, &ups, Instant::now()), (None, None));
+        assert_eq!(choose(&tabs, &ups, now), (None, None));
     }
 
     /// C9: an upgrade the jar confirms (its `upgraded` frame names the build
@@ -344,8 +478,11 @@ mod tests {
                 look(
                     &signals,
                     &socket,
+                    None,
                     std::path::Path::new("/store/2.5.0-test-0123456789ab/spyc-jar"),
                     &build,
+                    UPGRADE_WAIT,
+                    |_| {},
                 )
             })
         };
@@ -397,7 +534,17 @@ mod tests {
         let socket = host.jar_socket().expect("its socket").to_path_buf();
         let named = root.join(entry);
         let looking = std::thread::spawn(move || {
-            crate::state::with_state_root(&root, || look(&signals, &socket, &named, "next"))
+            crate::state::with_state_root(&root, || {
+                look(
+                    &signals,
+                    &socket,
+                    None,
+                    &named,
+                    "next",
+                    UPGRADE_WAIT,
+                    |_| {},
+                )
+            })
         });
         let binary = loop {
             if let Msg::Upgrade { binary } = jar.next() {
@@ -434,7 +581,8 @@ mod tests {
 
     /// Part (a) for every request spyc sends: `Msg::Upgrade` is built in
     /// `Signals::upgrade` alone, called by `look` alone, whose one caller
-    /// passes `upgrade_target`'s entry. Fails closed: each is found once.
+    /// (`look_at_next_jar`) has one of its own, which passes
+    /// `upgrade_target`'s entry. Fails closed: each is found once.
     #[test]
     fn every_upgrade_spyc_asks_for_names_upgrade_targets_entry() {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -464,7 +612,8 @@ mod tests {
                     let asked = t.contains(".upgrade(") && !t.contains(".upgrade()");
                     let looked = t.contains("look(&signals");
                     let chosen = t.contains("= upgrade_target(");
-                    if built || asked || looked || chosen {
+                    let handed = t.contains(".look_at_next_jar(");
+                    if built || asked || looked || chosen || handed {
                         found.push(format!("{file}: {t}"));
                     }
                 }
@@ -475,8 +624,9 @@ mod tests {
             found,
             [
                 "app/jar_upgrades.rs: let Some(entry) = upgrade_target(crate::pane::jar::store::ready()) else {",
-                "app/jar_upgrades.rs: match signals.upgrade(entry, UPGRADE_WAIT) {",
-                "app/jar_upgrades.rs: move || (id, label, look(&signals, &socket, &entry, &build)),",
+                "app/jar_upgrades.rs: let looked = look(&signals, &socket, jar, &entry, &build, wait, waited);",
+                "app/jar_upgrades.rs: let looked = read(signals.upgrade(entry, wait));",
+                "app/jar_upgrades.rs: self.look_at_next_jar(entry, UPGRADE_WAIT, now, ctx);",
                 "pane/jar/mod.rs: let ask = Msg::Upgrade {",
             ],
             "an upgrade spyc asks for names upgrade_target's entry"
@@ -567,6 +717,138 @@ mod tests {
         );
     }
 
+    /// #1962: a jar that gave no answer in time and runs its old build says
+    /// nothing of the others: upgrades go on with the next tab, the silent one
+    /// is left for the next spyc, and the user hears which it was.
+    #[test]
+    fn a_silent_jar_on_its_old_build_stops_no_other_tabs_upgrade() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::test_app(dir.path().to_path_buf());
+        let silent = Looked::Silent(Runs::Old);
+        assert!(app.land_jar_upgrade("a".into(), "tab-a", silent), "said");
+        let ups = &app.runtime.jar_upgrades;
+        assert!(ups.may_look(), "upgrades stopped: {:?}", ups.stopped);
+        assert_eq!(
+            choose(&[tab("a"), tab("b")], ups, Instant::now()),
+            (Some("b"), None),
+            "the next tab's jar is asked, and the silent one isn't again"
+        );
+        let said = app.flash_text().unwrap_or_default().to_string();
+        assert!(
+            said.contains("tab-a") && said.contains("answer") && said.contains("next spyc"),
+            "{said}"
+        );
+    }
+
+    /// Land `looked` for tab `id` as the loop does, and give what was said.
+    fn landed(app: &mut App, id: &str, looked: Looked) -> String {
+        let tab = (id.to_string(), format!("tab-{id}"), looked);
+        app.runtime.jar_upgrade_results.land(tab);
+        app.apply_jar_upgrades();
+        app.flash_text().unwrap_or_default().to_string()
+    }
+
+    /// #1962: a silent jar that runs the new build, or can't be told not to,
+    /// holds the others back until it answers, and the user hears both.
+    #[test]
+    fn a_silent_jar_that_may_run_the_new_build_holds_the_others_until_it_answers() {
+        let busy = || Looked::Short(UpgradeAnswer::Busy("no safe point".into()));
+        for (runs, says) in [(Runs::New, "runs the new build"), (Runs::Unknown, "can't")] {
+            for (answer, then) in [
+                (Looked::Upgraded("next".into()), "its jar runs next now"),
+                (busy(), "no safe point; the next spyc asks it again"),
+            ] {
+                let dir = tempfile::tempdir().unwrap();
+                let mut app = App::test_app(dir.path().to_path_buf());
+                let said = landed(&mut app, "a", Looked::Silent(runs));
+                assert!(
+                    said.contains("tab-a") && said.contains(says) && said.contains("no other jar"),
+                    "{said}"
+                );
+                assert!(!app.runtime.jar_upgrades.may_look(), "{runs:?}: held");
+                let said = landed(&mut app, "a", answer);
+                assert!(said.contains("tab-a") && said.contains(then), "{said}");
+                assert!(app.runtime.jar_upgrades.may_look(), "{runs:?}: let go");
+            }
+        }
+    }
+
+    /// A late answer lands on its own tab: another tab's look goes on, a
+    /// refusal is said and stops upgrades as one in time does, and a busy one
+    /// isn't asked again.
+    #[test]
+    fn a_late_answer_is_said_and_leaves_another_tabs_look_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::test_app(dir.path().to_path_buf());
+        landed(&mut app, "a", Looked::Silent(Runs::Old));
+        app.runtime.jar_upgrades.in_flight = Some("b".into());
+        let refused = Looked::Short(UpgradeAnswer::Refused("not this one".into()));
+        let said = landed(&mut app, "a", refused);
+        let ups = &app.runtime.jar_upgrades;
+        assert_eq!(ups.in_flight.as_deref(), Some("b"), "b's look goes on");
+        assert!(
+            said.contains("tab-a") && said.contains("not this one"),
+            "{said}"
+        );
+        assert!(ups.stopped.is_some());
+
+        let mut app = App::test_app(dir.path().to_path_buf());
+        landed(&mut app, "a", Looked::Silent(Runs::Old));
+        let busy = Looked::Short(UpgradeAnswer::Busy("no safe point".into()));
+        let said = landed(&mut app, "a", busy);
+        assert!(said.contains("no safe point"), "{said}");
+        let ups = &app.runtime.jar_upgrades;
+        assert!(ups.busy.is_empty() && ups.settled.contains("a"));
+    }
+
+    /// #2483: a jar lost before it answered stops upgrades unless it runs its
+    /// old build still; a tab that ended says nothing of the binary.
+    #[test]
+    fn a_jar_lost_before_it_answered_stops_upgrades_unless_it_runs_its_old_build() {
+        for (looked, goes_on) in [
+            (Looked::Lost(Runs::Unknown), false),
+            (Looked::Lost(Runs::New), false),
+            (Looked::Lost(Runs::Old), true),
+            (Looked::Short(UpgradeAnswer::Ended), true),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut app = App::test_app(dir.path().to_path_buf());
+            let said = landed(&mut app, "a", looked.clone());
+            assert_eq!(app.runtime.jar_upgrades.may_look(), goes_on, "{looked:?}");
+            let stopped = said.contains("jar upgrade stopped: tab-a's jar");
+            assert_eq!(stopped, !goes_on, "{looked:?}: {said}");
+        }
+    }
+
+    /// #2345, owner ruling 76.6: a jar busy past its last try is said to have
+    /// stayed on its build, with what each try was answered, a reason given
+    /// more than once counted, and upgrades go on.
+    #[test]
+    fn a_jar_busy_past_its_last_try_says_what_each_try_met() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::test_app(dir.path().to_path_buf());
+        let ended = "/x/spyc-jar was ended by signal 9 as it checked the handover";
+        let holder = "/x/spyc-jar couldn't hold the handover now";
+        for (at, why) in [ended, holder, ended, ended].into_iter().enumerate() {
+            let busy = Looked::Short(UpgradeAnswer::Busy(why.into()));
+            let drawn = app.land_jar_upgrade("a".into(), "tab-a", busy);
+            assert_eq!(drawn, at == BUSY_RETRY.len(), "try {at}: said at the last");
+        }
+        let said = app.flash_text().unwrap_or_default().to_string();
+        assert!(
+            said.contains("tab-a") && said.contains("busy 4 times") && said.contains("next spyc"),
+            "{said}"
+        );
+        assert!(said.contains(&format!("{ended} (3 times)")), "{said}");
+        assert!(
+            said.contains(holder) && !said.contains(&format!("{holder} (")),
+            "{said}"
+        );
+        assert_eq!(said.matches(ended).count(), 1, "said once: {said}");
+        let ups = &app.runtime.jar_upgrades;
+        assert!(ups.stopped.is_none() && ups.settled.contains("a"));
+    }
+
     /// #1780: a jar whose check of the new binary ran past its limit
     /// answers busy, and spyc holds it against neither the binary nor the
     /// jar: upgrades go on, the tab is asked again at its pause, and the
@@ -602,9 +884,9 @@ mod tests {
         let now = Instant::now();
         let mut ups = JarUpgrades::default();
         ups.busy
-            .insert("a".into(), (1, now + Duration::from_secs(10)));
+            .insert("a".into(), (vec![], now + Duration::from_secs(10)));
         ups.busy
-            .insert("b".into(), (1, now + Duration::from_secs(5)));
+            .insert("b".into(), (vec![], now + Duration::from_secs(5)));
         let tabs = [tab("a"), tab("b")];
         assert_eq!(
             choose(&tabs, &ups, now),
