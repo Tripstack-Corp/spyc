@@ -12,12 +12,14 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use crate::archive::budget::{BudgetLimits, MountDecision, MountFacts, decide_mount};
-use crate::archive::index::{ArchiveIndex, IndexEntry};
-use crate::archive::journal::{RepackStep, StagedStats};
+use crate::archive::index::{ArchiveEntryKind, ArchiveIndex, IndexEntry};
+use crate::archive::journal::{RepackStep, StagedStat, StagedStats};
+use crate::archive::read::print::{Changed, Origin};
 use crate::archive::scan::{Capability, assess, warnings};
 use crate::archive::write::RepackOptions;
 use crate::archive::{detect_at, read};
 
+use super::archive::Extracted;
 use super::file_ops::PagerDest;
 
 /// What to do with a member once its bytes are on disk.
@@ -79,7 +81,8 @@ pub enum ArchiveOp {
         /// For a re-read after a write: the changed copies are moved out of the
         /// tree before `reset_staging` empties it, on this thread, so an edit
         /// saved after the write landed is kept. Those the write carried go
-        /// back once the archive is read.
+        /// back once the archive is read. Its members are extracted beside the
+        /// tree, and put there once what was saved in it meanwhile is held too.
         hold: Option<Arc<super::archive::ReadBack>>,
         /// Watch the staging folder once it is read, waking the loop through
         /// this sender on each change; `None` before the loop runs. The watch
@@ -89,14 +92,14 @@ pub enum ArchiveOp {
     },
     /// Extract one member so something can read it.
     Materialize {
-        archive: PathBuf,
+        from: Origin,
         entry: Box<IndexEntry>,
         staging_root: PathBuf,
         then: MaterializeThen,
     },
     /// Extract several members — one held-back op's whole selection.
     MaterializeMany {
-        archive: PathBuf,
+        from: Origin,
         /// `(mount path, member)` pairs, so the reply can say which extracted
         /// copy stands in for which row.
         entries: Vec<(PathBuf, IndexEntry)>,
@@ -175,8 +178,11 @@ pub enum ArchiveOutcome {
         staged: Vec<(PathBuf, PathBuf)>,
         then: MaterializeThen,
     },
+    /// `staged` is what of the selection was extracted before the failure:
+    /// spyc's own, though nothing is done with it.
     MaterializeFailed {
         error: String,
+        staged: Vec<PathBuf>,
     },
     /// The archive was replaced. `archive` identifies the mount whose journal
     /// should now be considered clean.
@@ -210,29 +216,33 @@ pub fn run_archive_op(op: ArchiveOp) -> ArchiveOutcome {
             watch,
         } => {
             // Before the read, on this thread — see `reset_staging` and `hold`.
-            if let Some(hold) = &hold {
+            let into = if let Some(hold) = &hold {
                 hold.hold_copies();
-            }
-            if reset_staging {
-                let _ = crate::state::private::remove_tree(&staging_root);
-            }
-            let written = address.clone().filter(|_| hold.is_some());
-            if hold.is_some() {
+                crate::pause::at("archive.held");
+                #[cfg(test)]
+                moments::reach("archive.held");
+                let into = hold.empty_tree();
                 crate::pause::at("archive.read-back");
-            }
+                #[cfg(test)]
+                moments::reach("archive.read-back");
+                into
+            } else {
+                if reset_staging {
+                    let _ = crate::state::private::remove_tree(&staging_root);
+                }
+                staging_root.clone()
+            };
+            let written = address.clone().filter(|_| hold.is_some());
+            let read = mount(&path, &into, &limits, max_entries, confirmed, &cancel);
+            let read = match hold.as_deref() {
+                Some(hold) => filled(read, hold, &path, &into),
+                None => read,
+            };
             let outcome = carry_then(
                 readdress(
-                    mount(
-                        &path,
-                        &staging_root,
-                        &limits,
-                        max_entries,
-                        confirmed,
-                        &cancel,
-                    )
-                    .map_or_else(
-                        |stop| *stop,
-                        |indexed| mounted(&path, indexed, &staging_root, watch, hold.as_deref()),
+                    read.map_or_else(
+                        |stop| stopped(*stop, hold.as_deref()),
+                        |read| mounted(read, &staging_root, watch, hold.as_deref()),
                     ),
                     &path,
                     address,
@@ -249,22 +259,23 @@ pub fn run_archive_op(op: ArchiveOp) -> ArchiveOutcome {
             }
         }
         ArchiveOp::Materialize {
-            archive,
+            mut from,
             entry,
             staging_root,
             then,
-        } => match read::materialize(&archive, &entry, &staging_root) {
+        } => match read::materialize(&mut from, &entry, &staging_root) {
             Ok(real) => ArchiveOutcome::Materialized { real, then },
             Err(e) => ArchiveOutcome::MaterializeFailed {
                 error: format!("{}: {e:#}", entry.inner),
+                staged: Vec::new(),
             },
         },
         ArchiveOp::MaterializeMany {
-            archive,
+            from,
             entries,
             staging_root,
             then,
-        } => materialize_many(&archive, &entries, &staging_root, then),
+        } => materialize_many(from, &entries, &staging_root, then),
         ArchiveOp::Write {
             index,
             steps,
@@ -291,17 +302,77 @@ pub fn run_archive_op(op: ArchiveOp) -> ArchiveOutcome {
     }
 }
 
-/// Extract each of `entries` of `archive`, for `then` to act on what came out.
+/// What a test does as this thread's next re-read of an archive reaches one of
+/// its pause points.
+#[cfg(test)]
+pub mod moments {
+    type Moment = (&'static str, Box<dyn FnOnce()>);
+
+    thread_local! {
+        static NEXT: std::cell::Cell<Option<Moment>> = const { std::cell::Cell::new(None) };
+    }
+
+    pub fn once_at(point: &'static str, then: impl FnOnce() + 'static) {
+        NEXT.set(Some((point, Box::new(then))));
+    }
+
+    pub(super) fn reach(point: &'static str) {
+        match NEXT.take() {
+            Some((at, then)) if at == point => then(),
+            other => NEXT.set(other),
+        }
+    }
+}
+
+/// The members a re-read extracted to the folder `into`, put in the staging
+/// tree's place. A read that failed leaves nothing of them.
+fn filled(
+    read: Result<Read, Box<ArchiveOutcome>>,
+    hold: &super::archive::ReadBack,
+    path: &Path,
+    into: &Path,
+) -> Result<Read, Box<ArchiveOutcome>> {
+    let read =
+        read.and_then(
+            |(indexed, extracted)| match hold.fill(into, &indexed.index, &extracted) {
+                Ok(()) => Ok((indexed, extracted)),
+                Err(e) => Err(Box::new(failed(path, &e))),
+            },
+        );
+    if read.is_err() {
+        let _ = crate::state::private::remove_tree(into);
+    }
+    read
+}
+
+/// What a read that made no mount says, what was saved meanwhile held.
+fn stopped(why: ArchiveOutcome, hold: Option<&super::archive::ReadBack>) -> ArchiveOutcome {
+    if let Some(hold) = hold {
+        hold.hold_saved();
+    }
+    why
+}
+
+/// Extract each of `entries` of the archive `from`, for `then` to act on what
+/// came out.
 fn materialize_many(
-    archive: &Path,
+    mut from: Origin,
     entries: &[(PathBuf, IndexEntry)],
     staging_root: &Path,
     then: MaterializeThen,
 ) -> ArchiveOutcome {
     let mut staged = Vec::with_capacity(entries.len());
     for (mount_path, entry) in entries {
-        match read::materialize(archive, entry, staging_root) {
+        match read::materialize(&mut from, entry, staging_root) {
             Ok(real) => staged.push((mount_path.clone(), real)),
+            // No later member would come out either: say so rather than act on
+            // a part of the selection.
+            Err(e) if e.is::<Changed>() => {
+                return ArchiveOutcome::MaterializeFailed {
+                    error: format!("{e:#}"),
+                    staged: staged.into_iter().map(|(_, real)| real).collect(),
+                };
+            }
             // One unreadable member must not sink the whole selection —
             // the retry runs with what came out, and the op reports on
             // what it was actually given.
@@ -313,6 +384,7 @@ fn materialize_many(
     if staged.is_empty() {
         ArchiveOutcome::MaterializeFailed {
             error: "archive: nothing could be extracted".to_string(),
+            staged: Vec::new(),
         }
     } else {
         ArchiveOutcome::MaterializedMany { staged, then }
@@ -400,6 +472,11 @@ fn carry_then(outcome: ArchiveOutcome, then: Option<Box<super::Effect>>) -> Arch
     }
 }
 
+/// An archive read: its index, and what that put in the staging tree.
+type Read = (read::Indexed, Extracted);
+
+/// Read the archive at `path`. A compressed tar's members are extracted to
+/// `staging_root`.
 fn mount(
     path: &Path,
     staging_root: &Path,
@@ -407,7 +484,7 @@ fn mount(
     max_entries: usize,
     confirmed: bool,
     cancel: &AtomicBool,
-) -> Result<read::Indexed, Box<ArchiveOutcome>> {
+) -> Result<Read, Box<ArchiveOutcome>> {
     let Some(format) = detect_at(path) else {
         return Err(Box::new(ArchiveOutcome::NotAnArchive {
             path: path.to_path_buf(),
@@ -420,58 +497,84 @@ fn mount(
         // from the container's own directory.
         match read::index_seekable(path, format, max_entries) {
             Ok(indexed) => gate(path, &indexed, limits, confirmed, true)
-                .map_or(Ok(indexed), |stop| Err(Box::new(stop))),
+                .map_or(Ok((indexed, Extracted::new())), |stop| Err(Box::new(stop))),
             Err(e) => Err(Box::new(failed(path, &e))),
         }
     } else {
         // A compressed tar can only be measured by decompressing it, so the
         // pre-flight runs on the archive's own size as a floor and the real
         // ceiling is enforced inside the pass.
+        let mut extracted = Extracted::new();
+        let mut put = |rel: &Path, stat| {
+            extracted.insert(rel.to_path_buf(), stat);
+        };
         match preflight_streamed(path, staging_root, limits, confirmed) {
             Some(stop) => Err(Box::new(stop)),
-            None => match read::stream_mount(
+            None => match read::stream_mount_telling(
                 path,
                 format,
                 staging_root,
                 limits.extract_budget,
                 max_entries,
                 cancel,
+                &mut put,
             ) {
                 Ok(indexed) => gate(path, &indexed, limits, true, false)
-                    .map_or(Ok(indexed), |stop| Err(Box::new(stop))),
+                    .map_or(Ok((indexed, extracted)), |stop| Err(Box::new(stop))),
                 Err(e) => Err(Box::new(failed(path, &e))),
             },
         }
     }
 }
 
-/// The mount `path`, read as `indexed`, makes: what is in its staging tree
-/// recorded as spyc's own, the copies `held` from before a write that the write
-/// carried among it.
+/// What a file spyc didn't extract is recorded as: no file's stat, so that it
+/// is a change.
+const NOT_SPYCS: StagedStat = StagedStat {
+    size: 0,
+    mtime: std::time::SystemTime::UNIX_EPOCH,
+    is_dir: false,
+};
+
+/// The mount an archive read as `indexed` makes: what the read `extracted`
+/// recorded as spyc's own, the copies `held` from before a write that the write carried
+/// among it.
 fn mounted(
-    path: &Path,
-    indexed: read::Indexed,
+    (indexed, mut extracted): Read,
     staging_root: &Path,
     watch: Option<std::sync::mpsc::Sender<super::Message>>,
     held: Option<&super::archive::ReadBack>,
 ) -> ArchiveOutcome {
+    if held.is_some() {
+        crate::pause::at("archive.extracted");
+    }
     let capability = assess(&indexed.facts, indexed.index.format);
     let warnings = warnings(&indexed.facts, &indexed.index);
-    let carried = held.map_or_else(Vec::new, |held| {
-        held.put_back_carried(path, &indexed.index, staging_root)
-    });
-    // The watch first: an edit after the record is then one it names.
+    if let Some(held) = held {
+        held.put_back_carried(&indexed.index, staging_root, &mut |rel, stat| {
+            extracted.insert(rel.to_path_buf(), stat);
+            held.put(rel, stat);
+        });
+    }
+    // The watch first: an edit after the look below is then one it names.
     let mut watch = watch
         .and_then(|wake| super::archive::StagingWatch::start(staging_root, wake))
         .map(Box::new);
     let mut staged = super::archive::on_disk_stats(&indexed.index, staging_root);
-    // Recorded as each was when it was compared, before the watch, so the
-    // first check looks at it for a write since.
-    for (inner, stat) in carried {
-        if let Some(watch) = &mut watch {
-            watch.touch(&inner);
+    // Each file is recorded as spyc left it, not as it is now: one another
+    // program has saved since is a change, for the first check to look at.
+    let files = indexed.index.entries.iter();
+    for entry in files.filter(|e| e.kind == ArchiveEntryKind::File) {
+        let own = match extracted.remove(&entry.staging_rel()) {
+            Some(own) => own,
+            // In a tree the re-read emptied, a file spyc didn't put there.
+            None if held.is_some() && staged.contains_key(&entry.inner) => NOT_SPYCS,
+            None => continue,
+        };
+        if staged.insert(entry.inner.clone(), own) != Some(own)
+            && let Some(watch) = &mut watch
+        {
+            watch.touch(&entry.inner);
         }
-        staged.insert(inner, stat);
     }
     ArchiveOutcome::Mounted {
         // `readdress` sets the real depth at the op boundary.
@@ -790,7 +893,7 @@ mod tests {
         let entry = index.get("d/b.txt").unwrap().clone();
 
         let out = run_archive_op(ArchiveOp::Materialize {
-            archive,
+            from: Origin::of(&index),
             entry: Box::new(entry),
             staging_root: staging,
             then: MaterializeThen::OpenPager(PagerDest::Overlay { scroll: None }),
@@ -820,13 +923,14 @@ mod tests {
         };
         entry.readable = true;
 
+        let index = ArchiveIndex::empty(archive, crate::archive::ArchiveFormat::Zip);
         let out = run_archive_op(ArchiveOp::Materialize {
-            archive,
+            from: Origin::of(&index),
             entry: Box::new(entry),
             staging_root: tmp.path().join("staging"),
             then: MaterializeThen::OpenPager(PagerDest::Overlay { scroll: None }),
         });
-        let ArchiveOutcome::MaterializeFailed { error } = out else {
+        let ArchiveOutcome::MaterializeFailed { error, .. } = out else {
             panic!("expected a failure, got {out:?}");
         };
         assert!(error.contains("missing.txt"), "{error}");

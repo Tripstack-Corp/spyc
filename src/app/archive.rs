@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
 use crate::archive::mount::ArchiveMount;
+use crate::archive::read::print::Origin;
 use crate::archive::{Journal, journal::StagedStats};
 
 use super::archive_ops::{ArchiveOp, ArchiveOutcome, MaterializeThen, mount_notes};
@@ -19,12 +20,14 @@ use super::{App, Effect, Mode, Prompt, PromptKind};
 
 mod command;
 mod edits;
+mod extracted;
 mod held;
 mod kept;
 mod reads;
 mod screen;
 mod writes;
 
+pub(super) use extracted::Extracted;
 pub(super) use held::ReadBack;
 
 use edits::differs;
@@ -288,7 +291,7 @@ impl App {
         vec![Effect::Archive(ArchiveOp::Materialize {
             // Where the bytes are, not where the mount is addressed — a nested
             // archive is read out of its staged copy.
-            archive: mount.source().to_path_buf(),
+            from: Origin::of(&mount.index),
             entry: Box::new(entry),
             staging_root: mount.staging_root.clone(),
             then,
@@ -304,6 +307,12 @@ impl App {
         }
         let mut effects = Vec::new();
         for (origin, outcome) in landed {
+            let reread = match &outcome {
+                ArchiveOutcome::ReadBack { archive, .. } => {
+                    self.runtime.archive_held.get(archive).cloned()
+                }
+                _ => None,
+            };
             // First, so the write and read it ends see the re-read's own outcome.
             let outcome = self.end_read_back(outcome);
             self.finish_write(&outcome);
@@ -316,6 +325,9 @@ impl App {
                 effects.extend(self.apply_one_archive_outcome(outcome));
             } else {
                 self.apply_archive_outcome_elsewhere(origin, outcome);
+            }
+            if let Some(reading) = reread {
+                self.end_new_tree(&reading);
             }
             // A re-read after a write is where the changes stop being pending,
             // and the mount table is everyone's: whichever project's it was,
@@ -469,7 +481,10 @@ impl App {
                     },
                 }
             }
-            ArchiveOutcome::MaterializeFailed { error } => {
+            ArchiveOutcome::MaterializeFailed { error, staged } => {
+                for real in &staged {
+                    self.record_staged(real);
+                }
                 self.state.flash_error(error);
                 Vec::new()
             }
@@ -527,6 +542,12 @@ impl App {
                 }
                 if holds_back_work(&then) {
                     self.flash_held_back_dropped();
+                }
+                Vec::new()
+            }
+            ArchiveOutcome::MaterializeFailed { staged, .. } => {
+                for real in &staged {
+                    self.record_staged(real);
                 }
                 Vec::new()
             }
@@ -788,6 +809,17 @@ fn sweep_trees() {
         .iter()
         .filter_map(|e| Some(e.name.to_str()?.strip_suffix(kept::NOTED)?.to_string()))
         .collect();
+    let reading: std::collections::HashSet<String> = entries
+        .iter()
+        .filter_map(|e| {
+            Some(
+                e.name
+                    .to_str()?
+                    .strip_suffix(extracted::READING)?
+                    .to_string(),
+            )
+        })
+        .collect();
     for entry in entries {
         let name = entry.name.to_string_lossy();
         if !left_by_one_gone(&name) {
@@ -795,9 +827,16 @@ fn sweep_trees() {
         }
         if let Some(tree) = name.strip_suffix(kept::NOTED) {
             kept::keep_left(&root.join(tree), &entry.path);
+        } else if let Some(tree) = name.strip_suffix(extracted::READING) {
+            // The tree's list of unwritten changes, once there is one, has them.
+            if noted.contains(tree) {
+                let _ = crate::state::private::remove(&entry.path);
+            } else {
+                held::keep_saved(&root.join(tree), &entry.path);
+            }
         } else if held::is_held(&name) {
             let _ = held::keep_aside(&entry.path);
-        } else if !noted.contains(&*name) {
+        } else if !noted.contains(&*name) && !reading.contains(&*name) {
             let _ = crate::state::private::remove_tree(&entry.path);
         }
     }

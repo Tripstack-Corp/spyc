@@ -162,7 +162,9 @@ fn an_already_extracted_member_passes_straight_through_the_screen() {
             .get("README.md")
             .unwrap()
             .clone();
-        crate::archive::read::materialize(&archive, &entry, &staging).unwrap();
+        let mut from =
+            crate::archive::read::print::Origin::of(&app.state.mounts.get(&archive).unwrap().index);
+        crate::archive::read::materialize(&mut from, &entry, &staging).unwrap();
 
         let held = app.screen_archive_effect(Effect::Inventory(
             crate::app::inventory_ops::InventoryOp::Yank {

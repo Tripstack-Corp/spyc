@@ -283,7 +283,8 @@ fn read_member_from_archive(archive: &Path, inner: &str) -> Result<String, Strin
             MAX_READ_BYTES / 1024
         ));
     }
-    let bytes = crate::archive::read::member_bytes_within(archive, entry, MAX_READ_BYTES)
+    let mut from = crate::archive::read::print::Origin::of(&indexed.index);
+    let bytes = crate::archive::read::member_bytes_within(&mut from, entry, MAX_READ_BYTES)
         .map_err(|e| format!("{inner}: {e:#}"))?;
     let check_len = bytes.len().min(8192);
     if bytes[..check_len].contains(&0) {

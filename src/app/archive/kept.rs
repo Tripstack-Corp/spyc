@@ -354,6 +354,7 @@ impl App {
             self.say_unwritten(&archive, &said);
         }
         for (archive, reading) in std::mem::take(&mut self.runtime.archive_held) {
+            let all = reading.hold_saved();
             if let Some(held) = reading.take_copies() {
                 if were_let_go(&agreed, &archive, &held.states()) {
                     held.delete_copies();
@@ -361,7 +362,9 @@ impl App {
                     self.keep_held(&archive, &held);
                 }
             }
-            let _ = crate::state::private::remove_tree(reading.old_tree());
+            if all {
+                let _ = crate::state::private::remove_tree(reading.old_tree());
+            }
         }
         for root in self.state.mounts.drain_all() {
             if !stay.contains(&root) {
@@ -372,12 +375,13 @@ impl App {
     }
 
     /// Keep the copies `held` aside from `archive` that it doesn't have, and
-    /// say where they are.
-    pub(super) fn keep_held(&mut self, archive: &Path, held: &Held) {
+    /// say where they are. Whether there were any.
+    pub(super) fn keep_held(&mut self, archive: &Path, held: &Held) -> bool {
         match keep_aside(&held.root) {
-            Ok(None) => {}
+            Ok(None) => false,
             Ok(Some(kept)) => {
                 self.say_unwritten(archive, &format!("are kept in {}", shown(&kept)));
+                true
             }
             Err(e) => {
                 let left = shown(&held.root);
@@ -388,6 +392,7 @@ impl App {
                          next spyc you start tries again"
                     ),
                 );
+                true
             }
         }
     }

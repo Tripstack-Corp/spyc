@@ -959,6 +959,56 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "an archive's unwritten changes moved out of its staging, which no handover reads",
     ),
     (
+        "src/app/archive/held.rs",
+        "hold_more",
+        "an archive's unwritten changes moved out of its staging, which no handover reads",
+    ),
+    (
+        "src/app/archive/held.rs",
+        "empty_tree",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/app/archive/held.rs",
+        "fill",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/app/archive/held.rs",
+        "take_tree",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/app/archive/held.rs",
+        "hold_saved",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/app/archive/held.rs",
+        "make_folders",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/app/archive/held.rs",
+        "keep_saved",
+        "an archive's unwritten changes moved out of its staging, which no handover reads",
+    ),
+    (
+        "src/app/archive/extracted.rs",
+        "start",
+        "the list of what a read extracts, beside an archive's staging, which no handover reads",
+    ),
+    (
+        "src/app/archive/extracted.rs",
+        "unlist",
+        "the list of what a read extracts, beside an archive's staging, which no handover reads",
+    ),
+    (
+        "src/app/archive/writes.rs",
+        "restore_late_edits",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
         "src/app/archive/kept.rs",
         "list_beside",
         "the list of an archive's unwritten changes, beside its staging, which no handover reads",
@@ -966,6 +1016,11 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     (
         "src/app/archive_ops.rs",
         "run_archive_op",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/app/archive_ops.rs",
+        "filled",
         "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
     (
@@ -1015,7 +1070,7 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/archive/read/mod.rs",
-        "stream_mount",
+        "stream_mount_telling",
         "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
     (

@@ -31,6 +31,13 @@ they land in a session-scoped staging dir that is cleaned up on exit.
   that is taking too long. An archive is read once however often it is asked
   for: `Enter` again, or from another column or project, while it is still
   being read waits for that read rather than starting another.
+- **An archive that changes while you're in it** — when another program rebuilds,
+  replaces or changes an archive on disk, what you see is still the list spyc
+  read as you entered it. What spyc had extracted by then opens as it was. A
+  member it hadn't is refused, whether you open, page, yank, copy or edit it:
+  spyc says `pkg.zip was changed on disk`, and to `:archive unmount` it and open
+  it again. An archive whose contents are the same, only touched or copied over
+  itself, is read as before.
 - **It says what's odd** — unsafe member paths (`../…`, or one claiming spyc's
   own `.spyc` staging directory), symlinks pointing out
   of the archive, duplicate or case-colliding names, encrypted members and a
@@ -80,8 +87,10 @@ they land in a session-scoped staging dir that is cleaned up on exit.
   unmount and entering an archive inside it are refused until it finishes. What
   was written isn't pending any more. An edit saved to an extracted copy
   meanwhile, by an editor or an agent, that the write didn't take comes back
-  as a pending change once the write lands, and so does one an editor left
-  open saves later. An
+  as a pending change once the write lands, and so does one saved while spyc
+  reads the archive again, or that an editor left open saves later. Of a member
+  saved both before that read and during it, the last save is the pending one,
+  and the earlier one is kept in a folder like those above. An
   archive with another one mounted inside it is written only once that one is
   unmounted.
 - **Changing an archive** — `R` marks a member for removal, `p` puts an

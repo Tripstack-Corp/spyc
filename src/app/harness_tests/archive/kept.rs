@@ -644,6 +644,108 @@ fn a_spyc_ended_unasked_while_an_archive_is_read_again_keeps_its_later_changes()
     });
 }
 
+/// A member another program saved before the write came to it is in the
+/// archive, though the write wasn't told of it: nothing of it is kept.
+#[test]
+fn a_change_the_write_took_unasked_is_not_kept_as_later() {
+    with_extracted_from("pkg.tar.gz", build_tar_gz, |app, copy, archives| {
+        std::fs::write(copy, CHANGED).unwrap();
+        let other = second_member(app);
+        let write = app.cmd_archive("write");
+        std::fs::write(&other, LATER).unwrap();
+        run(app, write);
+        let _read = landed(app);
+        app.run_teardown();
+        nothing_is_kept(archives);
+    });
+}
+
+/// Once the archive is open again the list of what was extracted is of no use.
+#[test]
+fn an_archive_read_again_leaves_no_list_of_what_was_extracted() {
+    with_a_read_back(|app, read, _, archives| {
+        settle(app, read);
+        assert_eq!(app.dirty_mounts().len(), 1, "premise: it is open again");
+        let mut left = names(archives);
+        left.retain(|name| name.ends_with(".reading"));
+        assert_eq!(left, [] as [String; 0]);
+    });
+}
+
+/// spyc loses its terminal while a written archive is read again: the next
+/// keeps what the archive doesn't have, and no more.
+#[test]
+fn a_spyc_whose_terminal_went_as_an_archive_is_read_again_leaves_only_the_later_change() {
+    with_a_read_back(|app, read, _, archives| {
+        app.leave_unwritten_noted();
+        drop(read);
+        it_has_gone(archives);
+        crate::app::archive::sweep_orphan_staging();
+        only_the_later_change_is_kept(archives, "pkg.zip");
+    });
+}
+
+/// A later change that couldn't be put back waits, held; another write of the
+/// archive keeps it in a folder of its own.
+#[test]
+fn a_later_change_not_put_back_outlives_the_next_write() {
+    with_a_read_back(|app, read, _, archives| {
+        let held = app.runtime.archive_held.values().next().unwrap();
+        held.hold_copies();
+        let folder = |name: &String| name.contains(".held-") && !name.contains(".note");
+        let folder = names(archives).into_iter().find(folder).expect("held");
+        {
+            let _unwritable = Unwritable::new(&archives.join(folder).join("src"));
+            settle(app, read);
+        }
+        let said = app.flash_text().unwrap_or_default().to_string();
+        assert!(said.contains("couldn't be put back"), "premise: {said}");
+        let archive = app.runtime.archive_held.keys().next().unwrap().clone();
+        let fx = app.open_member(
+            &archive.join("README.md"),
+            crate::app::archive_ops::MaterializeThen::OpenPager(
+                crate::app::file_ops::PagerDest::Overlay { scroll: None },
+            ),
+        );
+        settle(app, fx);
+        let mount = app.state.mounts.get(&archive).unwrap();
+        let copy = mount.staging_path(mount.index.get("README.md").unwrap());
+        std::fs::write(copy, "# changed again\n").unwrap();
+        let write = app.cmd_archive("write");
+        run(app, write);
+        let read = landed(app);
+        settle(app, read);
+        let kept = names(archives);
+        let kept: Vec<&String> = kept
+            .iter()
+            .filter(|n| n.starts_with("unwritten-"))
+            .collect();
+        let [folder] = kept[..] else {
+            panic!("not one folder: {kept:?}");
+        };
+        assert_eq!(copies_of(&archives.join(folder), LATER), 1, "it is gone");
+    });
+}
+
+/// A save as long as the one before it, over the same file: its time alone says
+/// that the question wasn't about it.
+#[test]
+fn a_change_as_long_saved_while_the_question_waits_is_kept() {
+    with_extracted(|app, copy, archives| {
+        std::fs::write(copy, CHANGED).unwrap();
+        app.quit_command();
+        let asked_at = std::fs::metadata(copy).unwrap().modified().unwrap();
+        let again = CHANGED.replace("agent", "tnega");
+        std::fs::write(copy, &again).unwrap();
+        let file = std::fs::File::options().write(true).open(copy).unwrap();
+        file.set_modified(asked_at + std::time::Duration::from_secs(1))
+            .unwrap();
+        yes(app);
+        app.run_teardown();
+        assert_eq!(copies_of(archives, &again), 1, "the save is gone");
+    });
+}
+
 /// Killed before the worker holds the copies, the loop having gone round: they
 /// are in the staging tree still, and so is its list.
 #[test]
