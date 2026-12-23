@@ -278,11 +278,12 @@ fn start_in_jar(
     let mut spec = jar::spec_for(place, &name, None)?.watched(Some(watch));
     spec.exit_linger = Some(spyc_jar::cli::UNTIL_READ);
     spec.info = told;
-    let host = spawn_capture(cmd, dir, Some(spec), env);
+    let host = spawn_capture(cmd, dir, Some(spec), env)?;
+    spyc_jar::panic_at::reached(spyc_jar::panic_at::Point::TuiCaptureStart);
     // A test holds the start here, its jar owned and its program running,
     // the host not yet landed on the loop.
     crate::pause::at("capture.jar-started");
-    host
+    Ok(host)
 }
 
 /// Take back the jar at `socket` in `place` (this user's when `None`):
