@@ -35,7 +35,8 @@ env:
   CARGO_INCREMENTAL: "0"
   CARGO_TERM_COLOR: always
 
-# Least-privilege default; the publish job widens it (contents/id-token/…).
+# Least-privilege default; the publish, after-release and crates jobs each widen
+# it to what they need.
 permissions:
   contents: read
 

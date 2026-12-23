@@ -199,6 +199,10 @@ class ReleaseChecksTheJarsVersion(unittest.TestCase):
         jobs = dict(re.findall(r"^  ([a-z-]+):\n((?:    .*\n|\n|  #.*\n)+)", text.split("\njobs:\n", 1)[1], re.M))
         self.assertEqual(re.findall(r"- name: (.*)", jobs["publish"])[-1], "Publish GitHub Release")
         self.assertRegex(jobs["after-release"], r"(?m)^    needs: publish$")
+        self.assertRegex(jobs["after-release"], r"(?m)^      actions: write\b",
+                         "gh workflow run needs it, and an rc never dispatches, so only a stable tag would show it gone")
+        self.assertRegex(jobs["after-release"], r"(?m)^      GH_REPO: ",
+                         "the job has no checkout, so gh has no other way to know the repository")
         step = re.search(r"      - name: Publish GitHub Release\n(?:        (?!run:).*\n)*        run: \|\n((?:          .*\n|\n)+)", text)
         script = "\n".join(line[10:] for line in step.group(1).splitlines())
         for draft, created in (("false", False), ("true", True), ("", True)):
