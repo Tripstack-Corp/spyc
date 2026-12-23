@@ -35,11 +35,37 @@ impl AppState {
     /// changed under the user (a refresh, a sort), and a row number alone
     /// would land the cursor, and the next `dd`, on another file (#62).
     pub fn rebuild_rows_keeping_cursor(&mut self) {
-        let col = self.cur();
+        self.rebuild_rows_keeping_cursor_for(self.focused_side());
+    }
+
+    /// [`Self::rebuild_rows_keeping_cursor`] for one specific column.
+    fn rebuild_rows_keeping_cursor_for(&mut self, side: Side) {
+        let col = self.col(side);
         let at = col.rows.get(col.cursor.index).map(|row| row.path.clone());
-        self.rebuild_rows();
-        if let Some(at) = at {
-            self.focus_on_path(&at);
+        self.rebuild_rows_for(side);
+        if let Some(at) = at
+            && let Some(i) = self.col(side).rows.iter().position(|r| r.path == at)
+        {
+            self.col_mut(side).cursor.index = i;
+        }
+    }
+
+    /// Show in every open column what the mounts hold now: one inside an
+    /// archive is re-listed from its index, and any other has its rows rebuilt,
+    /// as the row of an archive with unwritten changes is marked. Nothing on
+    /// disk is read, so it runs beside [`Self::refresh_listing`], which reads
+    /// the focused column's directory and leaves the other column alone.
+    pub fn show_mounts(&mut self) {
+        for side in self.active_sides() {
+            let dir = &self.col(side).listing.dir;
+            let inside = self
+                .mounts
+                .resolve(dir)
+                .map(|(mount, inner)| mount.listing_for(&inner));
+            if let Some(listing) = inside {
+                self.install_listing(side, listing);
+            }
+            self.rebuild_rows_keeping_cursor_for(side);
         }
     }
 

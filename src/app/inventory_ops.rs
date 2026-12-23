@@ -226,6 +226,7 @@ impl App {
             // row gets its size — before the listing is rebuilt, not after.
             self.record_staged_additions();
             self.state.refresh_listing(); // Only Put updates the directory listing
+            self.state.show_mounts();
         }
     }
 }
