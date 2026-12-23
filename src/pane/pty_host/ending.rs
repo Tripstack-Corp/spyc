@@ -102,9 +102,12 @@ impl PtyHost {
     /// Whether the program of a host that was ended may run on: no exit came,
     /// or its jar let spyc go or can't be reached.
     pub fn may_run_on(&mut self) -> bool {
+        // The look at one with no jar's connection takes its end, which for a
+        // stand-in may be that its jar let spyc go.
+        let runs = self.jar.is_some() || self.outlived_its_terminal();
         match self.exit_status.as_ref().map(ProgramEnd::of) {
             Some(end) => matches!(end, ProgramEnd::Lost(Lost::Held | Lost::Unreached)),
-            None => self.jar.is_some() || self.outlived_its_terminal(),
+            None => runs,
         }
     }
 

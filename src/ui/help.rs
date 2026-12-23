@@ -509,6 +509,10 @@ const SECTIONS: &[Section] = &[
             (":pause / :pause N", "pause a backgrounded task (SIGSTOP)"),
             (":resume / :resume N", "resume a paused task (SIGCONT)"),
             (
+                ":task-drop / :task-drop N",
+                "drop an ended or detached task (:resume takes it back)",
+            ),
+            (
                 ":task-to-pane / :task-to-pane N",
                 "promote a backgrounded task to a new pane tab",
             ),

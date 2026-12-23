@@ -359,6 +359,7 @@ impl App {
         // A running session's captures and tasks are its spyc's.
         if !running {
             self.restore_tasks(&manifest.tasks);
+            self.keep_tasks_and_closed_projects(read, &judged.unanswered);
         }
         // P2: restore the scope-coordination registry, once every
         // project's tabs are back — independent of tab-restore success. A
@@ -716,6 +717,7 @@ impl App {
         self.state.session_id = Some(manifest.id);
         // The file's closed projects are this spyc's to reopen and save now.
         self.state.adopt_closed(&manifest.closed_projects);
+        self.keep_the_unopened_of(&manifest.closed_projects);
     }
 
     /// The restored project's own settings apart from its tabs and split.

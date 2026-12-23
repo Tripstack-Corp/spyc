@@ -478,7 +478,9 @@ spyc says so when your config turns jars off and when it offers. A tab sent
 to the background as a task (`:pane-to-task`) keeps its jar. A spyc that starts and finds jars no spyc owns, left by a crash
 that no `spyc -r` took back, names them in a pop-up (jars another spyc is
 taking over, as `:detach` or `^d` hands them on, are never among them, nor
-are those of a session `spyc -r` asks whether to take over, nor one `spyc -r`
+are those of a session `spyc -r` asks whether to take over, nor those of a session
+a spyc took over with `t`, while it checks them, after you drop that take-over
+with `Esc`, or in the spyc that was refused it, nor one `spyc -r`
 left alone because it didn't answer and said it kept for a later restore,
 which stays that restore's once it answers, in this spyc and in any spyc
 started while it runs): `r` takes them back as
@@ -488,7 +490,9 @@ ended since is named as ended: `r` brings it back as a tab showing what the
 program last showed and how it exited (`[exited N]`), where `^a R` starts it
 again (an ended `!` capture or task comes back as a background task, with its
 output and how it exited), and `d` asks to end only the programs still
-running, naming the ended ones apart; when none still runs, `d` asks whether
+running, naming the ended ones apart (it asks each jar again first, so a
+program that ended while the pop-up was up counts as ended, and a jar another
+spyc has taken is left out); when none still runs, `d` asks whether
 to discard their jars, which again only `Y` does. `Y` checks again before it
 ends anything: a jar another running spyc has saved in its session since the
 pop-up came up, as a `spyc -r` pick does when it keeps a jar for a later

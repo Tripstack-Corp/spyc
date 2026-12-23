@@ -96,14 +96,23 @@ fn reported(dir: &Path, name: &str, ended: bool) -> crate::pane::jar::orphans::O
     }
 }
 
+/// `d` typed at the offer, and its question up once each offered jar has
+/// been asked again.
+fn asks_to_discard(app: &mut App) {
+    typed(app, 'd');
+    eventually("`d` asks", || {
+        app.apply_orphan_jars();
+        asking_to_end(app)
+    });
+}
+
 /// `found` offered, as a look lands it, and `d` typed there.
 fn asked_to_discard(app: &mut App, found: Vec<crate::pane::jar::orphans::Orphan>) {
     app.runtime.orphan_results.land(found);
     assert!(app.apply_orphan_jars());
     assert!(offering(app), "nothing offered");
     drawn(app);
-    typed(app, 'd');
-    assert!(asking_to_end(app), "premise: `d` asks");
+    asks_to_discard(app);
 }
 
 /// `n` at the question, back to the offer, then `Esc` there.
@@ -509,8 +518,7 @@ fn a_discarded_jar_no_spyc_owns_ends_with_its_program() {
         look(&mut app);
         assert!(offering(&app));
         drawn(&mut app);
-        typed(&mut app, 'd');
-        assert!(asking_to_end(&app), "`d` asks before it ends anything");
+        asks_to_discard(&mut app);
         assert!(running(program), "`d` alone ended the program");
         drawn(&mut app);
         typed(&mut app, 'Y');
@@ -551,7 +559,7 @@ fn ending_jars_no_spyc_owns_is_an_effect() {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
         look(&mut app);
         drawn(&mut app);
-        typed(&mut app, 'd');
+        asks_to_discard(&mut app);
         drawn(&mut app);
         app.runtime
             .inputs_read
@@ -582,7 +590,7 @@ fn a_discard_that_fails_says_why() {
         let tokens = dir.path().join("tokens");
         std::fs::remove_file(tokens.join(socket.file_stem().unwrap())).unwrap();
         drawn(&mut app);
-        typed(&mut app, 'd');
+        asks_to_discard(&mut app);
         drawn(&mut app);
         app.runtime
             .inputs_read
@@ -624,7 +632,7 @@ fn a_discard_of_a_jar_already_gone_never_says_it_still_runs() {
             !running(program) && !socket.exists()
         });
         drawn(&mut app);
-        typed(&mut app, 'd');
+        asks_to_discard(&mut app);
         drawn(&mut app);
         app.runtime
             .inputs_read
@@ -663,8 +671,7 @@ fn keys_read_before_a_pop_up_was_drawn_answer_nothing() {
             taken(&mut app, c);
         }
         assert!(offering(&app), "keys typed before the offer answered it");
-        typed(&mut app, 'd');
-        assert!(asking_to_end(&app));
+        asks_to_discard(&mut app);
         // `Y` read before the question was drawn.
         app.runtime
             .inputs_read
@@ -749,8 +756,7 @@ fn a_chorded_letter_answers_no_pop_up_about_jars_no_spyc_owns() {
             panic!("{said:?}");
         }
         drawn(&mut app);
-        typed(&mut app, 'd');
-        assert!(asking_to_end(&app), "premise: `d` asks");
+        asks_to_discard(&mut app);
         chord(&mut app, 'Y', KeyModifiers::CONTROL | KeyModifiers::SHIFT);
         let ran = running(program);
         let _ = crate::pane::jar::orphans::discard(app.runtime.jar_place.clone(), &socket);
@@ -785,7 +791,11 @@ fn typing_a_word_at_the_offer_ends_nothing() {
         for word in ["body", " nobody", " tidy", " BODY"] {
             for c in word.chars() {
                 drawn(&mut app);
-                typed(&mut app, c);
+                if c == 'd' {
+                    asks_to_discard(&mut app);
+                } else {
+                    typed(&mut app, c);
+                }
             }
             if !offering(&app) {
                 // Answered: end what the answer left running, then fail.
@@ -926,14 +936,13 @@ fn a_jar_a_stopped_spyc_holds_is_named_and_never_ended() {
             "{offer}"
         );
         drawn(&mut app);
-        typed(&mut app, 'd');
-        assert!(asking_to_end(&app));
+        asks_to_discard(&mut app);
         assert!(!asked(&app).contains("kept"), "asked to end a held jar");
         drawn(&mut app);
         typed(&mut app, 'n');
         assert!(asking_again(&app, &asked), "the offer wasn't asked again");
         drawn(&mut app);
-        typed(&mut app, 'd');
+        asks_to_discard(&mut app);
         drawn(&mut app);
         app.runtime
             .inputs_read
@@ -1047,5 +1056,156 @@ fn the_question_about_a_running_program_offers_to_end_it_on_screen() {
             );
             leave(&mut app);
         }
+    });
+}
+
+/// `app` takes the jar at `socket`, which no spyc owns, back as a tab.
+fn takes_back(app: &mut App, dir: &Path, socket: &Path) {
+    let id = jar_says(socket, "pane_id").expect("the jar knows its tab");
+    let saved = crate::state::sessions::elsewhere::tab("cat", dir, &id, socket);
+    app.spawn_pane_tab(
+        &saved.command,
+        &saved.cwd,
+        crate::app::pane_tabs::TabSlot::Append,
+        None,
+        Some(&saved),
+        None,
+    );
+    land(app);
+    assert!(
+        tabs(app).active().adopted(),
+        "premise: a spyc took the jar back as a tab"
+    );
+}
+
+/// #2229: a jar found with no owner, and taken back as a tab of this spyc
+/// while another prompt keeps the offer waiting, isn't offered once that
+/// prompt closes.
+#[test]
+fn a_jar_taken_while_another_prompt_was_up_is_not_offered() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let (program, socket) = left_by_a_crash(dir.path());
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        app.state.mode = Mode::Prompting(Prompt::simple(PromptKind::JarlessFallback, "asked"));
+        look(&mut app);
+        assert!(!offering(&app), "premise: the offer waits on the prompt");
+        takes_back(&mut app, dir.path(), &socket);
+        app.state.mode = Mode::Normal;
+        app.offer_orphan_jars();
+        assert!(!offering(&app), "spyc offered the jar its own tab has");
+        assert_eq!(
+            tabs(&mut app).active().process_id(),
+            u32::try_from(program).ok(),
+            "the tab's program isn't the one it took back"
+        );
+        end(&mut app);
+    });
+}
+
+/// #2149: a program that ends while the offer is up is counted as ended by
+/// the question `d` asks, which offers to end nothing when no other runs.
+#[test]
+fn the_question_to_end_them_counts_a_program_that_ended_since_the_offer() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let (program, socket) = left_by_a_crash(dir.path());
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        look(&mut app);
+        assert!(offering(&app), "premise: the jar is offered");
+        let pid = rustix::process::Pid::from_raw(program).expect("a pid");
+        rustix::process::kill_process(pid, rustix::process::Signal::KILL).expect("its program");
+        eventually("the jar keeps its program's exit", || {
+            jar_says(&socket, "exit").is_some()
+        });
+        drawn(&mut app);
+        asks_to_discard(&mut app);
+        let Mode::Prompting(asked) = &app.state.mode else {
+            unreachable!("asking to end them is a prompt");
+        };
+        assert!(
+            matches!(
+                asked.kind,
+                PromptKind::OrphanJarsDiscard {
+                    asks: crate::app::OrphanDiscard::Jar
+                }
+            ),
+            "the question offers to end a program that has ended: {}",
+            asked.prefix
+        );
+    });
+}
+
+/// #2149: a jar another spyc took while the offer was up is left out of what
+/// `d` asks about; with none left, the offer closes, saying so, and the
+/// program runs on in that spyc's tab.
+#[test]
+fn a_jar_taken_since_the_offer_is_not_asked_about() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let (program, socket) = left_by_a_crash(dir.path());
+        let [mut app, mut taker] =
+            [(); 2].map(|()| jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD));
+        look(&mut app);
+        assert!(offering(&app), "premise: the jar is offered");
+        takes_back(&mut taker, dir.path(), &socket);
+        drawn(&mut app);
+        typed(&mut app, 'd');
+        eventually("`d` is answered", || {
+            app.apply_orphan_jars();
+            !offering(&app)
+        });
+        assert!(
+            !asking_to_end(&app),
+            "spyc asks to end the program of another spyc's tab"
+        );
+        let said = app.flash_text().unwrap_or_default();
+        assert!(
+            said.contains("none left to discard"),
+            "the offer closed and doesn't say why: {said:?}"
+        );
+        assert!(running(program), "the taker's program ended");
+        end(&mut taker);
+    });
+}
+
+/// #2149: between `d` and its question the offer takes only `Esc`, which
+/// leaves the jars as they are: answers that land after it ask nothing.
+#[test]
+fn while_the_offered_jars_are_asked_again_only_esc_answers() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let (program, socket) = left_by_a_crash(dir.path());
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        look(&mut app);
+        drawn(&mut app);
+        for c in ['d', 'r', 'Y'] {
+            typed(&mut app, c);
+            assert!(
+                offering(&app),
+                "{c:?} answered before `d`'s question was up"
+            );
+        }
+        app.runtime
+            .inputs_read
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        app.runtime.inputs_handled += 1;
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
+            .unwrap();
+        assert!(!offering(&app), "`Esc` doesn't close the offer");
+        eventually("the jars' answers land", || {
+            app.runtime
+                .orphan_jars
+                .asks
+                .wait(std::time::Duration::from_millis(50))
+        });
+        app.apply_orphan_jars();
+        assert!(
+            matches!(app.state.mode, Mode::Normal),
+            "answers that landed after `Esc` asked a question"
+        );
+        let ran = running(program);
+        let _ = crate::pane::jar::orphans::discard(app.runtime.jar_place.clone(), &socket);
+        assert!(ran, "a key dropped or `Esc` ended the program");
     });
 }

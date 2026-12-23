@@ -740,6 +740,7 @@ impl App {
                 ));
             }
         }
+        lines.extend(self.kept_task_lines());
         if !self.state.active_project().config.sources.is_empty() {
             lines.push(String::new());
             lines.push("config sources:".into());

@@ -551,8 +551,9 @@ impl PtyHost {
                 Err(e) => return digest_exit(Err(e)),
             }
         }
-        // Still alive past the grace — EOF did not mean exit. Force it so
-        // the reap (and the main loop) can't block indefinitely.
+        // EXPIRY: a program with no jar that still runs once the grace is up,
+        // its output closed, is killed with its process group: work it does
+        // past that is cut short, and it reads as ended by signal 9 (#1927).
         #[cfg(unix)]
         if let Some(pid) = self.child.process_id() {
             self.signal_group(pid, JarSignal::Kill);

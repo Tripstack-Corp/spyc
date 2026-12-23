@@ -315,7 +315,18 @@ starting a jar saves it and stops.
   spyc's saves list the jar with no new saved field: the look of a spyc
   started meanwhile finds it named by a running spyc's session and asks that
   spyc, as for any such jar (#2326), and a handover's save gives the tab to
-  the session's taker, whose restore takes the jar back (#2325). A restore
+  the session's taker, whose restore takes the jar back (#2325). A task's
+  record, and a closed project with such a tab, go into those saves the same
+  way (#2339); that spyc names such a task in session info only, and it leaves
+  the restored session's record only as a restore takes it back. The jars of
+  a session a spyc took over (`t`) are its own from the take-over's save, not
+  from the restore that makes them tabs: it answers that it holds them while
+  it checks them (#2238), and after a take-over dropped then, whose session
+  `spyc -r` restores later, it neither offers them nor gives them up (#2228).
+  A spyc refused that take-over leaves them out of its own look but doesn't
+  say it holds them. `d` asks each offered jar again, off the loop, before its
+  question goes up, which counts programs as they are then and leaves out a
+  jar a spyc has taken (#2149). A restore
   that keeps such a tab saves the session at once, through the autosave's
   own save and in the same loop step, before it sets the flash that says it
   kept the jar, and so before that spyc draws it or answers any look's
@@ -491,7 +502,13 @@ winner of a claim reads every saved session once it has won
 (`less_what_others_have`) and leaves each jar that a running spyc's names to
 it, not even starting an agent afresh: what the jars said may be older than
 that spyc's restore, and a jar still starting says nothing. It ends as a
-`spyc -r` begun after that restore would. A tab without a jar goes by that
+`spyc -r` begun after that restore would. A tab that spyc only keeps for a later
+restore is marked unopened there; a task it keeps has no mark (#2339), so a task
+is left to it only when its jar said a live spyc owns it. That is safe where a
+tab's wouldn't be: a restore never starts a task again, and a jar with an owner
+refuses a second, the task then `detached`. A pick asks the jars again when a
+running spyc's session names a task of the one picked, as its picker's answers
+may be older than that spyc's take. A tab without a jar goes by that
 restore's rules too: a program without one starts again beside the first.
 
 <!-- SPYC-TRAP: part-restored-tabs-leave-the-record -->

@@ -291,7 +291,8 @@ impl App {
     /// would resume into a conversation an agent is in starts fresh
     /// ([`Self::held_conversations`]). A project open again meanwhile is gone
     /// to instead, and one with no directory left stays closed; the flash
-    /// says which.
+    /// says which. It is the later restore a tab's jar was kept for (#2339),
+    /// so that jar is taken back.
     fn reopen_project(&mut self, saved: &SavedProject) {
         let label = super::session_restore::saved_label(saved);
         if let Some(id) = self.project_at_saved(saved) {
@@ -307,7 +308,12 @@ impl App {
             return;
         }
         let held = self.held_conversations();
+        let jars: Vec<&Path> = (saved.tabs.iter())
+            .filter_map(|t| t.jar_socket.as_deref())
+            .collect();
+        let kept = self.no_longer_kept(&jars);
         let Some(opened) = self.restore_out_of_view(saved, false, &held) else {
+            self.keep_again(kept);
             self.state
                 .flash_error(format!("project {label} could not be reopened"));
             return;

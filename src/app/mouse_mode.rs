@@ -57,6 +57,21 @@ impl App {
         }
         vec![Effect::SetMouseMode { capture: want }]
     }
+
+    /// The `SetMouseMode` executor. Mutually exclusive with 1007
+    /// alternate-scroll: a terminal honouring both could deliver one wheel
+    /// tick twice.
+    ///
+    /// `set_mouse_capture` records the new terminal state itself, and only on
+    /// success, so a failed write leaves the reconcile seeing divergence and
+    /// retrying, rather than going quiet on a state the terminal never
+    /// reached.
+    pub(super) fn set_mouse_mode(&mut self, terminal: &mut crate::Tui, capture: bool) {
+        if let Err(e) = crate::set_mouse_capture(terminal, capture) {
+            self.state
+                .flash_error(format!("mouse: could not set reporting: {e:#}"));
+        }
+    }
 }
 
 #[cfg(test)]

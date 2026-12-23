@@ -89,19 +89,20 @@ impl App {
     }
 
     /// Take back the jar `host` drove, which ended this spyc's lease with its
-    /// program running (C6): `host`'s connection is closed first (P1), a
-    /// stand-in takes its place while a worker takes the jar back from the
-    /// offset `host` had read it to, and the start's id is returned for the
-    /// capture or task to wait on. `None` when no worker could start, and
+    /// program running (C6), or let it go: `host`'s connection is closed
+    /// first (P1), a stand-in takes its place while a worker takes the jar
+    /// back from `from`, the offset `host` had read it to, or from the oldest
+    /// byte it holds, and the start's id is returned for the capture or task
+    /// to wait on. `None` when no worker could start, and
     /// `host` is left as it was.
     pub(super) fn retake_lapsed_host(
         &mut self,
         host: &mut PtyHost,
         socket: &Path,
-        reached: u64,
+        from: Option<u64>,
     ) -> Option<u64> {
         host.sever_jar();
-        match self.retake_host_from(socket, Some(reached)) {
+        match self.retake_host_from(socket, from) {
             Ok((stand_in, id)) => {
                 self.end_capture(std::mem::replace(host, stand_in));
                 Some(id)
@@ -187,10 +188,12 @@ impl App {
                 if let Some(why) = jar::no_usable_jar(&e) {
                     self.capture_has_no_usable_jar(why);
                 }
-                let why = match e.downcast_ref::<jar::NoJarToTake>() {
-                    Some(none) => format!("spyc: {}\n", none.said_of(self.whose_jar(id))),
-                    None => format!("spyc: {e:#}\n"),
-                };
+                let whose = self.whose_jar(id);
+                let why = e.downcast_ref::<jar::NoJarToTake>().map_or_else(
+                    || format!("{e:#}").replace("this tab's", whose),
+                    |none| none.said_of(whose),
+                );
+                let why = format!("spyc: {why}\n");
                 // A jar that may still hold the program keeps its record. A
                 // task's record names no jar process: it is only ever taken
                 // back, never started again (`retake_jar`).
@@ -214,7 +217,11 @@ impl App {
                 } else {
                     jar::Lost::Unstarted
                 };
-                match PtyHost::around_jar(jar::ended_at(&why, lost, held, size), size) {
+                // One that can't be reached keeps its record too: its program
+                // may run there, and a later restore looks again (#2045).
+                let record =
+                    held.or_else(|| (socket.as_deref()).filter(|_| lost == jar::Lost::Unreached));
+                match PtyHost::around_jar(jar::ended_at(&why, lost, record, size), size) {
                     Ok(host) => host,
                     Err(e) => {
                         self.state.flash_error(format!("capture: {e:#}"));
@@ -273,7 +280,7 @@ impl App {
     }
 
     /// End `host`, which no capture or task keeps, off the loop.
-    fn end_capture(&self, host: PtyHost) {
+    pub(super) fn end_capture(&self, host: PtyHost) {
         self.closes()
             .end_off_loop(END_WAIT, A_CLOSED_CAPTURE.into(), host.into());
     }
