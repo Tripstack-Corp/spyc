@@ -5,7 +5,7 @@
 use super::*;
 
 /// What an agent saves over the extracted copy of the archive's `a.txt`.
-const EDITED: &str = "changed by an agent, never written back\n";
+pub const EDITED: &str = "changed by an agent, never written back\n";
 
 /// A session in its own jar whose `pkg.zip` has one unwritten change: its
 /// `a.txt`, extracted to be read, saved over by another program, and noticed.
@@ -49,12 +49,12 @@ fn with_the_member_shown(dirs: &Dirs, extra: &[(&str, &Path)]) -> (Jar, Terminal
 }
 
 /// Where spyc extracts what it reads from an archive.
-fn archives(dirs: &Dirs) -> PathBuf {
+pub fn archives(dirs: &Dirs) -> PathBuf {
     dirs.state.join("spyc/archives")
 }
 
 /// Every file called `name` anywhere under `dir`.
-fn files_named(dir: &Path, name: &str) -> Vec<PathBuf> {
+pub fn files_named(dir: &Path, name: &str) -> Vec<PathBuf> {
     let mut found = Vec::new();
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         if entry.file_type().is_ok_and(|t| t.is_dir()) {
@@ -80,7 +80,7 @@ fn kept_as(dirs: &Dirs, text: &str) -> bool {
 
 /// `spyc shutdown` with `args`, `answer` typed at its question: whether it
 /// succeeded, and what it said.
-fn shutdown(dirs: &Dirs, args: &[&str], answer: &str) -> (bool, String) {
+pub fn shutdown(dirs: &Dirs, args: &[&str], answer: &str) -> (bool, String) {
     shutdown_while(dirs, args, answer, || {})
 }
 
@@ -164,7 +164,10 @@ fn a_change_saved_while_a_shutdown_asks_is_kept() {
         kept_as(&dirs, LATER),
         "the later change was dropped: {said}"
     );
-    assert!(said.contains("is kept"), "it says it dropped it: {said}");
+    assert!(
+        said.contains("An archive changed again after it was listed was kept whole instead"),
+        "it says it dropped it: {said}"
+    );
 }
 
 /// `e` stops spyc's loop until the editor exits. A spyc ended meanwhile knows

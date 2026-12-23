@@ -198,6 +198,10 @@ impl Jar {
     ) -> Self {
         let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
         let binary = spyc.with_file_name("spyc-jar");
+        // The jar passes none of its environment's knobs on to its program.
+        let spyc_pauses = (extra.iter())
+            .filter(|(k, _)| k.starts_with("SPYC_PAUSE"))
+            .map(|(k, v)| format!("--spyc-debug-knob={k}={}", v.display()));
         let mut process = Command::new(&binary)
             .args(["--wire", &spyc_jar::proto::VERSION.to_string()])
             .args(flags)
@@ -218,7 +222,9 @@ impl Jar {
             cols: 80,
             hold: None,
             exit_linger: None,
-            argv: vec![spyc.display().to_string()],
+            argv: std::iter::once(spyc.display().to_string())
+                .chain(spyc_pauses)
+                .collect(),
         };
         let mut stdin = process.stdin.take().unwrap();
         stdin.write_all(&start.encode()).unwrap();
@@ -2606,5 +2612,7 @@ fn a_session_jar_killed_while_its_spyc_waits_starts_nothing_twice() {
 
 #[path = "session_jar/archives.rs"]
 mod archives;
+#[path = "session_jar/read_back.rs"]
+mod read_back;
 #[path = "session_jar/stalled.rs"]
 mod stalled;

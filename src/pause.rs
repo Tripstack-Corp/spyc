@@ -29,7 +29,10 @@
 //! and `restore.asking`, the `-r` picker with its sessions read, before it
 //! asks their jars, `restore.read`, a restore with its session read, before
 //! it acts on it, and `restore.saved`, one that left some of its session
-//! with its copy saved, before it gives its claim up (#1882). They are the jar's mechanism (`spyc_jar::pause`),
+//! with its copy saved, before it gives its claim up (#1882); and
+//! `archive.written`, an archive's write run and its outcome not yet landed,
+//! and `archive.read-back`, that archive about to be read again, the changed
+//! copies held aside, both on their worker (#2545). They are the jar's mechanism (`spyc_jar::pause`),
 //! asked for by spyc's own variables: spyc stops at a point named in
 //! `SPYC_PAUSE` (comma-separated), once per process, when the test has made
 //! a FIFO named after it in `SPYC_PAUSE_DIR`, until the test writes it a
