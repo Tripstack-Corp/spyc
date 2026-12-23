@@ -8,29 +8,31 @@ use super::read_back::{LATE, SPYC, a_next_start, kept_folders, pauses, says_or_e
 use super::*;
 
 /// What is saved over a member once it is extracted again.
-const LATEST: &str = "saved while the archive was read again\n";
+pub const LATEST: &str = "saved while the archive was read again\n";
 
 /// Its members are all extracted as it is read.
-const NAME: &str = "pkg.tar.gz";
+pub const NAME: &str = "pkg.tar.gz";
 /// A member of this one is extracted once it is asked for.
-const ZIP: &str = "pkg.zip";
+pub const ZIP: &str = "pkg.zip";
 
 /// spyc stops as a write has landed on its worker, and as the re-read has
 /// extracted every member and the loop hasn't heard so.
 const POINTS: &str = "archive.written,archive.extracted";
 
-/// The extracted copy of `member` in the open archive's own tree, not one
-/// held aside from before the read or kept.
-fn extracted(dirs: &Dirs, member: &str) -> Option<PathBuf> {
+/// The extracted copy of `member` where another program knows it, in the open
+/// archive's own tree: not in a folder spyc has beside that, whose name has a
+/// dot, nor kept.
+pub fn extracted(dirs: &Dirs, member: &str) -> Option<PathBuf> {
     let open = |at: &PathBuf| {
         let at = at.strip_prefix(archives(dirs)).unwrap().to_string_lossy();
-        !at.contains(".held-") && !at.starts_with("unwritten-")
+        let tree = at.split('/').next().unwrap();
+        !tree.contains('.') && !tree.starts_with("unwritten-")
     };
     files_named(&archives(dirs), member).into_iter().find(open)
 }
 
 /// The list of the archive's unwritten changes beside its extracted files.
-fn listed(dirs: &Dirs) -> String {
+pub fn listed(dirs: &Dirs) -> String {
     let lists = std::fs::read_dir(archives(dirs)).unwrap().flatten();
     let mut lists = lists.filter(|e| e.file_name().to_string_lossy().ends_with(".changed"));
     let list = lists.next();
@@ -40,7 +42,7 @@ fn listed(dirs: &Dirs) -> String {
 }
 
 /// How many files under `dir` hold `text` as `b.txt`.
-fn copies_of_b(dir: &Path, text: &str) -> usize {
+pub fn copies_of_b(dir: &Path, text: &str) -> usize {
     let copies = files_named(dir, "b.txt").into_iter();
     copies
         .filter(|at| std::fs::read_to_string(at).is_ok_and(|t| t == text))
@@ -67,8 +69,7 @@ fn put(dirs: &Dirs, name: &str, members: &[&str]) {
         zip.finish().unwrap();
         return;
     }
-    let gz = flate2::write::GzEncoder::new(to, flate2::Compression::fast());
-    let mut tar = tar::Builder::new(gz);
+    let mut tar = tar::Builder::new(Vec::new());
     for &member in members {
         let text = b"as archived\n";
         let mut h = tar::Header::new_gnu();
@@ -76,7 +77,16 @@ fn put(dirs: &Dirs, name: &str, members: &[&str]) {
         h.set_mode(0o644);
         tar.append_data(&mut h, member, &text[..]).unwrap();
     }
-    tar.into_inner().unwrap().finish().unwrap();
+    let tar = tar.into_inner().unwrap();
+    match name.rsplit_once('.').unwrap().1 {
+        "gz" => {
+            let mut gz = flate2::write::GzEncoder::new(to, flate2::Compression::fast());
+            gz.write_all(&tar).unwrap();
+            gz.finish().unwrap();
+        }
+        "zst" => zstd::stream::copy_encode(&tar[..], to, 0).unwrap(),
+        _ => (&to).write_all(&tar).unwrap(),
+    }
 }
 
 /// [`extracted_again`], of the archive `name`.
@@ -93,7 +103,12 @@ fn read_again(
 /// A spyc that pauses at `points` and has written an edit to `a.txt` of the
 /// archive `name`, `meanwhile` done as the write landed; and the folder of its
 /// pauses.
-fn written(dirs: &Dirs, name: &str, points: &str, meanwhile: impl FnOnce()) -> (Attached, PathBuf) {
+pub fn written(
+    dirs: &Dirs,
+    name: &str,
+    points: &str,
+    meanwhile: impl FnOnce(),
+) -> (Attached, PathBuf) {
     put(dirs, name, &["a.txt", "b.txt"]);
     let pauses = pauses(dirs, points);
     let env: &[(&str, &Path)] = &[
@@ -105,7 +120,7 @@ fn written(dirs: &Dirs, name: &str, points: &str, meanwhile: impl FnOnce()) -> (
     eventually("the cursor is on the archive", || dirs.context_shows(name));
     spyc.type_keys(b"\r");
     eventually("the archive is entered", || dirs.context_shows("a.txt"));
-    if name == ZIP {
+    if name == ZIP || name.ends_with(".tar") {
         spyc.type_keys(b"\r");
         eventually("a.txt is extracted", || extracted(dirs, "a.txt").is_some());
         spyc.wait_for("a.txt is shown", "as archived");
@@ -126,7 +141,7 @@ fn save_b(dirs: &Dirs, text: &str) {
 
 /// Let the archive open again, and wait until it has: a save of `a.txt` is
 /// noticed then at the latest, and one is made until it is.
-fn open_again(dirs: &Dirs, held: spyc_jar::pause::Gate) {
+pub fn open_again(dirs: &Dirs, held: spyc_jar::pause::Gate) {
     drop(held);
     let mut saves = 0;
     eventually("the archive is open again", || {
@@ -288,7 +303,7 @@ fn a_spyc_terminated_during_the_read_leaves_the_save_to_the_next() {
 
 /// The tree a zip's changed member was extracted to: emptied by now, and gone
 /// or not.
-fn emptied_tree(dirs: &Dirs, copy: Option<PathBuf>) -> PathBuf {
+pub fn emptied_tree(dirs: &Dirs, copy: Option<PathBuf>) -> PathBuf {
     let tree = copy.expect("a.txt was extracted").parent().unwrap().into();
     assert_eq!(extracted(dirs, "a.txt"), None, "premise: it is emptied");
     std::fs::create_dir_all(&tree).unwrap();

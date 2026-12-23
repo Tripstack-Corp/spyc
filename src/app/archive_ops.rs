@@ -217,6 +217,9 @@ pub fn run_archive_op(op: ArchiveOp) -> ArchiveOutcome {
             // Before the read, on this thread — see `reset_staging` and `hold`.
             if let Some(hold) = &hold {
                 hold.hold_copies();
+                crate::pause::at("archive.held");
+                #[cfg(test)]
+                moments::reach("archive.held");
             }
             if reset_staging {
                 let _ = crate::state::private::remove_tree(&staging_root);
@@ -225,6 +228,8 @@ pub fn run_archive_op(op: ArchiveOp) -> ArchiveOutcome {
             if let Some(hold) = &hold {
                 hold.start_tree();
                 crate::pause::at("archive.read-back");
+                #[cfg(test)]
+                moments::reach("archive.read-back");
             }
             let outcome = carry_then(
                 readdress(
@@ -295,6 +300,28 @@ pub fn run_archive_op(op: ArchiveOp) -> ArchiveOutcome {
                 let _ = crate::state::private::remove_tree(&root);
             }
             ArchiveOutcome::Cleaned
+        }
+    }
+}
+
+/// What a test does as this thread's next re-read of an archive reaches one of
+/// its pause points.
+#[cfg(test)]
+pub mod moments {
+    type Moment = (&'static str, Box<dyn FnOnce()>);
+
+    thread_local! {
+        static NEXT: std::cell::Cell<Option<Moment>> = const { std::cell::Cell::new(None) };
+    }
+
+    pub fn once_at(point: &'static str, then: impl FnOnce() + 'static) {
+        NEXT.set(Some((point, Box::new(then))));
+    }
+
+    pub(super) fn reach(point: &'static str) {
+        match NEXT.take() {
+            Some((at, then)) if at == point => then(),
+            other => NEXT.set(other),
         }
     }
 }

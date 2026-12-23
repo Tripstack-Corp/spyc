@@ -34,8 +34,9 @@
 //! with its copy saved, before it takes what it has out of that session's
 //! record (#2481) and gives its claim up (#1882);
 //! `archive.written`, an archive's write run and its outcome not yet landed,
-//! `archive.read-back`, that archive about to be read again, the changed
-//! copies held aside, and `archive.extracted`, that archive read again and the
+//! `archive.held`, the changed copies held aside for its re-read and the
+//! staging tree not yet emptied, `archive.read-back`, that archive about to be
+//! read again, and `archive.extracted`, that archive read again and the
 //! mount it makes not yet recorded, all on their worker (#2545, #2562);
 //! `archive.restored`, the changes held aside put back in that mount and not
 //! yet in the list beside it;
