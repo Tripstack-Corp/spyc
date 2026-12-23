@@ -2134,10 +2134,10 @@ pub fn crashed_plain() -> (World, String, Vec<PathBuf>) {
 /// tab killed (SIGKILL) and its socket left; with `lock_gone` its lock file
 /// is gone too, as a cleaner of `$TMPDIR` deletes it, so nothing says the
 /// jar is dead and it doesn't answer. `spyc -r` picks the session. Its file
-/// keeps both tabs: with the lock file, the jar is known dead and its tab
-/// starts again; without it, the tab is left alone, its jar neither taken
-/// nor started again, and the file is kept whole for a later restore, as the
-/// restore says.
+/// keeps the tab: with the lock file, the jar is known dead, its tab starts
+/// again, and the file, the restoring spyc's now, has both; without it, the
+/// tab is left alone, its jar neither taken nor started again, and the file
+/// keeps that tab alone for a later restore, as the restore says.
 fn a_dead_jars_tab_is_kept(lock_gone: bool) {
     let _turn = Turn::take();
     let (world, name, jars) = crashed_plain();
@@ -2159,21 +2159,32 @@ fn a_dead_jars_tab_is_kept(lock_gone: bool) {
     }
     let (d, status, number) = spyc_r_row(&world, &name);
     spyc_r_picks(&world, &d, number);
-    let kept: Vec<Saved> = world
-        .saved()
-        .into_iter()
-        .filter(|m| m.name == name)
-        .collect();
-    assert!(
-        kept.len() == 1 && kept[0].held == TABS,
-        "spyc -r of {name}, the jar of its first tab dead{}, left the session's file with \
-         {kept:?}, not its {TABS} tabs: that tab is lost for good; row {status:?}; {}",
+    let files = || -> Vec<Saved> {
+        (world.saved().into_iter())
+            .filter(|m| m.name == name)
+            .collect()
+    };
+    let keeps_it = |m: &Saved| {
         if lock_gone {
-            " and its lock file gone"
+            m.held == 1 && m.jars == jars[..1]
         } else {
-            ""
-        },
-        d.tail()
+            m.held == TABS
+        }
+    };
+    // Waited for: the file loses the other tab only after the save that
+    // ends the pick's wait.
+    eventually(
+        &format!(
+            "spyc -r of {name}, the jar of its first tab dead{}, leaves the session's file \
+             with that tab, and with the other only if the file is its own",
+            if lock_gone {
+                " and its lock file gone"
+            } else {
+                ""
+            }
+        ),
+        || matches!(&files()[..], [m] if keeps_it(m)),
+        || format!("{:?}; row {status:?}; {}", files(), d.tail()),
     );
     if lock_gone {
         eventually(
@@ -2278,9 +2289,9 @@ pub fn listed(d: &Spyc, name: &str) -> u8 {
 /// #2037 at #1848's take-over: a crashed spyc's session, made to read as
 /// saved on another table, the jar of its first tab stopped. `spyc -r`
 /// asks, `t` takes it over: the stopped jar is left alone and the record
-/// keeps its tab, and the rest are taken. The taker crashes; a later
-/// `spyc -r`, the jar answering, takes every jar back, the stopped one's
-/// program the one that ran.
+/// keeps its tab and no other, and the rest are taken. The taker crashes; a
+/// later `spyc -r` of the record, the jar answering, takes it back, its
+/// program the one that ran, and one of the taker's own session the rest.
 #[test]
 fn a_take_over_leaves_a_stopped_jar_to_a_later_restore() {
     let _turn = Turn::take();
@@ -2289,7 +2300,7 @@ fn a_take_over_leaves_a_stopped_jar_to_a_later_restore() {
     let jar0 = answered_pid(&jars[0], "pid");
     let (path, _) = made_elsewhere(&world, &name);
     let stopped = Stopped::jars(&jars[..1]);
-    let mut d = spyc_r(&world, "hd");
+    let d = spyc_r(&world, "hd");
     let number = listed(&d, &name);
     let asked = d.text().len();
     let after = |d: &Spyc, from: usize| squeezed(d.text().get(from..).unwrap_or_default());
@@ -2319,8 +2330,8 @@ fn a_take_over_leaves_a_stopped_jar_to_a_later_restore() {
     );
     let owner = answered_owner(&jars[0]);
     assert!(
-        kept.jars.contains(&jars[0]) && kept.held == TABS,
-        "the take-over left the record without the jar that didn't answer: {kept:?}; {said}"
+        kept.jars == jars[..1] && kept.held == 1,
+        "the take-over left more or less in the record than the jar that didn't answer: {kept:?}; {said}"
     );
     assert!(
         owner != Some(d.pid()),
@@ -2331,20 +2342,7 @@ fn a_take_over_leaves_a_stopped_jar_to_a_later_restore() {
         said.contains("didn'tanswer"),
         "the take-over doesn't say a jar didn't answer: {said}"
     );
-    signal(d.pid(), rustix::process::Signal::KILL);
-    let _ = d.exit();
-    eventually(
-        "every jar of the session has no owner",
-        || jars.iter().all(|j| ownerless(j)),
-        String::new,
-    );
-    let (e, status, number) = spyc_r_row_in(&world, &name, "he");
-    spyc_r_picks(&world, &e, number);
-    eventually(
-        "the later restore takes every jar back",
-        || jars.iter().all(|j| answered_owner(j) == Some(e.pid())),
-        || e.tail(),
-    );
+    let status = each_session_takes_back_its_own(&world, d, &name, &jars);
     assert_eq!(
         (
             answered_pid(&jars[0], "pid"),
@@ -2353,6 +2351,48 @@ fn a_take_over_leaves_a_stopped_jar_to_a_later_restore() {
         (jar0, program),
         "the stopped jar's program didn't come back as it ran; row {status:?}"
     );
+}
+
+/// Spyc `d` restored a part of session `name`, leaving the first of its
+/// `jars`, which didn't answer, and crashes. A `spyc -r` of `name` takes that
+/// jar back, and one of `d`'s own session the rest, the first left to the
+/// spyc that has it: how `name`'s row read in the picker.
+pub fn each_session_takes_back_its_own(
+    world: &World,
+    mut d: Spyc,
+    name: &str,
+    jars: &[PathBuf],
+) -> String {
+    let own = (world.saved().into_iter())
+        .find(|m| m.pid == Some(d.pid()) && m.name != name)
+        .expect("premise: the restoring spyc saved its own session");
+    signal(d.pid(), rustix::process::Signal::KILL);
+    let _ = d.exit();
+    eventually(
+        "every jar of the session has no owner",
+        || jars.iter().all(|j| ownerless(j)),
+        String::new,
+    );
+    let (e, status, number) = spyc_r_row_in(world, name, "he");
+    spyc_r_picks(world, &e, number);
+    eventually(
+        "the later restore takes the jar the first left back",
+        || answered_owner(&jars[0]) == Some(e.pid()),
+        || e.tail(),
+    );
+    let (f, _, number) = spyc_r_row_in(world, &own.name, "hf");
+    spyc_r_picks(world, &f, number);
+    eventually(
+        "a restore of the first restore's session takes the rest back",
+        || (jars[1..].iter()).all(|j| answered_owner(j) == Some(f.pid())),
+        || f.tail(),
+    );
+    assert_eq!(
+        answered_owner(&jars[0]),
+        Some(e.pid()),
+        "the second took the first's jar"
+    );
+    status
 }
 
 /// #2037 at #1848's take-over: a crashed spyc's session, made to read as

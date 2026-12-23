@@ -51,7 +51,7 @@ pub struct Judged {
     pub held: HashSet<PathBuf>,
     /// The jars it names that may be live and didn't answer in time: nothing
     /// is concluded of them, so a restore neither takes nor starts them, and
-    /// keeps the file whole for a later restore to ask again. A session jar
+    /// keeps their tabs in the file for a later restore to ask again. A session jar
     /// by its name that didn't answer is here with every jar it names: its
     /// spyc may be taking them (#2225).
     pub unanswered: HashSet<PathBuf>,

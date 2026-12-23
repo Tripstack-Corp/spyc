@@ -403,8 +403,9 @@ project in the file, so it adopts the file only when every one of them opened
 and no other live spyc is writing it. A project whose directories have gone, or
 whose home or start directory another project already has, stays shut, and the
 restore is then a copy: this process
-keeps its own id and file, and the manifest stays as it was, so nothing a
-restore didn't open is ever overwritten. A copy of a running session also
+keeps its own id and file, and the manifest keeps whatever the restore didn't
+open, without the tabs it took (SPYC-TRAP
+`part-restored-tabs-leave-the-record`). A copy of a running session also
 starts its agents fresh and takes none of that spyc's tab ids or scope claims,
 which still belong to its live agents. It starts the person's shell, but holds
 every other tab that isn't an agent's
@@ -445,6 +446,21 @@ it, not even starting an agent afresh: what the jars said may be older than
 that spyc's restore, and a jar still starting says nothing. It ends as a
 `spyc -r` begun after that restore would. A tab without a jar goes by that
 restore's rules too: a program without one starts again beside the first.
+
+<!-- SPYC-TRAP: part-restored-tabs-leave-the-record -->
+A jar tells a later restore of the record whose a tab is only while the tab
+stays in it. `^a R` starts a tab in a new jar, so a record that went on naming
+the old one, gone, had its program started again beside the restarted one
+(#2481). So a restore that leaves something of the session takes what it did
+restore out of the record (`leave_the_rest_of`): each tab and task with a jar
+that it has now, and those a running spyc's session names, as a restore that
+adopts the file drops them. It writes the record second, its own session saved
+first, and before it gives its claim up. Killed between the two, both records
+name the tabs, and the next restore goes by the jars. The record keeps the id,
+time and spyc it was saved by, so it still reads as the session that spyc left,
+and a restore that read it before finds other tabs in it once it has claimed
+it, and restores it as it is now. A record changed meanwhile isn't written. A
+tab with no jar stays in it, as nothing says that another spyc has it.
 
 <!-- SPYC-TRAP: start-counts-from-a-kept-boot -->
 That start time is compared with one saved hours or a reboot earlier, so it

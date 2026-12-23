@@ -146,7 +146,7 @@ impl App {
             format!("restored a copy of {name}, {whose} — its agents start fresh here")
         } else if !others.unopened.is_empty() {
             format!(
-                "restored {} of {total} projects of {name} as a copy, without {}: the session keeps them all",
+                "restored {} of {total} projects of {name} as a copy, without {}, which the session keeps",
                 total - others.unopened.len(),
                 others.unopened.join(", ")
             )

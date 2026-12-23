@@ -19,8 +19,8 @@
 //! jar listed by a running spyc's session.
 
 use super::detach_window::{
-    LOOKED, Stopped, crashed_plain, hold, jars_kept_unopened_by, listed, made_elsewhere, ownerless,
-    signal, spyc_r_picks, spyc_r_row_in,
+    LOOKED, Stopped, crashed_plain, each_session_takes_back_its_own, hold, jars_kept_unopened_by,
+    listed, made_elsewhere, ownerless, signal, spyc_r_picks, spyc_r_row_in,
 };
 use super::*;
 
@@ -142,7 +142,7 @@ fn jars_listed(world: &World) -> String {
 /// answers again, then looks: it offers none, and the program runs on. With
 /// `take_over`, a spyc started then, whose look asks the taker, offers none
 /// either. `spyc --jars` lists the jar, and once the `-r` spyc has ended a
-/// later `spyc -r` takes it back, its program the one that ran.
+/// later `spyc -r` of the session takes it back, its program the one that ran.
 fn a_kept_jar_is_offered_by_no_look(take_over: bool) {
     assert!(
         include_str!("../../src/app/orphan_jars.rs")
@@ -158,7 +158,7 @@ fn a_kept_jar_is_offered_by_no_look(take_over: bool) {
     }
     let go = look_fifo(&world);
     let stopped = Stopped::jars(&jars[..1]);
-    let mut d = spyc_r_looking_late(&world, "hd", Path::new(env!("CARGO_BIN_EXE_spyc")));
+    let d = spyc_r_looking_late(&world, "hd", Path::new(env!("CARGO_BIN_EXE_spyc")));
     let number = listed(&d, &name);
     let asked = d.text().len();
     let after = |d: &Spyc| squeezed(d.text().get(asked..).unwrap_or_default());
@@ -217,20 +217,7 @@ fn a_kept_jar_is_offered_by_no_look(take_over: bool) {
         "the -r spyc offered jars no spyc owns: {}",
         d.tail()
     );
-    signal(d.pid(), rustix::process::Signal::KILL);
-    let _ = d.exit();
-    eventually(
-        "every jar of the session has no owner",
-        || jars.iter().all(|j| ownerless(j)),
-        String::new,
-    );
-    let (e, status, number) = spyc_r_row_in(&world, &name, "he");
-    spyc_r_picks(&world, &e, number);
-    eventually(
-        "the later restore takes every jar back",
-        || jars.iter().all(|j| answered_owner(j) == Some(e.pid())),
-        || e.tail(),
-    );
+    let status = each_session_takes_back_its_own(&world, d, &name, &jars);
     assert_eq!(
         (
             answered_pid(&jars[0], "pid"),
