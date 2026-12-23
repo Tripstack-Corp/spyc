@@ -8,10 +8,10 @@
 //! therefore starts through `posix_spawn` with `POSIX_SPAWN_CLOEXEC_DEFAULT`,
 //! which hands it its standard input, output and error and nothing else.
 //! Elsewhere it's std's `Command`: Linux makes each descriptor close-on-exec
-//! as it makes it.
+//! as it makes it, and a jar closes any other it is handed (`clean_slate.rs`).
 //!
 //! Like std, the child keeps this process's signal mask and gets `SIGPIPE`
-//! at its default; `pty-child` empties the program's mask before it runs it.
+//! at its default; a jar empties its own mask, and `pty-child` the program's.
 //! No working directory can be set here (nix has no
 //! `addchdir`): a jar is told its program's in its start, and the jar starts
 //! the program with std's `Command`, which can.
