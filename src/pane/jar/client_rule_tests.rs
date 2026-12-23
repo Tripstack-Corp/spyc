@@ -582,6 +582,7 @@ fn a_take_back_stops_at_the_first_lookup_that_meets_an_unknown_critical_kind() {
         adopt: Some(socket.clone()),
         adopt_process: None,
         retake: true,
+        after_quit: None,
         replay_from: None,
         exit_linger: None,
         watch: Some(watch),
@@ -590,7 +591,7 @@ fn a_take_back_stops_at_the_first_lookup_that_meets_an_unknown_critical_kind() {
     let (tx, rx) = std::sync::mpsc::channel();
     let asked = socket;
     let back = std::thread::spawn(move || {
-        let back = super::take::back(&spec, &asked, (24, 80));
+        let back = super::take::back(&spec, &asked, (24, 80)).map(super::take::Back::jarred);
         let _ = tx.send(back.map_err(|e| format!("{e:#}")));
     });
     // Decided by what happens: the take-back's answer, or a third lookup.
@@ -655,6 +656,7 @@ fn a_take_back_that_meets_an_unknown_kind_leaves_its_jar_unmarked() {
         adopt: Some(socket.clone()),
         adopt_process: None,
         retake: true,
+        after_quit: None,
         replay_from: None,
         exit_linger: None,
         watch: None,
@@ -663,7 +665,7 @@ fn a_take_back_that_meets_an_unknown_kind_leaves_its_jar_unmarked() {
     let (tx, rx) = std::sync::mpsc::channel();
     let asked = socket;
     std::thread::spawn(move || {
-        let back = super::take::back(&spec, &asked, (24, 80));
+        let back = super::take::back(&spec, &asked, (24, 80)).map(super::take::Back::jarred);
         let _ = tx.send(back.map_err(|e| format!("{e:#}")));
     });
     let mut patience = crate::patience::Patience::new("the take-back to answer");

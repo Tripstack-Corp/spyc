@@ -361,9 +361,9 @@ impl App {
             }
             KeyCode::Char('x' | 'd') if bare => Some(self.state.drop_cursor()),
             KeyCode::Char(' ' | 't') if bare => {
-                self.state
-                    .inventory
-                    .toggle_pick(self.state.cur().cursor.index);
+                if let Some(at) = self.state.inventory_cursor_index() {
+                    self.state.inventory.toggle_pick(at);
+                }
                 self.state.cur_mut().list_generation =
                     self.state.cur().list_generation.wrapping_add(1);
                 let rpc = self.state.cur().grid_dims.rows_per_col as usize;
@@ -873,6 +873,11 @@ mod capture_key_tests {
     fn control_keys_are_spyc_managed() {
         assert_eq!(capture_key_action(ctrl('c')), Some(PagerAction::Interrupt));
         assert_eq!(capture_key_action(ctrl('\\')), Some(PagerAction::Kill));
+        assert_eq!(
+            capture_key_action(ctrl('4')),
+            Some(PagerAction::Kill),
+            "`^\\` as the byte 0x1c, which crossterm reads as Ctrl+4 (#2466)"
+        );
         assert_eq!(capture_key_action(ctrl('z')), Some(PagerAction::Background));
     }
 

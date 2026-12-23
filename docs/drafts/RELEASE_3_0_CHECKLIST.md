@@ -73,11 +73,11 @@ The 3.0 work added about 1,000 tests (1,978 at `v2.4.0`, 2,972 now), each seen f
   - **What stays, and why:** `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` and `rust-analyzer.toml`, which their tools read only there; `AGENTS.md` and `CLAUDE.md`, which agents read at the root; and `README.md`, `LICENSE`, `CHANGELOG.md`, `Makefile` and `build.rs`.
 - [ ] The soak ends with no open blocker.
 - [ ] `make release-prep VERSION=3.0.0`, its PR, then `make release-tag VERSION=3.0.0`.
-- [ ] The release notes say what 3.0 changes for a user: jars on by default, sessions that outlive spyc, no Intel Mac build, and that running tabs without jars is deprecated and goes in 3.1 (#1612).
+- [ ] The release notes say what 3.0 changes for a user: jars on by default, sessions that outlive spyc, no Intel Mac build, that running tabs without jars is deprecated and goes in 3.1 (#1612), and that a spyc built by `cargo install` can still crash where a git configuration names a user (#1456, INSTALL.md's words).
 
 ## After 3.0.0 (not blockers)
 
-- [ ] Once a `gix-config-value` release includes GitoxideLabs/gitoxide#3259, bump gix.
+- [ ] Once a `gix-config-value` release includes GitoxideLabs/gitoxide#3259, bump gix and drop `vendor/gix-config-value` and its `[patch]`.
 
 ## Known gaps
 

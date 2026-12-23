@@ -52,7 +52,9 @@ impl App {
     /// won't be, which `spyc attach` says and attaches at once.
     pub(in crate::app) fn accept_upgrade(&mut self) -> crate::mcp_cmd::McpResponse {
         use crate::mcp_cmd::McpResponse;
-        if let Some(why) = self.upgrade_refusal() {
+        // A question would go unanswered: no terminal need be attached.
+        let refused = self.upgrade_refusal().or_else(|| self.unwritten_archives());
+        if let Some(why) = refused {
             let said = format!("upgrade: {why}");
             self.state
                 .note_event(&format!("refused spyc/upgrade: {why}"));
@@ -117,6 +119,24 @@ fn newer_than(started: Option<&BinaryStamp>) -> (bool, Option<BinaryStamp>) {
     (newer, now)
 }
 
+/// `exe` as an `:upgrade` in place `exec`s it: with this spyc's arguments
+/// ([`upgrade_args`]), and told it is the upgrade's image and this spyc's
+/// instance, which it keeps even where it can't link to its jar (#2390).
+pub(super) fn next_image(exe: &std::path::Path) -> std::process::Command {
+    let mut image = std::process::Command::new(exe);
+    image
+        .args(upgrade_args(spyc_jar::knobs::args_os().into_iter().skip(1)))
+        .env(
+            crate::stderr_capture::UPGRADED_IN_PLACE,
+            std::process::id().to_string(),
+        )
+        .env(
+            crate::pane::jar::HANDED_INSTANCE,
+            crate::pane::jar::instance_to_hand(),
+        );
+    image
+}
+
 /// The arguments an `:upgrade` in place runs the new binary with: this
 /// spyc's, less the pid of the spyc it took the session from, which is no
 /// longer holding anything (and whose number may be another's by now), and
@@ -138,4 +158,63 @@ pub(super) fn upgrade_args(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::next_image;
+    use crate::fork_lock::Fork;
+    use crate::pane::jar::{in_own_jar, own_spyc};
+
+    /// Set in the copy of the test binary
+    /// [`an_upgraded_spyc_that_cant_link_keeps_its_instance`] runs.
+    const UPGRADED_CHILD: &str = "SPYC_INSTANCE_UPGRADE_CHILD";
+
+    /// #2390: an `:upgrade` in place whose image can't link to its session's
+    /// jar, which gives a spyc its instance, still names itself to its jars
+    /// as the image before it did: a jar that still holds that image's
+    /// connection names this spyc, never another one, and its tab is taken
+    /// back.
+    #[test]
+    fn an_upgraded_spyc_that_cant_link_keeps_its_instance() {
+        use std::os::unix::process::CommandExt;
+        let args = [
+            "--exact",
+            "app::detach::upgrade::tests::an_upgraded_spyc_that_cant_link_keeps_its_instance",
+            "--nocapture",
+            "--test-threads=1",
+        ];
+        if std::env::var_os(UPGRADED_CHILD).is_some() {
+            if !crate::stderr_capture::upgraded_in_place() {
+                // Linked to its jar, whose instance it takes; the next
+                // image links to none.
+                in_own_jar("00000000000000b6");
+                println!("named {}", own_spyc());
+                let err = next_image(&std::env::current_exe().unwrap()).exec();
+                panic!("exec: {err}");
+            }
+            println!("named {}", own_spyc());
+            return;
+        }
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(args)
+            .env(UPGRADED_CHILD, "1")
+            .fork_output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(out.status.success(), "the child failed: {said}");
+        let words: Vec<&str> = said
+            .split("named ")
+            .skip(1)
+            .filter_map(|rest| rest.lines().next())
+            .collect();
+        assert!(
+            words.len() == 2 && words[0].contains("#00000000000000b6@"),
+            "premise: each image names itself, the first by its jar's instance: {said}"
+        );
+        assert_eq!(
+            words[0], words[1],
+            "the upgraded spyc, its link failed, is another owner to its own jars"
+        );
+    }
 }

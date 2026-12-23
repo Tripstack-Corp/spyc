@@ -70,7 +70,7 @@ whole session down. This bit us through ratatui 0.30's `Terminal::clear()`
 replacement — `Terminal::resize()` to the current size has the same
 clear-and-full-repaint effect but takes the no-cursor-read branch. Any
 detection that *does* need a probe (the graphics-protocol query feeding
-`detect_image_picker`) runs **at startup, before the input reader spawns,
+`terminal::ask_at_start`) runs **at startup, before the input reader spawns,
 and on each attach, with the reader parked**, so nothing races it. Fixed 1.58.8.
 
 <!-- SPYC-TRAP: probe-reader-ends-with-probe -->
@@ -79,7 +79,11 @@ and on each attach, with the reader parked**, so nothing races it. Fixed 1.58.8.
 thread, a byte at a time, and stops at the reply to DA1 (`ESC[c`), which it
 sends last: a terminal answers in order, so nothing it will answer comes after
 that. A 2 s timer (`BACKSTOP`) ends it for a terminal that answers nothing or
-answers late, and a reply that comes after goes to the input reader. It replaced
+answers late, and a reply that comes after goes to the input reader. It is
+the only thing spyc asks its terminal, the kitty keyboard flags (`CSI ? u`)
+included. crossterm's own check for those waits on DA1 with no bound once the
+flags have come, so a terminal that answers them and never DA1 got no first
+frame (#2254): never call it. It replaced
 `ratatui-image`'s `Picker::from_query_stdio`, which reads on a thread of its
 own and gives up on a timer, leaving that thread blocked on stdin. In the jar
 spike's stage 2b, a spyc started with no terminal attached lost the first keys
@@ -94,30 +98,63 @@ APC answer that reaches the input reader comes through crossterm as keys
 whole. To drop one split anywhere it must hold a lone `Esc` and a string's
 start until the rest comes, which a user would feel on every `Esc`: `Esc`
 then `j` leaving spyc in one write that a program reads as Alt+j, `Esc` then
-vi's `P` waiting 250 ms. So it holds them only while a reply is due: the
-probe stopped at its backstop, before DA1, with `Probed::owed` of its string
-questions unanswered, until the reader has dropped that many or
-`LATE_WAIT` has passed. The rest of the time it holds nothing a hand types,
+vi's `P` waiting 250 ms. So it holds them only while a string is due: the
+probe stopped at its backstop, before DA1, and is owed answers to its string
+questions (`Probed::owed`), until the reader has dropped that many, or DA1's
+answer, which comes last, or `LATE_WAIT` has passed. The rest of the time it
+holds nothing a hand types (but see the next trap),
 and drops a string only when its start came in the same read as a reply's
 opening (`1$r`, `0$r`, `1+r`, `0+r`, `>|` after `ESC P`; `G` after
 `ESC _`). `image_probe::strings_asked` must count every string question
 `query` sends, or a late split answer to the one left out is typed as keys
 with no error.
 
+<!-- SPYC-TRAP: esc-not-held-for-da1 -->
+**A lone `Esc` isn't held for DA1's answer alone (#1863).** The keyboard's
+answer, the cell size's and DA1's are CSI sequences: read whole, crossterm
+keeps them to itself, and only one whose `Esc` was read apart types anything
+(`?0u`, `?62;22c`). So with every string in, nothing tells spyc that DA1's
+answer has come, and some terminals never give it. Held for it as for a
+string, each `Esc` a user typed waited until `LATE_WAIT`, 10 s after the
+probe, on any terminal that answered over 2 s late: it neither stopped an
+agent nor left insert mode. So the `Esc` goes at once, and only the rest of a
+split answer, which comes in one read, is dropped: what is left of it is an
+`Esc`. The exception is a probe that got every string it asked for and not
+DA1's answer (`Da1::Next`). Nothing else can come first there, so an `Esc`
+is held for the rest, for `DA1_WAIT` (1 s) at most, and once one has been
+held in vain no other is held after it.
+
+Nor is a lone `Esc` held for a string asked for through a tmux
+(`Owed::doubtful`). spyc turns `allow-passthrough` on for its own pane, at a
+start and in `spyc attach` (`named::have_tmux_pass_on`), so a tmux on the
+same machine passes the questions on. It can't turn it on in a tmux it
+doesn't run beside, as over SSH: that one drops every question, off being its
+default, and any tmux drops one now and then, with no word of it either way.
+Held for such a string, `Esc` would wait the 10 s on each attach from there.
+tmux hands the start of a late string on as one key, Alt+`_`, so holding that
+and the string's body is enough. Since the string may never come, a clock does
+let go of them: `TMUX_WAIT` (1 s) after the last key, or at once for a key
+that isn't the `G` of kitty's answer, the one string asked for there. So an
+Alt+`_` typed by hand within the 10 s goes 1 s late at most.
+
+Hold `Esc` for longer, or in the other cases, and it goes dead after an
+attach with no error.
+
 <!-- SPYC-TRAP: late-reply-held-by-grammar -->
-**While a reply is due, no clock decides a held byte is a key (#2310).** A
+**While a string is due, no clock decides a held byte is a key (#2310)**, but
+in a tmux, where the string may never come (the trap above). A
 busy Mac read a late reply's parts ~450 ms apart, past the 50 ms a lone
 `Esc` was held and the 250 ms a string's body was, and typed the rest into
 spyc as `P`, `1`, `+`, `r`: bindings. A clock can't tell a reply's late part
-from no reply, so while one is due `ReplyStrings::hold_for` is `None` and
-what is held waits for what comes next: the string's end (or a CSI answer's
-`t` or `c`, when its `Esc` came alone) drops it, and a key that can't
+from no reply, so while a string is due `ReplyStrings::hold_for` is `None` and
+what is held waits for what comes next: the string's end (or a CSI answer's,
+`t`, or `u` or `c` after a `?`, when its `Esc` came alone) drops it, and a key that can't
 continue it lets it go. `LATE_WAIT` bounds the wait; it decides nothing,
 since a held string that opened as a reply's (`ESC P 1+r`, `ESC _ G`) is
 dropped whichever way it is let go. What a user sees: an `Esc` typed while a
 reply is due waits for the next key, or for the wait's end, before it goes.
-Keys after it that read as the start of a reply still owed (`[` then `t`
-or `c`, or `_` then `G`) are taken for that reply and dropped, and so are
+Keys after it that read as the start of a reply still owed (`[` then `t`,
+`[?` then `u` or `c`, or `_` then `G`) are taken for that reply and dropped, and so are
 characters typed into a reply that never ends. A reply is due late only
 when the terminal's DA1 answer missed its 2 s, at startup or a reattach,
 and for at most `LATE_WAIT`.
@@ -147,12 +184,31 @@ passthrough (the terminal
 outside tmux answers for a tmux that may not draw 24-bit), and asked inside
 GNU screen, which passes a DCS's text to its terminal as it stands and renders
 no 24-bit SGR; `$STY`, `$TMUX` or a `TERM` of `screen…` or `tmux…` skips
-them. The answer is read once, at startup, and `spyc attach` asks nothing:
-a terminal that attaches later keeps the depth the first one gave. The spyc
-a `^d` or `:detach project` starts in a session's own jar has no terminal
-to ask, so the spyc handing over passes its depth on as `COLORTERM=truecolor`
-in that jar's environment (`ui::color_depth::handed_on_env`); without it,
-an SSH login's session draws 256 from its first `^d` on.
+them. Each terminal that attaches to a session is asked again, and the depth
+resolved for it (#2234). The spyc a `^d` or `:detach project` starts in a
+session's own jar has no terminal to ask, so the spyc handing over passes its
+depth on as `COLORTERM=truecolor` in that jar's environment
+(`ui::color_depth::handed_on_env`), which stands for a terminal whose
+`spyc attach` doesn't say what it is.
+
+**A terminal that attaches is named by its own `spyc attach` (#1864).** The
+environment of a session's spyc is that of the terminal the session started
+in, so what it says of tmux, iTerm2's images and `COLORTERM` is wrong for the
+next one, and the queries alone can't tell: a terminal such as Alacritty
+claims `COLORTERM` and answers neither colour question, and iTerm2 answers for
+kitty images it paints badly. So `spyc attach` writes the few variables that
+name a terminal (`terminal::named`) to `session-terminals/<ADDRESS>` in
+spyc's state just before it attaches, under its pid, and spyc takes them on
+the attach (`terminal_file`), before it asks that terminal anything. It takes
+them only when that pid is the `owner_pid` the jar describes: what an earlier
+client left is never the terminal attached now. An older `spyc attach` leaves
+none, and spyc goes by its own environment then. It isn't sent to the jar: a
+pair a spyc reads back from a jar's description is part of version 1's frozen
+text (docs/JAR_PROTOCOL.md), and the jar needs none of this. Everything that
+asks what the terminal is asks `terminal::named`, never the environment: a
+`$TMUX` read elsewhere wraps for the first terminal's tmux with no error. A
+program spyc runs on the terminal gets its `COLORTERM`; a tab draws in spyc's
+own pane, and keeps the one spyc gives it.
 
 Distinct from that: `setup_terminal` / `resume_tui` emit a one-shot
 `Clear(ClearType::All)` (`\x1b[2J`) right after `EnterAlternateScreen`.

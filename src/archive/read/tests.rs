@@ -1594,7 +1594,14 @@ fn a_refill_puts_a_case_ranked_member_back_where_its_reader_looks() {
     let want = std::fs::read(&at).expect("it was staged");
     std::fs::remove_file(&at).expect("something outside spyc reaps it");
 
-    let restored = restage_missing(&archive, &indexed.index, &staging, 1000).unwrap();
+    let restored = restage_missing(
+        &archive,
+        &File::open(&archive).unwrap(),
+        &indexed.index,
+        &staging,
+        1000,
+    )
+    .unwrap();
 
     assert_eq!(restored, 1, "the one missing member is refilled");
     assert_eq!(
@@ -1778,7 +1785,13 @@ fn a_refill_after_a_root_swap_looks_in_the_checked_root() {
     std::fs::rename(&root, tmp.path().join("moved")).unwrap();
     std::os::unix::fs::symlink(&mine, &root).unwrap();
     let restored = crate::state::with_state_root(&root, || {
-        restage_missing(&archive, &indexed.index, &staging, 1000)
+        restage_missing(
+            &archive,
+            &File::open(&archive).unwrap(),
+            &indexed.index,
+            &staging,
+            1000,
+        )
     })
     .expect("the refill");
     assert_eq!(

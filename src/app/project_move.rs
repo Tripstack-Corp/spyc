@@ -194,7 +194,7 @@ impl App {
     ) -> Manifest {
         let mut manifest = Manifest {
             version: MANIFEST_VERSION,
-            id: u64::try_from(crate::sysinfo::epoch_nanos() / 1_000_000).unwrap_or(u64::MAX),
+            id: crate::state::sessions::new_id(),
             epoch_secs: crate::sysinfo::epoch_secs(),
             saved_at: crate::sysinfo::format_now(),
             name: name.to_string(),
@@ -693,7 +693,8 @@ impl App {
                 return Some(what);
             }
         }
-        None
+        // No one need be at this spyc's terminal to answer a question.
+        self.unwritten_archives()
     }
 }
 

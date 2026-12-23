@@ -21,6 +21,7 @@ use crate::ui::pager::{self, PagerView};
 
 use std::time::{Duration, Instant};
 
+use super::runtime::AutosaveDue;
 use super::state::{AppState, ProjectId, Side, VsplitMode};
 use super::{App, Deadline, RunCtx};
 
@@ -303,7 +304,7 @@ impl App {
     pub(super) fn autosave_now(&mut self) -> bool {
         let saved = self.autosave_session();
         self.runtime.autosave_last_saved_fp = Some(self.session_fingerprint());
-        self.runtime.autosave_due = None;
+        self.runtime.autosave_due = AutosaveDue::default();
         saved
     }
 
@@ -322,12 +323,12 @@ impl App {
     pub(in crate::app) fn build_manifest(&mut self) -> Manifest {
         self.finish_autosave();
         // Stable per-process session id (see `AppState::session_id`) so every
-        // save overwrites one `<id>.json`; fresh-millis fallback only if it was
+        // save overwrites one `<id>.json`; a fresh one only if it was
         // somehow never assigned.
         let id = self
             .state
             .session_id
-            .unwrap_or_else(|| (crate::sysinfo::epoch_nanos() / 1_000_000) as u64);
+            .unwrap_or_else(crate::state::sessions::new_id);
         debug_assert!(
             !self.state.in_background,
             "a save starts in the user's project"
@@ -624,8 +625,9 @@ impl App {
     /// P3-2 crash-sufficient autosave (PRE-recv settle). Debounce: on a
     /// session-relevant change arm `Deadline::Autosave` `AUTOSAVE_DEBOUNCE` out
     /// (re-armed while changes keep landing); when the quiet window elapses,
-    /// persist, on a worker (`autosave_worker`). Only armed while dirty ⇒ a clean/idle session wakes nothing
-    /// (0 dps). Never needs a redraw.
+    /// persist, on a worker (`autosave_worker`). A start that landed is saved
+    /// without the wait, once no other is under way (#2539). Only armed while
+    /// dirty ⇒ a clean/idle session wakes nothing (0 dps). Never needs a redraw.
     pub(crate) fn settle_autosave(&mut self, now: Instant, ctx: &mut RunCtx) {
         // A bare launch (no tabs, split or scope claims) never writes an empty
         // session, which would take a picker slot. Once this spyc has saved
@@ -635,13 +637,17 @@ impl App {
             self.has_restorable_state() || self.runtime.autosave_last_saved_fp.is_some();
         let dirty =
             worth_saving && Some(self.session_fingerprint()) != self.runtime.autosave_last_saved_fp;
-        match autosave_action(dirty, self.runtime.autosave_due, now) {
+        // Once the last start under way has landed, a burst of them is one save.
+        if self.runtime.autosave_due.start_landed && dirty && !self.jar_start_pending() {
+            self.runtime.autosave_due.at = Some(now);
+        }
+        match autosave_action(dirty, self.runtime.autosave_due.at, now) {
             AutosaveAction::Idle => {
-                self.runtime.autosave_due = None;
+                self.runtime.autosave_due = AutosaveDue::default();
                 ctx.scheduler.disarm(Deadline::Autosave);
             }
             AutosaveAction::Arm(when) => {
-                self.runtime.autosave_due = Some(when);
+                self.runtime.autosave_due.at = Some(when);
                 ctx.scheduler.arm(Deadline::Autosave, when);
             }
             AutosaveAction::Wait => {}
@@ -766,6 +772,7 @@ impl App {
                 .state
                 .flash_info(format!("quit: {}", super::detach::MID_HANDOVER));
         }
+        self.agree_to_drop();
         self.state
             .note_event("quit: the session saved, its tabs and tasks ended");
         self.end_session();
@@ -799,21 +806,14 @@ impl App {
             .map(|(_, tabs)| tabs.tabs().iter().filter(|e| !e.pane.is_closed()).count())
             .sum();
         let running = running_panes + self.runtime.background_tasks.running_count();
-        // Pending archive changes live only in memory, so quitting drops them.
-        self.scan_archive_edits();
-        let dirty_archives = self.dirty_mounts().len();
-        if dirty_archives > 0 {
-            Some(format!(
-                "{dirty_archives} archive(s) have unwritten changes (:archive write)"
-            ))
-        } else if running > 0 {
-            Some(format!(
-                "{running} running process{}",
-                if running == 1 { "" } else { "es" }
-            ))
-        } else {
-            None
-        }
+        self.ask_about_unwritten().or_else(|| {
+            (running > 0).then(|| {
+                format!(
+                    "{running} running process{}",
+                    if running == 1 { "" } else { "es" }
+                )
+            })
+        })
     }
 
     /// `Q` and `ZZ`: the first press arms a 2-second window and flashes what

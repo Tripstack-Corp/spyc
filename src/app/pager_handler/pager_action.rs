@@ -14,6 +14,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use crate::app::capture_starts::at_quit::{capture_name, shown};
 use crate::app::{App, Effect, TaskStatus};
 
 /// What an open pager's menu offers. A live `!` capture's three keys are its
@@ -146,8 +147,8 @@ impl PagerAction {
     pub const fn of_capture_key(key: KeyEvent) -> Option<Self> {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         match key.code {
+            _ if crate::keymap::is_ctrl_backslash(key) => Some(Self::Kill),
             KeyCode::Char('c') if ctrl => Some(Self::Interrupt),
-            KeyCode::Char('\\') if ctrl => Some(Self::Kill),
             KeyCode::Char('z') if ctrl => Some(Self::Background),
             _ => None,
         }
@@ -308,15 +309,13 @@ impl App {
         };
         // The command's own foreground job first: job control under
         // `zsh -i -c` runs it apart from the wrapper shell that
-        // Drop/`child.kill()` target, which would otherwise orphan it. In a
+        // the shutdown below targets, which would otherwise orphan it. In a
         // jar, the jar kills its program's group and its PTY's foreground
-        // group. The `child.kill()` after it reaches the shell too, so the
-        // tests can't tell a jar whose Kill missed the program's group.
+        // group.
         #[cfg(unix)]
         let _ = capture
             .host
             .signal_foreground(spyc_jar::proto::JarSignal::Kill);
-        let _ = capture.host.child.kill();
         // ✗ — same non-clean-termination glyph the status bar uses.
         let title = format!(
             "\u{2717} {} — interrupted",
@@ -331,11 +330,14 @@ impl App {
         // close-wake fires through a None slot.
         capture.host.clear_wake_slot();
         // SPYC-TRAP(jar-off-the-loop): a jarred child's `wait` waits on its
-        // jar's word of the exit, so it is reaped on a thread.
-        if let Some(mut capture) = self.runtime.pending_capture.take() {
-            std::thread::spawn(move || {
-                let _ = capture.host.child.wait();
-            });
+        // jar's word of the exit, so it is ended and reaped on a thread. The
+        // host is shut down, not just reaped: what the program printed and
+        // nobody read would keep its exit from spyc (#2467).
+        if let Some(capture) = self.runtime.pending_capture.take() {
+            let what = capture_name(&shown(&capture.cmd_display));
+            let host = capture.host.into();
+            self.closes()
+                .end_off_loop(std::time::Duration::ZERO, what, host);
         }
         Vec::new()
     }

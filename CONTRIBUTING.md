@@ -414,7 +414,8 @@ happened and wants a human.
 
 GitHub Actions (`.github/workflows/ci.yml`) runs the quality gate on every PR
 (fmt + clippy as one job on Linux and another on macOS, tests in parallel) and
-adds a coverage gate on merges to `main`. The macOS lint job exists because
+adds a coverage gate on merges to `main`. `release.yml` runs it again at a
+version tag and publishes nothing until it passes. The macOS lint job exists because
 clippy compiles out code behind another OS's `cfg`: Linux CI never sees
 `cfg(target_os = "macos")` code, and a Mac never sees `cfg(target_os = "linux")`
 code (`make lint-linux` checks that before a push). `make test` runs on macOS too

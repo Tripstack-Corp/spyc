@@ -16,6 +16,7 @@
 
 use std::path::PathBuf;
 
+use ratatui_image::Resize;
 use ratatui_image::picker::Picker;
 use ratatui_image::protocol::Protocol;
 
@@ -400,13 +401,43 @@ pub fn raster_to_protocol(
     cols: u16,
     rows: u16,
 ) -> Result<Protocol, String> {
-    picker
-        .new_protocol(
-            img,
-            ratatui::layout::Size::new(cols, rows),
-            ratatui_image::Resize::Fit(None),
-        )
-        .map_err(|e| format!("protocol: {e}"))
+    let box_size = ratatui::layout::Size::new(cols, rows);
+    let in_tmux = crate::terminal::named::images_in_tmux();
+    if in_tmux == picker.tmux_detected() {
+        picker.new_protocol(img, box_size, Resize::Fit(None))
+    } else {
+        protocol_through(in_tmux, &img, picker, box_size)
+    }
+    .map_err(|e| format!("protocol: {e}"))
+}
+
+/// `Picker::new_protocol` for a terminal that is tmux (`in_tmux`) or isn't
+/// where spyc started in the other: a `Picker` wraps what it makes for tmux
+/// by spyc's own environment, and can't be told otherwise (#1864).
+fn protocol_through(
+    in_tmux: bool,
+    img: &image::DynamicImage,
+    picker: &Picker,
+    box_size: ratatui::layout::Size,
+) -> Result<Protocol, ratatui_image::errors::Errors> {
+    use ratatui_image::picker::ProtocolType;
+    use ratatui_image::protocol::{
+        halfblocks::Halfblocks, iterm2::Iterm2, kitty::Kitty, sixel::Sixel,
+    };
+    use std::hash::{BuildHasher as _, RandomState};
+    let fit = Resize::Fit(None);
+    let size = fit.size_for(img, picker.font_size(), box_size);
+    let img = fit.resize(img, picker.font_size(), size, None);
+    Ok(match picker.protocol_type() {
+        ProtocolType::Halfblocks => Protocol::Halfblocks(Halfblocks::new(img, size)?),
+        ProtocolType::Sixel => Protocol::Sixel(Sixel::new(img, size, in_tmux)?),
+        ProtocolType::Iterm2 => Protocol::ITerm2(Iterm2::new(img, size, in_tmux)?),
+        ProtocolType::Kitty => {
+            // An id of its own, as `Picker` gives each image.
+            let id = RandomState::new().hash_one(std::process::id()) as u32;
+            Protocol::Kitty(Kitty::new(img, size, id, in_tmux, false, false)?)
+        }
+    })
 }
 
 /// Path for a file spyc hands to the OS image viewer, inside a private

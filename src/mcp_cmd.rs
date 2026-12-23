@@ -50,6 +50,15 @@ pub fn report_note(raw: &str) -> Option<String> {
 
 use std::sync::mpsc;
 
+/// An archive with unwritten changes, and which they were when they were
+/// looked at: `state` is another once anything more is changed, so a yes to a
+/// question that named these lets go no later one.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct UnwrittenArchive {
+    pub path: String,
+    pub state: String,
+}
+
 /// A request sent from an MCP server thread to the main event loop.
 #[derive(Debug)]
 pub struct McpRequest {
@@ -395,8 +404,15 @@ pub enum McpCommand {
     /// missing.
     Upgrade,
     /// `spyc shutdown` asked this spyc to save its session and quit, ending
-    /// its tabs (`spyc/shutdown`). Fire-and-forget.
-    Shutdown,
+    /// its tabs (`spyc/shutdown`). `drop` is the archives, as
+    /// `UnwrittenArchives` named them, whose unwritten changes its user let
+    /// go; any other's, and those of one changed since, are kept.
+    /// Fire-and-forget.
+    Shutdown { drop: Vec<UnwrittenArchive> },
+    /// `spyc shutdown` asks which archives have unwritten changes, for its
+    /// question to name (`spyc/unwritten`):
+    /// `{"archives": [{"path": …, "state": …}, …]}` ([`UnwrittenArchive`]).
+    UnwrittenArchives,
     /// Another spyc's look for jars no spyc owns asks whether this spyc holds
     /// the jars at `sockets` (`spyc/holds`, #2037): its saved session lists
     /// each, and each says it has no owner. Answered `{"holds": [bool, …]}`,
@@ -408,7 +424,8 @@ pub enum McpCommand {
     /// socket thread's word on writing it: no jar is let go before the write
     /// has returned, and none at all unless it wrote the answer (#1943).
     Release { answer: ReleaseAnswer },
-    /// A control request (`spyc/shutdown`, `spyc/release`, `spyc/upgrade`)
+    /// A control request (`spyc/shutdown` and its `spyc/unwritten`,
+    /// `spyc/release`, `spyc/upgrade`)
     /// asks to be acted on (the 3.0 review, E1). The loop answers the socket
     /// of the session jar this spyc runs in, whose own check of `token` the
     /// socket thread then asks for, or refuses: a spyc in no session jar of its
@@ -478,7 +495,7 @@ impl McpCommand {
                 | Self::RegisterScope { .. }
                 | Self::ReleaseScope { .. }
                 | Self::Release { .. }
-                | Self::Shutdown
+                | Self::Shutdown { .. }
         )
     }
 
@@ -490,7 +507,7 @@ impl McpCommand {
             self,
             Self::Statusline { .. }
                 | Self::Disconnected { .. }
-                | Self::Shutdown
+                | Self::Shutdown { .. }
                 | Self::ConnectionInitialized { .. }
                 | Self::ConnectionBound { .. }
                 | Self::ConnectionClosed { .. }

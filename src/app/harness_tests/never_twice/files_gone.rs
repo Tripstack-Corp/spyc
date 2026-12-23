@@ -10,7 +10,7 @@ use super::*;
 /// Take away the socket and lock file of the jar at `socket`, as a logout
 /// and a login within a minute leave a running jar: its socket directory,
 /// removed and made again, empty and `0700`.
-fn files_gone(socket: &Path) {
+pub(super) fn files_gone(socket: &Path) {
     use std::os::unix::fs::PermissionsExt;
     let sockets = socket.parent().unwrap();
     std::fs::remove_dir_all(sockets).unwrap();
@@ -127,8 +127,7 @@ fn a_restart_whose_jar_lost_its_files_and_names_no_process_says_its_kill_went_if
         files_gone(&scene.socket);
         app.handle_key(key('y')).unwrap();
         let holding = reached(&dir.path().join("signal-looked"));
-        rustix::process::kill_process(scene.jar_pid(), rustix::process::Signal::KILL).unwrap();
-        drop(holding);
+        killed_holding(scene.jar_pid(), holding);
         eventually("the restart to end one way or the other", || {
             app.apply_pane_starts();
             !tabs(&mut app).active().starting() || starts(dir.path()).len() > 1
@@ -203,7 +202,7 @@ fn a_restart_refused_over_its_own_connection_leaves_a_tab_that_refuses_again() {
         app.handle_key(key('y')).unwrap();
         eventually("the restart to refuse", || {
             app.apply_pane_starts();
-            !tabs(&mut app).active().starting()
+            !tabs(&mut app).active().starting() && has_its_text(&mut app)
         });
         let shown = all_shown(&mut app);
         app.restart_active_tab();
@@ -351,5 +350,43 @@ fn a_jar_killed_while_its_restart_pings_over_its_own_connection_starts_no_second
             vec![first],
             "the next ^a R started a second copy beside the program: {shown}"
         );
+    });
+}
+
+/// #1800: a restored tab left `[detached]` because its jar's process ran
+/// while its socket and lock file were gone is looked at again when that
+/// process ends, with no key pressed and no `^a R`: it reads `[jar lost]`,
+/// no longer says its jar runs, and nothing is started. While the jar runs,
+/// it isn't looked at again.
+#[test]
+fn an_unreached_tab_is_looked_at_again_when_its_jars_process_ends() {
+    use rustix::process::{Signal, kill_process};
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let checking = checking_every(dir.path(), NO_CHECK_MS);
+        let mut app = jar_app(dir.path(), checking, crate::pane::jar::place::HOLD);
+        let scene = relogin(&mut app, dir.path(), false);
+        app.restore_session(&saved_session());
+        landed(&mut app, dir.path());
+        says_unreached(&mut app, scene.jar);
+        assert!(
+            !app.retake_lapsed_tabs(),
+            "looked at again while its jar runs"
+        );
+        kill_process(scene.jar_pid(), Signal::KILL).unwrap();
+        eventually("the tab to read that its jar has gone", || {
+            app.apply_pane_starts();
+            app.drain_pane_output();
+            tabs(&mut app).mark_exited();
+            app.retake_lapsed_tabs();
+            let tab = tabs(&mut app).active_info();
+            tab.label
+                .as_given(crate::pane::tabs::AsGiven::ForTest)
+                .ends_with("[jar lost]")
+                && has_its_text(&mut app)
+        });
+        let shown = all_shown(&mut app);
+        assert!(!says(&shown, "jar still runs"), "{shown}");
+        assert_eq!(starts(dir.path()), vec![scene.first], "{shown}");
     });
 }

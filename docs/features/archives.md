@@ -51,17 +51,37 @@ they land in a session-scoped staging dir that is cleaned up on exit.
   back, and only then renamed over the original. **A failed write can't damage
   the original** — nothing touches it until that rename. Archives up to
   `[archive] snapshot_max_mb` are also copied into the graveyard first, so
-  `:undo` can bring the old one back. `:archive discard` throws the pending
-  changes away instead; unmounting a changed archive offers to write it first:
-  `Y` writes it and leaves it mounted, so unmount again, and `n` unmounts it and
-  drops the changes. `Q`, `ZZ` and `:q` warn before dropping unwritten changes.
-  `spyc shutdown` drops them and its question doesn't say so, and `:upgrade`
-  drops them without asking, as does the first `^d` after you start spyc or run
-  `spyc -r`. While a write runs,
+  `:undo` can bring the old one back. An archive that another program rebuilt,
+  replaced or changed on disk since you entered it, or while the write runs,
+  isn't written, so nothing it put there is lost and no member gets another
+  one's contents. Your changes stay pending: copy your changed files out,
+  `:archive unmount` it, and enter it again. One whose contents are the same,
+  only touched or copied over itself, is written. `:archive discard` throws the
+  pending changes away instead; unmounting a changed archive offers to write it
+  first: `Y` writes it and leaves it mounted, so unmount again, and `n` unmounts
+  it and drops the changes. `Q`, `ZZ` and `:q` warn before dropping unwritten
+  changes, and `spyc shutdown`'s question names the archives. `:upgrade`, and
+  the first `^d` after you start spyc or run `spyc -r`, which moves spyc into a
+  jar of its own, would drop them too, so each asks first (`[y/N]`); after that
+  a `^d` keeps them. A yes drops the changes there were when spyc asked. Once it
+  has written an archive, spyc reads it again, for a moment or, for a large
+  `.tar.gz`, longer. Until that is done something may have been saved that the
+  write didn't take, so each of these asks then too: `pkg.zip, just written, may
+  have later changes`. An archive changed again since the question, as by an
+  agent saving a member while it waits or while spyc ends, isn't dropped: spyc
+  says on the terminal which folder it moved its extracted files to, the earlier
+  changes among them, under `~/.local/state/spyc/archives/`, with a list of the
+  changes in its `changes.txt`. The changes of a spyc that was killed, crashed
+  or lost its terminal are kept there by the next spyc you start, and so is what
+  you had saved in an editor still open on a member. Every start says so, and
+  `:events` says where, until you delete the folder: copy out what you need
+  first. While a write runs,
   another write, a delete, rename or put into that archive, a discard, an
-  unmount and entering an archive inside it are refused until it finishes. An
-  edit saved to an extracted copy meanwhile, by an editor or an agent, isn't
-  in that write: it comes back as a pending change once the write lands. An
+  unmount and entering an archive inside it are refused until it finishes. What
+  was written isn't pending any more. An edit saved to an extracted copy
+  meanwhile, by an editor or an agent, that the write didn't take comes back
+  as a pending change once the write lands, and so does one an editor left
+  open saves later. An
   archive with another one mounted inside it is written only once that one is
   unmounted.
 - **Changing an archive** — `R` marks a member for removal, `p` puts an

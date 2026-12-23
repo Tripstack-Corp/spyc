@@ -215,12 +215,13 @@ fn a_jar_taken_back_then_stopped_again_is_shown_held_by_its_spyc() {
     kill_process(stopped, Signal::STOP).unwrap();
     eventually("its jar's lease lapsed, no spyc its owner", lapsed);
 
-    // Resumed, it takes its tab back.
+    // Resumed, it takes its tab back. Read while it is stopped: it saves as
+    // soon as the take-back lands (#2539).
+    let before = saved_files(&dirs);
     kill_process(stopped, Signal::CONT).unwrap();
     first.eventually("the resumed spyc owns its jar again", || {
         described(&socket, "owner_pid") == Some(first.pid().to_string())
     });
-    let before = saved_files(&dirs);
     first.eventually(
         "the take-back marked the jar, or a save since took the mark",
         || marked(&dirs) || saved_files(&dirs) != before,

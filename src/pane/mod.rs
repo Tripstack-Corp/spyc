@@ -19,6 +19,7 @@ pub mod ssh_agent;
 pub mod tabs;
 mod widget;
 
+pub use closes::Closes;
 pub use launch::Launch;
 pub use tabs::{
     AgentActivity, PaneTabs, ReportedStatus, RetiredReason, RunningAgent, TabEntry, TabInfo,
@@ -28,6 +29,7 @@ pub use widget::{PaneWidget, cell_style};
 
 // Shared pty kernel that `Pane`, `PendingCapture` and `BackgroundTask`
 // all wrap.
+pub mod closes;
 pub mod earlier;
 #[cfg(unix)]
 mod end_wake;
@@ -469,29 +471,19 @@ impl Pane {
     /// The SIGTERM→grace→SIGKILL→reap can block up to `grace` (~20-250 ms) on
     /// a child that doesn't exit promptly on SIGTERM (a `npm run dev` tree,
     /// say); running it on the input thread froze the UI for that long on
-    /// every close. The whole `Pane` moves to a detached thread, so the
+    /// every close. The whole `Pane` moves to a thread of `closes`, so the
     /// parser-worker stop/join leaves the input thread too. `PtyHost::Drop`
     /// (hard SIGKILL) is the backstop.
     ///
-    /// NOT for app exit: `run_teardown` keeps a *synchronous* shutdown,
-    /// because spawned children live in their own process groups (`setsid`)
-    /// and a detached reaper would die with the process before killing them,
-    /// orphaning the tree. Interactive close has no such race — the run loop
-    /// keeps going — so off-threading is safe there.
-    pub fn shutdown_detached(mut self, grace: std::time::Duration) {
+    /// The thread dies with the process, so a quit and a handover wait for
+    /// what `closes` still ends. `what` names the tab for them.
+    pub fn shutdown_detached(mut self, grace: std::time::Duration, what: String, closes: &Closes) {
         if self.starting {
             // The worker starting it sees the tab go now, not once the
             // thread below has dropped it (`jar::Watch::wanted`).
             self.try_kill();
         }
-        std::thread::spawn(move || {
-            let mut host = self.take_host();
-            // A program that outlived its terminal is ended by the host's
-            // drop, which gives it a jar's grace.
-            if !host.closed {
-                host.shutdown(grace);
-            }
-        });
+        closes.end_off_loop(grace, what, closes::Closed::Pane(Box::new(self)));
     }
 
     /// The visible-grid text of a selection, for a clipboard copy; see

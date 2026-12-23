@@ -441,17 +441,21 @@ pub struct ViewState {
     /// Process-lifetime constants for the activity HUD, snapshotted ONCE at
     /// construction so the pure `&self` render pass never reads the OS / env
     /// per frame (the render-purity contract): the pid (for `sample`/lldb),
-    /// the terminal's `$TERM`, and its truecolor capability. None of these
-    /// change after startup.
+    /// the terminal's `$TERM`, and its truecolor capability, which follows
+    /// [`Self::color_depth`]; the others don't change after startup.
     pub(super) hud_pid: u32,
     pub(super) hud_term: String,
     pub(super) hud_truecolor: bool,
-    /// Resolved colour depth for this session (CLI `--color` > `[layout]
-    /// color_depth` > auto: `$COLORTERM`, else the terminal's answer). When not `TrueColor`, the
-    /// per-frame render downgrades every `Color::Rgb` to the nearest 256-colour
-    /// index so terminals that can't parse 24-bit SGR (old GNU screen) still get
+    /// Resolved colour depth for the terminal spyc draws on (CLI `--color` >
+    /// `[layout] color_depth` > auto: its `$COLORTERM`, else its answer), set
+    /// by [`Self::set_color_depth`]. When not `TrueColor`, the per-frame
+    /// render downgrades every `Color::Rgb` to the nearest 256-colour index
+    /// so terminals that can't parse 24-bit SGR (old GNU screen) still get
     /// colours. `hud_truecolor` is derived from this — they never disagree.
     pub(super) color_depth: crate::ui::color_depth::ColorDepth,
+    /// `--color`, by which the depth is resolved again for each terminal that
+    /// attaches to spyc's own jar (#2234).
+    pub(super) cli_color: crate::config::ColorMode,
     /// Whether what spyc sends its terminal goes over SSH. Drives the P3-1
     /// `desktop_via = "auto"` routing (OSC-9, client-side, over SSH; the OS
     /// notifier locally) and the clipboard's, so the pure
@@ -585,6 +589,12 @@ pub struct ViewState {
 }
 
 impl ViewState {
+    /// Draw at `depth` from the next frame on.
+    pub(super) fn set_color_depth(&mut self, depth: crate::ui::color_depth::ColorDepth) {
+        self.color_depth = depth;
+        self.hud_truecolor = depth == crate::ui::color_depth::ColorDepth::TrueColor;
+    }
+
     /// Build the initial ViewState around `active`'s `ProjectView`.
     /// `theme`/`context_path` are the only caller-specific values;
     /// `context_dirty` (write-context-on-startup) and `mcp_running` differ
@@ -654,6 +664,7 @@ impl ViewState {
             // actually emit (forcing `--color 256` also disables the RGB gradient).
             hud_truecolor: color_depth == ColorDepth::TrueColor,
             color_depth,
+            cli_color: crate::config::ColorMode::default(),
             is_ssh: started_over_ssh(),
             ssh_at_start: started_over_ssh(),
             local_tz: jiff::tz::TimeZone::UTC,

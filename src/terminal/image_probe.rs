@@ -1,6 +1,7 @@
-//! The image-protocol probe: which graphics protocol the terminal speaks and
-//! its cell size in pixels, asked on the caller's thread; and, when asked for,
-//! whether it draws 24-bit colour (#2185).
+//! The terminal probe: which graphics protocol the terminal speaks and its
+//! cell size in pixels, asked on the caller's thread; whether it takes the
+//! kitty keyboard flags; and, when asked for, whether it draws 24-bit colour
+//! (#2185).
 //!
 //! It sends its queries with DA1 (`CSI c`) last. A terminal answers in order,
 //! so the DA1 reply ends the probe holding every answer it will get, and
@@ -18,10 +19,12 @@ use ratatui_image::FontSize;
 use ratatui_image::picker::cap_parser::{Parser, Response};
 use ratatui_image::picker::{Picker, ProtocolType};
 
+use super::reply_strings::Owed;
+
 /// How long the probe waits on a terminal that answers nothing, DA1 included.
 pub const BACKSTOP: Duration = Duration::from_secs(2);
 
-/// What the environment says about the terminal, read by the caller.
+/// What names the terminal says about it (`named`), read by the caller.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Steer {
     /// Inside tmux: the queries go through its passthrough.
@@ -29,6 +32,8 @@ pub struct Steer {
     /// WezTerm or Konsole: kitty and sixel go unused, as `ratatui-image` has
     /// it, since neither draws them well.
     pub no_kitty_or_sixel: bool,
+    /// The protocol its name gives, for a terminal that answers for none.
+    pub otherwise: Option<ProtocolType>,
     /// Ask whether the terminal draws 24-bit colour: its terminfo's `RGB` or
     /// `Tc` (XTGETTCAP), and a 24-bit colour set and asked back from the pen
     /// (DECRQSS). Never asked through tmux.
@@ -38,12 +43,14 @@ pub struct Steer {
 /// What the terminal answered.
 pub struct Probed {
     pub picker: Picker,
+    /// It told its kitty keyboard flags, so it takes them.
+    pub keyboard: bool,
     /// It has `RGB` or `Tc`, or kept the 24-bit colour it was asked about.
     pub truecolor: bool,
-    /// The DCS and APC questions whose answers may still come, after the
-    /// probe stopped reading: none once DA1 was answered, since a terminal
-    /// answers in order (#2208).
-    pub owed: usize,
+    /// The answers that may still come once the probe stopped reading: the
+    /// DCS and APC questions', and DA1's, which comes last of all (#1863).
+    /// None once DA1 was answered, since a terminal answers in order (#2208).
+    pub owed: Owed,
 }
 
 /// The colour the truecolor query sets, as a terminal that keeps it reports it.
@@ -108,25 +115,47 @@ pub fn probe(
     }
     Ok(Probed {
         picker: picker(&replies.responses, steer, window_cell(&*output)),
+        keyboard: replies.keyboard,
         truecolor: replies.truecolor,
         owed: if answered {
-            0
+            Owed::default()
         } else {
-            strings_asked(steer).saturating_sub(replies.strings)
+            still_owed(steer, replies.strings)
         },
     })
+}
+
+/// What is owed by a terminal that gave `got` strings and not DA1's answer.
+/// Through a tmux it is doubtful. spyc has its own pane's tmux pass questions
+/// on (`named::have_tmux_pass_on`), but one it can't reach, as over SSH,
+/// drops them all unless its user set `allow-passthrough`, and any drops one
+/// now and then: waited for as a terminal's, `Esc` would be held on each
+/// attach from there.
+fn still_owed(steer: Steer, got: usize) -> Owed {
+    Owed {
+        doubtful: steer.tmux,
+        ..Owed::before_da1(strings_asked(steer), got)
+    }
 }
 
 /// How many of the queries are answered with a string (DCS or APC): the
 /// kitty graphics query, and the truecolor query's three.
 // SPYC-TRAP(probe-owes-its-strings): count every string question `query`
 // asks; one left out is never due, and its late answer, split, types keys.
+// The CSI questions (the keyboard's, the cell size) come before DA1, which
+// `probe` counts, so their answers are due for as long as it is.
 fn strings_asked(steer: Steer) -> usize {
     let truecolor = if steer.truecolor && !steer.tmux { 3 } else { 0 };
     usize::from(!steer.no_kitty_or_sixel) + truecolor
 }
 
-/// The queries, DA1 last.
+/// Which kitty keyboard flags are set: only a terminal that has them answers.
+const KEYBOARD_QUERY: &str = "\x1b[?u";
+
+/// The queries, DA1 last. The keyboard's goes to the terminal spyc is in, tmux
+/// itself when that is tmux, since that one sends the keys. It has no wait of
+/// its own: crossterm's check for it waits on DA1 with no bound once the
+/// keyboard has answered (#2254).
 fn query(steer: Steer) -> String {
     let (start, esc, end) = Parser::tmux_start_escape_end(steer.tmux);
     let kitty = if steer.no_kitty_or_sixel {
@@ -142,7 +171,7 @@ fn query(steer: Steer) -> String {
     } else {
         ""
     };
-    format!("{start}{kitty}{esc}[16t{truecolor}{esc}[c{end}")
+    format!("{KEYBOARD_QUERY}{start}{kitty}{esc}[16t{truecolor}{esc}[c{end}")
 }
 
 /// Whether `fd` has a byte to read within `wait`.
@@ -161,8 +190,7 @@ fn readable(fd: impl AsFd, wait: Duration) -> bool {
 /// Whether `poll_once`, which waits at most the time it is given, finds a
 /// byte to read within `wait`. A signal that interrupts it (`EINTR`) doesn't
 /// end the wait: the `SIGWINCH` of a terminal resized as it attaches arrives
-/// mid-probe, and a probe ended there left its answers for the kitty
-/// keyboard check, which read the DA1 reply as no kitty support.
+/// mid-probe, and a probe ended there loses the answers still to come.
 fn wait_readable(
     wait: Duration,
     mut poll_once: impl FnMut(Duration) -> rustix::io::Result<bool>,
@@ -189,6 +217,8 @@ struct Replies {
     /// An XTGETTCAP reply had `RGB` or `Tc`, or a DECRQSS reply kept the
     /// truecolor query's colour.
     truecolor: bool,
+    /// The kitty keyboard flags were told.
+    keyboard: bool,
     /// Where the reply being read stands.
     open: Open,
     /// How many strings (DCS, APC, OSC, PM, SOS) have ended.
@@ -244,7 +274,8 @@ impl Replies {
         if self.seq.len() > 64 {
             self.seq.clear();
         }
-        is_da1_reply(&self.seq)
+        self.keyboard |= is_private_csi(&self.seq, b'u');
+        is_private_csi(&self.seq, b'c')
     }
 }
 
@@ -304,15 +335,16 @@ fn keeps_rgb(body: &[u8]) -> bool {
             .any(|w| w[..2] == ["38", "2"] && w[2..] == PROBE_RGB)
 }
 
-/// `ESC [ ? <params> c`.
-fn is_da1_reply(seq: &[u8]) -> bool {
+/// `ESC [ ? <params>` then `end`: DA1's reply ends in `c`, the kitty keyboard
+/// flags' in `u`.
+fn is_private_csi(seq: &[u8], end: u8) -> bool {
     seq.strip_prefix(b"\x1b[?")
-        .and_then(|rest| rest.strip_suffix(b"c"))
+        .and_then(|rest| rest.strip_suffix(&[end]))
         .is_some_and(|params| params.iter().all(|b| b.is_ascii_digit() || *b == b';'))
 }
 
 /// The picker the answers describe, as `Picker::from_query_stdio` builds it: a
-/// protocol the terminal answered for, else one the environment names, at the
+/// protocol the terminal answered for, else the one its name gives, at the
 /// cell size it answered, else the one the window's size gives.
 fn picker(responses: &[Response], steer: Steer, window_cell: Option<FontSize>) -> Picker {
     let answered = if steer.no_kitty_or_sixel {
@@ -339,9 +371,11 @@ fn picker(responses: &[Response], steer: Steer, window_cell: Option<FontSize>) -
         reason = "its replacement, `from_query_stdio`, is the probe this module replaces"
     )]
     let mut picker = Picker::from_fontsize(cell);
-    if let Some(protocol) = answered {
-        picker.set_protocol_type(protocol);
-    }
+    picker.set_protocol_type(
+        answered
+            .or(steer.otherwise)
+            .unwrap_or(ProtocolType::Halfblocks),
+    );
     picker
 }
 
@@ -359,6 +393,7 @@ fn window_cell(fd: impl AsFd) -> Option<FontSize> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::reply_strings::Da1;
     use super::*;
 
     fn cell(picker: &Picker) -> (u16, u16) {
@@ -426,9 +461,45 @@ mod tests {
         );
     }
 
+    /// A string that didn't come is owed; through a tmux, it may never come.
+    #[test]
+    fn a_string_asked_through_tmux_is_owed_in_doubt() {
+        for tmux in [true, false] {
+            let steer = Steer {
+                tmux,
+                ..Steer::default()
+            };
+            let owed = still_owed(steer, 0);
+            assert_eq!((owed.strings, owed.doubtful), (1, tmux));
+            let owed = still_owed(steer, 1);
+            assert_eq!((owed.strings, owed.da1), (0, Da1::Next), "tmux {tmux}");
+        }
+    }
+
+    /// DA1 answered, nothing is owed, and so no `Esc` held; not answered, it
+    /// is.
+    #[test]
+    fn a_probe_that_da1_ended_is_owed_nothing() {
+        use std::os::unix::net::UnixStream;
+        let strings = b"\x1b_Gi=31;OK\x1b\\\x1b[6;15;7t";
+        for (da1, owed) in [
+            (&b"\x1b[?62;22c"[..], Owed::default()),
+            (b"", Owed::before_da1(1, 1)),
+        ] {
+            let (mut spyc, mut terminal) = UnixStream::pair().unwrap();
+            terminal.write_all(strings).unwrap();
+            terminal.write_all(da1).unwrap();
+            let input = spyc.try_clone().unwrap();
+            // Nothing more to read ends the probe with no wait.
+            terminal.shutdown(std::net::Shutdown::Write).unwrap();
+            let probed = probe(input, &mut spyc, Steer::default(), BACKSTOP).unwrap();
+            assert_eq!(probed.owed, owed, "{da1:?}");
+        }
+    }
+
     /// A signal that interrupts the wait (`EINTR`), as the `SIGWINCH` of a
     /// terminal resized while it attaches does, doesn't end it: ended, the
-    /// probe lost its answers to the kitty keyboard check that followed.
+    /// probe lost the answers still to come.
     #[test]
     fn an_interrupted_wait_goes_on_waiting() {
         let mut calls = 0;
@@ -471,19 +542,19 @@ mod tests {
     #[test]
     fn the_queries_end_with_da1() {
         let q = query(Steer::default());
-        assert!(q.starts_with("\x1b_Gi=31"), "{q:?}");
+        assert!(q.starts_with("\x1b[?u\x1b_Gi=31"), "{q:?}");
         assert!(q.ends_with("\x1b[16t\x1b[c"), "{q:?}");
         let q = query(Steer {
             no_kitty_or_sixel: true,
             ..Steer::default()
         });
-        assert_eq!(q, "\x1b[16t\x1b[c");
+        assert_eq!(q, "\x1b[?u\x1b[16t\x1b[c");
         let q = query(Steer {
             tmux: true,
             no_kitty_or_sixel: true,
             ..Steer::default()
         });
-        assert_eq!(q, "\x1bPtmux;\x1b\x1b[16t\x1b\x1b[c\x1b\\");
+        assert_eq!(q, "\x1b[?u\x1bPtmux;\x1b\x1b[16t\x1b\x1b[c\x1b\\");
     }
 
     /// #2185: the truecolor query asks for `RGB` and `Tc`, sets a 24-bit
@@ -498,7 +569,7 @@ mod tests {
         });
         assert_eq!(
             q,
-            "\x1b[16t\x1bP+q524742\x1b\\\x1bP+q5463\x1b\\\x1b[38;2;1;2;3m\x1bP$qm\x1b\\\x1b[m\x1b[c",
+            "\x1b[?u\x1b[16t\x1bP+q524742\x1b\\\x1bP+q5463\x1b\\\x1b[38;2;1;2;3m\x1bP$qm\x1b\\\x1b[m\x1b[c",
             "{q:?}"
         );
     }
@@ -510,6 +581,7 @@ mod tests {
             tmux: true,
             no_kitty_or_sixel: true,
             truecolor: true,
+            ..Steer::default()
         });
         assert!(!q.contains("$q") && !q.contains("+q"), "{q:?}");
     }
@@ -608,6 +680,22 @@ mod tests {
                 .responses
                 .contains(&Response::CellSize(Some((7, 15))))
         );
+    }
+
+    /// #2254: the kitty keyboard flags, told before DA1 or by a terminal that
+    /// never answers DA1, say the keyboard takes them; DA1 alone doesn't.
+    #[test]
+    fn the_keyboard_flags_are_heard_with_or_without_da1() {
+        for (answers, keyboard) in [
+            (&b"\x1b[?0u"[..], true),
+            (b"\x1b[?1u\x1b[6;15;7t\x1b[?62;22c", true),
+            (b"\x1b[6;15;7t\x1b[?62;22c", false),
+            (b"\x1b[13;2u\x1b[?62c", false),
+        ] {
+            let mut replies = Replies::default();
+            read_all(&mut replies, answers);
+            assert_eq!(replies.keyboard, keyboard, "{answers:?}");
+        }
     }
 
     #[test]

@@ -2,9 +2,10 @@
 //!
 //! Each session is a JSON [`Manifest`] of every open project's layout, written
 //! at quit and by the autosave. Stored in `$XDG_STATE_HOME/spyc/sessions/` (or
-//! `~/.local/state/spyc/sessions/`), one `<id>.json` per session. The id is the
-//! session's creation time in epoch millis, and a restore that adopts the file
-//! keeps it, so the name says nothing about recency.
+//! `~/.local/state/spyc/sessions/`), one `<id>.json` per session. The id is
+//! random ([`new_id`]; before #2488, the clock's milliseconds at its start),
+//! and a restore that adopts the file keeps it, so the name says nothing about
+//! recency.
 
 use std::path::PathBuf;
 
@@ -20,6 +21,8 @@ mod program_state;
 mod resume_token;
 mod saved_path;
 mod spared;
+mod started_since;
+mod words;
 pub use judged::{Around, Judged, Taken};
 pub use manifest::{
     ClosedProject, Held, MANIFEST_VERSION, Manifest, ProcessExact, SavedLive, SavedProject,
@@ -31,6 +34,7 @@ pub use resume_token::{
     extract_agy_resume_token, extract_claude_resume_token, extract_codex_resume_token, is_uuid,
 };
 pub use spared::kept_from_the_prune;
+pub use words::{format_relative_time, short_id};
 
 pub const MAX_SESSIONS: usize = 20;
 
@@ -297,7 +301,7 @@ pub fn save_session(manifest: &Manifest) -> std::io::Result<()> {
     let Some(dir) = sessions_dir() else {
         return Ok(());
     };
-    save_session_in(&dir, manifest)
+    save_waited_for(&dir, manifest)
 }
 
 /// [`save_session`] in `dir`, a [`sessions_dir`] a worker was handed.
@@ -314,7 +318,43 @@ pub fn save_session_in(dir: &std::path::Path, manifest: &Manifest) -> std::io::R
 pub fn save_session_durably(manifest: &Manifest) -> std::io::Result<()> {
     let dir = sessions_dir()
         .ok_or_else(|| std::io::Error::other("no state directory to save the session in"))?;
-    save_session_in(&dir, manifest)
+    save_waited_for(&dir, manifest)
+}
+
+/// [`save_session_in`], for a caller that goes on only once it is on disk.
+#[track_caller]
+fn save_waited_for(dir: &std::path::Path, manifest: &Manifest) -> std::io::Result<()> {
+    save_aside(dir, manifest)?;
+    crate::handover_fault::wrote(crate::handover_fault::Wrote::Session);
+    Ok(())
+}
+
+/// [`save_in`], synced; asked by spyc's first thread, on another, which it
+/// waits for.
+//
+// SPYC-TRAP(first-thread-syncs-no-save): a spyc killed with its first thread
+// in a sync reads as running until the disk is done, and `spyc -r` then
+// starts its agents again.
+fn save_aside(dir: &std::path::Path, manifest: &Manifest) -> std::io::Result<()> {
+    let save = || {
+        crate::pause::at_once_made("session.writing");
+        save_in(dir, manifest, crate::state::private::write_synced)
+    };
+    if !crate::terminal::on_the_first_thread() {
+        return save();
+    }
+    std::thread::scope(|s| {
+        let saving = std::thread::Builder::new()
+            .name("spyc-save".into())
+            .spawn_scoped(s, save);
+        match saving {
+            Ok(saving) => saving
+                .join()
+                .unwrap_or_else(|_| Err(std::io::Error::other("the save stopped unexpectedly"))),
+            // No thread to be had: saved here, rather than not at all.
+            Err(_) => save(),
+        }
+    })
 }
 
 fn save_in(
@@ -350,6 +390,16 @@ pub fn forget_tasks(id: u64, gone: &[PathBuf]) -> std::io::Result<()> {
         return Ok(());
     }
     save_session(&manifest)
+}
+
+/// A new session's id, which names its file: 52 bits of the system's random
+/// source, so spycs started at one moment each have their own (#2488). Bit 52
+/// is always set, which keeps it apart from the ids of builds before, the
+/// clock's milliseconds, and it stays a number a double holds exactly, for
+/// what reads the file's JSON that way. An id says nothing of when.
+pub fn new_id() -> u64 {
+    const TOP: u64 = 1 << 52;
+    TOP | (uuid::Uuid::new_v4().as_u64_pair().1 & (TOP - 1))
 }
 
 fn session_file_name(id: u64) -> String {
@@ -397,11 +447,15 @@ pub fn names_saved(except: Option<u64>) -> std::collections::BTreeSet<String> {
         .collect()
 }
 
-/// [`load_manifests`] from `dir`, a [`sessions_dir`].
+/// [`load_manifests`] from `dir`, a [`sessions_dir`], each tab a spyc started
+/// again since its save named as that start left it ([`started_since`]).
 pub fn load_manifests_in(dir: &std::path::Path) -> Vec<Manifest> {
     let Ok(entries) = crate::state::private::list(dir) else {
         return Vec::new();
     };
+    // SPYC-TRAP(restart-read-with-marks): each tab as its last start left it.
+    // Marks before sessions: a mark goes only once a save says as much.
+    let starts = crate::pane::jar::start_mark::left_beside(dir);
     let mut sessions: Vec<Manifest> = entries
         .into_iter()
         .filter(|e| e.path.extension().is_some_and(|ext| ext == "json"))
@@ -410,6 +464,9 @@ pub fn load_manifests_in(dir: &std::path::Path) -> Vec<Manifest> {
             parse_manifest(serde_json::from_str(&text).ok()?)
         })
         .collect();
+    for session in &mut sessions {
+        started_since::follow(session, &starts);
+    }
     sessions.sort_by_key(|s| std::cmp::Reverse(s.epoch_secs));
     // No dedup: every saved session is a distinct restore point (its own
     // `<id>.json` with its own agent transcripts / vsplit), so collapsing by
@@ -914,48 +971,13 @@ fn title_from_jsonl_tail(path: &std::path::Path) -> Option<String> {
     None
 }
 
-// Short-id resolution for the status bar's agent segment now lives in
-// each `AgentProfile::resolve_short_id` (see `crate::agent`), driven by
-// the shared `closest_short_id` helper. `short_id` below is the shared
-// formatter both the profiles and tests use.
-
-/// Keeps the tail, not the head, matching the agent HUD's session cell
-/// (`display_truncate_tail`) so the status bar and the HUD read the same
-/// session as the same fragment. A codex-style id's leading digits are
-/// timestamp-ordered, so two tabs spawned close together can share a head;
-/// the tail is where they actually differ.
-pub fn short_id(uuid: &str) -> String {
-    let chars: Vec<char> = uuid.chars().collect();
-    chars[chars.len().saturating_sub(8)..].iter().collect()
-}
-
-/// Human-readable relative time: "just now", "5 minutes ago", "2 days ago".
-pub fn format_relative_time(epoch_secs: u64) -> String {
-    let diff = crate::sysinfo::epoch_secs().saturating_sub(epoch_secs);
-    if diff < 10 {
-        "just now".to_string()
-    } else if diff < 60 {
-        format!("{diff} seconds ago")
-    } else if diff < 3600 {
-        let m = diff / 60;
-        format!("{m} minute{} ago", if m == 1 { "" } else { "s" })
-    } else if diff < 86400 {
-        let h = diff / 3600;
-        format!("{h} hour{} ago", if h == 1 { "" } else { "s" })
-    } else if diff < 604_800 {
-        let d = diff / 86400;
-        format!("{d} day{} ago", if d == 1 { "" } else { "s" })
-    } else {
-        let d = diff / 86400;
-        format!("{d} days ago")
-    }
-}
-
 #[cfg(test)]
 pub mod cross_version_tests;
 #[cfg(test)]
 #[path = "elsewhere_tests.rs"]
 pub mod elsewhere;
+#[cfg(test)]
+mod fixture_3_0_tests;
 #[cfg(test)]
 mod frozen_v3;
 #[cfg(test)]

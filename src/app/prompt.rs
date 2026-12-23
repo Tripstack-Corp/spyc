@@ -161,6 +161,9 @@ pub enum PromptKind {
     /// `:q` while quitting would end a running process, or one that may still
     /// run (`unseen_ends`), or drop unwritten archive changes. Single-key: `y`/`Y` quits, anything else stays.
     QuitConfirm,
+    /// `^d` in a plain spyc, or `:upgrade`, while it would drop unwritten
+    /// archive changes. Single-key: `y`/`Y` goes ahead, anything else stays.
+    LeaveConfirm(super::detach::Leaving),
     /// `Space x` on a project a tab or editor of which still has a child
     /// running, or a tab one that may (`unseen_ends`): closing the project ends them. Single-key: `y`/`Y` closes the
     /// project named, anything else keeps it.

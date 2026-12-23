@@ -103,14 +103,14 @@ pub(super) const fn is_spyc_meta_when_pane_focused(
     if resolver_pending {
         return true;
     }
-    // Raw FS byte or F10 — always the pane toggle.
-    if matches!(key.code, KeyCode::F(10) | KeyCode::Char('\x1c')) {
+    // Ctrl-\ or F10: always the pane toggle.
+    if crate::keymap::is_ctrl_backslash(key) || matches!(key.code, KeyCode::F(10)) {
         return true;
     }
-    // Ctrl-\ (toggle), Ctrl-A (screen prefix), Ctrl-W (vim pane prefix).
+    // Ctrl-A (screen prefix), Ctrl-W (vim pane prefix).
     key.modifiers.contains(KeyModifiers::CONTROL)
         && match key.code {
-            KeyCode::Char('\\' | 'a' | 'A') => true,
+            KeyCode::Char('a' | 'A') => true,
             KeyCode::Char('w' | 'W') => ctrl_w_prefix,
             _ => false,
         }

@@ -117,6 +117,7 @@ mod capture;
 mod capture_starts;
 mod claude_home;
 mod clipboard;
+mod closes;
 mod codex_pin;
 pub mod command_table;
 mod commands;

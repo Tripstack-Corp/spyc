@@ -185,7 +185,7 @@ impl App {
 
     /// Whether a tab, capture or task of this spyc's is still starting or
     /// taking back its jar, which the look would take for an orphan.
-    fn jar_start_pending(&self) -> bool {
+    pub(super) fn jar_start_pending(&self) -> bool {
         self.runtime
             .every_tab_set()
             .any(|(_, tabs)| tabs.tabs().iter().any(|e| e.pane.starting()))
@@ -321,13 +321,21 @@ impl App {
         (kept || leaves_some) && self.autosave_now()
     }
 
-    /// A save of this spyc's session listed the jars in `manifest`: the
-    /// marks of their starts go (#1793).
+    /// A save of this spyc's session listed the tabs and tasks in `manifest`:
+    /// the marks of their starts go (#1793), and with them the ids those tabs
+    /// had before (#2541).
     pub(super) fn listed_in_a_save(&self, manifest: &crate::state::sessions::Manifest) {
-        crate::pane::jar::start_mark::listed_in_a_save(
-            self.runtime.jar_place.as_ref(),
-            manifest.jar_sockets(),
-        );
+        crate::pane::jar::start_mark::listed_in_a_save(self.runtime.jar_place.as_ref(), manifest);
+        let saved: std::collections::HashSet<&str> = (manifest.projects.iter())
+            .flat_map(|p| p.tabs.iter().map(|t| t.pane_id.as_str()))
+            .collect();
+        for (_, tabs) in self.runtime.every_tab_set() {
+            for entry in tabs.tabs() {
+                if saved.contains(entry.info.id.as_str()) {
+                    entry.pane.host.forget.listed();
+                }
+            }
+        }
     }
 
     /// Whether this spyc holds each of the jars at `asked`, as another
@@ -557,13 +565,14 @@ impl App {
                 .map_or(self.state.active, |p| p.id);
             let saved = saved_tab(orphan);
             self.land_in(project, |app| {
-                app.spawn_pane_tab(
+                app.spawn_tab_for(
                     &saved.command,
                     &saved.cwd,
                     super::pane_tabs::TabSlot::Append,
                     None,
-                    Some(&saved),
+                    super::pane_starts::Record::Orphan(&saved),
                     None,
+                    crate::pane::tabs::StartEnv::Project,
                 )
             });
         }

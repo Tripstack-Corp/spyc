@@ -51,6 +51,7 @@ impl App {
             PromptKind::ProjectTabsConsent { .. } => Self::handle_project_tabs_consent_key,
             PromptKind::ClosePane => Self::handle_close_pane_confirm_key,
             PromptKind::QuitConfirm => Self::handle_quit_confirm_key,
+            PromptKind::LeaveConfirm(_) => Self::handle_leave_confirm_key,
             PromptKind::CloseProject(_) => Self::handle_close_project_confirm_key,
             PromptKind::RestartPane => Self::handle_restart_pane_confirm_key,
             PromptKind::ArchiveWriteConfirm { .. } => Self::handle_archive_write_confirm_key,
