@@ -344,3 +344,21 @@ fn creates_of_one_new_file_at_once_each_open_it() {
         failed.iter().take(3).collect::<Vec<_>>()
     );
 }
+
+/// A stored copy of another user's is refused by its own check, in a folder
+/// no state-root check refuses first, and is left as it is; this user's own
+/// copy there, open to its group, is used and closed.
+#[test]
+fn a_stored_copy_of_another_users_is_refused_by_its_own_check() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("x.dat");
+    std::fs::write(&path, "bytes").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o664)).unwrap();
+    let other = rustix::process::getuid().as_raw() + 1;
+    let err = as_uid(other, || open_stored(&path)).unwrap_err();
+    assert!(err.to_string().contains("belongs to"), "{err}");
+    let mode = || std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(), 0o664, "a refused copy was changed");
+    let (_, was) = open_stored(&path).expect("premise: this user's own copy is used");
+    assert_eq!((was & 0o777, mode()), (0o664, 0o600));
+}

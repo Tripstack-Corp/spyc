@@ -1224,7 +1224,7 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/state/graveyard.rs",
-        "write_entry_as",
+        "archive",
         "one of spyc's own state files (history, marks, picks, graveyard…), which say where no program runs",
     ),
     (
@@ -1270,6 +1270,11 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     (
         "src/state/inventory.rs",
         "move_to_graveyard",
+        "one of spyc's own state files (history, marks, picks, graveyard…), which say where no program runs",
+    ),
+    (
+        "src/state/inventory.rs",
+        "record_mode",
         "one of spyc's own state files (history, marks, picks, graveyard…), which say where no program runs",
     ),
     (

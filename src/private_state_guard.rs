@@ -262,8 +262,8 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "src/state/inventory.rs",
-        "std::fs::copy(&src, &dst)",
-        "puts an inventory item in the user's chosen directory, at their umask",
+        ".create_new(true)",
+        "puts an inventory item in the user's chosen directory, then gives it its mode",
     ),
     (
         "src/proc_group/boot.rs",

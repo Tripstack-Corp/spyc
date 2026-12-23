@@ -923,3 +923,39 @@ fn a_state_file_with_a_second_link_is_never_written_through() {
         "the linked name is still in use"
     );
 }
+
+/// The user's own state file left open to its group by an older spyc, which
+/// someone in the group linked out of the state folder while that folder was
+/// open: moved aside at its first open, it is closed through both names, as
+/// the one-link file beside it is, so whoever made the link can neither
+/// rewrite nor read it.
+#[test]
+fn a_file_moved_aside_for_a_link_out_of_the_state_folder_is_closed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("spyc");
+    std::fs::create_dir(&root).unwrap();
+    for (name, was) in [("history", 0o664), ("mcp.log", 0o640)] {
+        let path = root.join(name);
+        std::fs::write(&path, name).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(was)).unwrap();
+        std::fs::hard_link(&path, tmp.path().join(format!("kept-{name}"))).unwrap();
+    }
+    settle_root_at(&root).expect("this user's own state directory");
+    crate::state::with_state_root(&root, || {
+        let read = crate::state::private::read(&root.join("history"));
+        assert!(read.is_err(), "premise: a linked file was read: {read:?}");
+        crate::state::private::open_file(&root.join("mcp.log"), rustix::fs::OFlags::APPEND)
+            .expect("a new log");
+    });
+    for name in ["history", "mcp.log"] {
+        let kept = tmp.path().join(format!("kept-{name}"));
+        assert_eq!(mode(&kept), 0o600, "{name} is still open to its group");
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), name);
+        let aside = root.join(format!("{name}.open-to-others"));
+        assert_eq!(
+            std::fs::read_to_string(aside).unwrap(),
+            name,
+            "{name} wasn't kept"
+        );
+    }
+}

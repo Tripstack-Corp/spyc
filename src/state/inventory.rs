@@ -147,17 +147,28 @@ impl Inventory {
         let Some(dir) = inventory_dir() else {
             return Err("no state directory".into());
         };
+        use std::os::unix::fs::PermissionsExt;
         let src = dir.join(format!("{id}.dat"));
         let dst = dest_dir.join(&item.filename);
-        if dst.exists() {
-            return Err(format!("{} already exists", dst.display()));
-        }
-        std::fs::copy(&src, &dst).map_err(|e| format!("put failed: {e}"))?;
-        if let Some(mode) = item.mode {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&dst, std::fs::Permissions::from_mode(mode))
-                .map_err(|e| format!("put failed: {}: {e}", dst.display()))?;
-        }
+        // This user's own plain file, checked on the handle read from.
+        let (mut from, was) = crate::state::private::open_stored(&src)
+            .map_err(|e| format!("put failed: {}: {e}", item.filename))?;
+        // An item 2.4.0 yanked records no mode: its copy kept the file's.
+        let mode = item.mode.unwrap_or(was);
+        let mut to = match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&dst)
+        {
+            Ok(to) => to,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                return Err(format!("{} already exists", dst.display()));
+            }
+            Err(e) => return Err(format!("put failed: {}: {e}", dst.display())),
+        };
+        std::io::copy(&mut from, &mut to).map_err(|e| format!("put failed: {e}"))?;
+        to.set_permissions(std::fs::Permissions::from_mode(mode & 0o7777))
+            .map_err(|e| format!("put failed: {}: {e}", dst.display()))?;
         Ok(dst)
     }
 
@@ -198,7 +209,10 @@ impl Inventory {
     pub fn read_content(&self, id: &str) -> Option<Vec<u8>> {
         let dir = inventory_dir()?;
         let path = dir.join(format!("{id}.dat"));
-        crate::state::private::read(&path).ok()
+        let (mut file, _) = crate::state::private::open_stored(&path).ok()?;
+        let mut out = Vec::new();
+        std::io::Read::read_to_end(&mut file, &mut out).ok()?;
+        Some(out)
     }
 
     /// Remove an item by ID, moving it to the graveyard.
@@ -235,11 +249,15 @@ impl Inventory {
         };
         let dat = inv_dir.join(format!("{id}.dat"));
         let json = inv_dir.join(format!("{id}.json"));
-        let res = crate::state::graveyard::Graveyard::write_entry_as(
-            &dat,
-            &item.filename,
-            item.orig_path.clone(),
-        );
+        // Archived from the handle `private` checked, never by its path.
+        let res = crate::state::private::open_stored(&dat).and_then(|(mut file, was)| {
+            crate::state::graveyard::Graveyard::write_file_entry_as(
+                &mut file,
+                &item.filename,
+                item.orig_path.clone(),
+                item.mode.unwrap_or(was),
+            )
+        });
         match res {
             Ok(_entry) => {
                 // Archive succeeded; drop the inventory pair.
@@ -316,7 +334,27 @@ impl Inventory {
     }
 }
 
-/// Load all items from a cache directory.
+/// The id of the item file `path`, `<id>.json`: its stem, when that is one
+/// plain file name.
+fn item_id(path: &Path) -> Option<&str> {
+    if path.extension()? != "json" {
+        return None;
+    }
+    let id = path.file_stem()?.to_str()?;
+    plain_name(id).then_some(id)
+}
+
+/// Whether `name` is one file name: no `/`, and not `.` or `..`.
+fn plain_name(name: &str) -> bool {
+    matches!(
+        Path::new(name).components().collect::<Vec<_>>()[..],
+        [std::path::Component::Normal(n)] if n == name
+    )
+}
+
+/// Load all items from a cache directory: this user's plain `<id>.json` whose
+/// body says that same `id` and a plain `filename`, beside its `<id>.dat`, a
+/// plain file of this user's.
 fn load_items(dir: &Path) -> BTreeMap<String, CachedItem> {
     let mut items = BTreeMap::new();
     let Ok(entries) = crate::state::private::list(dir) else {
@@ -324,27 +362,85 @@ fn load_items(dir: &Path) -> BTreeMap<String, CachedItem> {
     };
     for entry in entries {
         let path = entry.path;
-        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+        let Some(id) = item_id(&path) else {
             continue;
-        }
+        };
         let Ok(text) = crate::state::private::read_to_string(&path) else {
             continue;
         };
-        let Ok(item) = serde_json::from_str::<CachedItem>(&text) else {
+        let Ok(mut item) = serde_json::from_str::<CachedItem>(&text) else {
             continue;
         };
-        // Verify the .dat file still exists.
+        if item.id != id || !plain_name(&item.filename) {
+            continue;
+        }
         let dat = path.with_extension("dat");
-        if crate::state::private::look(&dat).is_ok() {
-            items.insert(item.id.clone(), item);
+        match crate::state::private::look(&dat) {
+            Ok(d) if d.is_file() && d.is_own() => {
+                if item.mode.is_none() {
+                    record_mode(&path, &mut item, d.mode());
+                }
+                items.insert(item.id.clone(), item);
+            }
+            Ok(_) => say_unlisted(&item, &dat, &path),
+            Err(_) => say_moved_aside(&item, &dat, &path),
         }
     }
     items
 }
 
+/// An item 2.4.0 yanked records no `mode`: its copy kept the file's, which
+/// a put gives back. It is written into the item's file first, since
+/// [`crate::state::private::open_stored`] closes the copy.
+fn record_mode(path: &Path, item: &mut CachedItem, mode: u32) {
+    item.mode = Some(mode);
+    if let Ok(json) = serde_json::to_string(item) {
+        let _ = crate::state::private::write(path, json.as_bytes());
+    }
+}
+
+/// Say on stderr that `item` isn't listed: its copy `dat` is refused, and
+/// it and its item file `json` are left as they are.
+fn say_unlisted(item: &CachedItem, dat: &Path, json: &Path) {
+    let why = crate::state::private::stored_refused(dat).unwrap_or_else(|| "changed".into());
+    crate::state::private::say_refused(
+        dat,
+        &format!(
+            "spyc: the inventory item {} isn't listed: {} {why}, so spyc refused it; \
+             it and {} are left as they are",
+            item.filename,
+            dat.display(),
+            json.display()
+        ),
+    );
+}
+
+/// Say on stderr where the bytes of `item` are when an earlier spyc moved
+/// its copy `dat` aside (`<id>.dat.open-to-others`), left with its item
+/// file `json`.
+fn say_moved_aside(item: &CachedItem, dat: &Path, json: &Path) {
+    let mut aside = dat.as_os_str().to_os_string();
+    aside.push(".open-to-others");
+    let aside = PathBuf::from(aside);
+    if crate::state::private::look(&aside).is_err() {
+        return;
+    }
+    crate::state::private::say_refused(
+        dat,
+        &format!(
+            "spyc: the inventory item {} isn't listed: its copy was refused, since \
+             others could write it, and moved aside; its bytes are at {}, beside {}",
+            item.filename,
+            aside.display(),
+            json.display()
+        ),
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fork_lock::Fork as _;
 
     fn make_test_file(dir: &Path, name: &str, content: &str) -> PathBuf {
         let path = dir.join(name);
@@ -394,6 +490,375 @@ mod tests {
             let err = Inventory::new().yank(&file).unwrap_err();
             assert!(err.contains("sealed.txt"), "{err}");
         });
+    }
+
+    fn set_mode(path: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    /// The names in `dir`, sorted, or none when `dir` is missing.
+    fn names_in(dir: &Path) -> Vec<String> {
+        let Ok(listed) = std::fs::read_dir(dir) else {
+            return Vec::new();
+        };
+        let mut names: Vec<String> = listed
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// An item `<stem>.json` whose body says `id` and `filename`, beside a
+    /// `<stem>.dat` of its own: as a planted file would be.
+    fn plant(dir: &Path, stem: &str, id: &str, filename: &str) {
+        let item = CachedItem {
+            id: id.to_string(),
+            orig_path: PathBuf::from("/nowhere").join(stem),
+            filename: filename.to_string(),
+            timestamp: 1,
+            size: 4,
+            mode: Some(0o644),
+        };
+        crate::state::private::make_dir(dir).unwrap();
+        crate::state::private::write(
+            &dir.join(format!("{stem}.dat")),
+            format!("{stem} bytes").as_bytes(),
+        )
+        .unwrap();
+        crate::state::private::write(
+            &dir.join(format!("{stem}.json")),
+            serde_json::to_string(&item).unwrap().as_bytes(),
+        )
+        .unwrap();
+    }
+
+    /// The stored copy of `inv`'s first item.
+    fn stored_copy(tmp: &Path, inv: &Inventory) -> PathBuf {
+        let id = &inv.items().next().unwrap().id;
+        tmp.join("inventory").join(format!("{id}.dat"))
+    }
+
+    /// A stored copy that is a link, a folder or a FIFO isn't an item: it
+    /// isn't listed, and stays as it is.
+    #[test]
+    fn a_stored_copy_that_is_no_plain_file_is_not_listed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let secret = make_test_file(outside.path(), "secret.txt", "secret");
+        crate::state::with_state_root(tmp.path(), || {
+            for kind in ["link", "folder", "fifo"] {
+                let mut inv = Inventory::new();
+                let file = make_test_file(tmp.path(), "a.txt", "mine");
+                inv.yank(&file).unwrap();
+                let dat = stored_copy(tmp.path(), &inv);
+                std::fs::remove_file(&dat).unwrap();
+                match kind {
+                    "link" => std::os::unix::fs::symlink(&secret, &dat).unwrap(),
+                    "folder" => std::fs::create_dir(&dat).unwrap(),
+                    _ => assert!(
+                        std::process::Command::new("mkfifo")
+                            .arg(&dat)
+                            .fork_status()
+                            .unwrap()
+                            .success()
+                    ),
+                }
+                let listed = Inventory::load();
+                assert_eq!(listed.len(), 0, "an item whose copy is a {kind} was listed");
+                let seen = dat.symlink_metadata().unwrap().file_type();
+                let kept = match kind {
+                    "link" => seen.is_symlink(),
+                    "folder" => seen.is_dir(),
+                    _ => std::os::unix::fs::FileTypeExt::is_fifo(&seen),
+                };
+                assert!(kept, "the {kind} didn't stay as it was");
+                crate::state::private::remove_tree(&tmp.path().join("inventory")).unwrap();
+            }
+            assert_eq!(std::fs::read_to_string(&secret).unwrap(), "secret");
+        });
+    }
+
+    /// A stored copy that, once listed, is swapped for a link or a folder,
+    /// or reads as another user's, is neither put nor deleted, and the
+    /// item's files stay as they are: the check is on what put and delete
+    /// open, not only on what the listing saw.
+    #[test]
+    fn a_stored_copy_not_this_users_own_plain_file_is_neither_put_nor_deleted() {
+        let other = rustix::process::getuid().as_raw() + 1;
+        let outside = tempfile::tempdir().unwrap();
+        let secret = make_test_file(outside.path(), "secret.txt", "secret");
+        for kind in ["link", "folder", "another user's"] {
+            let tmp = tempfile::tempdir().unwrap();
+            crate::state::with_state_root(tmp.path(), || {
+                let mut inv = Inventory::new();
+                let file = make_test_file(tmp.path(), "a.txt", "mine");
+                inv.yank(&file).unwrap();
+                let dat = stored_copy(tmp.path(), &inv);
+                match kind {
+                    "link" => {
+                        std::fs::remove_file(&dat).unwrap();
+                        std::os::unix::fs::symlink(&secret, &dat).unwrap();
+                    }
+                    "folder" => {
+                        std::fs::remove_file(&dat).unwrap();
+                        std::fs::create_dir(&dat).unwrap();
+                    }
+                    _ => {}
+                }
+                let inv_dir = tmp.path().join("inventory");
+                let before = names_in(&inv_dir);
+                let dest = tmp.path().join("dest");
+                std::fs::create_dir(&dest).unwrap();
+                let as_who = if kind == "another user's" {
+                    Some(other)
+                } else {
+                    None
+                };
+                let run = |body: &mut dyn FnMut()| match as_who {
+                    Some(uid) => crate::state::private::as_uid(uid, body),
+                    None => body(),
+                };
+                let mut put = None;
+                run(&mut || put = Some(inv.put_item(&inv.selected_ids()[0], &dest)));
+                assert!(put.unwrap().is_err(), "a {kind} copy was put");
+                assert_eq!(names_in(&dest), [] as [String; 0], "a {kind} copy was put");
+                let id = inv.selected_ids()[0].clone();
+                run(&mut || inv.remove_by_id(&id));
+                assert_eq!(
+                    names_in(&inv_dir),
+                    before,
+                    "a {kind} copy's item was deleted"
+                );
+                assert_eq!(
+                    names_in(&tmp.path().join("graveyard")),
+                    [] as [String; 0],
+                    "a {kind} copy went to the graveyard"
+                );
+            });
+        }
+        assert_eq!(std::fs::read_to_string(&secret).unwrap(), "secret");
+    }
+
+    /// An item whose `id` isn't its file's name, or whose file name isn't
+    /// one plain name, reaches nothing outside the inventory: nothing is
+    /// read from or removed there, and nothing put lands outside the
+    /// destination.
+    #[test]
+    fn an_item_whose_id_or_name_leaves_its_folder_reaches_nothing_outside() {
+        let tmp = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let far = outside.path().join("x");
+        make_test_file(outside.path(), "x.dat", "outside");
+        make_test_file(outside.path(), "x.json", "{}");
+        crate::state::with_state_root(tmp.path(), || {
+            let dir = tmp.path().join("inventory");
+            plant(&dir, "p", far.to_str().unwrap(), "p.txt");
+            plant(&dir, "q", "../q", "q.txt");
+            plant(&dir, "r", "r", "../escaped.txt");
+            plant(&dir, "s", "s", "sub/s.txt");
+            plant(&dir, "t", "t", "..");
+            let dest = tmp.path().join("dest");
+            let inner = dest.join("inner");
+            std::fs::create_dir_all(inner.join("sub")).unwrap();
+            let mut inv = Inventory::load();
+            inv.put_to(&inner);
+            inv.clear();
+            assert_eq!(names_in(outside.path()), ["x.dat", "x.json"]);
+            assert_eq!(
+                std::fs::read_to_string(outside.path().join("x.dat")).unwrap(),
+                "outside"
+            );
+            assert_eq!(names_in(&dest), ["inner"], "a put left its destination");
+            assert_eq!(names_in(&inner), ["sub"], "a planted item was put");
+            assert_eq!(names_in(&inner.join("sub")), [] as [String; 0]);
+            assert_eq!(names_in(tmp.path()), ["dest", "inventory"]);
+        });
+    }
+
+    /// An item a 2.4.0 spyc yanked has no `mode` in its file and keeps the
+    /// file's own mode on its copy: it still lists, and puts with that mode.
+    #[test]
+    fn an_item_yanked_by_2_4_0_still_lists_and_puts_with_its_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let dir = tmp.path().join("inventory");
+            crate::state::private::make_dir(&dir).unwrap();
+            let id = "0190a0a0a0a07000800000000000abcd";
+            let json = format!(
+                r#"{{"id":"{id}","orig_path":"/somewhere/run.sh","filename":"run.sh","timestamp":1,"size":6}}"#
+            );
+            let json_path = dir.join(format!("{id}.json"));
+            std::fs::write(&json_path, json).unwrap();
+            set_mode(&json_path, 0o644);
+            let dat = dir.join(format!("{id}.dat"));
+            std::fs::write(&dat, "run me").unwrap();
+            set_mode(&dat, 0o755);
+            let mut inv = Inventory::load();
+            assert_eq!(inv.len(), 1, "a 2.4.0 item wasn't listed");
+            let dest = tmp.path().join("dest");
+            std::fs::create_dir(&dest).unwrap();
+            let (count, _, err) = inv.put_to(&dest);
+            assert_eq!((count, err), (1, None));
+            let put = dest.join("run.sh");
+            assert_eq!(std::fs::read_to_string(&put).unwrap(), "run me");
+            let mode = std::fs::metadata(&put).unwrap().permissions().mode();
+            assert_eq!(mode & 0o7777, 0o755);
+        });
+    }
+
+    /// An item 2.4.0 yanked at umask 002 or 007 keeps the file's `0664` or
+    /// `0660` on its copy, and may be hard-linked from outside: after the
+    /// upgrade it lists, is read and puts with that mode. Its copy is then
+    /// closed to its owner's bits through every name, and its item file
+    /// stays.
+    #[test]
+    fn an_item_yanked_by_2_4_0_at_an_open_umask_puts_and_is_closed() {
+        use std::os::unix::fs::PermissionsExt;
+        for (mode, linked) in [(0o664, false), (0o660, false), (0o664, true)] {
+            let tmp = tempfile::tempdir().unwrap();
+            let outside = tempfile::tempdir().unwrap();
+            crate::state::with_state_root(tmp.path(), || {
+                let dir = tmp.path().join("inventory");
+                crate::state::private::make_dir(&dir).unwrap();
+                let id = "0190a0a0a0a07000800000000000abcd";
+                let json = format!(
+                    r#"{{"id":"{id}","orig_path":"/somewhere/run.sh","filename":"run.sh","timestamp":1,"size":6}}"#
+                );
+                let json_path = dir.join(format!("{id}.json"));
+                std::fs::write(&json_path, json).unwrap();
+                set_mode(&json_path, 0o600);
+                let dat = dir.join(format!("{id}.dat"));
+                std::fs::write(&dat, "run me").unwrap();
+                set_mode(&dat, mode);
+                let other_name = outside.path().join("peek");
+                if linked {
+                    std::fs::hard_link(&dat, &other_name).unwrap();
+                }
+                let case = format!("a {mode:o} copy{}", if linked { ", linked" } else { "" });
+                let inv = Inventory::load();
+                assert_eq!(inv.len(), 1, "{case} wasn't listed");
+                assert_eq!(
+                    inv.read_content(id).as_deref(),
+                    Some(&b"run me"[..]),
+                    "{case} wasn't read"
+                );
+                let closed = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+                assert_eq!(closed(&dat), mode & 0o700, "{case} wasn't closed");
+                if linked {
+                    assert_eq!(
+                        closed(&other_name),
+                        mode & 0o700,
+                        "{case}'s other name is open"
+                    );
+                }
+                let mut inv = Inventory::load();
+                assert_eq!(inv.len(), 1, "{case} wasn't listed again");
+                let dest = tmp.path().join("dest");
+                std::fs::create_dir(&dest).unwrap();
+                let (count, _, err) = inv.put_to(&dest);
+                assert_eq!((count, err), (1, None), "{case} wasn't put");
+                let put = dest.join("run.sh");
+                assert_eq!(std::fs::read_to_string(&put).unwrap(), "run me");
+                assert_eq!(closed(&put), mode, "{case} put without its mode");
+                assert_eq!(
+                    names_in(&tmp.path().join("graveyard")).len(),
+                    2,
+                    "{case}'s put didn't move it to the graveyard"
+                );
+            });
+        }
+    }
+
+    /// An item sent to the graveyard, by a put or a remove, restores with
+    /// the mode its file had: this spyc's item, whose copy is `0600`, and a
+    /// 2.4.0 item whose `0664` copy is closed on the way.
+    #[test]
+    fn an_item_sent_to_the_graveyard_restores_with_its_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode_of = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o7777;
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut inv = Inventory::new();
+            let file = make_test_file(tmp.path(), "run.sh", "run me");
+            set_mode(&file, 0o755);
+            inv.yank(&file).unwrap();
+            let id = inv.selected_ids()[0].clone();
+            inv.remove_by_id(&id);
+
+            let dir = tmp.path().join("inventory");
+            let old = "0190a0a0a0a07000800000000000abcd";
+            std::fs::write(
+                dir.join(format!("{old}.json")),
+                format!(
+                    r#"{{"id":"{old}","orig_path":"/somewhere/a.txt","filename":"a.txt","timestamp":1,"size":5}}"#
+                ),
+            )
+            .unwrap();
+            set_mode(&dir.join(format!("{old}.json")), 0o600);
+            let dat = dir.join(format!("{old}.dat"));
+            std::fs::write(&dat, "alpha").unwrap();
+            set_mode(&dat, 0o664);
+            let mut inv = Inventory::load();
+            let dest = tmp.path().join("dest");
+            std::fs::create_dir(&dest).unwrap();
+            assert_eq!(inv.put_to(&dest).2, None);
+
+            let back = tmp.path().join("back");
+            for entry in crate::state::graveyard::Graveyard::load().entries {
+                crate::state::graveyard::Graveyard::restore(&entry, &back).unwrap();
+            }
+            assert_eq!(mode_of(&back.join("run.sh")), 0o755, "this spyc's item");
+            assert_eq!(mode_of(&back.join("a.txt")), 0o664, "the 2.4.0 item");
+        });
+    }
+
+    /// An item whose copy is refused (a link, a folder) or was moved aside
+    /// keeps its item file through the start's health check, and a put
+    /// says it was refused, why, and where its bytes are, never that spyc
+    /// starts anew.
+    #[test]
+    fn a_refused_copy_keeps_its_item_file_and_says_so() {
+        let outside = tempfile::tempdir().unwrap();
+        let secret = make_test_file(outside.path(), "secret.txt", "secret");
+        for kind in ["link", "folder", "moved aside"] {
+            let tmp = tempfile::tempdir().unwrap();
+            crate::state::with_state_root(tmp.path(), || {
+                let mut inv = Inventory::new();
+                let file = make_test_file(tmp.path(), "a.txt", "mine");
+                inv.yank(&file).unwrap();
+                let dat = stored_copy(tmp.path(), &inv);
+                let json = dat.with_extension("json");
+                match kind {
+                    "link" => {
+                        std::fs::remove_file(&dat).unwrap();
+                        std::os::unix::fs::symlink(&secret, &dat).unwrap();
+                    }
+                    "folder" => {
+                        std::fs::remove_file(&dat).unwrap();
+                        std::fs::create_dir(&dat).unwrap();
+                    }
+                    _ => {
+                        let mut aside = dat.clone().into_os_string();
+                        aside.push(".open-to-others");
+                        std::fs::rename(&dat, aside).unwrap();
+                    }
+                }
+                if kind != "moved aside" {
+                    let dest = tmp.path().join("dest");
+                    std::fs::create_dir(&dest).unwrap();
+                    let err = inv.put_item(&inv.selected_ids()[0], &dest).unwrap_err();
+                    assert!(
+                        err.contains("refused") && err.contains(&*dat.to_string_lossy()),
+                        "a {kind} copy's put says {err:?}"
+                    );
+                    assert!(!err.contains("anew"), "a {kind} copy's put says {err:?}");
+                }
+                crate::state::health::check(tmp.path());
+                assert!(json.exists(), "a {kind} copy's item file was swept");
+            });
+        }
     }
 
     // All sub-cases share one tempdir/Inventory to keep state contiguous.
