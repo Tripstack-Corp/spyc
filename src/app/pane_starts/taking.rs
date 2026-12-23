@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
+use super::still_there::mid_start_jar;
 use crate::pane::earlier::Earlier;
 use crate::pane::jar;
 use crate::state::sessions::SavedTab;
@@ -104,14 +105,19 @@ impl Taking {
     }
 
     /// Whether this takes a jar back rather than start a program: a retake,
-    /// or a restored tab whose saved jar is still there.
-    pub(super) fn takes_back(&self) -> bool {
+    /// or a restored tab whose saved jar is still there, or whose own is, `tab`'s
+    /// in `place`, for a save taken as that jar started.
+    pub(super) fn takes_back(&self, tab: &str, place: Option<&jar::Place>) -> bool {
         match self {
             Self::Start {
                 restoring: Some(saved),
                 replacing: None,
                 ..
-            } => jar::held(saved.jar_socket.as_deref(), saved.jar_process).is_some(),
+            } => {
+                let own = mid_start_jar(saved, tab, place);
+                jar::held(saved.jar_socket.as_deref(), saved.jar_process).is_some()
+                    || jar::held(own.as_deref(), None).is_some()
+            }
             Self::Start { .. } | Self::Native(..) => false,
             Self::Retake(..) => true,
         }

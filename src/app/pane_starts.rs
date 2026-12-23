@@ -262,7 +262,7 @@ impl JarredLaunch {
             }
             Taking::Start { .. } | Taking::Retake(..) => {}
         }
-        if !taking.takes_back() {
+        if !taking.takes_back(tab, place.as_ref()) {
             earlier
                 .shown_ended()
                 .map_err(|e| said(e.into(), LastJar::at(asked.as_deref(), jar_process)))?;
