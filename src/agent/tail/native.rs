@@ -310,3 +310,82 @@ fn run(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fork_lock::Fork;
+
+    /// Set in the copy of the test binary that counts its sockets.
+    const ALONE: &str = "TAIL_TEST_COUNTS_SOCKETS";
+
+    /// How many sockets this process holds.
+    fn sockets() -> usize {
+        (0..1024)
+            .filter(|fd| {
+                // SAFETY: zero is valid for every field of `stat`.
+                let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+                // SAFETY: `fstat` takes any number, answering `EBADF` for one
+                // that is no descriptor, and `stat` outlives the call.
+                let held = unsafe { libc::fstat(*fd, &raw mut stat) } == 0;
+                held && stat.st_mode & libc::S_IFMT == libc::S_IFSOCK
+            })
+            .count()
+    }
+
+    /// #2397: macOS makes a socket close-on-exec only a moment after making
+    /// it, and a program another thread starts in that moment keeps it for as
+    /// long as it lives. A follower opens none, so there is no such moment;
+    /// its queue is never inherited. Counted in a process of its own, where no
+    /// other test opens any.
+    #[test]
+    fn a_follower_opens_no_socket_a_program_could_inherit() {
+        if std::env::var_os(ALONE).is_some() {
+            let dir = tempfile::tempdir().unwrap();
+            let (signal, _woken) = std::sync::mpsc::sync_channel(1);
+            let before = sockets();
+            let one = NativeWatch::start(dir.path(), dir.path().join("a"), signal.clone()).unwrap();
+            let set = SetWatch::start(signal).unwrap();
+            let opened = sockets() - before;
+            drop((one, set));
+            assert_eq!(opened, 0, "sockets opened by two followers");
+            return;
+        }
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "agent::tail::native::tests::a_follower_opens_no_socket_a_program_could_inherit",
+                "--test-threads=1",
+            ])
+            .env(ALONE, "1")
+            .fork_output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && said.contains("1 passed"),
+            "{said}{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    /// A dropped follower's thread ends, and its descriptors with it: the
+    /// thread holds the last sender once the follower has gone.
+    #[test]
+    fn a_dropped_followers_thread_ends() {
+        use std::sync::mpsc::{TryRecvError, sync_channel};
+        let dir = tempfile::tempdir().unwrap();
+        let ended = |woken: std::sync::mpsc::Receiver<()>| {
+            crate::patience::until(
+                "the follower's thread to end",
+                std::time::Duration::from_millis(5),
+                || matches!(woken.try_recv(), Err(TryRecvError::Disconnected)),
+            );
+        };
+        let (signal, woken) = sync_channel(1);
+        drop(NativeWatch::start(dir.path(), dir.path().join("a"), signal).unwrap());
+        ended(woken);
+        let (signal, woken) = sync_channel(1);
+        drop(SetWatch::start(signal).unwrap());
+        ended(woken);
+    }
+}
