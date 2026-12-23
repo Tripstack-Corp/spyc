@@ -244,14 +244,25 @@ fn drain(held: &Held, mut pty: File) {
 }
 
 /// Reap the program, writing how it ended to the record (#1792), and end
-/// the jar once no child is left.
+/// the jar once no child is left. Another child's end, a holder's the resume
+/// failed too soon to end, is a note: only the program's is how the program
+/// ended (#2090). With no pid from the PTY, any child's is taken for it.
 fn reap(held: &Held) {
+    use crate::record::Kind;
     loop {
         match rustix::process::wait(rustix::process::WaitOptions::empty()) {
             Ok(Some((pid, status))) => {
                 if let Some(socket) = &held.socket {
-                    let line = crate::record::program_ended(pid.as_raw_nonzero().get(), status);
-                    crate::record::note(socket, crate::record::Kind::ProgramEnd, &line);
+                    let pid = pid.as_raw_nonzero().get();
+                    let programs = held.program_pid == 0
+                        || u32::try_from(pid).is_ok_and(|p| p == held.program_pid);
+                    let (kind, line) = if programs {
+                        (Kind::ProgramEnd, crate::record::program_ended(pid, status))
+                    } else {
+                        let how = crate::record::ended(status);
+                        (Kind::Note, format!("another child, pid {pid}, {how}"))
+                    };
+                    crate::record::note(socket, kind, &line);
                 }
             }
             Ok(None) | Err(rustix::io::Errno::INTR) => {}

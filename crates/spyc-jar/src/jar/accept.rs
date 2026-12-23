@@ -8,7 +8,7 @@
 //! (review finding 5).
 
 use std::os::unix::net::UnixStream;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
@@ -52,6 +52,7 @@ pub(super) fn register(shared: &Shared, id: u64, role: Role, sock: Arc<UnixStrea
         sock,
         outbox: Mutex::new(Outbox::default()),
         cursor: Mutex::new(None),
+        replays: AtomicU64::new(0),
         exit_sent: AtomicBool::new(false),
         fg_sent: AtomicU32::new(0),
         closed: AtomicBool::new(false),

@@ -16,8 +16,8 @@
 //! writes it: a jar that didn't start beside a live one writes nothing
 //! there, nor does one that found another jar answering at its socket. A
 //! jar that ends well, its program's exit collected or its linger run out,
-//! removes it. Each line is
-//! marked with its [`Kind`], and a reader decides by the marker alone: a
+//! removes it, unless it wrote a failure there: one that couldn't reap its
+//! program ends with the record kept (#1933). Each line is marked with its [`Kind`], and a reader decides by the marker alone: a
 //! line it doesn't know is shown and decides nothing ([`read`]), as does a
 //! note, which says something happened and the jar ran on. What a whole
 //! record says is [`said`]: the jar failed if any line is a failure,
@@ -157,10 +157,15 @@ pub(crate) fn note(socket: &Path, kind: Kind, line: &str) {
     let _ = log.write_all(text.as_bytes());
 }
 
-/// The record's line for program `pid`'s end, `status` as `waitpid` gave
-/// it: its code, or the signal that ended it and whether it dumped core.
+/// The record's line for program `pid`'s end, `status` as `waitpid` gave it.
 pub(crate) fn program_ended(pid: i32, status: rustix::process::WaitStatus) -> String {
-    let how = match (status.exit_status(), status.terminating_signal()) {
+    format!("its program, pid {pid}, {}", ended(status))
+}
+
+/// How a process ended, from its `waitpid` status: its code, or the signal
+/// that ended it and whether it dumped core.
+pub(crate) fn ended(status: rustix::process::WaitStatus) -> String {
+    match (status.exit_status(), status.terminating_signal()) {
         (Some(code), _) => format!("exited with code {code}"),
         (None, Some(signal)) => {
             // `WCOREDUMP`'s bit, the same on Linux and macOS.
@@ -172,8 +177,7 @@ pub(crate) fn program_ended(pid: i32, status: rustix::process::WaitStatus) -> St
             format!("was ended by signal {signal}{core}")
         }
         _ => format!("ended with status {:#x}", status.as_raw()),
-    };
-    format!("its program, pid {pid}, {how}")
+    }
 }
 
 /// A record's `line` read: its kind, by its marker, and its text.
@@ -240,6 +244,18 @@ pub fn said(text: &str) -> Said<'_> {
     Said::Unknown(text.lines().rev().find(|l| !l.trim().is_empty()))
 }
 
+/// Whether this jar wrote a failure in the log at `socket`: a line of another
+/// process's, one that ran at the same path before, isn't its own.
+pub(crate) fn failed(socket: &Path) -> bool {
+    let me = std::process::id().to_string();
+    std::fs::read(path(socket)).is_ok_and(|text| {
+        String::from_utf8_lossy(&text).lines().any(|l| {
+            l.split(' ').nth(4) == Some(me.as_str())
+                && read(l).is_some_and(|(kind, _)| kind == Kind::Failure)
+        })
+    })
+}
+
 /// Remove the log of a jar that ended well.
 pub(crate) fn forget(socket: &Path) {
     let _ = std::fs::remove_file(path(socket));
@@ -268,6 +284,28 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(text.lines().count(), 1, "{text:?}");
         assert_eq!(said(&text), Said::Failed(""), "{text:?}");
+    }
+
+    /// #1933: a jar failed when it wrote a failure itself. A note of its own,
+    /// or a failure of a jar that ran at the same path before it, says
+    /// nothing of how it ended.
+    #[test]
+    fn only_a_jars_own_failure_says_it_failed() {
+        let dir = records_dir("record-own");
+        let socket = dir.join("j.sock");
+        assert!(!failed(&socket), "no record");
+        let before = std::process::id() + 1;
+        std::fs::write(
+            path(&socket),
+            format!("1 spyc-jar 3.0.0 pid {before} failure: ended with code 1: x\n"),
+        )
+        .expect("an earlier jar's record");
+        note(&socket, Kind::Note, "failure: refused an upgrade");
+        let others = failed(&socket);
+        note(&socket, Kind::Failure, "couldn't be reaped");
+        let own = failed(&socket);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!((others, own), (false, true));
     }
 
     /// #1792, the refuter's round 2: a header's version is printing ASCII

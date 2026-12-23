@@ -170,7 +170,9 @@ program's last bytes. One gave up on a PTY that couldn't drain, because the
 pump stops reading while a live owner is a window behind. The other took the
 log's head while the pump had read the last bytes and not yet logged them. A
 reset cut short leaves the user's terminal in spyc's modes, and nothing
-reports it.
+reports it. An owner that takes nothing more, its connection still open, can't
+be sent those words, so it is detached once its writer has stopped (#2090); one
+that has closed is left for its reader to end, at the end of what it sent.
 
 ## A jar's token arrives on its standard input
 
@@ -428,7 +430,8 @@ being taken back, which a quit waits for (`jar/end_left.rs`).
   ahead of the close is still taken (#2082). When the lease goes, the
   program is handed what it takes at once of the input that owner sent, and
   what it isn't taking goes with the owner, the chunk the input's writer
-  holds included (`Shared::drop_input`). Both happen under the state's
+  holds included (`Shared::drop_input`), but for the end of a bracketed
+  paste the program is left in, which the jar writes itself (#1843). Both happen under the state's
   lock, in the step the lease goes in, so the next owner finds the queue
   empty (#2458); and each message only an owner may send looks at the lease
   again under the lock it acts under, so one the jar read before the lease

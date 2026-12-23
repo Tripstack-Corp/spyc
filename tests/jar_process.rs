@@ -2164,6 +2164,8 @@ mod end_gap;
 mod idle;
 #[path = "jar_process/last_frames.rs"]
 mod last_frames;
+#[path = "jar_process/pastes.rs"]
+mod pastes;
 #[path = "jar_process/paths.rs"]
 mod paths;
 #[path = "jar_process/program_start.rs"]

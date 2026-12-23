@@ -24,8 +24,10 @@ pub struct Outbox {
 }
 
 /// The most a connection's outbox holds when a frame is added: past it the
-/// jar stops writing to the client, which has left this much unread.
-const OUTBOX_CAP: usize = proto::MAX_FRAME;
+/// jar stops writing to the client, which has left this much unread. Room
+/// for the largest answer to one question, every snapshot a jar keeps, and a
+/// frame's worth beside it (#1838).
+const OUTBOX_CAP: usize = crate::state::MAX_SNAPSHOT_BYTES + proto::MAX_FRAME;
 
 impl Conn {
     /// Send `msg` on this connection. A client that has let its outbox fill

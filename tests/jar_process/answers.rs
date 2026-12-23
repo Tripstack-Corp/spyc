@@ -722,3 +722,45 @@ mod linux {
         );
     }
 }
+
+/// #2090, F22: an ack of the exit sent before there is one isn't taken for
+/// it. The jar still sends its owner the exit when it comes, runs on until
+/// that is acknowledged, and then ends.
+#[test]
+fn an_ack_before_the_exit_is_not_taken_for_it() {
+    let mut jar = Jar::start(&[], &sh("read go; exit 3"));
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    owner.send(&Msg::AckExit).expect("an ack of no exit");
+    owner
+        .send(&Msg::Input {
+            bytes: b"go\n".to_vec(),
+        })
+        .expect("end the program");
+    loop {
+        match next_msg(&mut owner) {
+            Ok(Some(Msg::Exited { code, .. })) => {
+                assert_eq!(code, 3, "the program's exit");
+                break;
+            }
+            Ok(Some(Msg::Refused { reason, why })) => panic!("refused: {reason} {why}"),
+            Ok(_) => {}
+            Err(e) => panic!("the jar went with its program's exit unsent: {e:#}"),
+        }
+    }
+    let answered = owner.send(&Msg::Ping { n: 1 }).map(|()| {
+        loop {
+            match next_msg(&mut owner) {
+                Ok(Some(Msg::Pong { n: 1 })) => break true,
+                Ok(_) => {}
+                Err(_) => break false,
+            }
+        }
+    });
+    assert!(
+        matches!(answered, Ok(true)),
+        "the jar went before its exit was acknowledged: {answered:?}"
+    );
+    owner.send(&Msg::AckExit).expect("the exit's ack");
+    assert!(jar.ended(), "the jar outlived its collected exit");
+}
