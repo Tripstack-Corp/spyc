@@ -361,9 +361,9 @@ impl App {
             }
             KeyCode::Char('x' | 'd') if bare => Some(self.state.drop_cursor()),
             KeyCode::Char(' ' | 't') if bare => {
-                self.state
-                    .inventory
-                    .toggle_pick(self.state.cur().cursor.index);
+                if let Some(at) = self.state.inventory_cursor_index() {
+                    self.state.inventory.toggle_pick(at);
+                }
                 self.state.cur_mut().list_generation =
                     self.state.cur().list_generation.wrapping_add(1);
                 let rpc = self.state.cur().grid_dims.rows_per_col as usize;
