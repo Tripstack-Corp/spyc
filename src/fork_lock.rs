@@ -308,3 +308,37 @@ mod nesting_tests {
         super::writing(|| super::forking(|| ()));
     }
 }
+
+#[cfg(all(test, target_os = "macos"))]
+mod overlap_tests {
+    use std::sync::Barrier;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// No two starts overlap on macOS. std makes a start's pipes and marks
+    /// them close-on-exec a moment later, so a program started in between
+    /// holds them for its life: a jar held the pipe std reads for another
+    /// start's `exec`, and that start waited until the jar ended.
+    #[test]
+    fn no_start_begins_inside_another() {
+        const THREADS: usize = 8;
+        let (inside, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let together = Barrier::new(THREADS);
+        std::thread::scope(|s| {
+            for _ in 0..THREADS {
+                s.spawn(|| {
+                    together.wait();
+                    for _ in 0..10 {
+                        super::forking(|| {
+                            let now = inside.fetch_add(1, Ordering::SeqCst) + 1;
+                            most.fetch_max(now, Ordering::SeqCst);
+                            // Long enough for a start let in to be seen.
+                            std::thread::sleep(std::time::Duration::from_millis(1));
+                            inside.fetch_sub(1, Ordering::SeqCst);
+                        });
+                    }
+                });
+            }
+        });
+        assert_eq!(most.load(Ordering::SeqCst), 1, "starts at once");
+    }
+}

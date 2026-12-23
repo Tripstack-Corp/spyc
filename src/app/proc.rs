@@ -991,6 +991,67 @@ mod reader_tests {
     }
 }
 
+/// What a foreground program is handed on macOS, where a new pipe or socket is
+/// marked close-on-exec only a moment after it is made: a program started in
+/// that moment by another thread holds it for its life.
+#[cfg(all(test, target_os = "macos"))]
+mod foreground_fd_tests {
+    use super::{ChildPlace, foreground_command};
+    use crate::fork_lock::Fork;
+    use rustix::io::{FdFlags, fcntl_setfd};
+    use std::os::fd::AsRawFd;
+
+    fn foreground(program: &str, args: &[String]) -> std::process::Command {
+        let place = ChildPlace {
+            cwd: None,
+            env: &[],
+        };
+        foreground_command(program, args, false, place)
+    }
+
+    /// What the program of the command `build` makes from `sh`'s arguments
+    /// says it holds, of a pipe's end and a socket that aren't close-on-exec
+    /// yet: the moment, made to last.
+    fn held(build: impl FnOnce(&[String]) -> std::process::Command) -> String {
+        let (_read, pipe) = std::io::pipe().unwrap();
+        let (_peer, socket) = std::os::unix::net::UnixStream::pair().unwrap();
+        fcntl_setfd(&pipe, FdFlags::empty()).unwrap();
+        fcntl_setfd(&socket, FdFlags::empty()).unwrap();
+        let check =
+            crate::test_programs::says_which_it_holds([pipe.as_raw_fd(), socket.as_raw_fd()]);
+        let out = build(&["-c".to_string(), check]).fork_output().unwrap();
+        let said = String::from_utf8_lossy_owned(out.stdout);
+        assert!(said.contains("checked"), "premise: the check ran: {said:?}");
+        said
+    }
+
+    /// The editor, or `$`'s shell, holds neither end: a tab's start would wait
+    /// on that pipe, and a connection stay open, until the program ends.
+    #[test]
+    fn a_foreground_program_holds_no_descriptor_spyc_held() {
+        let plain = held(|args| {
+            let mut plain = std::process::Command::new("/bin/sh");
+            plain.args(args);
+            plain
+        });
+        assert_eq!(
+            plain.matches("held").count(),
+            2,
+            "premise: a program std starts holds both: {plain:?}"
+        );
+        let said = held(|args| foreground("/bin/sh", args));
+        assert!(!said.contains("held"), "a foreground program: {said:?}");
+    }
+
+    /// A program that isn't there is still an error, not a start that seems
+    /// to have worked: std's own pipe says so.
+    #[test]
+    fn a_foreground_program_that_isnt_there_says_so() {
+        let error = foreground("/no/such/editor", &[]).fork_spawn().unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+    }
+}
+
 #[cfg(test)]
 mod foreground_path_tests {
     use super::{ChildPlace, foreground_command};
