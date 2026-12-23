@@ -49,6 +49,25 @@ impl AppState {
         }
     }
 
+    /// Show in every open column what the mounts hold now: one inside an
+    /// archive is re-listed from its index, and any other has its rows rebuilt,
+    /// as the row of an archive with unwritten changes is marked. Nothing on
+    /// disk is read, so it runs beside [`Self::refresh_listing`], which reads
+    /// the focused column's directory and leaves the other column alone.
+    pub fn show_mounts(&mut self) {
+        for side in self.active_sides() {
+            let dir = &self.col(side).listing.dir;
+            let inside = self
+                .mounts
+                .resolve(dir)
+                .map(|(mount, inner)| mount.listing_for(&inner));
+            if let Some(listing) = inside {
+                self.install_listing(side, listing);
+            }
+            self.rebuild_rows_keeping_cursor_for(side);
+        }
+    }
+
     /// Rebuild one specific column's rows and bump its `list_generation`.
     pub fn rebuild_rows_for(&mut self, side: Side) {
         let was_at = self.col(side).cursor.index;
@@ -253,7 +272,7 @@ impl AppState {
             let listing = mount.listing_for(&inner);
             let side = self.focused_side();
             self.install_listing(side, listing);
-            self.rebuild_rows();
+            self.rebuild_rows_for(side);
             return;
         }
         match Listing::read(&self.cur().listing.dir) {
@@ -472,7 +491,7 @@ impl AppState {
         self.col_mut(side).pending_ghosts.clear();
         self.col_mut(side).cursor = Cursor::new();
         self.col_mut(side).view = View::Dir;
-        self.rebuild_rows();
+        self.rebuild_rows_for(side);
         if users {
             self.frecency.record(&canonical);
         }
@@ -509,7 +528,7 @@ impl AppState {
         self.col_mut(side).pending_ghosts.clear();
         self.col_mut(side).cursor = Cursor::new();
         self.col_mut(side).view = View::Dir;
-        self.rebuild_rows();
+        self.rebuild_rows_for(side);
         if truncated {
             self.flash_info(format!(
                 "archive index capped at {} members — it has more",

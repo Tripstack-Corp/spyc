@@ -1,7 +1,7 @@
 use crate::fork_lock::Fork;
 
 use super::*;
-use crate::app::RowData;
+use crate::app::{RowData, View};
 use crate::fs::EntryKind;
 
 /// A `!` capture runs in the FOCUSED column's dir — `!touch foo` with `b`
@@ -673,5 +673,123 @@ fn harpoon_is_per_column_pinned_to_each_worktree() {
             a.project, b.project,
             "each column's harpoon keys to its OWN worktree root"
         );
+    });
+}
+
+/// What column `side` lists, by file name.
+fn listed(app: &App, side: state::Side) -> Vec<String> {
+    let name = |r: &RowData| r.path.file_name().map(|n| n.to_string_lossy().into_owned());
+    app.state.col(side).rows.iter().filter_map(name).collect()
+}
+
+/// A column under `=h` lists what its harpoon holds. `:project` outside a
+/// repository gives both columns another list, and the one without the keyboard
+/// went on drawing the entries of the list it no longer has.
+#[test]
+fn a_harpoon_filtered_column_follows_its_list_without_the_keyboard() {
+    use crate::state::Harpoon;
+    use state::Side;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(tmp.path()).unwrap();
+    crate::state::with_state_root(&root.join("state"), || {
+        let (dir, home, other) = (root.join("work"), root.join("home"), root.join("other"));
+        for d in [&dir, &home, &other] {
+            std::fs::create_dir(d).unwrap();
+        }
+        for (project, name) in [(&home, "one.txt"), (&other, "two.txt")] {
+            std::fs::write(dir.join(name), "").unwrap();
+            let mut list = Harpoon::load(project);
+            let _ = list.append(dir.join(name));
+            list.save().unwrap();
+        }
+        let mut app = App::test_app(dir.clone());
+        app.state.refresh_listing();
+        app.open_second_commander_at(&dir);
+        app.state.active_project_mut().home = Some(home);
+        app.reconcile_harpoon();
+        app.state.col_mut(Side::Left).temp_filter = Some("h".into());
+        app.state.rebuild_rows_for(Side::Left);
+        assert_eq!(app.focused_side(), Side::Right, "premise");
+        assert_eq!(listed(&app, Side::Left), ["one.txt"], "premise");
+        let others = listed(&app, Side::Right);
+
+        app.dispatch_command(&format!("project {}", other.display()));
+        app.reconcile_harpoon();
+
+        assert_eq!(app.state.active_project().home, Some(other), "premise");
+        assert_eq!(listed(&app, Side::Left), ["two.txt"]);
+        assert_eq!(listed(&app, Side::Right), others);
+    });
+}
+
+/// The inventory is everyone's, so a column showing it lists what a yank or a
+/// removal in the other column left there.
+#[test]
+fn an_inventory_column_follows_the_inventory_without_the_keyboard() {
+    use crate::app::inventory_ops::{InventoryOp, YankSource, run_inventory_op};
+    use state::Side;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(tmp.path()).unwrap();
+    crate::state::with_state_root(&root.join("state"), || {
+        let dir = root.join("work");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("one.txt"), "").unwrap();
+        let mut app = App::test_app(dir.clone());
+        app.state.col_mut(Side::Left).view = View::Inventory;
+        app.state.rebuild_rows_for(Side::Left);
+        app.open_second_commander_at(&dir);
+        assert_eq!(app.focused_side(), Side::Right, "premise");
+        assert!(listed(&app, Side::Left).is_empty(), "premise");
+
+        app.file_inventory_outcome(run_inventory_op(InventoryOp::Yank {
+            sources: vec![YankSource::plain(dir.join("one.txt"))],
+        }));
+        app.apply_inventory_outcomes();
+        assert_eq!(listed(&app, Side::Left), ["one.txt"]);
+        assert_eq!(listed(&app, Side::Right), ["one.txt"]);
+
+        app.file_inventory_outcome(run_inventory_op(InventoryOp::Clear));
+        app.apply_inventory_outcomes();
+        assert!(listed(&app, Side::Left).is_empty(), "the item is gone");
+    });
+}
+
+/// A file in the inventory is marked as taken wherever it is listed: in the
+/// column it was yanked from and in the other one, and in neither once it
+/// has left the inventory.
+#[test]
+fn a_taken_file_is_marked_in_both_columns_listing_it() {
+    use crate::app::inventory_ops::{InventoryOp, YankSource, run_inventory_op};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(tmp.path()).unwrap();
+    crate::state::with_state_root(&root.join("state"), || {
+        let dir = root.join("work");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("one.txt"), "").unwrap();
+        let mut app = App::test_app(dir.clone());
+        app.state.refresh_listing();
+        app.open_second_commander_at(&dir);
+        // The rows as drawn, column a's and column b's.
+        let taken = |app: &mut App| {
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 12)).unwrap();
+            terminal.draw(|f| app.render(f)).unwrap();
+            let drawn = app.view.project();
+            [&drawn.cached_rows, &drawn.right_cached_rows].map(|rows| {
+                let row = rows.iter().find(|r| r.display == "one.txt");
+                row.expect("both columns list the file").taken
+            })
+        };
+        assert_eq!(taken(&mut app), [false, false], "premise");
+
+        app.file_inventory_outcome(run_inventory_op(InventoryOp::Yank {
+            sources: vec![YankSource::plain(dir.join("one.txt"))],
+        }));
+        app.apply_inventory_outcomes();
+        assert_eq!(taken(&mut app), [true, true], "yanked");
+
+        app.file_inventory_outcome(run_inventory_op(InventoryOp::Clear));
+        app.apply_inventory_outcomes();
+        assert_eq!(taken(&mut app), [false, false], "dropped");
     });
 }
