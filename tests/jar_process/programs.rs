@@ -215,6 +215,76 @@ fn a_cap_ends_no_group_its_shell_does_not_lead() {
     read_until(&mut owner, true, |s| s.contains("outer-ran-on"));
 }
 
+/// A cap ends nothing but its group's members, whatever `ps` prints: here
+/// lines with no group, none at all, words, and the program's own group
+/// beside what is no program's pid. Every `kill` the job runs is noted, and
+/// one to 0 or 1 only noted. A process of the test's own, which leads its
+/// group, stands for the stranger that `ps` names.
+#[test]
+fn a_cap_signals_only_its_group_whatever_ps_prints() {
+    use std::os::unix::process::CommandExt as _;
+    let root = tempfile::tempdir().expect("tempdir");
+    let mut stranger = Command::new("cat")
+        .stdin(Stdio::piped())
+        .process_group(0)
+        .fork_spawn()
+        .expect("the stranger starts");
+    let ps = root.path().join("ps");
+    write_program(
+        &ps,
+        format!(
+            "#!/bin/sh\ng=$(/bin/ps -o pgid= -p $$ | tr -d ' ')\ncat <<END\n\
+             {0}\n\nps: some words\nwords\n{0} two words\n{0} x\n-{0} $g\nx $g\n0 $g\n1 $g\n\
+             $g $g\nEND\n",
+            stranger.id()
+        ),
+    )
+    .expect("write the stand-in for ps");
+    let path = format!(
+        "{}:{}",
+        root.path().display(),
+        std::env::var("PATH").expect("a PATH")
+    );
+    let sent = root.path().join("sent");
+    let script = format!(
+        "kill() {{ echo \"$*\" >> '{}' || exit 1; case $2 in 0|1) ;; *) command kill \"$@\";; esac; }}; {}",
+        sent.display(),
+        test_programs::echoes_lines()
+    );
+    let program = Program {
+        name: "a capped program, its ps a stand-in",
+        script: script.clone(),
+        ends: Ends::WithItsTerminal,
+    };
+    let env = [
+        (test_programs::CAP_VAR, Path::new("2")),
+        ("PATH", Path::new(&path)),
+    ];
+    let started = [start_as(program, root.path().into(), &script, &env)];
+    let _leftovers = Leftovers(&started);
+    until_none_left(&started, "the program's end at its cap");
+    let sent = std::fs::read_to_string(&sent).expect("the signals sent");
+    let leader = started[0].leader;
+    assert!(
+        sent.lines().any(|l| l == format!("-USR1 {leader}")),
+        "premise: the job read the stand-in's list: {sent}"
+    );
+    let own = [format!(" {leader}"), format!(" -{leader}")];
+    let strays: Vec<&str> = sent
+        .lines()
+        .filter(|l| !own.iter().any(|o| l.ends_with(o.as_str())))
+        .collect();
+    assert!(
+        strays.is_empty(),
+        "signals to other than the program {leader} and its group (the stranger is {}): {strays:?}",
+        stranger.id()
+    );
+    let ended = stranger.try_wait().expect("look at the stranger");
+    assert_eq!(ended, None, "the stranger runs on");
+    drop(stranger.stdin.take());
+    stranger.wait().expect("the stranger ends");
+}
+
 /// The catalogue names every program the module holds, so the tests above
 /// run each.
 #[test]
