@@ -240,12 +240,12 @@ impl Reader {
         const READER_POLL: Duration = Duration::from_millis(10);
         // A terminal's late reply is no key (#2208); `last` is when the
         // newest event came, which a held one's wait runs from, `posted`
-        // counts the probes' posts of the replies still owed, and
-        // `owed_until` is when those stop being due.
+        // counts the probes' posts of the replies still owed, and `owed` is
+        // the wait for those.
         let mut strings = reply_strings::ReplyStrings::default();
         let mut last = std::time::Instant::now();
         let mut posted = 0;
-        let mut owed_until = None;
+        let mut owed = reply_strings::Wait::default();
         loop {
             if self.stop.load(Acquire) {
                 self.done.store(true, Release);
@@ -268,13 +268,8 @@ impl Reader {
                 std::thread::park();
                 continue;
             }
-            if let Some(owed) = reply_strings::newly_owed(&mut posted) {
-                strings.owe_replies(owed);
-                owed_until = Some(std::time::Instant::now() + reply_strings::LATE_WAIT);
-            } else if owed_until.is_some_and(|t| std::time::Instant::now() >= t) {
-                strings.owe_replies(reply_strings::Owed::default());
-                owed_until = None;
-            }
+            let newly = reply_strings::newly_owed(&mut posted);
+            owed.settle(&mut strings, newly, std::time::Instant::now());
             let wait = strings.hold_for().map_or(READER_POLL, |w| {
                 w.saturating_sub(last.elapsed()).min(READER_POLL)
             });

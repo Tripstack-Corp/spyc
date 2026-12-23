@@ -122,14 +122,27 @@ split answer, which comes in one read, is dropped: what is left of it is an
 `Esc`. The exception is a probe that got every string it asked for and not
 DA1's answer (`Da1::Next`). Nothing else can come first there, so an `Esc`
 is held for the rest, for `DA1_WAIT` (1 s) at most, and once one has been
-held in vain no other is. A tmux with `allow-passthrough` off, its default,
-drops every question asked through it, so a string unanswered there isn't
-waited for either (`image_probe::still_owed`): each attach from it would hold
-`Esc` for the 10 s. Hold it for longer, or in the other cases, and `Esc`
-goes dead after an attach with no error.
+held in vain no other is held after it.
+
+Nor is a lone `Esc` held for a string asked for through a tmux
+(`Owed::doubtful`). spyc turns `allow-passthrough` on for its own pane, at a
+start and in `spyc attach` (`named::have_tmux_pass_on`), so a tmux on the
+same machine passes the questions on. It can't turn it on in a tmux it
+doesn't run beside, as over SSH: that one drops every question, off being its
+default, and any tmux drops one now and then, with no word of it either way.
+Held for such a string, `Esc` would wait the 10 s on each attach from there.
+tmux hands the start of a late string on as one key, Alt+`_`, so holding that
+and the string's body is enough. Since the string may never come, a clock does
+let go of them: `TMUX_WAIT` (1 s) after the last key, or at once for a key
+that isn't the `G` of kitty's answer, the one string asked for there. So an
+Alt+`_` typed by hand within the 10 s goes 1 s late at most.
+
+Hold `Esc` for longer, or in the other cases, and it goes dead after an
+attach with no error.
 
 <!-- SPYC-TRAP: late-reply-held-by-grammar -->
-**While a string is due, no clock decides a held byte is a key (#2310).** A
+**While a string is due, no clock decides a held byte is a key (#2310)**, but
+in a tmux, where the string may never come (the trap above). A
 busy Mac read a late reply's parts ~450 ms apart, past the 50 ms a lone
 `Esc` was held and the 250 ms a string's body was, and typed the rest into
 spyc as `P`, `1`, `+`, `r`: bindings. A clock can't tell a reply's late part

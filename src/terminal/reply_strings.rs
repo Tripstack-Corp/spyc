@@ -36,8 +36,15 @@
 //!   So a lone `Esc` goes at once, and when it was an answer's, the rest of
 //!   that answer, which comes in one read, is dropped after it. Only where
 //!   the probe itself got every string, so DA1's answer is the next thing
-//!   the terminal says, is an `Esc` held, for [`DA1_WAIT`]; one that nothing
-//!   follows in that time is a user's, and no other is held.
+//!   the terminal says, is an `Esc` held, for [`DA1_WAIT`]. One that nothing
+//!   follows in that time is a user's, and no other is held after it; one
+//!   that a key follows sooner goes with that key, and the next is held.
+//! - **A string may be due** ([`Owed::doubtful`]): it was asked for through a
+//!   tmux, which drops a question without a word when it passes nothing on.
+//!   A lone `Esc` goes at once, as for DA1's answer: tmux hands a string's
+//!   start on as one key, Alt+`_`. That is held for the `G` of a kitty
+//!   graphics answer, and the answer for the rest of it, each for
+//!   [`TMUX_WAIT`] at most. Any other key lets go of an Alt+`_` at once.
 //! - **Not due**: nothing is held for a key still to come, so a typed `Esc`,
 //!   Alt+Shift+P or Alt+_ goes at once, in its own write, as it would with no
 //!   filter. Only a string that has already come with its start (in the same
@@ -56,7 +63,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
@@ -77,6 +84,11 @@ pub const LATE_WAIT: Duration = Duration::from_secs(10);
 /// How long a lone `Esc` is held for the rest of DA1's answer where that is
 /// [`Da1::Next`]: past the ~450 ms a busy Mac put between a reply's parts.
 pub const DA1_WAIT: Duration = Duration::from_secs(1);
+
+/// How long an Alt+`_`, or a string's body, is held for what comes next
+/// where the string is only [`Owed::doubtful`]: that same pause, since an
+/// Alt+`_` may be a user's.
+pub const TMUX_WAIT: Duration = DA1_WAIT;
 
 /// The most events one string holds; past it, it isn't a reply.
 const MAX_HELD: usize = 4096;
@@ -106,6 +118,8 @@ pub enum Da1 {
 pub struct Owed {
     /// The DCS and APC strings.
     pub strings: usize,
+    /// The strings may never come: a tmux may have dropped the questions.
+    pub doubtful: bool,
     /// DA1's, and with it those of the CSI questions before it.
     pub da1: Da1,
 }
@@ -120,13 +134,28 @@ impl Owed {
         } else {
             Da1::Late
         };
-        Self { strings, da1 }
+        Self {
+            strings,
+            doubtful: false,
+            da1,
+        }
+    }
+
+    /// A string will come, from a terminal that answers.
+    const fn sure(self) -> bool {
+        self.strings > 0 && !self.doubtful
+    }
+
+    /// A string may come.
+    const fn unsure(self) -> bool {
+        self.strings > 0 && self.doubtful
     }
 }
 
 /// What the latest probe is owed.
 static OWED: Mutex<Owed> = Mutex::new(Owed {
     strings: 0,
+    doubtful: false,
     da1: Da1::Done,
 });
 
@@ -150,6 +179,27 @@ pub fn newly_owed(seen: &mut u64) -> Option<Owed> {
     Some(*OWED.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
+/// The input reader's wait for the replies owed: from when it hears of them,
+/// for [`LATE_WAIT`].
+#[derive(Debug, Default)]
+pub struct Wait {
+    until: Option<Instant>,
+}
+
+impl Wait {
+    /// Tell `strings` what is `newly` owed ([`newly_owed`]), or, once the
+    /// wait is over, that nothing is.
+    pub fn settle(&mut self, strings: &mut ReplyStrings, newly: Option<Owed>, now: Instant) {
+        if let Some(owed) = newly {
+            strings.owe_replies(owed);
+            self.until = Some(now + LATE_WAIT);
+        } else if self.until.is_some_and(|t| now >= t) {
+            strings.owe_replies(Owed::default());
+            self.until = None;
+        }
+    }
+}
+
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 enum State {
     /// Nothing held.
@@ -157,9 +207,9 @@ enum State {
     Plain,
     /// A lone `Esc`, held.
     Esc,
-    /// With no reply due, a string's start (`P` or `_`) and the characters
-    /// after it that a reply's opening begins with, held only while more has
-    /// come.
+    /// With no reply due for certain, a string's start (`P` or `_`) and the
+    /// characters after it that a reply's opening begins with, held only while
+    /// more has come, or for [`TMUX_WAIT`] where a string may be due.
     Opening(char),
     /// In a string's body.
     Body,
@@ -246,24 +296,28 @@ pub struct ReplyStrings {
 }
 
 impl ReplyStrings {
-    /// `owed` is owed ([`post_owed`]); the default ends the wait, as the
-    /// reader does after [`LATE_WAIT`].
+    /// `owed` is owed ([`post_owed`]); the default ends the wait, as [`Wait`]
+    /// does after [`LATE_WAIT`].
     pub const fn owe_replies(&mut self, owed: Owed) {
         self.owed = owed;
     }
 
     /// How long to wait for the next event before what is held goes
-    /// ([`Self::quiet`]); `None` with nothing held, or while a string is due:
-    /// then only what comes next, or the wait for replies ending, lets it go.
+    /// ([`Self::quiet`]); `None` with nothing held, or while a string is due
+    /// for certain: then only what comes next, or the wait for replies ending,
+    /// lets it go.
     // SPYC-TRAP(late-reply-held-by-grammar): no clock lets go of what is held
     // while a string is due; a busy Mac reads a reply's parts ~450 ms apart.
     pub const fn hold_for(&self) -> Option<Duration> {
-        if self.owed.strings > 0 {
+        if self.owed.sure() {
             return None;
         }
         match self.state {
             State::Plain => None,
             State::Esc | State::Csi if matches!(self.owed.da1, Da1::Next) => Some(DA1_WAIT),
+            State::Opening('_') | State::Body | State::BodyEsc if self.owed.unsure() => {
+                Some(TMUX_WAIT)
+            }
             State::Esc | State::Opening(_) => Some(ESC_WAIT),
             State::Body | State::BodyEsc | State::Csi => Some(STRING_WAIT),
         }
@@ -272,7 +326,7 @@ impl ReplyStrings {
     /// Take one event, `more` when another has come already: the events to
     /// pass on now, in the order they came.
     pub fn sift(&mut self, ev: Event, more: bool) -> Vec<Event> {
-        let due = self.owed.strings > 0;
+        let due = self.owed.sure();
         let mut out = Vec::new();
         self.step(ev, more, due, &mut out);
         out
@@ -298,9 +352,12 @@ impl ReplyStrings {
         self.esc_went = false;
     }
 
-    /// `due`: a string is.
+    /// `due`: a string is, for certain.
     fn step(&mut self, ev: Event, more: bool, due: bool, out: &mut Vec<Event>) {
         let da1 = self.owed.da1;
+        // Kitty's is the one string asked for through a tmux.
+        let unsure = self.owed.unsure();
+        let maybe = |intro| unsure && intro == '_';
         let next = match (self.state, class(&ev)) {
             // SPYC-TRAP(esc-not-held-for-da1): with no string due, no lone
             // Esc waits for DA1's answer unless it is the next to come: one
@@ -317,7 +374,9 @@ impl ReplyStrings {
             (State::Plain, Class::AltIntro(_)) | (State::Esc, Class::Intro(_)) if due => {
                 Some(State::Body)
             }
-            (State::Plain, Class::AltIntro(intro)) | (State::Esc, Class::Intro(intro)) if more => {
+            (State::Plain, Class::AltIntro(intro)) | (State::Esc, Class::Intro(intro))
+                if more || maybe(intro) =>
+            {
                 self.after = String::new();
                 Some(State::Opening(intro))
             }
@@ -471,9 +530,16 @@ mod tests {
     const fn strings_due(strings: usize) -> Owed {
         Owed {
             strings,
+            doubtful: false,
             da1: Da1::Late,
         }
     }
+
+    /// Kitty's answer asked for through a tmux, none come.
+    const IN_TMUX: Owed = Owed {
+        doubtful: true,
+        ..strings_due(1)
+    };
 
     /// A filter, with a string due when `due`.
     fn filter(due: bool) -> ReplyStrings {
@@ -877,7 +943,71 @@ mod tests {
         assert_eq!(Owed::before_da1(4, 1), strings_due(3));
     }
 
-    /// Owing none, as the reader does once [`LATE_WAIT`] has passed, ends
+    /// In a tmux, kitty's answer cut anywhere tmux can hand it on is dropped
+    /// though its rest comes later than a busy machine's pause (#1863).
+    #[test]
+    fn a_late_reply_cut_in_a_tmux_types_nothing() {
+        for at in 2..KITTY.len() {
+            let (a, b) = KITTY.split_at(at);
+            let mut f = ReplyStrings::default();
+            f.owe_replies(IN_TMUX);
+            assert_eq!(sift_read(&mut f, a), Vec::<Event>::new(), "{a:?}");
+            assert_eq!(f.hold_for(), Some(TMUX_WAIT), "{a:?} | {b:?}");
+            assert_eq!(sift_read(&mut f, b), Vec::<Event>::new(), "{b:?}");
+            // It came: an Alt+_ is a user's again.
+            assert_eq!(sift_read(&mut f, "\x1b_"), read("\x1b_"), "{a:?}");
+        }
+        // Its `Esc` alone went; what comes with it after doesn't.
+        let mut f = ReplyStrings::default();
+        f.owe_replies(IN_TMUX);
+        assert_eq!(f.sift(esc(), false), vec![esc()]);
+        assert_eq!(sift_read(&mut f, &KITTY[1..]), Vec::<Event>::new());
+        assert_eq!(f.owed.strings, 0);
+    }
+
+    /// A tmux that dropped the question holds no `Esc`, no Alt+Shift+P and no
+    /// key but Alt+_, for [`TMUX_WAIT`] or until the next key.
+    #[test]
+    fn a_reply_that_may_never_come_holds_only_alt_underscore_and_not_for_long() {
+        assert!(TMUX_WAIT * 5 < LATE_WAIT, "Alt+_ is dead for seconds");
+        let mut f = ReplyStrings::default();
+        f.owe_replies(IN_TMUX);
+        for typed in ["\x1b", "\x1bP", "j", "_", "\x1b", "["] {
+            assert_eq!(f.sift(read(typed)[0].clone(), false), read(typed));
+            assert_eq!(f.hold_for(), None, "{typed:?}");
+        }
+        for next in ["x", "\x1b", "\x1bP", "\r"] {
+            assert_eq!(sift_read(&mut f, "\x1b_"), Vec::<Event>::new());
+            assert_eq!(f.hold_for(), Some(TMUX_WAIT));
+            let mut want = read("\x1b_");
+            want.extend(read(next));
+            assert_eq!(sift_read(&mut f, next), want, "{next:?}");
+            assert_eq!(f.hold_for(), None, "{next:?}");
+        }
+        assert_eq!(sift_read(&mut f, "\x1b_"), Vec::<Event>::new());
+        assert_eq!(f.quiet(), read("\x1b_"));
+    }
+
+    /// The reader's wait for what is owed ends [`LATE_WAIT`] after it heard
+    /// of it, not sooner, and begins again with the next probe's.
+    #[test]
+    fn the_wait_for_replies_ends() {
+        let (mut wait, mut f) = (Wait::default(), ReplyStrings::default());
+        let mut heard = Instant::now();
+        for _ in 0..2 {
+            wait.settle(&mut f, Some(strings_due(1)), heard);
+            assert_eq!(f.sift(esc(), false), Vec::<Event>::new());
+            wait.settle(&mut f, None, heard + LATE_WAIT / 2);
+            assert_eq!(f.hold_for(), None, "it ended early");
+            wait.settle(&mut f, None, heard + LATE_WAIT);
+            assert_eq!(f.hold_for(), Some(ESC_WAIT), "it never ended");
+            assert_eq!(f.quiet(), vec![esc()]);
+            assert_eq!(f.owed, Owed::default());
+            heard += LATE_WAIT * 3;
+        }
+    }
+
+    /// Owing none, as [`Wait`] does once [`LATE_WAIT`] has passed, ends
     /// the wait.
     #[test]
     fn owing_none_ends_the_wait() {

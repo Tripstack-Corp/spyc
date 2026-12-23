@@ -126,16 +126,16 @@ pub fn probe(
 }
 
 /// What is owed by a terminal that gave `got` strings and not DA1's answer.
-/// A tmux that passes nothing on, as is its default, drops every question
-/// asked through it: one that gave no string isn't waited for, or `Esc`
-/// would be held on each attach from it.
+/// Through a tmux it is doubtful. spyc has its own pane's tmux pass questions
+/// on (`named::have_tmux_pass_on`), but one it can't reach, as over SSH,
+/// drops them all unless its user set `allow-passthrough`, and any drops one
+/// now and then: waited for as a terminal's, `Esc` would be held on each
+/// attach from there.
 fn still_owed(steer: Steer, got: usize) -> Owed {
-    let asked = if steer.tmux {
-        got
-    } else {
-        strings_asked(steer)
-    };
-    Owed::before_da1(asked, got)
+    Owed {
+        doubtful: steer.tmux,
+        ..Owed::before_da1(strings_asked(steer), got)
+    }
 }
 
 /// How many of the queries are answered with a string (DCS or APC): the
@@ -393,6 +393,7 @@ fn window_cell(fd: impl AsFd) -> Option<FontSize> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::reply_strings::Da1;
     use super::*;
 
     fn cell(picker: &Picker) -> (u16, u16) {
@@ -460,16 +461,40 @@ mod tests {
         );
     }
 
-    /// Through tmux, a string that didn't come isn't owed; elsewhere it is.
+    /// A string that didn't come is owed; through a tmux, it may never come.
     #[test]
-    fn a_string_asked_through_tmux_isnt_owed() {
-        let tmux = Steer {
-            tmux: true,
-            ..Steer::default()
-        };
-        assert_eq!(still_owed(tmux, 0), Owed::before_da1(0, 0));
-        assert_eq!(still_owed(tmux, 1), Owed::before_da1(1, 1));
-        assert_eq!(still_owed(Steer::default(), 0).strings, 1);
+    fn a_string_asked_through_tmux_is_owed_in_doubt() {
+        for tmux in [true, false] {
+            let steer = Steer {
+                tmux,
+                ..Steer::default()
+            };
+            let owed = still_owed(steer, 0);
+            assert_eq!((owed.strings, owed.doubtful), (1, tmux));
+            let owed = still_owed(steer, 1);
+            assert_eq!((owed.strings, owed.da1), (0, Da1::Next), "tmux {tmux}");
+        }
+    }
+
+    /// DA1 answered, nothing is owed, and so no `Esc` held; not answered, it
+    /// is.
+    #[test]
+    fn a_probe_that_da1_ended_is_owed_nothing() {
+        use std::os::unix::net::UnixStream;
+        let strings = b"\x1b_Gi=31;OK\x1b\\\x1b[6;15;7t";
+        for (da1, owed) in [
+            (&b"\x1b[?62;22c"[..], Owed::default()),
+            (b"", Owed::before_da1(1, 1)),
+        ] {
+            let (mut spyc, mut terminal) = UnixStream::pair().unwrap();
+            terminal.write_all(strings).unwrap();
+            terminal.write_all(da1).unwrap();
+            let input = spyc.try_clone().unwrap();
+            // Nothing more to read ends the probe with no wait.
+            terminal.shutdown(std::net::Shutdown::Write).unwrap();
+            let probed = probe(input, &mut spyc, Steer::default(), BACKSTOP).unwrap();
+            assert_eq!(probed.owed, owed, "{da1:?}");
+        }
     }
 
     /// A signal that interrupts the wait (`EINTR`), as the `SIGWINCH` of a
