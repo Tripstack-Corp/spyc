@@ -1021,7 +1021,7 @@ mod tests {
         let socket = dir.join("g.sock");
         // A jar that died: its socket's path and its lock file are left,
         // nothing listens, and nothing holds the lock.
-        drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
+        crate::dead_socket::dead_socket(&socket);
         std::fs::write(crate::lock::path(&socket), b"").unwrap();
         assert_eq!(
             crate::lock::state(&socket),

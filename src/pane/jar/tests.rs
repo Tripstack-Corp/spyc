@@ -628,8 +628,8 @@ fn a_sweep_removes_only_old_sockets_whose_lock_is_free() {
     let unknown = place.socket("dddd");
     let other = place.sockets().join("notes.txt");
     let _listening = UnixListener::bind(&live).unwrap();
-    drop(UnixListener::bind(&dead).unwrap());
-    drop(UnixListener::bind(&unknown).unwrap());
+    test_dir::dead_socket(&dead);
+    test_dir::dead_socket(&unknown);
     // A lock file nothing holds: the jar that held it is gone.
     std::fs::write(spyc_jar::lock::path(&dead), "").unwrap();
     std::fs::write(&other, "x").unwrap();
