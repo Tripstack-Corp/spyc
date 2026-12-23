@@ -153,8 +153,8 @@ struct JarredLaunch {
     /// The program the tab had before (`crate::pane::earlier`).
     earlier: Earlier,
     /// What this start leaves the tab to look for, should it fail before it
-    /// looks: `earlier`, unless the tab's jar was found running, which may run
-    /// a program another spyc started since, that nothing names (#2494).
+    /// looks: the tab's, unless its jar was found running, which may run a
+    /// program another spyc started since, that nothing names (#2494).
     kept: Earlier,
     /// What the tab knows of what this start starts.
     forget: crate::pane::earlier::Forget,
@@ -360,6 +360,11 @@ impl App {
                 saved: false,
                 jarred: true,
             };
+            // SPYC-TRAP(jar-never-twice): nor does a restore whose jar goes
+            // before its start looks go by the program its save names.
+            if record.restoring().is_some() {
+                owned.earlier = owned.kept;
+            }
         }
         let taking = match (jarred, held, record) {
             (false, None, _) => {

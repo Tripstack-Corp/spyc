@@ -405,7 +405,7 @@ does then depends on the program the tab had before:
 - **Nothing names it:** `^a R` never starts the tab, even if the program has
   ended, and the tab's screen says it can't be restarted. That is a tab
   restored from a save that names no program, or one whose jar still ran as
-  `spyc -r` began and had gone by the time the new one failed to start.
+  `spyc -r` began and had gone before spyc could take it back.
 
 A live tab can't be restarted either once `^a R` has ended its program and the
 new jar then can't start: it reads `[jar lost]` and says so. The way out of
