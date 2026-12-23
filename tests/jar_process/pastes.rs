@@ -108,14 +108,19 @@ fn long_paste() -> Vec<u8> {
 }
 
 /// The program got a long paste's start and some of its text, its end once,
-/// then the next owner's keys.
-fn assert_closed_once(got: &[u8]) {
-    let pasted = got
+/// then as much of `between`, an earlier owner's keys, as its terminal took,
+/// then the last owner's.
+fn assert_closed_once(got: &[u8], between: &[u8]) {
+    let after = got
         .strip_prefix(START)
         .and_then(|g| g.strip_suffix(b"x\r"))
-        .and_then(|g| g.strip_suffix(END));
+        .and_then(|g| {
+            let text = g.iter().take_while(|b| **b == b'p').count();
+            (text < MORE_THAN_FITS).then(|| &g[text..])
+        })
+        .and_then(|g| g.strip_prefix(END));
     assert!(
-        pasted.is_some_and(|p| p.len() < MORE_THAN_FITS && p.iter().all(|b| *b == b'p')),
+        after.is_some_and(|keys| between.starts_with(keys)),
         "the next owner's keys went into the last owner's paste: {}",
         shown(got)
     );
@@ -128,18 +133,19 @@ fn assert_closed_once(got: &[u8]) {
 fn a_paste_cut_by_the_lease_ending_is_closed_before_the_next_owners_keys() {
     let mut p = Pasted::new();
     p.owner_sends(&[&long_paste()], None);
-    assert_closed_once(&p.then_types(true));
+    assert_closed_once(&p.then_types(true), b"");
 }
 
 /// The end written for a cut paste is still owed when the program has read
 /// none of it by the time the next owner goes too, with keys of its own
-/// unread: a third owner's keys come after it.
+/// unread: a third owner's keys come after it. A full terminal can make room
+/// with nobody reading, so the second owner's keys may go in, after the end.
 #[test]
 fn a_cut_pastes_end_outlives_the_next_owner_too() {
     let mut p = Pasted::new();
     p.owner_sends(&[&long_paste()], None);
     p.owner_sends(&[b"unread"], None);
-    assert_closed_once(&p.then_types(true));
+    assert_closed_once(&p.then_types(true), b"unread");
 }
 
 /// A paste goes as several frames when it is long (R14). An owner that goes
