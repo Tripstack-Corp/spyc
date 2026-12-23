@@ -25,6 +25,7 @@ mod held_folder;
 mod linked;
 mod listed_times;
 mod run;
+mod said;
 mod settle;
 mod stored;
 #[cfg(test)]
@@ -32,6 +33,7 @@ mod tests;
 pub use held_folder::{HeldFolder, MAX_READ_BACK, edit_folder, note_beside};
 pub use linked::{link_new, read_linked};
 pub use run::{held_path, jar_path, member_path, run_path};
+use said::{said_closed, say_once};
 pub use settle::settle_root;
 #[cfg(test)]
 pub use settle::{settle_root_at, settle_root_in};
@@ -347,32 +349,6 @@ fn close(dir: &Path) -> io::Result<()> {
 #[allow(clippy::useless_conversion)]
 fn mode_of(st: &rustix::fs::Stat) -> u32 {
     u32::from(st.st_mode)
-}
-
-fn said_closed(dir: &Path, was: u32) {
-    let _ = say_once(
-        dir,
-        &format!(
-            "spyc: {} was open to other users (mode {:o}); it is 0700 now",
-            dir.display(),
-            was & 0o777
-        ),
-    );
-}
-
-/// Say `line` on stderr, once a run for `path`: whether it said it now.
-fn say_once(path: &Path, line: &str) -> bool {
-    static SAID: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
-    let mut said = SAID
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if said.iter().any(|p| p == path) {
-        return false;
-    }
-    said.push(path.to_path_buf());
-    drop(said);
-    eprintln!("{line}");
-    true
 }
 
 fn not_plain(path: &Path) -> io::Error {
