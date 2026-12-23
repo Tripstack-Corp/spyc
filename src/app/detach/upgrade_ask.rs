@@ -273,6 +273,27 @@ mod tests {
         }
     }
 
+    /// The `y` given at `spyc attach` is an answer for the spyc installed
+    /// then: the session goes to it with nothing asked again.
+    #[test]
+    fn a_yes_at_spyc_attach_isnt_asked_again() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(dir.path(), || {
+            let mut app = App::test_app(dir.path().to_path_buf());
+            app.state.session_name = Some("ANISE".into());
+            let old = dir.path().join("old");
+            std::fs::write(&old, "").unwrap();
+            app.runtime.started_from = BinaryStamp::of(&old);
+            let answer = app.accept_upgrade();
+            assert!(
+                matches!(answer, crate::mcp_cmd::McpResponse::Ok { .. }),
+                "premise: {answer:?}"
+            );
+            let now = BinaryStamp::installed().unwrap();
+            assert!(app.may_go_to(&now), "asked again in the session");
+        });
+    }
+
     /// One that can't run is refused, saying why; one slow to say its version
     /// is waited for, not refused.
     #[test]
