@@ -679,6 +679,7 @@ impl App {
         if landed.is_empty() {
             return false;
         }
+        let tabs: Vec<String> = landed.iter().map(|start| start.tab.clone()).collect();
         for start in landed {
             let origin = Some(self.tab_origin(&start.tab));
             if start.project == self.state.active {
@@ -691,6 +692,7 @@ impl App {
                 pane.shutdown_detached(END_WAIT, A_CLOSED_TAB.into(), self.closes());
             }
         }
+        self.remake_links(&tabs);
         for note in crate::pane::jar::take_token_notes() {
             self.state.flash_info(note);
         }

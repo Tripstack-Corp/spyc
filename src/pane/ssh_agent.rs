@@ -166,8 +166,9 @@ pub fn remove_tab_link(dir: &Path, pane_id: &str) -> anyhow::Result<()> {
 
 /// Remove each tab's link in `dir` whose tab is gone: a link, made over
 /// `settled` ago, whose jar `jar_gone` says is gone, given the jar's socket's
-/// name without its `.sock`. A session's link and a temporary name are kept.
-/// What was removed.
+/// name without its `.sock`. So is one [`point`] left under its temporary
+/// name, that old, whose maker has ended. A session's link is kept. What was
+/// removed.
 pub fn remove_gone(
     dir: &Path,
     settled: std::time::Duration,
@@ -179,22 +180,43 @@ pub fn remove_gone(
     let mut removed = Vec::new();
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with('.') || name.ends_with(".session") {
+        let temporary = name.starts_with('.');
+        if !temporary && name.ends_with(".session") {
             continue;
         }
         let path = entry.path();
-        let old = path.symlink_metadata().is_ok_and(|m| {
-            m.file_type().is_symlink()
-                && m.modified()
-                    .ok()
-                    .and_then(|t| t.elapsed().ok())
-                    .is_some_and(|age| age >= settled)
-        });
-        if old && jar_gone(&jar_of(&name)) && std::fs::remove_file(&path).is_ok() {
+        let old = || {
+            path.symlink_metadata().is_ok_and(|m| {
+                m.file_type().is_symlink()
+                    && m.modified()
+                        .ok()
+                        .and_then(|t| t.elapsed().ok())
+                        .is_some_and(|age| age >= settled)
+            })
+        };
+        let gone = || {
+            if temporary {
+                maker_gone(&name)
+            } else {
+                jar_gone(&jar_of(&name))
+            }
+        };
+        // Its age is read again last: a tab given its link while its jar was
+        // asked after has a new one, under the same name (#2329).
+        if old() && gone() && old() && std::fs::remove_file(&path).is_ok() {
             removed.push(path);
         }
     }
     removed
+}
+
+/// Whether `name` is a temporary one of [`point`]'s,
+/// `.<link>.<pid>.<call>`, whose process has ended.
+fn maker_gone(name: &str) -> bool {
+    let mut parts = name.rsplit('.');
+    let call = parts.next().and_then(|call| call.parse::<u64>().ok());
+    let pid = parts.next().and_then(|pid| pid.parse::<i32>().ok());
+    call.is_some() && pid.is_some_and(|pid| !crate::running::runs(pid))
 }
 
 /// The name of the socket of the jar of the tab whose link is `name`,
@@ -409,6 +431,80 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(left, ["pane-1"], "temporary names left behind");
+    }
+
+    /// Give `link` itself the times of one made long ago.
+    fn made_long_ago(link: &Path) {
+        let then = rustix::fs::Timespec {
+            tv_sec: 1_000_000_000,
+            tv_nsec: 0,
+        };
+        rustix::fs::utimensat(
+            rustix::fs::CWD,
+            link,
+            &rustix::fs::Timestamps {
+                last_access: then,
+                last_modification: then,
+            },
+            rustix::fs::AtFlags::SYMLINK_NOFOLLOW,
+        )
+        .unwrap();
+    }
+
+    /// #2329: a link made and never moved into place, its maker killed in
+    /// between, is swept once it's old. One whose maker still runs is kept,
+    /// as is one just made.
+    #[test]
+    fn a_left_temporary_link_of_a_dead_process_is_swept() {
+        /// Above every pid macOS and Linux give.
+        const NO_PROCESS: i32 = 99_999_999;
+        let links = private_dir();
+        let dir = links.path().join("ssh-agents");
+        prepare(&dir).unwrap();
+        let make = |name: String, old: bool| {
+            let link = dir.join(name);
+            std::os::unix::fs::symlink("/nowhere", &link).unwrap();
+            if old {
+                made_long_ago(&link);
+            }
+            link
+        };
+        let left = make(format!(".pane-1.{NO_PROCESS}.0"), true);
+        let left_session = make(format!(".WORK.session.{NO_PROCESS}.7"), true);
+        let kept = [
+            make(format!(".pane-1.{}.0", std::process::id()), true),
+            make(format!(".pane-2.{NO_PROCESS}.1"), false),
+            make(".not-one-of-ours".to_string(), true),
+        ];
+        let mut removed = remove_gone(&dir, std::time::Duration::from_secs(30), |_| false);
+        removed.sort();
+        let mut want = vec![left, left_session];
+        want.sort();
+        assert_eq!(removed, want);
+        for link in kept {
+            assert!(link.symlink_metadata().is_ok(), "{} gone", link.display());
+        }
+    }
+
+    /// #2329: a tab given its link again while a sweep asks after its jar
+    /// keeps the new one.
+    #[test]
+    fn a_link_made_again_during_a_sweep_is_kept() {
+        let agents = private_dir();
+        let agent = agents.path().join("a.sock");
+        let _l = std::os::unix::net::UnixListener::bind(&agent).unwrap();
+        let agent = checked(&agent).unwrap();
+        let links = private_dir();
+        let dir = links.path().join("ssh-agents");
+        let link = tab_link(&dir, "pane-1");
+        point(&link, &agent).unwrap();
+        made_long_ago(&link);
+        let removed = remove_gone(&dir, std::time::Duration::from_secs(30), |_| {
+            point(&link, &agent).unwrap();
+            true
+        });
+        assert!(removed.is_empty(), "removed {removed:?}");
+        assert_eq!(pointed_at(&link), Some(agent));
     }
 
     #[test]

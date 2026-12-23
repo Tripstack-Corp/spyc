@@ -348,7 +348,10 @@ a 3.0.0 spyc started may run:
   moves no working link. The link goes when its tab closes, and once a
   spyc's start settles when its tab's jar is gone and the link is older
   than a jar takes to start. A link is made anew each time a tab is given
-  it, so a restarted or restored tab's is as young as its start.
+  it, so a restarted or restored tab's is as young as its start. A running
+  tab's is made again once its start lands, at every attach and every twelve
+  hours (`app::ssh_links`), since macOS's cleaner of `$TMPDIR`, where the links
+  are, takes what nothing has used for three days.
 - **`SPYC_PANE_ID`** (`src/app/pane_tabs.rs`): the tab's id, which a
   restore, a handover, an upgrade and a project's move keep. A later spyc
   binds a connection whose `initialize` names it to that tab, and counts a
