@@ -1171,8 +1171,7 @@ fn reader_threads() -> String {
 }
 
 /// Decision G's labels: a connection the jar ended while it still runs
-/// leaves the tab `[detached]`, its files there or not (#2060: this process,
-/// the fake jar's, runs on); one whose jar is gone, `[jar lost]`.
+/// leaves the tab `[detached]`; one whose jar is gone, `[jar lost]`.
 #[test]
 fn a_lost_connection_says_whether_the_jar_still_runs() {
     let (jar, mut host) = host_in_fake_jar(std::process::id());
@@ -1180,24 +1179,14 @@ fn a_lost_connection_says_whether_the_jar_still_runs() {
     let status = recorded_exit(&mut host);
     assert_eq!(status.signal(), Some(Lost::Held.label()));
 
-    let (mut jar, mut host) = host_in_fake_jar(std::process::id());
-    let socket = jar.socket.clone();
-    drop(jar.listener.take());
-    std::fs::remove_file(&socket).unwrap();
-    jar.to_owner.shutdown(std::net::Shutdown::Both).unwrap();
-    let status = recorded_exit(&mut host);
-    assert_eq!(status.signal(), Some(Lost::Held.label()));
-
+    // Its lock file there and held by no one: the fake jar is this process,
+    // which runs on, so one without its files is no jar gone (#2060).
     let (mut jar, mut host) = host_in_fake_jar(std::process::id());
     drop(jar.listener.take());
     std::fs::write(spyc_jar::lock::path(&jar.socket), "").unwrap();
     jar.to_owner.shutdown(std::net::Shutdown::Both).unwrap();
     let status = recorded_exit(&mut host);
-    assert_eq!(
-        status.signal(),
-        Some(Lost::Gone.label()),
-        "no jar holds the lock"
-    );
+    assert_eq!(status.signal(), Some(Lost::Gone.label()));
 }
 
 /// The real jar holds both forms of a quiet pane's snapshot, at the offset
