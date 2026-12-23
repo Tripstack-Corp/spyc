@@ -257,7 +257,8 @@ fn the_last_frames_of_an_owner_that_closes_are_acted_on() {
 fn the_last_frames_of_an_owner_that_closes_with_output_unread_are_acted_on() {
     an_owners_last_frames_are_acted_on(End::ClosedUnread);
 }
-/// The answers an owner leaves unread past its outbox's cap.
+/// Questions whose answers, 80 MiB of them left unread, pass an outbox's cap
+/// (48 MiB).
 fn questions_past_the_outbox() -> Vec<u8> {
     let big = Snapshot {
         format: SNAPSHOT_VT,
@@ -267,7 +268,7 @@ fn questions_past_the_outbox() -> Vec<u8> {
         blob: vec![b'x'; 4 << 20],
     };
     let mut frames = spyc_jar::proto::encode(&Msg::StoreSnapshot(big));
-    for _ in 0..10 {
+    for _ in 0..20 {
         frames.extend(spyc_jar::proto::encode(&Msg::FetchSnapshot));
     }
     frames
