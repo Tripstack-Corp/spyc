@@ -2070,9 +2070,13 @@ setting alike: nothing decides what a build does by its version
   the start had to look for (`PtyHost::keep_earlier`, #2494): the program,
   which the next start and a save then name, or, where nothing named one, that
   nothing does, so the next start refuses as this one would have. A start that
-  saw the program end in its jar before it failed leaves nothing
-  (`Forget::saw_its_end`), and one whose jar ran as the start asked it leaves
-  no name, for the reason above. Guarded by
+  saw the program end, or found nothing of it left, with no kill of its own
+  sent, and then failed leaves nothing (`Forget::saw_its_end`). One that
+  failed once its kill had gone, as a live tab's `^a R` whose new jar can't start does, leaves the tab
+  told to end, its end unseen, even where it saw that end (`failed_start` makes
+  its error `ToldToEnd`): with the old jar gone, that tab can't be restarted.
+  A start whose jar ran as the start asked it leaves no name, for the reason
+  above. Guarded by
   `a_restart_after_a_restore_that_failed_first_looks_for_the_program` and the
   tests beside it.
 <!-- SPYC-TRAP: jar-client-rule -->
@@ -2544,7 +2548,8 @@ that.
   it, and keys held back would reach a program that has since drawn a prompt
   they weren't typed for.
 - **A tab that never started says why.** Its stand-in ends `[not started]`
-  with the error on its screen, and `^a R` starts it again.
+  with the error on its screen, and `^a R` starts it again, unless the tab had
+  a program whose end wasn't seen (`jar-never-twice`).
 - **A tab closed or restarted while it starts takes nothing.** A landing is
   matched to its tab by id, and `^a R` gives the tab a new one, so the pane
   that lands for a tab no longer there is ended at once, its program with it.

@@ -387,12 +387,26 @@ terminal, so the program outlives spyc. After a crash, a panic of spyc's
 or a closed terminal window included, `spyc -r` takes each tab's program
 back, still running, with what it printed meanwhile; a `!` capture that was running is offered back with
 the jars no spyc owns. A closed window or a dropped SSH link ends spyc
-quietly, with no crash report. A tab
-whose jar can't start says why and ends `[not started]`, and `^a R` starts
-it again. If the program the tab had before may still run, as one restored
-from a tab without a jar can, `^a R` looks for it first: it starts nothing
-beside it and gives the `kill` that ends it, in a later session too, and it
-starts the tab once the program has ended. A jar that started and then
+quietly, with no crash report.
+
+A tab whose jar can't start says why and ends `[not started]`. What `^a R`
+does then depends on the program the tab had before:
+
+- **It had none, or spyc saw it end:** `^a R` starts the tab.
+- **It may still run**, as one restored from a tab without a jar can: `^a R`
+  looks for it first. It starts nothing beside it and gives the `kill` that
+  ends it, in a later session too, and it starts the tab once the program has
+  ended.
+- **Nothing names it:** `^a R` never starts the tab, even if the program has
+  ended, and the tab's screen says it can't be restarted. That is a tab
+  restored from a save that names no program, or one whose jar still ran as
+  `spyc -r` began and had gone by the time the new one failed to start.
+
+A live tab can't be restarted either once `^a R` has ended its program and the
+new jar then can't start: it reads `[jar lost]` and says so. The way out of
+both is `^a x`, which closes the tab, then `^a c` with the same command.
+
+A jar that started and then
 failed before spyc reached it leaves a tab that can't be restarted, which `^a x` closes. So does a tab whose jar
 ended its lease and has gone by the time spyc takes it back: it reads
 `[jar lost]`, and nothing names its program any more. A program slow to start (macOS checking a new binary before its

@@ -237,7 +237,10 @@ impl Forget {
     }
 
     /// The start saw the program it replaces end, or found nothing of it left:
-    /// one that then fails leaves nothing for the next to look for.
+    /// one that then fails leaves nothing for the next to look for. Not so once
+    /// its kill went, as a live tab's `^a R` sends it: if the new jar then
+    /// can't start, the tab stays told to end, its end unseen
+    /// (`failed_start`), and with the old jar gone it can't be restarted.
     pub fn saw_its_end(&self) {
         self.0
             .0
