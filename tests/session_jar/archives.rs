@@ -10,12 +10,30 @@ const EDITED: &str = "changed by an agent, never written back\n";
 /// A session in its own jar whose `pkg.zip` has one unwritten change: its
 /// `a.txt`, extracted to be read, saved over by another program, and noticed.
 fn with_an_unwritten_change(dirs: &Dirs) -> Jar {
+    let (jar, terminal) = with_the_member_shown(dirs, &[]);
+    terminal.type_keys(b"q");
+    std::fs::write(extracted(dirs), EDITED).unwrap();
+    terminal.wait_for("the change is noticed", "~1");
+    jar
+}
+
+/// The archive's extracted `a.txt`.
+fn extracted(dirs: &Dirs) -> PathBuf {
+    let copy = files_named(&archives(dirs), "a.txt").pop();
+    copy.expect("the extracted copy")
+}
+
+/// A session in its own jar, `extra` in its environment, reading the `a.txt`
+/// of its `pkg.zip` in the pager; and the terminal attached to it.
+fn with_the_member_shown(dirs: &Dirs, extra: &[(&str, &Path)]) -> (Jar, Terminal) {
     let mut zip = zip::ZipWriter::new(std::fs::File::create(dirs.project.join("pkg.zip")).unwrap());
     zip.start_file("a.txt", zip::write::SimpleFileOptions::default())
         .unwrap();
     zip.write_all(b"as archived\n").unwrap();
     zip.finish().unwrap();
-    let jar = session(dirs, NAME);
+    let jar = Jar::start_env(dirs, session_socket(dirs, NAME), extra);
+    keep_token(dirs, NAME);
+    jar.wait_for_spyc();
     let terminal = Terminal::attach(&jar, (30, 100), PLAIN);
     terminal.wait_for("the session drawn", NAME);
     eventually("the cursor is on the archive", || {
@@ -24,15 +42,10 @@ fn with_an_unwritten_change(dirs: &Dirs) -> Jar {
     terminal.type_keys(b"\r");
     eventually("the archive is entered", || dirs.context_shows("a.txt"));
     terminal.type_keys(b"\r");
-    let mut copy = None;
     eventually("the member is extracted and shown", || {
-        copy = files_named(&archives(dirs), "a.txt").pop();
-        copy.is_some() && terminal.text().contains("as archived")
+        !files_named(&archives(dirs), "a.txt").is_empty() && terminal.text().contains("as archived")
     });
-    terminal.type_keys(b"q");
-    std::fs::write(copy.expect("the extracted copy"), EDITED).unwrap();
-    terminal.wait_for("the change is noticed", "~1");
-    jar
+    (jar, terminal)
 }
 
 /// Where spyc extracts what it reads from an archive.
@@ -55,14 +68,31 @@ fn files_named(dir: &Path, name: &str) -> Vec<PathBuf> {
 
 /// Whether the change is still anywhere spyc keeps an archive's files.
 fn kept(dirs: &Dirs) -> bool {
+    kept_as(dirs, EDITED)
+}
+
+/// The same for `a.txt` saved as `text`.
+fn kept_as(dirs: &Dirs, text: &str) -> bool {
     files_named(&archives(dirs), "a.txt")
         .iter()
-        .any(|f| std::fs::read_to_string(f).is_ok_and(|t| t == EDITED))
+        .any(|f| std::fs::read_to_string(f).is_ok_and(|t| t == text))
 }
 
 /// `spyc shutdown` with `args`, `answer` typed at its question: whether it
 /// succeeded, and what it said.
 fn shutdown(dirs: &Dirs, args: &[&str], answer: &str) -> (bool, String) {
+    shutdown_while(dirs, args, answer, || {})
+}
+
+/// [`shutdown`], with `meanwhile` done once it has asked, its question still
+/// unanswered.
+fn shutdown_while(
+    dirs: &Dirs,
+    args: &[&str],
+    answer: &str,
+    meanwhile: impl FnOnce(),
+) -> (bool, String) {
+    use std::io::Read;
     let mut child = Command::new(env!("CARGO_BIN_EXE_spyc"))
         .arg("shutdown")
         .args(args)
@@ -75,13 +105,21 @@ fn shutdown(dirs: &Dirs, args: &[&str], answer: &str) -> (bool, String) {
         .fork_spawn()
         .unwrap();
     let mut stdin = child.stdin.take().unwrap();
+    let mut stderr = child.stderr.take().unwrap();
+    let mut asked = Vec::new();
+    let mut byte = [0];
+    while !asked.ends_with(b"[y/N] ") && stderr.read(&mut byte).unwrap() > 0 {
+        asked.push(byte[0]);
+    }
+    meanwhile();
     stdin.write_all(answer.as_bytes()).unwrap();
     drop(stdin);
+    stderr.read_to_end(&mut asked).unwrap();
     let out = child.wait_with_output().unwrap();
     let said = format!(
         "{}{}",
         String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
+        String::from_utf8_lossy(&asked)
     );
     (out.status.success(), said)
 }
@@ -109,6 +147,53 @@ fn a_shutdown_names_the_archives_whose_changes_it_drops() {
     );
     assert!(!kept(&dirs), "the changes let go are still kept");
     assert!(archive.exists(), "the archive itself went");
+}
+
+/// A yes lets go what the question named: the member saved once more while it
+/// waited is kept, and the terminal says so.
+#[test]
+fn a_change_saved_while_a_shutdown_asks_is_kept() {
+    const LATER: &str = "saved while the question waited\n";
+    let dirs = Dirs::new();
+    let _jar = with_an_unwritten_change(&dirs);
+    let (ok, said) = shutdown_while(&dirs, &[NAME], "y\n", || {
+        std::fs::write(extracted(&dirs), LATER).unwrap();
+    });
+    assert!(ok, "{said}");
+    assert!(
+        kept_as(&dirs, LATER),
+        "the later change was dropped: {said}"
+    );
+    assert!(said.contains("is kept"), "it says it dropped it: {said}");
+}
+
+/// `e` stops spyc's loop until the editor exits. A spyc ended meanwhile knows
+/// nothing of what the editor saved: the next one keeps it and says so.
+#[test]
+fn a_save_in_an_open_editor_is_kept_and_named_after_its_spyc_ends() {
+    let dirs = Dirs::new();
+    let script = dirs.home.join("editor");
+    // Open until the test's directory goes.
+    std::fs::write(
+        &script,
+        format!("printf '{}\\n' > \"$1\"\n: > \"$0.open\"\nwhile [ -e \"$0.open\" ]; do sleep 0.1; done\n", EDITED.trim_end()),
+    )
+    .unwrap();
+    let editor = PathBuf::from(format!("/bin/sh {}", script.display()));
+    let (jar, terminal) = with_the_member_shown(&dirs, &[("EDITOR", &editor)]);
+    terminal.type_keys(b"q");
+    terminal.type_keys(b"e");
+    eventually("the editor has saved and is open", || {
+        dirs.home.join("editor.open").exists()
+    });
+    let spyc = spyc_of(&jar);
+    send_signal(spyc, rustix::process::Signal::TERM);
+    eventually("the session's spyc is gone", || !runs(spyc));
+    let next = session(&dirs, OTHER);
+    let terminal = Terminal::attach(&next, (30, 200), PLAIN);
+    terminal.wait_for("the next session drawn", OTHER);
+    assert!(kept(&dirs), "the next spyc kept nothing of the save");
+    terminal.wait_for("it says so", "unwritten changes");
 }
 
 /// A spyc killed, or ended by a terminate signal, can ask nobody: the next

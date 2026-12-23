@@ -5,6 +5,8 @@ use super::*;
 use crate::handover_fault::Point;
 
 const CHANGED: &str = "# changed by an agent\n";
+/// What is saved over a member after a question named its archive.
+const LATER: &str = "// saved after the question\n";
 
 /// A named session's app with `pkg.zip` mounted, extracted where spyc extracts
 /// under its state root, its `README.md` read. `check` gets the extracted
@@ -32,15 +34,80 @@ fn with_extracted(check: impl FnOnce(&mut App, &Path, &Path)) {
 
 /// How many files under `dir` hold the change.
 fn copies_changed(dir: &Path) -> usize {
+    copies_of(dir, CHANGED)
+}
+
+/// How many files under `dir` hold `text`.
+fn copies_of(dir: &Path, text: &str) -> usize {
     let mut found = 0;
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         if entry.file_type().is_ok_and(|t| t.is_dir()) {
-            found += copies_changed(&entry.path());
-        } else if std::fs::read_to_string(entry.path()).is_ok_and(|t| t == CHANGED) {
+            found += copies_of(&entry.path(), text);
+        } else if std::fs::read_to_string(entry.path()).is_ok_and(|t| t == text) {
             found += 1;
         }
     }
     found
+}
+
+/// The names in `dir`.
+fn names(dir: &Path) -> Vec<String> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect()
+}
+
+/// Extract `src/main.rs`, a second member of the archive mounted, as reading
+/// it does: its extracted copy.
+fn second_member(app: &mut App) -> PathBuf {
+    use crate::app::archive_ops::MaterializeThen;
+    use crate::app::file_ops::PagerDest;
+    let archive = (app.state.mounts.iter().next().unwrap())
+        .archive()
+        .to_path_buf();
+    let at = archive.join("src/main.rs");
+    let then = MaterializeThen::OpenPager(PagerDest::Overlay { scroll: None });
+    let fx = app.open_member(&at, then);
+    settle(app, fx);
+    // Closed again, or it takes the key a question waits for.
+    press(app, 'q');
+    assert!(app.view.project().pager.is_none(), "premise: it closed");
+    let copy = app.state.mounts.get(&archive).unwrap().bytes_at(&at);
+    let copy = copy.expect("a member");
+    assert!(copy.exists(), "premise: the member was extracted");
+    copy
+}
+
+fn press(app: &mut App, key: char) {
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    app.handle_input(Event::Key(KeyEvent::new(
+        KeyCode::Char(key),
+        KeyModifiers::NONE,
+    )))
+    .unwrap();
+}
+
+/// The question on the screen is answered yes.
+fn yes(app: &mut App) {
+    let asking = |app: &App| matches!(app.state.mode, crate::app::Mode::Prompting(_));
+    assert!(asking(app), "premise: a question waits");
+    press(app, 'y');
+    assert!(!asking(app), "premise: it was answered");
+}
+
+/// This spyc has gone: what it left under the state root is a dead process's.
+/// Its editors' folders are found there, as extracted files are.
+fn it_has_gone(archives: &Path) {
+    let own = std::process::id().to_string();
+    for dir in [archives.to_path_buf(), archives.with_file_name("edits")] {
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if let Some(rest) = name.strip_prefix(&own) {
+                std::fs::rename(entry.path(), dir.join(format!("4194304{rest}"))).unwrap();
+            }
+        }
+    }
 }
 
 /// The list of changes in the one folder of kept changes, which has the
@@ -103,12 +170,10 @@ fn a_change_saved_after_a_quit_was_let_through_is_kept() {
 /// The changes a yes let go are dropped, with every other extracted file.
 #[test]
 fn the_changes_a_yes_let_go_are_dropped() {
-    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
-    let yes = || Event::Key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
     with_extracted(|app, copy, archives| {
         std::fs::write(copy, CHANGED).unwrap();
         app.detach();
-        app.handle_input(yes()).unwrap();
+        yes(app);
         assert!(app.runtime.handover_state.asked, "premise: a yes detaches");
         let_the_jars_go(app);
         assert_eq!(copies_changed(archives), 0);
@@ -117,7 +182,7 @@ fn the_changes_a_yes_let_go_are_dropped() {
     with_extracted(|app, copy, archives| {
         std::fs::write(copy, CHANGED).unwrap();
         app.quit_command();
-        app.handle_input(yes()).unwrap();
+        yes(app);
         assert!(app.state.should_quit, "premise: a yes quits");
         app.run_teardown();
         assert_eq!(copies_changed(archives), 0);
@@ -134,14 +199,7 @@ fn a_change_unwritten_when_the_terminal_is_lost_outlives_the_next_start() {
         app.end_loop(&Err(crate::app::proc::lost_on_write(anyhow::anyhow!(
             "gone"
         ))));
-        // That spyc has gone: its files are now a dead process's.
-        let own = std::process::id().to_string();
-        for entry in std::fs::read_dir(archives).unwrap().flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if let Some(rest) = name.strip_prefix(&own) {
-                std::fs::rename(entry.path(), archives.join(format!("4194304{rest}"))).unwrap();
-            }
-        }
+        it_has_gone(archives);
         crate::app::archive::sweep_orphan_staging();
         assert_eq!(copies_changed(archives), 1, "the next start deleted it");
         assert!(kept_with(archives).contains("changed README.md\n"));
@@ -175,4 +233,268 @@ fn a_shutdown_drops_only_the_archives_it_names() {
             assert_eq!(copies_changed(archives), left, "named: {named}");
         });
     }
+}
+
+// ── a yes lets go what its question showed ───────────────────────────────────
+
+/// A way out that asks: its name, what asks, what a yes does, and how spyc
+/// then ends.
+type WayOut = (&'static str, fn(&mut App), fn(&mut App), fn(&mut App));
+
+/// `Q` once more, inside its window however slow the test runs.
+fn press_again(app: &mut App) {
+    app.state.quit_pending = Some(std::time::Instant::now());
+    app.request_quit();
+}
+
+const WAYS_OUT: &[WayOut] = &[
+    (":q", App::quit_command, yes, App::run_teardown),
+    ("Q", App::request_quit, press_again, App::run_teardown),
+    ("^d", |app| app.detach(), yes, let_the_jars_go),
+];
+
+/// The person said yes to what the question named: a change to the same
+/// archive saved while it waited, to another member or once more to the same
+/// one, isn't among it.
+#[test]
+fn a_change_saved_while_the_question_waits_is_kept() {
+    for (way, asks, agrees, ends) in WAYS_OUT {
+        for same_member in [false, true] {
+            with_extracted(|app, copy, archives| {
+                let other = second_member(app);
+                std::fs::write(copy, CHANGED).unwrap();
+                asks(app);
+                std::fs::write(if same_member { copy } else { &other }, LATER).unwrap();
+                agrees(app);
+                ends(app);
+                assert_eq!(
+                    copies_of(archives, LATER),
+                    1,
+                    "{way} dropped a change nobody was asked about (same member: {same_member})"
+                );
+            });
+        }
+    }
+}
+
+/// The same for one saved after the yes, while `^d`'s session jar starts.
+#[test]
+fn a_change_saved_after_a_yes_is_kept() {
+    with_extracted(|app, copy, archives| {
+        let other = second_member(app);
+        std::fs::write(copy, CHANGED).unwrap();
+        app.detach();
+        yes(app);
+        assert!(app.runtime.handover_state.asked, "premise: a yes detaches");
+        std::fs::write(&other, LATER).unwrap();
+        let_the_jars_go(app);
+        assert_eq!(copies_of(archives, LATER), 1, "the change was dropped");
+        let list = kept_with(archives);
+        assert!(list.contains("changed src/main.rs\n"), "{list}");
+    });
+}
+
+/// A change saved just as spyc ends, which its watch hasn't named yet, is
+/// found all the same.
+#[test]
+fn a_change_the_watch_has_not_named_yet_is_kept() {
+    use crate::app::archive::StagingWatch;
+    with_extracted(|app, copy, archives| {
+        let (wake, _woken) = std::sync::mpsc::channel();
+        // It watches another folder, so it never names this one's change.
+        let elsewhere = archives.with_file_name("elsewhere");
+        let watch = StagingWatch::start(&elsewhere, wake).expect("a watch");
+        let archive = (app.state.mounts.iter().next().unwrap()).archive();
+        let archive = archive.to_path_buf();
+        app.runtime.staging_watches.insert(archive, watch);
+        app.quit_command();
+        assert!(app.state.should_quit, "premise: it quits at once");
+        std::fs::write(copy, CHANGED).unwrap();
+        app.run_teardown();
+        assert_eq!(copies_changed(archives), 1, "the change was dropped");
+    });
+}
+
+// ── an editor open as its spyc dies ──────────────────────────────────────────
+
+/// `e` stops the loop until the editor exits, so spyc has heard nothing of
+/// what the editor saved when its terminal closes or it is killed. The next
+/// start keeps the save and says so, once.
+#[test]
+fn a_save_in_an_editor_still_open_as_spyc_dies_outlives_the_next_start() {
+    with_extracted(|app, copy, archives| {
+        let handed = app.editor_file(copy).expect("a file for the editor");
+        std::fs::write(&handed, CHANGED).unwrap();
+        it_has_gone(archives);
+        crate::app::archive::sweep_orphan_staging();
+        assert_eq!(copies_changed(archives), 1, "the next start keeps no copy");
+        let list = kept_with(archives);
+        assert!(list.contains("/pkg.zip\n"), "{list}");
+        assert!(list.contains("changed README.md\n"), "{list}");
+        app.say_kept_archives();
+        let said = app.flash_text().unwrap_or_default();
+        assert!(said.starts_with("unwritten changes to pkg.zip"), "{said}");
+        crate::app::archive::sweep_orphan_staging();
+        kept_with(archives);
+    });
+}
+
+/// An editor that saved nothing, or only what spyc then took back, leaves
+/// nothing of its own to keep.
+#[test]
+fn an_editor_with_nothing_unsaid_as_spyc_dies_leaves_nothing_more_to_keep() {
+    with_extracted(|app, copy, archives| {
+        let handed = app.editor_file(copy).expect("a file for the editor");
+        // Saved with no change.
+        let same = std::fs::read(&handed).unwrap();
+        std::fs::write(&handed, same).unwrap();
+        it_has_gone(archives);
+        crate::app::archive::sweep_orphan_staging();
+        assert_eq!(names(archives), [] as [String; 0], "nothing was changed");
+    });
+    with_extracted(|app, copy, archives| {
+        let handed = app.editor_file(copy).expect("a file for the editor");
+        std::fs::write(&handed, CHANGED).unwrap();
+        assert!(app.settle_archive_edits(), "premise: the save is noticed");
+        app.settle_unwritten_notes();
+        it_has_gone(archives);
+        crate::app::archive::sweep_orphan_staging();
+        // One folder, with the one change.
+        kept_with(archives);
+    });
+}
+
+/// An agent's change to one member and a save in the open editor of another
+/// are one archive's, kept in two folders: the save where the archive has it.
+#[test]
+fn an_agents_change_and_an_open_editors_save_are_both_kept() {
+    with_extracted(|app, copy, archives| {
+        let other = second_member(app);
+        let handed = app.editor_file(&other).expect("a file for the editor");
+        std::fs::write(copy, CHANGED).unwrap();
+        app.settle_archive_edits();
+        app.settle_unwritten_notes();
+        std::fs::write(&handed, LATER).unwrap();
+        it_has_gone(archives);
+        crate::app::archive::sweep_orphan_staging();
+        let kept = names(archives);
+        assert_eq!(kept.len(), 2, "{kept:?}");
+        assert_eq!(copies_changed(archives), 1, "the agent's change went");
+        let save = |folder: &String| archives.join(folder).join("files/src/main.rs");
+        assert!(
+            (kept.iter()).any(|f| std::fs::read_to_string(save(f)).is_ok_and(|t| t == LATER)),
+            "the save isn't where the archive has it: {kept:?}"
+        );
+        app.say_kept_archives();
+        let said = app.flash_text().unwrap_or_default();
+        assert!(said.starts_with("unwritten changes to pkg.zip"), "{said}");
+    });
+}
+
+// ── the list of an archive's unwritten changes ───────────────────────────────
+
+/// `dir`, which nothing can be written in until this drops.
+struct Unwritable(PathBuf);
+
+impl Unwritable {
+    fn new(dir: &Path) -> Self {
+        Self::set(dir, 0o500);
+        Self(dir.to_path_buf())
+    }
+
+    fn set(dir: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+}
+
+impl Drop for Unwritable {
+    fn drop(&mut self) {
+        Self::set(&self.0, 0o700);
+    }
+}
+
+/// The lists beside the extracted files.
+fn lists(archives: &Path) -> usize {
+    let mut names = names(archives);
+    names.retain(|n| n.ends_with(".changed"));
+    names.len()
+}
+
+/// A list that couldn't be written is said, and written once it can be: with
+/// no list, the start after a kill deletes the change.
+#[test]
+fn a_list_that_could_not_be_written_is_said_and_tried_again() {
+    with_extracted(|app, copy, archives| {
+        std::fs::write(copy, CHANGED).unwrap();
+        assert!(app.settle_archive_edits(), "premise: the change is noticed");
+        let unwritable = Unwritable::new(archives);
+        app.settle_unwritten_notes();
+        assert_eq!(lists(archives), 0, "premise: nothing can be written there");
+        let said = app.flash_text().unwrap_or_default().to_string();
+        assert!(said.contains("pkg.zip"), "nothing says so: {said:?}");
+        app.state.flash_info("something else");
+        app.settle_unwritten_notes();
+        assert_eq!(
+            app.flash_text(),
+            Some("something else"),
+            "said at each look"
+        );
+        drop(unwritable);
+        app.settle_unwritten_notes();
+        assert_eq!(lists(archives), 1, "the list was never written");
+    });
+}
+
+/// An archive with nothing unwritten any more has no list, which would have
+/// the next start say it has.
+#[test]
+fn the_list_goes_once_nothing_is_unwritten() {
+    with_extracted(|app, copy, archives| {
+        std::fs::write(copy, CHANGED).unwrap();
+        app.settle_archive_edits();
+        app.settle_unwritten_notes();
+        assert_eq!(lists(archives), 1, "premise: a list was written");
+        let _ = app.cmd_archive("discard");
+        app.settle_unwritten_notes();
+        assert_eq!(lists(archives), 0, "the list outlived the change");
+    });
+}
+
+/// A `^d` answered yes that then can't go ahead: spyc stays, and the yes with
+/// it. A loop that later ends with nobody asked keeps the changes.
+#[test]
+fn a_yes_to_a_detach_that_stays_lets_nothing_go_later() {
+    with_extracted(|app, copy, archives| {
+        std::fs::write(copy, CHANGED).unwrap();
+        // The session can't be saved: a file is where its folder goes.
+        std::fs::write(archives.with_file_name("sessions"), "").unwrap();
+        app.detach();
+        yes(app);
+        app.prepare_handover();
+        assert!(!app.runtime.handover_state.held(), "premise: spyc stays");
+        app.run_teardown();
+        assert_eq!(copies_changed(archives), 1, "a stale yes dropped it");
+    });
+}
+
+/// Extracted files that can't be moved to a folder of their own stay, their
+/// list beside them, for the next start to try again.
+#[test]
+fn a_tree_that_can_not_be_moved_stays_for_the_next_start() {
+    with_extracted(|app, copy, archives| {
+        app.quit_command();
+        assert!(app.state.should_quit, "premise: it quits at once");
+        std::fs::write(copy, CHANGED).unwrap();
+        app.settle_archive_edits();
+        app.settle_unwritten_notes();
+        {
+            let _unwritable = Unwritable::new(archives);
+            app.run_teardown();
+        }
+        assert_eq!(copies_changed(archives), 1, "the change was deleted");
+        it_has_gone(archives);
+        crate::app::archive::sweep_orphan_staging();
+        assert!(kept_with(archives).contains("changed README.md\n"));
+    });
 }
