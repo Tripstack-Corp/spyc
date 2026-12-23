@@ -276,3 +276,36 @@ fn a_link_given_again_to_a_starting_tab_outlives_another_spycs_sweep() {
         );
     });
 }
+
+/// #2329: a tab's jar can take longer to start than a sweep waits, as one a
+/// loaded Mac scans first does, and another spyc starting then removes the
+/// link as a gone tab's. It is made again as the start lands.
+#[test]
+fn a_link_is_made_young_again_when_its_tabs_start_lands() {
+    use super::jar_start::{eventually, gated_jar, land};
+    let dir = short_dir();
+    let agents = private_tmp();
+    let (agent, _l) = agent_in(&agents);
+    crate::state::with_state_root(dir.path(), || {
+        let (mut app, links) = linking_app(dir.path(), &agent);
+        app.runtime.jar_place.as_mut().unwrap().binary = gated_jar(dir.path());
+        assert!(app.open_pane_tab_in("cat", dir.path()));
+        eventually("the jar began", || dir.path().join("began").exists());
+        let link = ssh_agent::tab_link(&links, &active_id(&mut app));
+        made_long_ago(&link);
+        let (mut other, _) = linking_app(dir.path(), &agent);
+        look(&mut other);
+        assert!(
+            link.symlink_metadata().is_err(),
+            "premise: the sweep takes a link its tab's start has outlasted"
+        );
+        std::fs::write(dir.path().join("go"), "").unwrap();
+        land(&mut app);
+        assert_eq!(
+            ssh_agent::pointed_at(&link),
+            Some(ssh_agent::checked(&agent).unwrap()),
+            "the tab started, and its link is still gone"
+        );
+        app.close_active_tab_now();
+    });
+}

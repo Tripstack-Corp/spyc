@@ -411,6 +411,80 @@ mod tests {
         assert_eq!(left, ["pane-1"], "temporary names left behind");
     }
 
+    /// Give `link` itself the times of one made long ago.
+    fn made_long_ago(link: &Path) {
+        let then = rustix::fs::Timespec {
+            tv_sec: 1_000_000_000,
+            tv_nsec: 0,
+        };
+        rustix::fs::utimensat(
+            rustix::fs::CWD,
+            link,
+            &rustix::fs::Timestamps {
+                last_access: then,
+                last_modification: then,
+            },
+            rustix::fs::AtFlags::SYMLINK_NOFOLLOW,
+        )
+        .unwrap();
+    }
+
+    /// #2329: a link made and never moved into place, its maker killed in
+    /// between, is swept once it's old. One whose maker still runs is kept,
+    /// as is one just made.
+    #[test]
+    fn a_left_temporary_link_of_a_dead_process_is_swept() {
+        /// Above every pid macOS and Linux give.
+        const NO_PROCESS: i32 = 99_999_999;
+        let links = private_dir();
+        let dir = links.path().join("ssh-agents");
+        prepare(&dir).unwrap();
+        let make = |name: String, old: bool| {
+            let link = dir.join(name);
+            std::os::unix::fs::symlink("/nowhere", &link).unwrap();
+            if old {
+                made_long_ago(&link);
+            }
+            link
+        };
+        let left = make(format!(".pane-1.{NO_PROCESS}.0"), true);
+        let left_session = make(format!(".WORK.session.{NO_PROCESS}.7"), true);
+        let kept = [
+            make(format!(".pane-1.{}.0", std::process::id()), true),
+            make(format!(".pane-2.{NO_PROCESS}.1"), false),
+            make(".not-one-of-ours".to_string(), true),
+        ];
+        let mut removed = remove_gone(&dir, std::time::Duration::from_secs(30), |_| false);
+        removed.sort();
+        let mut want = vec![left, left_session];
+        want.sort();
+        assert_eq!(removed, want);
+        for link in kept {
+            assert!(link.symlink_metadata().is_ok(), "{} gone", link.display());
+        }
+    }
+
+    /// #2329: a tab given its link again while a sweep asks after its jar
+    /// keeps the new one.
+    #[test]
+    fn a_link_made_again_during_a_sweep_is_kept() {
+        let agents = private_dir();
+        let agent = agents.path().join("a.sock");
+        let _l = std::os::unix::net::UnixListener::bind(&agent).unwrap();
+        let agent = checked(&agent).unwrap();
+        let links = private_dir();
+        let dir = links.path().join("ssh-agents");
+        let link = tab_link(&dir, "pane-1");
+        point(&link, &agent).unwrap();
+        made_long_ago(&link);
+        let removed = remove_gone(&dir, std::time::Duration::from_secs(30), |_| {
+            point(&link, &agent).unwrap();
+            true
+        });
+        assert!(removed.is_empty(), "removed {removed:?}");
+        assert_eq!(pointed_at(&link), Some(agent));
+    }
+
     #[test]
     fn a_links_directory_others_can_read_is_refused() {
         let base = private_dir();
