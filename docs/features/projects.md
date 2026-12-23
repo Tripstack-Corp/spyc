@@ -244,9 +244,12 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   (below), and so does a resume flag it can't tell from another option's value
   (`claude --new-option -c "fix it"`), known conversation or not. While its
   program still runs in its jar the tab is taken back. A claude or agy tab
-  whose conversation spyc knows is started again with its prompt, which is sent
-  again as the conversation comes back, and a command of your own that you told
-  spyc is an agent is started again as you wrote it.
+  whose conversation spyc knows goes back to it without the prompt, which the
+  conversation has, and so does `^a R`; it is saved without it from then on.
+  Where spyc can't leave the prompt out (`claude -p`, a prompt read from a
+  file, an option spyc doesn't know with a word after it) the tab is held. A
+  command of your own that you told spyc is an agent is started again as you
+  wrote it.
 - **Running sessions** — a session another spyc is still writing is
   marked `running` in the picker, and so is one `^d` or `:upgrade` is
   handing to the spyc in its own jar, from the moment it is saved for that

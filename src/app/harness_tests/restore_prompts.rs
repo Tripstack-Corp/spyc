@@ -557,3 +557,81 @@ fn learn_its_home(app: &mut App) {
         tabs(app).active_info().codex_home.is_some()
     });
 }
+
+/// A tab whose conversation spyc knows goes back to it without the prompt the
+/// conversation began with, however often it is restored or restarted.
+#[test]
+fn a_tab_whose_conversation_is_known_is_resumed_without_its_prompt() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let program = fake_agent(&dir, "claude").display().to_string();
+        let home = dir.join("claude-home");
+        super::claude_home::conversation(&home, &dir, OTHER, "hello", false);
+        let command = format!("{program} --model opus \"fix the tests\"");
+        let mut saved = agent_tab(&dir, "claude", &command);
+        saved.claude_home = Some(home);
+        saved.agent_session_id = Some(OTHER.into());
+        let resumed = |app: &mut App, what: &str| {
+            assert_eq!(agent_argv(&dir, "claude"), ["--model", "opus"], "{what}");
+            std::fs::remove_file(dir.join("claude.argv")).unwrap();
+            assert!(
+                tabs(app).tabs()[0].info.pending_resume_send.is_some(),
+                "{what}: nothing goes back to the conversation"
+            );
+        };
+        for what in ["a restore", "the next"] {
+            let mut app = App::test_app(dir.clone());
+            app.restore_session(&session_of(&[saved.clone()]));
+            resumed(&mut app, what);
+            assert_eq!(app.flash_text(), Some("session restored"));
+            app.restart_tab_now(0);
+            resumed(&mut app, "`^a R`");
+            saved = saved_at(&mut app, 0);
+            assert_eq!(saved.agent_session_id.as_deref(), Some(OTHER));
+        }
+    });
+}
+
+/// Agy too, which is given its conversation by an option.
+#[test]
+fn an_agy_tab_whose_conversation_is_known_is_resumed_without_its_prompt() {
+    let tmp = tempfile::tempdir().unwrap();
+    let agy = tmp.path().join("agy-home");
+    crate::state::sessions::with_agy_home(&agy, || {
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let dir = std::fs::canonicalize(tmp.path()).unwrap();
+            let transcript = crate::state::sessions::agy_transcript_path(&agy, OTHER);
+            std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+            std::fs::write(&transcript, "{}\n").unwrap();
+            let program = fake_agent(&dir, "agy").display().to_string();
+            let mut saved = agent_tab(&dir, "agy", &format!("{program} \"fix the tests\""));
+            saved.agent_session_id = Some(OTHER.into());
+            let mut app = App::test_app(dir.clone());
+            app.restore_session(&session_of(&[saved]));
+            assert_eq!(agent_argv(&dir, "agy"), ["--conversation", OTHER]);
+        });
+    });
+}
+
+/// A command that runs claude once has no prompt to leave out: the tab is held,
+/// though its conversation is known, and `^a R` starts it as saved.
+#[test]
+fn a_tab_whose_prompt_spyc_cant_leave_out_is_held() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let program = fake_agent(&dir, "claude").display().to_string();
+        let home = dir.join("claude-home");
+        super::claude_home::conversation(&home, &dir, OTHER, "hello", false);
+        let mut saved = agent_tab(&dir, "claude", &format!("{program} -p hi"));
+        saved.claude_home = Some(home);
+        saved.agent_session_id = Some(OTHER.into());
+        let mut app = App::test_app(dir.clone());
+        app.restore_session(&session_of(&[saved]));
+        assert!(unstarted(&mut app, 0), "the tab was started");
+        super::jar_start::shows(&mut app, "knows its conversation");
+        app.restart_tab_now(0);
+        assert_eq!(agent_argv(&dir, "claude"), ["-p", "hi"]);
+    });
+}

@@ -328,7 +328,9 @@ conversation started inside a shell isn't the shell's to resume.
 
 A claude, agy or zot tab whose command gives it a prompt or runs it once, with
 no conversation spyc knows to be its own, isn't started: `^a R` starts it
-([restoring a session](features/projects.md)).
+([restoring a session](features/projects.md)). A claude or agy tab that goes
+back to its own conversation, by a restore or `^a R`, is started without the
+prompt its command gave.
 
 Codex's launch home is captured after the pane shell loads its rc, including
 inherited and runtime `:setenv` values. Explicit per-pane home overrides are

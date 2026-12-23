@@ -43,6 +43,13 @@ const UNREAD: &str = "spyc: this tab's agent wasn't started. spyc can't tell the
                       as it was.\n\n\
                       ^a R starts it as saved, which sends any prompt again.\n";
 
+/// What a tab says whose conversation is known, and whose prompt spyc can't
+/// leave out of its command.
+const UNPARTED: &str = "spyc: this tab's agent wasn't started. spyc knows its conversation,\n\
+                        but its command may give the agent a prompt that spyc can't leave\n\
+                        out, or run it once.\n\n\
+                        ^a R starts it as saved, which sends any prompt again.\n";
+
 impl App {
     /// How `tab` comes back, `plan` its agent's, in a copy when `copy_of`.
     pub(super) fn comes_back(
@@ -140,10 +147,13 @@ impl App {
     pub(super) fn open_unstarted_for_its_prompt(
         &mut self,
         tab: &SavedTab,
+        plan: &RestorePlan,
         cwd: &std::path::Path,
     ) -> bool {
         let why = if crate::agent::resume::resume_is_unclear(tab) {
             UNREAD
+        } else if crate::agent::resume::resumes_its_own(tab, plan) {
+            UNPARTED
         } else {
             UNSTARTED
         };
