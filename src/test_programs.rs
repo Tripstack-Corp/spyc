@@ -407,9 +407,9 @@ pub fn answers_pokes_at(pokes: &Path, starts: &Path) -> String {
 /// draws: a tab looks at its foreground only after output. Bash runs the
 /// loop itself rather than replacing itself with `sleep`, which would rename
 /// the process. It traps `^C` and waits for its `sleep` with `wait`, which a
-/// trapped signal ends at once: bash 3.2, waiting for a `sleep` in the
-/// foreground, forgets a `^C` when that `sleep` ends normally, as one does
-/// that the `^C` came too early or too late to end (#1995).
+/// trapped signal ends at once; a `sleep` in the foreground holds the trap
+/// back until it ends. Three macOS CI runs lost a `^C` with a foreground
+/// `sleep`; why isn't shown (#1995).
 pub fn dots_until_interrupted(agent: &Path) -> String {
     format!(
         "{} -c '{}'\r",

@@ -191,10 +191,10 @@ fn the_catalog_names_every_program() {
 }
 
 /// A stand-in agent takes the `^C` a test types at it, whatever its
-/// `sleep` does (#1995). A `^C` that lands as bash starts its `sleep`
-/// leaves the `sleep` running, and bash 3.2 (macOS's) forgets a `^C` when
-/// the `sleep` it waited for ends normally. Here the `sleep` runs on until
-/// the test lets it go and the shell alone is signalled, once it waits.
+/// `sleep` does (#1995): bash holds a trap back until a `sleep` in the
+/// foreground ends. Here the `sleep` runs on until the test lets it go and
+/// the shell alone is signalled, once it waits. Three macOS CI runs lost a
+/// `^C` with a foreground `sleep`; why isn't shown.
 #[test]
 fn a_stand_in_takes_an_interrupt_its_sleep_outlives() {
     let dir = tempfile::tempdir().expect("tempdir");
