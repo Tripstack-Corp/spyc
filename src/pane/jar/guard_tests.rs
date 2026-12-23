@@ -846,7 +846,7 @@ fn every_timer_in_the_jar_is_classified_by_what_running_out_costs() {
         Command, DebugStretch, Ending, Floor, Keep, Limit, Parked, Peer, Poll, Served, Start,
         TestWait, Unbounded,
     };
-    const TIMERS: [(&str, Kind); 55] = [
+    const TIMERS: [(&str, Kind); 56] = [
         ("ATTACH_WAIT", Command),
         ("ATTACH_PING", Poll),
         ("SIZE_POLL", Poll),
@@ -895,6 +895,7 @@ fn every_timer_in_the_jar_is_classified_by_what_running_out_costs() {
         ("SOCKET_RETRY", Poll),
         ("GAP_POLL", Poll),
         ("STOPPED_POLL", Poll),
+        ("LOOK", Poll),
         ("PARKED_AT_MOST", Limit),
         ("UPGRADE_AT_MOST", Limit),
         ("STRETCHED", DebugStretch),
