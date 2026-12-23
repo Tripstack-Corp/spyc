@@ -2378,6 +2378,19 @@ setting alike: nothing decides what a build does by its version
   runs its validator while the acceptor runs, and the validator, gone once
   it answers, can hold a connection taken in that moment until then.
   `a_program_never_starts_while_its_jar_takes_a_connection` holds it.
+<!-- SPYC-TRAP: new-owner-caught-up -->
+- **A client that asks for output from the newest byte says it is caught up**
+  (issue #2521). While an owner is connected, a jar reads its program's
+  terminal only until that owner is a window behind (R11), counted from what
+  was last acknowledged. A new owner inherits that count, and a `replay`
+  doesn't move it. One that replays from the newest byte is sent nothing, so
+  it would acknowledge nothing: where the program had printed past the window
+  since the last owner, the jar never read again. `spyc attach` stayed blank,
+  a discard said the program didn't end, and a restart waited on its exit for
+  good. So each such client sends an `ack` of where it asked from right after
+  its `replay`; the jar takes one past its newest byte as that byte. A tab
+  taken back replays from its snapshot, and acknowledges what comes.
+
 <!-- SPYC-TRAP: jar-wake-takes-the-lock -->
 - **A jar's wake takes its waiters' lock** (review finding B9). Each of a
   jar's waiting threads looks at what it waits for under a condition's lock
