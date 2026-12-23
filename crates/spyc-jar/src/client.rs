@@ -879,6 +879,7 @@ mod tests {
     /// [`next`], a read that outlasts `guard` failing the test, which names
     /// [`NEXT`]: only the end of the connection reads as the end.
     fn next_within(jar: &mut UnixStream, guard: Duration) -> Option<Msg> {
+        let mut patience = crate::patience::Patience::guarded(NEXT, guard);
         // macOS refuses a timeout on a socket whose peer has closed, whose
         // reads then don't wait.
         let _ = jar.set_read_timeout(Some(guard));
@@ -892,7 +893,8 @@ mod tests {
                     io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
                 ) =>
             {
-                panic!("hang guard, not a verdict: still waiting for {NEXT} after {guard:?}")
+                patience.tick(String::new);
+                panic!("the read of {NEXT} timed out before its guard, {guard:?}")
             }
             Err(e) => panic!("the jar's read of {NEXT}: {e}"),
         }
