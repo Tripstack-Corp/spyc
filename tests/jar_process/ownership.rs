@@ -267,7 +267,7 @@ fn a_lookup_whose_question_trickles_past_its_deadline_is_closed() {
 #[test]
 fn a_lookup_is_closed_though_its_hello_trickles() {
     let jar = Jar::start(&[], &["/bin/cat"]);
-    let raw = UnixStream::connect(&jar.socket).expect("connect");
+    let raw = raw::connected(&jar.socket);
     raw.set_read_timeout(Some(SETTLE_GUARD)).expect("timeout");
     trickled(&raw, &LOOKUP_HELLO, Duration::from_secs(1));
     let answer = proto::read_msg(&mut &raw);

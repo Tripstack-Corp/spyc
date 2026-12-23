@@ -816,7 +816,7 @@ mod tests {
     fn a_refusing_socket_beside_a_held_lock_is_waited_for_until_a_ctrl_c() {
         let (state, _dir, sessions) = private_sessions();
         let socket = sessions.join("REFUSING.sock");
-        drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
+        crate::pane::jar::test_dir::dead_socket(&socket);
         let _lock = super::super::super::client_rule_tests::HeldLock::of(&socket);
         let waiting = LinkWait::start(state.path(), &socket);
         std::thread::sleep(PAST_ONE_LINK_WAIT);
@@ -956,7 +956,7 @@ mod tests {
     fn a_stopped_session_jar_killed_mid_wait_ends_the_wait() {
         let (state, _dir, sessions) = private_sessions();
         let socket = sessions.join("KILLED.sock");
-        drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
+        crate::pane::jar::test_dir::dead_socket(&socket);
         let lock = super::super::super::client_rule_tests::HeldLock::of(&socket);
         let waiting = LinkWait::start(state.path(), &socket);
         crate::patience::until("the wait's notice", Duration::from_millis(50), || {

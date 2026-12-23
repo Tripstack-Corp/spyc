@@ -22,7 +22,7 @@ fn place_in(dir: &Path) -> Place {
 /// A socket at `path` whose jar is gone: its file left behind, its lock
 /// free.
 fn stale_socket(path: &Path) {
-    drop(std::os::unix::net::UnixListener::bind(path).unwrap());
+    super::super::test_dir::dead_socket(path);
     std::fs::write(spyc_jar::lock::path(path), b"").unwrap();
     assert_eq!(socket_state(path), SocketState::Stale, "premise");
 }

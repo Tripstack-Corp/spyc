@@ -43,7 +43,7 @@ fn last_frames() -> (Vec<u8>, Snapshot, (String, String)) {
 /// An owner's connection made by hand, so the test can shut one side of
 /// it: welcomed, and streaming from the start of the log.
 fn raw_owner(socket: &std::path::Path) -> UnixStream {
-    let mut s = UnixStream::connect(socket).expect("connect");
+    let mut s = raw::connected(socket);
     s.set_read_timeout(Some(SETTLE_GUARD)).expect("timeout");
     let hello = Msg::Hello {
         version: spyc_jar::proto::VERSION,

@@ -915,19 +915,11 @@ fn touch_root_marker(state_dir: &Path, pid: u32, root: &Path) {
     .unwrap();
 }
 
-/// Leave a socket file at `sock` whose listener has closed, so a connect is
-/// refused. A process another test forks between the bind and the close holds
-/// the listener until it execs, and a connect then succeeds: bound again until
-/// one is refused.
+/// Leave a socket file at `sock`, in place of any there, that refuses every
+/// connect, as a gone spyc's does.
 fn refusing(sock: &Path) {
-    for _ in 0..1000 {
-        let _ = std::fs::remove_file(sock);
-        drop(UnixListener::bind(sock).unwrap());
-        if std::os::unix::net::UnixStream::connect(sock).is_err() {
-            return;
-        }
-    }
-    panic!("{} never refused a connect", sock.display());
+    let _ = std::fs::remove_file(sock);
+    crate::pane::jar::test_dir::dead_socket(sock);
 }
 
 #[test]

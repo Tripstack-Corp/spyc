@@ -1702,3 +1702,40 @@ fn an_upgrades_holder_waits_on_an_event_never_a_clock() {
         );
     }
 }
+
+/// Issues #1959 and #2065, every site: no test makes a dead socket by closing
+/// a listener at once. A child another test's thread forks meanwhile holds
+/// that listener until it execs, and a connection to the "dead" socket is
+/// taken; `spyc_jar::dead_socket` never listens. The sites listed are in a
+/// handover test and an upgrade's, whose changes are the owner's to clear.
+#[test]
+fn no_test_makes_a_dead_socket_by_closing_a_listener() {
+    const LISTED: [&str; 2] = ["src/pane/jar/attach.rs", "tests/handover_faults.rs"];
+    let (mut binds, mut closed) = (0, Vec::new());
+    for (file, text) in crate::size_guard::rust_sources(Path::new(env!("CARGO_MANIFEST_DIR"))) {
+        let code = crate::guard_support::code_only(&text);
+        for (at, _) in code.match_indices("UnixListener::bind(") {
+            binds += 1;
+            let before = code[..at]
+                .trim_end_matches(|c: char| c.is_alphanumeric() || c == '_' || c == ':')
+                .trim_end();
+            if before.ends_with("drop(") || before.ends_with("let _ =") {
+                closed.push((file.clone(), code[..at].lines().count()));
+            }
+        }
+    }
+    assert!(
+        binds > 50,
+        "premise: the scan finds the tests' listeners ({binds})"
+    );
+    let (listed, stray): (Vec<_>, Vec<_>) = closed
+        .into_iter()
+        .partition(|(file, _)| LISTED.contains(&file.as_str()));
+    assert!(
+        stray.is_empty(),
+        "a listener closed at once can still answer: use `spyc_jar::dead_socket`: {stray:#?}"
+    );
+    let mut listed: Vec<_> = listed.into_iter().map(|(file, _)| file).collect();
+    listed.sort();
+    assert_eq!(listed, LISTED, "a listed site has gone or grown");
+}

@@ -338,6 +338,11 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
         "a debug build's test handshake files at the path SPYC_ATTACH_HOLD_INPUT names; a release build makes none",
     ),
     (
+        "crates/spyc-jar/src/dead_socket.rs",
+        "",
+        "test-only (cfg(any(test, feature = \"test-support\"))): a socket that refuses, in the test's own directory",
+    ),
+    (
         "crates/spyc-jar/src/patience/sampler.rs",
         "",
         "a hung test's process samples on a macOS CI runner, in $RUNNER_TEMP/hang-samples, which CI uploads",

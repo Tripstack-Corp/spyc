@@ -515,7 +515,9 @@ impl Drop for WriterEnded<'_> {
     }
 }
 
-/// The frames an outbox closed without writing, by kind, oldest first.
+/// The frames an outbox closed without writing, by kind, oldest first. At
+/// least these: on macOS a write just after the jar shut the connection can
+/// succeed, its bytes dropped (#2205).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Unsent(pub Vec<u8>);
 
@@ -911,9 +913,50 @@ mod tests {
         (client, jar)
     }
 
+    /// What [`next`] waits for, as the guard on its read names it.
+    const NEXT: &str = "the client's next frame, or its connection's end";
+
+    /// The client's next frame, or `None` once its connection has ended.
     fn next(jar: &mut UnixStream) -> Option<Msg> {
-        jar.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-        proto::read_msg(jar).unwrap_or_default()
+        next_within(jar, crate::patience::HANG_GUARD)
+    }
+
+    /// [`next`], a read that outlasts `guard` failing the test, which names
+    /// [`NEXT`]: only the end of the connection reads as the end.
+    fn next_within(jar: &mut UnixStream, guard: Duration) -> Option<Msg> {
+        let mut patience = crate::patience::Patience::guarded(NEXT, guard);
+        // macOS refuses a timeout on a socket whose peer has closed, whose
+        // reads then don't wait.
+        let _ = jar.set_read_timeout(Some(guard));
+        match proto::read_msg(jar) {
+            Ok(Some(msg)) => Some(msg),
+            Ok(None) => panic!("the client sent a frame of a kind it doesn't know"),
+            Err(proto::ReadError::Io(e)) if e.kind() == io::ErrorKind::UnexpectedEof => None,
+            Err(proto::ReadError::Io(e))
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                patience.tick(String::new);
+                panic!("the read of {NEXT} timed out before its guard, {guard:?}")
+            }
+            Err(e) => panic!("the jar's read of {NEXT}: {e}"),
+        }
+    }
+
+    /// A read that times out is no end of the connection (#2055): it fails at
+    /// its guard, which names what it waited for. The client here stays open
+    /// and says nothing.
+    #[test]
+    fn a_read_that_times_out_is_never_the_connections_end() {
+        let (_client, mut jar) = pair();
+        let reading = std::thread::spawn(move || next_within(&mut jar, STALL));
+        let failed = reading
+            .join()
+            .expect_err("a read that timed out was taken for the connection's end");
+        let said = failed.downcast_ref::<String>().map_or("", String::as_str);
+        assert!(said.contains(NEXT), "the guard named no wait: {said:?}");
     }
 
     /// The client rule: a client that meets a critical kind it doesn't know
@@ -1045,7 +1088,7 @@ mod tests {
         let socket = dir.join("g.sock");
         // A jar that died: its socket's path and its lock file are left,
         // nothing listens, and nothing holds the lock.
-        drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
+        crate::dead_socket::dead_socket(&socket);
         std::fs::write(crate::lock::path(&socket), b"").unwrap();
         assert_eq!(
             crate::lock::state(&socket),
@@ -1430,7 +1473,15 @@ mod tests {
         }
         out.send(&Msg::Ack { offset: 1 }).unwrap();
         stall_from_now(&out, &mut jar);
-        let unsent = out.close_and_wait(Duration::from_secs(60));
+        // Past the hang guard, so only the writer's end returns it (#1986).
+        let close = closing(&out, Duration::from_secs(3600));
+        crate::patience::until(
+            "the close to return as its writer ended at its stall",
+            Duration::from_millis(10),
+            || close.is_finished(),
+        );
+        assert!(out.writing.lock().ended, "the close outran its writer");
+        let unsent = close.join().unwrap();
         assert!(unsent.0.len() >= 2, "{unsent}");
         assert!(
             unsent.0[..unsent.0.len() - 1].iter().all(|&k| k == 2),

@@ -172,7 +172,7 @@ fn refusing(socket: &Path) -> Vec<std::os::unix::net::UnixStream> {
 #[cfg(not(target_os = "macos"))]
 fn refusing(socket: &Path) -> Vec<std::os::unix::net::UnixStream> {
     std::fs::remove_file(socket).unwrap();
-    drop(std::os::unix::net::UnixListener::bind(socket).unwrap());
+    spyc_jar::dead_socket::dead_socket(socket);
     Vec::new()
 }
 

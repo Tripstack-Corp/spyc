@@ -1208,7 +1208,7 @@ mod tests {
     fn a_dead_socket_is_removed() {
         let dir = SocketDir::new("dead");
         let socket = dir.path().join("j.sock");
-        drop(UnixListener::bind(&socket).unwrap());
+        crate::dead_socket::dead_socket(&socket);
         clear_dead_socket(&socket).expect("a dead socket is no one's");
         assert!(socket.symlink_metadata().is_err(), "the dead socket stayed");
         clear_dead_socket(&socket).expect("nothing there is no one's");
@@ -1253,7 +1253,7 @@ mod tests {
         let dir = SocketDir::new("link");
         let socket = dir.path().join("j.sock");
         let dead = dir.path().join("dead.sock");
-        drop(UnixListener::bind(&dead).unwrap());
+        crate::dead_socket::dead_socket(&dead);
         std::os::unix::fs::symlink(&dead, &socket).unwrap();
         let e = clear_dead_socket(&socket).expect_err("a link is no socket");
         assert!(format!("{e:#}").contains("no socket"), "{e:#}");

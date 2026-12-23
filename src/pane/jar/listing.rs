@@ -155,7 +155,7 @@ mod tests {
 
     /// A socket at `path` whose jar is gone, its file and lock left.
     fn stale_socket(path: &Path) {
-        drop(std::os::unix::net::UnixListener::bind(path).unwrap());
+        spyc_jar::dead_socket::dead_socket(path);
         std::fs::write(spyc_jar::lock::path(path), b"").unwrap();
         assert_eq!(socket_state(path), SocketState::Stale, "premise");
     }

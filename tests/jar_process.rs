@@ -2111,6 +2111,9 @@ fn a_failed_exec_leaves_a_jar_that_survives_the_next_refusal() {
 #[path = "jar_process/upgrade.rs"]
 mod upgrade;
 
+#[path = "jar_process/raw.rs"]
+mod raw;
+
 #[path = "jar_process/contain.rs"]
 mod contain;
 
