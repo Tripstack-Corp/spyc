@@ -37,8 +37,8 @@ Part of [ARCHITECTURE.md](../../ARCHITECTURE.md): a hosted program's PTY and eng
   other's.
   The same look has `^a x`, `Space x` and `:q` ask before they end a program
   whose terminal has closed (`app/unseen_ends.rs`), and a plain spyc's
-  `^d` and `:upgrade`, `:detach project` and `spyc/release` refuse for its
-  tab (`app/detach/unjarred.rs`).
+  `^d`, `:upgrade` anywhere, `:detach project` and `spyc/release` refuse for
+  its tab (`app/detach/unjarred.rs`).
 - **A close is waited for before spyc goes (#2468, #2492).** A closed tab's
   program, and a killed capture's, is ended on a thread, and a thread dies with
   its process: spyc quitting, or handing over (`^d`, `:upgrade`), inside a

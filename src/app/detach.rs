@@ -473,7 +473,8 @@ impl App {
 
     /// `:upgrade`, with the loop: only to a binary installed since spyc
     /// started, in place in spyc's own jar, else by `^d`'s handover. Either
-    /// drops an archive's unwritten changes, so it asks first.
+    /// is refused for what it would end, and drops an archive's unwritten
+    /// changes, so it asks first.
     pub(super) fn upgrade(&mut self) {
         let answered = std::mem::take(&mut self.runtime.handover_state.drop_unwritten);
         let (newer, now) = self.newer_install();
@@ -484,6 +485,10 @@ impl App {
             return;
         }
         let in_place = self.runtime.own_jar.is_some();
+        if in_place && let Some(why) = self.would_end_in_place() {
+            self.state.flash_error(format!("can't upgrade: {why}"));
+            return;
+        }
         if !answered
             && (in_place || self.handover_refusal().is_none())
             && self.asks_about_unwritten(Leaving::Upgrade)

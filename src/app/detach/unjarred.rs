@@ -4,11 +4,16 @@
 //! later. `^d`, `:upgrade` and `spyc/release` each refuse for it, in words
 //! that say which, and `:detach project` for a project's tab outside a jar.
 //!
+//! In spyc's own jar a `^d` only frees the terminal, so it asks nothing here.
+//! An upgrade in place replaces spyc, which closes the terminal of whatever
+//! runs outside a jar, so it refuses for that ([`App::ends_in_place`]).
+//!
 //! A tab outside a jar whose terminal has closed (`[exited ?]`) counts while
 //! its program runs on, since a handover ends that program too; once its end
 //! was seen the tab holds nothing (`Pane::outlived_its_terminal`).
 
 use super::super::App;
+use super::super::state::{AppState, ProjectId};
 use super::super::tasks::TaskStatus;
 use crate::pane::Pane;
 use crate::pane::tabs::{TabEntry, strip_exit_suffix};
@@ -61,11 +66,26 @@ fn refused_for<T>(tabs: impl IntoIterator<Item = (T, TabJar)>) -> Option<(T, Tab
     starting
 }
 
+/// The longest name of another project a refusal says: with a longer one, what
+/// to do about its tab might be cut from an 80-column line.
+const PROJECT_AT_MOST: usize = 30;
+
+/// Whose tab a refusal names, before `tab X`: `the` for the project in view's.
+fn whose(state: &AppState, project: ProjectId) -> String {
+    if project == state.active {
+        return "the".into();
+    }
+    (state.label_of(project))
+        .map(|label| spyc_jar::clean::shown_name(&label))
+        .filter(|label| label.chars().count() <= PROJECT_AT_MOST)
+        .map_or_else(|| "another project's".into(), |label| format!("{label}'s"))
+}
+
 /// What a handover would end, or must wait for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::app) enum Unjarred {
-    /// It runs outside a jar and would end with spyc: `the tab X`, `the
-    /// capture X` or `task N`.
+    /// It runs outside a jar and would end with spyc: `the tab X`, or
+    /// `PROJECT's tab X` out of view, `the capture X` or `task N`.
     Outside(String),
     /// `the tab X`, `the capture X` or `task N`, whose jar is still
     /// starting.
@@ -96,49 +116,75 @@ impl Unjarred {
         }
     }
 
-    /// The first of `tabs` a handover refuses for ([`refused_for`]).
-    pub(in crate::app) fn tab_of<'a>(tabs: impl Iterator<Item = &'a mut TabEntry>) -> Option<Self> {
-        let tabs = tabs.filter_map(|e| {
+    /// The first of `tabs`, each with its project, a handover refuses for
+    /// ([`refused_for`]); `whose` says a project's as [`whose`] does.
+    fn tab_of<'a, P>(
+        tabs: impl Iterator<Item = (P, &'a mut TabEntry)>,
+        whose: impl FnOnce(P) -> String,
+    ) -> Option<Self> {
+        let tabs = tabs.filter_map(|(project, e)| {
             let jar = TabJar::of_pane(&mut e.pane)?;
-            Some((e, jar))
+            Some(((project, e), jar))
         });
-        let (entry, jar) = refused_for(tabs)?;
-        let what = format!("the tab {}", strip_exit_suffix(&entry.info.shown_label()));
+        let ((project, entry), jar) = refused_for(tabs)?;
+        let whose = whose(project);
+        let what = format!(
+            "{whose} tab {}",
+            strip_exit_suffix(&entry.info.shown_label())
+        );
         Some(match jar {
             TabJar::Starting => Self::Starting(what),
             TabJar::Unseen => Self::Unseen(what),
             _ => Self::Outside(what),
         })
     }
+
+    /// [`Self::tab_of`] the tabs of one project, named already.
+    pub(in crate::app) fn tab_in(tabs: &mut [TabEntry]) -> Option<Self> {
+        Self::tab_of(tabs.iter_mut().map(|e| ((), e)), |()| "the".into())
+    }
 }
 
 impl App {
     /// What a handover would end, or must wait for: a tab, a `!` capture or
-    /// a background task outside a jar, or a tab whose jar is still starting.
+    /// a background task outside a jar, or one whose jar is still starting.
     pub(in crate::app) fn unjarred(&mut self) -> Option<Unjarred> {
+        self.unjarred_tab().or_else(|| self.unjarred_work().next())
+    }
+
+    /// What an upgrade in place would end: the first of those outside a jar.
+    /// One whose jar is still starting holds up no upgrade in place, as the
+    /// spyc it becomes takes that jar back.
+    pub(in crate::app) fn ends_in_place(&mut self) -> Option<Unjarred> {
+        let ends = |what: &Unjarred| !matches!(what, Unjarred::Starting(_));
+        // A tab outside a jar comes before one whose jar is starting.
+        self.unjarred_tab()
+            .filter(ends)
+            .or_else(|| self.unjarred_work().find(ends))
+    }
+
+    /// The tab of any project a handover refuses for.
+    fn unjarred_tab(&mut self) -> Option<Unjarred> {
+        let state = &self.state;
         let tabs = self
             .runtime
             .every_tab_set_mut()
-            .flat_map(|(_, tabs)| tabs.tabs_mut().iter_mut());
-        if let Some(tab) = Unjarred::tab_of(tabs) {
-            return Some(tab);
-        }
-        if let Some(capture) = &self.runtime.pending_capture
-            && !capture.finished
-            && !capture.host.jarred()
-        {
-            let what = format!(
-                "the capture {}",
-                spyc_jar::clean::shown_name(&capture.title)
-            );
-            return Some(Unjarred::of_task(what, capture.jar_start.is_some()));
-        }
-        self.runtime
-            .background_tasks
-            .tasks
-            .iter()
-            .find(|t| matches!(t.status, TaskStatus::Running) && !t.host.jarred())
-            .map(|t| Unjarred::of_task(format!("task {}", t.id), t.jar_start.is_some()))
+            .flat_map(|(id, tabs)| tabs.tabs_mut().iter_mut().map(move |e| (id, e)));
+        Unjarred::tab_of(tabs, |id| whose(state, id))
+    }
+
+    /// The `!` capture and each background task that runs in no jar yet.
+    fn unjarred_work(&self) -> impl Iterator<Item = Unjarred> {
+        let capture = (self.runtime.pending_capture.as_ref())
+            .filter(|c| !c.finished && !c.host.jarred())
+            .map(|c| {
+                let what = format!("the capture {}", spyc_jar::clean::shown_name(&c.title));
+                Unjarred::of_task(what, c.jar_start.is_some())
+            });
+        let tasks = (self.runtime.background_tasks.tasks.iter())
+            .filter(|t| matches!(t.status, TaskStatus::Running) && !t.host.jarred())
+            .map(|t| Unjarred::of_task(format!("task {}", t.id), t.jar_start.is_some()));
+        capture.into_iter().chain(tasks)
     }
 }
 

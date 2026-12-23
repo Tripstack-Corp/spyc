@@ -428,7 +428,9 @@ tabs with it; `:upgrade` does the same when it can't save the session.
 After that, detaching and attaching don't change anything in spyc. Every tab must run in a jar
 to detach; spyc says which one doesn't. An `[exited ?]` tab outside a jar counts too while its
 program may still run, since detaching would end it: close the tab first. One whose program has
-ended doesn't.
+ended doesn't. `:upgrade` refuses for the same tabs, and in a session's own jar too, where `^d`
+doesn't: restarting spyc ends what runs outside a jar. A tab in another project is named with its
+project.
 
 A session's spyc starting in its jar (as `^d` or `:upgrade` hands the session over) waits for
 that jar to answer for as long as the jar runs. After 20 s with no answer it says so on the

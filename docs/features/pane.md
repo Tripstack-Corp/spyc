@@ -299,9 +299,9 @@ Multiple tabs, each running an independent pty:
   session; an already-exited tab closes silently. An `[exited ?]` tab's
   program closed its terminal and may still run, so closing it asks too,
   naming the program, as `Space x`, `:q` and `:pane-to-task` do; a key typed
-  before that question shows doesn't answer it. `:detach project`, and in a
-  spyc not yet in a jar of its own `^d` and `:upgrade`, would end it too, so
-  they refuse until you close the tab. On macOS a tab whose program closed its
+  before that question shows doesn't answer it. `:detach project` and
+  `:upgrade`, and in a spyc not yet in a jar of its own `^d`, would end it
+  too, so they refuse until you close the tab. On macOS a tab whose program closed its
   terminal still counts as running, and asks as one, if that program or the
   shell that started it opened `/dev/tty`, as bash does when it starts. Closing a tab
   ends its program, one that let go of its terminal and runs on included:

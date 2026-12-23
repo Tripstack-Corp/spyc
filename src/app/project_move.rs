@@ -165,7 +165,7 @@ impl App {
                     e.info.shown_label()
                 ));
             }
-            Unjarred::tab_of(tabs.iter_mut()).map(|what| what.said(" and would end", ""))
+            Unjarred::tab_in(tabs).map(|what| what.said(" and would end", ""))
         })
     }
 

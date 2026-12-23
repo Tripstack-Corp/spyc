@@ -574,3 +574,32 @@ fn a_task_whose_jar_is_starting_isnt_said_to_run_outside_one() {
         app.run_teardown();
     });
 }
+
+/// An upgrade in place goes on past a task whose jar is starting, and still
+/// finds the one after it that runs outside a jar.
+#[test]
+fn an_upgrade_in_place_ends_a_task_outside_a_jar_not_one_whose_jar_starts() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let task = |app: &mut App| {
+            app.start_capture("exec cat", "cat", "cat");
+            app.background_capture();
+        };
+        task(&mut app);
+        assert_eq!(app.ends_in_place(), None);
+        app.runtime.jarless.chosen = true;
+        task(&mut app);
+        let said = |what: Option<crate::app::detach::Unjarred>| what.map(|u| u.said("", ""));
+        assert_eq!(
+            said(app.unjarred()).as_deref(),
+            Some("task 1's jar is still starting")
+        );
+        assert_eq!(
+            said(app.ends_in_place()).as_deref(),
+            Some("task 2 runs outside a jar")
+        );
+        land(&mut app);
+        app.run_teardown();
+    });
+}
