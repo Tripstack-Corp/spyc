@@ -6,13 +6,13 @@ use super::*;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// A program that changes into the directory it is given and waits there, as
-/// a shell does after `cd`. One script beside the test binary, named by a hash
+/// A program that changes into the directory its last argument names and waits
+/// there, as a shell does after `cd`. One script beside the test binary, named by a hash
 /// of its text, so a new executable isn't scanned for every test.
 fn wanderer_script() -> PathBuf {
     use std::hash::{Hash, Hasher};
     use std::os::unix::fs::PermissionsExt;
-    const TEXT: &str = "#!/bin/sh\ncd \"$1\" && exec tail -f /dev/null\n";
+    const TEXT: &str = "#!/bin/sh\nfor dir; do :; done; cd \"$dir\" && exec tail -f /dev/null\n";
     static SCRIPT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     SCRIPT
         .get_or_init(|| {
@@ -93,7 +93,8 @@ fn a_shell_tab_saves_where_its_shell_is_and_an_agent_tab_where_it_started() {
             "tabs": [
                 {"command": format!("{} {}", shell.display(), moved.display()),
                  "label": "shell", "cwd": dir, "agent_kind": "other"},
-                {"command": format!("{} {}", claude.display(), moved.display()),
+                // By an option: a bare word would be a prompt, and hold the tab.
+                {"command": format!("{} --add-dir {}", claude.display(), moved.display()),
                  "label": "claude", "cwd": dir, "agent_kind": "claude"},
             ],
             "active_tab": 1, "pane_height_pct": 50, "pane_focused": true
