@@ -14,6 +14,7 @@
 use crate::shell;
 use crate::ui::line_edit::LineEditor;
 
+use super::unseen_ends::AnsweredBy;
 use super::{App, Effect, Mode, state};
 
 pub struct Prompt {
@@ -26,6 +27,8 @@ pub struct Prompt {
     /// the last path the pane printed). Typing hides it; `→`/`End` on the
     /// empty buffer loads it for editing. Honoured by the vi-editor prompts.
     pub suggestion: Option<String>,
+    /// Which input answers it, for a single-key confirm.
+    pub answered_by: AnsweredBy,
 }
 
 impl Prompt {
@@ -37,7 +40,15 @@ impl Prompt {
             buffer: String::new(),
             editor: None,
             suggestion: None,
+            answered_by: AnsweredBy::Any,
         }
+    }
+
+    /// This single-key confirm, answered only by input read after a frame has
+    /// shown it: a key typed ahead of it answers nothing.
+    pub(super) const fn answered_once_drawn(mut self) -> Self {
+        self.answered_by = AnsweredBy::NoneYet;
+        self
     }
 
     /// Shell prompt (`!` / `;`) — vi line editor with history support.
@@ -48,6 +59,7 @@ impl Prompt {
             buffer: String::new(),
             editor: Some(LineEditor::new()),
             suggestion: None,
+            answered_by: AnsweredBy::Any,
         }
     }
 
@@ -143,13 +155,14 @@ pub enum PromptKind {
     /// `^a x` on a tab whose child is still running — confirm before killing it
     /// (closing a live claude loses the session). Single-key: `y`/`Y` closes,
     /// anything else keeps it. Always targets the active tab (the modal prompt
-    /// blocks tab switching), so it needs no index. An exited tab skips this.
+    /// blocks tab switching), so it needs no index. An exited tab skips this,
+    /// unless its program's end wasn't seen and it may run (`unseen_ends`).
     ClosePane,
-    /// `:q` while quitting would end a running process or drop unwritten
-    /// archive changes. Single-key: `y`/`Y` quits, anything else stays.
+    /// `:q` while quitting would end a running process, or one that may still
+    /// run (`unseen_ends`), or drop unwritten archive changes. Single-key: `y`/`Y` quits, anything else stays.
     QuitConfirm,
     /// `Space x` on a project a tab or editor of which still has a child
-    /// running: closing the project ends them. Single-key: `y`/`Y` closes the
+    /// running, or a tab one that may (`unseen_ends`): closing the project ends them. Single-key: `y`/`Y` closes the
     /// project named, anything else keeps it.
     CloseProject(state::ProjectId),
     /// Large file-pipe confirmation: only an unmodified `y`/`Y` queues it.

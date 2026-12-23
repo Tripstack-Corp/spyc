@@ -774,11 +774,18 @@ impl App {
 
     /// What quitting would lose, for a confirm to name: unwritten archive
     /// changes, else the processes it ends (every project's tabs and tasks),
-    /// and that `^d` keeps them when it would (#1846). `None` when nothing
-    /// would be lost.
+    /// then the programs it ends that may still run (`unseen_ends`), and that
+    /// `^d` keeps them when it would (#1846). `None` when nothing would be
+    /// lost.
     pub(super) fn what_quitting_ends(&mut self) -> Option<String> {
-        let what = self.what_quitting_loses()?;
-        Some(if self.detach_keeps_everything() {
+        let unseen = self.unseen_everywhere();
+        // A plain spyc's `^d` hands over jars, and such a program is in none.
+        let kept = unseen.is_none() || self.runtime.own_jar.is_some();
+        let what = match (self.what_quitting_loses(), unseen) {
+            (Some(loses), Some(unseen)) => format!("{loses}; {unseen}"),
+            (loses, unseen) => loses.or(unseen)?,
+        };
+        Some(if kept && self.detach_keeps_everything() {
             format!("{what}; ^d detaches and keeps everything running")
         } else {
             what
@@ -835,13 +842,19 @@ impl App {
     /// `:q` / `:quit`, typed on purpose: it quits at once when nothing would
     /// be lost, and otherwise asks once, `[y/N]`, with no window to beat.
     pub(super) fn quit_command(&mut self) {
+        let unseen = self.unseen_everywhere().is_some();
         match self.what_quitting_ends() {
             None => self.quit_now(),
             Some(what) => {
-                self.state.mode = super::Mode::Prompting(super::Prompt::simple(
+                let prompt = super::Prompt::simple(
                     super::PromptKind::QuitConfirm,
                     format!("{what} — quit anyway? [y/N] "),
-                ));
+                );
+                self.state.mode = super::Mode::Prompting(if unseen {
+                    prompt.answered_once_drawn()
+                } else {
+                    prompt
+                });
             }
         }
     }

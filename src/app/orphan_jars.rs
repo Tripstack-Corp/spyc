@@ -400,8 +400,12 @@ impl App {
 
     /// A frame was written to the terminal, after which the reader had sent
     /// `inputs_seen`: a pop-up about jars no spyc owns drawn in it for the
-    /// first time is answered only by input the reader sent after that.
+    /// first time is answered only by input the reader sent after that, and so
+    /// is a question that says so (`unseen_ends`).
     pub(super) const fn note_frame_drawn(&mut self, inputs_seen: u64) {
+        if let Mode::Prompting(p) = &mut self.state.mode {
+            p.answered_by.note_drawn(inputs_seen);
+        }
         let up = matches!(
             &self.state.mode,
             Mode::Prompting(p)

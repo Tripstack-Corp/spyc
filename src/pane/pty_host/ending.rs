@@ -156,7 +156,7 @@ impl PtyHost {
     /// and only a look that finds it running says so, since once its exit is
     /// taken its pid may be another process's. A jarred program's end is its
     /// jar's to give, and a stand-in has no pid.
-    pub(super) fn outlived_its_terminal(&mut self) -> bool {
+    pub(in crate::pane) fn outlived_its_terminal(&mut self) -> bool {
         if self.exit_status.is_some() {
             return false;
         }

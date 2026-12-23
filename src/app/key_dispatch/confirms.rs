@@ -21,6 +21,12 @@ impl App {
             return None;
         };
         let answer = Self::confirm_answer(&prompt.kind)?;
+        if !prompt.answered_by.takes(self.runtime.inputs_handled) {
+            // `dropped` in tests/handover_faults/closed_pane.rs counts this
+            // exact line.
+            crate::spyc_debug!("question: key dropped: read before it was drawn");
+            return Some(Vec::new());
+        }
         // The hook consent hands any key but its letters on to what has
         // focus (#326), so it gets the key as typed and reads its letters
         // through `unchorded` itself.
@@ -197,8 +203,8 @@ impl App {
 
     /// Single-key confirmation for `^a x` on a tab whose child is still
     /// running. `y`/`Y` closes it; anything else keeps it. Always the active
-    /// tab (the modal prompt blocks tab switching). An exited tab never opens
-    /// this prompt — it closes silently in `close_active_tab`.
+    /// tab (the modal prompt blocks tab switching). An exited tab opens this
+    /// prompt only when its program may still run (`unseen_ends`).
     pub(super) fn handle_close_pane_confirm_key(&mut self, key: KeyEvent) -> Vec<Effect> {
         let confirmed = matches!(key.code, KeyCode::Char('y' | 'Y'));
         self.state.mode = Mode::Normal;
@@ -385,6 +391,7 @@ impl App {
             buffer,
             editor,
             suggestion,
+            answered_by,
         }) = prev_mode
         else {
             return Vec::new();
@@ -422,6 +429,7 @@ impl App {
                     buffer,
                     editor,
                     suggestion,
+                    answered_by,
                 });
                 self.state.flash_info("press y or n");
                 self.pulse_border();
@@ -446,6 +454,7 @@ impl App {
             buffer,
             editor,
             suggestion,
+            answered_by,
         }) = prev_mode
         else {
             return Vec::new();
@@ -478,6 +487,7 @@ impl App {
                     buffer,
                     editor,
                     suggestion,
+                    answered_by,
                 });
                 self.state.flash_info("press y or n (Esc: not now)");
                 self.pulse_border();

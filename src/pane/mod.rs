@@ -334,6 +334,13 @@ impl Pane {
         }
     }
 
+    /// Whether the terminal has closed and the program runs on past it, as far
+    /// as spyc has seen: closing the tab ends it. A look, which takes its exit
+    /// if that has come.
+    pub fn outlived_its_terminal(&mut self) -> bool {
+        self.host.closed && self.host.outlived_its_terminal()
+    }
+
     /// Tell the pty about a new size. We also resize the emulator so the
     /// cell grid matches — without this, the child keeps drawing at the
     /// old dimensions.

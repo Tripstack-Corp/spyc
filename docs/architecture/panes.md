@@ -30,7 +30,8 @@ Part of [ARCHITECTURE.md](../../ARCHITECTURE.md): a hosted program's PTY and eng
   grace (`pty_host/ending.rs`). A host's program keeps its pid until the host
   takes its exit, so each looks for the exit first and signals only a program
   still running (`outlived_its_terminal`): once it is taken, the pid may be
-  another process's.
+  another process's. The same look has `^a x`, `Space x` and `:q` ask before
+  they end such a program (`app/unseen_ends.rs`).
 - **Child input never waits for the child on the UI thread.** `PtyHost`
   queues keys, wheel commands and complete pastes to its private input worker.
   Ordinary input is bounded to 512 waiting batches and 8 MiB including the
