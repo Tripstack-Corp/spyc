@@ -358,6 +358,7 @@ impl IndexBuilder {
                 total_uncompressed,
                 compressed_size,
                 print: Vec::new(),
+                seen: None,
             },
             self.facts,
         )
@@ -437,6 +438,8 @@ pub struct ArchiveIndex {
     /// What tells the file this was read from ([`super::read::print`]). Empty
     /// for an index made any other way, which no write is made by.
     pub print: Vec<u8>,
+    /// That file's stat as the read started.
+    pub seen: Option<super::read::print::Stat>,
 }
 
 impl ArchiveIndex {
@@ -451,6 +454,7 @@ impl ArchiveIndex {
             total_uncompressed: 0,
             compressed_size: 0,
             print: Vec::new(),
+            seen: None,
         }
     }
 

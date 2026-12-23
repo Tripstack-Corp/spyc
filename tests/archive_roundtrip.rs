@@ -13,6 +13,7 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
 use spyc::archive::journal::{Journal, StagedStats};
+use spyc::archive::read::print::Origin;
 use spyc::archive::{ArchiveFormat, listing, read};
 
 fn build_zip(path: &Path) {
@@ -90,7 +91,7 @@ fn a_zip_indexes_lists_and_materializes_one_member() {
     assert!(!staging.exists());
 
     let entry = indexed.index.get("src/util/mod.rs").unwrap();
-    let dest = read::materialize(&archive, entry, &staging).unwrap();
+    let dest = read::materialize(&mut Origin::of(&indexed.index), entry, &staging).unwrap();
     assert_eq!(
         std::fs::read_to_string(&dest).unwrap(),
         "pub fn helper() {}\n"

@@ -14,6 +14,7 @@ use std::sync::atomic::AtomicBool;
 use crate::archive::budget::{BudgetLimits, MountDecision, MountFacts, decide_mount};
 use crate::archive::index::{ArchiveIndex, IndexEntry};
 use crate::archive::journal::{RepackStep, StagedStats};
+use crate::archive::read::print::{Changed, Origin};
 use crate::archive::scan::{Capability, assess, warnings};
 use crate::archive::write::RepackOptions;
 use crate::archive::{detect_at, read};
@@ -89,14 +90,14 @@ pub enum ArchiveOp {
     },
     /// Extract one member so something can read it.
     Materialize {
-        archive: PathBuf,
+        from: Origin,
         entry: Box<IndexEntry>,
         staging_root: PathBuf,
         then: MaterializeThen,
     },
     /// Extract several members — one held-back op's whole selection.
     MaterializeMany {
-        archive: PathBuf,
+        from: Origin,
         /// `(mount path, member)` pairs, so the reply can say which extracted
         /// copy stands in for which row.
         entries: Vec<(PathBuf, IndexEntry)>,
@@ -175,8 +176,11 @@ pub enum ArchiveOutcome {
         staged: Vec<(PathBuf, PathBuf)>,
         then: MaterializeThen,
     },
+    /// `staged` is what of the selection was extracted before the failure:
+    /// spyc's own, though nothing is done with it.
     MaterializeFailed {
         error: String,
+        staged: Vec<PathBuf>,
     },
     /// The archive was replaced. `archive` identifies the mount whose journal
     /// should now be considered clean.
@@ -232,7 +236,7 @@ pub fn run_archive_op(op: ArchiveOp) -> ArchiveOutcome {
                     )
                     .map_or_else(
                         |stop| *stop,
-                        |indexed| mounted(&path, indexed, &staging_root, watch, hold.as_deref()),
+                        |indexed| mounted(indexed, &staging_root, watch, hold.as_deref()),
                     ),
                     &path,
                     address,
@@ -249,22 +253,23 @@ pub fn run_archive_op(op: ArchiveOp) -> ArchiveOutcome {
             }
         }
         ArchiveOp::Materialize {
-            archive,
+            mut from,
             entry,
             staging_root,
             then,
-        } => match read::materialize(&archive, &entry, &staging_root) {
+        } => match read::materialize(&mut from, &entry, &staging_root) {
             Ok(real) => ArchiveOutcome::Materialized { real, then },
             Err(e) => ArchiveOutcome::MaterializeFailed {
                 error: format!("{}: {e:#}", entry.inner),
+                staged: Vec::new(),
             },
         },
         ArchiveOp::MaterializeMany {
-            archive,
+            from,
             entries,
             staging_root,
             then,
-        } => materialize_many(&archive, &entries, &staging_root, then),
+        } => materialize_many(from, &entries, &staging_root, then),
         ArchiveOp::Write {
             index,
             steps,
@@ -291,17 +296,26 @@ pub fn run_archive_op(op: ArchiveOp) -> ArchiveOutcome {
     }
 }
 
-/// Extract each of `entries` of `archive`, for `then` to act on what came out.
+/// Extract each of `entries` of the archive `from`, for `then` to act on what
+/// came out.
 fn materialize_many(
-    archive: &Path,
+    mut from: Origin,
     entries: &[(PathBuf, IndexEntry)],
     staging_root: &Path,
     then: MaterializeThen,
 ) -> ArchiveOutcome {
     let mut staged = Vec::with_capacity(entries.len());
     for (mount_path, entry) in entries {
-        match read::materialize(archive, entry, staging_root) {
+        match read::materialize(&mut from, entry, staging_root) {
             Ok(real) => staged.push((mount_path.clone(), real)),
+            // No later member would come out either: say so rather than act on
+            // a part of the selection.
+            Err(e) if e.is::<Changed>() => {
+                return ArchiveOutcome::MaterializeFailed {
+                    error: format!("{e:#}"),
+                    staged: staged.into_iter().map(|(_, real)| real).collect(),
+                };
+            }
             // One unreadable member must not sink the whole selection —
             // the retry runs with what came out, and the op reports on
             // what it was actually given.
@@ -313,6 +327,7 @@ fn materialize_many(
     if staged.is_empty() {
         ArchiveOutcome::MaterializeFailed {
             error: "archive: nothing could be extracted".to_string(),
+            staged: Vec::new(),
         }
     } else {
         ArchiveOutcome::MaterializedMany { staged, then }
@@ -445,11 +460,10 @@ fn mount(
     }
 }
 
-/// The mount `path`, read as `indexed`, makes: what is in its staging tree
+/// The mount an archive read as `indexed` makes: what is in its staging tree
 /// recorded as spyc's own, the copies `held` from before a write that the write
 /// carried among it.
 fn mounted(
-    path: &Path,
     indexed: read::Indexed,
     staging_root: &Path,
     watch: Option<std::sync::mpsc::Sender<super::Message>>,
@@ -458,7 +472,7 @@ fn mounted(
     let capability = assess(&indexed.facts, indexed.index.format);
     let warnings = warnings(&indexed.facts, &indexed.index);
     let carried = held.map_or_else(Vec::new, |held| {
-        held.put_back_carried(path, &indexed.index, staging_root)
+        held.put_back_carried(&indexed.index, staging_root)
     });
     // The watch first: an edit after the record is then one it names.
     let mut watch = watch
@@ -790,7 +804,7 @@ mod tests {
         let entry = index.get("d/b.txt").unwrap().clone();
 
         let out = run_archive_op(ArchiveOp::Materialize {
-            archive,
+            from: Origin::of(&index),
             entry: Box::new(entry),
             staging_root: staging,
             then: MaterializeThen::OpenPager(PagerDest::Overlay { scroll: None }),
@@ -820,13 +834,14 @@ mod tests {
         };
         entry.readable = true;
 
+        let index = ArchiveIndex::empty(archive, crate::archive::ArchiveFormat::Zip);
         let out = run_archive_op(ArchiveOp::Materialize {
-            archive,
+            from: Origin::of(&index),
             entry: Box::new(entry),
             staging_root: tmp.path().join("staging"),
             then: MaterializeThen::OpenPager(PagerDest::Overlay { scroll: None }),
         });
-        let ArchiveOutcome::MaterializeFailed { error } = out else {
+        let ArchiveOutcome::MaterializeFailed { error, .. } = out else {
             panic!("expected a failure, got {out:?}");
         };
         assert!(error.contains("missing.txt"), "{error}");

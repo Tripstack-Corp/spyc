@@ -87,14 +87,20 @@ fn copy_of_c(dirs: &Dirs) -> Option<PathBuf> {
     files_named(&archives(dirs), "c.txt").pop()
 }
 
-/// Whether `spyc` has shown `what`. Its window changes size at each look, so
-/// that it draws whole lines: a line drawn over another sends only what
-/// differs.
+/// Whether `spyc` has shown `what`. While it hasn't, its window changes size,
+/// so that it draws whole lines: a line drawn over another sends only what
+/// differs. Never as a key is on its way: spyc may read a key that comes with a
+/// change of size only once another follows.
 fn shows(spyc: &Attached, what: &str) -> bool {
     static WIDER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    let wider = WIDER.fetch_xor(true, std::sync::atomic::Ordering::Relaxed);
-    spyc.resize(30, if wider { 111 } else { 110 });
-    spyc.text().contains(what)
+    let shown = spyc.text().contains(what);
+    if !shown {
+        std::thread::sleep(READ_POLL);
+        let wider = WIDER.fetch_xor(true, std::sync::atomic::Ordering::Relaxed);
+        spyc.resize(30, if wider { 111 } else { 110 });
+        std::thread::sleep(READ_POLL);
+    }
+    shown
 }
 
 /// `key` on the member of a rebuilt archive extracts nothing, and says why

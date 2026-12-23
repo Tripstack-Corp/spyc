@@ -21,6 +21,7 @@ use super::index::{
 };
 use super::scan::IndexFacts;
 use crate::state::private;
+use print::Origin;
 
 pub mod print;
 
@@ -50,8 +51,8 @@ pub fn index_seekable(archive: &Path, format: ArchiveFormat, cap: usize) -> Resu
 }
 
 fn index_zip(archive: &Path, cap: usize) -> Result<Indexed> {
-    let file = File::open(archive).with_context(|| format!("opening {}", archive.display()))?;
-    let compressed_size = file.metadata().map_or(0, |m| m.len());
+    let (file, seen) = print::opened(archive)?;
+    let compressed_size = seen.size;
     let mut zip = zip::ZipArchive::new(BufReader::new(file))
         .with_context(|| format!("reading zip {}", archive.display()))?;
     let mut builder = IndexBuilder::new(cap);
@@ -111,12 +112,13 @@ fn index_zip(archive: &Path, cap: usize) -> Result<Indexed> {
     let (mut index, facts) =
         builder.finish(archive.to_path_buf(), ArchiveFormat::Zip, compressed_size);
     index.print = print.print_with(zip.comment());
+    index.seen = Some(seen);
     Ok(Indexed { index, facts })
 }
 
 fn index_tar(archive: &Path, cap: usize) -> Result<Indexed> {
-    let file = File::open(archive).with_context(|| format!("opening {}", archive.display()))?;
-    let compressed_size = file.metadata().map_or(0, |m| m.len());
+    let (file, seen) = print::opened(archive)?;
+    let compressed_size = seen.size;
     let mut builder = IndexBuilder::new(cap);
     let mut printing = print::Printing::new(file);
     let mut tar = tar::Archive::new(BufReader::new(&mut printing));
@@ -136,6 +138,7 @@ fn index_tar(archive: &Path, cap: usize) -> Result<Indexed> {
     let (mut index, facts) =
         builder.finish(archive.to_path_buf(), ArchiveFormat::Tar, compressed_size);
     index.print = print_of(&index, printing)?;
+    index.seen = Some(seen);
     Ok(Indexed { index, facts })
 }
 
@@ -155,8 +158,8 @@ pub fn stream_mount(
     cap: usize,
     cancel: &AtomicBool,
 ) -> Result<Indexed> {
-    let file = File::open(archive).with_context(|| format!("opening {}", archive.display()))?;
-    let compressed_size = file.metadata().map_or(0, |m| m.len());
+    let (file, seen) = print::opened(archive)?;
+    let compressed_size = seen.size;
     let mut printing = print::Printing::new(file);
     let reader = decompressed(BufReader::new(&mut printing), format)?;
     private::make_dir(staging_root)
@@ -212,6 +215,7 @@ pub fn stream_mount(
     drop(tar);
     let (mut index, facts) = builder.finish(archive.to_path_buf(), format, compressed_size);
     index.print = print_of(&index, printing)?;
+    index.seen = Some(seen);
     Ok(Indexed { index, facts })
 }
 
@@ -359,9 +363,10 @@ fn write_member<R: Read>(
     Ok(0)
 }
 
-/// Extract one member's bytes into the staging tree and return where they
-/// landed. Idempotent: an already-materialized member is left alone.
-pub fn materialize(archive: &Path, entry: &IndexEntry, staging_root: &Path) -> Result<PathBuf> {
+/// Extract one member's bytes from the archive `from` into the staging tree and
+/// return where they landed. Idempotent: an already-materialized member is left
+/// alone, whatever became of the archive since.
+pub fn materialize(from: &mut Origin, entry: &IndexEntry, staging_root: &Path) -> Result<PathBuf> {
     // Same containment rule as the streamed path: a destination reachable only
     // through a symlink is refused. Here it *is* an error rather than a silent
     // skip — materialize is called for one member the user asked for, so the
@@ -381,8 +386,10 @@ pub fn materialize(archive: &Path, entry: &IndexEntry, staging_root: &Path) -> R
     let bytes = match entry.locator {
         // Materialize wants the whole member — the mount budget is what bounds
         // this path, not a per-read ceiling.
-        Locator::Zip { index: pos } => read_zip_member(archive, pos, u64::MAX)?,
-        Locator::TarData { offset } => read_tar_member(archive, offset, entry.size)?,
+        Locator::Zip { index: pos } => from.read(|file| read_zip_member(file, pos, u64::MAX))?,
+        Locator::TarData { offset } => {
+            from.read(|file| read_tar_member(file, offset, entry.size))?
+        }
         // Already on disk (a streamed mount, or the user's own file) — if it
         // isn't there, it was removed behind our back.
         Locator::Staged | Locator::Implied => {
@@ -417,8 +424,8 @@ pub fn materialize(archive: &Path, entry: &IndexEntry, staging_root: &Path) -> R
 /// this instead: writing into the staging tree is how the *mount* records what it
 /// extracted, so a read from outside the event loop that staged its own copy
 /// would make the archive read as changed.
-pub fn member_bytes(archive: &Path, entry: &IndexEntry) -> Result<Vec<u8>> {
-    member_bytes_within(archive, entry, u64::MAX)
+pub fn member_bytes(from: &mut Origin, entry: &IndexEntry) -> Result<Vec<u8>> {
+    member_bytes_within(from, entry, u64::MAX)
 }
 
 /// A member's bytes, refusing anything past `cap`.
@@ -432,7 +439,7 @@ pub fn member_bytes(archive: &Path, entry: &IndexEntry) -> Result<Vec<u8>> {
 /// (A tar is safe in that direction on its own: the stored bytes end where the
 /// next header begins, so `take(size)` under-reads on a lie rather than
 /// over-reading. The cap applies to both anyway — one rule beats two.)
-pub fn member_bytes_within(archive: &Path, entry: &IndexEntry, cap: u64) -> Result<Vec<u8>> {
+pub fn member_bytes_within(from: &mut Origin, entry: &IndexEntry, cap: u64) -> Result<Vec<u8>> {
     if !entry.readable {
         bail!("{}: encrypted or unsupported compression", entry.inner);
     }
@@ -440,8 +447,10 @@ pub fn member_bytes_within(archive: &Path, entry: &IndexEntry, cap: u64) -> Resu
     // detectable without reading the rest of it.
     let probe = cap.saturating_add(1);
     let bytes = match entry.locator {
-        Locator::Zip { index: pos } => read_zip_member(archive, pos, probe),
-        Locator::TarData { offset } => read_tar_member(archive, offset, entry.size.min(probe)),
+        Locator::Zip { index: pos } => from.read(|file| read_zip_member(file, pos, probe)),
+        Locator::TarData { offset } => {
+            from.read(|file| read_tar_member(file, offset, entry.size.min(probe)))
+        }
         // Only a streamed mount produces these, and its bytes are already on
         // disk — there is nothing in the container to re-read them from.
         Locator::Staged | Locator::Implied => {
@@ -472,8 +481,7 @@ pub(super) fn reserve_for(declared: u64) -> usize {
     usize::try_from(declared.min(RESERVE_CAP)).unwrap_or(0)
 }
 
-fn read_zip_member(archive: &Path, pos: usize, limit: u64) -> Result<Vec<u8>> {
-    let file = File::open(archive).with_context(|| format!("opening {}", archive.display()))?;
+fn read_zip_member(file: &File, pos: usize, limit: u64) -> Result<Vec<u8>> {
     let mut zip = zip::ZipArchive::new(BufReader::new(file))?;
     let member = zip.by_index(pos)?;
     let mut bytes = Vec::with_capacity(reserve_for(member.size().min(limit)));
@@ -484,8 +492,7 @@ fn read_zip_member(archive: &Path, pos: usize, limit: u64) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn read_tar_member(archive: &Path, offset: u64, size: u64) -> Result<Vec<u8>> {
-    let mut file = File::open(archive).with_context(|| format!("opening {}", archive.display()))?;
+fn read_tar_member(mut file: &File, offset: u64, size: u64) -> Result<Vec<u8>> {
     file.seek(SeekFrom::Start(offset))?;
     let mut bytes = Vec::with_capacity(reserve_for(size));
     // `take(size)` still bounds the read by the declaration, which is safe in the

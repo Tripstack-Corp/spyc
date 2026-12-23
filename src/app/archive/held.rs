@@ -23,6 +23,7 @@ use super::{on_disk_stats, sibling_of};
 use crate::archive::Change;
 use crate::archive::index::{ArchiveIndex, IndexEntry};
 use crate::archive::journal::{Journal, StagedStat, StagedStats};
+use crate::archive::read::print::Origin;
 use crate::archive::write::{Sums, sum_at};
 use crate::state::private;
 
@@ -140,13 +141,12 @@ impl ReadBack {
         copies.held.as_ref().map_or_else(Vec::new, Held::states)
     }
 
-    /// Put each copy whose bytes the archive now has, read again at `read` as
-    /// `index`, back in the staging tree `staging` as spyc's own, leaving the edits
-    /// the write didn't carry held. Returns each one's stat from before its
+    /// Put each copy whose bytes the archive now has, read again as `index`, back
+    /// in the staging tree `staging` as spyc's own, leaving the edits the write
+    /// didn't carry held. Returns each one's stat from before its
     /// bytes were compared: a write to it since then is a change.
     pub fn put_back_carried(
         &self,
-        read: &Path,
         index: &ArchiveIndex,
         staging: &Path,
     ) -> Vec<(String, StagedStat)> {
@@ -154,7 +154,7 @@ impl ReadBack {
         let Some(held) = copies.held.as_mut() else {
             return Vec::new();
         };
-        let back = return_carried(held, read, index, staging);
+        let back = return_carried(held, index, staging);
         if held.copies.is_empty() {
             held.delete_copies();
             copies.held = None;
@@ -247,11 +247,11 @@ fn changed_copies(late: &LateEdits, staging: &Path) -> Vec<HeldCopy> {
 
 fn return_carried(
     held: &mut Held,
-    read: &Path,
     index: &ArchiveIndex,
     staging: &Path,
 ) -> Vec<(String, StagedStat)> {
     let mut back = Vec::new();
+    let mut read = Origin::of(index);
     let root = &held.root;
     held.copies.retain(|HeldCopy { inner, rel, .. }| {
         let from = root.join(rel);
@@ -259,7 +259,7 @@ fn return_carried(
             return true;
         };
         let to = staging.join(entry.staging_rel());
-        if !carried(&from, read, entry, &to) || !move_file(&from, &to) {
+        if !carried(&from, &mut read, entry, &to) || !move_file(&from, &to) {
             return true;
         }
         if seen.is_file() {
@@ -367,10 +367,10 @@ fn all_under(root: &Path) -> Vec<HeldCopy> {
     found
 }
 
-/// Whether the archive at `read` has the bytes of the copy `from` as
+/// Whether the archive `read` has the bytes of the copy `from` as
 /// `entry`: a compressed tar's were just extracted to `to`, and another
 /// archive's are read from it, no more of them than the copy has.
-fn carried(from: &Path, read: &Path, entry: &IndexEntry, to: &Path) -> bool {
+fn carried(from: &Path, read: &mut Origin, entry: &IndexEntry, to: &Path) -> bool {
     use crate::state::private::{look, open_member, read_link};
     if let Ok(target) = read_link(from) {
         return entry.link_target.as_deref().map(Path::new) == Some(target.as_path());

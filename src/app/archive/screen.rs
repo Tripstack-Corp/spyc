@@ -9,6 +9,7 @@ use super::{archive_ancestor_of, display_name};
 use crate::app::archive_ops::{ArchiveOp, MaterializeThen};
 use crate::app::archive_route::PendingChange;
 use crate::app::{App, Effect};
+use crate::archive::read::print::Origin;
 
 impl App {
     /// Run an outgoing effect past the archive screen.
@@ -137,7 +138,7 @@ impl App {
     /// that wanted them.
     fn extraction_effect(&mut self, members: &[PathBuf], then: MaterializeThen) -> Option<Effect> {
         let (mount, _) = members.first().and_then(|p| self.state.mounts.resolve(p))?;
-        let archive = mount.source().to_path_buf();
+        let from = Origin::of(&mount.index);
         let staging_root = mount.staging_root.clone();
         let entries: Vec<(PathBuf, crate::archive::IndexEntry)> = members
             .iter()
@@ -152,7 +153,7 @@ impl App {
         self.state
             .flash_progress(format!("extracting {} member(s)…", entries.len()));
         Some(Effect::Archive(ArchiveOp::MaterializeMany {
-            archive,
+            from,
             entries,
             staging_root,
             then,

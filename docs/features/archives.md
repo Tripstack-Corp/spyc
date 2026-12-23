@@ -31,6 +31,13 @@ they land in a session-scoped staging dir that is cleaned up on exit.
   that is taking too long. An archive is read once however often it is asked
   for: `Enter` again, or from another column or project, while it is still
   being read waits for that read rather than starting another.
+- **An archive that changes while you're in it** — when another program rebuilds,
+  replaces or changes an archive on disk, what you see is still the list spyc
+  read as you entered it. What spyc had extracted by then opens as it was. A
+  member it hadn't is refused, whether you open, page, yank, copy or edit it:
+  spyc says `pkg.zip was changed on disk`, and to `:archive unmount` it and open
+  it again. An archive whose contents are the same, only touched or copied over
+  itself, is read as before.
 - **It says what's odd** — unsafe member paths (`../…`, or one claiming spyc's
   own `.spyc` staging directory), symlinks pointing out
   of the archive, duplicate or case-colliding names, encrypted members and a

@@ -19,13 +19,13 @@
 
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
 use super::index::{ArchiveEntryKind, ArchiveIndex, Locator};
 use super::journal::{RepackStep, StepSource};
+use super::read::print::Stat;
 use super::{ArchiveFormat, read};
 use crate::state::private;
 
@@ -67,33 +67,11 @@ struct Original {
     was: Stat,
 }
 
-/// What a change to a file changes: another file put in its place has another
-/// inode, and every write to it, or to its times, moves its change time, which
-/// no program can set.
-#[derive(PartialEq, Eq)]
-struct Stat {
-    file: (u64, u64),
-    size: u64,
-    modified: (i64, i64),
-    changed: (i64, i64),
-}
-
-impl Stat {
-    fn of(md: &std::fs::Metadata) -> Self {
-        Self {
-            file: (md.dev(), md.ino()),
-            size: md.len(),
-            modified: (md.mtime(), md.mtime_nsec()),
-            changed: (md.ctime(), md.ctime_nsec()),
-        }
-    }
-}
-
 impl Original {
     fn opened(archive: &Path) -> Result<Self> {
         let opening = || format!("opening {}", archive.display());
         let file = File::open(archive).with_context(opening)?;
-        let was = Stat::of(&file.metadata().with_context(opening)?);
+        let was = Stat::of(&file).with_context(opening)?;
         Ok(Self { file, was })
     }
 
@@ -109,7 +87,7 @@ impl Original {
     /// opened it: the last look before the rename. A `chmod` since then is no
     /// change to what is in it.
     fn is_still_at(&self, archive: &Path, index: &ArchiveIndex) -> Result<()> {
-        let now = || std::fs::metadata(archive).map(|md| Stat::of(&md)).ok();
+        let now = || std::fs::metadata(archive).map(|md| Stat::from(&md)).ok();
         let Some(found) = now() else {
             bail!("another program moved it while spyc was writing it: {CHANGED}");
         };
@@ -567,6 +545,7 @@ pub fn staged_path(staging_root: &Path, step: &RepackStep) -> Option<PathBuf> {
 mod tests {
     use super::*;
     use crate::archive::journal::{Journal, StagedStats, plan_repack};
+    use crate::archive::read::print::Origin;
 
     fn opts() -> RepackOptions {
         RepackOptions {
@@ -647,7 +626,7 @@ mod tests {
             if entry.locator == Locator::Implied || entry.kind == ArchiveEntryKind::Dir {
                 continue;
             }
-            let bytes = read::materialize(archive, entry, scratch.path())
+            let bytes = read::materialize(&mut Origin::of(&indexed.index), entry, scratch.path())
                 .ok()
                 .and_then(|p| std::fs::read(p).ok())
                 .unwrap_or_default();
@@ -707,7 +686,7 @@ mod tests {
         let staging = tmp.path().join("check");
         let after = read::index_seekable(&archive, ArchiveFormat::Zip, 1000).unwrap();
         let entry = after.index.get("run.sh").unwrap();
-        let real = read::materialize(&archive, entry, &staging).unwrap();
+        let real = read::materialize(&mut Origin::of(&after.index), entry, &staging).unwrap();
         let mode = std::fs::metadata(real).unwrap().permissions().mode();
         assert!(mode & 0o111 != 0, "mode {mode:o} lost the executable bit");
     }
@@ -771,7 +750,7 @@ mod tests {
 
         // Extract, then edit the staged copy the way an editor would.
         let entry = indexed.index.get("a.txt").unwrap();
-        let real = read::materialize(&archive, entry, &staging).unwrap();
+        let real = read::materialize(&mut Origin::of(&indexed.index), entry, &staging).unwrap();
         std::fs::write(&real, b"edited by the user").unwrap();
 
         let mut journal = Journal::default();
@@ -807,7 +786,7 @@ mod tests {
         let indexed = read::index_seekable(&archive, ArchiveFormat::Zip, 1000).unwrap();
 
         let entry = indexed.index.get("locked.txt").unwrap();
-        let real = read::materialize(&archive, entry, &staging).unwrap();
+        let real = read::materialize(&mut Origin::of(&indexed.index), entry, &staging).unwrap();
         std::fs::write(&real, b"edited by the user").unwrap();
 
         let mut journal = Journal::default();

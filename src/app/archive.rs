@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
 use crate::archive::mount::ArchiveMount;
+use crate::archive::read::print::Origin;
 use crate::archive::{Journal, journal::StagedStats};
 
 use super::archive_ops::{ArchiveOp, ArchiveOutcome, MaterializeThen, mount_notes};
@@ -288,7 +289,7 @@ impl App {
         vec![Effect::Archive(ArchiveOp::Materialize {
             // Where the bytes are, not where the mount is addressed — a nested
             // archive is read out of its staged copy.
-            archive: mount.source().to_path_buf(),
+            from: Origin::of(&mount.index),
             entry: Box::new(entry),
             staging_root: mount.staging_root.clone(),
             then,
@@ -469,7 +470,10 @@ impl App {
                     },
                 }
             }
-            ArchiveOutcome::MaterializeFailed { error } => {
+            ArchiveOutcome::MaterializeFailed { error, staged } => {
+                for real in &staged {
+                    self.record_staged(real);
+                }
                 self.state.flash_error(error);
                 Vec::new()
             }
@@ -527,6 +531,12 @@ impl App {
                 }
                 if holds_back_work(&then) {
                     self.flash_held_back_dropped();
+                }
+                Vec::new()
+            }
+            ArchiveOutcome::MaterializeFailed { staged, .. } => {
+                for real in &staged {
+                    self.record_staged(real);
                 }
                 Vec::new()
             }
