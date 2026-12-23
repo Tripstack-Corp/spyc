@@ -404,6 +404,25 @@ impl ShellTab {
     }
 }
 
+/// Ends the job whose pid the file names when the test ends, however it
+/// does: a tab's close ends its shell, and a job behind it has a process
+/// group of its own (#2557).
+struct EndsJob(std::path::PathBuf);
+
+impl Drop for EndsJob {
+    fn drop(&mut self) {
+        let pid = std::fs::read_to_string(&self.0).unwrap_or_default();
+        if let Some(pid) = pid
+            .trim()
+            .parse()
+            .ok()
+            .and_then(rustix::process::Pid::from_raw)
+        {
+            crate::test_jars::signal_program(pid, rustix::process::Signal::KILL);
+        }
+    }
+}
+
 /// #1729's other side: a job running behind the shell keeps its `working`
 /// report, though it lands with the shell in front, and no look ever finds
 /// the job there.
@@ -415,9 +434,10 @@ fn a_background_jobs_report_stays_while_it_runs() {
         let job = dir.join("job.sh");
         std::fs::write(
             &job,
-            "printf '\\033]7501;state=working:app=job\\033\\\\'\nexec tail -f /dev/null\n",
+            "echo $$ > job.pid\nprintf '\\033]7501;state=working:app=job\\033\\\\'\nexec tail -f /dev/null\n",
         )
         .unwrap();
+        let _ends = EndsJob(dir.join("job.pid"));
         let mut tab = ShellTab::open(&dir);
         tab.send(format!("sh {} &\n", job.display()).as_bytes());
         // A pass's look runs after its drain, so a pass that shows the report
@@ -425,6 +445,5 @@ fn a_background_jobs_report_stays_while_it_runs() {
         tab.pass_until("the report, judged by a look", |app| {
             activity(app) == AgentActivity::Working && tab_info(app).fg_checked_at.is_some()
         });
-        tab.send(b"kill %1\n");
     });
 }

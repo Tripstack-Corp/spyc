@@ -83,10 +83,12 @@ fn a_restart_refused_for_another_spycs_jar_never_offers_to_kill_its_program() {
             app.apply_pane_starts();
             !tabs(&mut app).active().starting()
         });
-        // Its text comes through its reader thread, after the start has landed.
-        eventually("premise: the tab to say another spyc owns it", || {
-            bare(&held_text(&mut app)).contains("ownsthistab'sjar")
-        });
+        eventually("the tab to show why", || has_its_text(&mut app));
+        let refused = held_text(&mut app);
+        assert!(
+            bare(&refused).contains("ownsthistab'sjar"),
+            "premise: another spyc owns it: {refused}"
+        );
         killed(&socket, jar);
         drop(other);
         eventually("the jar to have gone", || {

@@ -55,7 +55,8 @@ fn restored(app: &mut App, dir: &Path, saved: &Manifest) -> (String, String) {
         app.drain_pane_output();
         tabs(app).mark_exited();
         let tab = tabs(app).active();
-        starts(dir).len() > 1 || (!tab.starting() && tab.is_closed())
+        let settled = !tab.starting() && tab.is_closed();
+        starts(dir).len() > 1 || (settled && has_its_text(app))
     });
     (label(app), all_shown(app))
 }
@@ -181,7 +182,7 @@ fn a_lapsed_tab_that_names_no_jar_process_never_says_its_running_jar_has_gone() 
         eventually("the tab ended", || {
             app.drain_pane_output();
             tabs(&mut app).mark_exited();
-            tabs(&mut app).active().is_closed()
+            tabs(&mut app).active().is_closed() && has_its_text(&mut app)
         });
         let (label, shown) = (label(&mut app), all_shown(&mut app));
         let flash = restart_flashes(&mut app);

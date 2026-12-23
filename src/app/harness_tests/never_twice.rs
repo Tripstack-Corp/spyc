@@ -87,6 +87,12 @@ fn held_text(app: &mut App) -> String {
         .join("\n")
 }
 
+/// Whether the active tab's stand-in shows its text, which its reader and
+/// parser put on the screen after it has landed, and even after it closes.
+fn has_its_text(app: &mut App) -> bool {
+    !held_text(app).trim().is_empty()
+}
+
 fn end(app: &mut App) {
     if let Some(tabs) = app.runtime.project_mut().pane_tabs.as_mut() {
         tabs.active_mut().shutdown_reporting(END, || {});
@@ -1135,6 +1141,17 @@ fn reached(fifo: &Path) -> spyc_jar::pause::Gate {
     holding
 }
 
+/// Kill `jar`, stopped at a pause point, and let the point go once the jar
+/// has ended. `kill` can return on macOS while the jar's threads still run,
+/// and one let go then acts on the restart's kill it was stopped before.
+fn killed_holding(jar: rustix::process::Pid, holding: spyc_jar::pause::Gate) {
+    rustix::process::kill_process(jar, rustix::process::Signal::KILL).unwrap();
+    eventually("the killed jar to have ended", || {
+        !alive(jar.as_raw_nonzero().get())
+    });
+    drop(holding);
+}
+
 /// A live tab, `^a R` asked, its jar's pid and its program's token.
 fn restart_asked_of(app: &mut App, dir: &Path) -> (Relogin, PathBuf) {
     let (first, socket) = marked_tab(app, dir);
@@ -1349,8 +1366,7 @@ fn a_restart_whose_kill_went_never_says_its_program_still_runs() {
         let (scene, _) = restart_asked_of(&mut app, dir.path());
         app.handle_key(key('y')).unwrap();
         let holding = reached(&dir.path().join("signal-looked"));
-        rustix::process::kill_process(scene.jar_pid(), rustix::process::Signal::KILL).unwrap();
-        drop(holding);
+        killed_holding(scene.jar_pid(), holding);
         eventually("the restart to start or refuse", || {
             app.apply_pane_starts();
             starts(dir.path()).len() > 1
@@ -1393,7 +1409,7 @@ fn told_and_outlived(app: &mut App, dir: &Path) -> (i32, PathBuf) {
     land(app);
     eventually("its program started", || !starts(dir).is_empty());
     let first = starts(dir)[0];
-    let ends = Ends(vec![first]);
+    let mut ends = Ends(vec![first]);
     let socket = tabs(app).active().jar_socket().unwrap().to_path_buf();
     let jar: i32 = jar_says(&socket, "pid").unwrap().parse().unwrap();
     app.restart_active_tab();
@@ -1401,8 +1417,7 @@ fn told_and_outlived(app: &mut App, dir: &Path) -> (i32, PathBuf) {
     app.handle_key(key('y')).unwrap();
     let holding = reached(&dir.join("signal-looked"));
     let jar = rustix::process::Pid::from_raw(jar).unwrap();
-    rustix::process::kill_process(jar, rustix::process::Signal::KILL).unwrap();
-    drop(holding);
+    killed_holding(jar, holding);
     eventually("the restart to start or refuse", || {
         app.apply_pane_starts();
         starts(dir).len() > 1
@@ -1410,6 +1425,8 @@ fn told_and_outlived(app: &mut App, dir: &Path) -> (i32, PathBuf) {
                 .replace('\n', "")
                 .contains("nothing was started")
     });
+    // A copy it started ignores the hangup too, and would outlive the test.
+    ends.0 = starts(dir);
     assert!(alive(first), "premise: the program outlived its jar");
     assert_eq!(starts(dir), vec![first], "premise: nothing started");
     // The stand-in's text is read before its end is, and until then the tab
@@ -1633,8 +1650,7 @@ fn a_restart_whose_jar_goes_before_its_programs_exit_starts_nothing_and_says_so(
         let (scene, _) = restart_asked_of(&mut app, dir.path());
         app.handle_key(key('y')).unwrap();
         let holding = reached(&dir.path().join("signal-looked"));
-        rustix::process::kill_process(scene.jar_pid(), rustix::process::Signal::KILL).unwrap();
-        drop(holding);
+        killed_holding(scene.jar_pid(), holding);
         landed(&mut app, dir.path());
         assert_eq!(
             starts(dir.path()),
@@ -1737,8 +1753,7 @@ fn a_token_restart_whose_jar_dies_holding_its_kill_starts_nothing() {
         }
         let holding = reached(&dir.path().join("signal-looked"));
         let jar = rustix::process::Pid::from_raw(jar).unwrap();
-        rustix::process::kill_process(jar, rustix::process::Signal::KILL).unwrap();
-        drop(holding);
+        killed_holding(jar, holding);
         eventually("the restart to start or refuse", || {
             app.apply_pane_starts();
             starts(dir.path()).len() > 1
@@ -1789,8 +1804,7 @@ fn a_token_restart_whose_jar_dies_with_its_files_after_the_kill_starts_no_second
         std::fs::remove_file(&socket).unwrap();
         std::fs::remove_file(spyc_jar::lock::path(&socket)).unwrap();
         let jar = rustix::process::Pid::from_raw(jar).unwrap();
-        rustix::process::kill_process(jar, rustix::process::Signal::KILL).unwrap();
-        drop(holding);
+        killed_holding(jar, holding);
         eventually("the restart to start or refuse", || {
             app.apply_pane_starts();
             starts(dir.path()).len() > 1
