@@ -54,8 +54,9 @@ fn a_jar_ends_while_its_socket_check_waits_for_its_address() {
     env.push(("SPYC_JAR_END_GAP", Path::new("1")));
     // A debug build looks at its socket this often, not once a minute.
     env.push(("SPYC_JAR_SOCKET_CHECK_MS", Path::new("100")));
-    // The program ends once the test has opened `quit` and closed it. No
-    // owner comes, and with no linger after the exit the jar ends with it.
+    // The program ends once the test has written to `quit`, which it holds
+    // open until then: macOS can lose a FIFO's end of file (#2448). No owner
+    // comes, and with no linger after the exit the jar ends with it.
     let program = format!("exec cat '{}'", quit.display());
     let mut jar = Jar::start_env(&env, &["--linger-ms", "0"], &sh(&program));
     let lock = spyc_jar::lock::path(&jar.socket);
@@ -65,8 +66,10 @@ fn a_jar_ends_while_its_socket_check_waits_for_its_address() {
     std::thread::spawn(move || {
         let _ = tx.send(std::fs::OpenOptions::new().write(true).open(quit));
     });
-    drop(received(&rx, "the program's open of quit").expect("open quit"));
+    let mut quitting = received(&rx, "the program's open of quit").expect("open quit");
+    quitting.write_all(b"q").expect("tell the program to end");
     let ending = pause.reached("socket-gone");
+    drop(quitting);
     drop(checking);
     drop(pause.reached("address-waits"));
     drop(ending);
@@ -110,8 +113,10 @@ fn a_jars_end_gap_holds_its_end_until_a_socket_check_comes() {
     std::thread::spawn(move || {
         let _ = tx.send(std::fs::OpenOptions::new().write(true).open(quit));
     });
-    drop(received(&rx, "the program's open of quit").expect("open quit"));
+    let mut quitting = received(&rx, "the program's open of quit").expect("open quit");
+    quitting.write_all(b"q").expect("tell the program to end");
     drop(pause.reached("socket-gone"));
+    drop(quitting);
 
     let pid = jar.process.id();
     let mut patience = Patience::new("the jar's end to stop in its gap");
