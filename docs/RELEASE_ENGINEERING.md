@@ -470,9 +470,9 @@ are the source of truth — Actions *call them* so local and CI never drift.
 - **Tests first:** the `tests` job calls `ci.yml` at the tag's commit.
   `publish` needs it, and `crates` needs `publish` (§5a), so a tag whose Linux
   tests fail publishes nothing (`scripts/test_release_waits_for_tests.py`).
-  Neither waits for the macOS tests: a GitHub macOS runner may not come for hours, and the macOS run
-  is the one on a Mac before the tag (§5). `macos-test.yml` still runs at the
-  tag, so look at its result.
+  Neither waits for the macOS tests: a GitHub macOS runner may not come for
+  hours, and the macOS run is the one on a Mac before the tag (§5).
+  `macos-test.yml` still runs at the tag, so look at its result.
 - **When the tests fail at a tag:** if a runner or the network failed, re-run
   the failed jobs; what they held then runs. If the code is at fault, delete the
   tag (`git push origin :refs/tags/vN.M.P`, then `git tag -d vN.M.P`), fix it on
