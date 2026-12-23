@@ -14,6 +14,7 @@ pub const LATEST: &str = "saved while the archive was read again\n";
 pub const NAME: &str = "pkg.tar.gz";
 /// A member of this one is extracted once it is asked for.
 pub const ZIP: &str = "pkg.zip";
+pub const TAR: &str = "pkg.tar";
 
 /// spyc stops as a write has landed on its worker, and as the re-read has
 /// extracted every member and the loop hasn't heard so.
@@ -120,7 +121,7 @@ pub fn written(
     eventually("the cursor is on the archive", || dirs.context_shows(name));
     spyc.type_keys(b"\r");
     eventually("the archive is entered", || dirs.context_shows("a.txt"));
-    if name == ZIP || name.ends_with(".tar") {
+    if [ZIP, TAR].contains(&name) {
         spyc.type_keys(b"\r");
         eventually("a.txt is extracted", || extracted(dirs, "a.txt").is_some());
         spyc.wait_for("a.txt is shown", "as archived");

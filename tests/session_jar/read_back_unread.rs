@@ -5,7 +5,7 @@
 use super::archives::{archives, files_named};
 use super::read_back::{LATER, a_next_start, kept_folders, says_or_ends};
 use super::read_back_saves::{
-    LATEST, NAME, ZIP, copies_of_b, emptied_tree, extracted, listed, open_again, written,
+    LATEST, NAME, TAR, ZIP, copies_of_b, emptied_tree, extracted, listed, open_again, written,
 };
 use super::*;
 
@@ -79,7 +79,7 @@ fn a_save_before_the_read_of_a_tar_zst_comes_to_it_is_pending() {
 
 #[test]
 fn a_save_before_the_read_of_a_tar_comes_to_it_is_pending() {
-    a_save_before_the_read_comes_to_it_is_pending("pkg.tar", Save::InPlace);
+    a_save_before_the_read_comes_to_it_is_pending(TAR, Save::InPlace);
 }
 
 #[test]
