@@ -111,6 +111,38 @@ fn a_tab_held_for_its_prompt_is_saved_as_it_was() {
 }
 const OTHER: &str = "c1a0de00-0000-4000-8000-0000000024a8";
 
+/// A resume spyc can't tell from another option's value stays in the command,
+/// and holds the tab even when its conversation is known: a start by it may go
+/// on in some other conversation.
+#[test]
+fn a_tab_whose_resume_spyc_cant_tell_is_held() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let program = fake_agent(&dir, "claude").display().to_string();
+        let command = format!("{program} --unknown -c \"fix the tests\"");
+        let home = dir.join("claude-home");
+        super::claude_home::conversation(&home, &dir, OTHER, "hello", false);
+        let mut saved = agent_tab(&dir, "claude", &command);
+        saved.claude_home = Some(home);
+        saved.agent_session_id = Some(OTHER.into());
+        let mut app = App::test_app(dir.clone());
+        app.restore_session(&session_of(&[saved]));
+        assert!(unstarted(&mut app, 0), "the tab was started");
+        super::jar_start::shows(&mut app, "can't tell the resume flag");
+        let again = saved_at(&mut app, 0);
+        assert_eq!(again.command, command);
+        assert_eq!(again.agent_session_id.as_deref(), Some(OTHER));
+        app.fork_active_tab();
+        assert_eq!(tabs(&mut app).tabs().len(), 1);
+        app.restart_tab_now(0);
+        assert_eq!(
+            agent_argv(&dir, "claude"),
+            ["--unknown", "-c", "fix the tests"]
+        );
+    });
+}
+
 /// A tab whose fresh start gives its agent nothing to do starts as before,
 /// and so does one that runs no agent.
 #[test]

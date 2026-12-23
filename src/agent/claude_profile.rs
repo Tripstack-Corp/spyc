@@ -65,12 +65,9 @@ pub(super) fn option(option: &str) -> Option<Takes> {
         | "--no-session-persistence"
         | "--disable-slash-commands"
         | "--bare"
-        | "--debug"
-        | "-d"
         | "--mcp-debug"
-        | "--worktree"
-        | "-w"
         | "--tmux" => Some(Takes::Nothing),
+        "--debug" | "-d" | "--worktree" | "-w" => Some(Takes::Optional),
         _ => None,
     }
 }
@@ -150,7 +147,7 @@ impl AgentProfile for ClaudeProfile {
         super::codex_command::gives_a_prompt(cmd, option)
     }
     fn fork_mode(&self) -> ForkMode {
-        ForkMode::Branch(|cmd, sid| Ok(resume::claude_fork_command(cmd, sid)))
+        ForkMode::Branch(resume::claude_fork_command)
     }
     fn resolve_short_id(
         &self,

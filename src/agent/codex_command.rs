@@ -265,9 +265,11 @@ pub enum Takes {
     /// again: the agent answers one prompt and exits (`-p`), or it starts a
     /// cloud session (`--cloud`).
     OneShot,
-    /// Nothing that starts with `-`: the option after it is its own. A bare
-    /// word after it may be its optional value (`--debug api`) or a prompt.
+    /// Nothing: the word after it is its own.
     Nothing,
+    /// The next word unless it starts with `-` (`--debug api`). Such a word
+    /// may have been meant for a prompt, so it counts as one.
+    Optional,
 }
 
 /// Whether `command`, an agent's command line, gives the agent a prompt or
@@ -296,9 +298,9 @@ pub fn gives_a_prompt(command: &str, option: fn(&str) -> Option<Takes>) -> bool 
         let (name, attached) = option_parts(value);
         match option(name) {
             Some(Takes::OneShot) => return true,
-            // A value that reads as an option is read as one.
+            // The next word is its value whatever it looks like.
             Some(Takes::Value) if !attached => {
-                rest.next_if(|next| !next.value.starts_with('-'));
+                rest.next();
             }
             Some(Takes::Conversation) if !attached => {
                 let taken = rest.next_if(|next| !next.value.starts_with('-'));
@@ -308,6 +310,7 @@ pub fn gives_a_prompt(command: &str, option: fn(&str) -> Option<Takes>) -> bool 
             }
             // The word after an attached value is none of the option's.
             Some(Takes::Values) if !attached => {
+                rest.next();
                 while rest.next_if(|next| !next.value.starts_with('-')).is_some() {}
             }
             _ => {}

@@ -241,7 +241,12 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   would send the prompt a second time. spyc never knows zot's. The tab says
   so, the restore's message counts it, and `^a R` starts it, sending any prompt
   again. A word spyc can't tell from a prompt holds the tab too, as in a copy
-  (below). While its program still runs in its jar the tab is taken back.
+  (below), and so does a resume flag it can't tell from another option's value
+  (`claude --new-option -c "fix it"`), known conversation or not. While its
+  program still runs in its jar the tab is taken back. A claude or agy tab
+  whose conversation spyc knows is started again with its prompt, which is sent
+  again as the conversation comes back, and a command of your own that you told
+  spyc is an agent is started again as you wrote it.
 - **Running sessions** — a session another spyc is still writing is
   marked `running` in the picker, and so is one `^d` or `:upgrade` is
   handing to the spyc in its own jar, from the moment it is saved for that

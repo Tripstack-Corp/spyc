@@ -36,6 +36,13 @@ const UNSTARTED: &str = "spyc: this tab's agent wasn't started. Its command may 
                          of it to go back to.\n\n\
                          ^a R starts it, which sends any prompt again.\n";
 
+/// What a tab says whose resume spyc can't tell in its command
+/// ([`crate::agent::resume::resume_is_unclear`]).
+const UNREAD: &str = "spyc: this tab's agent wasn't started. spyc can't tell the resume flag\n\
+                      in its command from another option's value, so it left the command\n\
+                      as it was.\n\n\
+                      ^a R starts it as saved, which sends any prompt again.\n";
+
 impl App {
     /// How `tab` comes back, `plan` its agent's, in a copy when `copy_of`.
     pub(super) fn comes_back(
@@ -135,7 +142,12 @@ impl App {
         tab: &SavedTab,
         cwd: &std::path::Path,
     ) -> bool {
-        let opened = self.open_unstarted_tab(tab, &tab.command, cwd, None, UNSTARTED);
+        let why = if crate::agent::resume::resume_is_unclear(tab) {
+            UNREAD
+        } else {
+            UNSTARTED
+        };
+        let opened = self.open_unstarted_tab(tab, &tab.command, cwd, None, why);
         let tabs = self.runtime.project_mut().pane_tabs.as_mut();
         if opened && let Some(entry) = tabs.and_then(|tabs| tabs.tabs_mut().last_mut()) {
             entry.info.held_for_its_prompt = true;
