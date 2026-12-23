@@ -1249,29 +1249,33 @@ fn a_restart_whose_jar_doesnt_answer_sends_its_program_nothing() {
     });
 }
 
-/// A restart whose tab is closed while it waits for its jar to answer is
-/// cancelled: it sends the program nothing and starts nothing.
+/// A restart whose tab is closed while it waits for its jar to answer starts
+/// nothing, and its program ends in its jar, as a closed tab's does (owner
+/// ruling 93).
 #[test]
-fn a_restart_closed_before_its_jar_answers_sends_its_program_nothing() {
+fn a_restart_closed_before_its_jar_answers_ends_its_program_and_starts_nothing() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
-        let (scene, token) = restart_asked_of(&mut app, dir.path());
+        let (scene, _) = restart_asked_of(&mut app, dir.path());
         stop(scene.jar_pid());
         app.handle_key(key('y')).unwrap();
         eventually("the restart to begin", || {
             screen(&mut app).contains("Ending its program in its jar first")
         });
         app.close_active_tab_now();
+        rustix::process::kill_process(scene.jar_pid(), rustix::process::Signal::CONT).unwrap();
         land(&mut app);
+        eventually("the end to be done", || app.closes().going().is_empty());
+        assert!(
+            app.closes().wait().is_empty(),
+            "its program wasn't seen to end"
+        );
+        assert!(!alive(scene.first), "its program runs on");
         assert_eq!(
             starts(dir.path()),
             vec![scene.first],
             "a closed restart started"
-        );
-        assert!(
-            still_answers(&scene, &token),
-            "a restart closed before it sent its kill ended its program"
         );
     });
 }
