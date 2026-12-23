@@ -691,7 +691,8 @@ fn a_tab_whose_jar_started_with_sigchld_ignored_says_its_programs_exit_code() {
 /// #2048, the owner's ruling on the refuter's break 2 (naming the program by
 /// its checked start is #2071): a restored `[detached]` tab whose program
 /// still runs names no pid, on its screen or at `^a R`, and each says what
-/// is true: the program outlived its jar, and the tab can't be restarted.
+/// is true: the program outlived its jar, and the tab can't be restarted
+/// until that has ended (#1910).
 #[test]
 fn a_restored_tab_beside_its_running_program_names_no_pid_and_says_what_is_true() {
     let dir = short_dir();
@@ -734,6 +735,10 @@ fn a_restored_tab_beside_its_running_program_names_no_pid_and_says_what_is_true(
         assert!(
             said.contains("can't be restarted") && said.contains("^a x"),
             "the restart doesn't say the tab can't be restarted, or the way out: {flash:?}"
+        );
+        assert!(
+            joined.contains("^aRstartsthistab") && said.contains("^a R starts this tab"),
+            "the tab doesn't say ^a R starts it once its program has ended: {screen:?} | {flash:?}"
         );
     });
 }

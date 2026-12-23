@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 mod earlier;
+mod failed_first;
 mod files_gone;
 mod landed;
 mod refuted;
@@ -21,6 +22,7 @@ mod replaced;
 mod said;
 mod saved;
 mod starting;
+mod survivors;
 
 /// A test's program is ended before the test is: a pane's jar outlives it.
 const END: Duration = Duration::from_millis(500);
@@ -2473,12 +2475,11 @@ fn runs(pid: i32) -> bool {
 /// App's start: a restart whose jar goes before its kill went
 /// (`jar::GoneFirst`) looks for what the program left as it starts. While
 /// the program, which ignored the hangup, outlives the jar, nothing starts
-/// beside it; once it has gone, nothing names the program the restart
-/// replaced (option 1), so the next restart refuses too, naming the jar and
-/// `^a x` (#1792). The jar's half is
+/// beside it; once it has gone, the next restart starts the tab, one copy
+/// (#1910). The jar's half is
 /// `jar::tests::a_tab_whose_jar_still_runs_never_starts_its_program_twice`.
 #[test]
-fn a_restart_whose_jar_went_first_never_runs_two_copies_and_then_refuses() {
+fn a_restart_whose_jar_went_first_never_runs_two_copies_and_then_starts() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
@@ -2511,14 +2512,27 @@ fn a_restart_whose_jar_went_first_never_runs_two_copies_and_then_refuses() {
         if restart_asked(&app) {
             app.handle_key(key('y')).unwrap();
         }
-        let shown = settled_shows(&mut app, dir.path());
-        let _started = Ends(starts(dir.path()));
+        // Settled, not only started: a second start of the one restart shows.
+        eventually("the restart to start the tab or refuse", || {
+            app.apply_pane_starts();
+            !tabs(&mut app).active().starting()
+                && (starts(dir.path()).len() > 1
+                    || held_text(&mut app)
+                        .replace('\n', "")
+                        .contains("nothing was started"))
+        });
+        let all = starts(dir.path());
+        let _started = Ends(all.clone());
         assert_eq!(
-            starts(dir.path()),
-            vec![first],
-            "a restart started a program nothing named: {shown}"
+            all.len(),
+            2,
+            "once the first copy had gone, ^a R didn't start the tab once: {}",
+            held_text(&mut app).replace('\n', "")
         );
-        assert!(names_its_jar(&shown, &socket), "{shown}");
+        assert!(
+            !runs(first) && runs(all[1]),
+            "of {all:?}, only the second copy runs"
+        );
     });
 }
 
