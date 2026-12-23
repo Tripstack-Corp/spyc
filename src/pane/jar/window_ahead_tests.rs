@@ -72,15 +72,20 @@ mod checks {
     }
 
     /// A discard of a jar whose program ignores the hangup and prints more
-    /// than a window before the kill sees its end.
+    /// than a window before the kill sees its end. The jar is held between two
+    /// reads as the discard comes: what it reads next waits on the discard.
     #[test]
     fn a_discard_sees_the_end_of_a_program_that_goes_on_printing() {
         let dir = short_dir();
-        let place = place_in(dir.path(), built_jar());
+        let place = place_in(dir.path(), jar_held_between_reads(dir.path()));
         let (go, stop) = (dir.path().join("go"), dir.path().join("stop"));
         let command = test_programs::floods_until(&stop, &dir.path().join("rounds"));
         let socket = left_ahead(&place, dir.path(), &command, &go);
-        orphans::discard(Some(place), &socket).unwrap();
+        let at = socket.clone();
+        owned_while_held(dir.path(), &socket, "the discard", move || {
+            orphans::discard(Some(place), &at)
+        })
+        .unwrap();
         waited_for("the discarded jar to go", || !socket.exists());
     }
 
@@ -102,17 +107,15 @@ mod checks {
         jar
     }
 
-    /// A restart that ends the program of a jar no spyc owned, printing as
-    /// the restart takes the jar, sees its end. The jar is held between two
-    /// reads as the restart comes: what it reads next waits on the restart.
-    #[test]
-    fn a_restart_sees_the_end_of_a_program_that_printed_past_the_window() {
-        let dir = short_dir();
-        let place = place_in(dir.path(), jar_held_between_reads(dir.path()));
-        let (go, stop) = (dir.path().join("go"), dir.path().join("stop"));
-        let command = test_programs::floods_until(&stop, &dir.path().join("rounds"));
-        let socket = left_ahead(&place, dir.path(), &command, &go);
-        let point = dir.path().join("output-logged");
+    /// What `end`, which takes the jar at `socket` as its owner, answers: the
+    /// jar, a [`jar_held_between_reads`], is held there until `end` owns it.
+    fn owned_while_held<T: Send + 'static>(
+        dir: &Path,
+        socket: &Path,
+        who: &str,
+        end: impl FnOnce() -> T + Send + 'static,
+    ) -> T {
+        let point = dir.join("output-logged");
         let made = std::process::Command::new("mkfifo")
             .arg(&point)
             .fork_status()
@@ -124,24 +127,38 @@ mod checks {
             held.is_some()
         });
         let (tx, rx) = std::sync::mpsc::channel();
-        {
-            let socket = socket.clone();
-            std::thread::spawn(move || {
-                let _ = tx.send(end_held(&place, &socket, None, None, None));
-            });
-        }
-        waited_for("the restart to own the jar", || {
-            described(&socket, "owner").starts_with("connected")
+        std::thread::spawn(move || {
+            let _ = tx.send(end());
+        });
+        waited_for(&format!("{who} to own the jar"), || {
+            described(socket, "owner").starts_with("connected")
         });
         // Passed freely from here on.
         std::fs::remove_file(&point).unwrap();
         drop(held);
-        let mut ended = None;
-        waited_for("the restart to see its program's end", || {
-            ended = ended.take().or_else(|| rx.try_recv().ok());
-            ended.is_some()
+        let mut answer = None;
+        waited_for(&format!("{who} to see the program's end"), || {
+            answer = answer.take().or_else(|| rx.try_recv().ok());
+            answer.is_some()
         });
-        ended.unwrap().unwrap();
+        answer.unwrap()
+    }
+
+    /// A restart that ends the program of a jar no spyc owned, printing as
+    /// the restart takes the jar, sees its end. The jar is held between two
+    /// reads as the restart comes: what it reads next waits on the restart.
+    #[test]
+    fn a_restart_sees_the_end_of_a_program_that_printed_past_the_window() {
+        let dir = short_dir();
+        let place = place_in(dir.path(), jar_held_between_reads(dir.path()));
+        let (go, stop) = (dir.path().join("go"), dir.path().join("stop"));
+        let command = test_programs::floods_until(&stop, &dir.path().join("rounds"));
+        let socket = left_ahead(&place, dir.path(), &command, &go);
+        let at = socket.clone();
+        owned_while_held(dir.path(), &socket, "the restart", move || {
+            end_held(&place, &at, None, None, None)
+        })
+        .unwrap();
         assert!(!socket.exists(), "the jar ran on");
     }
 }
