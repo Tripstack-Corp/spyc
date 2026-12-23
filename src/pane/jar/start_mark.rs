@@ -232,13 +232,10 @@ pub(in crate::pane) fn mark_native(forget: &crate::pane::earlier::Forget) -> Opt
     Some(Marked::new(Some(path), start, None))
 }
 
-/// The ids the tab whose jars are at `sockets` had before, as the marks
-/// there say.
-pub(super) fn replaced_at<'a>(
-    place: &Place,
-    sockets: impl IntoIterator<Item = &'a PathBuf>,
-) -> Vec<String> {
-    (sockets.into_iter())
+/// The ids a tab had before, as the marks of its last jar, `adopt`, and of
+/// the one at `socket` say.
+pub(super) fn replaced_at(place: &Place, adopt: Option<&Path>, socket: &Path) -> Vec<String> {
+    (adopt.into_iter().chain([socket]))
         .filter_map(|socket| read(&path_in(&place.tokens, socket)?))
         .flat_map(|s| s.start.replaces)
         .collect()
@@ -649,7 +646,7 @@ mod tests {
             said,
             "a take-back's mark lost what the start's said"
         );
-        assert_eq!(super::replaced_at(&place, [&socket]), ["old"]);
+        assert_eq!(super::replaced_at(&place, None, &socket), ["old"]);
         drop(super::mark_start(
             &place,
             &socket,
