@@ -260,7 +260,9 @@ bytes is over the limit"). The reader thread waited an hour, so this never
 showed until the repaint after a gap waited 100 ms. A socket also takes no
 zero timeout, and macOS refuses a new one on a socket its peer has closed, so
 the longer timeout is best effort: the rest of the frame is already buffered
-or never coming.
+or never coming. Only a client that lets go of the connection when a frame is
+cut short bounds its rest too (`Client::rest_by`): the end of a program still
+being taken back, which a quit waits for (`jar/end_left.rs`).
 
 ## A pane in a jar
 

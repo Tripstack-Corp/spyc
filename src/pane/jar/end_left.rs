@@ -20,7 +20,7 @@ use spyc_jar::client::{Client, Refusal, met_in};
 use spyc_jar::proto::{JarSignal, Msg, Role, reason};
 
 use super::link::EXIT_WAIT;
-use super::take::{Holder, LET_GO_POLL, OwnedElsewhere, holder};
+use super::take::{Holder, LET_GO_POLL, OwnedElsewhere, holder_at_most};
 use super::{END_HELD_WAIT, JarProcess, PING_EVERY, held, place, runs, tokens};
 
 /// The jar a start was to ask first, whose program is to end with its tab.
@@ -72,7 +72,7 @@ impl LeftJar {
                 },
                 Err(e) if met_in(&e).is_some() => return Err(e),
                 Err(e) => match e.downcast_ref::<Refusal>().map(|r| r.reason) {
-                    Some(reason::OWNER_PRESENT) => match holder(&self.socket) {
+                    Some(reason::OWNER_PRESENT) => match holder_at_most(&self.socket, wait) {
                         Some(Holder::Other(_)) => return Ok(false),
                         Some(Holder::NoWord(pid)) => return Err(OwnedElsewhere(pid).into()),
                         Some(Holder::Met(met)) => return Err(met.into()),
@@ -120,6 +120,8 @@ fn end_through(mut client: Client, grace: Duration) -> anyhow::Result<()> {
     let mut sent = Instant::now();
     let mut kill_at = Some(sent + grace);
     let until = sent + grace + EXIT_WAIT;
+    // A jar stopped partway through a frame holds nobody past that.
+    client.rest_by(until);
     while Instant::now() < until {
         if kill_at.is_some_and(|at| Instant::now() >= at) {
             kill_at = None;
@@ -131,7 +133,14 @@ fn end_through(mut client: Client, grace: Duration) -> anyhow::Result<()> {
             client.send(&Msg::Ping { n: 0 })?;
             sent = Instant::now();
         }
-        match client.recv(LET_GO_POLL)? {
+        let heard = client.recv(LET_GO_POLL);
+        if heard.is_err() && kill_at.is_some() {
+            // Before the connection goes: a jar that goes on reads it.
+            let _ = client.send(&Msg::Signal {
+                signal: JarSignal::Kill as i32,
+            });
+        }
+        match heard? {
             Some(Msg::Exited { .. }) => {
                 // A jar already gone needs no ack.
                 let _ = client.send(&Msg::AckExit);
