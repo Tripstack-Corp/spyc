@@ -799,7 +799,11 @@ can't start a program on a pair it didn't open, so `native::spawn` does what
 its `spawn_command` did, in one `unsafe` `pre_exec` of async-signal-safe
 calls: a session of its own with the PTY as its controlling terminal, six
 signals back at their defaults, an empty mask, and no descriptor above 2.
-`pty_host::stray_tests` starts PTYs beside a thread starting processes.
+`pty_host::stray_tests` starts PTYs beside a thread starting processes. With no
+`SHELL` in spyc's environment, a start reads the user's shell from the password
+database through `uzers` (`getpwuid_r`), never through portable-pty's
+`CommandBuilder`: that calls `getpwuid`, whose one buffer all threads share, and
+on musl two starts at once crashed spyc (#1325).
 
 <!-- SPYC-TRAP: pane-shell-rc-double-source -->
 An interactive pane spawns as `$SHELL -i -c 'exec <command>'`

@@ -14,14 +14,14 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
-use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+use portable_pty::{PtySize, native_pty_system};
 use spyc_jar::proto::{self, Msg, Role, reason};
 
 use super::{OLD_SPYC, OldJar, patience};
 
 #[path = "../common/saved_sessions.rs"]
 mod saved_sessions;
-use crate::fork_lock::{Fork, spawn_on};
+use crate::fork_lock::{Fork, pty_command, spawn_on};
 
 /// How long one look for an event waits before the wait's patience is told.
 const POLL: Duration = Duration::from_millis(50);
@@ -71,7 +71,7 @@ impl Spyc {
                 pixel_height: 0,
             })
             .expect("a PTY");
-        let mut cmd = CommandBuilder::new(binary);
+        let mut cmd = pty_command(binary);
         cmd.args(args);
         cmd.cwd(&dirs.project);
         cmd.env_clear();

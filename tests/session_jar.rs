@@ -30,7 +30,7 @@ mod saved_sessions;
 
 #[path = "../src/fork_lock.rs"]
 mod fork_lock;
-use fork_lock::{Fork, spawn_on};
+use fork_lock::{Fork, pty_command, spawn_on};
 
 /// How long one look for an event waits before the wait's patience is told.
 const READ_POLL: Duration = Duration::from_millis(200);
@@ -592,7 +592,7 @@ impl Attached {
     /// `program ARGS` on a PTY of the test's own, as [`Self::start_env`]
     /// starts spyc.
     fn start_program(dirs: &Dirs, program: &Path, args: &[&str], extra: &[(&str, &Path)]) -> Self {
-        use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+        use portable_pty::{PtySize, native_pty_system};
         use std::io::Read;
         let pair = native_pty_system()
             .openpty(PtySize {
@@ -602,7 +602,7 @@ impl Attached {
                 pixel_height: 0,
             })
             .unwrap();
-        let mut cmd = CommandBuilder::new(program);
+        let mut cmd = pty_command(program);
         cmd.args(args);
         cmd.cwd(&dirs.project);
         cmd.env_clear();

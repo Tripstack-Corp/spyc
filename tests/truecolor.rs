@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+use portable_pty::{PtySize, native_pty_system};
 
 #[path = "../src/patience.rs"]
 mod patience;
@@ -26,7 +26,7 @@ mod test_jars;
 
 #[path = "../src/fork_lock.rs"]
 mod fork_lock;
-use fork_lock::spawn_on;
+use fork_lock::{pty_command, spawn_on};
 
 /// The queries spyc makes of its terminal, and what a terminal answers.
 const ANSWERS: &[(&[u8], &[u8])] = &[
@@ -137,7 +137,7 @@ impl Spyc {
                 pixel_height: 0,
             })
             .unwrap();
-        let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_spyc"));
+        let mut cmd = pty_command(env!("CARGO_BIN_EXE_spyc"));
         cmd.args(args);
         cmd.cwd(root);
         cmd.env_clear();

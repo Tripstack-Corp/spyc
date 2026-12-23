@@ -18,7 +18,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+use portable_pty::{PtySize, native_pty_system};
 use spyc_jar::client::Client;
 use spyc_jar::proto::{Msg, Role};
 
@@ -33,7 +33,7 @@ mod test_programs;
 
 #[path = "../src/fork_lock.rs"]
 mod fork_lock;
-use fork_lock::{Fork, spawn_on};
+use fork_lock::{Fork, pty_command, spawn_on};
 
 #[path = "common/ssh_host.rs"]
 mod ssh_host;
@@ -169,7 +169,7 @@ impl Attached {
             })
             .unwrap();
         let keys = pair.master.take_writer().unwrap();
-        let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_spyc-jar"));
+        let mut cmd = pty_command(env!("CARGO_BIN_EXE_spyc-jar"));
         cmd.arg("attach");
         cmd.arg(socket);
         cmd.arg(token_file);
