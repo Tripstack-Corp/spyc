@@ -67,13 +67,13 @@ fn spyc_r_takes_back_a_tab_a_window_ahead_and_its_program_prints_on() {
     let second = Spyc::start(&dirs, &["-r"]);
     left.0.push(second.pid());
     second.eventually("the restore picker", || second.shows("Enter restore"));
-    // As `spyc_r_after_a_kill_takes_the_running_program_back` types it.
-    let mut typed: Option<Instant> = None;
+    // Typed again only now and then: a second Enter can reach the restored tab.
+    let mut looks = 0_u32;
     second.eventually("the new spyc owns the jar", || {
-        if typed.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) {
+        if looks.is_multiple_of(40) {
             second.type_keys(b"\r");
-            typed = Some(Instant::now());
         }
+        looks += 1;
         described(&socket, "owner_pid") == Some(second.pid().to_string())
     });
     let taken_at = printed(&socket);
