@@ -44,6 +44,18 @@ impl Image {
     }
 }
 
+/// The name of the store entry whose binary `jar` runs, by the running file's
+/// path: which build a jar that can't be asked is. The name of whatever
+/// directory it is in, when that is no store's; a deleted file keeps its own.
+pub fn entry_of(jar: Option<JarProcess>) -> Option<String> {
+    let jar = jar?;
+    let exe = exe(jar.pid)?;
+    // Linux's is a link to the file; macOS's is the file's own path.
+    let file = exe.read_link().unwrap_or(exe);
+    let entry = file.parent()?.file_name()?.to_string_lossy().into_owned();
+    super::runs(jar).then_some(entry)
+}
+
 /// What the jar's process runs now, `before` being what it ran when it was
 /// asked to upgrade to `named`.
 pub fn runs(before: Option<Image>, named: &Path) -> Runs {
@@ -108,6 +120,15 @@ mod tests {
         let (before, _) = own();
         assert_eq!(runs(Some(before), Path::new("/bin/sh")), Runs::Old);
         assert_eq!(runs(Some(before), Path::new("/nowhere")), Runs::Old);
+    }
+
+    #[test]
+    fn a_process_is_known_by_the_directory_its_file_is_in() {
+        let (_, path) = own();
+        let dir = path.parent().unwrap().file_name().unwrap();
+        let of = |pid| entry_of(super::super::process_of(pid));
+        assert_eq!(of(std::process::id()).as_deref(), dir.to_str());
+        assert_eq!(entry_of(None), None);
     }
 
     #[test]

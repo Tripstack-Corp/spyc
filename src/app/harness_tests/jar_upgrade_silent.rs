@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// How long the stopped jar's answer is waited for: it can't come.
-const SHORT: Duration = Duration::from_secs(1);
+pub(super) const SHORT: Duration = Duration::from_secs(1);
 /// Past every pause before a busy jar may be asked again.
 const PAST_ANY_PAUSE: Duration = Duration::from_mins(10);
 
@@ -36,7 +36,7 @@ fn entry_of(root: &Path, name: &str, fill: impl FnOnce(&Path)) -> PathBuf {
 
 /// An entry `name` of the jar store at `root`, holding this build's jar: a
 /// jar names the entry it runs from as its build.
-fn entry(root: &Path, name: &str) -> PathBuf {
+pub(super) fn entry(root: &Path, name: &str) -> PathBuf {
     entry_of(root, name, |file| {
         crate::fork_lock::copy_program(built_jar(), file).unwrap();
     })
@@ -57,13 +57,13 @@ fn stand_in(dir: &Path, step: &str, instead: &str) -> PathBuf {
 }
 
 /// What the jar at `socket` says of itself under `key`, if it answers.
-fn says(socket: &Path, key: &str) -> Option<String> {
+pub(super) fn says(socket: &Path, key: &str) -> Option<String> {
     let fields = spyc_jar::client::describe(socket).ok()?;
     fields.into_iter().find(|(k, _)| k == key).map(|(_, v)| v)
 }
 
 /// A jar stopped until this drops, so its directory's sweep can end it.
-struct Stopped(Pid);
+pub(super) struct Stopped(pub(super) Pid);
 
 impl Drop for Stopped {
     fn drop(&mut self) {
@@ -72,7 +72,7 @@ impl Drop for Stopped {
 }
 
 /// The jar at `socket`, by the pid it names.
-fn jar_at(socket: &Path) -> Pid {
+pub(super) fn jar_at(socket: &Path) -> Pid {
     says(socket, "pid")
         .and_then(|p| p.parse().ok())
         .and_then(Pid::from_raw)
@@ -91,7 +91,7 @@ impl Drop for Hung {
 
 /// Open a jarred tab whose program has said it runs, and give the tab's id
 /// and its jar's socket.
-fn open(app: &mut App, dir: &Path) -> (String, PathBuf) {
+pub(super) fn open(app: &mut App, dir: &Path) -> (String, PathBuf) {
     assert!(app.open_pane_tab_in("sh -c 'echo ready; exec cat'", dir));
     land(app);
     shows(app, "ready");
@@ -103,7 +103,7 @@ fn open(app: &mut App, dir: &Path) -> (String, PathBuf) {
 /// Look at the next jar, as the loop does, a busy one's pause taken as past,
 /// and land what came of it: the tab's id and the look, or nothing when no
 /// jar is left to look at.
-fn next_look(app: &mut App, entry: &Path, wait: Duration) -> Option<(String, Looked)> {
+pub(super) fn next_look(app: &mut App, entry: &Path, wait: Duration) -> Option<(String, Looked)> {
     begin(app, entry, wait).then(|| lands(app))
 }
 
@@ -126,8 +126,8 @@ fn lands(app: &mut App) -> (String, Looked) {
     (id, looked)
 }
 
-/// Upgrade tab `id`'s jar, the next to be looked at, to `new-build`.
-fn upgrades(app: &mut App, new: &Path, id: &str) {
+/// Upgrade tab `id`'s jar, the next to be looked at, to the entry `new`.
+pub(super) fn upgrades(app: &mut App, new: &Path, id: &str) {
     let mut patience = crate::patience::Patience::new("the other tab's jar to upgrade");
     loop {
         let (tab, looked) = next_look(app, new, UPGRADE_WAIT)
@@ -135,7 +135,8 @@ fn upgrades(app: &mut App, new: &Path, id: &str) {
         assert_eq!(tab, id, "the silent jar isn't asked again by this spyc");
         match looked {
             Looked::Upgraded(build) => {
-                assert_eq!(build, "new-build");
+                let entry = new.parent().unwrap().file_name().unwrap();
+                assert_eq!(build, entry.to_string_lossy());
                 return;
             }
             // A loaded machine's answer: asked again, as the loop would.
@@ -145,7 +146,7 @@ fn upgrades(app: &mut App, new: &Path, id: &str) {
     }
 }
 
-fn flashed(app: &App) -> String {
+pub(super) fn flashed(app: &App) -> String {
     app.flash_text().unwrap_or_default().to_string()
 }
 

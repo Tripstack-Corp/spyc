@@ -28,10 +28,24 @@ impl App {
         }
     }
 
+    /// At a quit, end every start in flight, once it lands, and each task's
+    /// and capture's program. One that waits for a slow `spyc-jar` lands at
+    /// once (#1926), and what it was to take back ends in its own jar.
+    pub(super) fn end_starts_and_tasks_at_quit(&mut self) {
+        self.closes().leaving();
+        crate::pane::jar::store::give_up();
+        self.end_starts_in_flight();
+        self.end_tasks_at_quit();
+    }
+
     /// At a handover, end what a tab or capture closed while it started has
     /// started, once each such start lands: its worker ends with this process.
-    /// A quit ends every start itself (`end_starts_in_flight`).
+    /// A quit ends every start itself (`end_starts_in_flight`). One that waits
+    /// for a slow `spyc-jar` lands at once here too (#1926), and what a closed
+    /// tab was to take back ends in its own jar.
     pub(super) fn end_closed_starts(&mut self, leaving: &str) {
+        self.closes().leaving();
+        crate::pane::jar::store::give_up();
         self.end_closed_tabs_starts(leaving);
         self.end_closed_captures_starts(leaving);
     }

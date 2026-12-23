@@ -373,7 +373,7 @@ const ANSWER_DUE: Duration = super::PING_EVERY.saturating_mul(3);
 
 /// How long [`JarChild::wait`] waits for the exit of a program it was told
 /// to kill: a jar that never reports one can't hold spyc's shutdown.
-const EXIT_WAIT: Duration = Duration::from_secs(2);
+pub(super) const EXIT_WAIT: Duration = Duration::from_secs(2);
 
 /// Run the reader thread for the connection `rx`, handing output to `bytes`.
 pub(super) fn read_frames(

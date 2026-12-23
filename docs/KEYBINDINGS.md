@@ -358,7 +358,7 @@ appear on the top bar and persist across `spyc -r`.
 | `:detach project [NAME]` | Move the project in view, or the open one named, into a session of its own, its tabs running on; `spyc attach` reaches it by the name spyc shows |
 | `:attach tab NAME` | Bring session NAME's tabs into the project in view, their programs running on; that session ends |
 | `:detach tab [N]` | Move the active tab, or tab N, into a session of its own, its program running on; its project stays here |
-| `:upgrade` | Move the session to the spyc installed since this one started, its tabs running on. It asks before it drops unwritten archive changes |
+| `:upgrade` | Move the session to the spyc installed since this one started, its tabs running on. It asks first when that one is older, and only `y` moves it; and it asks before it drops unwritten archive changes |
 | `q` | Doesn't quit: flashes a hint instead, keeping the key for macro recording |
 | `gV` / `:version` | Show the spyc version |
 

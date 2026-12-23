@@ -124,6 +124,8 @@ pub(super) struct HandoverState {
     pub(super) first_name: Option<String>,
     /// A handover, for `lib.rs` once the loop ends.
     pub(super) handover: Option<super::detach::Handover>,
+    /// `:upgrade`'s look at the installed spyc.
+    pub(super) upgrade_ask: super::detach::UpgradeAsk,
     /// The closed tabs' and captures' programs still ending, which a handover
     /// and a quit wait for (`App::see_closes_out`).
     pub(super) closes: crate::pane::Closes,

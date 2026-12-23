@@ -13,7 +13,7 @@
 //! Every client reaches a jar's socket through this one check (the 3.0
 //! review, E2): [`trusted_dir`] before a directory of sockets is read,
 //! [`trusted`] before a socket is reached, and the wrappers [`connect`],
-//! [`connect_while`], [`connect_asking`], [`describe`], [`describe_within`]
+//! [`connect_while`], [`connect_asking`], [`connect_at_most`], [`describe`], [`describe_within`]
 //! and [`attach`], the only places spyc connects to a jar.
 //! Spawn, adopt, retake, a session's start, `spyc attach`, `spyc shutdown`,
 //! `spyc --jars`, the orphan finder, the store's sweep and the MCP proxy that
@@ -100,13 +100,21 @@ impl Place {
     /// This user's: the jar beside the running spyc, sockets in the runtime
     /// directory, tokens in spyc's state directory.
     pub fn for_this_user() -> anyhow::Result<Self> {
+        Self::for_this_user_while(|| true)
+    }
+
+    /// [`Self::for_this_user`], waiting for the store's check of the jar
+    /// while `wait_on` says so; an error once it doesn't.
+    pub fn for_this_user_while(wait_on: impl FnMut() -> bool) -> anyhow::Result<Self> {
         let dirs = socket_dirs(
             std::env::var_os("XDG_RUNTIME_DIR"),
             std::env::var_os("TMPDIR"),
             rustix::process::getuid().as_raw(),
         );
         start_store()?;
-        let binary = match super::store::binary() {
+        let ready = super::store::binary_while(wait_on)
+            .context("stopped waiting for spyc-jar to start; nothing was started")?;
+        let binary = match ready {
             super::store::Binary::Entry(e) | super::store::Binary::Beside(e, _) => e,
             super::store::Binary::None(why) => return Err(super::NoUsableJar(why).into()),
         };
@@ -188,7 +196,7 @@ impl Place {
 }
 
 /// Where this user's jars' tokens are kept, by their sockets' names.
-pub(super) fn tokens_dir() -> anyhow::Result<PathBuf> {
+pub fn tokens_dir() -> anyhow::Result<PathBuf> {
     Ok(crate::state::state_root()
         .context("no state directory for jar tokens")?
         .join("jar-tokens"))
@@ -410,6 +418,17 @@ pub fn connect_asking(
 ) -> anyhow::Result<(spyc_jar::client::Client, spyc_jar::proto::Msg)> {
     trusted_now(socket)?;
     spyc_jar::client::Client::connect_asking(socket, role, token, waiting)
+}
+
+/// [`connect`], given up at `wait` whatever the jar does.
+pub fn connect_at_most(
+    socket: &Path,
+    role: spyc_jar::proto::Role,
+    wait: std::time::Duration,
+    token: &[u8],
+) -> anyhow::Result<(spyc_jar::client::Client, spyc_jar::proto::Msg)> {
+    trusted_now(socket)?;
+    spyc_jar::client::Client::connect_at_most(socket, role, wait, token)
 }
 
 /// What the jar at `socket` says of itself, asked as a lookup, once

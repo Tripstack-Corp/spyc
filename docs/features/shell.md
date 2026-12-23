@@ -314,7 +314,7 @@ a capture runs, as it is for a tab.
   each with the key that does the same. See
   [Mouse](mouse.md#right-click-the-menu-of-whats-under-it).
 - Quitting (`Q`, `ZZ`, `:q`, `spyc shutdown`) ends the tasks still
-  running, as it ends the tabs, and `spyc -r` brings none of them back.
+  running, one being taken back from its jar too, as it ends the tabs, and `spyc -r` brings none of them back.
   The quit confirmation counts them alongside pane-tab processes. `^d`
   keeps them running.
 

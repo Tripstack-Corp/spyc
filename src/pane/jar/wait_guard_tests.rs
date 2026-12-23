@@ -203,8 +203,8 @@ mod checks {
         ),
         (
             "src/pane/jar/store.rs",
-            "BUILD_INFO_WAIT",
-            "a store binary's first run, not a jar's: running out falls back to the binary beside spyc, said to the user as a copy that may be slow, not broken",
+            "BINARY_POLL",
+            "how often a start waiting on the store asks whether to wait on, not a wait",
         ),
         (
             "src/pane/jar/store.rs",

@@ -8,9 +8,16 @@ A jar replaces its binary only when spyc asks (R33), and spyc asks only for its
 own build: the store entry it starts jars from (`app::jar_upgrades`). An
 upgrade has no rollback, so spyc takes one tab at a time, and never one whose
 agent is mid-turn (working, blocked or waiting) or whose jar is still starting.
+Nor one whose jar runs a newer version than that entry (`crate::version_order`,
+semver's order over the version the jar's build name or `jar` field gives, or
+for one that can't answer the store entry its process runs): the
+owner ruled that a running tab is never moved back on its own, and that
+`:upgrade` and `spyc attach` ask before an older install, no by default
+(#1439). The same version from other sources is still an upgrade.
 No other jar is asked while one that may run the new binary hasn't answered.
 Each look asks the jar what it runs first, and confirms after an upgrade that it
-runs this build. A busy refusal (no safe point in time) is asked again after
+runs this build: the entry by name, or a copy with its bytes beside the jar's
+socket, which is what a jar started outside any store makes of it (#2069). A busy refusal (no safe point in time) is asked again after
 10 s, 30 s and 90 s, then left for the next start, and the user is told what
 each try was answered. A rejected or failed upgrade stops upgrades for the
 session, since the next would meet the same binary.
@@ -497,8 +504,8 @@ setting alike: nothing decides what a build does by its version
 
 <!-- SPYC-TRAP: jar-off-the-loop -->
 Starting a tab's jar, or taking a restored tab's back, waits on the jar: the
-store's check of this session's first jar (up to 60 s a `build-info` run, and
-it may run two), a new binary's first run, the 30 s a jar holds its program,
+store's check of this session's first jar (a `build-info` run, for as long as
+it takes: spyc never calls a slow binary broken, #1926), a new binary's first run, the 30 s a jar holds its program,
 an upgrade it's parked in (up to 15 s).
 None of that may freeze the loop (finding 5), so `app::pane_starts` opens the
 tab at once on a stand-in pane that says it's starting, launches the real pane

@@ -260,7 +260,9 @@ bytes is over the limit"). The reader thread waited an hour, so this never
 showed until the repaint after a gap waited 100 ms. A socket also takes no
 zero timeout, and macOS refuses a new one on a socket its peer has closed, so
 the longer timeout is best effort: the rest of the frame is already buffered
-or never coming.
+or never coming. Only a client that lets go of the connection when a frame is
+cut short bounds its rest too (`Client::rest_by`): the end of a program still
+being taken back, which a quit waits for (`jar/end_left.rs`).
 
 ## A pane in a jar
 
@@ -583,9 +585,12 @@ or never coming.
   `src/pane/jar/store.rs`): `<state>/jar-bin/<version>-<hash>/spyc-jar`,
   `<hash>` the first 12 hex digits of its SHA-256, copied
   whole from the `spyc-jar` beside spyc on a worker at start and run once as
-  `spyc-jar build-info` to check it is this build's, given a minute: macOS
-  scans a new executable's first run behind every other new one, which under
-  load takes seconds, and a slow answer is not a broken install. Never the
+  `spyc-jar build-info` to check it is this build's, with no clock on the
+  answer (#1926): macOS scans a new executable's first run behind every other
+  new one, which under load takes seconds, and a slow answer is not a broken
+  install. The loop says once, after a minute, that starts wait for it, a
+  second `^d` stops a `^d` that waits on it, and a quit or an `:upgrade` in
+  place ends it (`store::give_up`). Never the
   binary beside spyc, which an install may replace while spyc runs, and which
   a jar would otherwise run by name. A store that can't hold a copy that runs (a
   `noexec` state directory) leaves jars to start beside spyc, when that one

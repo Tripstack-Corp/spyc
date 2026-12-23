@@ -98,6 +98,9 @@ mod closes_starting;
 #[path = "handover_faults/upgrade_unjarred.rs"]
 mod upgrade_unjarred;
 
+#[path = "handover_faults/taken_back.rs"]
+mod taken_back;
+
 #[path = "handover_faults/ready.rs"]
 mod ready;
 use ready::{left_session, running};

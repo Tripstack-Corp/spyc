@@ -469,8 +469,10 @@ hangup in that group ends with it. When no
 `spyc-jar`
 beside spyc is usable, spyc says to check its installation and offers, once
 a session, to run tabs without jars. When spyc's own copy of `spyc-jar` can't
-be used (it may only be slow to start under load), jars start from the one
-beside spyc for the session, and spyc says so once. `[pane] jars = false` runs every tab
+run at all, jars start from the one
+beside spyc for the session, and spyc says so once. One that is only slow to start, as a new
+binary can be on macOS or a busy machine, is waited for: tabs and `!` commands start once it
+does, and after a minute spyc says they wait for it. `[pane] jars = false` runs every tab
 without one. Running without jars is deprecated in 3.0 and goes in 3.1, and
 spyc says so when your config turns jars off and when it offers. A tab sent
 to the background as a task (`:pane-to-task`) keeps its jar. A spyc that starts and finds jars no spyc owns, left by a crash

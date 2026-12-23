@@ -578,8 +578,7 @@ impl App {
             // is, and one still starting once it lands. Before the queues are
             // sent, which closes each jar's connection: a kill asked for
             // later, by a host's drop, would reach no jar.
-            self.end_starts_in_flight();
-            self.end_tasks_at_quit();
+            self.end_starts_and_tasks_at_quit();
             self.send_each_jar_its_queue(&mut std::io::stderr());
         }
         // Released jars no quit let go: a loop that ended another way. With

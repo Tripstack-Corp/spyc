@@ -39,6 +39,13 @@ impl Described {
         Self::over(&mut client, until.saturating_duration_since(Instant::now()))
     }
 
+    /// [`Self::within`], given up at `wait` whatever the jar does.
+    pub(super) fn at_most(socket: &Path, wait: Duration) -> anyhow::Result<Self> {
+        let until = Instant::now() + wait;
+        let (mut client, _) = place::connect_at_most(socket, Role::Lookup, wait, &[])?;
+        Self::over(&mut client, until.saturating_duration_since(Instant::now()))
+    }
+
     /// What the jar at the other end of `client` says, each of its frames
     /// waited for as long as `wait`.
     pub(super) fn over(client: &mut Client, wait: Duration) -> anyhow::Result<Self> {

@@ -1,7 +1,7 @@
 //! Programs that end beside the loop: a closed or restarted tab's, a killed
-//! capture's, one whose tab closed while it started. Each is ended on a
-//! thread of its own (SIGTERM, a grace, SIGKILL), so no close holds the
-//! loop, and counted here until that thread is done.
+//! capture's, one whose tab closed while it started or was taken back. Each
+//! is ended on a thread of its own (SIGTERM, a grace, SIGKILL), so no close
+//! holds the loop, and counted here until that thread is done.
 //!
 //! A thread ends with its process, so a quit and a handover wait for every one
 //! (`App::see_closes_out`): else the kill is never sent, and the program runs
@@ -9,10 +9,11 @@
 //! thread's waits have theirs, a tab's at a quit: the grace, the wait for a
 //! killed program's exit, and for the jar to take what was queued for it.
 
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use super::Pane;
+use super::jar::LeftJar;
 use super::pty_host::PtyHost;
 
 /// How long a closed tab's program has to end once asked.
@@ -33,6 +34,8 @@ struct State {
     next: u64,
     going: Vec<(u64, String)>,
     unseen: Vec<Unseen>,
+    /// Since when spyc has been leaving.
+    leaving: Option<Instant>,
 }
 
 /// A program whose end wasn't seen: it may run on.
@@ -117,6 +120,39 @@ impl Closes {
         });
     }
 
+    /// End the program in the jar `left` names, which a start for the tab
+    /// `what` was to take back or end first, on a thread of its own. One
+    /// whose end isn't seen is named with its jar, and why. What is returned
+    /// receives once it has ended, and never otherwise.
+    pub fn end_in_its_jar(&self, what: String, left: LeftJar) -> mpsc::Receiver<()> {
+        let going = self.begin(what.clone());
+        let (ended, seen) = mpsc::channel();
+        std::thread::spawn(move || {
+            match left.end(CLOSE_GRACE, || going.closes.0.lock().leaving) {
+                // Nobody may wait to hear it.
+                Ok(true) => {
+                    let _ = ended.send(());
+                }
+                Ok(false) => {}
+                Err(e) => {
+                    let jar = left.socket.display();
+                    going.closes.0.lock().unseen.push(Unseen {
+                        what: format!("{what} (in its jar at {jar}: {e:#})"),
+                        unsent: String::new(),
+                    });
+                }
+            }
+            drop(going);
+        });
+        seen
+    }
+
+    /// spyc leaves: from now on a jar that doesn't answer holds it no longer
+    /// than one that never reports a landed tab's exit.
+    pub fn leaving(&self) {
+        self.0.lock().leaving.get_or_insert_with(Instant::now);
+    }
+
     /// What is still ending, by name.
     pub fn going(&self) -> Vec<String> {
         let state = self.0.lock();
@@ -126,6 +162,7 @@ impl Closes {
     /// Wait for every close to be done: each program whose end was never
     /// seen, once.
     pub fn wait(&self) -> Vec<Unseen> {
+        self.leaving();
         let mut state = self
             .0
             .ended

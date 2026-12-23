@@ -41,7 +41,8 @@ impl BinaryStamp {
 }
 
 /// `:upgrade`: hand the session to the spyc installed since this one started.
-pub(in crate::app) const fn cmd_upgrade(app: &mut App, _args: &str) -> Vec<super::super::Effect> {
+pub(in crate::app) fn cmd_upgrade(app: &mut App, _args: &str) -> Vec<super::super::Effect> {
+    app.runtime.handover_state.upgrade_ask.agree_to(None);
     app.runtime.upgrade_pending = true;
     Vec::new()
 }
@@ -61,6 +62,7 @@ impl App {
             self.state.flash_error(said.clone());
             return McpResponse::Error { message: said };
         }
+        self.agree_to_installed();
         self.runtime.upgrade_pending = true;
         McpResponse::Ok {
             message: serde_json::json!({ "upgrading": true }).to_string(),

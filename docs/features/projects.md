@@ -445,8 +445,21 @@ or a package update), and says so when there's none. In a session that runs in i
 spyc restarts in place: your terminal stays attached, your tabs come back with their programs
 untouched, and what `spyc -r` doesn't keep starts afresh. In a plain spyc, `:upgrade` is a
 `^d` whose jar runs the new spyc. Either way it asks first when an archive has unwritten changes,
-which it would drop. `spyc attach` notices a session whose spyc is older than
-the one installed where it runs from, and asks whether to upgrade it before you attach. Yes,
+which it would drop.
+
+If the spyc installed is older than the one running, as after you put an earlier release back,
+`:upgrade` says so and asks before it moves the session to it. Only `y` moves it; any other key
+stays. spyc asks the installed one its version first: one slow to answer, as a new binary can be
+on macOS, is waited for, and one that can't run is refused, saying why. The same version built again counts as an upgrade.
+With unwritten archive changes too, it asks about those next.
+
+A plain `^d` doesn't ask about an older one: the session goes to it. From
+3.0.0 on, an older spyc leaves a newer one's tabs running as they are, and says so once.
+3.0.0-rc.1 doesn't check: it moves each tab to its own build at once. The programs run on either way.
+
+`spyc attach` notices a session whose spyc is older than
+the one installed where it runs from, and asks whether to upgrade it before you attach. When the
+one installed is the older of the two, it says so, and no is the default; otherwise yes,
 the default, is an `:upgrade`. When that spyc can't upgrade (no newer spyc where it runs from,
 a tab outside a jar, or an archive with unwritten changes), `spyc attach`
 says why and attaches to it as it is. When that spyc doesn't answer in time, it may be upgrading
@@ -497,11 +510,12 @@ the rest.
 
 `Q`, `ZZ` and `:q` quit as before, ending the session's tabs, its background tasks and a running
 `!` command. Each program is asked to end, then killed if it hasn't after a moment, and one still
-starting is waited for and ended too, which spyc says on the terminal. The programs of a `!` command
-that joins several (`make && ./run`) aren't asked when your shell is bash or zsh: they are killed
-after that moment. The program of a tab closed just before is waited for the same way, by `^d` and
-`:upgrade` too, and spyc names one it couldn't see end. While something would end, their
-warning says that `^d` detaches and keeps everything running, when it would. `spyc shutdown` does the same
+starting or being taken back from its jar is ended too, which spyc says on the terminal. The
+programs of a `!` command that joins several (`make && ./run`) aren't asked when your shell is
+bash or zsh: they are killed after that moment. The program of a tab closed just before is waited
+for the same way, by `^d` and `:upgrade` too, and spyc names one it couldn't see end. While
+something would end, their warning says that `^d` detaches and keeps everything running, when it
+would. `spyc shutdown` does the same
 from outside the session, attached or not: it picks the session as `spyc attach` does, lists
 the tabs and tasks that end with it and the archives whose unwritten changes it would drop, and asks
 first (`-y` doesn't ask, and says afterwards which changes it dropped). An archive changed

@@ -108,11 +108,13 @@ pub(super) enum Refused {
 const NAME_TRIES: u8 = 8;
 
 mod upgrade;
+mod upgrade_ask;
 pub use upgrade::BinaryStamp;
 pub(super) use upgrade::cmd_upgrade;
 use upgrade::next_image;
 #[cfg(test)]
 use upgrade::upgrade_args;
+pub(super) use upgrade_ask::UpgradeAsk;
 
 impl App {
     /// Quit, or with `detach`, detach: the keys and commands that leave spyc.
@@ -473,8 +475,9 @@ impl App {
 
     /// `:upgrade`, with the loop: only to a binary installed since spyc
     /// started, in place in spyc's own jar, else by `^d`'s handover. Either
-    /// is refused for what it would end, and drops an archive's unwritten
-    /// changes, so it asks first.
+    /// is refused for what it would end. To an older one it goes only once the
+    /// user agreed (`upgrade_ask`), and either drops an archive's unwritten
+    /// changes, so it asks about those next.
     pub(super) fn upgrade(&mut self) {
         let answered = std::mem::take(&mut self.runtime.handover_state.drop_unwritten);
         let (newer, now) = self.newer_install();
@@ -489,11 +492,16 @@ impl App {
             self.state.flash_error(format!("can't upgrade: {why}"));
             return;
         }
-        if !answered
-            && (in_place || self.handover_refusal().is_none())
-            && self.asks_about_unwritten(Leaving::Upgrade)
-        {
-            return;
+        // One refused anyway asks nothing.
+        if in_place || self.handover_refusal().is_none() {
+            if now.as_ref().is_some_and(|at| !self.may_go_to(at)) {
+                return;
+            }
+            if !answered && self.asks_about_unwritten(Leaving::Upgrade) {
+                // Its yes comes back here, the installed spyc looked at.
+                self.runtime.handover_state.upgrade_ask.agree_to(now);
+                return;
+            }
         }
         if let Some(at) = &now {
             self.state.note_event(&format!(
