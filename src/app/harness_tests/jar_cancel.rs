@@ -4,7 +4,7 @@
 //! is being taken back its program runs already: the key reaches it once it
 //! is back, and it is never left running with nobody to end it.
 
-use super::jar_start::{built_jar, eventually, gated_jar, jar_app, script, short_dir};
+use super::jar_start::{built_jar, eventually, gated_jar, jar_app, short_dir};
 use super::*;
 use crate::app::TaskStatus;
 use crate::pane::jar::{Lost, place::HOLD};
@@ -97,18 +97,20 @@ fn a_task_cancelled_while_its_jar_starts_never_runs() {
     }
 }
 
-/// A capture whose program runs, and exits 3 on an interrupt.
+/// A capture whose program is a `cat` that has answered a line.
 fn running(dir: &Path) -> App {
-    let (up, held) = (dir.join("up"), dir.display());
-    let body = format!(
-        "trap 'exit 3' INT\n: > '{}'\nwhile [ -d '{held}' ]; do sleep 0.05; done\n",
-        up.display()
-    );
-    let program = script(dir, "program.sh", &body);
     let mut app = jar_app(dir, built_jar(), HOLD);
-    app.start_capture(&program.display().to_string(), "x", "x");
+    app.start_capture("exec cat", "x", "x");
     land(&mut app);
-    eventually("the program runs", || up.exists());
+    let capture = app.runtime.pending_capture.as_mut().unwrap();
+    capture.host.write_all(b"up\r").unwrap();
+    // Once from the terminal's echo, once from `cat`.
+    eventually("the program answers", || {
+        app.drain_pending_capture();
+        let capture = app.runtime.pending_capture.as_ref();
+        let said = String::from_utf8_lossy(&capture.unwrap().buffer).into_owned();
+        said.matches("up").count() == 2
+    });
     app
 }
 
@@ -116,7 +118,7 @@ fn running(dir: &Path) -> App {
 /// once it is back, as it ends one that never left.
 #[test]
 fn a_key_while_a_capture_is_taken_back_reaches_its_program() {
-    for (key, end) in [('\\', "signal 9"), ('c', "exit 3")] {
+    for (key, end) in [('\\', "signal 9"), ('c', "signal 2")] {
         let dir = short_dir();
         crate::state::with_state_root(dir.path(), || {
             let mut app = running(dir.path());
@@ -159,7 +161,7 @@ fn an_interrupt_while_a_task_is_taken_back_reaches_its_program() {
         land(&mut app);
         eventually("the program's end is read", || {
             app.drain_background_tasks();
-            task_end(&app) == Some(ProgramEnd::Code(3))
+            task_end(&app) == Some(ProgramEnd::Signal(2))
         });
     });
 }
