@@ -9,7 +9,7 @@ use crate::fork_lock::Fork;
 
 use super::*;
 use crate::app::ForegroundExec;
-use crate::pane::jar::fake::{FakeJar, WAIT, host_in_fake_jar};
+use crate::pane::jar::fake::{FakeJar, Heard, WAIT, host_in_fake_jar};
 use crate::pane::pty_host::PtyHost;
 use spyc_jar::proto::{JarSignal, Msg};
 use std::io::{BufRead, Write};
@@ -368,6 +368,36 @@ fn ctrl_backslash_in_a_jarred_capture_kills_through_its_jar() {
             if let Msg::Signal { signal } = jar.next() {
                 assert_eq!(JarSignal::from_wire(signal), Some(JarSignal::Kill));
                 break;
+            }
+        }
+    });
+}
+
+/// #2467: `^\` on a capture that printed more than spyc has read. Its exit
+/// comes behind that output, and its jar stays until spyc says it has the exit:
+/// what nobody will read is dropped, so spyc gets there.
+#[test]
+fn a_killed_captures_exit_is_taken_past_output_nobody_read() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let program = Bystander::new();
+        let mut app = app_in(tmp.path());
+        let mut jar = jarred_capture(&mut app, program.pid());
+        // More than the reader's two channels hold (512 and 64), so it can't
+        // reach the exit; the rest fits in macOS's socket.
+        for offset in 0..620 {
+            jar.send(&Msg::Output {
+                offset,
+                bytes: b"x".to_vec(),
+            });
+        }
+        let fx = app.handle_key(ctrl('\\')).unwrap();
+        run(&mut app, fx);
+        loop {
+            match jar.heard_for("spyc's word that it has the exit") {
+                Heard::Frame(Msg::AckExit) => break,
+                Heard::Frame(_) => {}
+                Heard::Closed => panic!("spyc left with the program's exit unread"),
             }
         }
     });

@@ -422,8 +422,9 @@ impl App {
             Ok(p) => {
                 super::pane_starts::note_codex_launch(&mut info, home, &p, cmd, cwd);
                 let entry = TabEntry::new(p, info);
+                let closes = self.closes().clone();
                 if let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut() {
-                    tabs.replace_at(tab_idx, entry);
+                    tabs.replace_at(tab_idx, entry, &closes);
                 }
                 // The replaced entry (and any stashed scrollback pager) was
                 // dropped; reclaim its parked stream so it doesn't leak.

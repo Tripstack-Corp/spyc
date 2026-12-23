@@ -90,6 +90,9 @@ pub(super) struct Link {
     /// output: what still comes is read and dropped, so the program's exit is
     /// reached, acknowledged and told.
     pub untaken: AtomicBool,
+    /// spyc ended this connection itself, its jar and program to run on
+    /// (`Signals::sever`).
+    pub severed: AtomicBool,
     /// The jar answered the restart's ping ([`RESTART_PING`]) over it.
     pub answered: AtomicBool,
     /// The jar's answers to the input sent over it (#2073).

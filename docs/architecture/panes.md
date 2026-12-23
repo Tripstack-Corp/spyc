@@ -35,6 +35,17 @@ Part of [ARCHITECTURE.md](../../ARCHITECTURE.md): a hosted program's PTY and eng
   terminal doesn't close it: the reader's EOF comes only as the session's
   leader ends. Such a tab reads as running, and its close ends it as any
   other's.
+- **A close is waited for before spyc goes (#2468, #2492).** A closed tab's
+  program, and a killed capture's, is ended on a thread, and a thread dies with
+  its process: spyc quitting, or handing over (`^d`, `:upgrade`), inside a
+  close's grace would never send the kill, and the program would run on with no
+  tab. `pane::closes` counts the closes under way, and `App::see_closes_out`
+  waits for them once every open tab is ended or let go. That wait has no clock
+  of its own: it ends with the closes, and each of their waits has its own
+  limit. A handover first ends what a tab or capture closed while it started
+  has started (`App::end_closed_starts`). A program whose end wasn't seen,
+  because its jar doesn't answer, is named on the terminal and in the event
+  log; the kill waits in the jar's socket for it to run again.
 - **Child input never waits for the child on the UI thread.** `PtyHost`
   queues keys, wheel commands and complete pastes to its private input worker.
   Ordinary input is bounded to 512 waiting batches and 8 MiB including the

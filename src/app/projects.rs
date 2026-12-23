@@ -575,16 +575,18 @@ impl App {
             "a project is dropped once the user is out of it"
         );
         let mut owners = HashSet::new();
+        let closes = self.closes().clone();
         if let Some(mut project) = self.runtime.remove_project(id) {
             if let Some(tabs) = project.pane_tabs.as_mut() {
                 owners.extend(tabs.tabs().iter().map(|t| t.info.claim_owner.clone()));
-                while tabs.remove_at(0) {}
+                while tabs.remove_at(0, &closes) {}
             }
             for overlay in [project.top_overlay, project.top_overlay_right]
                 .into_iter()
                 .flatten()
             {
-                overlay.shutdown_detached(Duration::from_millis(250));
+                let what = "a closed project's overlay".to_string();
+                overlay.shutdown_detached(Duration::from_millis(250), what, &closes);
             }
         }
         self.drop_claims_of(&owners, why);

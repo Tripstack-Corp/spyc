@@ -524,7 +524,7 @@ impl App {
             let told = lapsed.host.jar_facts().told_to_end;
             entry.pane.host.set_told_to_end(told);
             entry.pane.carry_held_input(lapsed.take_held_input());
-            lapsed.shutdown_detached(END_WAIT);
+            lapsed.shutdown_detached(END_WAIT, A_LAPSED_TAB.into(), self.closes());
         }
     }
 
@@ -664,7 +664,7 @@ impl App {
                     app.land_in(start.project, |app| app.land_pane_start(start));
                 });
             } else if let Ok(pane) = start.pane {
-                pane.shutdown_detached(END_WAIT);
+                pane.shutdown_detached(END_WAIT, A_CLOSED_TAB.into(), self.closes());
             }
         }
         for note in crate::pane::jar::take_token_notes() {
@@ -700,7 +700,7 @@ impl App {
             .filter(|e| e.pane.stands_in_for(&start))
         else {
             if let Ok(pane) = pane {
-                pane.shutdown_detached(END_WAIT);
+                pane.shutdown_detached(END_WAIT, A_CLOSED_TAB.into(), self.closes());
             }
             return;
         };
@@ -762,7 +762,7 @@ impl App {
         pane.host.watch_unreached_jar(exit_wake);
         pane.carry_held_input(entry.pane.take_held_input());
         let stand_in = std::mem::replace(&mut entry.pane, pane);
-        stand_in.shutdown_detached(END_WAIT);
+        stand_in.shutdown_detached(END_WAIT, A_CLOSED_TAB.into(), self.closes());
         self.runtime.jar_takes += u64::from(adopted);
         self.view.needs_full_repaint = true;
         for (note, flash) in notes.into_iter().filter(|_| ran) {
@@ -834,6 +834,11 @@ const ASK_OWNER: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// How long a stand-in, or a pane nothing will show, has to end.
 const END_WAIT: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// A tab closed while its program started, as a wait for its end names it.
+const A_CLOSED_TAB: &str = "a tab closed as it started";
+/// A tab whose jar ended spyc's lease, its old connection put away.
+const A_LAPSED_TAB: &str = "a tab taken back";
 
 /// The tab's state, for the pane that took its stand-in's place: a program
 /// taken back, or left to another spyc, is in its conversation already and

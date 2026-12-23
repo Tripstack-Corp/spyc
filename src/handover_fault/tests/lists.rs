@@ -245,12 +245,6 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "spyc's start, before any handover: the git worker",
     ),
     (
-        "src/app/capture_starts.rs",
-        "end",
-        false,
-        "ends a capture's program no tab or session keeps (one closed while its jar started)",
-    ),
-    (
         "src/app/clipboard.rs",
         "spawn_clipboard_write",
         false,
@@ -303,12 +297,6 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "spawn_jump_default",
         false,
         "reads a pane's output for `J`",
-    ),
-    (
-        "src/app/pager_handler/pager_action.rs",
-        "kill_capture",
-        false,
-        "kills a capture's process and waits for it off the loop: it writes nothing",
     ),
     (
         "src/app/pager_stream.rs",
@@ -539,10 +527,10 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "a taken-back tab's parser, in memory",
     ),
     (
-        "src/pane/mod.rs",
-        "shutdown_detached",
+        "src/pane/closes.rs",
+        "end_off_loop",
         false,
-        "ends a closed tab's program through its jar; a jar a handover let go is severed first, so it ends nothing of the session's",
+        "ends a closed tab's or capture's program, through its jar if it has one; a jar a handover let go is severed first, so it ends nothing of the session's",
     ),
     (
         "src/pane/pty_host.rs",

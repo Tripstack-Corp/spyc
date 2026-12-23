@@ -400,12 +400,7 @@ impl App {
                     "pane: {} (^W k for list)",
                     spyc_jar::clean::shown_name(cmd)
                 ));
-                let entry = TabEntry::new(p, info);
-                match (self.runtime.project_mut().pane_tabs.as_mut(), slot) {
-                    (Some(tabs), TabSlot::Replace(idx)) => tabs.replace_at(idx, entry),
-                    (Some(tabs), TabSlot::Append) => tabs.push(entry),
-                    (None, _) => self.runtime.project_mut().pane_tabs = Some(PaneTabs::new(entry)),
-                }
+                self.put_in_slot(TabEntry::new(p, info), slot);
                 self.note_tab_start(&pane_id, cmd, restoring);
                 // The first launch of an agent asks whether to wire it. After
                 // the tab exists, so the prompt doesn't cover a missing pane.
@@ -416,6 +411,16 @@ impl App {
                 self.state.flash_error(format!("pane spawn failed: {e:#}"));
                 false
             }
+        }
+    }
+
+    /// Give the active project the tab `entry`, in `slot`.
+    fn put_in_slot(&mut self, entry: TabEntry, slot: TabSlot) {
+        let closes = self.closes().clone();
+        match (self.runtime.project_mut().pane_tabs.as_mut(), slot) {
+            (Some(tabs), TabSlot::Replace(idx)) => tabs.replace_at(idx, entry, &closes),
+            (Some(tabs), TabSlot::Append) => tabs.push(entry),
+            (None, _) => self.runtime.project_mut().pane_tabs = Some(PaneTabs::new(entry)),
         }
     }
 
@@ -582,8 +587,9 @@ impl App {
             .pane_tabs
             .as_ref()
             .and_then(|t| t.active().restart_told_to_end());
+        let closes = self.closes().clone();
         if let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut()
-            && !tabs.close_active()
+            && !tabs.close_active(&closes)
         {
             // Last tab removed.
             self.runtime.project_mut().pane_tabs = None;

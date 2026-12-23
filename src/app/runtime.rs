@@ -77,7 +77,8 @@ pub(super) struct PendingScopeWait {
 
 /// One `^d`'s handover, from its ask to the handover once its session jar
 /// is bound: what it carries across the names it tries and the starts it
-/// waits on; and whether a `:detach`'s session jar starts.
+/// waits on; whether a `:detach`'s session jar starts; and the closes spyc
+/// waits for before it goes.
 #[derive(Default)]
 pub(super) struct HandoverState {
     /// `^d` in a plain spyc, for the loop to save the session and start its
@@ -103,6 +104,9 @@ pub(super) struct HandoverState {
     pub(super) first_name: Option<String>,
     /// A handover, for `lib.rs` once the loop ends.
     pub(super) handover: Option<super::detach::Handover>,
+    /// The closed tabs' and captures' programs still ending, which a handover
+    /// and a quit wait for (`App::see_closes_out`).
+    pub(super) closes: crate::pane::Closes,
 }
 
 impl HandoverState {

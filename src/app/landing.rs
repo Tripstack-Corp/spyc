@@ -88,6 +88,13 @@ impl<T> Landing<T> {
         let _ = self.tx.send(value);
     }
 
+    /// Give back what a drain took and nothing used, awaited again: the next
+    /// drain returns it first.
+    pub fn put_back(&mut self, values: Vec<T>) {
+        self.awaited.set(self.awaited.get() + values.len());
+        self.held.splice(0..0, values);
+    }
+
     /// Everything landed since the last drain, oldest first.
     pub fn drain(&mut self) -> Vec<T> {
         let mut landed = std::mem::take(&mut self.held);
