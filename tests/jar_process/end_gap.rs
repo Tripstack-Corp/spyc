@@ -142,3 +142,29 @@ fn a_jars_end_gap_holds_its_end_until_a_socket_check_comes() {
     }
     assert!(!lock.exists(), "the jar left its lock file");
 }
+
+/// #1969: the end gap waits for a socket check, which only the acceptor
+/// runs, so an acceptor that panics must end the jar without it. Its panic
+/// comes just after a check (`socket-checked`). An end that goes into its gap
+/// (`gap-holds`) waits there for a check nothing is left to run.
+#[test]
+fn an_acceptor_that_panics_with_the_end_gap_set_ends_the_jar() {
+    let pause = Pause::new(&["gap-holds"]);
+    let mut env = pause.env().to_vec();
+    env.push(("SPYC_JAR_END_GAP", Path::new("1")));
+    env.push(("SPYC_JAR_SOCKET_CHECK_MS", Path::new("100")));
+    env.push(("SPYC_JAR_PANIC_AT", Path::new("socket-checked")));
+    let mut jar = Jar::start_env(&env, &[], &["/bin/cat"]);
+    let held = pause.reached_or_ended("gap-holds", &mut jar);
+    assert!(
+        held.is_none(),
+        "the panicked acceptor waits in the end's gap for its own next check"
+    );
+    let status = jar.process.wait().expect("the jar's status");
+    assert_eq!(status.code(), Some(101), "the jar's exit status: {status:?}");
+    let text = std::fs::read_to_string(spyc_jar::record::path(&jar.socket)).unwrap_or_default();
+    assert!(
+        text.contains("a panic at socket-checked"),
+        "the record doesn't hold the acceptor's panic: {text:?}"
+    );
+}
