@@ -293,7 +293,14 @@ it started the jar, also forgets the jar, its token and its start's mark
 (`jar::start_mark::Unfinished`, #2050): its own spyc's look would otherwise
 offer it as a jar no spyc owns once the jar had let its owner go. That start had
 run, so its tab names no program (#1792): `^a R` refuses on it, saying so,
-and `^a x` closes it.
+and `^a x` closes it. A `!` capture's start holds the same guard until its
+host is ready to land (#2137).
+A take-back's panic is the exception (#2134). The program was running before
+the start, so it isn't the start's to end: until the pane is made
+(`PtyHost::finish_start`), the drop severs the jar as a crash would, the jar
+and its token stay, the tab reads `[detached]` and says its program still
+runs, and the next `spyc -r` takes it back. Once the pane is made, the program is the tab's again and a
+panic spyc outlives ends it, so a close cut short by one leaves nothing.
 The input reader's panic doesn't unwind the loop: its thread's death ends
 the loop with a `ReaderPanicked` error, and `App::end_loop` then severs every
 tab's, task's and capture's jar where a quit runs `run_teardown`.
@@ -335,6 +342,9 @@ thread of the spyc in a session's own jar
 `a_panic_in_an_attached_session_restarts_nothing`), and a tab's start
 and a restart on their worker
 (`a_start_that_panics_on_its_worker_leaves_no_program_running`,
-`a_restart_that_panics_on_its_worker_leaves_no_second_copy`, `tui.start`);
+`a_restart_that_panics_on_its_worker_leaves_no_second_copy`, `tui.start`),
+a tab's take-back (`a_take_back_that_panics_at_its_start_leaves_its_program_running`)
+and a capture's start (`a_capture_start_that_panics_leaves_no_program`,
+`tui.capture-start`);
 `a_quit_ends_every_tabs_program` is the control, with
 `tests/handover_faults/quit_tasks.rs` for the tasks and the capture.

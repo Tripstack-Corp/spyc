@@ -1206,10 +1206,7 @@ fn failed_take_back(world: &World, point: &str, tabs: usize) -> (Spyc, Before) {
     if point == "tui.start" {
         eventually(
             "the failed take-back lets its jar go, or has ended its program",
-            || {
-                (before.jars.iter())
-                    .any(|(s, p)| !alive(*p) || answered_owner(s) != Some(r.pid()))
-            },
+            || (before.jars.iter()).any(|(s, p)| !alive(*p) || answered_owner(s) != Some(r.pid())),
             || format!("{}\n{}", jars_and_log(world), r.tail()),
         );
     }
@@ -1247,8 +1244,8 @@ fn a_take_back_that_panics_taking_its_jar_leaves_the_program_running() {
 
 /// #2134: a take-back that panics once its host is made, before its pane,
 /// kills nothing: the program the user detached and came back for runs on in
-/// its jar, its tab says so, and `^a R` there takes it back. The spyc quits
-/// as any other, which ends it.
+/// its jar, its tab says so, that spyc's quit leaves it, and the next
+/// `spyc -r` takes it back.
 #[test]
 fn a_take_back_that_panics_at_its_start_leaves_its_program_running() {
     let _turn = Turn::take();
@@ -1260,11 +1257,16 @@ fn a_take_back_that_panics_at_its_start_leaves_its_program_running() {
         || squeezed(&r.text()).contains("[detached]"),
         || r.tail(),
     );
-    let (jar, program) = before.jars.iter().next().expect("the tab's jar");
-    restart_tab(&r, || answered_owner(jar) == Some(r.pid()));
-    nothing_lost(&world, &before, "taken back by ^a R");
-    r.type_keys(b"\x01k");
-    quit_ends_all(&world, &mut r, &[*program]);
+    quit(&mut r);
+    nothing_lost(
+        &world,
+        &before,
+        "after the quit of a spyc that never had it",
+    );
+    let mut back = bring_back(&world, &before, Back::Restore);
+    nothing_lost(&world, &before, "back after the panic");
+    let programs: Vec<i32> = before.jars.values().copied().collect();
+    quit_ends_all(&world, &mut back[0], &programs);
 }
 
 /// [`a_take_back_that_fails`], panicking once its host is made, with a tab

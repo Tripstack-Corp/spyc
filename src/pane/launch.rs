@@ -167,7 +167,7 @@ impl Pane {
         };
         let mut pane = Self::adopt(host, parser, wake);
         pane.kitty_owner_asked = kitty_owner;
-        unfinished.finished();
+        pane.host.finish_start(unfinished);
         Ok(pane)
     }
 
