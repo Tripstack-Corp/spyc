@@ -192,9 +192,8 @@ impl App {
         let Some((archive, inner)) = self.staged_owner(real) else {
             return Ok(real.to_path_buf());
         };
-        if let Some(open) = self.runtime.editor_copies.iter().find(|c| c.staged == real) {
-            return Ok(private::member_path(&open.copy)?);
-        }
+        // What an editor still open on it has saved goes back first.
+        self.put_back_edits();
         let name = real.file_name().context("a staged copy has a name")?;
         let mut bytes = Vec::new();
         std::io::Read::read_to_end(
@@ -207,6 +206,16 @@ impl App {
                 "{} is more than {MAX_READ_BACK} bytes, more than spyc reads back from an editor",
                 real.display()
             );
+        }
+        // The file an editor has already, unless its text is no longer the
+        // member's: the edit was discarded, or an agent saved another. That one
+        // stays, as its editor may be open.
+        let open = self.runtime.editor_copies.iter().find(|c| {
+            c.staged == real
+                && (c.folder.read(&c.name, MAX_READ_BACK)).is_ok_and(|had| had == bytes)
+        });
+        if let Some(open) = open {
+            return Ok(private::member_path(&open.copy)?);
         }
         let folder = private::edit_folder()?;
         let copy = folder.path().join(name);
