@@ -140,6 +140,28 @@ fn a_restart_after_a_restart_that_failed_first_looks_for_the_program() {
     fails_then_looks(1);
 }
 
+/// A restore whose worker panicked before it looked leaves the program too,
+/// for a save to name and the next start to look for.
+#[test]
+fn a_restart_after_a_restore_whose_worker_panicked_first_looks_for_the_program() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (first, saved) = outlived_its_spyc(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        crate::app::pane_starts::BEFORE_LAUNCH
+            .lock()
+            .unwrap()
+            .push((saved.pane_id.clone(), Box::new(|| panic!("before the look"))));
+        restored(&mut app, dir.path(), &saved, 1);
+        let said = says(&mut app, "the tab's start stopped: before the look");
+        still_one_copy(dir.path(), first, &said);
+        let named = saved_now(&mut app).jar_program;
+        looks_first(&mut app, dir.path(), first);
+        assert_eq!(named, saved.jar_program, "the failed tab's save");
+    });
+}
+
 /// `y` to running tabs without jars starts the failed tab again on a PTY of
 /// spyc's: it looks first too.
 #[test]
