@@ -484,14 +484,14 @@ pub(super) fn read_frames(
 /// for its process to go too: one that ends closes both a moment before.
 const GOING_WAIT: Duration = Duration::from_secs(1);
 
-/// Whether `jar`, whose connection has ended and whose socket and lock file
-/// have gone, runs on, as its process says each look: one that is ending is
+/// Whether a jar, whose connection has ended and whose socket and lock file
+/// have gone, runs on, as `runs` says of its process each look: one that is ending is
 /// still there a moment after its connections close. Whether it runs is never
 /// the wait's to say: one that goes later is found gone by the take-back
 /// (#2060).
-fn runs_on(jar: super::JarProcess) -> bool {
-    let until = Instant::now() + GOING_WAIT;
-    while super::runs(jar) {
+fn runs_on(runs: impl Fn() -> bool, wait: Duration) -> bool {
+    let until = Instant::now() + wait;
+    while runs() {
         if Instant::now() >= until {
             return true;
         }
@@ -517,7 +517,11 @@ fn connection_lost(
 ) {
     let lost = match state_after_end(socket) {
         SocketState::Live | SocketState::Unknown => Lost::Held,
-        SocketState::Missing if link.jar.is_some_and(runs_on) => Lost::Held,
+        SocketState::Missing
+            if (link.jar).is_some_and(|jar| runs_on(|| super::runs(jar), GOING_WAIT)) =>
+        {
+            Lost::Held
+        }
         SocketState::Stale | SocketState::Missing => Lost::Gone,
     };
     crate::spyc_debug!("jar {}: {} after {e:#}", socket.display(), lost.label());
@@ -994,6 +998,22 @@ impl Watch {
 #[cfg(test)]
 mod tests {
     use super::super::test_dir::TestDir;
+    use std::time::Duration;
+
+    /// #2060: a jar whose files went with its connection, its process there
+    /// for a look or two more, has gone; one still there when the wait is out
+    /// runs on.
+    #[test]
+    fn a_jar_that_goes_a_moment_after_its_files_has_gone_and_one_that_stays_runs_on() {
+        let looks = std::cell::Cell::new(0);
+        let going = || {
+            looks.set(looks.get() + 1);
+            looks.get() < 3
+        };
+        assert!(!super::runs_on(going, Duration::from_secs(600)));
+        assert_eq!(looks.get(), 3, "it was looked at until it went");
+        assert!(super::runs_on(|| true, Duration::ZERO));
+    }
 
     /// #1792: a jar lost after its program ended didn't fail: the tab says
     /// how its program ended, where the record's last line says it.
