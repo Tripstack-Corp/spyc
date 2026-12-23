@@ -11,7 +11,7 @@ use std::path::Path;
 
 use super::test_programs::{self, Ends, Program, catalog};
 use super::*;
-use crate::fork_lock::Fork;
+use crate::fork_lock::{Fork, write_program};
 
 /// How long the test sleeps between looks for what the programs left.
 const LOOK_EVERY: Duration = Duration::from_millis(100);
@@ -187,5 +187,81 @@ fn the_catalog_names_every_program() {
     assert!(
         missing.is_empty(),
         "programs the catalog doesn't name: {missing:?}"
+    );
+}
+
+/// A stand-in agent takes the `^C` a test types at it, whatever its
+/// `sleep` does (#1995). A `^C` that lands as bash starts its `sleep`
+/// leaves the `sleep` running, and bash 3.2 (macOS's) forgets a `^C` when
+/// the `sleep` it waited for ends normally. Here the `sleep` runs on until
+/// the test lets it go and the shell alone is signalled, once it waits.
+#[test]
+fn a_stand_in_takes_an_interrupt_its_sleep_outlives() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let bin = dir.path().join("bin");
+    std::fs::create_dir(&bin).expect("a directory for sleep");
+    let (began, go) = (dir.path().join("began"), dir.path().join("go"));
+    // Notes the pid of what started it, then runs on until `go`.
+    write_program(
+        bin.join("sleep"),
+        format!(
+            "#!/bin/sh\nPATH=/usr/bin:/bin\necho $PPID >> {}\n{}\n",
+            began.display(),
+            test_programs::held_until(&go)
+        ),
+    )
+    .expect("write the sleep");
+    let line = test_programs::dots_until_interrupted(Path::new("/bin/bash"));
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    // In a jar, whose program has a terminal, and every signal at its default
+    // whatever the test's own process ignores. Its owner is silent as it waits.
+    let mut jar = Jar::start_env(
+        &[("PATH", Path::new(&path))],
+        &["--deadline-ms", "600000"],
+        &sh(&format!("exec {}", line.trim_end())),
+    );
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    let pid = jar.program.expect("the stand-in's pid");
+    let state = || {
+        let out = Command::new("ps")
+            .args(["-o", "stat=", "-p", &pid.to_string()])
+            .fork_output()
+            .expect("ps");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    let started = || {
+        std::fs::read_to_string(&began).is_ok_and(|pids| pids.lines().any(|p| p == pid.to_string()))
+    };
+    let mut patience = Patience::new("the stand-in to wait for its sleep");
+    while !(started() && state().starts_with('S')) {
+        patience.tick(state);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let shell = i32::try_from(pid)
+        .ok()
+        .and_then(rustix::process::Pid::from_raw)
+        .expect("a pid");
+    rustix::process::kill_process(shell, rustix::process::Signal::INT).expect("interrupt it");
+    let mut patience = Patience::new("the stand-in to take the interrupt");
+    let ended = loop {
+        match owner.recv(Duration::from_millis(200)).expect("recv") {
+            Some(m @ Msg::Exited { .. }) => break Some(m),
+            _ if patience.over() => break None,
+            _ => {}
+        }
+    };
+    std::fs::write(&go, "").expect("let its sleep go");
+    assert_eq!(
+        ended,
+        Some(Msg::Exited {
+            code: 130,
+            signaled: false
+        }),
+        "the stand-in took no interrupt while its sleep ran on"
     );
 }
