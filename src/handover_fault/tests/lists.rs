@@ -568,6 +568,13 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         false,
         "the session's event log, which says where no program runs",
     ),
+    (
+        "src/state/sessions/mod.rs",
+        "save_aside",
+        false,
+        "a session's save, waited for: save_waited_for tells the check on the caller's own \
+         thread once it returns",
+    ),
 ];
 
 /// Each parameter of a function in [`NOT_HANDOVER_THREADS`] that hands
@@ -1388,7 +1395,7 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     (
         "src/state/sessions/mod.rs",
         "save_in",
-        "the body of a session save: save_session and save_session_durably tell once it returns",
+        "the body of a session save: save_session_in and save_waited_for tell once it returns",
     ),
     (
         "src/state/sessions/mod.rs",
