@@ -713,8 +713,8 @@ fn back_or_left(
             Try::Met(met) => return Ok(Some(met_tab(socket, met, size))),
             Try::EndedByQuit => {
                 say(
-                    "Its program ended with the quit before this restore; starting it again once \
-                     its jar has gone."
+                    "Its program was ended by a signal before this restore; starting it again \
+                     once its jar has gone."
                         .into(),
                 );
                 super::quit_ended::gone(socket, watch)?;
