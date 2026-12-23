@@ -174,6 +174,7 @@ pub fn run(name: Option<&str>, force: bool) -> anyhow::Result<()> {
     crate::terminal::restore_on_signal();
     let spyc = session_spyc(&chosen.socket);
     let attached = super::place::attach(&chosen.socket, &token);
+    crate::pause::at("attach.ended");
     // The session's spyc may have ended without a quit of its own (killed,
     // crashed): its jar, holding only the exit, ends too. Judged on evidence:
     // the jar's lock, or the spyc it ran gone by its start time.

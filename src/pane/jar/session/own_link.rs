@@ -70,6 +70,11 @@ struct Named {
 
 impl Named {
     fn of(socket: &Path) -> Self {
+        Self::under(socket, Parent::now())
+    }
+
+    /// [`Self::of`], spyc's parent being `_parent`.
+    fn under(socket: &Path, _parent: Parent) -> Self {
         let name = shown_name(socket).unwrap_or_else(|| socket.display().to_string());
         let pid = rustix::process::getppid()
             .map_or_else(|| "unknown".to_string(), |p| p.as_raw_nonzero().to_string());
@@ -481,6 +486,50 @@ mod tests {
             }
         }
         over.store(true, Ordering::SeqCst);
+    }
+
+    /// Stopped while its parent can't be read and no lock file says who runs,
+    /// spyc says neither that the jar still runs nor a pid for it.
+    #[test]
+    fn a_stopped_wait_says_only_what_is_known_of_the_jar() {
+        let (state, _dir, sessions) = private_sessions();
+        let socket = sessions.join("NOT_KNOWN.sock");
+        let lines = |parent| {
+            crate::state::with_state_root(state.path(), || {
+                let jar = Named::under(&socket, parent);
+                (jar.waiting(), jar.still_runs())
+            })
+        };
+        let (waiting, stopped) = lines(Parent::Unread);
+        for line in [&waiting, &stopped] {
+            assert!(!line.contains("(pid"), "a pid for a jar not known: {line}");
+        }
+        assert!(
+            !stopped.contains("still runs:") && stopped.contains("if it still runs"),
+            "a jar not known to run was said to: {stopped}"
+        );
+        assert!(stopped.contains("spyc attach NOT_KNOWN"), "{stopped}");
+
+        let parent = rustix::process::getppid().unwrap().as_raw_nonzero();
+        let (waiting, stopped) = lines(Parent::Jar);
+        assert!(waiting.contains(&format!("(pid {parent})")), "{waiting}");
+        assert!(
+            stopped.contains(&format!("(pid {parent}) still runs:")),
+            "{stopped}"
+        );
+
+        // Held by a process that isn't spyc's parent: its pid is the jar's.
+        let _lock = super::super::super::client_rule_tests::HeldLock::of(&socket);
+        let spyc_jar::lock::Holder::Held(holder) = spyc_jar::lock::holder(&socket) else {
+            panic!("premise: the lock is held");
+        };
+        for parent in [Parent::Unread, Parent::Other] {
+            let (_, stopped) = lines(parent);
+            assert!(
+                stopped.contains(&format!("(pid {holder}) still runs:")),
+                "{parent:?}: {stopped}"
+            );
+        }
     }
 
     /// [`wait_on`] a [`link`] to `socket`, each on a thread of its own, as

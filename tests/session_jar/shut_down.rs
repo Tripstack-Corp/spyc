@@ -1,6 +1,6 @@
 //! #2491: `spyc shutdown NAME` ends the session it asked, and that one only: a
 //! session that takes the name meanwhile is neither waited for nor stripped
-//! of its token.
+//! of its token. `spyc attach`, its session ended, leaves that one's token too.
 
 use super::*;
 
@@ -99,4 +99,37 @@ fn a_shutdown_leaves_the_token_of_a_session_still_starting_at_its_name() {
     let asked = AskedAndGone::new();
     asked.keep_the_next_token();
     asked.says_it_ended_and_leaves_the_next_token();
+}
+
+/// `spyc attach` whose session's spyc died looks whether it ended only once
+/// another session runs at the name: that one's token is there still.
+#[test]
+fn an_attach_that_ends_leaves_the_token_of_a_session_that_took_the_name() {
+    let dirs = Dirs::new();
+    let old = session(&dirs, NAME);
+    let pause = dirs.root.path().join("pause");
+    std::fs::create_dir(&pause).unwrap();
+    own_jar::fifo(&pause, "attach.ended");
+    let mut term = Attached::start_env(
+        &dirs,
+        &["attach", NAME],
+        &[
+            ("SPYC_PAUSE", Path::new("attach.ended")),
+            ("SPYC_PAUSE_DIR", &pause),
+        ],
+    );
+    term.wait_drawn(NAME);
+    send_signal(spyc_of(&old), rustix::process::Signal::KILL);
+    let held = held_at(pause.join("attach.ended"));
+    drop(old);
+    let next = Jar::start(&dirs, session_socket(&dirs, NAME));
+    std::fs::write(token_file(&dirs, NAME), NEXT_TOKEN).unwrap();
+    next.wait_for_spyc();
+    drop(held);
+    term.exit();
+    assert_eq!(
+        std::fs::read(token_file(&dirs, NAME)).ok().as_deref(),
+        Some(NEXT_TOKEN),
+        "the token of the session that took the name was dropped"
+    );
 }

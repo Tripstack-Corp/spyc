@@ -9,38 +9,29 @@ use super::*;
 
 /// The jar of the session [`NAME`], its program held just before it becomes
 /// spyc, a startup tab whose program writes a line to `starts` configured.
-struct Unlinked {
-    dirs: Dirs,
-    jar: Jar,
-    program: spyc_jar::pause::Gate,
-    pause: PathBuf,
-    starts: PathBuf,
+pub(super) struct Unlinked {
+    pub(super) dirs: Dirs,
+    pub(super) jar: Jar,
+    pub(super) program: spyc_jar::pause::Gate,
+    pub(super) pause: PathBuf,
+    pub(super) starts: PathBuf,
 }
 
 impl Unlinked {
     /// The jar stops at each of `points` too, once its FIFO is made there.
-    fn new(points: &[&str]) -> Self {
+    pub(super) fn new(points: &[&str]) -> Self {
         let dirs = Dirs::new();
-        let starts = dirs.root.path().join("starts");
-        std::fs::write(
-            dirs.home.join(".spycrc.toml"),
-            format!(
-                "[pane]\njars = true\ntabs = [\"sh -c 'echo started >> {}; exec cat'\"]\n",
-                starts.display()
-            ),
-        )
-        .unwrap();
+        let starts = with_a_startup_tab(&dirs);
         let pause = dirs.root.path().join("pause");
         std::fs::create_dir(&pause).unwrap();
-        let named = [&["program-start"], points].concat();
-        for point in &named {
+        for point in [&["program-start"], points].concat() {
             fifo(&pause, point);
         }
         let jar = Jar::start_env(
             &dirs,
             session_socket(&dirs, NAME),
             &[
-                ("SPYC_JAR_PAUSE", Path::new(&named.join(","))),
+                ("SPYC_JAR_PAUSE", Path::new("program-start,socket-check")),
                 ("SPYC_JAR_PAUSE_DIR", &pause),
                 ("SPYC_JAR_SOCKET_CHECK_MS", Path::new("100")),
             ],
@@ -99,8 +90,23 @@ impl Unlinked {
     }
 }
 
+/// Configure a startup tab in `dirs`: the file its program writes a line to
+/// as it starts.
+pub(super) fn with_a_startup_tab(dirs: &Dirs) -> PathBuf {
+    let starts = dirs.root.path().join("starts");
+    std::fs::write(
+        dirs.home.join(".spycrc.toml"),
+        format!(
+            "[pane]\njars = true\ntabs = [\"sh -c 'echo started >> {}; exec cat'\"]\n",
+            starts.display()
+        ),
+    )
+    .unwrap();
+    starts
+}
+
 /// Make the FIFO of the pause point `point` in `pause`.
-fn fifo(pause: &Path, point: &str) {
+pub(super) fn fifo(pause: &Path, point: &str) {
     let made = Command::new("mkfifo")
         .arg(pause.join(point))
         .fork_status()
