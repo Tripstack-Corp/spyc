@@ -19,6 +19,7 @@ use super::ArchiveFormat;
 use super::index::{
     ArchiveEntryKind, ArchiveIndex, Draft, IndexBuilder, IndexEntry, Locator, Pushed, normalize,
 };
+use super::journal::StagedStat;
 use super::scan::IndexFacts;
 use crate::state::private;
 use print::Origin;
@@ -158,6 +159,21 @@ pub fn stream_mount(
     cap: usize,
     cancel: &AtomicBool,
 ) -> Result<Indexed> {
+    let put = &mut |_: &Path, _| {};
+    stream_mount_telling(archive, format, staging_root, budget, cap, cancel, put)
+}
+
+/// [`stream_mount`], telling `put` of each file as it is extracted: its path
+/// under `staging_root`, and its size and time as spyc leaves it.
+pub fn stream_mount_telling(
+    archive: &Path,
+    format: ArchiveFormat,
+    staging_root: &Path,
+    budget: u64,
+    cap: usize,
+    cancel: &AtomicBool,
+    put: &mut dyn FnMut(&Path, StagedStat),
+) -> Result<Indexed> {
     let (file, seen) = print::opened(archive)?;
     let compressed_size = seen.size;
     let mut printing = print::Printing::new(file);
@@ -203,6 +219,7 @@ pub fn stream_mount(
             staging_root,
             allowance,
             &mut builder.facts,
+            put,
         )?;
         written = written.saturating_add(wrote);
         if written > budget {
@@ -303,6 +320,7 @@ pub fn restage_missing(
             staging_root,
             u64::MAX,
             &mut facts,
+            &mut |_, _| {},
         )?;
         restored += 1;
     }
@@ -326,6 +344,7 @@ fn write_member<R: Read>(
     staging_root: &Path,
     allowance: u64,
     facts: &mut IndexFacts,
+    put: &mut dyn FnMut(&Path, StagedStat),
 ) -> Result<u64> {
     let Ok(dest) = contained_dest(staging_root, staging_rel) else {
         facts.link_traversals += 1;
@@ -357,10 +376,22 @@ fn write_member<R: Read>(
                 .with_context(|| format!("writing {}", dest.display()))?;
             out.flush()?;
             apply_mode(&out, draft.mode);
+            // Of the file it has open: one saved over it since is another's.
+            if let Ok(md) = out.metadata() {
+                put(staging_rel, stat_of(&md));
+            }
             return Ok(wrote);
         }
     }
     Ok(0)
+}
+
+fn stat_of(md: &std::fs::Metadata) -> StagedStat {
+    StagedStat {
+        size: md.len(),
+        mtime: md.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+        is_dir: md.is_dir(),
+    }
 }
 
 /// Extract one member's bytes from the archive `from` into the staging tree and

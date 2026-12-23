@@ -12,13 +12,14 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use crate::archive::budget::{BudgetLimits, MountDecision, MountFacts, decide_mount};
-use crate::archive::index::{ArchiveIndex, IndexEntry};
-use crate::archive::journal::{RepackStep, StagedStats};
+use crate::archive::index::{ArchiveEntryKind, ArchiveIndex, IndexEntry};
+use crate::archive::journal::{RepackStep, StagedStat, StagedStats};
 use crate::archive::read::print::{Changed, Origin};
 use crate::archive::scan::{Capability, assess, warnings};
 use crate::archive::write::RepackOptions;
 use crate::archive::{detect_at, read};
 
+use super::archive::Extracted;
 use super::file_ops::PagerDest;
 
 /// What to do with a member once its bytes are on disk.
@@ -221,7 +222,8 @@ pub fn run_archive_op(op: ArchiveOp) -> ArchiveOutcome {
                 let _ = crate::state::private::remove_tree(&staging_root);
             }
             let written = address.clone().filter(|_| hold.is_some());
-            if hold.is_some() {
+            if let Some(hold) = &hold {
+                hold.start_tree();
                 crate::pause::at("archive.read-back");
             }
             let outcome = carry_then(
@@ -233,10 +235,11 @@ pub fn run_archive_op(op: ArchiveOp) -> ArchiveOutcome {
                         max_entries,
                         confirmed,
                         &cancel,
+                        hold.as_deref(),
                     )
                     .map_or_else(
-                        |stop| *stop,
-                        |indexed| mounted(indexed, &staging_root, watch, hold.as_deref()),
+                        |stop| stopped(*stop, hold.as_deref()),
+                        |read| mounted(read, &staging_root, watch, hold.as_deref()),
                     ),
                     &path,
                     address,
@@ -294,6 +297,14 @@ pub fn run_archive_op(op: ArchiveOp) -> ArchiveOutcome {
             ArchiveOutcome::Cleaned
         }
     }
+}
+
+/// What a read that made no mount says, what was saved meanwhile held.
+fn stopped(why: ArchiveOutcome, hold: Option<&super::archive::ReadBack>) -> ArchiveOutcome {
+    if let Some(hold) = hold {
+        hold.hold_saved();
+    }
+    why
 }
 
 /// Extract each of `entries` of the archive `from`, for `then` to act on what
@@ -415,6 +426,8 @@ fn carry_then(outcome: ArchiveOutcome, then: Option<Box<super::Effect>>) -> Arch
     }
 }
 
+/// Read the archive at `path`: its index, and what that put in the staging tree,
+/// which `hold` is told of as it goes.
 fn mount(
     path: &Path,
     staging_root: &Path,
@@ -422,7 +435,8 @@ fn mount(
     max_entries: usize,
     confirmed: bool,
     cancel: &AtomicBool,
-) -> Result<read::Indexed, Box<ArchiveOutcome>> {
+    hold: Option<&super::archive::ReadBack>,
+) -> Result<(read::Indexed, Extracted), Box<ArchiveOutcome>> {
     let Some(format) = detect_at(path) else {
         return Err(Box::new(ArchiveOutcome::NotAnArchive {
             path: path.to_path_buf(),
@@ -435,36 +449,52 @@ fn mount(
         // from the container's own directory.
         match read::index_seekable(path, format, max_entries) {
             Ok(indexed) => gate(path, &indexed, limits, confirmed, true)
-                .map_or(Ok(indexed), |stop| Err(Box::new(stop))),
+                .map_or(Ok((indexed, Extracted::new())), |stop| Err(Box::new(stop))),
             Err(e) => Err(Box::new(failed(path, &e))),
         }
     } else {
         // A compressed tar can only be measured by decompressing it, so the
         // pre-flight runs on the archive's own size as a floor and the real
         // ceiling is enforced inside the pass.
+        let mut extracted = Extracted::new();
+        let mut put = |rel: &Path, stat| {
+            extracted.insert(rel.to_path_buf(), stat);
+            if let Some(hold) = hold {
+                hold.put(rel, stat);
+            }
+        };
         match preflight_streamed(path, staging_root, limits, confirmed) {
             Some(stop) => Err(Box::new(stop)),
-            None => match read::stream_mount(
+            None => match read::stream_mount_telling(
                 path,
                 format,
                 staging_root,
                 limits.extract_budget,
                 max_entries,
                 cancel,
+                &mut put,
             ) {
                 Ok(indexed) => gate(path, &indexed, limits, true, false)
-                    .map_or(Ok(indexed), |stop| Err(Box::new(stop))),
+                    .map_or(Ok((indexed, extracted)), |stop| Err(Box::new(stop))),
                 Err(e) => Err(Box::new(failed(path, &e))),
             },
         }
     }
 }
 
-/// The mount an archive read as `indexed` makes: what is in its staging tree
-/// recorded as spyc's own, the copies `held` from before a write that the write
-/// carried among it.
+/// What a file spyc didn't extract is recorded as: no file's stat, so that it
+/// is a change.
+const NOT_SPYCS: StagedStat = StagedStat {
+    size: 0,
+    mtime: std::time::SystemTime::UNIX_EPOCH,
+    is_dir: false,
+};
+
+/// The mount an archive read as `indexed` makes: what the read `extracted`
+/// recorded as spyc's own, the copies `held` from before a write that the write carried
+/// among it.
 fn mounted(
-    indexed: read::Indexed,
+    (indexed, mut extracted): (read::Indexed, Extracted),
     staging_root: &Path,
     watch: Option<std::sync::mpsc::Sender<super::Message>>,
     held: Option<&super::archive::ReadBack>,
@@ -474,21 +504,32 @@ fn mounted(
     }
     let capability = assess(&indexed.facts, indexed.index.format);
     let warnings = warnings(&indexed.facts, &indexed.index);
-    let carried = held.map_or_else(Vec::new, |held| {
-        held.put_back_carried(&indexed.index, staging_root)
-    });
-    // The watch first: an edit after the record is then one it names.
+    if let Some(held) = held {
+        held.put_back_carried(&indexed.index, staging_root, &mut |rel, stat| {
+            extracted.insert(rel.to_path_buf(), stat);
+            held.put(rel, stat);
+        });
+    }
+    // The watch first: an edit after the look below is then one it names.
     let mut watch = watch
         .and_then(|wake| super::archive::StagingWatch::start(staging_root, wake))
         .map(Box::new);
     let mut staged = super::archive::on_disk_stats(&indexed.index, staging_root);
-    // Recorded as each was when it was compared, before the watch, so the
-    // first check looks at it for a write since.
-    for (inner, stat) in carried {
-        if let Some(watch) = &mut watch {
-            watch.touch(&inner);
+    // Each file is recorded as spyc left it, not as it is now: one another
+    // program has saved since is a change, for the first check to look at.
+    let files = indexed.index.entries.iter();
+    for entry in files.filter(|e| e.kind == ArchiveEntryKind::File) {
+        let own = match extracted.remove(&entry.staging_rel()) {
+            Some(own) => own,
+            // In a tree the re-read emptied, a file spyc didn't put there.
+            None if held.is_some() && staged.contains_key(&entry.inner) => NOT_SPYCS,
+            None => continue,
+        };
+        if staged.insert(entry.inner.clone(), own) != Some(own)
+            && let Some(watch) = &mut watch
+        {
+            watch.touch(&entry.inner);
         }
-        staged.insert(inner, stat);
     }
     ArchiveOutcome::Mounted {
         // `readdress` sets the real depth at the op boundary.

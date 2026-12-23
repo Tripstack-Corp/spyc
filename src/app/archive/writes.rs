@@ -13,11 +13,16 @@
 //! Other bytes: an edit the write didn't carry, put back pending
 //! ([`App::restore_late_edits`]). A copy's size and time never decide that it
 //! was written.
+//!
+//! A copy saved in the new tree, while the archive is read, is told by them: it
+//! isn't as spyc extracted it ([`super::extracted`]). It is pending once the
+//! mount lands, and an edit held from before the read doesn't go over it.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::display_name;
+use super::extracted::saved_since;
 use super::held::{HeldCopy, LateEdits, ReadBack, move_file, same_bytes};
 use crate::app::App;
 use crate::app::archive_ops::ArchiveOutcome;
@@ -91,12 +96,23 @@ impl App {
         *outcome
     }
 
+    /// The re-read of `reading` ended, its outcome applied: what was saved in the
+    /// new tree meanwhile is entered in the mount's journal and in its list,
+    /// and only then do the tree's own files go unlisted.
+    pub(super) fn end_new_tree(&mut self, reading: &ReadBack) {
+        self.settle_archive_edits();
+        self.settle_unwritten_notes();
+        reading.end_tree();
+    }
+
     /// Put back the edits held aside for `archive` now that it has been read
     /// again, each pending as a change to it, and say so. After a re-read that
     /// failed they waited for a later mount, which compared nothing: one that
-    /// matches what that mount extracted is dropped. The new tree's list of
-    /// unwritten changes is written before they are in it, so that a spyc
-    /// killed here leaves each to the next start, held or in a listed tree.
+    /// matches what that mount extracted is dropped. One of a member saved again
+    /// in the new tree is an earlier save, and is kept in a folder of its own.
+    /// The new tree's list of unwritten changes is written before they are in
+    /// it, so that a spyc killed here leaves each to the next start, held or in
+    /// a listed tree.
     pub(super) fn restore_late_edits(&mut self, archive: &Path) {
         let Some(mount) = self.state.mounts.get_mut(archive) else {
             return;
@@ -115,13 +131,25 @@ impl App {
             );
             (entry.is_some(), to)
         };
-        let back: Vec<(HeldCopy, bool, PathBuf)> = (held.copies.drain(..))
-            .map(|copy| {
-                let (member, to) = place(&copy);
-                (copy, member, to)
-            })
-            .filter(|(copy, _, to)| !same_bytes(&held.root.join(&copy.rel), to))
-            .collect();
+        let copies = held.copies.drain(..).map(|copy| {
+            let (member, to) = place(&copy);
+            (copy, member, to)
+        });
+        let differs = |(copy, _, to): &(HeldCopy, bool, PathBuf)| {
+            let at = held.root.join(&copy.rel);
+            let same = same_bytes(&at, to);
+            if same {
+                let _ = crate::state::private::remove(&at);
+            }
+            !same
+        };
+        // Held with the later save first.
+        let mut placed = std::collections::HashSet::new();
+        let (earlier, back): (Vec<_>, Vec<_>) =
+            copies.filter(differs).partition(|(copy, _, to)| {
+                let put = mount.staged.get(&copy.inner);
+                put.is_some_and(|put| saved_since(to, put)) || !placed.insert(copy.inner.clone())
+            });
         let changes = back.iter().map(|(copy, member, _)| {
             let inner = copy.inner.clone();
             if *member {
@@ -144,11 +172,14 @@ impl App {
             }
             pending.push(copy.inner);
         }
-        if let Some(copy) = held.copies.first() {
+        let stuck = held.copies.first().map(|copy| held.root.join(&copy.rel));
+        held.copies
+            .extend(earlier.into_iter().map(|(copy, _, _)| copy));
+        if let Some(at) = stuck {
             self.state.flash_error(format!(
                 "{} changed while it was written, and couldn't be put back: it is at {}",
                 display_name(archive),
-                held.root.join(&copy.rel).display()
+                at.display()
             ));
             reading.give_back(held);
             self.runtime
@@ -156,12 +187,20 @@ impl App {
                 .insert(archive.to_path_buf(), reading);
             return;
         }
-        held.delete_copies();
-        if !pending.is_empty() {
+        let kept = !held.copies.is_empty() && self.keep_held(archive, &held);
+        if held.copies.is_empty() {
+            held.delete_copies();
+        }
+        let name = display_name(archive);
+        if kept {
             self.state.flash_info(format!(
-                "{} changed while {} was written — pending again",
+                "saved more than once while {name} was written: the last save is pending, \
+                 an earlier one is kept (:events says where)"
+            ));
+        } else if !pending.is_empty() {
+            self.state.flash_info(format!(
+                "{} changed while {name} was written — pending again",
                 pending.join(", "),
-                display_name(archive)
             ));
         }
     }

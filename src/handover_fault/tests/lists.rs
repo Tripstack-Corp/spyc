@@ -921,6 +921,31 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "an archive's unwritten changes moved out of its staging, which no handover reads",
     ),
     (
+        "src/app/archive/held.rs",
+        "hold_more",
+        "an archive's unwritten changes moved out of its staging, which no handover reads",
+    ),
+    (
+        "src/app/archive/held.rs",
+        "keep_saved",
+        "an archive's unwritten changes moved out of its staging, which no handover reads",
+    ),
+    (
+        "src/app/archive/extracted.rs",
+        "start",
+        "the list of what a read extracts, beside an archive's staging, which no handover reads",
+    ),
+    (
+        "src/app/archive/extracted.rs",
+        "unlist",
+        "the list of what a read extracts, beside an archive's staging, which no handover reads",
+    ),
+    (
+        "src/app/archive/writes.rs",
+        "restore_late_edits",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
         "src/app/archive/kept.rs",
         "list_beside",
         "the list of an archive's unwritten changes, beside its staging, which no handover reads",

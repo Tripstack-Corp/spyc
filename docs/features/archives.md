@@ -87,8 +87,10 @@ they land in a session-scoped staging dir that is cleaned up on exit.
   unmount and entering an archive inside it are refused until it finishes. What
   was written isn't pending any more. An edit saved to an extracted copy
   meanwhile, by an editor or an agent, that the write didn't take comes back
-  as a pending change once the write lands, and so does one an editor left
-  open saves later. An
+  as a pending change once the write lands, and so does one saved while spyc
+  reads the archive again, or that an editor left open saves later. Of a member
+  saved both before that read and during it, the last save is the pending one,
+  and the earlier one is kept in a folder like those above. An
   archive with another one mounted inside it is written only once that one is
   unmounted.
 - **Changing an archive** — `R` marks a member for removal, `p` puts an
