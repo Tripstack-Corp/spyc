@@ -36,7 +36,7 @@ fn entry_of(root: &Path, name: &str, fill: impl FnOnce(&Path)) -> PathBuf {
 
 /// An entry `name` of the jar store at `root`, holding this build's jar: a
 /// jar names the entry it runs from as its build.
-fn entry(root: &Path, name: &str) -> PathBuf {
+pub(super) fn entry(root: &Path, name: &str) -> PathBuf {
     entry_of(root, name, |file| {
         crate::fork_lock::copy_program(built_jar(), file).unwrap();
     })
@@ -57,7 +57,7 @@ fn stand_in(dir: &Path, step: &str, instead: &str) -> PathBuf {
 }
 
 /// What the jar at `socket` says of itself under `key`, if it answers.
-fn says(socket: &Path, key: &str) -> Option<String> {
+pub(super) fn says(socket: &Path, key: &str) -> Option<String> {
     let fields = spyc_jar::client::describe(socket).ok()?;
     fields.into_iter().find(|(k, _)| k == key).map(|(_, v)| v)
 }
@@ -91,7 +91,7 @@ impl Drop for Hung {
 
 /// Open a jarred tab whose program has said it runs, and give the tab's id
 /// and its jar's socket.
-fn open(app: &mut App, dir: &Path) -> (String, PathBuf) {
+pub(super) fn open(app: &mut App, dir: &Path) -> (String, PathBuf) {
     assert!(app.open_pane_tab_in("sh -c 'echo ready; exec cat'", dir));
     land(app);
     shows(app, "ready");
@@ -103,7 +103,7 @@ fn open(app: &mut App, dir: &Path) -> (String, PathBuf) {
 /// Look at the next jar, as the loop does, a busy one's pause taken as past,
 /// and land what came of it: the tab's id and the look, or nothing when no
 /// jar is left to look at.
-fn next_look(app: &mut App, entry: &Path, wait: Duration) -> Option<(String, Looked)> {
+pub(super) fn next_look(app: &mut App, entry: &Path, wait: Duration) -> Option<(String, Looked)> {
     begin(app, entry, wait).then(|| lands(app))
 }
 
@@ -127,7 +127,7 @@ fn lands(app: &mut App) -> (String, Looked) {
 }
 
 /// Upgrade tab `id`'s jar, the next to be looked at, to `new-build`.
-fn upgrades(app: &mut App, new: &Path, id: &str) {
+pub(super) fn upgrades(app: &mut App, new: &Path, id: &str) {
     let mut patience = crate::patience::Patience::new("the other tab's jar to upgrade");
     loop {
         let (tab, looked) = next_look(app, new, UPGRADE_WAIT)
@@ -145,7 +145,7 @@ fn upgrades(app: &mut App, new: &Path, id: &str) {
     }
 }
 
-fn flashed(app: &App) -> String {
+pub(super) fn flashed(app: &App) -> String {
     app.flash_text().unwrap_or_default().to_string()
 }
 
