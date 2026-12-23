@@ -355,6 +355,7 @@ impl App {
         if session.saved_where().is_some() {
             return Some(self.restore_or_ask(session));
         }
+        self.restoring_the_jars_of(&session);
         Some(self.restore_session_judged(&session, &judged, &asked_first.unwrap_or_default()))
     }
 

@@ -94,6 +94,7 @@ impl App {
                 return Vec::new();
             }
             Ok(Err(refused)) => {
+                self.refused_the_jars_of(&seen);
                 self.state
                     .flash_error(format!("{name} wasn't taken over: {}", refused.why()));
                 return Vec::new();
@@ -116,7 +117,10 @@ impl App {
             return Vec::new();
         }
         match self.make_taken_session_ours(seen) {
-            Ok(manifest) => self.restore_taken_over(manifest),
+            Ok(manifest) => {
+                self.claimed_the_jars_of(&manifest);
+                self.restore_taken_over(manifest)
+            }
             Err(e) => {
                 taken.give_up();
                 self.state

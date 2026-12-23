@@ -191,6 +191,11 @@ pub enum Effect {
     /// beneath it (`App::open_disk_tree`).
     OpenDiskTree { root: PathBuf },
 
+    /// Ask the offered jars no spyc owns again, on a worker; what each says
+    /// comes back for the question whether to discard them
+    /// (`App::ask_orphans_again`).
+    AskOrphanJarsAgain,
+
     /// End the jars no spyc owns at `sockets`, and their programs, on a
     /// worker; each failure comes back to be said (`App::discard_orphans`).
     DiscardOrphanJars { sockets: Vec<PathBuf> },
@@ -802,6 +807,7 @@ pub mod matchers {
             | Effect::NameProject { .. }
             | Effect::NameSession { .. }
             | Effect::OpenDiskTree { .. }
+            | Effect::AskOrphanJarsAgain
             | Effect::DiscardOrphanJars { .. }
             | Effect::RunTabsWithoutJars
             | Effect::Notify { .. }
