@@ -33,6 +33,7 @@
 
 mod adopted_name;
 mod unjarred;
+pub(super) use unjarred::Unjarred;
 
 use anyhow::Context;
 
@@ -136,7 +137,7 @@ impl App {
     }
 
     /// Why `^d` in a plain spyc would be refused, when it would.
-    fn handover_refusal(&self) -> Option<String> {
+    fn handover_refusal(&mut self) -> Option<String> {
         if let Some(what) = self.unjarred() {
             return Some(format!(
                 "can't detach: {}",
@@ -154,7 +155,7 @@ impl App {
     /// terminal. A plain spyc's handover keeps every program, but drops
     /// unwritten archive changes: `release_jars` cleans every mount's
     /// staging, and a saved session carries no mount.
-    pub(super) fn detach_keeps_everything(&self) -> bool {
+    pub(super) fn detach_keeps_everything(&mut self) -> bool {
         self.runtime.own_jar.is_some()
             || (self.handover_refusal().is_none() && self.dirty_mounts().is_empty())
     }

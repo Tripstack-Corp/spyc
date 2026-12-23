@@ -36,7 +36,9 @@ Part of [ARCHITECTURE.md](../../ARCHITECTURE.md): a hosted program's PTY and eng
   leader ends. Such a tab reads as running, and its close ends it as any
   other's.
   The same look has `^a x`, `Space x` and `:q` ask before they end a program
-  whose terminal has closed (`app/unseen_ends.rs`).
+  whose terminal has closed (`app/unseen_ends.rs`), and a plain spyc's
+  `^d` and `:upgrade`, `:detach project` and `spyc/release` refuse for its
+  tab (`app/detach/unjarred.rs`).
 - **Child input never waits for the child on the UI thread.** `PtyHost`
   queues keys, wheel commands and complete pastes to its private input worker.
   Ordinary input is bounded to 512 waiting batches and 8 MiB including the

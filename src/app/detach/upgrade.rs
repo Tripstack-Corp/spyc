@@ -69,7 +69,7 @@ impl App {
     /// newer spyc installed, or, outside a session jar of its own, a tab or
     /// task outside a jar, a tab whose jar is still starting, or a session
     /// with no name.
-    fn upgrade_refusal(&self) -> Option<String> {
+    fn upgrade_refusal(&mut self) -> Option<String> {
         let (newer, now) = self.newer_install();
         if !newer {
             let at = now.map_or_else(String::new, |n| format!(" at {}", n.path.display()));
