@@ -127,8 +127,7 @@ fn a_restart_whose_jar_lost_its_files_and_names_no_process_says_its_kill_went_if
         files_gone(&scene.socket);
         app.handle_key(key('y')).unwrap();
         let holding = reached(&dir.path().join("signal-looked"));
-        rustix::process::kill_process(scene.jar_pid(), rustix::process::Signal::KILL).unwrap();
-        drop(holding);
+        killed_holding(scene.jar_pid(), holding);
         eventually("the restart to end one way or the other", || {
             app.apply_pane_starts();
             !tabs(&mut app).active().starting() || starts(dir.path()).len() > 1
@@ -203,7 +202,7 @@ fn a_restart_refused_over_its_own_connection_leaves_a_tab_that_refuses_again() {
         app.handle_key(key('y')).unwrap();
         eventually("the restart to refuse", || {
             app.apply_pane_starts();
-            !tabs(&mut app).active().starting()
+            !tabs(&mut app).active().starting() && has_its_text(&mut app)
         });
         let shown = all_shown(&mut app);
         app.restart_active_tab();
@@ -384,6 +383,7 @@ fn an_unreached_tab_is_looked_at_again_when_its_jars_process_ends() {
             tab.label
                 .as_given(crate::pane::tabs::AsGiven::ForTest)
                 .ends_with("[jar lost]")
+                && has_its_text(&mut app)
         });
         let shown = all_shown(&mut app);
         assert!(!says(&shown, "jar still runs"), "{shown}");
