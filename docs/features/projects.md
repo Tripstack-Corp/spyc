@@ -287,10 +287,12 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   twice, once as a copy and then again, doesn't put two spycs in one
   conversation. A codex tab that never learned its conversation, and a
   zot tab, resume the newest one in their directory, so each starts fresh
-  where another spyc runs that agent there. The other spyc's save is a
-  couple of seconds behind it, and names an agent's conversation only once
-  spyc has matched it, so a restore at the very moment it starts can miss
-  it; an agent started inside a shell tab isn't seen at all.
+  where another spyc runs that agent there. A tab whose agent still runs in
+  its jar, as after a crash, comes back with that agent instead, whatever is
+  known of its conversation. The other spyc's save is a couple of seconds
+  behind it, and names an agent's conversation only once spyc has matched it,
+  so a restore at the very moment it starts can miss it; an agent started
+  inside a shell tab isn't seen at all.
 - **Tabs that can't be rebuilt safely** — a tab the restore would refuse,
   such as a codex started with a prompt, stays unopened even when it would
   start fresh, so its prompt is never sent twice. A copy of a running

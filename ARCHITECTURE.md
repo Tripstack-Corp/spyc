@@ -3854,6 +3854,14 @@ resume into something one of them holds, in whichever file the tab was saved:
   in, where a running spyc has that agent with the same codex home: codex's
   `resume --last` and zot's `--continue` pick that one.
 
+A tab whose jar runs isn't started at all, so none of this holds it back
+(#2482): after a crash its agent is still in its own conversation, saved or
+not, and a fresh start gave up the record of its jar and left it running with
+no owner. Such a tab keeps its record, by `jar::held` as every start asks it
+(SPYC-TRAP `jar-never-twice`), and its start takes the jar back. Its command is
+the fresh one, so should the jar go first, it still resumes nothing held. A
+copy of a running session leaves that spyc's jars alone, as ever.
+
 The check reads the plan the agent rebuilds (`reconstruct_saved_tab`), not the
 id alone, so a tab its plan wouldn't resume (a non-claude wrapper, a claude
 with nothing written yet) isn't counted. A tab its plan refuses stays refused,
