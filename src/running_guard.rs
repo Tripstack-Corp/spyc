@@ -96,6 +96,8 @@ const JUDGES: &[(&str, Whose)] = &[
     ("src/pane/jar/session.rs", Whose::Other),
     // The spyc a session's jar runs.
     ("src/pane/jar/session/named.rs", Whose::Spyc),
+    // The session's spyc, which `spyc shutdown` asked to end.
+    ("src/pane/jar/shutdown.rs", Whose::Spyc),
     // A jar's owner.
     ("src/pane/jar/take.rs", Whose::Spyc),
     // The spyc that saved a session.

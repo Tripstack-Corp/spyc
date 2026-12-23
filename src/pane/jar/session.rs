@@ -226,6 +226,15 @@ pub fn own_jar_socket(socket: &Path, sessions: &Path) -> Option<PathBuf> {
     (in_sessions && named).then(|| socket.to_path_buf())
 }
 
+/// `path` with its links resolved, those of what is there: a cleaner may have
+/// taken the sessions directory itself, which its jar makes again (#2513).
+fn resolved(path: &Path) -> Option<PathBuf> {
+    path.ancestors().find_map(|there| {
+        let real = std::fs::canonicalize(there).ok()?;
+        Some(real.join(path.strip_prefix(there).ok()?))
+    })
+}
+
 /// The socket of the session jar this spyc runs in, as its
 /// `SPYC_JAR_SOCKET` gives it; `None` for a plain spyc.
 pub fn own_session() -> Option<PathBuf> {
@@ -234,7 +243,6 @@ pub fn own_session() -> Option<PathBuf> {
     // socket is in the sessions directory; every pane's program has a
     // `SPYC_JAR_SOCKET` too, and a spyc run as one must not take that jar for
     // its own.
-    let resolved = |p: &Path| std::fs::canonicalize(p).ok();
     let given = PathBuf::from(env);
     let canonical = resolved(given.parent()?)?.join(given.file_name()?);
     own_jar_socket(&canonical, &resolved(&this_users_sessions())?)?;
@@ -323,6 +331,27 @@ pub fn forget_token(socket: &Path) {
     terminal_file::forget_terminal(socket);
     if let Ok(dir) = super::place::tokens_dir() {
         super::tokens::forget_in(&dir, socket);
+    }
+}
+
+/// How long [`forget_this_token`] waits for a session's start to finish.
+const FORGET_WAIT: Duration = Duration::from_secs(2);
+
+/// [`forget_token`], only while the token kept is `token`: another is a later
+/// session's at that name (#2491). Under the lock every session's start holds
+/// from before it keeps its token, so none is kept between the look and the
+/// removal. Without that lock the token stays, for the sweep of gone sessions'.
+pub fn forget_this_token(socket: &Path, token: &[u8]) {
+    let Some(sessions) = socket.parent() else {
+        return;
+    };
+    match starting(sessions, FORGET_WAIT, &mut || {}) {
+        Ok(_starting) => {
+            if token_of(socket).as_deref() == Some(token) {
+                forget_token(socket);
+            }
+        }
+        Err(e) => crate::spyc_debug!("token of {} left: {e:#}", socket.display()),
     }
 }
 

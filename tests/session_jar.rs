@@ -218,12 +218,26 @@ impl Jar {
         extra: &[(&str, &Path)],
         args: &[&str],
     ) -> Self {
-        let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
-        let binary = spyc.with_file_name("spyc-jar");
         // The jar passes none of its environment's knobs on to its program.
         let spyc_pauses = (extra.iter())
             .filter(|(k, _)| k.starts_with("SPYC_PAUSE"))
             .map(|(k, v)| format!("--spyc-debug-knob={k}={}", v.display()));
+        let argv = std::iter::once(env!("CARGO_BIN_EXE_spyc").to_string())
+            .chain(spyc_pauses)
+            .chain(args.iter().map(ToString::to_string))
+            .collect();
+        Self::start_argv(dirs, socket, flags, extra, argv)
+    }
+
+    /// [`Self::start_env`], its program `argv`, with the jar's `flags`.
+    fn start_argv(
+        dirs: &Dirs,
+        socket: PathBuf,
+        flags: &[&str],
+        extra: &[(&str, &Path)],
+        argv: Vec<String>,
+    ) -> Self {
+        let binary = Path::new(env!("CARGO_BIN_EXE_spyc")).with_file_name("spyc-jar");
         let mut process = Command::new(&binary)
             .args(["--wire", &spyc_jar::proto::VERSION.to_string()])
             .args(flags)
@@ -244,10 +258,7 @@ impl Jar {
             cols: 80,
             hold: None,
             exit_linger: None,
-            argv: std::iter::once(spyc.display().to_string())
-                .chain(spyc_pauses)
-                .chain(args.iter().map(ToString::to_string))
-                .collect(),
+            argv,
         };
         let mut stdin = process.stdin.take().unwrap();
         stdin.write_all(&start.encode()).unwrap();
@@ -2377,6 +2388,15 @@ fn ctrl_c_from_an_attached_terminal_ends_a_spyc_waiting_on_its_wedged_session_ja
 /// first description, which the spyc in it asks as it links: the tab's jar,
 /// the hold, that record, and the session jar's socket.
 fn detached_and_held(dirs: &Dirs) -> (EndTabJar, spyc_jar::pause::Gate, PathBuf, PathBuf) {
+    detached_and_held_at(dirs, "describe-reads")
+}
+
+/// [`detached_and_held`], the session jar held at `point`, which the tab's
+/// jar passed before.
+fn detached_and_held_at(
+    dirs: &Dirs,
+    point: &str,
+) -> (EndTabJar, spyc_jar::pause::Gate, PathBuf, PathBuf) {
     let starts = dirs.root.path().join("starts");
     std::fs::write(
         dirs.home.join(".spycrc.toml"),
@@ -2392,7 +2412,7 @@ fn detached_and_held(dirs: &Dirs) -> (EndTabJar, spyc_jar::pause::Gate, PathBuf,
         dirs,
         &[],
         &[
-            ("SPYC_JAR_PAUSE", Path::new("describe-reads")),
+            ("SPYC_JAR_PAUSE", Path::new(point)),
             ("SPYC_JAR_PAUSE_DIR", &pause),
         ],
     );
@@ -2410,7 +2430,7 @@ fn detached_and_held(dirs: &Dirs) -> (EndTabJar, spyc_jar::pause::Gate, PathBuf,
     eventually("the tab's program has started", || {
         started_times(&starts) == 1
     });
-    let fifo = pause.join("describe-reads");
+    let fifo = pause.join(point);
     let made = Command::new("mkfifo").arg(&fifo).fork_status().unwrap();
     assert!(made.success(), "mkfifo");
     plain.type_keys(b"\x04");
@@ -2731,7 +2751,13 @@ mod archives;
 mod late_reply;
 #[path = "session_jar/other_terminal.rs"]
 mod other_terminal;
+#[path = "session_jar/own_jar.rs"]
+mod own_jar;
+#[path = "session_jar/own_refused.rs"]
+mod own_refused;
 #[path = "session_jar/read_back.rs"]
 mod read_back;
+#[path = "session_jar/shut_down.rs"]
+mod shut_down;
 #[path = "session_jar/stalled.rs"]
 mod stalled;

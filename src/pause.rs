@@ -36,6 +36,10 @@
 //! `archive.written`, an archive's write run and its outcome not yet landed,
 //! and `archive.read-back`, that archive about to be read again, the changed
 //! copies held aside, both on their worker (#2545);
+//! `shutdown.asked`, `spyc shutdown` with its session's spyc having said it
+//! will end, before it looks whether it has (#2491), and `attach.ended`,
+//! `spyc attach` with its attach over, before it looks whether the session
+//! ended;
 //! `autosave.writing`, the first autosave's worker about to write once the
 //! test has made the point's FIFO ([`at_once_made`]), and `session.writing`,
 //! any other save of a session about to write, on the thread that syncs it,

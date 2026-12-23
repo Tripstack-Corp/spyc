@@ -42,7 +42,7 @@ mod checks {
     ];
 
     /// The rest, by file and name, with what running out costs.
-    const SHORTER: [(&str, &str, &str); 44] = [
+    const SHORTER: [(&str, &str, &str); 46] = [
         (
             "src/pane/jar/attach.rs",
             "TERM_GRACE",
@@ -168,6 +168,16 @@ mod checks {
             "src/pane/jar/shutdown.rs",
             "SHUTDOWN_WAIT",
             "a session's spyc quitting, not a wait on a jar: running out says it hasn't ended, and nothing is lost",
+        ),
+        (
+            "src/pane/jar/session.rs",
+            "FORGET_WAIT",
+            "a shutdown's wait for another session's start, not a jar: running out leaves the ended session's token for the sweep",
+        ),
+        (
+            "src/pane/jar/session/own_link.rs",
+            "LINK_RETRY",
+            "how long spyc leaves its own jar between tries to link to it, not a wait: the tries end when nothing says the jar runs",
         ),
         (
             "src/pane/jar/shutdown.rs",

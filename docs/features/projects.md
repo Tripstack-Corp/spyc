@@ -431,8 +431,10 @@ to detach; spyc says which one doesn't.
 A session's spyc starting in its jar (as `^d` or `:upgrade` hands the session over) waits for
 that jar to answer for as long as the jar runs. After 20 s with no answer it says so on the
 terminal, naming the jar and its pid, and that `^C` stops waiting. `^C`, or a terminate signal,
-stops the wait: spyc says the jar still runs and that `spyc attach NAME` reaches it, and exits
-having started nothing, the jar left as it was.
+stops the wait: spyc says the jar still runs, or that it can't tell, and that `spyc attach NAME`
+reaches it, and exits having started nothing, the jar left as it was. When the jar answers but won't
+take its spyc, or another session has the name by then, spyc says so and exits having started
+nothing. Your tabs run on, and `spyc -r` brings the saved session back.
 
 `:upgrade` moves the session to a spyc you've installed since this one started (`make install`,
 or a package update), and says so when there's none. In a session that runs in its own jar,
