@@ -1117,6 +1117,12 @@ fn a_pick_of_a_running_row_names_what_ended_since(two: bool, all: bool) {
          ({names}): {said}"
     );
     assert!(!said.contains("acopy"), "D's pick is a copy: {said}");
+    // A program has its pid before it has written its line.
+    eventually(
+        "each program D started has written its line",
+        || world.starts().len() >= before + ended.len(),
+        || d.tail(),
+    );
     assert_eq!(
         world.starts().len(),
         before + ended.len(),
@@ -1224,6 +1230,12 @@ fn a_pick_of_a_running_row_whose_program_ended_before(another_since: bool) {
         );
     }
     assert!(!said.contains("acopy"), "D's pick is a copy: {said}");
+    // A program has its pid before it has written its line.
+    eventually(
+        "each program D started has written its line",
+        || world.starts().len() >= before + gone.len(),
+        || d.tail(),
+    );
     assert_eq!(
         world.starts().len(),
         before + gone.len(),
