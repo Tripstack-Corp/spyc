@@ -302,6 +302,30 @@ fn an_editor_left_open_across_a_write_saves_a_pending_edit() {
     }
 }
 
+/// An editor still open when the archive was written that saves the bytes the
+/// archive has leaves nothing pending.
+#[test]
+fn an_editor_left_open_across_a_write_that_saves_no_change_leaves_nothing_pending() {
+    for saved_before in [true, false] {
+        watched_zip(|app, archive| {
+            let copy = if saved_before {
+                edit_the_readme(app, archive, "# edited\n")
+            } else {
+                to_editor(app, &archive.join("README.md"))
+            };
+            remove(app, archive.join("src/main.rs"));
+            write_back(app);
+            let had = std::fs::read(&copy).unwrap();
+            let file = std::fs::File::options().write(true).open(&copy).unwrap();
+            file.set_modified(std::time::SystemTime::UNIX_EPOCH)
+                .unwrap();
+            assert_eq!(std::fs::read(&copy).unwrap(), had);
+            app.settle_archive_edits();
+            assert_clean(app, archive);
+        });
+    }
+}
+
 /// The same, the member renamed by that write: the save goes to the member
 /// under its new name.
 #[test]

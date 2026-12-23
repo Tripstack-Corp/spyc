@@ -835,6 +835,11 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/app/archive/writes.rs",
+        "unless_empty",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/app/archive/writes.rs",
         "move_file",
         "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),

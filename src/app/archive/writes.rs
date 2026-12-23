@@ -3,9 +3,16 @@
 //! one runs a second write, a delete, rename or file put into that archive, a
 //! discard, an unmount, and a mount of an archive inside it are refused rather
 //! than lost. An edit saved to an extracted copy can't be refused, since an
-//! editor or an agent saves it outside spyc's ops, so one saved after the
-//! write was planned is held aside by the re-read, on its worker just before
-//! it empties the tree, and put back, pending.
+//! editor or an agent saves it outside spyc's ops, at any moment of the write.
+//!
+//! So the re-read, on its worker, holds every changed copy aside before it
+//! empties the tree ([`hold_edits`]), and once it has read the archive
+//! compares each with the bytes the archive now has for that member
+//! ([`put_back_carried`]). The same bytes: the write carried them, and the copy
+//! goes back as spyc's own, so a later save to it is noticed. Other bytes: an
+//! edit the write didn't carry, put back pending
+//! ([`App::restore_late_edits`]). A copy's size and time never decide that it
+//! was written.
 
 use std::path::{Path, PathBuf};
 
@@ -13,12 +20,12 @@ use super::{display_name, on_disk_stats, sibling_of};
 use crate::app::App;
 use crate::app::archive_ops::ArchiveOutcome;
 use crate::app::archive_route::PendingChange;
-use crate::archive::index::{ArchiveIndex, staging_rel_for};
-use crate::archive::journal::StagedStats;
+use crate::archive::index::{ArchiveIndex, IndexEntry, staging_rel_for};
+use crate::archive::journal::{Journal, StagedStat, StagedStats};
 
-/// Edits saved to an archive's extracted copies while it was written, held
-/// aside from its re-read (`Runtime::archive_held`): the archive, the tree
-/// they are in, and each one's inner path and path under it.
+/// An archive's changed copies, held aside from the re-read after its write
+/// (`Runtime::archive_held`): the archive, the tree they are in, and each
+/// one's inner path in the written archive and path under that tree.
 #[derive(Debug)]
 pub struct Held {
     archive: PathBuf,
@@ -26,14 +33,29 @@ pub struct Held {
     copies: Vec<(String, PathBuf)>,
 }
 
-/// What a write's re-read needs to tell an edit from spyc's own copy: the
-/// written mount's index, and its copies' stats as the write was planned from
-/// them and as spyc last recorded them.
+impl Held {
+    /// These, when any are left after [`put_back_carried`]; else the tree
+    /// they were in goes.
+    pub(in crate::app) fn unless_empty(self) -> Option<Self> {
+        if self.copies.is_empty() {
+            let _ = crate::state::private::remove_tree(&self.root);
+            return None;
+        }
+        Some(self)
+    }
+}
+
+/// What a write's re-read needs to tell a changed copy from an untouched one:
+/// the written mount's index and changes, its copies' stats as the write was
+/// planned from them and as spyc last recorded them, and the members an
+/// editor has.
 #[derive(Debug)]
 pub struct LateEdits {
     index: ArchiveIndex,
+    journal: Journal,
     planned: StagedStats,
     recorded: StagedStats,
+    editing: Vec<String>,
 }
 
 impl App {
@@ -54,16 +76,21 @@ impl App {
     }
 
     /// The write of `archive` landed: it is over, and its mount is dropped
-    /// for the re-read, which is handed what it needs to hold aside the edits
-    /// saved since the write was planned.
+    /// for the re-read, which is handed what it needs to hold the changed
+    /// copies aside.
     pub(super) fn end_write(&mut self, archive: &Path) -> Option<Box<LateEdits>> {
         let planned = self.runtime.archive_writes.remove(archive);
         self.runtime.staging_watches.remove(archive);
-        let mount = self.state.mounts.take(archive)?;
+        let mut mount = self.state.mounts.take(archive)?;
+        let mut editing = std::mem::take(&mut mount.editing);
+        editing.extend(self.in_editors(archive));
+        self.part_editor_copies(&mount);
         Some(Box::new(LateEdits {
             index: mount.index,
+            journal: mount.journal,
             planned: planned?,
             recorded: mount.staged,
+            editing,
         }))
     }
 
@@ -78,9 +105,9 @@ impl App {
     }
 
     /// Put back the edits held aside for `archive` now that it has been read
-    /// again, each pending as a change to it, and say so. One the write did
-    /// carry, a streamed archive's untouched member being repacked from its
-    /// staged copy, matches what the re-read extracted and is dropped.
+    /// again, each pending as a change to it, and say so. After a re-read that
+    /// failed they waited for a later mount, which compared nothing: one that
+    /// matches what that mount extracted is dropped.
     pub(super) fn restore_late_edits(&mut self, archive: &Path) {
         let Some(held) = self.runtime.archive_held.remove(archive) else {
             return;
@@ -173,27 +200,32 @@ impl App {
     }
 }
 
-/// Move aside each file in the staging tree `staging` edited since its write
-/// was planned, whoever wrote it: the write didn't carry it, and the re-read
-/// is about to empty the tree. A copy spyc extracted itself in the meantime
-/// is not an edit. Runs on the re-read's worker right before it empties the
-/// tree, so an edit saved after the write landed is held too.
-pub(in crate::app) fn hold_late_edits(late: &LateEdits, staging: &Path) -> Option<Held> {
+/// Move aside each copy in the staging tree `staging` that isn't as spyc
+/// extracted it, whoever changed it and whether or not the write carried it,
+/// each file brought in, and each copy an editor has: the re-read is about to
+/// empty the tree. A member the write removed has only a change made since to
+/// keep. Runs on the re-read's worker right before it empties the tree, so an
+/// edit saved after the write landed is held too.
+pub(in crate::app) fn hold_edits(late: &LateEdits, staging: &Path) -> Option<Held> {
     let now = on_disk_stats(&late.index, staging);
-    let edited: Vec<(String, PathBuf)> = late
-        .index
-        .entries
-        .iter()
-        .filter(|e| {
-            now.get(&e.inner).is_some_and(|stat| {
-                late.planned.get(&e.inner) != Some(stat)
-                    && late.recorded.get(&e.inner) != Some(stat)
-            })
+    let changed = late.index.entries.iter().filter(|e| {
+        now.get(&e.inner).is_some_and(|stat| {
+            let edited = late.recorded.get(&e.inner) != Some(stat);
+            if late.journal.is_deleted(&e.inner) {
+                edited && late.planned.get(&e.inner) != Some(stat)
+            } else {
+                edited || late.editing.contains(&e.inner)
+            }
         })
-        .map(|e| (e.inner.clone(), e.staging_rel()))
+    });
+    let added = late.journal.additions().map(|a| (a, PathBuf::from(a)));
+    let held: Vec<(String, PathBuf)> = changed
+        .map(|e| (e.inner.as_str(), e.staging_rel()))
+        .chain(added)
+        .map(|(inner, rel)| (late.journal.effective(inner), rel))
         .collect();
-    let root = sibling_of(staging, "held").filter(|_| !edited.is_empty())?;
-    let copies = edited
+    let root = sibling_of(staging, "held").filter(|_| !held.is_empty())?;
+    let copies = held
         .into_iter()
         .filter(|(_, rel)| move_file(&staging.join(rel), &root.join(rel)))
         .collect();
@@ -202,6 +234,58 @@ pub(in crate::app) fn hold_late_edits(late: &LateEdits, staging: &Path) -> Optio
         root,
         copies,
     })
+}
+
+/// Put each copy `held` whose bytes the archive now has, read again at `read`
+/// as `index`, back in the staging tree `staging` as spyc's own copy, leaving
+/// the edits the write didn't carry held. Returns each one's stat from before
+/// its bytes were compared: a write to it since then is a change.
+pub(in crate::app) fn put_back_carried(
+    held: &mut Held,
+    read: &Path,
+    index: &ArchiveIndex,
+    staging: &Path,
+) -> Vec<(String, StagedStat)> {
+    let mut back = Vec::new();
+    let root = &held.root;
+    held.copies.retain(|(inner, rel)| {
+        let from = root.join(rel);
+        let (Some(entry), Ok(seen)) = (index.get(inner), crate::state::private::look(&from)) else {
+            return true;
+        };
+        let to = staging.join(entry.staging_rel());
+        if !carried(&from, read, entry, &to) || !move_file(&from, &to) {
+            return true;
+        }
+        if seen.is_file() {
+            let stat = StagedStat {
+                size: seen.len(),
+                mtime: seen.modified(),
+                is_dir: false,
+            };
+            back.push((inner.clone(), stat));
+        }
+        false
+    });
+    back
+}
+
+/// Whether the archive at `read` has the bytes of the copy `from` as
+/// `entry`: a compressed tar's were just extracted to `to`, and another
+/// archive's are read from it, no more of them than the copy has.
+fn carried(from: &Path, read: &Path, entry: &IndexEntry, to: &Path) -> bool {
+    use crate::state::private::{look, open_member, read_link};
+    if let Ok(target) = read_link(from) {
+        return entry.link_target.as_deref().map(Path::new) == Some(target.as_path());
+    }
+    if look(to).is_ok() {
+        return same_bytes(from, to);
+    }
+    let mut copy = Vec::new();
+    let copied = open_member(from).and_then(|mut f| std::io::Read::read_to_end(&mut f, &mut copy));
+    copied.is_ok()
+        && crate::archive::read::member_bytes_within(read, entry, copy.len() as u64)
+            .is_ok_and(|bytes| bytes == copy)
 }
 
 /// Move the file `from` to `to`, making `to`'s directory; whether it moved.

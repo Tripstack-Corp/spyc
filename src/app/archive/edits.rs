@@ -35,6 +35,11 @@ pub struct StagingWatch {
 pub struct EditorCopy {
     archive: PathBuf,
     staged: PathBuf,
+    /// The member's journal path.
+    inner: String,
+    /// The archive was written and is being read again: its mount is gone for
+    /// the moment, so the copy waits for it (`App::rejoin_editor_copies`).
+    rereading: bool,
     /// The copy's path, by which a failed put-back names it.
     copy: PathBuf,
     /// The copy's name in `folder`.
@@ -96,8 +101,14 @@ impl StagingWatch {
     }
 
     /// The members named and not yet checked.
+    #[cfg(test)]
     pub(in crate::app) const fn touched(&self) -> &HashSet<String> {
         &self.touched
+    }
+
+    /// Have the next check look at `inner` as though the watch named it.
+    pub(in crate::app) fn touch(&mut self, inner: &str) {
+        self.touched.insert(inner.to_string());
     }
 
     /// Hand the watch `event` as though it saw it.
@@ -120,19 +131,26 @@ impl App {
     /// Stat the members of `mount` a change could be in, keyed as the
     /// recorded stats are. With a watch on its staging folder, those are the
     /// members handed to an editor and the ones the watch named since the
-    /// last check; without one, every member spyc recorded.
+    /// last check; without one, every member spyc recorded. Either way, the
+    /// ones whose change is already pending too: noticing an edit ends the
+    /// watch for it, and a write is planned from these.
     pub(super) fn staged_now(&self, mount: &ArchiveMount) -> StagedStats {
+        let pending = mount.journal.changes().iter().filter_map(|c| match c {
+            crate::archive::Change::Replaced { inner } => mount.index.get(inner),
+            _ => None,
+        });
         let Some(watch) = self.runtime.staging_watches.get(mount.archive()) else {
-            return current_staged_stats(mount);
+            return stats_of(&mount.staging_root, recorded_members(mount).chain(pending));
         };
         stats_of(
             &mount.staging_root,
             mount
                 .editing
                 .iter()
-                .chain(watch.touched())
+                .chain(&watch.touched)
                 .filter(|inner| mount.staged.contains_key(*inner))
-                .filter_map(|inner| mount.index.get(inner)),
+                .filter_map(|inner| mount.index.get(inner))
+                .chain(pending),
         )
     }
 
@@ -171,7 +189,7 @@ impl App {
     pub(in crate::app) fn editor_target(&mut self, real: &Path) -> anyhow::Result<PathBuf> {
         use crate::state::private::{self, MAX_READ_BACK};
         use anyhow::Context as _;
-        let Some((archive, _)) = self.staged_owner(real) else {
+        let Some((archive, inner)) = self.staged_owner(real) else {
             return Ok(real.to_path_buf());
         };
         if let Some(open) = self.runtime.editor_copies.iter().find(|c| c.staged == real) {
@@ -198,6 +216,8 @@ impl App {
         self.runtime.editor_copies.push(EditorCopy {
             archive,
             staged: real.to_path_buf(),
+            inner,
+            rereading: false,
             seen: folder.stamp(name),
             copy,
             name: name.to_os_string(),
@@ -222,21 +242,27 @@ impl App {
 
     /// Put each editor's copy whose size or time changed since spyc last
     /// looked back in its staged copy, through the held state root, when
-    /// its bytes differ from the staged ones. The copy is read through its
+    /// its bytes differ from the staged ones, and record the member as
+    /// changed; whether any was. The copy is read through its
     /// held folder (`state::private::HeldFolder::read`): a link, a FIFO, a
     /// file of another user's or one past its limit there is refused and
     /// said, never read. A copy whose mount is gone is dropped with its
-    /// folder.
-    pub(in crate::app) fn put_back_edits(&mut self) {
+    /// folder, unless the archive is only being read again after a write:
+    /// what the editor saves meanwhile waits for the new mount.
+    pub(in crate::app) fn put_back_edits(&mut self) -> bool {
         if self.runtime.editor_copies.is_empty() {
-            return;
+            return false;
         }
         let mounts = &self.state.mounts;
         self.runtime
             .editor_copies
-            .retain(|c| mounts.get(&c.archive).is_some());
+            .retain(|c| c.rereading || mounts.get(&c.archive).is_some());
         let mut failed = Vec::new();
+        let mut put: Vec<(PathBuf, Vec<String>)> = Vec::new();
         for c in &mut self.runtime.editor_copies {
+            if c.rereading {
+                continue;
+            }
             let now = c.folder.stamp(&c.name);
             if now == c.seen {
                 continue;
@@ -260,17 +286,64 @@ impl App {
                 .and_then(|mut f| std::io::Read::read_to_end(&mut f, &mut staged))
                 .is_ok()
                 && staged == saved;
-            if !same && let Err(e) = crate::state::private::write(&c.staged, &saved) {
-                failed.push(format!(
+            if same {
+                continue;
+            }
+            // Its folder is gone when the archive was read again since.
+            let folder = c.staged.parent().map(crate::state::private::make_dir);
+            let written = folder
+                .unwrap_or(Ok(()))
+                .and_then(|()| crate::state::private::write(&c.staged, &saved));
+            match written {
+                Ok(()) => put.push((c.archive.clone(), vec![c.inner.clone()])),
+                Err(e) => failed.push(format!(
                     "archive: putting back {}: {e:#}; the edit is at {}",
                     c.staged.display(),
                     c.copy.display()
-                ));
+                )),
             }
         }
         for why in failed {
             self.state.flash_error(why);
         }
+        self.record_replacements(put)
+    }
+
+    /// `archive` was written and its mount goes for the re-read: each copy an
+    /// editor has of its members waits for the new mount, under the name the
+    /// write gave the member.
+    pub(super) fn part_editor_copies(&mut self, mount: &ArchiveMount) {
+        for c in &mut self.runtime.editor_copies {
+            if c.archive == mount.archive() {
+                c.inner = mount.journal.effective(&c.inner);
+                c.rereading = true;
+            }
+        }
+    }
+
+    /// `archive` is mounted again after a write: what an editor saves to a
+    /// copy of one of its members goes back in the new staging tree.
+    pub(super) fn rejoin_editor_copies(&mut self, archive: &Path) {
+        let Some(mount) = self.state.mounts.get(archive) else {
+            return;
+        };
+        for c in &mut self.runtime.editor_copies {
+            if c.rereading && c.archive == archive {
+                c.staged = mount.index.get(&c.inner).map_or_else(
+                    || mount.staging_root.join(&c.inner),
+                    |entry| mount.staging_path(entry),
+                );
+                c.rereading = false;
+            }
+        }
+    }
+
+    /// The members of `archive` an editor has a copy of.
+    pub(super) fn in_editors(&self, archive: &Path) -> impl Iterator<Item = String> {
+        let copies = self.runtime.editor_copies.iter();
+        copies
+            .filter(move |c| c.archive == archive)
+            .map(|c| c.inner.clone())
     }
 
     /// Why the staged file `real` can't go to an editor: it is a member of a
@@ -371,7 +444,7 @@ impl App {
     /// Stat every pending addition into its mount's `staged` map.
     ///
     /// An addition's bytes arrive by a *copy* the effect layer runs, so neither
-    /// filler of that map ever sees one: `current_staged_stats` walks the index,
+    /// filler of that map ever sees one: `on_disk_stats` walks the index,
     /// which an addition is by definition not in, and `record_staged` runs off a
     /// materialize outcome, which a copy doesn't produce. The listing reads the
     /// map, so every put member listed as `size = 0, mtime = epoch` — an empty
@@ -463,7 +536,6 @@ impl App {
     /// member it recorded when `every` is set, or it recorded at most
     /// [`AUTO_SCAN_MAX`].
     fn edit_candidates(&mut self, every: bool) -> Vec<(PathBuf, Vec<String>)> {
-        self.put_back_edits();
         self.note_staging_edits();
         let mut out = Vec::new();
         for m in self.state.mounts.iter() {
@@ -510,8 +582,9 @@ impl App {
         if self.state.mounts.is_empty() {
             return false;
         }
+        let put_back = self.put_back_edits();
         let candidates = self.edit_candidates(false);
-        self.record_changed(candidates)
+        self.record_changed(candidates) || put_back
     }
 
     /// The same over every staged member of a mount that isn't watched — for
@@ -524,8 +597,9 @@ impl App {
         if self.state.mounts.is_empty() {
             return false;
         }
+        let put_back = self.put_back_edits();
         let candidates = self.edit_candidates(true);
-        self.record_changed(candidates)
+        self.record_changed(candidates) || put_back
     }
 
     /// Record which of each mount's `candidates` changed.
@@ -542,6 +616,8 @@ impl App {
     }
 
     /// Enter the detected changes into each journal, and stop watching them.
+    /// One already there isn't entered twice, and a member the archive no
+    /// longer holds, removed while an editor had it open, is one to add.
     fn record_replacements(&mut self, found: Vec<(PathBuf, Vec<String>)>) -> bool {
         let any = !found.is_empty();
         for (archive, changed) in found {
@@ -549,7 +625,12 @@ impl App {
                 continue;
             };
             for inner in changed {
-                mount.journal.replace(&inner);
+                let known = mount.journal.is_replaced(&inner) || mount.journal.is_addition(&inner);
+                if !known && mount.index.get(&inner).is_some() {
+                    mount.journal.replace(&inner);
+                } else if !known {
+                    mount.journal.add(&inner);
+                }
                 mount.editing.retain(|w| *w != inner);
             }
         }
@@ -564,18 +645,13 @@ impl App {
     }
 }
 
-/// Stat each member spyc extracted, keyed the same way the recorded stats are.
-/// The difference between the two is the only signal that an edit spyc didn't
-/// perform has happened. Only recorded members are read, so the check costs a
-/// stat per extracted member however large the archive.
-pub(super) fn current_staged_stats(mount: &ArchiveMount) -> StagedStats {
-    stats_of(
-        &mount.staging_root,
-        mount
-            .staged
-            .keys()
-            .filter_map(|inner| mount.index.get(inner)),
-    )
+/// The members spyc extracted, by what it recorded: statting only these costs
+/// a stat per extracted member however large the archive.
+fn recorded_members(mount: &ArchiveMount) -> impl Iterator<Item = &crate::archive::IndexEntry> {
+    mount
+        .staged
+        .keys()
+        .filter_map(|inner| mount.index.get(inner))
 }
 
 /// Stat every member of `index` with a file in the staging tree `staging_root`,
