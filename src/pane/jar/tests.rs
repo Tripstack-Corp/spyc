@@ -1193,7 +1193,11 @@ fn a_lost_connection_says_whether_the_jar_still_runs() {
     std::fs::write(spyc_jar::lock::path(&jar.socket), "").unwrap();
     jar.to_owner.shutdown(std::net::Shutdown::Both).unwrap();
     let status = recorded_exit(&mut host);
-    assert_eq!(status.signal(), Some(Lost::Gone.label()), "no jar holds the lock");
+    assert_eq!(
+        status.signal(),
+        Some(Lost::Gone.label()),
+        "no jar holds the lock"
+    );
 }
 
 /// The real jar holds both forms of a quiet pane's snapshot, at the offset
