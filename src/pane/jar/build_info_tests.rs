@@ -1,6 +1,6 @@
 //! The store's check of a `spyc-jar` copy, under load (the 3.0 review,
-//! C11): a copy whose `build-info` doesn't answer in time may be slow, not
-//! broken, and what spyc says of it says so.
+//! C11): a copy whose `build-info` is slow to answer isn't broken, and is
+//! waited for while it runs (#1926).
 
 // A module of its own, which the jar's source scans read as a test's.
 #[cfg(test)]
@@ -8,19 +8,43 @@ mod checks {
     use super::super::store;
     use super::super::test_dir::TestDir;
 
-    /// C11, as the owner decided: a store copy whose `build-info` doesn't
-    /// answer within the bound falls back to the `spyc-jar` beside spyc, and
-    /// the reason names the bound and says the copy may be slow, not broken.
-    /// The source here answers at once; its copy in the store never does.
+    /// #1926, the owner's ruling: no clock says a `spyc-jar` is broken. A
+    /// store copy whose `build-info` runs past the minute it was once given is
+    /// waited for while it runs, asked once, and is this session's jar when it
+    /// answers. Each run of the copy leaves a line in `runs`.
     #[test]
-    fn a_store_copy_slow_to_answer_is_said_slow_not_broken() {
+    fn a_binary_slow_to_answer_is_waited_for_while_it_runs() {
         use std::os::unix::fs::PermissionsExt;
         let dir = TestDir::new("jbi");
+        let source = dir.path().join("spyc-jar");
+        let runs = dir.path().join("runs");
+        crate::fork_lock::write_file(
+            &source,
+            format!(
+                "#!/bin/sh\ncase \"$0\" in */jar-bin/*) echo run >> '{}'; sleep 62;; esac\nprintf '%s\\n%s\\n' '{}' '{}'\n",
+                runs.display(),
+                store::OURS.commit,
+                store::OURS.built
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&source, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let outcome = store::install(&dir.path().join("jar-bin"), &source, store::OURS);
+        assert!(matches!(outcome, store::Binary::Entry(_)), "{outcome:?}");
+        assert_eq!(std::fs::read_to_string(&runs).unwrap(), "run\n");
+    }
+
+    /// A store copy that fails says so itself: the `spyc-jar` beside spyc is
+    /// used, with no wait.
+    #[test]
+    fn a_store_copy_that_fails_falls_back_to_the_one_beside_spyc() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TestDir::new("jbf");
         let source = dir.path().join("spyc-jar");
         crate::fork_lock::write_file(
             &source,
             format!(
-                "#!/bin/sh\ncase \"$0\" in */jar-bin/*) exec sleep 3600;; esac\nprintf '%s\\n%s\\n' '{}' '{}'\n",
+                "#!/bin/sh\ncase \"$0\" in */jar-bin/*) exit 3;; esac\nprintf '%s\\n%s\\n' '{}' '{}'\n",
                 store::OURS.commit,
                 store::OURS.built
             ),
@@ -29,14 +53,12 @@ mod checks {
         std::fs::set_permissions(&source, std::fs::Permissions::from_mode(0o755)).unwrap();
         let outcome = store::install(&dir.path().join("jar-bin"), &source, store::OURS);
         let store::Binary::Beside(at, why) = outcome else {
-            panic!("premise: the copy didn't answer and the source did: {outcome:?}");
+            panic!("the copy failed and the source runs: {outcome:?}");
         };
         assert_eq!(at, source);
-        assert!(
-            why.contains("within 60 s") && why.contains("slow"),
-            "the fallback's reason: {why}"
-        );
+        assert!(why.contains("build-info failed"), "{why}");
     }
+
     /// One start of `true` on a PTY of its own, reaped, as other tests start
     /// their programs.
     fn start_on_a_pty() {
