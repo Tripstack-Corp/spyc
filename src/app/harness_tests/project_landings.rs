@@ -320,6 +320,7 @@ fn a_reread_after_a_write_from_x_lands_in_xs_column() {
                 members: 2,
                 bytes: 1,
                 snapshot: None,
+                sums: crate::archive::write::Sums::new(),
             },
         });
         app.make_active(t.y);
@@ -350,6 +351,7 @@ fn written(zip: &Path) -> ArchiveOutcome {
             members: 2,
             bytes: 1,
             snapshot: None,
+            sums: crate::archive::write::Sums::new(),
         },
     }
 }

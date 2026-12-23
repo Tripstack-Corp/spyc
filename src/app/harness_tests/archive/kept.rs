@@ -12,11 +12,15 @@ const LATER: &str = "// saved after the question\n";
 /// under its state root, its `README.md` read. `check` gets the extracted
 /// copy, for an agent to change, and the folder spyc extracts under.
 fn with_extracted(check: impl FnOnce(&mut App, &Path, &Path)) {
+    with_extracted_from("pkg.zip", build_zip, check);
+}
+
+fn with_extracted_from(name: &str, build: fn(&Path), check: impl FnOnce(&mut App, &Path, &Path)) {
     let tmp = tempfile::tempdir().unwrap();
     let dir = std::fs::canonicalize(tmp.path()).unwrap();
     crate::state::with_state_root(&dir.join("state"), || {
-        let archive = dir.join("pkg.zip");
-        build_zip(&archive);
+        let archive = dir.join(name);
+        build(&archive);
         let archives = dir.join("state/archives");
         let mut app = App::test_app(dir.clone());
         app.state.session_name = Some("ANISE".into());
@@ -500,4 +504,221 @@ fn a_tree_that_can_not_be_moved_stays_for_the_next_start() {
         crate::app::archive::sweep_orphan_staging();
         assert!(kept_with(archives).contains("changed README.md\n"));
     });
+}
+
+// ── while a written archive is read again (#2545) ────────────────────────────
+
+/// `:archive write` has landed, `README.md`'s edit in the archive, and
+/// `src/main.rs` was saved while it ran. `check` gets the re-read, not yet run,
+/// and `src/main.rs`'s extracted copy.
+fn with_a_read_back(check: impl FnOnce(&mut App, Vec<Effect>, &Path, &Path)) {
+    with_a_read_back_of("pkg.zip", build_zip, check);
+}
+
+fn with_a_read_back_of(
+    name: &str,
+    build: fn(&Path),
+    check: impl FnOnce(&mut App, Vec<Effect>, &Path, &Path),
+) {
+    with_extracted_from(name, build, |app, copy, archives| {
+        std::fs::write(copy, CHANGED).unwrap();
+        let other = second_member(app);
+        let write = app.cmd_archive("write");
+        app.settle_unwritten_notes();
+        run(app, write);
+        std::fs::write(&other, LATER).unwrap();
+        let read = landed(app);
+        assert!(app.dirty_mounts().is_empty(), "premise: it is unmounted");
+        check(app, read, &other, archives);
+    });
+}
+
+/// What the worker does of `write`.
+fn run(app: &App, write: Vec<Effect>) {
+    for effect in write {
+        if let Effect::Archive(op) = effect {
+            app.file_archive_outcome(run_archive_op(op));
+        }
+    }
+}
+
+/// Apply the write's outcome: the re-read it asks for.
+fn landed(app: &mut App) -> Vec<Effect> {
+    let (_, read) = app.apply_archive_outcomes();
+    let reads = |e: &Effect| matches!(e, Effect::Archive(ArchiveOp::Mount { hold: Some(_), .. }));
+    assert!(
+        read.iter().any(reads),
+        "premise: it is read again: {read:?}"
+    );
+    read
+}
+
+fn asks_about_later_changes(app: &App) {
+    let crate::app::Mode::Prompting(p) = &app.state.mode else {
+        panic!("it asked nothing: {:?}", app.flash_text());
+    };
+    assert!(
+        p.prefix
+            .contains("pkg.zip, just written, may have later changes"),
+        "{}",
+        p.prefix
+    );
+    assert!(
+        !p.prefix.contains("^d"),
+        "a ^d drops them too: {}",
+        p.prefix
+    );
+}
+
+#[test]
+fn a_yes_while_a_written_archive_is_read_again_drops_its_later_changes() {
+    with_a_read_back(|app, _read, _, archives| {
+        app.quit_command();
+        asks_about_later_changes(app);
+        yes(app);
+        app.run_teardown();
+        nothing_is_kept(archives);
+    });
+}
+
+/// The archive is read, and the later change pending in it, before the yes: it
+/// is the change the question was about.
+#[test]
+fn a_yes_after_the_archive_is_read_again_drops_what_the_question_was_about() {
+    with_a_read_back(|app, read, _, archives| {
+        app.quit_command();
+        asks_about_later_changes(app);
+        settle(app, read);
+        assert_eq!(app.dirty_mounts().len(), 1, "premise: it is pending");
+        yes(app);
+        app.run_teardown();
+        nothing_is_kept(archives);
+    });
+}
+
+#[test]
+fn a_change_saved_once_the_question_was_asked_and_the_archive_read_is_kept() {
+    with_a_read_back(|app, read, other, archives| {
+        app.quit_command();
+        settle(app, read);
+        let archive = app.dirty_mounts().remove(0);
+        let mount = app.state.mounts.get(&archive).unwrap();
+        let copy = mount.staging_path(mount.index.get("src/main.rs").unwrap());
+        assert_ne!(copy, other, "premise: it is read into a tree of its own");
+        std::fs::write(copy, "// and again\n").unwrap();
+        yes(app);
+        app.run_teardown();
+        assert_eq!(copies_of(archives, "// and again\n"), 1);
+    });
+}
+
+/// The question names the changes as the write runs; it lands, and the archive
+/// is read again, before the yes.
+#[test]
+fn a_yes_to_a_question_asked_while_the_write_ran_drops_what_it_named() {
+    with_extracted(|app, copy, archives| {
+        std::fs::write(copy, CHANGED).unwrap();
+        let other = second_member(app);
+        let write = app.cmd_archive("write");
+        std::fs::write(&other, LATER).unwrap();
+        app.quit_command();
+        run(app, write);
+        let read = landed(app);
+        settle(app, read);
+        yes(app);
+        app.run_teardown();
+        nothing_is_kept(archives);
+    });
+}
+
+/// Nobody is asked: only what the archive doesn't have is kept.
+#[test]
+fn a_spyc_ended_unasked_while_an_archive_is_read_again_keeps_its_later_changes() {
+    with_a_read_back(|app, _read, _, archives| {
+        app.run_teardown();
+        only_the_later_change_is_kept(archives, "pkg.zip");
+    });
+    with_a_read_back_of("pkg.tar.gz", build_tar_gz, |app, _read, _, archives| {
+        app.run_teardown();
+        only_the_later_change_is_kept(archives, "pkg.tar.gz");
+    });
+}
+
+/// Killed before the worker holds the copies: they are in the staging tree
+/// still, and so is its list.
+#[test]
+fn a_spyc_killed_before_the_copies_are_held_leaves_them_all_to_the_next() {
+    with_a_read_back(|_, read, _, archives| {
+        drop(read);
+        it_has_gone(archives);
+        crate::app::archive::sweep_orphan_staging();
+        assert_eq!(copies_of(archives, LATER), 1);
+    });
+}
+
+/// The re-read fails, so the archive is no longer open: its later changes wait
+/// for it, a quit still asks about them, and a spyc that is killed leaves them
+/// to the next.
+#[test]
+fn later_changes_outlive_a_failed_read_and_a_spyc_that_is_killed() {
+    with_a_read_back(|app, read, _, archives| {
+        std::fs::remove_file(archives.with_file_name("../pkg.zip")).unwrap();
+        settle(app, read);
+        assert!(app.state.mounts.is_empty(), "premise: the read failed");
+        app.quit_command();
+        asks_about_later_changes(app);
+        press(app, 'n');
+        it_has_gone(archives);
+        crate::app::archive::sweep_orphan_staging();
+        only_the_later_change_is_kept(archives, "pkg.zip");
+        // Another start leaves it as it is.
+        crate::app::archive::sweep_orphan_staging();
+        only_the_later_change_is_kept(archives, "pkg.zip");
+    });
+}
+
+/// A copy whose note couldn't be written is kept too: nothing says that the
+/// archive has it.
+#[test]
+fn held_copies_without_a_note_are_kept() {
+    with_a_read_back(|app, read, _, archives| {
+        let held = app.runtime.archive_held.values().next().unwrap();
+        held.hold_copies();
+        drop(read);
+        let note = |name: &String| name.contains(".note");
+        let note = names(archives).into_iter().find(note).expect("a note");
+        std::fs::remove_file(archives.join(note)).unwrap();
+        it_has_gone(archives);
+        crate::app::archive::sweep_orphan_staging();
+        assert_eq!(copies_of(archives, LATER), 1);
+        assert_eq!(copies_changed(archives), 1);
+    });
+}
+
+fn only_the_later_change_is_kept(archives: &Path, name: &str) {
+    let [folder] = &names(archives)[..] else {
+        panic!("not one folder: {:?}", names(archives));
+    };
+    assert!(folder.starts_with("unwritten-"), "{folder}");
+    assert_eq!(
+        copies_of(archives, LATER),
+        1,
+        "the later change was dropped"
+    );
+    assert_eq!(copies_changed(archives), 0, "what the archive has is kept");
+    let list = std::fs::read_to_string(archives.join(folder).join("changes.txt")).unwrap();
+    assert!(list.contains(&format!("/{name}\n")), "{list}");
+    assert!(list.ends_with("\n\nchanged src/main.rs\n"), "{list}");
+}
+
+fn nothing_is_kept(archives: &Path) {
+    let left = names(archives);
+    assert!(
+        !left.iter().any(|name| name.starts_with("unwritten-")),
+        "a yes dropped it, and it is kept: {left:?}"
+    );
+    assert_eq!(
+        (copies_of(archives, LATER), copies_changed(archives)),
+        (0, 0)
+    );
 }

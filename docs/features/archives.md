@@ -60,14 +60,16 @@ they land in a session-scoped staging dir that is cleaned up on exit.
   pending changes away instead; unmounting a changed archive offers to write it
   first: `Y` writes it and leaves it mounted, so unmount again, and `n` unmounts
   it and drops the changes. `Q`, `ZZ` and `:q` warn before dropping unwritten
-  changes,
-  and `spyc shutdown`'s question names the archives.
-  `:upgrade`, and the first `^d` after you start spyc or run `spyc -r`, which
-  moves spyc into a jar of its own, would drop them too, so each asks first
-  (`[y/N]`); after that a `^d` keeps them. A yes drops the changes there were
-  when spyc asked. An archive changed again since then, as by an agent saving a
-  member while the question waits or while spyc ends, isn't dropped: spyc says
-  on the terminal which folder it moved its extracted files to, the earlier
+  changes, and `spyc shutdown`'s question names the archives. `:upgrade`, and
+  the first `^d` after you start spyc or run `spyc -r`, which moves spyc into a
+  jar of its own, would drop them too, so each asks first (`[y/N]`); after that
+  a `^d` keeps them. A yes drops the changes there were when spyc asked. Once it
+  has written an archive, spyc reads it again, for a moment or, for a large
+  `.tar.gz`, longer. Until that is done something may have been saved that the
+  write didn't take, so each of these asks then too: `pkg.zip, just written, may
+  have later changes`. An archive changed again since the question, as by an
+  agent saving a member while it waits or while spyc ends, isn't dropped: spyc
+  says on the terminal which folder it moved its extracted files to, the earlier
   changes among them, under `~/.local/state/spyc/archives/`, with a list of the
   changes in its `changes.txt`. The changes of a spyc that was killed, crashed
   or lost its terminal are kept there by the next spyc you start, and so is what

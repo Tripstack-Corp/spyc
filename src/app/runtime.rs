@@ -334,10 +334,11 @@ pub(super) struct Runtime {
     /// archive.
     pub(super) archive_writes:
         std::collections::HashMap<std::path::PathBuf, crate::archive::journal::StagedStats>,
-    /// Edits to an archive's extracted copies that its write didn't carry,
-    /// held aside from its re-read until it is mounted again
-    /// (`App::restore_late_edits`).
-    pub(super) archive_held: std::collections::HashMap<std::path::PathBuf, super::archive::Held>,
+    /// The archives being read again after their write, with the edits it didn't
+    /// carry held aside until each is mounted again
+    /// (`App::restore_late_edits`). One whose re-read failed stays.
+    pub(super) archive_held:
+        std::collections::HashMap<std::path::PathBuf, std::sync::Arc<super::archive::ReadBack>>,
     /// Each mount's watch on its staging folder, by archive
     /// (`App::note_staging_edits`). A mount without one is checked for
     /// edits by statting every member it recorded.

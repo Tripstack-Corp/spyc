@@ -80,7 +80,7 @@ pub enum ArchiveOp {
         /// tree before `reset_staging` empties it, on this thread, so an edit
         /// saved after the write landed is kept. Those the write carried go
         /// back once the archive is read.
-        hold: Option<Box<super::archive::LateEdits>>,
+        hold: Option<Arc<super::archive::ReadBack>>,
         /// Watch the staging folder once it is read, waking the loop through
         /// this sender on each change; `None` before the loop runs. The watch
         /// starts before the read records the folder, so an edit after the
@@ -142,10 +142,11 @@ pub enum ArchiveOutcome {
         then: Option<Box<super::Effect>>,
         depth: usize,
     },
-    /// A re-read's outcome, with the edits it held aside that the write didn't
-    /// carry. Unwrapped as it lands: the edits wait for the mount.
-    HeldAside {
-        held: super::archive::Held,
+    /// The outcome of a re-read of `archive` after its write, unwrapped as it
+    /// lands: the edits it held aside that the write didn't carry wait for the
+    /// mount.
+    ReadBack {
+        archive: PathBuf,
         outcome: Box<Self>,
     },
     /// Big enough to ask about first. Answering `y` re-issues the op.
@@ -209,12 +210,14 @@ pub fn run_archive_op(op: ArchiveOp) -> ArchiveOutcome {
             watch,
         } => {
             // Before the read, on this thread — see `reset_staging` and `hold`.
-            let read_back = hold.is_some();
-            let mut held = hold.and_then(|late| super::archive::hold_edits(&late, &staging_root));
+            if let Some(hold) = &hold {
+                hold.hold_copies();
+            }
             if reset_staging {
                 let _ = crate::state::private::remove_tree(&staging_root);
             }
-            if read_back {
+            let written = address.clone().filter(|_| hold.is_some());
+            if hold.is_some() {
                 crate::pause::at("archive.read-back");
             }
             let outcome = carry_then(
@@ -229,7 +232,7 @@ pub fn run_archive_op(op: ArchiveOp) -> ArchiveOutcome {
                     )
                     .map_or_else(
                         |stop| *stop,
-                        |indexed| mounted(&path, indexed, &staging_root, watch, held.as_mut()),
+                        |indexed| mounted(&path, indexed, &staging_root, watch, hold.as_deref()),
                     ),
                     &path,
                     address,
@@ -237,9 +240,9 @@ pub fn run_archive_op(op: ArchiveOp) -> ArchiveOutcome {
                 ),
                 then,
             );
-            match held.and_then(super::archive::Held::unless_empty) {
-                Some(held) => ArchiveOutcome::HeldAside {
-                    held,
+            match written {
+                Some(archive) => ArchiveOutcome::ReadBack {
+                    archive,
                     outcome: Box::new(outcome),
                 },
                 None => outcome,
@@ -450,12 +453,12 @@ fn mounted(
     indexed: read::Indexed,
     staging_root: &Path,
     watch: Option<std::sync::mpsc::Sender<super::Message>>,
-    held: Option<&mut super::archive::Held>,
+    held: Option<&super::archive::ReadBack>,
 ) -> ArchiveOutcome {
     let capability = assess(&indexed.facts, indexed.index.format);
     let warnings = warnings(&indexed.facts, &indexed.index);
     let carried = held.map_or_else(Vec::new, |held| {
-        super::archive::put_back_carried(held, path, &indexed.index, staging_root)
+        held.put_back_carried(path, &indexed.index, staging_root)
     });
     // The watch first: an edit after the record is then one it names.
     let mut watch = watch

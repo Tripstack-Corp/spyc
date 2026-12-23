@@ -860,19 +860,39 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
     (
-        "src/app/archive/writes.rs",
-        "restore_late_edits",
-        "an archive's staging, extraction or repack, under the cache or the user's tree",
-    ),
-    (
-        "src/app/archive/writes.rs",
-        "unless_empty",
-        "an archive's staging, extraction or repack, under the cache or the user's tree",
-    ),
-    (
-        "src/app/archive/writes.rs",
+        "src/app/archive/held.rs",
         "move_file",
         "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/app/archive/held.rs",
+        "delete_copies",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/app/archive/held.rs",
+        "hold_edits",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/app/archive/held.rs",
+        "move_aside",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/app/archive/held.rs",
+        "keep_aside",
+        "an archive's unwritten changes moved out of its staging, which no handover reads",
+    ),
+    (
+        "src/app/archive/held.rs",
+        "not_carried",
+        "an archive's unwritten changes moved out of its staging, which no handover reads",
+    ),
+    (
+        "src/app/archive/kept.rs",
+        "list_beside",
+        "the list of an archive's unwritten changes, beside its staging, which no handover reads",
     ),
     (
         "src/app/archive_ops.rs",

@@ -46,6 +46,11 @@ impl Read for Printing {
     }
 }
 
+/// The digest of `bytes`, as [`Printing`] takes a file's.
+pub fn of(bytes: &[u8]) -> Vec<u8> {
+    Sha256::digest(bytes).to_vec()
+}
+
 /// The print of the tar `file`, compressed or not.
 pub fn of_tar(file: &File) -> std::io::Result<Vec<u8>> {
     let mut file = file.try_clone()?;

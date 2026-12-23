@@ -167,7 +167,9 @@ impl App {
     /// staging, and a saved session carries no mount.
     pub(super) fn detach_keeps_everything(&self) -> bool {
         self.runtime.own_jar.is_some()
-            || (self.handover_refusal().is_none() && self.dirty_mounts().is_empty())
+            || (self.handover_refusal().is_none()
+                && self.dirty_mounts().is_empty()
+                && self.runtime.archive_held.is_empty())
     }
 
     /// `^d`'s handover in a plain spyc, in the loop: save the session as no

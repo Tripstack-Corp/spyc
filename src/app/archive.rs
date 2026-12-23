@@ -19,12 +19,13 @@ use super::{App, Effect, Mode, Prompt, PromptKind};
 
 mod command;
 mod edits;
+mod held;
 mod kept;
 mod reads;
 mod screen;
 mod writes;
 
-pub(super) use writes::{Held, LateEdits, hold_edits, put_back_carried};
+pub(super) use held::ReadBack;
 
 use edits::differs;
 pub(super) use edits::on_disk_stats;
@@ -181,7 +182,7 @@ impl App {
         &mut self,
         archive: &Path,
         nested_source: Option<PathBuf>,
-        hold: Option<Box<LateEdits>>,
+        hold: Option<std::sync::Arc<ReadBack>>,
     ) -> Vec<Effect> {
         let Some(staging_root) = staging_root_for(archive) else {
             self.state
@@ -304,7 +305,7 @@ impl App {
         let mut effects = Vec::new();
         for (origin, outcome) in landed {
             // First, so the write and read it ends see the re-read's own outcome.
-            let outcome = self.keep_held(outcome);
+            let outcome = self.end_read_back(outcome);
             self.finish_write(&outcome);
             let joined = self.finish_read(&outcome);
             let mounted = match &outcome {
@@ -401,8 +402,8 @@ impl App {
                 watch,
                 then,
             ),
-            held @ ArchiveOutcome::HeldAside { .. } => {
-                let outcome = self.keep_held(held);
+            read @ ArchiveOutcome::ReadBack { .. } => {
+                let outcome = self.end_read_back(read);
                 self.apply_one_archive_outcome(outcome)
             }
             // A question is modal: asked over another project, it would be
@@ -643,7 +644,7 @@ impl App {
             .mounts
             .get(&archive)
             .and_then(|m| (m.depth > 0).then(|| m.source().to_path_buf()));
-        let hold = self.end_write(&archive);
+        let hold = self.end_write(&archive, report.sums);
         let effects = self.request_remount(&archive, nested, hold);
         // Writing an archive that lives inside another one changes a file
         // in that one's staging, so the outer now has a pending change of
@@ -788,6 +789,8 @@ fn sweep_trees() {
         }
         if let Some(tree) = name.strip_suffix(kept::NOTED) {
             kept::keep_left(&root.join(tree), &entry.path);
+        } else if held::is_held(&name) {
+            let _ = held::keep_aside(&entry.path);
         } else if !noted.contains(&*name) {
             let _ = crate::state::private::remove_tree(&entry.path);
         }

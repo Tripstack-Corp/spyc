@@ -54,6 +54,7 @@ pub struct RepackReport {
     pub bytes: u64,
     /// Graveyard label the original was snapshotted under, when it was.
     pub snapshot: Option<String>,
+    pub sums: Sums,
 }
 
 /// What a write refused for an archive another program changed says to do.
@@ -177,14 +178,14 @@ pub fn repack(
     // stays on one filesystem, where it is atomic.
     let tmp = tempfile::NamedTempFile::new_in(parent)
         .with_context(|| format!("staging a new {}", archive.display()))?;
-    if index.format == ArchiveFormat::Zip {
+    let sums = if index.format == ArchiveFormat::Zip {
         let mut src = original.zip_read_as(index)?;
-        write_zip(index, &mut src, steps, staging_root, tmp.path())?;
+        write_zip(index, &mut src, steps, staging_root, tmp.path())?
     } else {
         original.is_as_read(index)?;
         refill_staging(index, &original.file, steps, staging_root)?;
-        write_tar(index, &original.file, steps, staging_root, tmp.path())?;
-    }
+        write_tar(index, &original.file, steps, staging_root, tmp.path())?
+    };
 
     verify(tmp.path(), index.format, steps, opts.verify_budget)
         .with_context(|| format!("verifying the new {}", archive.display()))?;
@@ -212,7 +213,32 @@ pub fn repack(
         members: steps.len(),
         bytes,
         snapshot,
+        sums,
     })
+}
+
+/// The SHA-256 of the bytes a write took for a member from its staged copy, by
+/// the member's path in the written archive: a link's target, and nothing for a
+/// folder.
+pub type Sums = std::collections::HashMap<String, Vec<u8>>;
+
+/// What [`Sums`] has for the staged copy `staged` as it is now; `None` when it
+/// can't be read.
+pub fn sum_at(staged: &Path) -> Option<Vec<u8>> {
+    let found = private::look(staged).ok()?;
+    if found.is_dir() {
+        return Some(Vec::new());
+    }
+    if found.is_link() {
+        return private::read_link(staged).ok().map(|to| link_sum(&to));
+    }
+    read::print::Printing::new(private::open_member(staged).ok()?)
+        .print()
+        .ok()
+}
+
+fn link_sum(target: &Path) -> Vec<u8> {
+    read::print::of(target.as_os_str().as_encoded_bytes())
 }
 
 #[cfg(test)]
@@ -266,7 +292,8 @@ fn write_zip(
     steps: &[RepackStep],
     staging_root: &Path,
     dest: &Path,
-) -> Result<()> {
+) -> Result<Sums> {
+    let mut sums = Sums::new();
     let out_file = File::create(dest).with_context(|| format!("writing {}", dest.display()))?;
     let mut out = zip::ZipWriter::new(BufWriter::new(out_file));
 
@@ -293,20 +320,23 @@ fn write_zip(
                 }
             }
             StepSource::Staging { rel, mode } => {
-                write_from_staging_zip(&mut out, &staging_root.join(rel), &step.out, *mode)?;
+                let staged = staging_root.join(rel);
+                let sum = write_from_staging_zip(&mut out, &staged, &step.out, *mode)?;
+                sums.insert(step.out.clone(), sum);
             }
         }
     }
     out.finish()?.flush()?;
-    Ok(())
+    Ok(sums)
 }
 
+/// Write the staged copy `staged` as `name`, and return what [`Sums`] has for it.
 fn write_from_staging_zip<W: Write + Seek>(
     out: &mut zip::ZipWriter<W>,
     staged: &Path,
     name: &str,
     archived_mode: Option<u32>,
-) -> Result<()> {
+) -> Result<Vec<u8>> {
     // Each staged copy is looked at and read through the held state root,
     // never by its path.
     let md = private::look(staged).with_context(|| format!("reading {}", staged.display()))?;
@@ -314,18 +344,19 @@ fn write_from_staging_zip<W: Write + Seek>(
         .unix_permissions(archived_mode.unwrap_or_else(|| md.mode() & 0o777));
     if md.is_dir() {
         out.add_directory(name, opts)?;
-        return Ok(());
+        return Ok(Vec::new());
     }
     if md.is_link() {
         let target = private::read_link(staged)?;
         out.add_symlink(name, target.to_string_lossy().as_ref(), opts)?;
-        return Ok(());
+        return Ok(link_sum(&target));
     }
     out.start_file(name, opts)?;
-    let mut f =
+    let f =
         private::open_member(staged).with_context(|| format!("reading {}", staged.display()))?;
+    let mut f = read::print::Printing::new(f);
     std::io::copy(&mut f, out).with_context(|| format!("copying {}", staged.display()))?;
-    Ok(())
+    Ok(f.print()?)
 }
 
 fn write_tar(
@@ -334,7 +365,8 @@ fn write_tar(
     steps: &[RepackStep],
     staging_root: &Path,
     dest: &Path,
-) -> Result<()> {
+) -> Result<Sums> {
+    let mut sums = Sums::new();
     let out_file = File::create(dest).with_context(|| format!("writing {}", dest.display()))?;
     let sink: Box<dyn Write> = match index.format {
         ArchiveFormat::Tar => Box::new(BufWriter::new(out_file)),
@@ -387,6 +419,7 @@ fn write_tar(
                                 private::open_member(&staging_root.join(entry.staging_rel()))
                                     .and_then(|mut f| f.read_to_end(&mut bytes))
                                     .with_context(|| format!("reading staged {inner}"))?;
+                                sums.insert(step.out.clone(), read::print::of(&bytes));
                                 bytes
                             }
                             _ => bail!("{inner} has no readable tar source"),
@@ -408,28 +441,32 @@ fn write_tar(
                     header.set_mode(out_mode);
                     header.set_size(0);
                     builder.append_link(&mut header, &step.out, &target)?;
+                    sums.insert(step.out.clone(), link_sum(&target));
                 } else if md.is_dir() {
                     let mut header = tar::Header::new_gnu();
                     header.set_entry_type(tar::EntryType::Directory);
                     header.set_mode(out_mode);
                     header.set_size(0);
                     builder.append_data(&mut header, &step.out, std::io::empty())?;
+                    sums.insert(step.out.clone(), Vec::new());
                 } else {
                     // `set_metadata` is what `append_file` does internally; doing
                     // it here leaves room to override the one field that must not
                     // come off the staged copy, which is spyc's cache.
-                    let mut f = private::open_member(&staged)
+                    let f = private::open_member(&staged)
                         .with_context(|| format!("reading {}", staged.display()))?;
                     let mut header = tar::Header::new_gnu();
                     header.set_metadata(&f.metadata()?);
                     header.set_mode(out_mode);
+                    let mut f = read::print::Printing::new(f);
                     builder.append_data(&mut header, &step.out, &mut f)?;
+                    sums.insert(step.out.clone(), f.print()?);
                 }
             }
         }
     }
     builder.into_inner()?.flush()?;
-    Ok(())
+    Ok(sums)
 }
 
 /// Rebuild a tar header from what the index captured. The fields a header can

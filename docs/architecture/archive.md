@@ -97,14 +97,24 @@ from an emptied tree, so a second write, a delete, rename or put into that
 archive, a discard, an unmount and a mount of an archive inside it are refused
 until it has landed, and an archive with one mounted inside it is not written.
 An edit saved to an extracted copy can't be refused, so the re-read, on its
-worker just before it empties the tree, holds every changed copy aside, and
-once it has read the archive compares each one's bytes with what the archive
-now has for that member. Only the bytes say what was written: a size and a
-modification time from before the write can match an edit made during it. A
-copy with the same bytes goes back in the tree as spyc's own, so a later save
+worker just before it empties the tree, holds every changed copy aside
+(`app/archive/held.rs`), and once it has read the archive compares each one's
+bytes with what the archive now has for that member. Only the bytes say what was
+written: a size and a modification time from before the write can match an edit
+made during it. A copy with the same bytes goes back in the tree as spyc's own, so a later save
 to it, from an editor left open across the write, is noticed; one with others
-is put back pending once the archive is mounted again. **A read-only mount refuses an edit when it
-is made**, with its capability's reason: at the key through
+is put back pending once the archive is mounted again. Between the two the
+copies are in no journal, so the archive counts as one with unwritten changes
+until its mount has them, and stays one when the re-read fails. A note beside
+the folder they are held in (`<pid>-<hash>.held-N.note`) names each, with the
+SHA-256 of what the write took for its member, so a start after a kill keeps
+the copies the archive doesn't have and deletes the others. The note is written
+before the copies move, and the tree's own list goes after, so a kill at any
+step leaves each copy named by one of them. The worker and the loop share the
+held copies behind a lock (`ReadBack`): a question asked before the worker has
+moved them moves them itself, and what an ending spyc takes, the worker leaves
+alone. **A read-only mount refuses an edit when it is made**, with its
+capability's reason: at the key through
 `AppState::mount_refusal`, which the entry menu filters on, and at the effect
 screen, which every change the journal records passes through. An edit saved
 to an extracted copy outside spyc can't be refused, so it stays pending and
@@ -120,10 +130,10 @@ mount, so whatever ends spyc or hands its session over would drop them. `:q`,
 `spyc/release` are refused, since nobody need be at the terminal. `spyc shutdown`
 asks at its own: the session's spyc names the archives (`spyc/unwritten`), and
 the shutdown carries back those its user let go. A yes lets go the changes there
-were when its question named the archive and no others: with each name goes a
-digest of the pending changes and of each changed file's identity, size and
-time, the staging trees are looked at once more as they are cleared, and an
-archive whose digest is another by then moves, whole, to
+were when its question named the archive and no others: with each name goes the
+state of each pending change, a changed file's identity, size and time or what
+the delete or rename says, the staging trees are looked at once more as they are
+cleared, and an archive with any other state by then moves, whole, to
 `archives/unwritten-*`, a name no spyc's sweep of dead processes' trees reads as
 a process id, an older spyc's included. A spyc killed by a signal runs nothing
 more, so the list of an archive's unwritten changes is written beside its tree

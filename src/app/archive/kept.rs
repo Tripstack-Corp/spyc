@@ -7,7 +7,9 @@
 //! waits or `^d`'s session jar starts, is found as the staging trees go
 //! ([`App::clean_all_staging`]), whether or not the question named it: its tree
 //! is moved to a folder of its own, under [`KEPT`], which no start's sweep
-//! deletes, with a list of the changes beside it.
+//! deletes, with a list of the changes beside it. An archive that is read again
+//! after its write has its later changes held aside, in no journal and no list
+//! ([`super::held`]): it counts as one with unwritten changes until they are back.
 //!
 //! A spyc that is killed, terminated or loses its terminal can ask nobody and
 //! may run nothing more, so the list is kept up as the changes are made:
@@ -27,6 +29,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
+use super::held::{Held, keep_aside};
 use crate::app::App;
 use crate::archive::Change;
 use crate::archive::mount::ArchiveMount;
@@ -38,7 +41,7 @@ use crate::mcp_cmd::UnwrittenArchive;
 const KEPT: &str = "unwritten-";
 
 /// The extracted files in a kept folder, the changed ones among them.
-const FILES: &str = "files";
+pub(super) const FILES: &str = "files";
 
 /// The archive's path and its changes, in a kept folder.
 const NOTE: &str = "changes.txt";
@@ -137,15 +140,42 @@ impl App {
     /// among them.
     pub(in crate::app) fn unwritten_archives(&mut self) -> Option<String> {
         self.scan_archive_edits();
-        said_unwritten(self.dirty_mounts().len())
+        self.said_unwritten()
     }
 
     /// [`Self::unwritten_archives`], for a question whose yes drops them.
     pub(in crate::app) fn ask_about_unwritten(&mut self) -> Option<String> {
-        let named = self.unwritten_named();
-        let said = said_unwritten(named.len());
-        self.runtime.handover_state.unwritten.named = named;
-        said
+        self.runtime.handover_state.unwritten.named = self.unwritten_named();
+        self.said_unwritten()
+    }
+
+    /// The archives with unwritten changes, in words, those read again after a
+    /// write by themselves: whether they have some isn't known yet, or a write
+    /// can't help while they aren't open.
+    fn said_unwritten(&self) -> Option<String> {
+        let dirty = self.dirty_mounts();
+        let later: Vec<&PathBuf> = (self.runtime.archive_held.keys())
+            .filter(|archive| !dirty.contains(archive))
+            .collect();
+        let dirty = (!dirty.is_empty()).then(|| {
+            let n = dirty.len();
+            format!("{n} archive(s) have unwritten changes (:archive write)")
+        });
+        let later = match later[..] {
+            [] => None,
+            [one] => Some(format!(
+                "{}, just written, may have later changes",
+                spyc_jar::clean::shown_name(&super::display_name(one))
+            )),
+            _ => Some(format!(
+                "{} archives, just written, may have later changes",
+                later.len()
+            )),
+        };
+        match (dirty, later) {
+            (Some(dirty), Some(later)) => Some(format!("{dirty}, and {later}")),
+            (dirty, later) => dirty.or(later),
+        }
     }
 
     /// spyc ends, the last question answered yes or with nothing to name:
@@ -159,9 +189,19 @@ impl App {
     /// question to name, `spyc shutdown`'s too.
     pub(in crate::app) fn unwritten_named(&mut self) -> Vec<UnwrittenArchive> {
         self.scan_archive_edits();
-        let dirty = self.dirty_mounts();
-        (dirty.iter())
-            .filter_map(|archive| self.state.mounts.get(archive).map(unwritten_now))
+        let mut states: std::collections::BTreeMap<PathBuf, Vec<String>> = (self.dirty_mounts())
+            .into_iter()
+            .filter_map(|archive| {
+                let state = unwritten_now(self.state.mounts.get(&archive)?);
+                Some((archive, state))
+            })
+            .collect();
+        for (archive, reading) in &self.runtime.archive_held {
+            let state = states.entry(archive.clone()).or_default();
+            state.extend(reading.copy_states());
+        }
+        (states.iter())
+            .map(|(archive, state)| unwritten(archive, state))
             .collect()
     }
 
@@ -230,6 +270,9 @@ impl App {
     /// spyc ends with nobody to ask, its terminal gone: the staging trees
     /// stay, and their lists have every change made until now.
     pub(in crate::app) fn leave_unwritten_noted(&mut self) {
+        for reading in self.runtime.archive_held.values() {
+            reading.hold_copies();
+        }
         self.look_once_more();
         self.settle_unwritten_notes();
     }
@@ -289,7 +332,7 @@ impl App {
             let Some(mount) = self.state.mounts.get(&archive) else {
                 continue;
             };
-            if agreed.contains(&unwritten_now(mount)) {
+            if were_let_go(&agreed, &archive, &unwritten_now(mount)) {
                 continue;
             }
             let root = mount.staging_root.clone();
@@ -308,9 +351,17 @@ impl App {
                     )
                 }
             };
-            let said = format!("unwritten changes to {} {said}", shown(&archive));
-            self.state.note_event(&said);
-            let _ = writeln!(std::io::stderr(), "spyc: {said}");
+            self.say_unwritten(&archive, &said);
+        }
+        for (archive, reading) in std::mem::take(&mut self.runtime.archive_held) {
+            if let Some(held) = reading.take_copies() {
+                if were_let_go(&agreed, &archive, &held.states()) {
+                    held.delete_copies();
+                } else {
+                    self.keep_held(&archive, &held);
+                }
+            }
+            let _ = crate::state::private::remove_tree(reading.old_tree());
         }
         for root in self.state.mounts.drain_all() {
             if !stay.contains(&root) {
@@ -319,35 +370,100 @@ impl App {
             }
         }
     }
+
+    /// Keep the copies `held` aside from `archive` that it doesn't have, and
+    /// say where they are.
+    pub(super) fn keep_held(&mut self, archive: &Path, held: &Held) {
+        match keep_aside(&held.root) {
+            Ok(None) => {}
+            Ok(Some(kept)) => {
+                self.say_unwritten(archive, &format!("are kept in {}", shown(&kept)));
+            }
+            Err(e) => {
+                let left = shown(&held.root);
+                self.say_unwritten(
+                    archive,
+                    &format!(
+                        "are left in {left}, not moved to a folder of their own ({e:#}): the \
+                         next spyc you start tries again"
+                    ),
+                );
+            }
+        }
+    }
+
+    fn say_unwritten(&mut self, archive: &Path, said: &str) {
+        let said = format!("unwritten changes to {} {said}", shown(archive));
+        self.state.note_event(&said);
+        let _ = writeln!(std::io::stderr(), "spyc: {said}");
+    }
 }
 
-/// `archives` archives with unwritten changes, in words.
-fn said_unwritten(archives: usize) -> Option<String> {
-    (archives > 0).then(|| format!("{archives} archive(s) have unwritten changes (:archive write)"))
+impl Unwritten {
+    /// `archive`'s list of unwritten changes goes with its staging tree, on the
+    /// worker that empties it.
+    pub(super) fn unlist(&mut self, archive: &Path) {
+        self.noted.remove(archive);
+        self.unnoted.remove(archive);
+    }
 }
 
-/// The unwritten changes to `mount` as they are now: the journal's, and each
-/// changed file's identity, size and time, so that another save over a member
-/// already changed is another state too.
-fn unwritten_now(mount: &ArchiveMount) -> UnwrittenArchive {
-    use std::hash::{Hash as _, Hasher as _};
-    let changes = mount.journal.changes();
-    let mut state = std::hash::DefaultHasher::new();
-    note_of(mount.archive(), changes).hash(&mut state);
-    for change in changes {
+/// The unwritten changes to `mount` as they are now: each changed file by its
+/// state ([`file_state`]), and a change with no file to show by what it says.
+fn unwritten_now(mount: &ArchiveMount) -> Vec<String> {
+    let change_state = |change: &Change| {
         let at = match change {
             Change::Added { inner } => Some(mount.staging_root.join(inner)),
             Change::Replaced { inner } => mount.index.get(inner).map(|e| mount.staging_path(e)),
             Change::Deleted { .. } | Change::Renamed { .. } => None,
         };
-        let file = at.and_then(|at| crate::state::private::look(&at).ok());
-        file.map(|f| (f.ino(), f.len(), f.modified()))
-            .hash(&mut state);
-    }
+        at.and_then(|at| file_state(&at))
+            .unwrap_or_else(|| hashed(&said_change(change)))
+    };
+    mount.journal.changes().iter().map(change_state).collect()
+}
+
+/// The state of the changed file `at`: its identity, size and time, so that
+/// another save over it is another state. Where it is isn't part of that: a
+/// re-read after a write moves it.
+pub(super) fn file_state(at: &Path) -> Option<String> {
+    let file = crate::state::private::look(at).ok()?;
+    Some(hashed(&(file.ino(), file.len(), file.modified())))
+}
+
+fn hashed(what: &impl std::hash::Hash) -> String {
+    use std::hash::Hasher as _;
+    let mut hasher = std::hash::DefaultHasher::new();
+    what.hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
+}
+
+/// `archive` and the `state` of its changes, for a question to name. An archive
+/// with very many has one state for them all, to keep a request short.
+fn unwritten(archive: &Path, state: &[String]) -> UnwrittenArchive {
+    let state = if state.len() > MOST_STATES {
+        hashed(&state)
+    } else {
+        state.join(",")
+    };
     UnwrittenArchive {
-        path: mount.archive().display().to_string(),
-        state: format!("{:016x}", state.finish()),
+        path: archive.display().to_string(),
+        state,
     }
+}
+
+/// The most changes [`unwritten`] states one by one.
+const MOST_STATES: usize = 1000;
+
+/// Whether the changes `agreed` to go have every one of `archive`'s, whose
+/// `state` is as [`unwritten`] has it. A write that landed since may have left
+/// fewer than were named; one more, or another save, is none that was.
+fn were_let_go(agreed: &[UnwrittenArchive], archive: &Path, state: &[String]) -> bool {
+    let now = unwritten(archive, state);
+    (agreed.iter().filter(|named| named.path == now.path)).any(|named| {
+        let named: HashSet<&str> = named.state.split(',').collect();
+        now.state.split(',').all(|one| named.contains(one))
+    })
 }
 
 /// A path, for a line of text.
@@ -360,22 +476,41 @@ const PATH_SHOWN: usize = 400;
 
 /// What [`NOTE`] says: the archive's path on its first line, then a line for
 /// each change, a delete or a rename having no file to show for it.
-fn note_of(archive: &Path, changes: &[Change]) -> String {
+pub(super) fn note_of(archive: &Path, changes: &[Change]) -> String {
     let mut lines = vec![archive.display().to_string(), String::new()];
-    lines.extend(changes.iter().map(|change| match change {
+    lines.extend(changes.iter().map(said_change));
+    lines.join("\n") + "\n"
+}
+
+fn said_change(change: &Change) -> String {
+    match change {
         Change::Added { inner } => format!("added {inner}"),
         Change::Replaced { inner } => format!("changed {inner}"),
         Change::Deleted { inner } => format!("deleted {inner}"),
         Change::Renamed { from, to } => format!("renamed {from} to {to}"),
-    }));
-    lines.join("\n") + "\n"
+    }
 }
 
 /// Where the list of the staging tree `root`'s unwritten changes is.
 fn note_beside(root: &Path) -> PathBuf {
+    beside(root, NOTED)
+}
+
+/// The path of the folder `root`, its name followed by `what`.
+pub(super) fn beside(root: &Path, what: &str) -> PathBuf {
     let mut name = root.file_name().unwrap_or_default().to_os_string();
-    name.push(NOTED);
+    name.push(what);
     root.with_file_name(name)
+}
+
+/// Write the list of `changes` about to be made in the staging tree `root` of
+/// `archive`. With none, or on a failure, the next
+/// [`App::settle_unwritten_notes`] has the say.
+pub(super) fn list_beside(root: &Path, archive: &Path, changes: &[Change]) {
+    if !changes.is_empty() {
+        let note = note_of(archive, changes);
+        let _ = crate::state::private::write(&note_beside(root), note.as_bytes());
+    }
 }
 
 /// Keep the staging tree `root` of a spyc that has gone, whose list of
@@ -482,7 +617,7 @@ fn kept_folders() -> Vec<(PathBuf, PathBuf)> {
 /// Move the staging tree `root` to a kept folder with `note` in it, and
 /// return the folder. The note is written first: a crash in between leaves
 /// the tree where it was. A mount that extracted nothing has no tree.
-fn keep(root: &Path, note: &str) -> std::io::Result<PathBuf> {
+pub(super) fn keep(root: &Path, note: &str) -> std::io::Result<PathBuf> {
     use crate::state::private;
     let name = root.file_name().unwrap_or_default().to_string_lossy();
     let kept = root.with_file_name(format!("{KEPT}{}-{name}", crate::sysinfo::epoch_nanos()));
