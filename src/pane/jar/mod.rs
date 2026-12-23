@@ -622,18 +622,20 @@ pub fn spawn(
     let place = &spec.place;
     place.prepare().context("no place for the tab's jar")?;
     sweep_once(place);
-    if let Some(at) = held(spec.adopt.as_deref(), spec.adopt_process) {
-        forget.replacing(start_mark::replaced_at(place, at));
-        if let Some(jarred) = take::back(spec, at, (rows, cols))? {
-            return Ok(jarred);
-        }
+    let socket = place.socket(&spec.name);
+    // Read before its last jar's mark goes with that jar's token.
+    forget.replacing(start_mark::replaced_at(
+        place,
+        spec.adopt.iter().chain([&socket]),
+    ));
+    if let Some(at) = held(spec.adopt.as_deref(), spec.adopt_process)
+        && let Some(jarred) = take::back(spec, at, (rows, cols))?
+    {
+        return Ok(jarred);
     }
     if spec.retake {
         return Err(no_jar_to_take(spec));
     }
-    let socket = place.socket(&spec.name);
-    // Read before its last jar's mark goes with that jar's token.
-    forget.replacing(start_mark::replaced_at(place, &socket));
     ending::clear_for_start(place, &socket, spec.watch.as_ref())?;
     set_last_record_aside(&socket, spec.watch.as_ref());
     if let Some(entry) = place.binary.parent()
@@ -645,8 +647,6 @@ pub fn spawn(
     tokens::save(place, &socket, &token)?;
     // SPYC-TRAP(jar-start-marked-first): marked before the jar runs, kept until a save lists it.
     let mut marked = start_mark::mark_start(place, &socket, &spec.name, forget.replaced());
-    // A test holds the start here, marked and its jar not yet started.
-    crate::pause::at("jar-marked");
     // SPYC-TRAP(jar-token-stdin): the token goes on the jar's standard input,
     // never in its arguments or environment; as a file, never a pipe
     // (`crate::child_io`).

@@ -4,10 +4,12 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::app::pane_tabs::TabSlot;
+use crate::pane::earlier::{Earlier, Forget};
 use crate::pane::jar;
 
 use super::super::{App, Mode, Prompt, PromptKind};
-use super::{ASK_OWNER, unnamed_refusal, unseen_refusal};
+use super::{ASK_OWNER, Record, unnamed_refusal, unseen_refusal};
 
 /// A restart of a tab whose jar may still hold its program (C2): `^a R`
 /// asks before it ends that program, and refuses, naming the other spyc,
@@ -63,20 +65,40 @@ impl App {
 
     /// The program the active project's tab at `idx` had, as a start in its
     /// place looks for it (`crate::pane::earlier`).
-    pub(in crate::app) fn earlier_of(&self, idx: usize) -> crate::pane::earlier::Earlier {
+    pub(in crate::app) fn earlier_of(&self, idx: usize) -> Earlier {
         self.runtime
             .project()
             .pane_tabs
             .as_ref()
             .and_then(|tabs| tabs.tabs().get(idx))
-            .map_or(crate::pane::earlier::Earlier::None, |entry| {
-                entry.pane.earlier()
-            })
+            .map_or(Earlier::None, |entry| entry.pane.earlier())
+    }
+
+    /// The program a start in `slot` looks for first: the replaced tab's, or
+    /// the one a restored tab's save names.
+    pub(in crate::app) fn earlier_in(&self, slot: TabSlot, record: Record) -> Earlier {
+        match slot {
+            TabSlot::Replace(idx) => self.earlier_of(idx),
+            TabSlot::Append => (record.restoring()).map_or(Earlier::None, Earlier::of_saved),
+        }
+    }
+
+    /// A start of the tab `tab` in `slot`, and the ids of the tab it
+    /// replaces there, which its mark says (#2541).
+    pub(in crate::app) fn forget_in(&self, slot: TabSlot, tab: &str) -> (Forget, Vec<String>) {
+        let forget = Forget::default();
+        forget.of_tab(tab);
+        let replaced = match slot {
+            TabSlot::Replace(idx) => self.ids_of(idx),
+            TabSlot::Append => Vec::new(),
+        };
+        forget.replacing(replaced.iter().cloned());
+        (forget, replaced)
     }
 
     /// The ids a session on disk may name the active project's tab at `idx`
     /// by: its own, and those it had before its restarts (#2541).
-    pub(in crate::app) fn ids_of(&self, idx: usize) -> Vec<String> {
+    fn ids_of(&self, idx: usize) -> Vec<String> {
         let tabs = self.runtime.project().pane_tabs.as_ref();
         tabs.and_then(|tabs| tabs.tabs().get(idx))
             .map_or_else(Vec::new, |entry| {

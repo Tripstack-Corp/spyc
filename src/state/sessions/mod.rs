@@ -404,7 +404,8 @@ pub fn load_manifests_in(dir: &std::path::Path) -> Vec<Manifest> {
     let Ok(entries) = crate::state::private::list(dir) else {
         return Vec::new();
     };
-    // Before the sessions: a mark goes only once a save says what it did.
+    // SPYC-TRAP(restart-read-with-marks): each tab as its last start left it.
+    // Marks before sessions: a mark goes only once a save says as much.
     let starts = crate::pane::jar::start_mark::left_beside(dir);
     let mut sessions: Vec<Manifest> = entries
         .into_iter()

@@ -194,7 +194,10 @@ pub(super) fn mark_start(place: &Place, socket: &Path, tab: &str, replaces: Vec<
         socket: socket.to_str().map(PathBuf::from),
         ..Start::default()
     };
-    Marked::new(path_in(&place.tokens, socket), start, None)
+    let marked = Marked::new(path_in(&place.tokens, socket), start, None);
+    // A test holds the start here, marked and its jar not yet started.
+    crate::pause::at("jar-marked");
+    marked
 }
 
 /// Mark the jar at `socket` as this spyc's to take back, keeping what a mark
@@ -229,12 +232,16 @@ pub(in crate::pane) fn mark_native(forget: &crate::pane::earlier::Forget) -> Opt
     Some(Marked::new(Some(path), start, None))
 }
 
-/// The ids the tab whose jar is at `socket` had before, as a mark there
-/// says.
-pub(super) fn replaced_at(place: &Place, socket: &Path) -> Vec<String> {
-    path_in(&place.tokens, socket)
-        .and_then(|path| read(&path))
-        .map_or_else(Vec::new, |s| s.start.replaces)
+/// The ids the tab whose jars are at `sockets` had before, as the marks
+/// there say.
+pub(super) fn replaced_at<'a>(
+    place: &Place,
+    sockets: impl IntoIterator<Item = &'a PathBuf>,
+) -> Vec<String> {
+    (sockets.into_iter())
+        .filter_map(|socket| read(&path_in(&place.tokens, socket)?))
+        .flat_map(|s| s.start.replaces)
+        .collect()
 }
 
 /// Add to `ids` each of `more` it lacks.
@@ -642,7 +649,7 @@ mod tests {
             said,
             "a take-back's mark lost what the start's said"
         );
-        assert_eq!(super::replaced_at(&place, &socket), ["old"]);
+        assert_eq!(super::replaced_at(&place, [&socket]), ["old"]);
         drop(super::mark_start(
             &place,
             &socket,

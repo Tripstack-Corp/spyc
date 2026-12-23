@@ -201,25 +201,25 @@ the start took back is not its own, and is left running with its token, for
 a spyc to offer or take back.
 
 <!-- SPYC-TRAP: restart-read-with-marks -->
-`^a R` gives a tab a new id and a new jar, so until the next save the session
-on disk names the program the restart ended. A spyc that crashed then left a
-restarted program running that no session named: `spyc -r` found the old one
-ended and started another copy (#2541), leaving the restarted one in a jar no
-tab showed (#2493). Saving sooner only shortens that. So
-the mark, on disk before the new jar runs, also says what the start is: the
-tab's id, the ids it had since a save last listed it, the jar's socket, and,
-as each becomes known, the jar's process and the program's. Every read of the
+`^a R` (as `:hooks on!`'s restart) gives a tab a new id and a new jar, so until
+the next save the session on disk names the program the restart ended. A spyc
+that crashed then left a restarted program running that no session named:
+`spyc -r` found the old one ended and started another copy (#2541), leaving the
+restarted one in a jar no tab showed (#2493). Saving sooner only shortens that.
+So the mark, on disk before the new jar runs, also says what the start is: the
+tab's id, the ids it had since a save last listed it, the jar's socket, and, as
+each becomes known, the jar's process and the program's. Every read of the
 saved sessions (`load_manifests_in`) goes through
-`state::sessions::started_since`, which names each tab restarted since its
-save as that restart left it. A tab saved while its first start was still
-going names no program, and is read with the one its mark names, so it can be
-started again once that has ended (#2539). The marks are read before the
-sessions, since a mark goes only once a save says as much as it does. A
-mark whose start began nothing (no process named, and no jar at its socket) is
-passed over: the program the save names decides. A mark is no saved-session
-field: a spyc that knows only the pid and start in it reads those. A restart
-with `[pane] jars = false` is marked the same way, by its tab's id. The sweep
-of gone jars spares the jars both the save and the marks name.
+`state::sessions::started_since`, which names each tab restarted since its save
+as that restart left it. A tab saved while its first start was still going
+names no program, and is read with the one its mark names, so it can be started
+again once that has ended (#2539). The marks are read before the sessions,
+since a mark goes only once a save says as much as it does. A mark whose start
+began nothing (no process named, and no jar at its socket) is passed over: the
+program the save names decides. A mark is no saved-session field: a spyc that
+knows only the pid and start in it reads those. A restart with
+`[pane] jars = false` is marked the same way, by its tab's id. The sweep of gone jars spares
+the jars both the save and the marks name.
 
 A start that lands is saved without the autosave's debounce, once no start is
 under way, so a burst of them makes one save, on the autosave's worker. That

@@ -364,13 +364,7 @@ impl App {
         let context_path = self.view.project().context_path.clone();
         let ssh_agent = self.tab_ssh_agent(&pane_id);
         let (project_env, wrapper) = self.start_env_of(&info.start_env);
-        let forget = crate::pane::earlier::Forget::default();
-        forget.of_tab(&pane_id);
-        let replaced = match slot {
-            TabSlot::Replace(idx) => self.ids_of(idx),
-            TabSlot::Append => Vec::new(),
-        };
-        forget.replacing(replaced.iter().cloned());
+        let (forget, replaced) = self.forget_in(slot, &pane_id);
         let launch = crate::pane::Launch {
             command: &command,
             rows,
@@ -384,20 +378,12 @@ impl App {
             jar: None,
             record: None,
             record_process: None,
-            earlier: match slot {
-                TabSlot::Replace(idx) => self.earlier_of(idx),
-                TabSlot::Append => record.restoring().map_or(
-                    crate::pane::earlier::Earlier::None,
-                    crate::pane::earlier::Earlier::of_saved,
-                ),
-            },
+            earlier: self.earlier_in(slot, record),
             forget,
         };
         match self.launch_tab_pane(launch, jars, &pane_id, record, wake) {
             Ok(p) => {
-                // A stand-in that refused the start is the tab all the same.
-                p.host.forget.replacing(replaced);
-                self.runtime.save_starts = true;
+                self.runtime.started(&p, replaced);
                 if kind == crate::state::sessions::AgentKind::Codex {
                     info.codex_home = home.map(std::path::Path::to_path_buf).or_else(|| {
                         p.host

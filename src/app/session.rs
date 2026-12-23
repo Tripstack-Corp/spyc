@@ -21,6 +21,7 @@ use crate::ui::pager::{self, PagerView};
 
 use std::time::{Duration, Instant};
 
+use super::runtime::AutosaveDue;
 use super::state::{AppState, ProjectId, Side, VsplitMode};
 use super::{App, Deadline, RunCtx};
 
@@ -303,7 +304,7 @@ impl App {
     pub(super) fn autosave_now(&mut self) -> bool {
         let saved = self.autosave_session();
         self.runtime.autosave_last_saved_fp = Some(self.session_fingerprint());
-        self.runtime.autosave_due = None;
+        self.runtime.autosave_due = AutosaveDue::default();
         saved
     }
 
@@ -637,17 +638,16 @@ impl App {
         let dirty =
             worth_saving && Some(self.session_fingerprint()) != self.runtime.autosave_last_saved_fp;
         // Once the last start under way has landed, a burst of them is one save.
-        if self.runtime.save_starts && dirty && !self.jar_start_pending() {
-            self.runtime.autosave_due = Some(now);
+        if self.runtime.autosave_due.start_landed && dirty && !self.jar_start_pending() {
+            self.runtime.autosave_due.at = Some(now);
         }
-        match autosave_action(dirty, self.runtime.autosave_due, now) {
+        match autosave_action(dirty, self.runtime.autosave_due.at, now) {
             AutosaveAction::Idle => {
-                self.runtime.autosave_due = None;
-                self.runtime.save_starts = false;
+                self.runtime.autosave_due = AutosaveDue::default();
                 ctx.scheduler.disarm(Deadline::Autosave);
             }
             AutosaveAction::Arm(when) => {
-                self.runtime.autosave_due = Some(when);
+                self.runtime.autosave_due.at = Some(when);
                 ctx.scheduler.arm(Deadline::Autosave, when);
             }
             AutosaveAction::Wait => {}

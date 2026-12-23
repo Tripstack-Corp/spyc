@@ -101,3 +101,24 @@ fn a_restart_that_failed_leaves_no_mark_and_the_saved_id_known() {
         assert_eq!(known, [""; 0], "an id no save names any more");
     });
 }
+
+/// `:hooks on!`'s restart gives the tab a new id by a path of its own: its
+/// mark says the id a save knows too.
+#[test]
+fn a_tab_hooks_on_restarted_is_marked_with_the_saved_id() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let first = saved_tab_running(&mut app, dir.path());
+        let idx = tabs(&mut app).active_index();
+        let cmd = tabs(&mut app).active_info().command.clone();
+        assert!(app.spawn_agent_into_tab(idx, &cmd, dir.path(), None));
+        eventually("the restarted program to start", || {
+            app.apply_pane_starts();
+            starts(dir.path()).len() == 2 && !tabs(&mut app).active().starting()
+        });
+        let _ends = Ends(starts(dir.path()));
+        follows(&mut app, dir.path(), &[first], ":hooks on!");
+        let _ends = Ends(starts(dir.path()));
+    });
+}

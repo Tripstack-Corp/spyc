@@ -114,7 +114,10 @@ fn one_autosave_is_in_flight_at_a_time() {
             .sender_awaited(app.loop_waker(Wake::Autosave));
         settle(app, &mut ctx);
         assert_eq!(app.runtime.autosaves.awaited(), 1, "a second one started");
-        assert!(app.runtime.autosave_due.is_some(), "the change was dropped");
+        assert!(
+            app.runtime.autosave_due.at.is_some(),
+            "the change was dropped"
+        );
         assert!(
             ctx.scheduler.next().is_none(),
             "the loop would spin on a deadline that has passed"

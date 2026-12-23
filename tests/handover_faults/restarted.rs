@@ -255,8 +255,9 @@ fn home_running(world: &World, program: &str, jars: bool) -> PathBuf {
     home
 }
 
-/// A program that notes its start and ignores the end `^a R` asks for.
-const STUBBORN: &str = "trap \\\"\\\" HUP TERM; NOTE; while :; do sleep 1; done";
+/// A program that notes its start and ignores the end `^a R` asks for: a
+/// signal the shell ignores stays ignored in what it `exec`s.
+const STUBBORN: &str = "trap \\\"\\\" HUP TERM; NOTE; exec sleep 600";
 
 /// The old program ignores its end, so the restart kills it.
 #[test]
