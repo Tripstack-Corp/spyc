@@ -746,6 +746,7 @@ impl Ready {
 
 /// Take new connections until the jar ends.
 pub(crate) fn accept_loop(shared: &Arc<Shared>) -> ! {
+    end::checks_here();
     let mut next_check = Instant::now() + first_socket_check();
     let mut room = Room::new();
     loop {

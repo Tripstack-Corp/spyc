@@ -146,6 +146,19 @@ static DONE: AtomicU64 = AtomicU64::new(0);
 #[cfg(debug_assertions)]
 static WAITING: AtomicU64 = AtomicU64::new(0);
 
+#[cfg(debug_assertions)]
+thread_local! {
+    /// Whether this thread runs the jar's socket checks.
+    static CHECKS: Cell<bool> = const { Cell::new(false) };
+}
+
+/// This thread runs the jar's socket checks from now on, so an end on it, its
+/// own panic's, waits for none ([`gap`], #1969).
+#[cfg(debug_assertions)]
+pub(super) fn checks_here() {
+    CHECKS.set(true);
+}
+
 /// How often a held end looks for the socket check to have run.
 #[cfg(debug_assertions)]
 const GAP_POLL: std::time::Duration = std::time::Duration::from_millis(10);
@@ -177,10 +190,11 @@ fn has_address() {
 /// With `SPYC_JAR_END_GAP` set, wait until a socket check begun after this
 /// call has run, or one waits for the address. A check that found the
 /// address held before the call is waiting still, and ends the wait too: it
-/// is never waited for as one yet to begin (#1946).
+/// is never waited for as one yet to begin (#1946). On the thread that runs
+/// the checks there is nothing to wait for: none comes while it is here.
 #[cfg(debug_assertions)]
 fn gap() {
-    if crate::knobs::var_os("SPYC_JAR_END_GAP").is_none() {
+    if CHECKS.get() || crate::knobs::var_os("SPYC_JAR_END_GAP").is_none() {
         return;
     }
     let next = BEGUN.load(SeqCst) + 1;
@@ -192,6 +206,9 @@ fn gap() {
         std::thread::sleep(GAP_POLL);
     }
 }
+
+#[cfg(not(debug_assertions))]
+pub(super) const fn checks_here() {}
 
 #[cfg(not(debug_assertions))]
 pub(super) const fn check_begins() {}
