@@ -83,6 +83,9 @@ mod quit_tasks;
 #[path = "handover_faults/closed_pane.rs"]
 mod closed_pane;
 
+#[path = "handover_faults/closes.rs"]
+mod closes;
+
 #[path = "handover_faults/ready.rs"]
 mod ready;
 use ready::running;

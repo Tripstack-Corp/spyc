@@ -10,7 +10,7 @@ use super::*;
 
 /// What each tab runs.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Runs {
+pub enum Runs {
     /// Closes its terminal and ignores the hangup, as does a child it
     /// started in its group (`test_programs::drops_its_terminal`).
     LetsGo,
@@ -21,7 +21,7 @@ enum Runs {
 }
 
 /// A tab's program and, when it has one, its child.
-type Family = (u32, Option<u32>);
+pub type Family = (u32, Option<u32>);
 
 /// Where each program notes itself.
 fn notes(world: &World) -> PathBuf {
@@ -29,7 +29,7 @@ fn notes(world: &World) -> PathBuf {
 }
 
 /// The programs that have started, in order.
-fn families(world: &World) -> Vec<Family> {
+pub fn families(world: &World) -> Vec<Family> {
     std::fs::read_to_string(notes(world))
         .unwrap_or_default()
         .split_inclusive('\n')
@@ -43,7 +43,7 @@ fn families(world: &World) -> Vec<Family> {
 
 /// A spyc whose every project opens `tabs` tabs that each run `runs`, once
 /// they do and it has seen what it will of each terminal's close.
-fn with_tabs(world: &World, runs: Runs, jars: bool, tabs: usize) -> Spyc {
+pub fn with_tabs(world: &World, runs: Runs, jars: bool, tabs: usize) -> Spyc {
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
     let command = match runs {
         Runs::LetsGo => test_programs::drops_its_terminal(&world.root, true),
@@ -108,7 +108,7 @@ fn ready(world: &World, a: &Spyc, runs: Runs, jars: bool, count: usize) {
 
 /// Whether every process of `family` has gone: the program reaped, not left
 /// a zombie of the running spyc's.
-fn gone((program, child): Family) -> bool {
+pub fn gone((program, child): Family) -> bool {
     !alive(i32::try_from(program).unwrap())
         && child.is_none_or(|c| test_jars::started_at(c).is_none())
 }

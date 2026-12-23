@@ -525,3 +525,27 @@ fn a_capture_runs_on_in_its_jar_across_a_handover() {
         assert!(ran, "the handover ended the capture's program");
     });
 }
+
+/// A task whose jar is still starting runs in it a moment later: `^d` says
+/// so, never that it runs outside a jar.
+#[test]
+fn a_task_whose_jar_is_starting_isnt_said_to_run_outside_one() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        app.start_capture("exec cat", "cat", "cat");
+        let said = |app: &crate::app::App| app.unjarred().map(|u| u.said("", ""));
+        assert_eq!(
+            said(&app).as_deref(),
+            Some("the capture ! cat's jar is still starting")
+        );
+        app.background_capture();
+        assert_eq!(
+            said(&app).as_deref(),
+            Some("task 1's jar is still starting")
+        );
+        land(&mut app);
+        assert_eq!(said(&app), None);
+        app.run_teardown();
+    });
+}
