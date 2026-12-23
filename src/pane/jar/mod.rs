@@ -307,6 +307,8 @@ pub fn warmed(binary: PathBuf) -> PathBuf {
 pub struct Jarred {
     pub master: Box<dyn MasterPty + Send>,
     pub child: Box<dyn Child + Send + Sync>,
+    /// The start a stand-in stands in for, `None` for anything else.
+    pub start: Option<Watch>,
     /// Where the terminal's replies to the program's queries go (R15).
     pub replies: Box<dyn Write + Send>,
     /// `None` for a detached tab, whose jar answers to someone else.
@@ -904,14 +906,18 @@ fn answer(
             }
         }
     };
-    while socket.symlink_metadata().is_err() {
-        if let Some(status) = jar.try_wait().context("wait for spyc-jar")? {
-            return Err(jar_ended(status));
-        }
+    loop {
+        // Before the jar is asked, too: it runs nothing until it is.
         anyhow::ensure!(
             watch.is_none_or(Watch::wanted),
             "the tab closed while its jar started"
         );
+        if socket.symlink_metadata().is_ok() {
+            break;
+        }
+        if let Some(status) = jar.try_wait().context("wait for spyc-jar")? {
+            return Err(jar_ended(status));
+        }
         tell();
         std::thread::sleep(ANSWER_TRY);
     }
@@ -1019,6 +1025,7 @@ fn connect(
             })),
         }),
         child: Box::new(JarChild(Arc::clone(&link))),
+        start: None,
         replies: Box::new(JarReplies(Arc::clone(&link))),
         signals: Some(Signals(Arc::clone(&link))),
         snapshots: Some(SnapshotSink(link)),

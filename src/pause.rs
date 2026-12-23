@@ -40,6 +40,10 @@
 //! will end, before it looks whether it has (#2491), and `attach.ended`,
 //! `spyc attach` with its attach over, before it looks whether the session
 //! ended;
+//! `restart.before-kill`, a `^a R` with every check that can refuse it
+//! passed and its kill not yet sent, and `app.gone`, the loop ended and the
+//! `App` dropped, the process still to exit, a panic's unwinding included
+//! (#2556);
 //! `autosave.writing`, the first autosave's worker about to write once the
 //! test has made the point's FIFO ([`at_once_made`]), and `session.writing`,
 //! any other save of a session about to write, on the thread that syncs it,

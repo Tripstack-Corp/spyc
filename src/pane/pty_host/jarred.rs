@@ -160,6 +160,15 @@ impl PtyHost {
         }
     }
 
+    /// Leave the start this host stands in for where it stands, as a crash
+    /// of spyc does (`jar::Watch::leave`). Whether it stands in for one.
+    pub(crate) fn leave_start(&self) -> bool {
+        self.start
+            .as_ref()
+            .map(crate::pane::jar::Watch::leave)
+            .is_some()
+    }
+
     /// The program's connection to its jar, for the restart that replaces
     /// the tab to end the program over once nothing refuses it
     /// (`jar::OwnLink`); `None` without a jar, or once an exit or a loss came

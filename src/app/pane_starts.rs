@@ -47,6 +47,7 @@ use super::{App, Pane, Wake};
 mod codex;
 mod held;
 mod in_flight;
+mod left;
 mod taking;
 mod unseen;
 

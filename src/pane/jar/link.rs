@@ -895,6 +895,7 @@ pub(super) fn stand_in(
             ended,
             tab: Some(tab),
         }),
+        start: ended.is_none().then(|| watch.clone().unsaid()),
         replies: Box::new(io::sink()),
         signals: None,
         snapshots: None,
