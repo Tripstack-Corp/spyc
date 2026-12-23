@@ -229,9 +229,9 @@ impl App {
         }
     }
 
-    /// Reload the graveyard from disk into every column showing it, clamping
-    /// that column's cursor. A column listing a directory is not touched: its
-    /// cursor indexes files, not graveyard entries.
+    /// Reload the graveyard from disk into every column showing it, each
+    /// cursor staying on its entry. A column listing a directory is not
+    /// touched: its cursor indexes files, not graveyard entries.
     fn reload_graveyard_rows(&mut self) {
         let showing: Vec<Side> = self
             .state
@@ -242,9 +242,7 @@ impl App {
             return;
         }
         self.state.graveyard = Graveyard::load().entries;
-        let n = self.state.graveyard.len();
         for side in showing {
-            self.state.col_mut(side).cursor.clamp(n);
             self.state.rebuild_rows_for(side);
         }
     }

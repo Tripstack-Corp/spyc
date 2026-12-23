@@ -29,7 +29,9 @@ fn until_marked(app: &mut App, mark: &str) {
 /// A tab named `vite` whose program let go of its terminal and runs on: its
 /// pid, once the tab reads `[exited ?]`.
 fn unseen_tab(app: &mut App, dir: &std::path::Path) -> u32 {
-    app.open_pane_tab(&crate::test_programs::drops_its_terminal(dir, false));
+    crate::shell::with_test_shell(crate::test_programs::LETS_GO_SHELL, || {
+        app.open_pane_tab(&crate::test_programs::drops_its_terminal(dir, false));
+    });
     let tabs = app.runtime.project_mut().pane_tabs.as_mut().expect("a tab");
     tabs.active_info_mut().relabel("vite");
     let pid = tabs.active().process_id().expect("its program's pid");

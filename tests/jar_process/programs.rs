@@ -87,6 +87,21 @@ impl Drop for Leftovers<'_> {
     }
 }
 
+/// `program`, its paths under `dir`, started as `script` in a jar of its
+/// own, the jar given `env`, and owned.
+fn start_as(program: Program, dir: PathBuf, script: &str, env: &[(&str, &Path)]) -> Started {
+    let mut jar = Jar::start_env(env, &[], &["/bin/sh", "-c", script, "sh", "--wire"]);
+    let owner = jar.connect(Role::Owner);
+    let leader = jar.program.expect("the program's pid");
+    Started {
+        program,
+        dir,
+        jar,
+        leader,
+        _owner: owner,
+    }
+}
+
 /// Each program of the catalogue started in a jar of its own, in a
 /// directory of its own under `root`, the jar given `env`, and owned.
 fn start_each(root: &Path, env: &[(&str, &Path)]) -> Vec<Started> {
@@ -103,16 +118,7 @@ fn start_each(root: &Path, env: &[(&str, &Path)]) -> Vec<Started> {
         // In its own directory, where a program that writes beside it
         // (`../where`) writes into the test's.
         let script = format!("cd '{}' || exit 1; {}", dir.display(), program.script);
-        let mut jar = Jar::start_env(env, &[], &["/bin/sh", "-c", &script, "sh", "--wire"]);
-        let owner = jar.connect(Role::Owner);
-        let leader = jar.program.expect("the program's pid");
-        started.push(Started {
-            program,
-            dir,
-            jar,
-            leader,
-            _owner: owner,
-        });
+        started.push(start_as(program, dir, &script, env));
     }
     started
 }
@@ -163,8 +169,131 @@ fn every_test_program_ends_on_its_own_within_its_cap() {
     );
 }
 
-/// The catalogue names every program the module holds, so the test above
-/// runs each.
+/// The family ends once its directory goes, its notes made or not: a test
+/// may remove the directory before the family has started (`unmade`), or
+/// between the child's note and the grandchild's, whose write then fails
+/// (`unnoted`, where that note's path leads nowhere).
+#[test]
+fn a_family_ends_with_its_directory_before_it_has_noted_itself() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let (unmade, unnoted) = (root.path().join("unmade"), root.path().join("unnoted"));
+    std::fs::create_dir(&unnoted).expect("the family's directory");
+    std::os::unix::fs::symlink(root.path().join("no/where"), unnoted.join("grandchild"))
+        .expect("a note's path that leads nowhere");
+    let started = [unmade, unnoted.clone()].map(|dir| {
+        let family = catalog(&dir)
+            .into_iter()
+            .find(|p| p.name == "outlives_its_terminal_with_a_family")
+            .expect("the family is in the catalogue");
+        let script = family.script.clone();
+        start_as(family, dir, &script, &[])
+    });
+    let _leftovers = Leftovers(&started);
+    let mut patience = Patience::new("the child's note");
+    while std::fs::read(unnoted.join("child")).map_or(true, |note| note.is_empty()) {
+        patience.tick(String::new);
+        std::thread::sleep(LOOK_EVERY);
+    }
+    std::fs::remove_dir_all(&unnoted).expect("remove the family's directory");
+    until_none_left(&started, "the family's end, its directory gone");
+}
+
+/// A cap ends its own shell and what that started, never the group of a
+/// shell that started it: the outer shell here leads the group, and runs on
+/// once the capped program has ended.
+#[test]
+fn a_cap_ends_no_group_its_shell_does_not_lead() {
+    let capped = test_programs::sh_c(&test_programs::echoes_lines());
+    let script = format!("{capped}; echo outer-ran-on; exec cat");
+    let mut jar = Jar::start_env(
+        &[(test_programs::CAP_VAR, Path::new("2"))],
+        &[],
+        &sh(&script),
+    );
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    read_until(&mut owner, true, |s| s.contains("outer-ran-on"));
+}
+
+/// A cap ends nothing but its group's members, whatever `ps` prints: here
+/// lines with no group, none at all, words, and the program's own group
+/// beside what is no program's pid. Every `kill` the job runs is noted, and
+/// one to 0 or 1 only noted. A process of the test's own, which leads its
+/// group, stands for the stranger that `ps` names.
+#[test]
+fn a_cap_signals_only_its_group_whatever_ps_prints() {
+    use std::os::unix::process::CommandExt as _;
+    let root = tempfile::tempdir().expect("tempdir");
+    let mut stranger = Command::new("cat")
+        .stdin(Stdio::piped())
+        .process_group(0)
+        .fork_spawn()
+        .expect("the stranger starts");
+    let ps = root.path().join("ps");
+    write_program(
+        &ps,
+        format!(
+            "#!/bin/sh\ng=$(/bin/ps -o pgid= -p $$ | tr -d ' ')\ncat <<END\n\
+             {0}\n\nps: some words\nwords\n{0} two words\n{0} x\n-{0} $g\nx $g\n0 $g\n1 $g\n\
+             $g $g\nEND\n",
+            stranger.id()
+        ),
+    )
+    .expect("write the stand-in for ps");
+    let path = format!(
+        "{}:{}",
+        root.path().display(),
+        std::env::var("PATH").expect("a PATH")
+    );
+    let sent = root.path().join("sent");
+    let script = format!(
+        "kill() {{ echo \"$*\" >> '{}' || exit 1; case $2 in 0|1) ;; *) command kill \"$@\";; esac; }}; {}",
+        sent.display(),
+        test_programs::echoes_lines()
+    );
+    let program = Program {
+        name: "a capped program, its ps a stand-in",
+        script: script.clone(),
+        ends: Ends::WithItsTerminal,
+    };
+    let env = [
+        (test_programs::CAP_VAR, Path::new("2")),
+        ("PATH", Path::new(&path)),
+    ];
+    let started = [start_as(program, root.path().into(), &script, &env)];
+    let _leftovers = Leftovers(&started);
+    // The jar welcomes its owner before the program leads its group, and a
+    // look then finds nothing of it left (seen on macOS).
+    let mut patience = Patience::new("the job's first look at its shell");
+    while std::fs::read(&sent).map_or(true, |noted| noted.is_empty()) {
+        patience.tick(String::new);
+        std::thread::sleep(LOOK_EVERY);
+    }
+    until_none_left(&started, "the program's end at its cap");
+    let sent = std::fs::read_to_string(&sent).expect("the signals sent");
+    let leader = started[0].leader;
+    assert!(
+        sent.lines().any(|l| l == format!("-USR1 {leader}")),
+        "premise: the job read the stand-in's list: {sent}"
+    );
+    let own = [format!(" {leader}"), format!(" -{leader}")];
+    let strays: Vec<&str> = sent
+        .lines()
+        .filter(|l| !own.iter().any(|o| l.ends_with(o.as_str())))
+        .collect();
+    assert!(
+        strays.is_empty(),
+        "signals to other than the program {leader} and its group (the stranger is {}): {strays:?}",
+        stranger.id()
+    );
+    let ended = stranger.try_wait().expect("look at the stranger");
+    assert_eq!(ended, None, "the stranger runs on");
+    drop(stranger.stdin.take());
+    stranger.wait().expect("the stranger ends");
+}
+
+/// The catalogue names every program the module holds, so the tests above
+/// run each.
 #[test]
 fn the_catalog_names_every_program() {
     let src = include_str!("../../src/test_programs.rs");

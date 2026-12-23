@@ -384,6 +384,7 @@ mod tests {
             display: "gone.txt".into(),
             kind: EntryKind::File,
             deleted: true,
+            entry_id: None,
         }];
         app.state.active_project_mut().left.cursor.index = 0;
 
@@ -485,6 +486,7 @@ mod tests {
             display: "real.txt".into(),
             kind: EntryKind::File,
             deleted: false,
+            entry_id: None,
         }];
         app.state.active_project_mut().left.cursor.index = 0;
         assert!(

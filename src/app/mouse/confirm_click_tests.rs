@@ -171,7 +171,8 @@ fn a_click_on_n_keeps_the_tab() {
 fn a_click_on_the_menus_close_row_asks_about_a_program_that_may_still_run() {
     with_mouse(|tmp| {
         let command = crate::test_programs::drops_its_terminal(tmp, false);
-        let mut app = app_with_tab(tmp, &command);
+        let shell = crate::test_programs::LETS_GO_SHELL;
+        let mut app = crate::shell::with_test_shell(shell, || app_with_tab(tmp, &command));
         let tabs = app.runtime.project_mut().pane_tabs.as_mut().expect("a tab");
         tabs.active_info_mut().relabel("vite");
         let mut patience = crate::patience::Patience::new("the tab's terminal to close");

@@ -366,6 +366,7 @@ fn long_list_inside_an_archive_mount_keeps_the_table() {
         display: "d".to_string(),
         kind: EntryKind::Dir,
         deleted: false,
+        entry_id: None,
     }];
     let ApplyResult::Post(fx) = s.apply(&Action::LongList) else {
         panic!("L posts its work");

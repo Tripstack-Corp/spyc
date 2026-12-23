@@ -516,6 +516,7 @@ fn state_with_rows(names: &[&str]) -> AppState {
             display: n.to_string(),
             kind: EntryKind::File,
             deleted: false,
+            entry_id: None,
         })
         .collect();
     s
@@ -535,6 +536,7 @@ fn state_with_real_files(tmp: &std::path::Path, names: &[&str]) -> AppState {
             display: n.to_string(),
             kind: EntryKind::File,
             deleted: false,
+            entry_id: None,
         })
         .collect();
     s
@@ -766,6 +768,7 @@ fn percent_stays_absolute_inside_an_archive_mount() {
         display: "a.txt".to_string(),
         kind: EntryKind::File,
         deleted: false,
+        entry_id: None,
     }];
     assert_eq!(
         s.expand_selection_percent("cat %").unwrap(),

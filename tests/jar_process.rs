@@ -507,6 +507,20 @@ impl Seen {
     }
 }
 
+/// The next message, or none within 200 ms. A failed read (the jar gone, its
+/// connection ended) panics saying what `seen` holds and how it ends.
+fn recv_saying(client: &mut Client, seen: &Seen) -> Option<Msg> {
+    client.recv(Duration::from_millis(200)).unwrap_or_else(|e| {
+        let tail = &seen.text[seen.text.len().saturating_sub(200)..];
+        panic!(
+            "recv: {e:#}; saw {} bytes, frames {:?}, ending {:?}",
+            seen.text.len(),
+            seen.frames,
+            String::from_utf8_lossy(tail)
+        )
+    })
+}
+
 /// Read a program's finite output until `done` holds, acknowledging it as it
 /// arrives when `ack`. The wait bounds each silence, never the whole: a
 /// loaded machine slows a long transfer, and only one that stops fails.
@@ -521,7 +535,7 @@ fn read_while_it_comes(client: &mut Client, ack: bool, done: impl Fn(&Seen) -> b
                 seen.frames
             )
         });
-        if let Some(msg) = client.recv(Duration::from_millis(200)).expect("recv") {
+        if let Some(msg) = recv_saying(client, &seen) {
             patience.heard();
             seen.take(msg);
             if ack && let Some(next) = seen.next_offset {
@@ -530,6 +544,26 @@ fn read_while_it_comes(client: &mut Client, ack: bool, done: impl Fn(&Seen) -> b
         }
     }
     seen
+}
+
+/// #2281: an owner whose jar ends while it reads says what it had read, so
+/// a program that stalled first shows in the failure. The jar is killed once
+/// the program's mark has come.
+#[test]
+#[should_panic(expected = "ready-mark")]
+fn an_owner_whose_jar_ends_mid_read_says_what_it_read() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let program = test_programs::marks_then_waits_for(&dir.path().join("go"));
+    let mut jar = Jar::start(&[], &["/bin/sh", "-c", &program]);
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    let pid = rustix::process::Pid::from_child(&jar.process);
+    read_while_it_comes(&mut owner, true, |s| {
+        if s.contains("ready-mark") {
+            let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+        }
+        false
+    });
 }
 
 /// Read until `done` holds, acknowledging output as it arrives when `ack`;
@@ -570,7 +604,7 @@ fn read_bounded(
     let mut seen = Seen::default();
     while !done(&seen) {
         bound(&seen);
-        if let Some(msg) = client.recv(Duration::from_millis(200)).expect("recv") {
+        if let Some(msg) = recv_saying(client, &seen) {
             seen.take(msg);
             if ack && let Some(next) = seen.next_offset {
                 client.send(&Msg::Ack { offset: next }).expect("ack");
