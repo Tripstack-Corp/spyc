@@ -178,14 +178,19 @@ impl Dirs {
     }
 }
 
-/// The command of a session's spyc given `args`, its pause points from `extra`:
-/// the jar passes none of its environment's knobs on to its program.
+/// The command of a session's spyc given `args`, with the knobs the jar passes
+/// none of on to its program: its pause points from `extra`, and the lifeline
+/// for the jars it starts.
 fn spyc_argv(extra: &[(&str, &Path)], args: &[&str]) -> Vec<String> {
-    let pauses = (extra.iter())
+    let lifeline = (extra.iter().copied())
+        .find(|(k, _)| *k == test_jars::LIFELINE)
+        .unwrap_or_else(|| (test_jars::LIFELINE, test_jars::lifeline()));
+    let knobs = (extra.iter().copied())
         .filter(|(k, _)| k.starts_with("SPYC_PAUSE"))
+        .chain([lifeline])
         .map(|(k, v)| format!("--spyc-debug-knob={k}={}", v.display()));
     std::iter::once(env!("CARGO_BIN_EXE_spyc").to_string())
-        .chain(pauses)
+        .chain(knobs)
         .chain(args.iter().map(ToString::to_string))
         .collect()
 }
@@ -1030,7 +1035,9 @@ fn a_detach_in_spyc_ends_spyc_attach() {
 }
 
 /// Every session jar under `Dirs`, shut down when the test ends however it
-/// ended: one a test made by detaching has no handle of its own.
+/// ended: one a test made by detaching has no handle of its own. Its jar is
+/// ended after: it stays a minute for someone to read its spyc's exit, and a
+/// spyc still starting there refuses the shutdown.
 struct EndSessions<'a>(&'a Dirs);
 
 impl Drop for EndSessions<'_> {
@@ -1048,6 +1055,7 @@ impl Drop for EndSessions<'_> {
                     .envs(self.0.env())
                     .stdin(Stdio::null())
                     .fork_output();
+                EndTabJar(path).end();
             }
         }
     }
@@ -1444,8 +1452,8 @@ fn described(socket: &Path, key: &str) -> Option<String> {
         .map(|(_, v)| v)
 }
 
-/// A tab's jar, ended with its program however the test ended: a pane's jar
-/// waits for an owner for ever, holding a PTY.
+/// A jar known by its socket, ended with its program however the test ended: a
+/// pane's jar waits for an owner for ever, holding a PTY.
 struct EndTabJar(PathBuf);
 
 impl EndTabJar {
@@ -1453,7 +1461,9 @@ impl EndTabJar {
         let pid = |key| described(&self.0, key).and_then(|p| p.parse().ok());
         // By its pid as well as its group: a program its `pty-child` hasn't
         // yet made lead a group is in the jar's (#2201).
-        if let Some(p) = pid("program_pid").and_then(rustix::process::Pid::from_raw) {
+        if described(&self.0, "exit").is_none()
+            && let Some(p) = pid("program_pid").and_then(rustix::process::Pid::from_raw)
+        {
             let _ = rustix::process::kill_process_group(p, rustix::process::Signal::KILL);
             let _ = rustix::process::kill_process(p, rustix::process::Signal::KILL);
         }

@@ -6,6 +6,7 @@
 use std::io::{BufRead, Read};
 use std::os::unix::net::UnixStream;
 
+use super::tied::open_tab;
 use super::*;
 
 /// What the flooding tab prints, which its command line doesn't spell.
@@ -22,24 +23,18 @@ const ROUNDS: usize = 1500;
 
 /// The session's jar, a small window ahead of its terminal, so a terminal
 /// that stops reading holds it back soon; its pane shows a tab printing
-/// steadily, a hundred lines every few milliseconds; and a terminal attached
-/// to it, drawn, the flood in view.
-fn flooding(dirs: &Dirs) -> (Jar, Attached) {
+/// steadily, a hundred lines every few milliseconds, in a jar of its own; and
+/// a terminal attached to it, drawn, the flood in view.
+fn flooding(dirs: &Dirs) -> (Jar, EndTabJar, Attached) {
     let jar = Jar::start_with(dirs, session_socket(dirs, NAME), &["--window", "65536"]);
     keep_token(dirs, NAME);
     jar.wait_for_spyc();
     let term = Attached::start(dirs, &["attach", NAME]);
     term.wait_drawn(NAME);
-    // A session's spyc restores its own tabs, so `[pane] tabs` opens none:
-    // the tab is opened as a user opens one.
-    term.type_keys(b"\x01c");
-    term.wait_for("the new tab's prompt", "pane command:");
-    // The prompt offers `claude`: rubbed out first.
-    term.type_keys(b"\x7f\x7f\x7f\x7f\x7f\x7f");
     let flood = test_programs::sh_c(&test_programs::floods_marked_lines());
-    term.type_keys(format!("{flood}\r").as_bytes());
+    let tab = open_tab(dirs, &term, &flood);
     term.wait_for("the tab's flood in view", FLOOD);
-    (jar, term)
+    (jar, tab, term)
 }
 
 /// Two directories of long-named files, every cell of each listing apart
@@ -205,7 +200,7 @@ fn taken_over(term: &Attached) {
 fn a_terminal_that_stops_reading_leaves_the_sessions_spyc_answering() {
     let dirs = Dirs::new();
     let (two, last) = listings(&dirs);
-    let (jar, term) = flooding(&dirs);
+    let (jar, _tab, term) = flooding(&dirs);
     let mut mcp = Mcp::connect(&dirs, &jar);
     let stalled = term.stop_reading();
     mcp.navigate_rounds(&two);
@@ -222,7 +217,7 @@ fn a_terminal_that_stops_reading_leaves_the_sessions_spyc_answering() {
 fn a_session_whose_terminal_stopped_reading_is_taken_over() {
     let dirs = Dirs::new();
     let (two, _) = listings(&dirs);
-    let (jar, mut first) = flooding(&dirs);
+    let (jar, _tab, mut first) = flooding(&dirs);
     let mut mcp = Mcp::connect(&dirs, &jar);
     let stalled = first.stop_reading();
     // Every buffer to the first terminal full, so its client waits in a
