@@ -373,9 +373,9 @@ fn reopening_a_closed_project_takes_its_kept_jar_back() {
     restored_beside_silent_jars(|mut app, jars| {
         let closed = app.state.closed_projects.first().cloned();
         let closed = closed.expect("the closed project was kept");
-        app.state.pending_projects = Some(vec![crate::app::state::SwitcherRow::Closed(
-            Box::new(closed),
-        )]);
+        app.state.pending_projects = Some(vec![crate::app::state::SwitcherRow::Closed(Box::new(
+            closed,
+        ))]);
         app.switch_to_pending_project(0);
         assert!(
             app.state.active_project().deferred_tabs.is_empty(),

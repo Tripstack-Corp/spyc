@@ -618,7 +618,11 @@ fn a_restored_task_whose_jar_runs_unreached_never_says_jar_lost() {
         // #2045: its program may still run, so a later restore looks again.
         assert_eq!(second.build_manifest().tasks, saved, "its saved session");
         assert_task_reads(&mut second, dir.path(), id, End::Unreached);
-        assert_eq!(second.build_manifest().tasks, saved, "looking at it lost it");
+        assert_eq!(
+            second.build_manifest().tasks,
+            saved,
+            "looking at it lost it"
+        );
         assert!(
             output.contains("can't be found or reached") && !output.contains("has gone"),
             "the task's output doesn't say its jar can't be found or reached: {output:?}"
@@ -1288,10 +1292,22 @@ fn crash_with_its_capture(app: &mut App) {
     std::mem::forget(capture);
 }
 
-/// #1806: a restored task whose jar another spyc holds is `detached`, and
-/// stays in the restoring spyc's session: once that other spyc has gone, a
-/// restore of the session takes the program back, the one that ran. This spyc
-/// doesn't say meanwhile that it holds the jar.
+/// A spyc whose jar place keeps no token, so it can't take back the jars
+/// there: they run on without it.
+fn without_tokens(dir: &Path) -> App {
+    use std::os::unix::fs::PermissionsExt;
+    let mut app = jar_app(dir, built_jar(), crate::pane::jar::place::HOLD);
+    let tokens = dir.join("no-tokens");
+    std::fs::create_dir(&tokens).unwrap();
+    std::fs::set_permissions(&tokens, std::fs::Permissions::from_mode(0o700)).unwrap();
+    app.runtime.jar_place.as_mut().unwrap().tokens = tokens;
+    app
+}
+
+/// #1806: a restored task whose jar this spyc can't take back is `detached`,
+/// says why, and stays in this spyc's session: a restore of it that can takes
+/// the program back, the one that ran. This spyc doesn't say meanwhile that
+/// it holds the jar.
 #[test]
 fn a_detached_task_stays_saved_and_is_taken_back_by_a_later_restore() {
     let dir = short_dir();
@@ -1302,7 +1318,7 @@ fn a_detached_task_stays_saved_and_is_taken_back_by_a_later_restore() {
         let program = noted(dir.path());
         let saved = first.build_manifest().tasks;
 
-        let mut second = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let mut second = without_tokens(dir.path());
         second.restore_tasks(&saved);
         land(&mut second);
         finished(&mut second);
@@ -1310,6 +1326,15 @@ fn a_detached_task_stays_saved_and_is_taken_back_by_a_later_restore() {
         let title = App::build_task_viewer_for(id, &second.runtime.background_tasks.tasks[0]).title;
         assert!(title.contains("detached"), "premise: {title:?}");
         assert_eq!(second.build_manifest().tasks, saved, "its saved session");
+        assert!(
+            title.contains("detached: its program still runs in its jar"),
+            "its title doesn't say why: {title:?}"
+        );
+        let shown = String::from_utf8_lossy(&second.runtime.background_tasks.tasks[0].buffer);
+        assert!(
+            shown.contains(":task-drop") && !shown.contains("^a "),
+            "its output says what a tab can do: {shown:?}"
+        );
         assert_eq!(second.holds_jars(&[socket]), [false], "it says it holds it");
 
         crash_with_its_capture(&mut first);
@@ -1333,7 +1358,8 @@ fn a_capture_let_go_stays_as_a_task_and_saved() {
         let socket = start(&mut app, dir.path(), End::Lost);
         let saved = app.build_manifest().tasks;
         let size = (24, 80);
-        let stand_in = crate::pane::jar::detached(&socket, "let go\n", size);
+        let why = "This tab's jar refused this spyc.\n^a x closes this tab.";
+        let stand_in = crate::pane::jar::detached(&socket, why, size);
         let host = &mut app.runtime.pending_capture.as_mut().unwrap().host;
         host.sever_jar();
         let let_go = std::mem::replace(
@@ -1348,6 +1374,16 @@ fn a_capture_let_go_stays_as_a_task_and_saved() {
         let (title, _) = pager_title_and_last(&app);
         assert!(title.contains("detached"), "premise: {title:?}");
         assert_eq!(app.build_manifest().tasks, saved, "its saved session");
+        assert!(
+            title.contains("detached: its jar refused this spyc"),
+            "its title doesn't say why: {title:?}"
+        );
+        app.apply_pager_action(crate::app::pager_handler::PagerAction::Close);
+        assert_eq!(
+            app.build_manifest().tasks,
+            saved,
+            "closing its pager lost it"
+        );
 
         // A later restore takes it back, so the test ends its program there.
         let mut next = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
@@ -1368,7 +1404,7 @@ fn a_quit_leaves_a_detached_task_in_the_saved_session() {
         let mut first = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
         start(&mut first, dir.path(), End::Lost);
         let saved = first.build_manifest().tasks;
-        let mut second = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let mut second = without_tokens(dir.path());
         second.state.session_id = Some(4242);
         second.restore_tasks(&saved);
         land(&mut second);
