@@ -212,6 +212,7 @@ mod tab_completion;
 mod tasks;
 #[cfg(test)]
 mod test_harness;
+mod unseen_ends;
 mod update;
 mod util;
 mod view_state;

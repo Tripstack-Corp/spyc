@@ -35,6 +35,8 @@ Part of [ARCHITECTURE.md](../../ARCHITECTURE.md): a hosted program's PTY and eng
   terminal doesn't close it: the reader's EOF comes only as the session's
   leader ends. Such a tab reads as running, and its close ends it as any
   other's.
+  The same look has `^a x`, `Space x` and `:q` ask before they end a program
+  whose terminal has closed (`app/unseen_ends.rs`).
 - **A close is waited for before spyc goes (#2468, #2492).** A closed tab's
   program, and a killed capture's, is ended on a thread, and a thread dies with
   its process: spyc quitting, or handing over (`^d`, `:upgrade`), inside a

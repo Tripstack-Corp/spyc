@@ -533,7 +533,8 @@ impl App {
 
     /// ^W x — close the active pane tab. If its child is still running (a live
     /// claude, a shell mid-task), confirm first — closing it loses that
-    /// session. An already-exited tab closes silently.
+    /// session. An already-exited tab closes silently, unless its program's end
+    /// wasn't seen and it may run (`unseen_ends`).
     pub fn close_active_tab(&mut self) {
         if self.needs_active_tab_confirm() {
             let label = self.active_tab_label();
@@ -541,6 +542,9 @@ impl App {
                 PromptKind::ClosePane,
                 format!("close running tab '{label}'? [y/N] "),
             ));
+            return;
+        }
+        if self.asked_to_end_unseen() {
             return;
         }
         self.close_active_tab_now();
