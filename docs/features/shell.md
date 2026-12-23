@@ -329,6 +329,9 @@ a capture runs, as it is for a tab.
   (`setenv NAME`, which Up still finds and which sets nothing until
   `=VALUE` is added), and the bare prompt's answer is
   kept in no history, so a plain `:setenv` writes its value to no file.
+  A tab in a jar never gets `COLUMNS`, `LINES`, `NOTIFY_SOCKET`,
+  `LISTEN_FDS`, `LISTEN_PID`, `LISTEN_FDNAMES` or `INVOCATION_ID`, set this
+  way or not: they describe another terminal, or the service spyc runs in.
 - **`:setenv -p NAME=VALUE`** also saves it with the project, so `spyc -r`
   gives it back before the project's tabs start. The session file holds the
   value as plain text, so keep tokens, keys and passwords out of `-p`. A
