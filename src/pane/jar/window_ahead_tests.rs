@@ -8,7 +8,6 @@
 #[cfg(test)]
 mod checks {
     use std::path::{Path, PathBuf};
-    use std::time::Duration;
 
     use spyc_jar::pause::Gate;
 
