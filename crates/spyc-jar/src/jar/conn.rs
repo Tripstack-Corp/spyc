@@ -88,7 +88,8 @@ pub(super) fn detach_owner(shared: &Arc<Shared>) -> std::io::Result<()> {
 }
 
 /// Whether the peer of `sock` has closed it, looked at once: its reader is
-/// near the end of what the peer sent.
+/// near the end of what the peer sent. A look that failed says so too, and the
+/// caller looks again.
 fn hung_up(sock: &std::os::unix::net::UnixStream) -> bool {
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
     // Asked to read too: macOS looks for a hangup only then.
@@ -97,7 +98,7 @@ fn hung_up(sock: &std::os::unix::net::UnixStream) -> bool {
         tv_sec: 0,
         tv_nsec: 0,
     };
-    poll(&mut fds, Some(&now)).is_ok() && fds[0].revents().contains(PollFlags::HUP)
+    poll(&mut fds, Some(&now)).is_err() || fds[0].revents().contains(PollFlags::HUP)
 }
 
 /// Say why owner `id` leaves (`OWNER_LEFT`), before its connection closes,
