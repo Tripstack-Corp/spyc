@@ -35,11 +35,27 @@ fn outlived_its_spyc(app: &mut App, dir: &Path) -> (i32, SavedTab) {
     (first, saved)
 }
 
+/// What the active tab holds once `why` is there: a stand-in's text comes
+/// through its reader thread, after the start has landed.
+fn says(app: &mut App, why: &str) -> String {
+    let mut patience = crate::patience::Patience::new(format!("the tab to say {why:?}"));
+    loop {
+        let shown = held_text(app).replace('\n', "");
+        if shown.contains(why) {
+            return shown;
+        }
+        patience.tick(|| format!("it shows {shown:?}"));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// What a tab whose start failed for want of a place says.
+const NO_PLACE: &str = "no place for the tab's jar";
+
 /// The tab's start failed for want of a place, starting nothing beside
 /// `first`: what the tab shows.
 fn failed_beside(app: &mut App, dir: &Path, first: i32) -> String {
-    let shown = held_text(app).replace('\n', "");
-    assert!(shown.contains("no place for the tab's jar"), "{shown}");
+    let shown = says(app, NO_PLACE);
     assert_eq!(starts(dir), vec![first], "premise: nothing started");
     assert!(runs(first), "premise: the program runs");
     shown
@@ -64,8 +80,7 @@ fn restart_fails(app: &mut App, dir: &Path) {
             !tabs(app).active().starting()
         });
     });
-    let shown = held_text(app).replace('\n', "");
-    assert!(shown.contains("no place for the tab's jar"), "{shown}");
+    says(app, NO_PLACE);
 }
 
 /// Nothing started beside `first`, which runs on; `shown` says what did.
@@ -275,8 +290,7 @@ fn a_restart_that_failed_once_it_found_the_program_gone_starts_again() {
                 !tabs(app).active().starting()
             });
         });
-        let shown = held_text(&mut app).replace('\n', "");
-        assert!(shown.contains("no place for the tab's jar"), "{shown}");
+        says(&mut app, NO_PLACE);
         starts_one_copy(&mut app, dir.path(), first);
     });
 }
