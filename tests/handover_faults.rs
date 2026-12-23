@@ -95,6 +95,9 @@ mod closes;
 #[path = "handover_faults/closes_starting.rs"]
 mod closes_starting;
 
+#[path = "handover_faults/upgrade_unjarred.rs"]
+mod upgrade_unjarred;
+
 #[path = "handover_faults/ready.rs"]
 mod ready;
 use ready::{left_session, running};

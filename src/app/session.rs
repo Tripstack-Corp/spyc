@@ -786,13 +786,11 @@ impl App {
     /// lost.
     pub(super) fn what_quitting_ends(&mut self) -> Option<String> {
         let unseen = self.unseen_everywhere();
-        // A plain spyc's `^d` hands over jars, and such a program is in none.
-        let kept = unseen.is_none() || self.runtime.own_jar.is_some();
         let what = match (self.what_quitting_loses(), unseen) {
             (Some(loses), Some(unseen)) => format!("{loses}; {unseen}"),
             (loses, unseen) => loses.or(unseen)?,
         };
-        Some(if kept && self.detach_keeps_everything() {
+        Some(if self.detach_keeps_everything() {
             format!("{what}; ^d detaches and keeps everything running")
         } else {
             what

@@ -37,6 +37,7 @@ mod unjarred;
 mod unwritten;
 pub(super) use argv::handover_argv;
 use argv::{HANDED_OVER_BY, HANDED_OVER_SESSION};
+pub(super) use unjarred::Unjarred;
 pub use unwritten::Leaving;
 
 use anyhow::Context;
@@ -152,7 +153,7 @@ impl App {
     }
 
     /// Why `^d` in a plain spyc would be refused, when it would.
-    fn handover_refusal(&self) -> Option<String> {
+    fn handover_refusal(&mut self) -> Option<String> {
         if let Some(what) = self.unjarred() {
             return Some(format!(
                 "can't detach: {}",
@@ -170,7 +171,7 @@ impl App {
     /// terminal. A plain spyc's handover keeps every program, but drops
     /// unwritten archive changes: `release_jars` cleans every mount's
     /// staging, and a saved session carries no mount.
-    pub(super) fn detach_keeps_everything(&self) -> bool {
+    pub(super) fn detach_keeps_everything(&mut self) -> bool {
         self.runtime.own_jar.is_some()
             || (self.handover_refusal().is_none()
                 && self.dirty_mounts().is_empty()
@@ -472,7 +473,8 @@ impl App {
 
     /// `:upgrade`, with the loop: only to a binary installed since spyc
     /// started, in place in spyc's own jar, else by `^d`'s handover. Either
-    /// drops an archive's unwritten changes, so it asks first.
+    /// is refused for what it would end, and drops an archive's unwritten
+    /// changes, so it asks first.
     pub(super) fn upgrade(&mut self) {
         let answered = std::mem::take(&mut self.runtime.handover_state.drop_unwritten);
         let (newer, now) = self.newer_install();
@@ -483,6 +485,10 @@ impl App {
             return;
         }
         let in_place = self.runtime.own_jar.is_some();
+        if in_place && let Some(why) = self.would_end_in_place() {
+            self.state.flash_error(format!("can't upgrade: {why}"));
+            return;
+        }
         if !answered
             && (in_place || self.handover_refusal().is_none())
             && self.asks_about_unwritten(Leaving::Upgrade)

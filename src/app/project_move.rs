@@ -53,6 +53,7 @@ use std::time::{Duration, Instant};
 use super::landing::spawn_worker;
 
 mod moved_start;
+use super::detach::Unjarred;
 use super::message::Wake;
 use super::state::ProjectId;
 use super::{App, Effect};
@@ -150,28 +151,21 @@ impl App {
     }
 
     /// What in project `id` would end, or not come along, if it moved: an
-    /// editor, or a tab that runs outside a jar or hasn't started yet.
+    /// editor, or a tab that runs outside a jar, or may, or hasn't started yet.
     fn what_cant_move(&mut self, id: ProjectId) -> Option<String> {
         self.in_project(id, |app| {
-            let project = app.runtime.project();
+            let project = app.runtime.project_mut();
             if project.top_overlay.is_some() || project.top_overlay_right.is_some() {
                 return Some("its editor would end; quit it first".into());
             }
-            let tabs = project.pane_tabs.as_ref()?.tabs();
+            let tabs = project.pane_tabs.as_mut()?.tabs_mut();
             if let Some(e) = tabs.iter().find(|e| e.pane.starting()) {
                 return Some(format!(
                     "the tab {} is still starting",
                     e.info.shown_label()
                 ));
             }
-            tabs.iter()
-                .find(|e| !e.pane.is_closed() && !e.pane.host.jarred())
-                .map(|e| {
-                    format!(
-                        "the tab {} runs outside a jar and would end",
-                        e.info.shown_label()
-                    )
-                })
+            Unjarred::tab_in(tabs).map(|what| what.said(" and would end", ""))
         })
     }
 
@@ -690,7 +684,7 @@ impl App {
     /// What would end, or not come along, if this spyc let its session go.
     fn what_cant_be_released(&mut self) -> Option<String> {
         if let Some(what) = self.unjarred() {
-            return Some(what.said("", ""));
+            return Some(what.said(" and would end", ""));
         }
         // Collected first: each look goes into its project, which needs `self`.
         let ids: Vec<ProjectId> = self.state.open_projects().map(|p| p.id).collect();

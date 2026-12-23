@@ -207,11 +207,15 @@ fn a_quit_asks_about_a_program_that_may_still_run() {
     });
 }
 
-/// `Q`'s first press names it, as it counts what still runs.
+/// `Q`'s first press names it, as it counts what still runs. A plain spyc's
+/// `^d` would end it, so the press doesn't offer that; in spyc's own jar `^d`
+/// ends nothing, and it does.
 #[test]
 fn the_first_press_of_a_quit_names_a_program_that_may_still_run() {
     with_three(|t| {
         let app = &mut t.app;
+        // Without a name `^d` is refused whatever runs.
+        app.state.session_name = Some("ANISE".into());
         unseen_tab(app, &t.x_home);
         app.make_active(t.y);
         app.request_quit();
@@ -224,7 +228,144 @@ fn the_first_press_of_a_quit_names_a_program_that_may_still_run() {
             !said.contains("keeps everything running"),
             "`^d` keeps no program outside a jar: {said}"
         );
+
+        app.runtime.own_jar = Some(crate::pane::jar::session::OwnJar::named(
+            "ANISE",
+            t.home.join("ANISE.sock"),
+        ));
+        app.state.quit_pending = None;
+        app.request_quit();
+        let said = app.flash_text().unwrap_or_default();
+        assert!(
+            said.contains("'vite' may still run")
+                && said.contains("^d detaches and keeps everything running"),
+            "{said}"
+        );
     });
+}
+
+/// With another tab's program running too, `:q` counts that one and names
+/// this one.
+#[test]
+fn a_quit_names_a_program_that_may_still_run_beside_one_that_does() {
+    with_three(|t| {
+        let app = &mut t.app;
+        unseen_tab(app, &t.x_home);
+        assert!(app.open_pane_tab_in("sh", &t.x_home));
+        app.dispatch_command("q");
+        let asked = question(app).unwrap_or_default();
+        assert!(
+            asked.contains("1 running process; 'vite' may still run, and this ends it"),
+            "{asked}"
+        );
+    });
+}
+
+/// Of several, the first is named and the rest counted, in every project.
+#[test]
+fn a_quit_counts_the_programs_that_may_still_run() {
+    with_three(|t| {
+        let app = &mut t.app;
+        unseen_tab(app, &t.x_home);
+        app.make_active(t.y);
+        unseen_tab(app, &t.y_home);
+        app.dispatch_command("q");
+        let asked = question(app).unwrap_or_default();
+        assert!(
+            asked.contains("'vite' and 1 more may still run, and this ends them"),
+            "{asked}"
+        );
+    });
+}
+
+/// `handover`, asked of the session with such a tab: refused, saying which
+/// tab and what to do, its program running on. `said` is what it answers.
+fn refused(handover: impl Fn(&mut App) -> String) {
+    with_three(|t| {
+        let app = &mut t.app;
+        app.state.session_name = Some("ANISE".into());
+        let pid = unseen_tab(app, &t.x_home);
+        let said = handover(app);
+        assert!(
+            said.contains("close the tab vite first, as it may still run and would end"),
+            "{said}"
+        );
+        assert!(!app.runtime.handover_state.asked, "it went on: {said}");
+        assert!(!app.state.should_quit, "spyc quits: {said}");
+        assert_eq!(app.state.open_projects().count(), 2, "{said}");
+        assert!(crate::sysinfo::pid_alive(pid), "its program was ended");
+    });
+}
+
+fn release(app: &mut App) -> String {
+    match app.release_session(crate::mcp_cmd::ReleaseAnswer::written()) {
+        crate::mcp_cmd::McpResponse::Error { message } => message,
+        released @ crate::mcp_cmd::McpResponse::Ok { .. } => format!("released: {released:?}"),
+    }
+}
+
+/// `^d`, `:detach project` and another spyc's `:attach project`.
+#[test]
+fn a_detach_is_refused_for_a_program_that_may_still_run() {
+    let flashed = |app: &App| app.flash_text().unwrap_or_default().to_owned();
+    refused(|app| {
+        app.detach();
+        flashed(app)
+    });
+    refused(|app| {
+        app.detach_project("xproj");
+        flashed(app)
+    });
+    refused(release);
+}
+
+/// A tab in a project out of view is said with its project's name, or, when
+/// that is long, as another project's, so what to do still fits the line.
+#[test]
+fn a_refusal_names_the_project_of_a_tab_out_of_view() {
+    with_three(|t| {
+        let app = &mut t.app;
+        app.state.session_name = Some("ANISE".into());
+        unseen_tab(app, &t.x_home);
+        app.switch_project(t.y);
+        let mut says = |whose: &str| {
+            app.detach();
+            assert_eq!(
+                app.flash_text(),
+                Some(
+                    format!(
+                        "can't detach: close {whose} tab vite first, as it may still run \
+                         and would end with spyc"
+                    )
+                    .as_str()
+                )
+            );
+            let long = std::path::PathBuf::from("/").join("x".repeat(31));
+            let mut open = app.state.open_projects_mut();
+            open.find(|p| p.id == t.x).expect("xproj").home = Some(long);
+        };
+        says("xproj's");
+        says("another project's");
+    });
+}
+
+#[test]
+fn a_detach_with_a_program_seen_to_end_is_not_refused() {
+    let named = |app: &mut App| app.state.session_name = Some("ANISE".into());
+    asks_nothing_once_ended(
+        |app| {
+            named(app);
+            app.detach();
+        },
+        |app| app.runtime.handover_state.asked,
+    );
+    asks_nothing_once_ended(
+        |app| {
+            named(app);
+            release(app);
+        },
+        |app| app.state.should_quit,
+    );
 }
 
 #[test]
