@@ -147,10 +147,17 @@ impl App {
         } else {
             UNSTARTED
         };
+        // Its own id, as any restored tab's: a part restore takes the tabs it
+        // has out of the session's record by it (`Self::leave_the_rest_of`).
+        let id = Some(tab.pane_id.as_str())
+            .filter(|id| !id.is_empty() && self.runtime.project_of_pane(id).is_none());
         let opened = self.open_unstarted_tab(tab, &tab.command, cwd, None, why);
         let tabs = self.runtime.project_mut().pane_tabs.as_mut();
         if opened && let Some(entry) = tabs.and_then(|tabs| tabs.tabs_mut().last_mut()) {
             entry.info.held_for_its_prompt = true;
+            if let Some(id) = id {
+                id.clone_into(&mut entry.info.id);
+            }
             entry.info.live_session_id.clone_from(&tab.agent_session_id);
         }
         opened

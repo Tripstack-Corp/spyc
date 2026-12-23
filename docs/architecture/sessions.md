@@ -453,7 +453,8 @@ stays in it. `^a R` starts a tab in a new jar, so a record that went on naming
 the old one, gone, had its program started again beside the restarted one
 (#2481). So a restore that leaves something of the session takes what it did
 restore out of the record (`leave_the_rest_of`): each tab and task with a jar
-that it has now, and those a running spyc's session names, as a restore that
+that it has now, a tab it holds for its prompt too, and those a running spyc's
+session names, as a restore that
 adopts the file drops them. It writes the record second, its own session saved
 first, and before it gives its claim up. Killed between the two, both records
 name the tabs, and the next restore goes by the jars. The record keeps the id,
