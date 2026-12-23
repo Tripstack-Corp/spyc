@@ -11,7 +11,7 @@
 # join the gate.
 [workspace]
 members = [".", "crates/spyc-jar", "crates/spyc-vt-sys"]
-exclude = ["fuzz", "spikes/shell-attention/probe", "spikes/vt-engine", "spikes/vt-engine/sizeprobe"]
+exclude = ["fuzz", "spikes/shell-attention/probe", "spikes/vt-engine", "spikes/vt-engine/sizeprobe", "vendor/gix-config-value"]
 
 [package]
 name = "spyc"
@@ -167,6 +167,8 @@ ignore = "0.4"
 # networking, credentials, worktree archive/stream, progress reporting,
 # and ~40 other default features stay off. `worktree-mutation` is on for
 # the hand-rolled worktree create/remove (gix-worktree-state checkout).
+# A bump that moves gix-config-value goes past the copy of it in `vendor/`:
+# `[patch.crates-io]`, at the end of this file, says when to drop that.
 gix = { version = "0.91", default-features = false, features = [
     "sha1",
     "status",
@@ -393,3 +395,17 @@ unused_self = "allow"
 # Nursery lint that hits every path manipulation against an integration
 # boundary — a tuple/slice of (Path, fallback) would be strictly worse.
 or_fun_call = "allow"
+
+# gix-config-value 0.21.2 as published, but for `src/path.rs`, which is that
+# file as merged upstream in GitoxideLabs/gitoxide#3259 (f9afa54ef7): a
+# `~name/` path in a git configuration is looked up with `getpwnam_r`. 0.21.2
+# calls `getpwnam`, whose answer every thread shares, and two repositories
+# opened at once crashed spyc on musl (#1456). gix takes no lookup of ours, and
+# opens submodules on threads of its own, so no lock of spyc's covers it all.
+# Upstream's two licence files are with it (MIT or Apache-2.0).
+# Drop the copy once a release has the fix:
+# `the_build_looks_users_up_with_getpwnam_r` fails when gix moves to another
+# version. A `[patch]` doesn't reach a published package, so `cargo install
+# spyc` builds the registry's gix-config-value (RELEASE_ENGINEERING.md §5a).
+[patch.crates-io]
+gix-config-value = { path = "vendor/gix-config-value" }

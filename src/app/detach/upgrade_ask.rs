@@ -37,6 +37,14 @@ pub(in crate::app) struct UpgradeAsk {
 /// can't be read, or why it can't run.
 type Installed = (BinaryStamp, Result<Option<Version>, String>);
 
+impl UpgradeAsk {
+    /// Go to `file` with no more asked, or, for `None`, to nothing not
+    /// looked at anew: a typed `:upgrade` starts over.
+    pub(super) fn agree_to(&mut self, file: Option<BinaryStamp>) {
+        self.agreed = file;
+    }
+}
+
 impl App {
     /// Whether `:upgrade` may go to `now`, the installed spyc: only once it
     /// was looked at, and agreed to when older. Starts the look when not.
@@ -75,8 +83,16 @@ impl App {
     }
 
     /// `spyc attach` asked its user already: go to the file installed now.
-    pub(super) fn agree_to_installed(&mut self) {
-        self.runtime.handover_state.upgrade_ask.agreed = BinaryStamp::installed();
+    pub(in crate::app) fn agree_to_installed(&mut self) {
+        (self.runtime.handover_state.upgrade_ask).agree_to(BinaryStamp::installed());
+    }
+
+    /// A look that found the installed spyc older, for a test of the questions.
+    #[cfg(test)]
+    pub(in crate::app) fn found_older_install(&mut self) {
+        let installed = BinaryStamp::installed().expect("the test's binary");
+        let version = "0.1.0".parse().expect("a version");
+        self.runtime.handover_state.upgrade_ask.older = Some((installed, version));
     }
 
     /// What the looks at the installed spyc found. Whether there is anything to

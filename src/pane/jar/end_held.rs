@@ -34,9 +34,10 @@ use portable_pty::ExitStatus;
 use spyc_jar::client::{Client, Refusal};
 use spyc_jar::proto::{JarSignal, Msg, Role, reason};
 
-use super::link::{Link, Lost, RESTART_PING, Watch};
+use super::link::{Link, Lost, RESTART_PING};
 use super::place::{SocketState, socket_state};
 use super::take::{Holder, LET_GO_POLL, NoToken, OwnedElsewhere, holder};
+use super::watch::Watch;
 use super::{END_HELD_WAIT, ENDING_POLL, JarProcess, PING_EVERY, Place, REBIND_WAIT, held, tokens};
 
 /// A restart's kill went to the program, but its exit didn't come: the
@@ -444,6 +445,7 @@ fn end_through(mut client: Client, ending: &mut Ending<'_>) -> anyhow::Result<bo
             Err(e)
         }
     };
+    ending.wanted()?;
     if let Err(e) = client.send(&Msg::Signal {
         signal: JarSignal::Kill as i32,
     }) {
@@ -590,6 +592,9 @@ impl OwnLink {
         if !self.answers(ending)? {
             return Ok(false);
         }
+        crate::pause::at("restart.before-kill");
+        // A tab closed, or a spyc ended as a crash, since the jar answered.
+        ending.wanted()?;
         // SPYC-TRAP(restart-refuses-before-kill): every check that can
         // refuse the restart is behind it, and the jar has just answered on
         // this connection; only now does the kill go.

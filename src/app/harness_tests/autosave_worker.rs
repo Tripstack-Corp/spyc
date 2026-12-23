@@ -114,7 +114,10 @@ fn one_autosave_is_in_flight_at_a_time() {
             .sender_awaited(app.loop_waker(Wake::Autosave));
         settle(app, &mut ctx);
         assert_eq!(app.runtime.autosaves.awaited(), 1, "a second one started");
-        assert!(app.runtime.autosave_due.is_some(), "the change was dropped");
+        assert!(
+            app.runtime.autosave_due.at.is_some(),
+            "the change was dropped"
+        );
         assert!(
             ctx.scheduler.next().is_none(),
             "the loop would spin on a deadline that has passed"
@@ -124,5 +127,44 @@ fn one_autosave_is_in_flight_at_a_time() {
         settle(app, &mut ctx);
         app.finish_autosave();
         assert_eq!(saved(), "one");
+    });
+}
+
+/// How many tabs the burst below starts at once.
+const BURST: usize = 20;
+
+/// #2539: starts that land are saved without the debounce, once the last under
+/// way has landed: one save for a burst of them, on the worker.
+#[test]
+fn a_burst_of_starts_is_saved_once_as_its_last_lands() {
+    let dir = super::jar_start::short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let hold = crate::pane::jar::place::HOLD;
+        let mut app = super::jar_start::jar_app(dir.path(), super::jar_start::built_jar(), hold);
+        for _ in 0..BURST {
+            assert!(app.open_pane_tab_in("cat", dir.path()));
+        }
+        super::jar_start::eventually("every start to finish", || {
+            app.runtime.pane_starts.len() == BURST
+        });
+        let mut ctx = RunCtx::for_test();
+        let at = app.view.started_at;
+        let mut saves = 0;
+        for (landed, start) in app.runtime.pane_starts.drain().into_iter().enumerate() {
+            app.runtime.pane_starts.land(start);
+            assert!(app.apply_pane_starts());
+            let on_the_loop = steps_of(|| app.settle_autosave(at, &mut ctx));
+            assert_eq!(on_the_loop, [], "the loop itself wrote the session");
+            saves += app.runtime.autosaves.awaited();
+            let last = landed + 1 == BURST;
+            assert_eq!(saves, usize::from(last), "saves by landing {landed}");
+        }
+        app.finish_autosave();
+        app.settle_autosave(at, &mut ctx);
+        assert_eq!(app.runtime.autosaves.awaited(), 0, "nothing changed since");
+        let tabs = super::jar_start::tabs(&mut app);
+        for tab in tabs.tabs_mut() {
+            tab.pane.shutdown_reporting(Duration::from_secs(10), || {});
+        }
     });
 }

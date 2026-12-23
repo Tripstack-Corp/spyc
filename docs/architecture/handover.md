@@ -7,7 +7,8 @@ Part of [ARCHITECTURE.md](../../ARCHITECTURE.md): `^d`, `:upgrade`, `:detach`, `
 Every process of the user reaches spyc's MCP socket, a hosted agent's shell
 included, and three of its methods act on the whole session: `spyc/shutdown`
 ends spyc and every tab, `spyc/release` lets the session go, and
-`spyc/upgrade` hands spyc over to a newer install. Each carries
+`spyc/upgrade` hands spyc over to a newer install. Each, and the
+`spyc/unwritten` that `spyc shutdown` asks before its question, carries
 `params.token`, and the socket thread asks the loop (`McpCommand::Authorize`)
 before it acts: a spyc in no session jar of its own takes none, and the loop
 names its session jar, which the socket thread then asks, as a reader with
@@ -20,7 +21,8 @@ does. There is no prompt in the TUI: a detached spyc has no one to ask. A
 refusal is answered with why, and flashed and logged in the session. All
 three are requests: `spyc/upgrade` is answered before anything starts, once
 spyc has checked what `:upgrade` needs (a newer install, a named session,
-every tab in a jar), so `spyc attach` says a refusal and attaches at once
+every tab in a jar, no archive with unwritten changes, which `:upgrade` typed
+in spyc asks about), so `spyc attach` says a refusal and attaches at once
 (H7). Its wait for the new spyc's socket then only bounds the wait.
 
 ## spyc knows its own jar by where it is
@@ -54,6 +56,35 @@ none of its tabs and offered them as jars no spyc owns. The same limit is why
 a session name whose socket couldn't be bound is refused when it is given
 (`session::socket_in`), and why `session::start` checks it before it starts
 anything.
+
+<!-- SPYC-TRAP: own-jar-by-parent -->
+A spyc that can't reach its own jar as it starts must not run as a plain
+one: it would start the session's tabs beside those the session already has
+(#1923). The jar's files can't say whether the jar runs. A cleaner of the
+temporary folder may take its socket, its lock file, or the sessions
+directory itself, and the jar puts them back only at its next look, up to a
+minute later (#2513); a stopped jar whose backlog is full refuses connections
+on macOS (#1982). What no cleaner takes is spyc's parent. A jar starts its
+program itself, an `:upgrade` in place keeps the parent, and a jar that ends
+leaves its child to another process. So spyc waits while its parent is a jar,
+known by the name it runs under (`spyc-jar`), or while the jar's lock is held
+(`session/own_link.rs`). A parent whose command line can't be read, with no
+lock file to ask, is waited for too. The wait has no limit: past 20 s spyc says
+on its terminal what it waits for, and `^C` ends it with nothing started.
+
+Its own jar may also answer and not take it (`own_link/wont_take.rs`): the jar
+has as many connections as an upgrade carries, it only holds its program after
+a failed upgrade, it sends a critical kind this spyc doesn't know, or another
+session's jar is bound at the name, the files of this one's gone. That spyc is
+no plain one either. It says why and ends, having started nothing. Its jar ends
+with it, its tabs run on in theirs, and `spyc -r` brings the saved session
+back. It ends rather than waits because `spyc attach` doesn't attach to a
+session whose spyc isn't up, so nobody could stop the wait. A refusal is asked
+about once more first, since a jar refuses one connection whose hello came
+late. The jar knows its program by its pid, so a missing or wrong token file,
+or an owner already attached, never has it refuse its spyc. A spyc started by
+hand under a session's spyc inherits that session's `SPYC_JAR_SOCKET` and is
+refused as well; its parent is a shell, and it runs as a plain spyc.
 
 <!-- SPYC-TRAP: takeover-signals-the-client-now -->
 `spyc attach` takes a session over from the terminal attached to it by
@@ -285,6 +316,19 @@ close it sends the loop a failed read's error, flag and wake, so the loop ends o
 a plain spyc's terminal while its session's leader holds the `SIGHUP` back,
 idle as well as drawing, and with tabs in jars checks an idle close keeps
 every one running for `spyc -r`.
+
+A tab, task or capture still starting then, or being taken back, is on a
+stand-in with no jar to sever, and dropping the stand-in reads as its tab's
+close: the start gives up and ends the jar it started. So
+`App::leave_starts_in_flight` first marks each such start left
+(`jar::Watch::leave`), and its worker stops at its next look, a `^a R`'s
+last one just before its kill. It then severs what had landed undrained, and
+keeps the landing from being dropped, so nothing that lands later is ended
+(#2556). The process's exit ends the workers, as a `kill -9` would. The UI
+thread's panic does the same as the `App` drops. The event log then counts
+those starts apart from the tabs that run on.
+`tests/handover_faults/close_while_starting.rs` holds a restore, a first
+start, a `^a R` and a capture at each step as spyc goes.
 
 A saved session names no capture, so `spyc -r` takes back
 the tabs and tasks, and the capture's jar is among the jars no spyc owns that

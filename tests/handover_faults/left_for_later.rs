@@ -6,7 +6,9 @@
 //! first runs to it.
 
 use super::dead_owner::restore_noted;
-use super::detach_window::{Stopped, crash, hold, judged_row, listed, ownerless, spyc_r_row_in};
+use super::detach_window::{
+    Stopped, crash, crashed_plain, hold, judged_row, listed, ownerless, signal, spyc_r_row_in,
+};
 use super::saved_since::{codex_home_saved, quit, running, started, starts_of, tabs_saved_by};
 use super::two_restores::fifos;
 use super::*;
@@ -351,6 +353,45 @@ fn a_project_away_when_a_session_without_jars_was_restored_comes_back_to_a_later
     a_later_restore_takes_beta(Went::QuitNoJars);
 }
 
+/// X restores `alpha`, `beta` being away, and is killed with its own session
+/// saved and the first session's record not yet cut down to what X left. Both
+/// records then name `alpha`'s tabs, and a later restore of the session takes
+/// every tab back, none started again (#2481).
+#[test]
+fn a_part_restore_killed_between_its_two_saves_loses_no_tab() {
+    let _turn = Turn::take();
+    let world = World::new();
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let away = with_beta_away(&world, Went::Crashed);
+    let (mut x, pauses) = held_at(&world, &away, "hx", &[SAVED]);
+    pick(&away, &x);
+    let gate = hold(&pauses.join(SAVED), "X stands with its copy saved");
+    wait_owned(&world, &away.alphas, x.pid());
+    gone_from_its_jars(&mut x, &away.alphas);
+    drop(gate);
+    std::fs::rename(&away.moved_to, &away.beta).unwrap();
+    let (y, _) = held_at(&world, &away, "hy", &[]);
+    pick(&away, &y);
+    let restored = restore_noted(&world, &y);
+    assert!(
+        !restored.contains("a copy"),
+        "Y restored a copy: {restored}"
+    );
+    let jars = [away.alphas.clone(), away.betas.clone()].concat();
+    wait_owned(&world, &jars, y.pid());
+    for (socket, program) in &away.programs {
+        if let Err(why) = program_held(socket, *program) {
+            panic!("after the later restore: {why}");
+        }
+    }
+    assert_eq!(
+        (tabs_saved_by(&world, &y).len(), world.starts().len()),
+        (2 * TABS, 2 * TABS),
+        "Y lost a tab, or started a program again: {restored}"
+    );
+    no_check_fired(&world, "after the later restore");
+}
+
 /// A jar that doesn't answer X's restore is left to a later one: answering
 /// again, it is Y's, with the program it held, while X keeps the tab it took.
 #[test]
@@ -401,5 +442,66 @@ fn a_jar_silent_when_a_session_was_restored_is_taken_back_by_a_later_restore() {
         (silent.len(), TABS),
         "Y opened a tab X has, or a program started again"
     );
+    no_check_fired(&world, "after both restores");
+}
+
+/// X restores a crashed session, one of its two jars silent, and takes the
+/// other. That one's program ends, and `^a R` in X starts it again, in a
+/// jar the session never named. A later `spyc -r` of the session takes the
+/// silent jar's tab, answering again, and leaves X its own: the program of
+/// X's tab doesn't start a second time (#2481).
+#[test]
+fn a_tab_restarted_after_a_part_restore_is_not_started_by_a_later_restore() {
+    let _turn = Turn::take();
+    let (world, name, jars) = crashed_plain();
+    let programs: Vec<i32> = (jars.iter())
+        .map(|j| answered_pid(j, "program_pid"))
+        .collect();
+    let (silent, taken) = jars.split_at(1);
+    let stopped = Stopped::jars(silent);
+    let (x, _, number) = spyc_r_row_in(&world, &name, "hx");
+    x.type_keys(&[number]);
+    let restored = restore_noted(&world, &x);
+    assert!(
+        restored.contains("as a copy") && restored.contains("didn't answer"),
+        "premise: X left the silent jar for a later restore: {restored}"
+    );
+    wait_owned(&world, taken, x.pid());
+    drop(stopped);
+    signal(programs[1], rustix::process::Signal::KILL);
+    eventually(
+        "the jar whose program ended goes",
+        || matches!(ask(&taken[0], "pid"), Said::Gone),
+        || x.tail(),
+    );
+    x.type_keys(b"\x01R");
+    eventually(
+        "X's tab starts again, in another jar, and X's session names it",
+        || {
+            let named = |m: &Saved| {
+                let new = |j: &PathBuf| !jars.contains(j);
+                m.pid == Some(x.pid()) && m.jars.iter().any(new)
+            };
+            world.starts().len() == TABS + 1 && world.saved().iter().any(named)
+        },
+        || format!("{:?}; {}", world.saved(), x.tail()),
+    );
+    let (y, _, number) = spyc_r_row_in(&world, &name, "hy");
+    y.type_keys(&[number]);
+    let restored = restore_noted(&world, &y);
+    let tabs: Vec<PathBuf> = (tabs_saved_by(&world, &y).iter())
+        .map(|t| t["jar_socket"].as_str().unwrap_or("no jar").into())
+        .collect();
+    assert_eq!(
+        tabs,
+        silent,
+        "Y opened a tab X runs already, started again since: {restored}; started {:?}",
+        world.starts()
+    );
+    wait_owned(&world, silent, y.pid());
+    if let Err(why) = program_held(&silent[0], programs[0]) {
+        panic!("after both restores: {why}");
+    }
+    assert_eq!(world.starts().len(), TABS + 1, "a program started again");
     no_check_fired(&world, "after both restores");
 }

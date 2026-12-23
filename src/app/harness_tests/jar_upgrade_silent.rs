@@ -309,3 +309,35 @@ fn a_new_binary_that_ends_after_the_exec_is_asked_of_no_other_jar() {
         assert_eq!(says(&b_socket, "build").as_deref(), Some("old-build"));
     });
 }
+
+/// A tab closed while its jar hangs in the new binary, then a quit (#2468):
+/// the quit ends, and the kill is there for the jar to read once it goes on.
+#[test]
+fn a_tab_closed_as_its_jar_hangs_mid_upgrade_ends_once_the_jar_goes_on() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let (hung, go) = (dir.path().join("hung"), dir.path().join("go"));
+        let old = entry(&dir.path().join("store"), "old-build");
+        let new = stand_in(
+            dir.path(),
+            "resume-handover",
+            &format!(": > '{}'; {}", hung.display(), held_until(&go)),
+        );
+        let mut app = jar_app(dir.path(), old, crate::pane::jar::place::HOLD);
+        let (_, socket) = open(&mut app, dir.path());
+        let program: i32 = says(&socket, "program_pid").unwrap().parse().unwrap();
+        let _hung = Hung(jar_at(&socket));
+        assert!(begin(&mut app, &new, UPGRADE_WAIT));
+        eventually("the jar to hang as the new binary", || hung.exists());
+        app.drop_active_tab();
+        app.run_teardown();
+        assert!(
+            crate::running::runs(program),
+            "premise: the jar still hangs"
+        );
+        std::fs::write(&go, "").unwrap();
+        eventually("the program to end once its jar goes on", || {
+            !crate::running::runs(program)
+        });
+    });
+}

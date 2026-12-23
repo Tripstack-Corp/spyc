@@ -2,15 +2,18 @@
 //! for a set of paths its reader changes as it learns what to follow
 //! ([`SetWatch`]). Descriptor watches register synchronously and do not depend
 //! on the FSEvents service.
+//!
+//! A follower is stopped by an event of its own queue's ([`ring`]), not by a
+//! socket: macOS makes a socket close-on-exec only a moment after making it,
+//! so a program another thread starts in that moment would keep it (#2397).
+//! No child inherits a kqueue.
 
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io;
-use std::net::Shutdown;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::fs::OpenOptionsExt;
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::{
     Arc,
@@ -19,14 +22,13 @@ use std::sync::{
 };
 
 pub(super) struct NativeWatch {
-    stop: UnixStream,
+    queue: Arc<OwnedFd>,
     failed: Arc<AtomicBool>,
 }
 
 impl NativeWatch {
     pub(super) fn start(parent: &Path, path: PathBuf, signal: SyncSender<()>) -> io::Result<Self> {
-        let queue = new_queue()?;
-        let (stop, stopped) = UnixStream::pair()?;
+        let queue = Arc::new(new_queue()?);
         let parent = event_file(parent)?;
         register(
             &queue,
@@ -34,12 +36,12 @@ impl NativeWatch {
             libc::EVFILT_VNODE,
             vnode_flags(),
         )?;
-        register(&queue, stopped.as_raw_fd(), libc::EVFILT_READ, 0)?;
         let file = arm_file(&queue, &path)?;
         let failed = Arc::new(AtomicBool::new(false));
+        let worker_queue = queue.clone();
         let worker_failed = failed.clone();
-        std::thread::spawn(move || run(queue, parent, file, stopped, path, signal, worker_failed));
-        Ok(Self { stop, failed })
+        std::thread::spawn(move || run(&worker_queue, parent, file, path, signal, worker_failed));
+        Ok(Self { queue, failed })
     }
 
     pub(super) fn failed(&self) -> bool {
@@ -49,8 +51,8 @@ impl NativeWatch {
 
 impl Drop for NativeWatch {
     fn drop(&mut self) {
-        // EOF wakes EVFILT_READ; teardown never joins a filesystem thread on the UI loop.
-        let _ = self.stop.shutdown(Shutdown::Both);
+        // Teardown never joins a filesystem thread on the UI loop.
+        ring(&self.queue);
     }
 }
 
@@ -61,7 +63,6 @@ impl Drop for NativeWatch {
 /// itself.
 pub(super) struct SetWatch {
     queue: Arc<OwnedFd>,
-    stop: UnixStream,
     failed: Arc<AtomicBool>,
     armed: HashMap<PathBuf, File>,
 }
@@ -69,15 +70,12 @@ pub(super) struct SetWatch {
 impl SetWatch {
     pub(super) fn start(signal: SyncSender<()>) -> io::Result<Self> {
         let queue = Arc::new(new_queue()?);
-        let (stop, stopped) = UnixStream::pair()?;
-        register(&queue, stopped.as_raw_fd(), libc::EVFILT_READ, 0)?;
         let failed = Arc::new(AtomicBool::new(false));
         let worker_queue = queue.clone();
         let worker_failed = failed.clone();
-        std::thread::spawn(move || run_set(&worker_queue, &stopped, &signal, &worker_failed));
+        std::thread::spawn(move || run_set(&worker_queue, &signal, &worker_failed));
         Ok(Self {
             queue,
-            stop,
             failed,
             armed: HashMap::new(),
         })
@@ -120,8 +118,8 @@ impl SetWatch {
 
 impl Drop for SetWatch {
     fn drop(&mut self) {
-        // EOF wakes EVFILT_READ; teardown never joins a filesystem thread.
-        let _ = self.stop.shutdown(Shutdown::Both);
+        // Teardown never joins a filesystem thread.
+        ring(&self.queue);
     }
 }
 
@@ -133,6 +131,7 @@ fn same_inode(path: &Path, file: &File) -> bool {
     }
 }
 
+/// A queue, with the event [`ring`] stops its thread by armed on it.
 fn new_queue() -> io::Result<OwnedFd> {
     // SAFETY: kqueue returns a new descriptor owned solely by its caller.
     let raw = unsafe { libc::kqueue() };
@@ -145,11 +144,25 @@ fn new_queue() -> io::Result<OwnedFd> {
     if unsafe { libc::fcntl(raw, libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
         return Err(io::Error::last_os_error());
     }
+    register(&queue, STOP, libc::EVFILT_USER, 0)?;
     Ok(queue)
 }
 
-/// Wake the reader on any change to anything armed, until `stopped` closes.
-fn run_set(queue: &OwnedFd, stopped: &UnixStream, signal: &SyncSender<()>, failed: &AtomicBool) {
+/// The one user event of a queue. Its filter tells it from a descriptor of
+/// the same number.
+const STOP: RawFd = 0;
+
+/// Have the thread waiting on `queue` return, now or when it next waits.
+fn ring(queue: &OwnedFd) {
+    let _ = change(queue, STOP, libc::EVFILT_USER, 0, libc::NOTE_TRIGGER);
+}
+
+const fn rung(event: &libc::kevent) -> bool {
+    event.filter == libc::EVFILT_USER
+}
+
+/// Wake the reader on any change to anything armed, until [`ring`].
+fn run_set(queue: &OwnedFd, signal: &SyncSender<()>, failed: &AtomicBool) {
     loop {
         // SAFETY: zero is valid for every scalar/pointer field. kevent initializes
         // exactly the returned number of entries before they are inspected.
@@ -175,10 +188,7 @@ fn run_set(queue: &OwnedFd, stopped: &UnixStream, signal: &SyncSender<()>, faile
             return;
         }
         let events = &events[..count as usize];
-        if events
-            .iter()
-            .any(|event| event.ident == stopped.as_raw_fd() as libc::uintptr_t)
-        {
+        if events.iter().any(rung) {
             return;
         }
         if !events.is_empty() {
@@ -204,15 +214,20 @@ const fn vnode_flags() -> u32 {
 }
 
 fn register(queue: &OwnedFd, fd: RawFd, filter: i16, flags: u32) -> io::Result<()> {
+    change(queue, fd, filter, libc::EV_ADD | libc::EV_CLEAR, flags)
+}
+
+/// Make one change to what `queue` reports: the event `ident` of `filter`.
+fn change(queue: &OwnedFd, ident: RawFd, filter: i16, flags: u16, fflags: u32) -> io::Result<()> {
     let event = libc::kevent {
-        ident: fd as libc::uintptr_t,
+        ident: ident as libc::uintptr_t,
         filter,
-        flags: libc::EV_ADD | libc::EV_CLEAR,
-        fflags: flags,
+        flags,
+        fflags,
         data: 0,
         udata: std::ptr::null_mut(),
     };
-    // SAFETY: the queue and watched descriptors are live. One initialized change
+    // SAFETY: the queue and any watched descriptor are live. One initialized change
     // is supplied; no output events or timeout pointers are dereferenced.
     if unsafe {
         libc::kevent(
@@ -245,10 +260,9 @@ fn arm_file(queue: &OwnedFd, path: &Path) -> io::Result<Option<File>> {
 }
 
 fn run(
-    queue: OwnedFd,
+    queue: &OwnedFd,
     parent: File,
     mut file: Option<File>,
-    stopped: UnixStream,
     path: PathBuf,
     signal: SyncSender<()>,
     failed: Arc<AtomicBool>,
@@ -278,7 +292,7 @@ fn run(
             return;
         }
         for event in &events[..count as usize] {
-            if event.ident == stopped.as_raw_fd() as libc::uintptr_t {
+            if rung(event) {
                 return;
             }
             if event.flags & libc::EV_ERROR != 0
@@ -299,7 +313,7 @@ fn run(
                 // Arm the new inode before waking the reader. Writes racing the
                 // replacement are covered either by this watch or its first read.
                 file = None;
-                match arm_file(&queue, &path) {
+                match arm_file(queue, &path) {
                     Ok(rebound) => file = rebound,
                     Err(_) => {
                         failed.store(true, Ordering::Release);
@@ -308,5 +322,84 @@ fn run(
             }
             let _ = signal.try_send(());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fork_lock::Fork;
+
+    /// Set in the copy of the test binary that counts its sockets.
+    const ALONE: &str = "TAIL_TEST_COUNTS_SOCKETS";
+
+    /// How many sockets this process holds.
+    fn sockets() -> usize {
+        (0..1024)
+            .filter(|fd| {
+                // SAFETY: zero is valid for every field of `stat`.
+                let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+                // SAFETY: `fstat` takes any number, answering `EBADF` for one
+                // that is no descriptor, and `stat` outlives the call.
+                let held = unsafe { libc::fstat(*fd, &raw mut stat) } == 0;
+                held && stat.st_mode & libc::S_IFMT == libc::S_IFSOCK
+            })
+            .count()
+    }
+
+    /// #2397: macOS makes a socket close-on-exec only a moment after making
+    /// it, and a program another thread starts in that moment keeps it for as
+    /// long as it lives. A follower opens none, so there is no such moment;
+    /// its queue is never inherited. Counted in a process of its own, where no
+    /// other test opens any.
+    #[test]
+    fn a_follower_opens_no_socket_a_program_could_inherit() {
+        if std::env::var_os(ALONE).is_some() {
+            let dir = tempfile::tempdir().unwrap();
+            let (signal, _woken) = std::sync::mpsc::sync_channel(1);
+            let before = sockets();
+            let one = NativeWatch::start(dir.path(), dir.path().join("a"), signal.clone()).unwrap();
+            let set = SetWatch::start(signal).unwrap();
+            let opened = sockets() - before;
+            drop((one, set));
+            assert_eq!(opened, 0, "sockets opened by two followers");
+            return;
+        }
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "agent::tail::native::tests::a_follower_opens_no_socket_a_program_could_inherit",
+                "--test-threads=1",
+            ])
+            .env(ALONE, "1")
+            .fork_output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && said.contains("1 passed"),
+            "{said}{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    /// A dropped follower's thread ends, and its descriptors with it: the
+    /// thread holds the last sender once the follower has gone.
+    #[test]
+    fn a_dropped_followers_thread_ends() {
+        use std::sync::mpsc::{TryRecvError, sync_channel};
+        let dir = tempfile::tempdir().unwrap();
+        let ended = |woken: std::sync::mpsc::Receiver<()>| {
+            crate::patience::until(
+                "the follower's thread to end",
+                std::time::Duration::from_millis(5),
+                || matches!(woken.try_recv(), Err(TryRecvError::Disconnected)),
+            );
+        };
+        let (signal, woken) = sync_channel(1);
+        drop(NativeWatch::start(dir.path(), dir.path().join("a"), signal).unwrap());
+        ended(woken);
+        let (signal, woken) = sync_channel(1);
+        drop(SetWatch::start(signal).unwrap());
+        ended(woken);
     }
 }

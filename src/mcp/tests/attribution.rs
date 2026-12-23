@@ -338,6 +338,20 @@ fn the_proxy_carries_its_pane_to_the_server() {
     assert_eq!(ctx["pane"]["cwd"], "/wt/abc", "{ctx}");
 }
 
+/// The names the proxy gives its pane and its cwd by, as text (#2092): a
+/// proxy outlives the spyc it was started by, so a later spyc must read the
+/// names an earlier build's proxy sends.
+#[test]
+fn the_names_a_proxy_sends_are_fixed() {
+    let msg = r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}"#;
+    let cwd = Some(Path::new("/work/b"));
+    let out: Value = serde_json::from_str(&annotate_initialize(msg, Some("abc"), cwd)).unwrap();
+    assert_eq!(
+        out["params"]["_meta"],
+        json!({"spyc/paneId": "abc", "spyc/cwd": "/work/b"})
+    );
+}
+
 #[test]
 fn the_proxy_names_its_pane_in_initialize() {
     let msg = r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","_meta":{"k":1}}}"#;

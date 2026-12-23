@@ -218,7 +218,7 @@ impl Spyc {
     /// nothing is typed first, so spyc has no key to draw for.
     // `_master` is named for keeping the PTY open; this closes it.
     #[allow(clippy::used_underscore_binding)]
-    fn close_terminal(&mut self) {
+    pub fn close_terminal(&mut self) {
         let (stop, reader) = self
             .closing
             .take()
@@ -231,7 +231,7 @@ impl Spyc {
 
     /// The pid of spyc itself: the child its session's leader started, for
     /// one started with [`Self::start_closable`].
-    fn spyc_pid(&self) -> i32 {
+    pub fn spyc_pid(&self) -> i32 {
         if !self.led_by_shell {
             return self.pid();
         }

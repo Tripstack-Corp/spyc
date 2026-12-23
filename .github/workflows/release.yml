@@ -116,6 +116,20 @@ jobs:
           path: spyc-*-linux-*.tar.gz
           if-no-files-found: error
 
+  # ci.yml whole, at the tag's commit. `publish` needs it, and `crates` needs
+  # `publish`: neither a GitHub release nor a crates.io version can be taken
+  # back (#1447).
+  # Only Linux is a need. macos-test.yml runs at the tag too, but a macOS
+  # runner may not come for hours, so macOS's tests are run on a Mac at the
+  # release commit before the tag (RELEASE_ENGINEERING.md §5).
+  tests:
+    uses: ./.github/workflows/ci.yml
+    # What ci.yml's jobs ask for: a scope missing here makes this whole
+    # workflow invalid, and the tag then runs nothing.
+    permissions:
+      contents: read
+      actions: read
+
   vendored-archives:
     # The rebuild-and-compare lives in its own workflow so a PR touching the
     # archives, the pin or the recipe runs it too, before any tag does.
@@ -123,7 +137,7 @@ jobs:
 
   publish:
     name: Sign + publish release
-    needs: [macos, linux, vendored-archives]
+    needs: [tests, macos, linux, vendored-archives]
     runs-on: ubuntu-latest
     permissions:
       contents: write # create the release + upload assets

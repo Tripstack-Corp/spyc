@@ -444,8 +444,8 @@ fn install_panic_hook() {
 /// its own jar may start with no terminal attached, and then nothing answers
 /// its probes: `false` with it, and they wait for the first attach.
 fn take_terminal() -> Result<(Tui, Option<pane::jar::session::OwnJar>, bool)> {
-    // A wait for its own jar that the person stopped: the jar is left as it
-    // was, and spyc goes having started nothing (#1923).
+    // A wait for its own jar that the person stopped (#1923), or a jar of its
+    // own that won't take it: spyc goes having started nothing.
     let own_jar = pane::jar::session::link_own().unwrap_or_else(|stopped| {
         eprintln!("{}", stopped.line());
         std::process::exit(stopped.status())
@@ -453,7 +453,10 @@ fn take_terminal() -> Result<(Tui, Option<pane::jar::session::OwnJar>, bool)> {
     let probe = own_jar
         .as_ref()
         .is_none_or(pane::jar::session::OwnJar::attached);
-    Ok((terminal_or_why(setup_terminal(probe))?, own_jar, probe))
+    if let Some(jar) = own_jar.as_ref().filter(|_| probe) {
+        jar.follow_terminal();
+    }
+    Ok((terminal_or_why(setup_terminal())?, own_jar, probe))
 }
 
 /// The terminal `setup` took, or why spyc couldn't take one: with none
@@ -617,16 +620,27 @@ pub fn run() -> Result<()> {
     let (picker, colour) = terminal::ask_at_start(probe, color_mode);
     let stderr_log = stderr_capture::start(stderr_capture::upgraded_in_place());
     crate::pause::at("app.new");
+    let _gone = AppGone;
     let mut app = App::new(cli.resume, own_jar.is_some(), color_mode, &colour);
     app.set_cwd_file(cwd_file);
     app.set_stderr_log(stderr_log);
     app.queue_startup_commands(cli.cmd);
     app.set_picker(picker);
     app.set_shift_esc(crate::terminal::keyboard_enhancement_supported());
-    app.set_own_jar(own_jar);
+    app.set_own_jar(own_jar, color_mode);
     app.set_handed_save(cli.handed_over_session);
     let result = app.run(&mut terminal);
     finish(&mut app, &mut terminal, result)
+}
+
+/// Dropped after the `App`, as `run` returns or a panic unwinds it: a test
+/// holds spyc there, its tabs gone and its process not yet (#2556).
+struct AppGone;
+
+impl Drop for AppGone {
+    fn drop(&mut self) {
+        crate::pause::at("app.gone");
+    }
 }
 
 /// After the loop: restore the terminal, then either hand the session over

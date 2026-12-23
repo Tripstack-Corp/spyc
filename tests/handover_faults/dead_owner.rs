@@ -27,7 +27,7 @@ pub fn restore_noted(world: &World, r: &Spyc) -> String {
 /// Wait for spyc `s` to note each of its [`TABS`] tabs started in its jar.
 /// A jar names its owner before that spyc's loop has the tab, and a `^d`
 /// typed between the two is refused, the tab still starting.
-fn every_tab_started(world: &World, s: &Spyc) {
+pub fn every_tab_started(world: &World, s: &Spyc) {
     let started = || {
         noted_by(world, s.pid())
             .iter()

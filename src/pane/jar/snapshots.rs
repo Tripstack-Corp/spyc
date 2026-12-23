@@ -240,6 +240,26 @@ pub fn engine_from(snapshot: &Snapshot, (rows, cols): (u16, u16)) -> PaneEngine 
     e
 }
 
+/// R17b and R12c: the snapshot an adoption starts from. The newest this
+/// build can use, binary before portable at one offset; one older than the
+/// jar's oldest byte too, since past a gap it's still where the program's
+/// modes and history come back from.
+pub(super) fn choose(
+    fetched: &[Snapshot],
+    head: u64,
+    decodes: impl Fn(&[u8]) -> bool,
+) -> Option<&Snapshot> {
+    fetched
+        .iter()
+        .filter(|s| s.offset <= head)
+        .filter(|s| match s.format {
+            SNAPSHOT_BINARY => decodes(&s.blob),
+            SNAPSHOT_VT => true,
+            _ => false,
+        })
+        .max_by_key(|s| (s.offset, s.format == SNAPSHOT_BINARY))
+}
+
 /// What made a binary snapshot: this spyc and the libghostty pin it links.
 fn build() -> String {
     format!(

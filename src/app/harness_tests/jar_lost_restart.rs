@@ -688,13 +688,13 @@ fn a_tab_whose_jar_started_with_sigchld_ignored_says_its_programs_exit_code() {
     });
 }
 
-/// #2048, the owner's ruling on the refuter's break 2 (naming the program by
-/// its checked start is #2071): a restored `[detached]` tab whose program
-/// still runs names no pid, on its screen or at `^a R`, and each says what
-/// is true: the program outlived its jar, and the tab can't be restarted
-/// until that has ended (#1910).
+/// #2071, the owner's ruling: a restored `[detached]` tab whose program
+/// still runs names it at `^a R`, with the `kill` that ends it, by the pid
+/// and start its save recorded, which that look finds running. Its screen,
+/// written once, names no pid, and says what is true: the program outlived
+/// its jar, and the tab can't be restarted until that has ended (#1910).
 #[test]
-fn a_restored_tab_beside_its_running_program_names_no_pid_and_says_what_is_true() {
+fn a_restored_tab_beside_its_running_program_names_it_at_a_restart_by_its_saved_start() {
     let dir = short_dir();
     let d = dir.path();
     let _ended = Starts(d);
@@ -719,25 +719,29 @@ fn a_restored_tab_beside_its_running_program_names_no_pid_and_says_what_is_true(
         });
         assert_eq!(starts(d), vec![first], "its program runs twice");
         assert!(alive(first), "the program that outlived its jar was ended");
-        // The jar's path, which the refusal names, may hold any digits.
-        let said = flash.split(" (its jar: ").next().unwrap_or_default();
-        for (what, text) in [("screen", screen.as_str()), ("restart", said)] {
+        let screen_after = held(&mut app);
+        for text in [&screen, &screen_after] {
             assert!(
                 !names(text, first) && spycs_kill(text).is_none(),
-                "the {what} names pid {first} or gives a kill: {text:?}"
+                "the screen names pid {first} or gives a kill: {text:?}"
             );
         }
+        let kill = spycs_kill(&flash);
+        assert!(
+            kill.is_some_and(|at| pids_after(&flash[at..]).contains(&first)),
+            "the restart doesn't give the kill that ends {first}: {flash:?}"
+        );
         let joined: String = screen.split_whitespace().collect();
         assert!(
             joined.contains("outliveditsjar") && joined.contains("^axclosesthetab"),
             "the screen doesn't say its program outlived its jar, or the way out: {screen:?}"
         );
         assert!(
-            said.contains("can't be restarted") && said.contains("^a x"),
-            "the restart doesn't say the tab can't be restarted, or the way out: {flash:?}"
+            flash.contains("^a x"),
+            "the restart doesn't say the way out: {flash:?}"
         );
         assert!(
-            joined.contains("^aRstartsthistab") && said.contains("^a R starts this tab"),
+            joined.contains("^aRstartsthistab") && flash.contains("^a R starts this tab"),
             "the tab doesn't say ^a R starts it once its program has ended: {screen:?} | {flash:?}"
         );
     });

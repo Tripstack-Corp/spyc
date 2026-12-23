@@ -58,6 +58,9 @@
 //! The terminal's SSH agent goes with it: `spyc attach` names it, and the
 //! session's spyc points its tabs there (`pane::ssh_agent`).
 //!
+//! What the terminal is goes with it too (`terminal::named`): the session's
+//! spyc draws on it by that, not by what the terminal it started in was.
+//!
 //! It refuses to run inside spyc, as tmux refuses to nest: from a pane, or
 //! from anything a spyc or a pane's program started, the session would show
 //! inside one of its own panes, and every key and every frame would go round.
@@ -168,14 +171,16 @@ pub fn run(name: Option<&str>, force: bool) -> anyhow::Result<()> {
     while waited_for_restart(&chosen.socket).map_err(|e| unattached(&chosen.name, &e))? {
         take_over_or_say(&chosen)?;
     }
+    name_this_terminal(&chosen.socket);
     crate::terminal::restore_on_signal();
     let spyc = session_spyc(&chosen.socket);
     let attached = super::place::attach(&chosen.socket, &token);
+    crate::pause::at("attach.ended");
     // The session's spyc may have ended without a quit of its own (killed,
     // crashed): its jar, holding only the exit, ends too. Judged on evidence:
     // the jar's lock, or the spyc it ran gone by its start time.
     if session_ended(&chosen.socket) || spyc.is_some_and(gone) {
-        super::session::forget_token(&chosen.socket);
+        super::session::forget_this_token(&chosen.socket, &token);
         if let Some(hint) = ended_hint(&chosen.name) {
             eprintln!("spyc: {hint}");
         }
@@ -295,6 +300,17 @@ fn inside_spyc(pane: Option<&std::ffi::OsStr>, jar: Option<&Path>) -> Option<Str
             jar.display()
         )),
         SocketState::Stale | SocketState::Missing => None,
+    }
+}
+
+/// Say what this terminal is where the spyc of the session at `socket` looks
+/// as it hears it attach (#1864). Just before the attach, so one that ends
+/// sooner leaves what the attached terminal said.
+fn name_this_terminal(socket: &Path) {
+    use crate::terminal::named;
+    named::have_tmux_pass_on();
+    if let Err(e) = super::session::name_terminal(socket, &named::Named::of_process()) {
+        eprintln!("spyc: the session isn't told what terminal this is: {e:#}");
     }
 }
 

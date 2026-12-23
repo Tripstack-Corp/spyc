@@ -97,6 +97,10 @@ const fn consent_frame(kind: &PromptKind) -> Option<(&'static str, u16, &'static
 /// The one line a terminal too small to lay out shows.
 const TOO_SMALL: &str = "spyc: window too small";
 
+/// The same while `^d`, the one key that answers there, waits on a question
+/// the line has no room for.
+const TOO_SMALL_ASKS: &str = "spyc: window too small; enlarge it to answer";
+
 impl App {
     /// The frame of a terminal below [`super::layout::frame_fits`]: its top row
     /// says so, as far as it fits; nothing else is drawn.
@@ -108,7 +112,12 @@ impl App {
             ..area
         };
         let style = Style::default().fg(self.view.theme.status_suffix);
-        frame.render_widget(Paragraph::new(Span::styled(TOO_SMALL, style)), row);
+        let said = if self.leave_question_waits() {
+            TOO_SMALL_ASKS
+        } else {
+            TOO_SMALL
+        };
+        frame.render_widget(Paragraph::new(Span::styled(said, style)), row);
     }
 
     /// P3-1 visual bell: paint spyc's spice-heat gradient border pulse over the

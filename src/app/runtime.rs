@@ -64,6 +64,19 @@ pub(super) struct ProjectRuntime {
         std::collections::HashMap<u32, Box<dyn pager_stream::PagerStream>>,
 }
 
+/// When the next autosave is due.
+#[derive(Debug, Default)]
+pub(super) struct AutosaveDue {
+    /// The armed `Deadline::Autosave` fire instant (debounce-window end).
+    /// `Some` only while a change awaits its save. An OS-ish clock value,
+    /// correctly in `Runtime` (never the pure Model).
+    pub(super) at: Option<std::time::Instant>,
+    /// A tab's, capture's or task's start has landed since the last save, so
+    /// what changed is saved as soon as no start is under way, not at the
+    /// debounce (#2539).
+    pub(super) start_landed: bool,
+}
+
 /// A parked `wait_for_scope_clear` MCP call (P2): the caller's resolved owner
 /// key + queried paths, the deadline it times out at, and the one-shot reply
 /// sender the loop fires once its scope clears / the deadline passes. Held in
@@ -77,12 +90,20 @@ pub(super) struct PendingScopeWait {
 
 /// One `^d`'s handover, from its ask to the handover once its session jar
 /// is bound: what it carries across the names it tries and the starts it
-/// waits on; and whether a `:detach`'s session jar starts.
+/// waits on; whether a `:detach`'s session jar starts; which archives'
+/// unwritten changes may go with this spyc, however it ends; and the closes
+/// spyc waits for before it goes.
 #[derive(Default)]
 pub(super) struct HandoverState {
     /// `^d` in a plain spyc, for the loop to save the session and start its
     /// jar before it hands over (`App::prepare_handover`).
     pub(super) asked: bool,
+    /// The user let the `:upgrade` now pending drop an archive's unwritten
+    /// changes (`detach::Leaving`).
+    pub(super) drop_unwritten: bool,
+    /// The archives whose unwritten changes the person was asked about and
+    /// let go, by a quit or `spyc shutdown` too.
+    pub(super) unwritten: super::archive::Unwritten,
     /// `^d`'s session jar is starting on a worker (`App::prepare_handover`).
     pub(super) starting: bool,
     /// A `:detach project` or `:detach tab`'s session jar is starting on a
@@ -105,6 +126,9 @@ pub(super) struct HandoverState {
     pub(super) handover: Option<super::detach::Handover>,
     /// `:upgrade`'s look at the installed spyc.
     pub(super) upgrade_ask: super::detach::UpgradeAsk,
+    /// The closed tabs' and captures' programs still ending, which a handover
+    /// and a quit wait for (`App::see_closes_out`).
+    pub(super) closes: crate::pane::Closes,
 }
 
 impl HandoverState {
@@ -182,10 +206,8 @@ pub(super) struct Runtime {
     /// a save lists it (#1793), so each is a change the next autosave writes,
     /// though nothing the session lists has changed.
     pub(super) jar_takes: u64,
-    /// The armed `Deadline::Autosave` fire instant (debounce-window end). `Some`
-    /// only while a change awaits its save; cleared on save / when clean. An
-    /// OS-ish clock value, correctly in `Runtime` (never the pure Model).
-    pub(super) autosave_due: Option<std::time::Instant>,
+    /// When the next autosave is due; cleared on save / when clean.
+    pub(super) autosave_due: AutosaveDue,
     /// The autosave in flight, on its worker (`session::autosave_worker`).
     pub(super) autosaves: Landing<super::session::Autosaved>,
     /// A deferred terminal scrollback snapshot: when to take it, and which tab
@@ -328,10 +350,11 @@ pub(super) struct Runtime {
     /// archive.
     pub(super) archive_writes:
         std::collections::HashMap<std::path::PathBuf, crate::archive::journal::StagedStats>,
-    /// Edits saved to an archive's extracted copies while it was written,
-    /// held aside from its re-read until it is mounted again
-    /// (`App::restore_late_edits`).
-    pub(super) archive_held: std::collections::HashMap<std::path::PathBuf, super::archive::Held>,
+    /// The archives being read again after their write, with the edits it didn't
+    /// carry held aside until each is mounted again
+    /// (`App::restore_late_edits`). One whose re-read failed stays.
+    pub(super) archive_held:
+        std::collections::HashMap<std::path::PathBuf, std::sync::Arc<super::archive::ReadBack>>,
     /// Each mount's watch on its staging folder, by archive
     /// (`App::note_staging_edits`). A mount without one is checked for
     /// edits by statting every member it recorded.
@@ -473,6 +496,8 @@ pub(super) struct TabAgent {
     pub(super) agent: Option<std::path::PathBuf>,
     /// The directory the links are in (`pane::ssh_agent::links_dir`).
     pub(super) links: Option<std::path::PathBuf>,
+    /// When the running tabs' links were last made (`app::ssh_links`).
+    pub(super) freshened: Option<super::ssh_links::Freshened>,
 }
 
 impl TabAgent {
@@ -485,6 +510,7 @@ impl TabAgent {
             Self {
                 agent: crate::pane::ssh_agent::from_env().and_then(Result::ok),
                 links: crate::pane::ssh_agent::links_dir(),
+                freshened: None,
             }
         }
     }
@@ -526,7 +552,7 @@ impl Runtime {
             next_sink_id: 0,
             autosave_last_saved_fp: None,
             jar_takes: 0,
-            autosave_due: None,
+            autosave_due: AutosaveDue::default(),
             autosaves: Landing::default(),
             pane_scroll_settle: None,
             scope_waiters: Vec::new(),
@@ -629,6 +655,13 @@ impl Runtime {
         self.projects
             .get_mut(&self.active)
             .expect("active always names a live project")
+    }
+
+    /// `pane` is a tab's, whose earlier ids are `ids` (#2541): a stand-in too,
+    /// even one that refused the start. What changed is saved without delay.
+    pub(super) fn started(&mut self, pane: &Pane, ids: Vec<String>) {
+        pane.host.forget.replacing(ids);
+        self.autosave_due.start_landed = true;
     }
 
     /// Every open project's tab set, by project. What spyc does for its tabs

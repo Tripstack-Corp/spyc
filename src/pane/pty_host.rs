@@ -184,6 +184,10 @@ pub struct PtyHost {
     /// program it runs, which only a welcome or a spawn's pid names (#1792):
     /// read through `jar_facts()`, never written outside this module.
     jar_facts: super::jar::JarFacts,
+    /// The wait for the end of a jar that runs and couldn't be reached.
+    unreached_exit: Option<super::jar::ExitWatch>,
+    /// The start this host stands in for (`leave_start`).
+    start: Option<super::jar::Watch>,
     /// Whether a start in the tab's place ran (`super::earlier::Forget`).
     pub forget: super::earlier::Forget,
     /// A program taken back from its jar, until the pane takes its snapshot.
@@ -340,6 +344,7 @@ impl PtyHost {
         self.snapshots = jar.snapshots;
         self.jar_socket = jar.socket;
         self.jar_facts = jar.facts;
+        self.start = jar.start;
         self.adopted = jar.adoption.is_some();
         self.adoption = jar.adoption;
     }
@@ -376,6 +381,8 @@ impl PtyHost {
             snapshots: None,
             jar_socket: None,
             jar_facts: super::jar::JarFacts::NONE,
+            unreached_exit: None,
+            start: None,
             forget: super::earlier::Forget::default(),
             adoption: None,
             adopted: false,
@@ -737,8 +744,12 @@ impl Drop for PtyHost {
         // spyc unwinds is in a crash, not a quit: its jar is told nothing, and
         // keeps the program. The sever keeps it, not a Kill left unsent: one
         // queued before the sever goes with the connection. A panic spyc
-        // outlives, a worker's it caught, ends the program as a quit does.
-        if std::thread::panicking() && crate::terminal::a_panic_here_ends_spyc() && self.jarred() {
+        // outlives, a worker's it caught, ends the program as a quit does. A
+        // stand-in's start is left as it stands (#2556).
+        if std::thread::panicking()
+            && crate::terminal::a_panic_here_ends_spyc()
+            && (self.leave_start() || self.jarred())
+        {
             self.sever_jar();
             return;
         }
@@ -818,6 +829,7 @@ struct JarFields {
     socket: Option<std::path::PathBuf>,
     adoption: Option<super::jar::Adoption>,
     facts: super::jar::JarFacts,
+    start: Option<super::jar::Watch>,
 }
 
 /// A jarred program's stand-ins, as a host holds them.
@@ -838,6 +850,7 @@ fn jar_parts(j: super::jar::Jarred) -> anyhow::Result<(Option<JarFields>, Spawne
         socket: j.socket,
         adoption: j.adoption,
         facts,
+        start: j.start,
     };
     Ok((Some(fields), (j.master, reader, input, j.child)))
 }
@@ -875,6 +888,7 @@ fn spawn_native(
     let input = InputWriter::new(master.take_writer()?)?;
     #[cfg(target_os = "macos")]
     settle_libnotify_before_fork();
+    let marked = super::jar::start_mark::mark_native(&spec.forget);
     let super::earlier::Started::Pty(child) = super::earlier::start_program(
         spec.earlier,
         &spec.forget,
@@ -888,6 +902,10 @@ fn spawn_native(
     else {
         anyhow::bail!("a start on a PTY started no program there");
     };
+    if let Some(mut marked) = marked {
+        marked.runs(child.process_id().and_then(super::jar::process_of));
+        marked.keep();
+    }
     // We don't need our own handle on the slave — once the child
     // exits, the master read side will see EOF.
     drop(slave);

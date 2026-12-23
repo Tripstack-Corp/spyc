@@ -131,8 +131,15 @@ impl App {
     /// something of the session for a later restore gives it up, but only
     /// once this spyc's own session is saved: that record tells a restore
     /// which read the session earlier what this one has. While it can't be
-    /// saved the claim is all that does, so it stays.
-    pub(super) fn save_and_settle_claim(&mut self, claim: Holding, adopted: bool) {
+    /// saved the claim is all that does, so it stays. The session's record,
+    /// as `read`, then loses what this spyc took and what running spycs
+    /// `held` of it ([`Self::leave_the_rest_of`]), under the claim.
+    pub(super) fn save_and_settle_claim(
+        &mut self,
+        claim: Holding,
+        (read, held): (&Manifest, &HashSet<PathBuf>),
+        adopted: bool,
+    ) {
         let leaves_some = !adopted && claim.0.is_some();
         // Saved before the claim goes, so whoever wins it next reads the copy.
         let saved = self.save_what_a_restore_kept(leaves_some);
@@ -142,7 +149,58 @@ impl App {
         }
         // A test holds a restore here, its claim still held (#1882).
         crate::pause::at("restore.saved");
+        self.leave_the_rest_of(read, held);
         drop(claim);
+    }
+
+    /// Save the session this spyc `read` and restored a part of again,
+    /// without the jars of the tabs and tasks it took, and those running
+    /// spycs `held`.
+    ///
+    /// SPYC-TRAP(part-restored-tabs-leave-the-record): a later restore of the
+    /// record goes by its jars, and a tab started again since has another one:
+    /// left in the record, its program would start a second time (#2481).
+    /// Called only once this spyc's own session, which lists those tabs, is
+    /// saved, so a crash between the two saves loses none.
+    fn leave_the_rest_of(&mut self, read: &Manifest, held: &HashSet<PathBuf>) {
+        let mut taken = self.jars_taken_of(read);
+        taken.extend(held.iter().cloned());
+        if taken.is_empty() {
+            return;
+        }
+        // One saved since, by a spyc that knows no claims, isn't this one's.
+        let now = crate::state::sessions::load_manifests()
+            .into_iter()
+            .find(|now| now.id == read.id && same_save(now, read));
+        let Some(now) = now else {
+            return;
+        };
+        if let Err(e) = crate::state::sessions::save_session(&now.without_jars(&taken)) {
+            self.state.note_error(&format!(
+                "{} still lists the tabs restored here: {e:#}",
+                shown_name(read)
+            ));
+        }
+    }
+
+    /// The jars `read` names of the tabs and tasks this spyc has now: a tab
+    /// by its jar, or by the id it took back, which it has with no jar too.
+    fn jars_taken_of(&self, read: &Manifest) -> HashSet<PathBuf> {
+        let mut jars: HashSet<PathBuf> =
+            (self.saved_tasks().into_iter().map(|t| t.jar_socket)).collect();
+        let mut ids = HashSet::new();
+        for entry in (self.runtime.every_tab_set()).flat_map(|(_, tabs)| tabs.tabs()) {
+            jars.extend(crate::app::session::listed_jar(entry).map(Path::to_path_buf));
+            ids.insert(entry.info.id.as_str());
+        }
+        let tabs = read.projects.iter().flat_map(|p| &p.tabs);
+        let by_id = tabs
+            .filter(|t| ids.contains(t.pane_id.as_str()))
+            .filter_map(|t| t.jar_socket.as_deref());
+        (read.jar_sockets().filter(|s| jars.contains(*s)))
+            .chain(by_id)
+            .map(Path::to_path_buf)
+            .collect()
     }
 
     /// Make the record of a session this spyc won the claim on its own: this
@@ -346,4 +404,41 @@ fn same_save(a: &Manifest, b: &Manifest) -> bool {
 fn is_this_spyc(who: &claim::Claimant) -> bool {
     let me = claim::Claimant::this_spyc();
     who.pid == me.pid && who.process_started == me.process_started
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A spyc that knows no claims may save the session again while a restore
+    /// of what it was holds the claim: that save is left as it is (#2481).
+    #[test]
+    fn a_record_saved_again_since_it_was_read_isnt_written() {
+        let dir = tempfile::tempdir().expect("a directory for the state");
+        let tab = |label: &str| -> SavedTab {
+            serde_json::from_value(serde_json::json!({
+                "command": "sh", "label": label, "cwd": "/",
+                "jar_socket": dir.path().join(label)
+            }))
+            .expect("fixture")
+        };
+        let session = |labels: &[&str]| {
+            let tabs = labels.iter().copied().map(tab).collect();
+            Manifest::one_project(1, 1, "SAGE", dir.path(), tabs)
+        };
+        let read = session(&["taken", "left"]);
+        crate::state::with_state_root(&dir.path().join("state"), || {
+            let taken = std::iter::once(dir.path().join("taken")).collect();
+            let kept_after = |now: &Manifest| -> Vec<String> {
+                crate::state::sessions::save_session(now).expect("save the session");
+                App::test_app(dir.path().to_path_buf()).leave_the_rest_of(&read, &taken);
+                let kept = crate::state::sessions::load_manifests();
+                let tabs = kept.iter().flat_map(|m| &m.projects).flat_map(|p| &p.tabs);
+                tabs.map(|t| t.label.clone()).collect()
+            };
+            assert_eq!(kept_after(&read), ["left"], "premise: the one read is");
+            let since = ["taken", "left", "new"];
+            assert_eq!(kept_after(&session(&since)), since);
+        });
+    }
 }

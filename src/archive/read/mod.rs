@@ -22,6 +22,8 @@ use super::index::{
 use super::scan::IndexFacts;
 use crate::state::private;
 
+pub mod print;
+
 /// An indexed archive, plus what was odd about it.
 #[derive(Debug)]
 pub struct Indexed {
@@ -53,13 +55,16 @@ fn index_zip(archive: &Path, cap: usize) -> Result<Indexed> {
     let mut zip = zip::ZipArchive::new(BufReader::new(file))
         .with_context(|| format!("reading zip {}", archive.display()))?;
     let mut builder = IndexBuilder::new(cap);
+    let mut print = print::ZipPrint::default();
     for i in 0..zip.len() {
         // `by_index_raw` reads the member's central-directory record and does
         // not decompress — the reason indexing a multi-gigabyte zip is instant.
         let Ok(member) = zip.by_index_raw(i) else {
             builder.facts.unsupported_method += 1;
+            print.add_unreadable();
             continue;
         };
+        print.add_member(&member);
         // Taken first so a dropped member counts as one oddity, not two. zip
         // reads a non-UTF-8 name as CP437, which maps every byte, so a name it
         // refuses is one nothing could decode.
@@ -103,7 +108,9 @@ fn index_zip(archive: &Path, cap: usize) -> Result<Indexed> {
             break;
         }
     }
-    let (index, facts) = builder.finish(archive.to_path_buf(), ArchiveFormat::Zip, compressed_size);
+    let (mut index, facts) =
+        builder.finish(archive.to_path_buf(), ArchiveFormat::Zip, compressed_size);
+    index.print = print.print_with(zip.comment());
     Ok(Indexed { index, facts })
 }
 
@@ -111,7 +118,8 @@ fn index_tar(archive: &Path, cap: usize) -> Result<Indexed> {
     let file = File::open(archive).with_context(|| format!("opening {}", archive.display()))?;
     let compressed_size = file.metadata().map_or(0, |m| m.len());
     let mut builder = IndexBuilder::new(cap);
-    let mut tar = tar::Archive::new(BufReader::new(file));
+    let mut printing = print::Printing::new(file);
+    let mut tar = tar::Archive::new(BufReader::new(&mut printing));
     let entries = tar
         .entries()
         .with_context(|| format!("reading tar {}", archive.display()))?;
@@ -124,7 +132,10 @@ fn index_tar(archive: &Path, cap: usize) -> Result<Indexed> {
             break;
         }
     }
-    let (index, facts) = builder.finish(archive.to_path_buf(), ArchiveFormat::Tar, compressed_size);
+    drop(tar);
+    let (mut index, facts) =
+        builder.finish(archive.to_path_buf(), ArchiveFormat::Tar, compressed_size);
+    index.print = print_of(&index, printing)?;
     Ok(Indexed { index, facts })
 }
 
@@ -146,11 +157,8 @@ pub fn stream_mount(
 ) -> Result<Indexed> {
     let file = File::open(archive).with_context(|| format!("opening {}", archive.display()))?;
     let compressed_size = file.metadata().map_or(0, |m| m.len());
-    let reader: Box<dyn Read> = match format {
-        ArchiveFormat::TarGz => Box::new(flate2::read::GzDecoder::new(BufReader::new(file))),
-        ArchiveFormat::TarZst => Box::new(zstd::stream::read::Decoder::new(BufReader::new(file))?),
-        _ => bail!("{} is not a streamed format", format.label()),
-    };
+    let mut printing = print::Printing::new(file);
+    let reader = decompressed(BufReader::new(&mut printing), format)?;
     private::make_dir(staging_root)
         .with_context(|| format!("creating staging dir {}", staging_root.display()))?;
 
@@ -201,8 +209,33 @@ pub fn stream_mount(
             );
         }
     }
-    let (index, facts) = builder.finish(archive.to_path_buf(), format, compressed_size);
+    drop(tar);
+    let (mut index, facts) = builder.finish(archive.to_path_buf(), format, compressed_size);
+    index.print = print_of(&index, printing)?;
     Ok(Indexed { index, facts })
+}
+
+/// The print of the tar `index` was read from, through `printing`. One capped
+/// is never written, so what is left of it isn't read for a print.
+fn print_of(index: &ArchiveIndex, printing: print::Printing) -> Result<Vec<u8>> {
+    if index.truncated {
+        return Ok(Vec::new());
+    }
+    printing
+        .print()
+        .with_context(|| format!("reading {}", index.archive.display()))
+}
+
+/// The tar in the compressed stream `from`.
+fn decompressed<'a>(
+    from: impl std::io::BufRead + 'a,
+    format: ArchiveFormat,
+) -> Result<Box<dyn Read + 'a>> {
+    Ok(match format {
+        ArchiveFormat::TarGz => Box::new(flate2::read::GzDecoder::new(from)),
+        ArchiveFormat::TarZst => Box::new(zstd::stream::read::Decoder::with_buffer(from)?),
+        _ => bail!("{} is not a streamed format", format.label()),
+    })
 }
 
 /// Re-extract only the members whose staged copies have gone missing.
@@ -216,19 +249,18 @@ pub fn stream_mount(
 /// An existing file is never overwritten: a staged copy the user has *edited* is
 /// the whole point of the pending change, and refilling must not undo it. Returns
 /// how many members were restored.
+///
+/// `file` is the archive, open: the one a write checked, whatever is at its
+/// path by now.
 pub fn restage_missing(
     archive: &Path,
+    mut file: &File,
     index: &super::ArchiveIndex,
     staging_root: &Path,
     cap: usize,
 ) -> Result<usize> {
-    let format = index.format;
-    let file = File::open(archive).with_context(|| format!("opening {}", archive.display()))?;
-    let reader: Box<dyn Read> = match format {
-        ArchiveFormat::TarGz => Box::new(flate2::read::GzDecoder::new(BufReader::new(file))),
-        ArchiveFormat::TarZst => Box::new(zstd::stream::read::Decoder::new(BufReader::new(file))?),
-        _ => bail!("{} is not a streamed format", format.label()),
-    };
+    file.seek(SeekFrom::Start(0))?;
+    let reader = decompressed(BufReader::new(file), index.format)?;
     let mut facts = super::scan::IndexFacts::default();
     let mut restored = 0;
     let mut seen = 0;

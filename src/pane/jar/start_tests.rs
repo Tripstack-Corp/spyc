@@ -123,6 +123,7 @@ mod checks {
                     adopt: None,
                     adopt_process: None,
                     retake: false,
+                    after_quit: None,
                     replay_from: None,
                     exit_linger: None,
                     watch: None,
@@ -434,10 +435,10 @@ mod checks {
                  which reaches the watch whoever else holds a copy",
             ),
             (
-                "src/agent/tail/native.rs",
-                2,
-                "the session-file followers' stop lines: each ends by `shutdown`, \
-                 which reaches the reader whoever else holds a copy",
+                "src/pane/jar/exit_watch.rs",
+                1,
+                "a jar's exit watch's stop line (#1800): it ends by `shutdown`, which \
+                 reaches the reader whoever else holds a copy",
             ),
             (
                 "src/mcp/statusline.rs",

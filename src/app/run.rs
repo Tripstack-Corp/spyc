@@ -542,7 +542,8 @@ impl App {
     /// Stays **synchronous** (unlike the interactive `^a x` close, which
     /// off-threads via `Pane::shutdown_detached`): the process is about to
     /// exit, and a detached reaper would die with it before killing children
-    /// in their own `setsid` process groups — orphaning the tree.
+    /// in their own `setsid` process groups — orphaning the tree. For the
+    /// same reason it waits for the closes still going (`see_closes_out`).
     ///
     /// Called from `main` *after* `restore_terminal`, so it runs on the normal
     /// screen: a child that doesn't exit promptly gets a `spyc: waiting for …`
@@ -577,15 +578,17 @@ impl App {
             // is, and one still starting once it lands. Before the queues are
             // sent, which closes each jar's connection: a kill asked for
             // later, by a host's drop, would reach no jar.
-            // A start that waits for a slow `spyc-jar` lands at once (#1926).
-            crate::pane::jar::store::give_up();
-            self.end_starts_in_flight();
-            self.end_tasks_at_quit();
+            self.end_starts_and_tasks_at_quit();
             self.send_each_jar_its_queue(&mut std::io::stderr());
         }
         // Released jars no quit let go: a loop that ended another way. With
         // no word that the answer was written, they stay this session's.
         let _ = self.let_released_jars_go();
+        if !ends_jars {
+            self.end_closed_starts("quit");
+        }
+        // Last: each tab's own end above ran beside these.
+        self.see_closes_out("quit");
         self.close_event_log();
     }
 
@@ -648,18 +651,28 @@ impl App {
     /// (SPYC-TRAP `panic-severs-jars`). `spyc -r` takes back the tabs and
     /// tasks the saved session names. A saved session names no capture: the
     /// next spyc offers the capture's jar among the jars no spyc owns, to take
-    /// back as a background task.
+    /// back as a background task. A start or a take-back still under way is
+    /// left as it stands (#2556, `pane_starts::left`).
     pub fn end_loop(&mut self, result: &Result<()>) {
         let crash = match super::proc::ending(result) {
             Ending::Quit => return self.run_teardown(),
             Ending::ReaderPanicked => "the input reader panicked",
             Ending::TerminalLost => "the terminal closed",
         };
+        self.leave_unwritten_noted();
         for (_, host) in self.jar_hosts() {
             host.sever_jar();
         }
-        self.state
-            .note_event(&format!("{crash}: every tab runs on in its jar"));
+        let starting = self.leave_starts_in_flight() + self.leave_task_starts_in_flight();
+        let runs_on = if starting == 0 {
+            "every tab runs on in its jar".to_string()
+        } else {
+            format!(
+                "every tab that had started runs on in its jar; {starting} still starting or \
+                 being taken back, left as they stood"
+            )
+        };
+        self.state.note_event(&format!("{crash}: {runs_on}"));
         self.close_event_log();
     }
 
@@ -690,6 +703,7 @@ impl App {
         self.wire_at_startup();
         self.start_own_jar(terminal, foreground_exec);
         self.watch_continues();
+        self.say_kept_archives();
     }
 
     pub fn run(&mut self, terminal: &mut Tui) -> Result<()> {

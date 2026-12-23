@@ -21,7 +21,8 @@ use crate::pane::pty_host::PtyHost;
 use super::landing::spawn_worker;
 use super::{App, Wake};
 
-mod at_quit;
+pub(super) mod at_quit;
+mod left;
 
 /// A capture's host, started in a jar on a worker, or why it wasn't.
 pub(super) struct CaptureStart {
@@ -34,6 +35,9 @@ pub(super) struct CaptureStart {
 
 /// How long a stand-in, or a host nothing will read, has to end.
 const END_WAIT: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// A capture closed while it started, as a wait for its end names it.
+const A_CLOSED_CAPTURE: &str = "a closed capture";
 
 impl App {
     /// The host a capture of `cmd` in `dir` starts on, its jar `told` what it
@@ -94,7 +98,7 @@ impl App {
         host.sever_jar();
         match self.retake_host_from(socket, Some(reached)) {
             Ok((stand_in, id)) => {
-                end(std::mem::replace(host, stand_in));
+                self.end_capture(std::mem::replace(host, stand_in));
                 Some(id)
             }
             Err(e) => {
@@ -150,6 +154,7 @@ impl App {
         for note in jar::take_token_notes() {
             self.state.flash_info(note);
         }
+        self.runtime.autosave_due.start_landed |= any;
         any
     }
 
@@ -220,16 +225,23 @@ impl App {
                 }),
         };
         let Some(slot) = slot else {
-            end(host);
+            self.end_capture(host);
             return;
         };
         host.set_wake(wake);
         host.fire_wake_now();
-        end(std::mem::replace(slot, host));
+        let stand_in = std::mem::replace(slot, host);
+        self.end_capture(stand_in);
     }
 }
 
 impl App {
+    /// End `host`, which no capture or task keeps, off the loop.
+    fn end_capture(&self, host: PtyHost) {
+        self.closes()
+            .end_off_loop(END_WAIT, A_CLOSED_CAPTURE.into(), host.into());
+    }
+
     /// Whose jar the start `id` took back, as its output names it: the
     /// capture's or a task's.
     fn whose_jar(&self, id: u64) -> &'static str {
@@ -244,11 +256,6 @@ impl App {
             "this task's"
         }
     }
-}
-
-/// End `host` off the loop.
-fn end(mut host: PtyHost) {
-    std::thread::spawn(move || host.shutdown(END_WAIT));
 }
 
 /// A capture's PTY size: the terminal's.

@@ -32,15 +32,27 @@ pub struct JarFacts {
     /// The program the tab runs, as a process: what a start in its place
     /// looks for (`crate::pane::earlier`).
     program: Option<JarProcess>,
-    /// The program a start in this tab's place was refused beside, found
-    /// running, or what it left, as the start refused (#1910), or failed
-    /// before it looked for (#2494).
-    refused_beside: Option<JarProcess>,
-    /// What a start that failed before it looked had to look for, where
-    /// nothing names it: the next start refuses, as that one would have.
-    unnamed: Option<Unnamed>,
+    /// The program an earlier start in this tab's place left it with.
+    kept: Kept,
     /// A restart told the program to end, and its end wasn't seen (#1792).
     pub told_to_end: bool,
+}
+
+/// The program a start that failed left its tab with, which the tab doesn't
+/// run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kept {
+    None,
+    /// The start was refused beside it, found running, or what it left, as
+    /// the start refused (#1910): the next start looks for it.
+    Beside(JarProcess),
+    /// A restart was to end it first and never saw it end (#2025): kept only
+    /// to name what of it still runs. Its jar ran on without this spyc, so
+    /// another may have replaced it: no start goes by it, and no save says it.
+    Unended(JarProcess),
+    /// A start that failed before it looked had this to look for, nothing
+    /// naming it: the next start refuses, as that one would have (#2494).
+    Unnamed(Unnamed),
 }
 
 impl JarFacts {
@@ -49,8 +61,7 @@ impl JarFacts {
         process: None,
         unreached: false,
         program: None,
-        refused_beside: None,
-        unnamed: None,
+        kept: Kept::None,
         told_to_end: false,
     };
 
@@ -61,8 +72,7 @@ impl JarFacts {
             process: j.process,
             unreached: j.unreached,
             program: j.program,
-            refused_beside: None,
-            unnamed: None,
+            kept: Kept::None,
             told_to_end: false,
         }
     }
@@ -85,26 +95,42 @@ impl JarFacts {
     /// the one an earlier start was refused beside (#1910) or never got to
     /// look for (#2494).
     pub const fn looks_for(&self) -> Option<JarProcess> {
-        match self.program {
-            Some(program) => Some(program),
-            None => self.refused_beside,
+        match (self.program, self.kept) {
+            (Some(program), _) | (None, Kept::Beside(program)) => Some(program),
+            (None, Kept::None | Kept::Unended(_) | Kept::Unnamed(_)) => None,
         }
+    }
+
+    /// The program a restart never saw end, to name and never to start by.
+    pub const fn unended(&self) -> Option<JarProcess> {
+        match self.kept {
+            Kept::Unended(program) => Some(program),
+            Kept::None | Kept::Beside(_) | Kept::Unnamed(_) => None,
+        }
+    }
+
+    /// A restart of the tab never saw `program` end.
+    pub(in crate::pane) const fn left_unended(&mut self, program: JarProcess) {
+        self.kept = Kept::Unended(program);
     }
 
     /// A start in the tab's place was refused beside `program`.
     pub(in crate::pane) const fn keep_looking_for(&mut self, program: JarProcess) {
-        self.refused_beside = Some(program);
+        self.kept = Kept::Beside(program);
     }
 
     /// What the tab had, where a start failed before it looked and nothing
     /// names it.
-    pub const fn unnamed(&self) -> Option<Earlier> {
+    pub const fn unnamed(&self, jarred: bool) -> Option<Earlier> {
         let told = self.told_to_end;
-        match self.unnamed {
-            None => None,
-            Some(Unnamed::Saved) => Some(Earlier::Unknown { told, saved: true }),
-            Some(Unnamed::Unknown) => Some(Earlier::Unknown { told, saved: false }),
-            Some(Unnamed::Starting) => Some(Earlier::Starting { told }),
+        match self.kept {
+            Kept::None | Kept::Beside(_) | Kept::Unended(_) => None,
+            Kept::Unnamed(Unnamed::Starting) => Some(Earlier::Starting { told }),
+            Kept::Unnamed(unnamed) => Some(Earlier::Unknown {
+                told,
+                saved: matches!(unnamed, Unnamed::Saved),
+                jarred,
+            }),
         }
     }
 
@@ -113,9 +139,13 @@ impl JarFacts {
         match earlier {
             Earlier::None | Earlier::Ended => {}
             Earlier::Ran { program, .. } => self.keep_looking_for(program),
-            Earlier::Unknown { saved: true, .. } => self.unnamed = Some(Unnamed::Saved),
-            Earlier::Unknown { saved: false, .. } => self.unnamed = Some(Unnamed::Unknown),
-            Earlier::Starting { .. } => self.unnamed = Some(Unnamed::Starting),
+            Earlier::Unknown { saved: true, .. } => {
+                self.kept = Kept::Unnamed(Unnamed::Saved);
+            }
+            Earlier::Unknown { saved: false, .. } => {
+                self.kept = Kept::Unnamed(Unnamed::Unknown);
+            }
+            Earlier::Starting { .. } => self.kept = Kept::Unnamed(Unnamed::Starting),
         }
     }
 }

@@ -502,7 +502,8 @@ impl App {
     /// `Space x`: close the project in view. The only project open isn't
     /// closed from the leader, since `:q` closes it, nor one from inside the
     /// editor the close would end, as pane commands aren't. One with a tab or
-    /// an editor whose child still runs asks first, since closing ends them.
+    /// an editor whose child still runs asks first, since closing ends them, and
+    /// so does one with a tab whose program may (`unseen_ends`).
     pub(super) fn close_project(&mut self) {
         if self.state.open_projects().nth(1).is_none() {
             self.state.flash_error("the last project closes with :q");
@@ -515,15 +516,24 @@ impl App {
         }
         let id = self.state.active;
         let running = self.running_children();
-        if running == 0 {
+        let unseen = self.unseen_in_view();
+        if running == 0 && unseen.is_none() {
             self.close_project_now(id);
             return;
         }
         let label = self.state.label_of(id).unwrap_or_default();
-        self.state.mode = Mode::Prompting(Prompt::simple(
-            PromptKind::CloseProject(id),
-            format!("close project '{label}' ({running} running)? [y/N] "),
-        ));
+        let count = match running {
+            0 => String::new(),
+            n => format!(" ({n} running)"),
+        };
+        let kind = PromptKind::CloseProject(id);
+        let asks = format!("close project '{label}'{count}?");
+        self.state.mode = Mode::Prompting(match unseen {
+            None => Prompt::simple(kind, format!("{asks} [y/N] ")),
+            Some(unseen) => {
+                Prompt::simple(kind, format!("{asks} {unseen} [y/N] ")).answered_once_drawn()
+            }
+        });
     }
 
     /// Close project `id`, one of several open: from the project in view the
@@ -575,16 +585,18 @@ impl App {
             "a project is dropped once the user is out of it"
         );
         let mut owners = HashSet::new();
+        let closes = self.closes().clone();
         if let Some(mut project) = self.runtime.remove_project(id) {
             if let Some(tabs) = project.pane_tabs.as_mut() {
                 owners.extend(tabs.tabs().iter().map(|t| t.info.claim_owner.clone()));
-                while tabs.remove_at(0) {}
+                while tabs.remove_at(0, &closes) {}
             }
             for overlay in [project.top_overlay, project.top_overlay_right]
                 .into_iter()
                 .flatten()
             {
-                overlay.shutdown_detached(Duration::from_millis(250));
+                let what = "a closed project's overlay".to_string();
+                overlay.shutdown_detached(Duration::from_millis(250), what, &closes);
             }
         }
         self.drop_claims_of(&owners, why);

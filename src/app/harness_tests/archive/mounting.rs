@@ -734,6 +734,7 @@ fn a_request_while_a_write_is_reread_joins_the_reread() {
                 members: 3,
                 bytes: 1,
                 snapshot: None,
+                sums: crate::archive::write::Sums::new(),
             },
         });
         let (_, reread) = app.apply_archive_outcomes();

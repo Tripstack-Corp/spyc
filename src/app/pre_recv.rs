@@ -308,6 +308,10 @@ impl App {
             ctx.draw.mark(3);
         }
 
+        // The running tabs' SSH-agent links, made again twice a day. Nothing
+        // to draw.
+        self.settle_ssh_links(now_pre, std::time::SystemTime::now(), ctx);
+
         // P3-1 visual bell: advance/decay the spice-heat border-pulse flash
         // (armed only after a Blocked/Done transition when `[notify].visual`
         // is set; a no-op otherwise, so idle stays 0 dps).
@@ -358,6 +362,9 @@ impl App {
         // anything. Only looks at members handed to an editor, so an idle loop
         // (which never gets here) costs nothing either way.
         if self.settle_archive_edits() {
+            ctx.draw.mark(3);
+        }
+        if self.settle_unwritten_notes() {
             ctx.draw.mark(3);
         }
 

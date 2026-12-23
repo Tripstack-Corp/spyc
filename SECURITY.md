@@ -309,8 +309,10 @@ Three requests on spyc's MCP socket act on the whole session:
 `spyc/shutdown` saves it and ends spyc and every tab (`spyc shutdown` sends
 it), `spyc/release` lets the session go to another spyc (`:attach project`),
 and `spyc/upgrade` moves it to a newer install (`spyc attach` offers it).
+A fourth, `spyc/unwritten`, only asks: which archives have unwritten
+changes, for `spyc shutdown`'s question to name.
 What this protects against, plainly: a spyc that doesn't run in a session
-jar of its own takes none of the three, whatever they carry, and a caller
+jar of its own takes none of the four, whatever they carry, and a caller
 without the session's token is refused. The session's jar checks the token
 itself, so writing a token into the token file opens nothing (it locks
 `spyc attach` out, as above). It doesn't
@@ -318,7 +320,8 @@ stop a process of yours that reads the token file and sends it, as
 `spyc shutdown` does. A refusal is shown and logged in the session. There
 is no prompt to approve a request: a detached spyc has no one to ask. Each
 is answered, a refusal with why: `spyc attach` says why the session won't
-upgrade (no newer spyc where it runs from, a tab outside a jar) and attaches
+upgrade (no newer spyc where it runs from, a tab outside a jar, an archive
+with unwritten changes) and attaches
 to it as it is. An answer that doesn't come in time is no refusal: the
 session may be upgrading, so `spyc attach` says so and doesn't attach.
 Nor is the silence of a session whose spyc can't be reached at its MCP
@@ -426,7 +429,13 @@ like a path or a file name; the file itself keeps the message whole.
   selects an allowed alternative, so no copyleft obligation attaches.
 - **Source allow-list.** Only crates from
   `https://github.com/rust-lang/crates.io-index` are accepted.
-  No `git = "..."` deps, no patched forks.
+  No `git = "..."` deps, and one patched crate: `vendor/gix-config-value`,
+  crates.io's 0.21.2 with a fix upstream has merged and not yet released
+  (#1456, `docs/RELEASE_ENGINEERING.md` §5a), its licence files beside it.
+  **`cargo deny` reports no advisory on that copy**, because it matches
+  advisories only with crates from a registry. While the copy is here, look
+  before each release for a `crates/gix-config-value` folder in the
+  [RUSTSEC database](https://github.com/rustsec/advisory-db/tree/main/crates).
 - **MSRV pinned** via `rust-toolchain.toml`. A new stable release
   cannot tighten lints, change behaviour, or drop features behind
   our back.

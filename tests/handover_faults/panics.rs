@@ -126,7 +126,7 @@ fn a_quit_ends_every_tabs_program() {
 }
 
 /// F12, the key `tui.input` panics the input reader at.
-const F12: &[u8] = b"\x1b[24~";
+pub const F12: &[u8] = b"\x1b[24~";
 
 /// #1875, the owner's rule for every panic: a panic is a crash, not a quit.
 /// A panic of spyc's input reader ends spyc, and leaves the tabs' jars
@@ -574,7 +574,7 @@ fn start_stopped(world: &World, pid: i32) -> bool {
 }
 
 /// `^a R` in `a`, answered yes when it asks, until `done`.
-fn restart_tab(a: &Spyc, mut done: impl FnMut() -> bool) {
+pub fn restart_tab(a: &Spyc, mut done: impl FnMut() -> bool) {
     let from = a.text().len();
     a.type_keys(b"\x01R");
     let mut answered = false;

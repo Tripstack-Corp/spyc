@@ -50,6 +50,21 @@ fn socket_in(dir: &Path, name: &str) -> PathBuf {
     dir.join(format!("{}.sock", short_name(name)))
 }
 
+/// What is said of a jar's socket no jar can bind, its path longer than a
+/// socket's can be: `sun_path` holds at most 103 bytes of one on macOS and
+/// 107 on Linux. `None` for one that fits (#1851).
+pub(super) fn too_long(socket: &Path) -> Option<String> {
+    std::os::unix::net::SocketAddr::from_pathname(socket)
+        .is_err()
+        .then(|| {
+            format!(
+                "its jar's socket, {}, would be {} bytes, longer than a socket's path can be",
+                socket.display(),
+                socket.as_os_str().len()
+            )
+        })
+}
+
 /// The first 16 hex digits of `name`'s SHA-256: the name of the socket of
 /// the jar named `name`, without its `.sock`.
 pub fn short_name(name: &str) -> String {
@@ -130,6 +145,21 @@ impl Place {
     /// millisecond and a counter, the same for tabs made together.
     pub fn socket(&self, name: &str) -> PathBuf {
         socket_in(self.sockets(), name)
+    }
+
+    /// [`Self::socket`], when a jar can bind it; otherwise why not, naming
+    /// the directory and what sets it. Asked before a start saves a token or
+    /// runs a jar, which would fail on it saying nothing of its length (#1851).
+    pub(super) fn bindable_socket(&self, name: &str) -> anyhow::Result<PathBuf> {
+        let socket = self.socket(name);
+        if let Some(long) = too_long(&socket) {
+            anyhow::bail!(
+                "the directory for jars' sockets, {}, is too long: {long}. Set $XDG_RUNTIME_DIR \
+                 to a shorter one, or $TMPDIR where that isn't set, and start spyc again",
+                self.sockets().display()
+            );
+        }
+        Ok(socket)
     }
 
     /// Make the sessions' directory (`super::session`) this user's alone, and
@@ -353,6 +383,17 @@ pub fn connect(
     spyc_jar::client::Client::connect(socket, role, wait, token)
 }
 
+/// A lookup's connection to the jar at `socket`, once [`trusted`], its
+/// welcome waited for no longer than `wait` either.
+pub fn connect_within(
+    socket: &Path,
+    role: spyc_jar::proto::Role,
+    wait: std::time::Duration,
+) -> anyhow::Result<(spyc_jar::client::Client, spyc_jar::proto::Msg)> {
+    trusted(socket)?;
+    spyc_jar::client::Client::connect_within(socket, role, wait, &[])
+}
+
 /// [`connect`], its welcome waited for on that one connection while
 /// `waiting` holds (#1473).
 pub fn connect_while(
@@ -534,6 +575,7 @@ pub(super) fn sweep(place: &Place, age: std::time::Duration) -> usize {
     let sessions = sessions_dir(&place.dirs);
     let swept =
         sweep_dir(place, place.sockets(), age, &saved) + sweep_dir(place, &sessions, age, &saved);
+    super::session::sweep_terminals(&sessions);
     swept + sweep_session_tokens(place) + super::session::sweep_names(&sessions)
 }
 

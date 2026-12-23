@@ -46,6 +46,37 @@ impl App {
         ended.len()
     }
 
+    /// End, off the loop, what every tab closed while it started has started:
+    /// a handover's, which leaves an open tab's start as it is. The wait is
+    /// the start's own, as [`Self::end_starts_in_flight`]'s is.
+    pub(in crate::app) fn end_closed_tabs_starts(&mut self, leaving: &str) {
+        let mut open = Vec::new();
+        let mut said = false;
+        loop {
+            for start in self.runtime.pane_starts.drain() {
+                let stands = |e: &crate::pane::TabEntry| e.pane.stands_in_for(&start.start);
+                if (self.runtime.every_tab_set()).any(|(_, tabs)| tabs.tabs().iter().any(stands)) {
+                    open.push(start);
+                } else if let Ok(pane) = start.pane {
+                    let what = super::A_CLOSED_TAB.to_string();
+                    pane.shutdown_detached(super::END_WAIT, what, self.closes());
+                }
+            }
+            let starting = (self.runtime.every_tab_set())
+                .flat_map(|(_, tabs)| tabs.tabs())
+                .filter(|e| e.pane.starting())
+                .count();
+            if self.runtime.pane_starts.awaited() <= starting.saturating_sub(open.len()) {
+                break;
+            }
+            if !std::mem::replace(&mut said, true) {
+                self.say_it_waits(leaving, "a closed tab still starting, to end it");
+            }
+            self.runtime.pane_starts.wait_for_one();
+        }
+        self.runtime.pane_starts.put_back(open);
+    }
+
     /// End the program `start` started, as the teardown ends a landed
     /// tab's: the pane, named for its tab, when it started one.
     fn end_landed_start(&mut self, start: PaneStart) -> Option<(String, Pane)> {

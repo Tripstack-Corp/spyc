@@ -32,7 +32,12 @@
 //! has for its address, is refused, so `spyc attach NAME` means one.
 
 mod adopted_name;
+mod argv;
 mod unjarred;
+mod unwritten;
+pub(super) use argv::handover_argv;
+use argv::{HANDED_OVER_BY, HANDED_OVER_SESSION};
+pub use unwritten::Leaving;
 
 use anyhow::Context;
 
@@ -105,6 +110,8 @@ mod upgrade;
 mod upgrade_ask;
 pub use upgrade::BinaryStamp;
 pub(super) use upgrade::cmd_upgrade;
+use upgrade::next_image;
+#[cfg(test)]
 use upgrade::upgrade_args;
 pub(super) use upgrade_ask::UpgradeAsk;
 
@@ -130,10 +137,19 @@ impl App {
             self.runtime.detach_pending = true;
             return;
         }
+        if self.handover_refusal().is_some() || !self.asks_about_unwritten(Leaving::Detach) {
+            self.detach_answered();
+        }
+    }
+
+    /// `^d` in a plain spyc, with nothing left to ask: ask the loop for the
+    /// handover, or say why there can be none.
+    fn detach_answered(&mut self) {
         if let Some(why) = self.handover_refusal() {
             self.state.flash_error(why);
             return;
         }
+        self.agree_to_drop();
         self.runtime.handover_state.asked = true;
     }
 
@@ -158,7 +174,9 @@ impl App {
     /// staging, and a saved session carries no mount.
     pub(super) fn detach_keeps_everything(&self) -> bool {
         self.runtime.own_jar.is_some()
-            || (self.handover_refusal().is_none() && self.dirty_mounts().is_empty())
+            || (self.handover_refusal().is_none()
+                && self.dirty_mounts().is_empty()
+                && self.runtime.archive_held.is_empty())
     }
 
     /// `^d`'s handover in a plain spyc, in the loop: save the session as no
@@ -436,6 +454,7 @@ impl App {
     /// A `^d` that stays, for `e`: the session goes by the name it had
     /// before the handover took others, and says why.
     fn handover_stays(&mut self, e: &anyhow::Error) {
+        self.withdraw_agreement();
         self.runtime.handover_state.names_taken = 0;
         self.back_event_log();
         if let Some(first) = self.runtime.handover_state.first_name.take() {
@@ -454,9 +473,11 @@ impl App {
     }
 
     /// `:upgrade`, with the loop: only to a binary installed since spyc
-    /// started, in place in spyc's own jar, else by `^d`'s handover, and to an
-    /// older one only once the user agreed (`upgrade_ask`).
-    fn upgrade(&mut self) {
+    /// started, in place in spyc's own jar, else by `^d`'s handover. To an
+    /// older one it goes only once the user agreed (`upgrade_ask`), and either
+    /// drops an archive's unwritten changes, so it asks about those next.
+    pub(super) fn upgrade(&mut self) {
+        let answered = std::mem::take(&mut self.runtime.handover_state.drop_unwritten);
         let (newer, now) = self.newer_install();
         if !newer {
             let at = now.map_or_else(String::new, |n| format!(" at {}", n.path.display()));
@@ -464,8 +485,17 @@ impl App {
                 .flash_error(format!("upgrade: no newer spyc is installed{at}"));
             return;
         }
-        if now.as_ref().is_some_and(|at| !self.may_go_to(at)) {
-            return;
+        let in_place = self.runtime.own_jar.is_some();
+        // One refused anyway asks nothing.
+        if in_place || self.handover_refusal().is_none() {
+            if now.as_ref().is_some_and(|at| !self.may_go_to(at)) {
+                return;
+            }
+            if !answered && self.asks_about_unwritten(Leaving::Upgrade) {
+                // Its yes comes back here, the installed spyc looked at.
+                self.runtime.handover_state.upgrade_ask.agree_to(now);
+                return;
+            }
         }
         if let Some(at) = &now {
             self.state.note_event(&format!(
@@ -489,6 +519,7 @@ impl App {
                 // Before the loop leaves: from here `spyc/behind` gets no
                 // answer, so `spyc attach` waits for the new image (#1991).
                 crate::mcp::leaving_for_upgrade(true);
+                self.agree_to_drop();
                 self.runtime.released = true;
                 self.runtime.handover_state.handover = Some(Handover {
                     name,
@@ -498,7 +529,8 @@ impl App {
                 });
                 self.state.should_quit = true;
             }
-            _ => self.detach(),
+            _ if in_place => self.detach(),
+            _ => self.detach_answered(),
         }
     }
 
@@ -516,7 +548,6 @@ impl App {
     /// fails.
     pub fn hand_over(&mut self, handover: &Handover) -> anyhow::Result<()> {
         use std::os::unix::process::CommandExt;
-        self.close_event_log();
         let Handover {
             name,
             in_place,
@@ -528,17 +559,23 @@ impl App {
         } else {
             Point::DetachReleased
         };
+        let leaving = if *in_place {
+            self.flush_events();
+            "upgrade"
+        } else {
+            // The spyc in the session's jar writes the log from here.
+            self.close_event_log();
+            "detach"
+        };
         self.release_jars(saved.clone(), released);
+        // Every thread but this one ends with the `exec` or the exit below.
+        self.end_closed_starts(leaving);
+        self.see_closes_out(leaving);
+        self.close_event_log();
         if *in_place {
             // Between spycs: this image's MCP socket gone, the next's not yet bound.
             crate::pause::at("upgrade.exec");
-            let err = std::process::Command::new(exe)
-                .args(upgrade_args(spyc_jar::knobs::args_os().into_iter().skip(1)))
-                .env(
-                    crate::stderr_capture::UPGRADED_IN_PLACE,
-                    std::process::id().to_string(),
-                )
-                .exec();
+            let err = next_image(exe).exec();
             return Err(err).with_context(|| {
                 format!(
                     "run {}; {name}'s tabs run on in their jars: `spyc -r` takes them back",
@@ -630,73 +667,6 @@ impl App {
                 .flash_error(format!("detach: the terminal's reset: {e:#}"));
         }
         true
-    }
-
-    /// The link tab `pane_id`'s program is given as its `SSH_AUTH_SOCK`,
-    /// pointed at this spyc's terminal's agent (`pane::ssh_agent`); `None`
-    /// with no agent, and the program keeps the one spyc has. A link that
-    /// can't be made is flashed, saying why.
-    pub(super) fn tab_ssh_agent(&mut self, pane_id: &str) -> Option<std::path::PathBuf> {
-        use crate::pane::ssh_agent;
-        let agent = self.runtime.ssh.agent.as_ref()?;
-        let link = ssh_agent::tab_link(self.runtime.ssh.links.as_deref()?, pane_id);
-        match ssh_agent::point(&link, agent) {
-            Ok(()) => Some(link),
-            Err(e) => {
-                self.state.flash_error(format!(
-                    "SSH agent: the tab reaches spyc's own, not one that follows the terminal: {e:#}"
-                ));
-                None
-            }
-        }
-    }
-
-    /// Remove tab `pane_id`'s SSH-agent link, its program ended
-    /// (`pane::ssh_agent`).
-    pub(super) fn remove_tab_link(&self, pane_id: &str) {
-        let Some(dir) = &self.runtime.ssh.links else {
-            return;
-        };
-        if let Err(e) = crate::pane::ssh_agent::remove_tab_link(dir, pane_id) {
-            crate::spyc_debug!("ssh agent: tab {pane_id}'s link stays: {e:#}");
-        }
-    }
-
-    /// A terminal attached to spyc's own jar: when `spyc attach` named its
-    /// agent, every tab's link points there now (`pane::ssh_agent`).
-    pub(super) fn follow_attached_agent(&mut self) {
-        use crate::pane::ssh_agent;
-        let (Some(jar), Some(dir)) = (&self.runtime.own_jar, &self.runtime.ssh.links) else {
-            return;
-        };
-        let Some(agent) = ssh_agent::pointed_at(&ssh_agent::session_link(dir, jar.address()))
-        else {
-            return;
-        };
-        if self.runtime.ssh.agent.as_ref() == Some(&agent) {
-            return;
-        }
-        let ids: Vec<String> = self
-            .runtime
-            .every_tab_set()
-            .flat_map(|(_, tabs)| tabs.tabs().iter().map(|e| e.info.id.clone()))
-            .collect();
-        let moved = !ids.is_empty();
-        for id in ids {
-            let link = ssh_agent::tab_link(dir, &id);
-            if std::fs::symlink_metadata(&link).is_ok()
-                && let Err(e) = ssh_agent::point(&link, &agent)
-            {
-                crate::spyc_debug!("ssh agent: tab {id} keeps its agent: {e:#}");
-            }
-        }
-        if moved {
-            self.state.note_event(&format!(
-                "SSH agent: the tabs reach {} now",
-                agent.display()
-            ));
-        }
-        self.runtime.ssh.agent = Some(agent);
     }
 
     /// Whether another session's jar is bound at `name`, or may be, in the
@@ -867,7 +837,8 @@ impl App {
     }
 
     /// What another spyc asks of this session's on its MCP socket through the
-    /// loop: `spyc/holds`, and whether a control request may be acted on.
+    /// loop: `spyc/holds`, whether a control request may be acted on,
+    /// `spyc/unwritten` and `spyc/upgrade`.
     /// The socket thread answers `spyc/behind` itself (`mcp::publish_behind`).
     pub(super) fn answer_attach(
         &mut self,
@@ -883,7 +854,11 @@ impl App {
             McpCommand::HoldsJars { sockets } => McpResponse::Ok {
                 message: serde_json::json!({ "holds": self.holds_jars(&sockets) }).to_string(),
             },
-            _ => unreachable!("answer_attach is given only spyc/holds and authorizations"),
+            McpCommand::UnwrittenArchives => McpResponse::Ok {
+                message: serde_json::json!({ "archives": self.unwritten_named() }).to_string(),
+            },
+            McpCommand::Upgrade => self.accept_upgrade(),
+            _ => unreachable!("answer_attach is given only what another spyc asks"),
         }
     }
 
@@ -921,14 +896,6 @@ impl App {
     }
 }
 
-/// The flag that tells the spyc a `^d` or a `:detach` starts in a session's
-/// own jar which spyc it takes the session from
-/// (`pane::jar::take::took_over_from`).
-pub const HANDED_OVER_BY: &str = "--handed-over-by";
-
-/// The flag that tells that spyc the id of the save it restores.
-pub const HANDED_OVER_SESSION: &str = "--handed-over-session";
-
 /// What a quit, `spyc shutdown` or an MCP call that changes the session is
 /// told while the jar a `^d` or a `:detach` hands a session to starts.
 pub(super) const MID_HANDOVER: &str = "a session is moving into its own jar: ask again once it has";
@@ -948,20 +915,6 @@ fn own_session_save(
         .filter(|m| handed.map_or(m.name == name || m.name == address, |id| m.id == id))
         .filter(|m| !running(m))
         .max_by_key(|m| m.epoch_secs)
-}
-
-/// The command line of the spyc a `^d` or a `:detach` starts in a session's
-/// own jar: the binary installed, handed a debug build's knobs
-/// (`spyc_jar::knobs`), told this spyc's pid, whose jars it waits for, and
-/// the id of the save it restores when there is one.
-pub(super) fn handover_argv(exe: &std::path::Path, saved: Option<u64>) -> Vec<String> {
-    let mut argv = vec![exe.display().to_string()];
-    argv.extend(spyc_jar::knobs::spyc_args());
-    argv.extend([HANDED_OVER_BY.to_string(), std::process::id().to_string()]);
-    if let Some(saved) = saved {
-        argv.extend([HANDED_OVER_SESSION.to_string(), saved.to_string()]);
-    }
-    argv
 }
 
 /// What a `^d` that stays says.
@@ -1502,7 +1455,7 @@ mod tests {
                 .collect();
             assert_eq!(pids, [None], "the session was saved as this spyc's");
 
-            let shut = app.execute_mcp_command(McpCommand::Shutdown);
+            let shut = app.execute_mcp_command(McpCommand::Shutdown { drop: Vec::new() });
             assert!(matches!(shut, McpResponse::Error { .. }), "{shut:?}");
             assert!(!app.state.should_quit, "spyc shutdown ended the session");
             let given = app.execute_mcp_command(McpCommand::Release {

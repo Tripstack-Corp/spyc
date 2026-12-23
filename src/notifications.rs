@@ -54,7 +54,7 @@ const OSC9_AT_MOST: usize = 200;
 /// client. `message` is sanitized (an embedded `\x1b`/`\x07` could close the
 /// sequence early and inject escapes) and wrapped for tmux passthrough.
 pub fn notify_osc9(message: &str) {
-    let wrapped = osc9_sequence(message, std::env::var_os("TMUX").is_some());
+    let wrapped = osc9_sequence(message, crate::terminal::named::in_tmux());
     let mut out = crate::term_out::TermOut::default();
     let _ = out.write_all(wrapped.as_bytes());
     let _ = out.flush();

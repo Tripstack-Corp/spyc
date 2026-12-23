@@ -288,21 +288,44 @@ pub fn outlives_its_terminal(dir: &Path) -> String {
     ))
 }
 
+/// The shell for a pane whose program lets go of its terminal. macOS closes
+/// that terminal at once only if nothing in its session has opened
+/// `/dev/tty`; if something has, not before the session's leader ends. Its
+/// `/bin/sh`, bash 3.2, opens it as it starts, and dash doesn't.
+pub const LETS_GO_SHELL: &str = if cfg!(target_os = "macos") {
+    "/bin/dash"
+} else {
+    "/bin/sh"
+};
+
 /// A pane's command that starts a child in its process group, lets go of its
 /// terminal, adds its pid and the child's to `dir/let-go` (a line each
 /// start), and runs on until `dir` goes. At the hangup it adds its pid to
 /// `dir/asked` and ends with 0; a `deaf` one ignores it, as its child does.
+/// The pane's own shell is to be [`LETS_GO_SHELL`], so its terminal closes.
 pub fn drops_its_terminal(dir: &Path, deaf: bool) -> String {
+    lets_go(dir, deaf, "", "HUP")
+}
+
+/// [`drops_its_terminal`], `/dev/tty` opened first: on macOS its terminal
+/// stays open while it runs. What it does at the hangup it does at the ask to
+/// end too.
+pub fn drops_a_terminal_that_stays_open(dir: &Path, deaf: bool) -> String {
+    lets_go(dir, deaf, ": </dev/tty || exit 1; ", "HUP TERM")
+}
+
+fn lets_go(dir: &Path, deaf: bool, first: &str, asks: &str) -> String {
     let (d, gone) = (dir.display(), until_gone(dir));
     let at_hangup = if deaf {
         String::new()
     } else {
         format!("echo $$ >> {d}/asked || exit 1; exit 0")
     };
-    sh_c(&capped(&format!(
-        "trap \"{at_hangup}\" HUP; ({gone}) </dev/null >/dev/null 2>&1 & c=$!; \
+    let script = capped(&format!(
+        "{first}trap \"{at_hangup}\" {asks}; ({gone}) </dev/null >/dev/null 2>&1 & c=$!; \
          exec </dev/null >/dev/null 2>&1; echo $$ $c >> {d}/let-go || exit 1; {gone}"
-    )))
+    ));
+    sh_c(&script).replacen("sh", LETS_GO_SHELL, 1)
 }
 
 /// A pane's command that ignores the hangup, notes its pid in `pid` (a
@@ -636,7 +659,6 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
         p("floods_marked_lines", floods_marked_lines(), Term),
         p("ignores_hangup", ignores_hangup(), Term),
         p("outlives_its_terminal", outlives_its_terminal(dir), Dir),
-        p("drops_its_terminal", drops_its_terminal(dir, true), Dir),
         p(
             "outlives_its_terminal_noting_pid",
             outlives_its_terminal_noting_pid(&file, dir),
@@ -681,6 +703,7 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
     ];
     all.push(p("held_until", held_until(&go), Dir));
     all.extend(asked_to_end(dir));
+    all.extend(letting_go(dir));
     all.extend(jars(dir));
     all.push(p(
         "spyc_refusing_all_but_restore",
@@ -701,6 +724,23 @@ fn asked_to_end(dir: &Path) -> Vec<Program> {
         p("ignores_terminate_until", ignores, Term),
         p("prints_much_when_asked_to_end", much, Term),
         p("leaves_a_job_printing", leaves_a_job_printing(dir), Term),
+    ]
+}
+
+/// The [`catalog`]'s programs that let go of their terminal.
+fn letting_go(dir: &Path) -> Vec<Program> {
+    let open = drops_a_terminal_that_stays_open(dir, true);
+    vec![
+        p(
+            "drops_its_terminal",
+            drops_its_terminal(dir, true),
+            Ends::WithItsDirectory,
+        ),
+        p(
+            "drops_a_terminal_that_stays_open",
+            open,
+            Ends::WithItsDirectory,
+        ),
     ]
 }
 

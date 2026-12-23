@@ -57,6 +57,9 @@ mod upgrade;
 #[path = "handover_faults/terminal_close.rs"]
 mod terminal_close;
 
+#[path = "handover_faults/close_while_starting.rs"]
+mod close_while_starting;
+
 #[cfg(target_os = "linux")]
 #[path = "handover_faults/failed_start.rs"]
 mod failed_start;
@@ -77,11 +80,20 @@ mod kept_for_later;
 #[path = "handover_faults/starting_tab.rs"]
 mod starting_tab;
 
+#[path = "handover_faults/restarted.rs"]
+mod restarted;
+
 #[path = "handover_faults/quit_tasks.rs"]
 mod quit_tasks;
 
 #[path = "handover_faults/closed_pane.rs"]
 mod closed_pane;
+
+#[path = "handover_faults/closes.rs"]
+mod closes;
+
+#[path = "handover_faults/closes_starting.rs"]
+mod closes_starting;
 
 #[path = "handover_faults/ready.rs"]
 mod ready;
