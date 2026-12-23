@@ -122,6 +122,9 @@ pub fn repack(
         None
     };
 
+    #[cfg(test)]
+    PACKED.with(|run| run.take().map(|run| run()));
+
     let bytes = std::fs::metadata(tmp.path()).map_or(0, |m| m.len());
     // `persist` is the rename. Until this line the original is untouched.
     tmp.persist(archive)
@@ -133,6 +136,18 @@ pub fn repack(
         bytes,
         snapshot,
     })
+}
+
+#[cfg(test)]
+thread_local! {
+    static PACKED: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
+}
+
+/// Have this thread's next write run `then` once the new archive is packed,
+/// just before it takes the old one's place.
+#[cfg(test)]
+pub fn once_packed(then: impl FnOnce() + 'static) {
+    PACKED.set(Some(Box::new(then)));
 }
 
 fn write_zip(

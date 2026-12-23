@@ -1,0 +1,225 @@
+//! An archive another program changes on disk while spyc holds changes to it:
+//! the write is refused (#2544). What the other program put there stays, the
+//! changes stay pending, and spyc says what to do.
+
+use super::*;
+use crate::app::archive_ops::MaterializeThen;
+use crate::app::file_ops::PagerDest;
+
+type Members<'a> = &'a [(&'a str, &'a str)];
+
+const OPENED: Members = &[
+    ("a.txt", "original a\n"),
+    ("b.txt", "original b\n"),
+    ("c.txt", "original c\n"),
+];
+
+/// What another program makes of the archive, and what it holds then.
+const REPLACED: &[(&str, Members)] = &[
+    (
+        "rebuilt in another order",
+        &[
+            ("c.txt", "original c\n"),
+            ("b.txt", "original b\n"),
+            ("a.txt", "original a\n"),
+        ],
+    ),
+    (
+        "a member added",
+        &[
+            ("a.txt", "original a\n"),
+            ("b.txt", "original b\n"),
+            ("c.txt", "original c\n"),
+            ("new.txt", "theirs\n"),
+        ],
+    ),
+    (
+        "the edited member replaced by one as long",
+        &[
+            ("a.txt", "replaced a\n"),
+            ("b.txt", "original b\n"),
+            ("c.txt", "original c\n"),
+        ],
+    ),
+    (
+        "another member replaced by one as long",
+        &[
+            ("a.txt", "original a\n"),
+            ("b.txt", "original b\n"),
+            ("c.txt", "replaced c\n"),
+        ],
+    ),
+];
+
+const NAMES: &[&str] = &["pkg.zip", "pkg.tar", "pkg.tar.gz"];
+
+/// The bytes of an archive of `members`, in the format `name` says.
+fn packed(name: &str, members: Members) -> Vec<u8> {
+    if name.ends_with(".zip") {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (member, body) in members {
+            zip.start_file(*member, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(body.as_bytes()).unwrap();
+        }
+        return zip.finish().unwrap().into_inner();
+    }
+    let mut tar = tar::Builder::new(Vec::new());
+    for (member, body) in members {
+        let mut h = tar::Header::new_gnu();
+        h.set_size(body.len() as u64);
+        h.set_mode(0o644);
+        h.set_mtime(1_000_000);
+        tar.append_data(&mut h, member, body.as_bytes()).unwrap();
+    }
+    let tar = tar.into_inner().unwrap();
+    if name.ends_with(".tar") {
+        return tar;
+    }
+    // Stored, so that as many bytes in it are as many on disk.
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::none());
+    gz.write_all(&tar).unwrap();
+    gz.finish().unwrap()
+}
+
+/// Put `bytes` at `path` as another program does: a new file moved over the
+/// old one, with the old one's modification time when `same_time`.
+fn replace(path: &Path, bytes: &[u8], same_time: bool) {
+    let was = std::fs::metadata(path).unwrap().modified().unwrap();
+    let new = path.with_file_name("new.tmp");
+    std::fs::write(&new, bytes).unwrap();
+    if same_time {
+        let file = std::fs::File::options().write(true).open(&new).unwrap();
+        file.set_modified(was).unwrap();
+    }
+    std::fs::rename(&new, path).unwrap();
+}
+
+/// `name` mounted as the user enters it, its `a.txt` changed by an agent:
+/// `check` gets the archive's address and where its bytes are. `nested`: it
+/// is a member of `outer.zip`.
+fn with_an_edit(name: &str, nested: bool, check: impl FnOnce(&mut App, &Path, &Path)) {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = std::fs::canonicalize(tmp.path()).unwrap();
+    crate::state::with_state_root(&dir.join("state"), || {
+        let bytes = packed(name, OPENED);
+        let mut app = App::test_app(dir.clone());
+        let archive = if nested {
+            let outer = dir.join("outer.zip");
+            let mut zip = zip::ZipWriter::new(std::fs::File::create(&outer).unwrap());
+            zip.start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(&bytes).unwrap();
+            zip.finish().unwrap();
+            let fx = app.request_mount(&outer, false);
+            settle(&mut app, fx);
+            let at = outer.join(name);
+            let then = MaterializeThen::Mount {
+                at: at.clone(),
+                then: None,
+            };
+            let fx = app.open_member(&at, then);
+            settle(&mut app, fx);
+            at
+        } else {
+            let archive = dir.join(name);
+            std::fs::write(&archive, &bytes).unwrap();
+            let fx = app.request_mount(&archive, false);
+            settle(&mut app, fx);
+            archive
+        };
+        let at = archive.join("a.txt");
+        let then = MaterializeThen::OpenPager(PagerDest::Overlay { scroll: None });
+        let fx = app.open_member(&at, then);
+        settle(&mut app, fx);
+        let mount = app.state.mounts.get(&archive).expect("mounted");
+        let copy = mount.bytes_at(&at).expect("a member");
+        assert!(copy.exists(), "premise: {name}'s a.txt was extracted");
+        std::fs::write(copy, "changed by an agent\n").unwrap();
+        let source = app.state.mounts.get(&archive).unwrap().source().to_path_buf();
+        check(&mut app, &archive, &source);
+    });
+}
+
+/// The write was refused: the file still holds `theirs`, the change is still
+/// pending, and spyc says so and what to do.
+fn assert_refused(app: &mut App, archive: &Path, source: &Path, theirs: &[u8], how: &str) {
+    let said = app.flash_text().unwrap_or_default().to_string();
+    assert!(
+        std::fs::read(source).unwrap() == theirs,
+        "{how}: the write replaced what another program put there: {said:?}"
+    );
+    let mount = app.state.mounts.get(archive).expect("still mounted");
+    assert_eq!(mount.journal.counts().badge(), "~1", "{how}: {said:?}");
+    assert!(
+        said.contains("NOT written") && said.contains(":archive unmount"),
+        "{how}: it doesn't say what to do: {said:?}"
+    );
+}
+
+/// Whatever another program made of the archive since spyc opened it, and
+/// even one that has its size and time: nothing of either's is lost.
+#[test]
+fn a_write_over_an_archive_replaced_on_disk_is_refused() {
+    for nested in [false, true] {
+        for name in NAMES {
+            for (what, members) in REPLACED {
+                for same_time in [false, true] {
+                    with_an_edit(name, nested, |app, archive, source| {
+                        let how = format!("{name}, nested {nested}, same time {same_time}, {what}");
+                        let theirs = packed(name, members);
+                        replace(source, &theirs, same_time);
+                        let fx = app.cmd_archive("write");
+                        settle(app, fx);
+                        assert_refused(app, archive, source, &theirs, &how);
+                    });
+                }
+            }
+        }
+    }
+}
+
+/// The same for one replaced while the write runs, once the new archive is
+/// packed and before it takes the old one's place; and for one added to in
+/// place then.
+#[test]
+fn a_write_whose_archive_is_replaced_while_it_runs_is_refused() {
+    for name in NAMES {
+        for in_place in [false, true] {
+            with_an_edit(name, false, |app, archive, source| {
+                let theirs = packed(name, REPLACED[1].1);
+                let (at, bytes) = (source.to_path_buf(), theirs.clone());
+                crate::archive::write::once_packed(move || {
+                    if in_place {
+                        std::fs::write(&at, bytes).unwrap();
+                    } else {
+                        replace(&at, &bytes, true);
+                    }
+                });
+                let fx = app.cmd_archive("write");
+                settle(app, fx);
+                let how = format!("{name}, in place {in_place}");
+                assert_refused(app, archive, source, &theirs, &how);
+            });
+        }
+    }
+}
+
+/// An archive that was only touched, moved away and back, or given other
+/// permissions is the one spyc read, and is written.
+#[test]
+fn a_write_over_an_archive_with_the_same_bytes_goes_ahead() {
+    use std::os::unix::fs::PermissionsExt;
+    for name in NAMES {
+        with_an_edit(name, false, |app, archive, source| {
+            replace(source, &packed(name, OPENED), false);
+            std::fs::set_permissions(source, std::fs::Permissions::from_mode(0o600)).unwrap();
+            let fx = app.cmd_archive("write");
+            settle(app, fx);
+            let said = app.flash_text().unwrap_or_default().to_string();
+            assert_ne!(std::fs::read(source).unwrap(), packed(name, OPENED), "{said}");
+            let mount = app.state.mounts.get(archive).expect("mounted again");
+            assert_eq!(mount.journal.counts().badge(), "", "{name}: {said:?}");
+        });
+    }
+}
