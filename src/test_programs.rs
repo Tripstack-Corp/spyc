@@ -406,13 +406,15 @@ pub fn answers_pokes_at(pokes: &Path, starts: &Path) -> String {
 /// the foreground until `^C`. It draws a dot a second, as an agent's screen
 /// draws: a tab looks at its foreground only after output. Bash runs the
 /// loop itself rather than replacing itself with `sleep`, which would rename
-/// the process. It traps `^C`: untrapped, bash takes a `sleep` that ended
-/// normally as the `^C` came to have handled it and runs on.
+/// the process. It traps `^C` and waits for its `sleep` with `wait`, which a
+/// trapped signal ends at once: bash 3.2, waiting for a `sleep` in the
+/// foreground, forgets a `^C` when that `sleep` ends normally, as one does
+/// that the `^C` came too early or too late to end (#1995).
 pub fn dots_until_interrupted(agent: &Path) -> String {
     format!(
         "{} -c '{}'\r",
         agent.display(),
-        capped("trap \"exit 130\" INT; while :; do printf . || exit 1; sleep 1; done")
+        capped("trap \"exit 130\" INT; while :; do printf . || exit 1; sleep 1 & wait $!; done")
     )
 }
 
