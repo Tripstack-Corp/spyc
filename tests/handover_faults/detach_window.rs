@@ -2164,7 +2164,6 @@ fn a_dead_jars_tab_is_kept(lock_gone: bool) {
         .into_iter()
         .filter(|m| m.name == name)
         .collect();
-    let said = squeezed(&d.text());
     assert!(
         kept.len() == 1 && kept[0].held == TABS,
         "spyc -r of {name}, the jar of its first tab dead{}, left the session's file with \
@@ -2194,10 +2193,10 @@ fn a_dead_jars_tab_is_kept(lock_gone: bool) {
             "spyc -r took or started again {}, a jar that didn't answer: {its:?}",
             jars[0].display()
         );
-        assert!(
-            said.contains("leftaloneandkeptsavedforalaterrestore"),
-            "spyc -r doesn't say the tab whose jar didn't answer is kept for a later restore; {}",
-            d.tail()
+        eventually(
+            "spyc -r says the tab whose jar didn't answer is kept for a later restore",
+            || squeezed(&d.text()).contains("leftaloneandkeptsavedforalaterrestore"),
+            || d.tail(),
         );
     }
 }
