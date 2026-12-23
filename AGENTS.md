@@ -2,7 +2,7 @@
 
 A vi-keyboard-driven terminal file manager in Rust, on ratatui/crossterm, in the lineage of `spy`, built to host coding agents in its pane. Single-developer project.
 
-> **The canonical agent guide.** Claude Code loads it through `CLAUDE.md` → `@AGENTS.md`; codex, agy and others read it directly. It is in context on every turn, so it holds the rules and a map and links out for the rest, and `agents_md_stays_slim` caps its size: a feature's detail goes in [`FEATURES.md`](FEATURES.md), a module's in its own `//!` doc, a procedure in [`CONTRIBUTING.md`](CONTRIBUTING.md).
+> **The canonical agent guide.** Claude Code loads it through `CLAUDE.md` → `@AGENTS.md`; codex, agy and others read it directly. It is in context on every turn, so it holds the rules and a map and links out for the rest, and `agents_md_stays_slim` caps its size: a feature's detail goes in [`docs/features/`](docs/features), a module's in its own `//!` doc, a procedure in [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 | For | Read |
 |---|---|

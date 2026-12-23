@@ -284,7 +284,7 @@ fn agents_md_stays_slim() {
     assert!(
         bytes <= AGENTS_MD_BYTES,
         "AGENTS.md is {bytes} bytes, over its {AGENTS_MD_BYTES}-byte cap. Move a feature's \
-         detail to FEATURES.md, a module's to its `//!` doc, a procedure to \
+         detail to docs/features/, a module's to its `//!` doc, a procedure to \
          CONTRIBUTING.md; don't raise the cap."
     );
 }
