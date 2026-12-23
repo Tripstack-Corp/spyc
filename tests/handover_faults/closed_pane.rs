@@ -12,7 +12,7 @@ use super::*;
 
 /// What each tab runs.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Runs {
+pub enum Runs {
     /// Closes its terminal and ignores the hangup, as does a child it
     /// started in its group (`test_programs::drops_its_terminal`).
     LetsGo,
@@ -27,7 +27,7 @@ enum Runs {
 }
 
 /// A tab's program and, when it has one, its child.
-type Family = (u32, Option<u32>);
+pub type Family = (u32, Option<u32>);
 
 /// Where each program notes itself.
 fn notes(world: &World) -> PathBuf {
@@ -35,7 +35,7 @@ fn notes(world: &World) -> PathBuf {
 }
 
 /// The programs that have started, in order.
-fn families(world: &World) -> Vec<Family> {
+pub fn families(world: &World) -> Vec<Family> {
     std::fs::read_to_string(notes(world))
         .unwrap_or_default()
         .split_inclusive('\n')
@@ -49,7 +49,7 @@ fn families(world: &World) -> Vec<Family> {
 
 /// A spyc whose every project opens `tabs` tabs that each run `runs`, once
 /// they do and it has seen what it will of each terminal's close.
-fn with_tabs(world: &World, runs: Runs, jars: bool, tabs: usize) -> Spyc {
+pub fn with_tabs(world: &World, runs: Runs, jars: bool, tabs: usize) -> Spyc {
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
     let command = match runs {
         Runs::LetsGo => test_programs::drops_its_terminal(&world.root, true),
@@ -72,9 +72,9 @@ fn with_tabs(world: &World, runs: Runs, jars: bool, tabs: usize) -> Spyc {
     let _ = std::process::Command::new(spyc)
         .arg("--version")
         .fork_output();
-    let shell = [("SHELL", test_programs::LETS_GO_SHELL)];
+    let vars = [("SHELL", test_programs::LETS_GO_SHELL), ("SPYC_DEBUG", "1")];
     let project = world.project("alpha");
-    let a = Spyc::start_with(world, spyc, (&home, &project), &[], &shell);
+    let a = Spyc::start_with(world, spyc, (&home, &project), &[], &vars);
     a.wait_drawn("alpha-files.txt");
     ready(world, &a, runs, jars, tabs);
     a
@@ -131,28 +131,58 @@ impl Drop for EndsStopped<'_> {
 
 /// Whether every process of `family` has gone: the program reaped, not left
 /// a zombie of the running spyc's.
-fn gone((program, child): Family) -> bool {
+pub fn gone((program, child): Family) -> bool {
     !alive(i32::try_from(program).unwrap())
         && child.is_none_or(|c| test_jars::started_at(c).is_none())
 }
 
-/// Answer the question a close asks when its program still runs, if it asks,
-/// until `done`: whether it asked.
-fn answering(a: &Spyc, asks: &str, from: usize, mut done: impl FnMut() -> bool) -> bool {
-    let mut answered = false;
+/// What a close asks of a tab whose program still runs.
+const RUNNING: &str = "closerunningtab";
+
+/// What it asks of one whose program let go of its terminal, its end unseen.
+const UNSEEN: &str = "maystillrun";
+
+/// Answer the question a close must ask, one of `asks`, until `done`. A
+/// question about a program that may still run drops, by design, a key read
+/// before the frame that first drew it was written, a moment the test can't
+/// see: spyc logs each key it drops so (`SPYC_DEBUG`), and it is typed again
+/// once per drop, so one is in flight at a time.
+fn answering(world: &World, a: &Spyc, asks: &[&str], from: usize, mut done: impl FnMut() -> bool) {
+    let mut answered = 0;
     eventually(
         "the closed tab's program and what it started to end",
         || {
-            if !answered && squeezed(&a.text()[from..]).contains(asks) {
+            if answered == 0 {
+                let shown = squeezed(&a.text()[from..]);
+                if asks.iter().any(|ask| shown.contains(ask)) {
+                    a.type_keys(b"y");
+                    answered = 1;
+                }
+            } else if dropped(world) >= answered {
                 a.type_keys(b"y");
-                answered = true;
+                answered += 1;
             }
             done()
         },
         || a.tail(),
     );
-    answered
+    assert!(answered > 0, "it closed without asking: {}", a.tail());
 }
+
+/// How many keys the spycs here dropped as read before their question was
+/// drawn.
+fn dropped(world: &World) -> usize {
+    (std::fs::read_dir(world.state().join("spyc")).into_iter())
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("spyc-debug-"))
+        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .map(|log| log.matches(DROPPED).count())
+        .sum()
+}
+
+/// The line `handle_confirm_key` logs for a key it drops so.
+const DROPPED: &str = "question: key dropped: read before it was drawn";
 
 /// Close one of two tabs that run `runs` with `keys`: one program ends, with
 /// all it started, and the other runs on.
@@ -168,12 +198,14 @@ fn closes_one_by(runs: Runs, jars: bool, close: impl FnOnce(&Spyc)) {
     let every = families(&world);
     let from = a.text().len();
     close(&a);
-    let asked = answering(&a, "closerunningtab", from, || {
-        every.iter().any(|f| gone(*f))
-    });
-    if runs == Runs::LetsGoStillOpen && cfg!(target_os = "macos") {
-        assert!(asked, "premise: the tab reads as running");
-    }
+    let asks: &[&str] = match runs {
+        // A jar tells spyc nothing of its program's terminal: the tab runs.
+        Runs::LetsGo if !jars => &[UNSEEN],
+        // Linux closes the terminal, maybe after the keys are read.
+        Runs::LetsGoStillOpen if !cfg!(target_os = "macos") => &[UNSEEN, RUNNING],
+        _ => &[RUNNING],
+    };
+    answering(&world, &a, asks, from, || every.iter().any(|f| gone(*f)));
     let left: Vec<_> = every.iter().filter(|f| !gone(**f)).collect();
     assert_eq!(left.len(), 1, "one tab closed, of {every:?}");
     assert!(
@@ -266,7 +298,12 @@ fn closing_a_project(jars: bool) {
     let from = a.text().len();
     a.type_keys(b"\x01 x");
     // Its first word is drawn over the leader's hint in pieces.
-    answering(&a, "project'beta'(1running)?", from, || gone(second));
+    let asks = if jars {
+        "project'beta'(1running)?"
+    } else {
+        UNSEEN
+    };
+    answering(&world, &a, &[asks], from, || gone(second));
     assert!(!gone(first), "the other project's program ended");
     no_check_fired(&world, "a project closed");
 }
@@ -297,11 +334,13 @@ fn quits(runs: Runs) {
     let world = World::new();
     let mut a = with_tabs(&world, runs, false, 2);
     let every = families(&world);
-    panics::quit(&mut a);
-    eventually(
-        "every tab's program and what it started to end",
-        || every.iter().all(|f| gone(*f)),
-        || format!("{every:?}: {}", a.tail()),
-    );
+    let from = a.text().len();
+    a.type_keys(b":q\r");
+    let asks = match runs {
+        Runs::LetsGo => UNSEEN,
+        _ => "quitanyway?",
+    };
+    answering(&world, &a, &[asks], from, || every.iter().all(|f| gone(*f)));
+    assert!(a.exit().success(), "the quit failed: {}", a.tail());
     no_check_fired(&world, "a quit");
 }

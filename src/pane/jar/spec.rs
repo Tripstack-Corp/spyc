@@ -1,10 +1,11 @@
 //! A pane's jar, asked for: [`Spec`], which a start's worker builds with
 //! [`spec_for`].
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::{JarProcess, Place, Watch, held};
+use crate::pane::earlier::Earlier;
 
 /// The jar for the tab `tab`, for a worker: the store's check of the first
 /// jar may still be running. In `place`, or this user's when `None`, and an
@@ -30,6 +31,7 @@ fn spec_in(place: Place, tab: &str, restoring: Option<&crate::state::sessions::S
         adopt: None,
         adopt_process: None,
         retake: false,
+        after_quit: None,
         replay_from: None,
         exit_linger: None,
         watch: None,
@@ -56,6 +58,11 @@ pub struct Spec {
     /// A live tab's whose jar ended its lease: its jar is taken back, or the
     /// tab ends, its program never started afresh.
     pub retake: bool,
+    /// A session's restore: a jar it finds whose program a quit's signal
+    /// ended goes, and the tab starts again (#2480), once what the program its
+    /// save names, this one, left has ended too. Any other take-back, such as
+    /// an orphan's (#2131), shows how its program ended.
+    pub after_quit: Option<Earlier>,
     /// A lapsed capture's or task's (C6): the jar offset its host had read
     /// to, from which the replay starts rather than at the jar's oldest
     /// byte, so what it already shows isn't shown twice.
@@ -72,6 +79,15 @@ pub struct Spec {
     pub info: spyc_jar::cli::Info,
 }
 
+/// Whether `saved` was taken as its tab's jar started, and the jar at `own`,
+/// the socket of the tab's own name, may still hold the program: such a save
+/// names the jar that start replaced, or none (#1869).
+pub fn caught_starting(saved: &crate::state::sessions::SavedTab, own: &Path) -> bool {
+    use crate::state::sessions::SavedProgramState as State;
+    matches!(saved.program_state, State::Starting | State::StartingTold)
+        && held(Some(own), None).is_some()
+}
+
 impl Spec {
     /// This spec for a restored tab: its jar is at the socket `saved` names,
     /// or else at its own name's, and is the process it names. A save taken
@@ -79,11 +95,8 @@ impl Spec {
     /// the tab's name's socket, is taken back first while it runs (#1869).
     #[must_use]
     pub fn restoring(mut self, saved: &crate::state::sessions::SavedTab) -> Self {
-        use crate::state::sessions::SavedProgramState as State;
         let own = self.place.socket(&self.name);
-        if matches!(saved.program_state, State::Starting | State::StartingTold)
-            && held(Some(&own), None).is_some()
-        {
+        if caught_starting(saved, &own) {
             self.adopt = Some(own);
             return self;
         }
@@ -99,6 +112,14 @@ impl Spec {
         self.adopt = Some(socket);
         self.adopt_process = process;
         self.retake = true;
+        self
+    }
+
+    /// This spec for a session's restore, `saved` its tab's program as the
+    /// save says, or for any other start.
+    #[must_use]
+    pub const fn after_a_quit(mut self, saved: Option<Earlier>) -> Self {
+        self.after_quit = saved;
         self
     }
 

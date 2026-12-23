@@ -16,6 +16,10 @@
 #
 # Ghostty is MIT (`crates/spyc-vt-sys/LICENSE-ghostty`); that licence is not
 # discoverable by the `licenses` check below for the same reason.
+#
+# `vendor/gix-config-value` (Cargo.toml's `[patch.crates-io]`) is outside the
+# `advisories` check alone: cargo-deny matches advisories with crates from a
+# registry, and this copy comes from a path. SECURITY.md says what to do instead.
 # ---------------------------------------------------------------------------
 
 # This template contains all of the possible sections and their default values

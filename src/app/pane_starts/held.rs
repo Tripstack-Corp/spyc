@@ -4,10 +4,12 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::app::pane_tabs::TabSlot;
+use crate::pane::earlier::{Earlier, Forget};
 use crate::pane::jar;
 
 use super::super::{App, Mode, Prompt, PromptKind};
-use super::{ASK_OWNER, unnamed_refusal, unseen_refusal};
+use super::{ASK_OWNER, LastJar, Record, unended_refusal, unseen_refusal};
 
 /// A restart of a tab whose jar may still hold its program (C2): `^a R`
 /// asks before it ends that program, and refuses, naming the other spyc,
@@ -39,7 +41,7 @@ impl App {
         let unseen = facts.told_to_end
             || entry.pane.detached()
             || entry.pane.exit_status().is_none_or(|s| {
-                [jar::Lost::Held, jar::Lost::Gone]
+                [jar::Lost::Held, jar::Lost::Gone, jar::Lost::Unreached]
                     .iter()
                     .any(|l| s.signal() == Some(l.label()))
             });
@@ -63,14 +65,46 @@ impl App {
 
     /// The program the active project's tab at `idx` had, as a start in its
     /// place looks for it (`crate::pane::earlier`).
-    pub(in crate::app) fn earlier_of(&self, idx: usize) -> crate::pane::earlier::Earlier {
+    pub(in crate::app) fn earlier_of(&self, idx: usize) -> Earlier {
         self.runtime
             .project()
             .pane_tabs
             .as_ref()
             .and_then(|tabs| tabs.tabs().get(idx))
-            .map_or(crate::pane::earlier::Earlier::None, |entry| {
-                entry.pane.earlier()
+            .map_or(Earlier::None, |entry| entry.pane.earlier())
+    }
+
+    /// The program a start in `slot` looks for first: the replaced tab's, or
+    /// the one a restored tab's save names.
+    pub(in crate::app) fn earlier_in(&self, slot: TabSlot, record: Record) -> Earlier {
+        match slot {
+            TabSlot::Replace(idx) => self.earlier_of(idx),
+            TabSlot::Append => (record.restoring()).map_or(Earlier::None, Earlier::of_saved),
+        }
+    }
+
+    /// A start of the tab `tab` in `slot`, and the ids of the tab it
+    /// replaces there, which its mark says (#2541).
+    pub(in crate::app) fn forget_in(&self, slot: TabSlot, tab: &str) -> (Forget, Vec<String>) {
+        let forget = Forget::default();
+        forget.of_tab(tab);
+        let replaced = match slot {
+            TabSlot::Replace(idx) => self.ids_of(idx),
+            TabSlot::Append => Vec::new(),
+        };
+        forget.replacing(replaced.iter().cloned());
+        (forget, replaced)
+    }
+
+    /// The ids a session on disk may name the active project's tab at `idx`
+    /// by: its own, and those it had before its restarts (#2541).
+    fn ids_of(&self, idx: usize) -> Vec<String> {
+        let tabs = self.runtime.project().pane_tabs.as_ref();
+        tabs.and_then(|tabs| tabs.tabs().get(idx))
+            .map_or_else(Vec::new, |entry| {
+                let mut ids = entry.pane.host.forget.replaced();
+                ids.push(entry.info.id.clone());
+                ids
             })
     }
 
@@ -94,6 +128,7 @@ impl App {
         let Some(tabs) = self.runtime.project().pane_tabs.as_ref() else {
             return false;
         };
+        self.let_a_going_jar_go(tabs.active_index());
         if let Some(why) = self.left_by_a_lost_jar(tabs.active_index()) {
             self.state.flash_error(why);
             return true;
@@ -138,6 +173,20 @@ impl App {
         true
     }
 
+    /// Where nothing of the active project's tab at `idx` runs here and its
+    /// jar is on its way out, let it go first, within [`ASK_OWNER`]: a restart
+    /// then says what the jar left, not that it can't be reached.
+    fn let_a_going_jar_go(&self, idx: usize) {
+        let tabs = self.runtime.project().pane_tabs.as_ref();
+        let Some(pane) = tabs.and_then(|t| t.tabs().get(idx)).map(|e| &e.pane) else {
+            return;
+        };
+        let away = pane.is_closed() || pane.exit_status().is_some() || pane.detached();
+        if let Some(socket) = pane.jar_socket().filter(|_| away) {
+            jar::wait_to_go(socket, pane.host.jar_facts().process, ASK_OWNER);
+        }
+    }
+
     /// Why a restart of the active project's tab at `idx` must start nothing
     /// (#1582): its jar was lost, and its program, which ignored the hangup,
     /// or a process of the program's session or group, still runs. A restart
@@ -152,22 +201,27 @@ impl App {
     fn left_by_a_lost_jar(&self, idx: usize) -> Option<String> {
         let entry = self.runtime.project().pane_tabs.as_ref()?.tabs().get(idx)?;
         let facts = entry.pane.host.jar_facts();
-        let away = entry.pane.detached()
-            || entry
-                .pane
-                .exit_status()
-                .and_then(portable_pty::ExitStatus::signal)
-                == Some(jar::Lost::Gone.label());
-        let gone = jar::held(entry.pane.jar_socket(), facts.process).is_none();
-        if !(away && gone) {
+        let label = entry
+            .pane
+            .exit_status()
+            .and_then(portable_pty::ExitStatus::signal);
+        let unreached = label == Some(jar::Lost::Unreached.label());
+        let away = entry.pane.detached() || unreached || label == Some(jar::Lost::Gone.label());
+        let socket = entry.pane.jar_socket();
+        if !away || jar::held(socket, facts.process).is_some() {
             return None;
         }
-        let jar = entry.pane.jar_socket();
-        // Restored beside a program only its save names (#2071).
-        if let (true, None, Some(saved)) =
-            (entry.pane.detached(), facts.program(), facts.looks_for())
-        {
-            return unnamed_refusal(saved, jar);
+        let jar = match LastJar::at(socket, facts.process) {
+            // A take-back that found no jar keeps no record of it, and its
+            // label says what it found.
+            LastJar::Unnamed if unreached => LastJar::Unreached(None),
+            jar => jar,
+        };
+        // A tab restored beside a program only its save names gives that one's
+        // pid here, where its start has just been read, and never on its
+        // screen, written once (#2071).
+        if let (None, Some(program)) = (facts.looks_for(), facts.unended()) {
+            return Some(unended_refusal(program, facts.told_to_end, jar));
         }
         unseen_refusal(facts.looks_for(), facts.told_to_end, jar)
     }
@@ -220,6 +274,7 @@ impl App {
     /// Whether a restart nobody confirmed leaves the tab at `idx` alone: its
     /// jar may still hold its program, and nothing of it runs here.
     pub(in crate::app) fn refuses_restart_beside_its_jar(&mut self, idx: usize) -> bool {
+        self.let_a_going_jar_go(idx);
         if let Some(why) = self.left_by_a_lost_jar(idx) {
             self.state.flash_error(why);
             return true;

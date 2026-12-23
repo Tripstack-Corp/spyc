@@ -171,6 +171,8 @@ fn a_jar_no_spyc_owns_is_offered_and_restored_as_its_tab() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let (program, socket) = left_by_a_crash(dir.path());
+        let id = jar_says(&socket, "pane_id").filter(|id| !id.is_empty());
+        let id = id.expect("premise: the jar names its pane");
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
         look(&mut app);
         assert!(offering(&app), "spyc offers the jar back");
@@ -187,17 +189,87 @@ fn a_jar_no_spyc_owns_is_offered_and_restored_as_its_tab() {
             u32::try_from(program).ok(),
             "the same program"
         );
+        assert_eq!(
+            tabs(&mut app).active_info().id,
+            id,
+            "the tab has another pane id than its program was given"
+        );
         assert!(!app.settle_orphan_jars(), "the look is made once");
         end(&mut app);
     });
 }
 
+/// A spyc whose one tab has the id that a crashed spyc's jar was told, as a
+/// tab refused at a restore has beside its own jar, once `r` has taken the
+/// offer of that jar: the spyc, its tab's program and the jar's.
+fn offer_taken_beside_a_tab_of_its_id(dir: &Path) -> (App, [Option<u32>; 2]) {
+    let (program, socket) = left_by_a_crash(dir);
+    let id = jar_says(&socket, "pane_id").filter(|id| !id.is_empty());
+    let mut app = jar_app(dir, built_jar(), crate::pane::jar::place::HOLD);
+    let elsewhere = dir.join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    let other = live_tab(&mut app, &elsewhere);
+    tabs(&mut app).tabs_mut()[0].info.id = id.expect("premise: the jar names its pane");
+    look(&mut app);
+    assert!(offering(&app), "spyc offers the jar back");
+    drawn(&mut app);
+    typed(&mut app, 'r');
+    (app, [other, program].map(|p| u32::try_from(p).ok()))
+}
+
+/// The programs of `app`'s tabs.
+fn programs(app: &mut App) -> Vec<Option<u32>> {
+    let tabs = tabs(app).tabs().iter();
+    tabs.map(|e| e.pane.process_id()).collect()
+}
+
+/// An offered jar comes back as a tab with an id of its own where a tab here
+/// has the one it was told.
+#[test]
+fn an_offered_jar_takes_no_id_a_tab_here_has() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let (mut app, before) = offer_taken_beside_a_tab_of_its_id(dir.path());
+        land(&mut app);
+        let ids: Vec<String> = (tabs(&mut app).tabs().iter())
+            .map(|e| e.info.id.clone())
+            .collect();
+        assert_eq!(ids.len(), 2, "{ids:?}");
+        assert_ne!(ids[0], ids[1], "two tabs have one id");
+        assert_eq!(programs(&mut app), before, "each tab has its program");
+        end(&mut app);
+    });
+}
+
+/// A start lands in its own tab, whatever tab before it has its id: the
+/// program it brings is never ended as a closed tab's.
+#[test]
+fn a_start_lands_in_its_own_tab_beside_another_of_its_id() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let (mut app, before) = offer_taken_beside_a_tab_of_its_id(dir.path());
+        let id = tabs(&mut app).tabs()[1].info.id.clone();
+        tabs(&mut app).tabs_mut()[0].info.id = id;
+        land(&mut app);
+        assert_eq!(programs(&mut app), before, "each tab has its program");
+        end(&mut app);
+    });
+}
+
+/// How the program of a jar no spyc owns ends.
+#[derive(Clone, Copy)]
+enum Ends {
+    /// By itself, with this code.
+    Exits(i32),
+    /// By this signal.
+    By(rustix::process::Signal),
+}
+
 /// #2131, the owner's ruling: a jar whose program ended with no spyc there
 /// is restored as a tab showing the program's last screen and how it
-/// exited. Its exit is collected once, as a live tab's is, so its jar ends,
-/// and `^a R` there starts the program again.
-#[test]
-fn a_jar_whose_program_ended_is_restored_as_a_tab_showing_its_end() {
+/// exited, `shown`. Its exit is collected once, as a live tab's is, so its
+/// jar ends, and `^a R` there starts the program again.
+fn restored_showing_its_end(ends: Ends, shown: &str) {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let (starts, fifo) = (dir.path().join("starts"), dir.path().join("fifo"));
@@ -208,8 +280,12 @@ fn a_jar_whose_program_ended_is_restored_as_a_tab_showing_its_end() {
                 .unwrap()
                 .success()
         );
+        let code = match ends {
+            Ends::Exits(code) => code,
+            Ends::By(_) => 0,
+        };
         let program = format!(
-            "sh -c 'echo $$ >> {}; read line < {}; echo \"said $line\"; exit 3'",
+            "sh -c 'echo said hello; echo $$ >> {}; read line < {}; echo \"said $line\"; exit {code}'",
             starts.display(),
             fifo.display()
         );
@@ -217,11 +293,26 @@ fn a_jar_whose_program_ended_is_restored_as_a_tab_showing_its_end() {
         let started = || std::fs::read_to_string(&starts).map_or(0, |s| s.lines().count());
         eventually("its program started", || started() == 1);
         // The program ends with no spyc there; its jar keeps the exit.
-        let told = std::thread::spawn(move || std::fs::write(fifo, "goodbye\n"));
+        let (said, told) = match ends {
+            Ends::Exits(_) => (
+                "said goodbye",
+                Some(std::thread::spawn(move || {
+                    std::fs::write(fifo, "goodbye\n")
+                })),
+            ),
+            Ends::By(signal) => {
+                let pid = std::fs::read_to_string(&starts).unwrap();
+                let pid = rustix::process::Pid::from_raw(pid.trim().parse().unwrap()).unwrap();
+                rustix::process::kill_process(pid, signal).unwrap();
+                ("said hello", None)
+            }
+        };
         eventually("its jar keeps its program's exit", || {
             jar_says(&socket, "exit").is_some()
         });
-        told.join().unwrap().unwrap();
+        if let Some(told) = told {
+            told.join().unwrap().unwrap();
+        }
 
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
         look(&mut app);
@@ -229,9 +320,8 @@ fn a_jar_whose_program_ended_is_restored_as_a_tab_showing_its_end() {
         drawn(&mut app);
         typed(&mut app, 'r');
         land(&mut app);
-        shows(&mut app, "said goodbye");
         let mut label = String::new();
-        eventually("the tab to mark its program's end", || {
+        eventually("the tab to mark its end", || {
             app.drain_pane_output();
             tabs(&mut app).mark_exited();
             tabs(&mut app)
@@ -239,12 +329,13 @@ fn a_jar_whose_program_ended_is_restored_as_a_tab_showing_its_end() {
                 .label
                 .as_given(crate::pane::tabs::AsGiven::ForTest)
                 .clone_into(&mut label);
-            label.contains("[exited")
+            label.ends_with(']') && !label.ends_with("[exited ?]")
         });
         assert!(
-            label.ends_with("[exited 3]"),
+            label.ends_with(shown),
             "the tab doesn't say how its program exited: {label}"
         );
+        shows(&mut app, said);
         // A jar's socket goes before its process ends (`spyc-jar`'s `end`),
         // and `^a R` refuses to start a program beside a jar whose process
         // still runs: the jar has ended once both have gone (#2170).
@@ -266,6 +357,26 @@ fn a_jar_whose_program_ended_is_restored_as_a_tab_showing_its_end() {
         });
         end(&mut app);
     });
+}
+
+#[test]
+fn a_jar_whose_program_ended_is_restored_as_a_tab_showing_its_end() {
+    restored_showing_its_end(Ends::Exits(3), "[exited 3]");
+}
+
+/// #2131 with #2480: so is one whose program was killed, by hand or by the
+/// kernel. Only a session's restore starts a program ended by the signals a
+/// quit sends.
+#[test]
+fn a_jar_whose_program_was_killed_is_restored_as_a_tab_showing_its_end() {
+    use rustix::process::Signal;
+    restored_showing_its_end(Ends::By(Signal::KILL), "[exited signal 9]");
+}
+
+#[test]
+fn a_jar_whose_program_was_terminated_is_restored_as_a_tab_showing_its_end() {
+    use rustix::process::Signal;
+    restored_showing_its_end(Ends::By(Signal::TERM), "[exited signal 15]");
 }
 
 /// #2131: the question whether to end the programs of jars no spyc owns

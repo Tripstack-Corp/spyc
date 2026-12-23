@@ -323,29 +323,29 @@ fn names_in(owner: &str, ty: &syn::Type, out: &mut Vec<String>) {
 /// and its serde attributes' text. Copied out of the parsed field:
 /// `syn::Field` is `Clone` only with syn's `clone-impls` feature, which the
 /// macOS build doesn't turn on.
-struct Walked {
-    owner: String,
+pub(super) struct Walked {
+    pub(super) owner: String,
     /// The variant it is in, for a field of an enum.
     variant: Option<String>,
-    name: String,
-    holds: Vec<String>,
+    pub(super) name: String,
+    pub(super) holds: Vec<String>,
     reader: Option<String>,
-    serde: String,
+    pub(super) serde: String,
 }
 
 /// What a walk of the types a manifest holds found.
-struct Walk {
+pub(super) struct Walk {
     /// Every type walked, outside spyc's included.
     types: BTreeSet<String>,
-    structs: BTreeSet<String>,
+    pub(super) structs: BTreeSet<String>,
     enums: BTreeSet<String>,
     /// Every field of every struct and enum variant walked.
-    fields: Vec<Walked>,
+    pub(super) fields: Vec<Walked>,
 }
 
 /// The types of spyc's that `from` hold, of any version this build reads,
 /// found by walking the types of their fields.
-fn walk(from: &[&str]) -> Walk {
+pub(super) fn walk(from: &[&str]) -> Walk {
     let defined = defined();
     let mut walk = Walk {
         types: BTreeSet::new(),

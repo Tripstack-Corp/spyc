@@ -17,7 +17,7 @@ All persistent state lives under XDG paths (`$XDG_STATE_HOME` or
   (one entry per line).
 - `frecency.json` — directory frecency scores for the `J` jump.
 - `pager_positions.json` — persisted pager scroll offsets (LRU).
-- `sessions/<epoch-ms>.json` — recovery manifests, written at quit and by the
+- `sessions/<id>.json` — recovery manifests, written at quit and by the
   debounced autosave: one per spyc process, holding every open project's
   columns (column `a`'s directory included), split, pane and tabs, plus the
   writer's pid and start time (#99). A file without a `version` is a version 1
@@ -27,9 +27,10 @@ All persistent state lives under XDG paths (`$XDG_STATE_HOME` or
   takes over the text and a 3.0 spyc ignores (#1720): no path fails a save.
   Every save syncs the new file before it is renamed over the last and the
   directory after (`private::write_synced`, #2101), so a power cut leaves the
-  last save or this one, never an empty file. The autosave does so on a worker
-  ("Session saves reach the disk in order" in [Sessions](sessions.md)). The
-  other files here are renamed into place unsynced.
+  last save or this one, never an empty file. No save does so on spyc's first
+  thread ("Session saves reach the disk in order" and "No save syncs on spyc's
+  first thread" in [Sessions](sessions.md)). The other files here are renamed
+  into place unsynced.
 - `mcp-<pid>.sock` — PID-scoped MCP socket.
 - `.spyc-context-<pid>-<project>.json` — the MCP context, one per open
   project (#99): that project's focused column's state and its root,

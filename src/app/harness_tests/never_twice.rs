@@ -17,12 +17,16 @@ mod earlier;
 mod failed_first;
 mod files_gone;
 mod landed;
+mod looks_first;
 mod refuted;
 mod replaced;
 mod said;
 mod saved;
 mod starting;
 mod survivors;
+mod told_right;
+mod unreached;
+mod unsaved;
 
 /// A test's program is ended before the test is: a pane's jar outlives it.
 const END: Duration = Duration::from_millis(500);
@@ -82,6 +86,12 @@ fn held_text(app: &mut App) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Whether the active tab's stand-in shows its text, which its reader and
+/// parser put on the screen after it has landed, and even after it closes.
+fn has_its_text(app: &mut App) -> bool {
+    !held_text(app).trim().is_empty()
 }
 
 fn end(app: &mut App) {
@@ -492,6 +502,50 @@ fn a_retake_closes_the_tabs_old_connection_itself() {
             "the same program"
         );
         drop(kept);
+        end(&mut app);
+    });
+}
+
+/// A live tab whose jar ended its lease, its program killed since: taken
+/// back, it shows how the program ended. A quit's signals start a program
+/// again only in a session's restore (#2480), never in a live tab.
+#[test]
+fn a_lapsed_tab_whose_program_was_killed_shows_its_end() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (first, socket) = marked_tab(&mut app, dir.path());
+        tabs(&mut app).active().host.sever_jar();
+        eventually("the tab's lease lapsed", || {
+            app.drain_pane_output();
+            tabs(&mut app).active().lease_lapsed()
+        });
+        rustix::process::kill_process(
+            rustix::process::Pid::from_raw(first).unwrap(),
+            rustix::process::Signal::KILL,
+        )
+        .unwrap();
+        eventually("its jar keeps its program's exit", || {
+            jar_says(&socket, "exit").is_some()
+        });
+        assert!(app.retake_lapsed_tabs(), "premise: the tab is taken back");
+        land(&mut app);
+        let mut label = String::new();
+        eventually("the tab to mark its end", || {
+            app.drain_pane_output();
+            tabs(&mut app).mark_exited();
+            tabs(&mut app)
+                .active_info()
+                .label
+                .as_given(crate::pane::tabs::AsGiven::ForTest)
+                .clone_into(&mut label);
+            label.ends_with(']') && !label.ends_with("[exited ?]")
+        });
+        assert!(
+            label.ends_with("[exited signal 9]"),
+            "the tab doesn't say how its program ended: {label}"
+        );
+        assert_eq!(starts(dir.path()), vec![first], "its program ran twice");
         end(&mut app);
     });
 }
@@ -1094,10 +1148,11 @@ fn all_shown(app: &mut App) -> String {
     format!("{label}\n{}\n{shown}", app.flash_text().unwrap_or_default())
 }
 
-/// Whether `shown` says the tab's program still runs, or may: what a tab
-/// whose program was told to end never says.
+/// Whether `shown` says the tab's program still runs, or may, however its
+/// lines wrap: what a tab whose program was told to end never says.
 fn says_it_may_still_run(shown: &str) -> bool {
-    shown.contains("still runs") || shown.contains("may still run")
+    let bare: String = shown.split_whitespace().collect();
+    bare.contains("stillruns") || bare.contains("maystillrun")
 }
 
 /// How many jars [`pausing_at`] has started: a launch waits for its jar,
@@ -1130,6 +1185,17 @@ fn reached(fifo: &Path) -> spyc_jar::pause::Gate {
     let holding = got.expect("until returns once it has come").unwrap();
     std::fs::remove_file(fifo).unwrap();
     holding
+}
+
+/// Kill `jar`, stopped at a pause point, and let the point go once the jar
+/// has ended. `kill` can return on macOS while the jar's threads still run,
+/// and one let go then acts on the restart's kill it was stopped before.
+fn killed_holding(jar: rustix::process::Pid, holding: spyc_jar::pause::Gate) {
+    rustix::process::kill_process(jar, rustix::process::Signal::KILL).unwrap();
+    eventually("the killed jar to have ended", || {
+        !alive(jar.as_raw_nonzero().get())
+    });
+    drop(holding);
 }
 
 /// A live tab, `^a R` asked, its jar's pid and its program's token.
@@ -1346,8 +1412,7 @@ fn a_restart_whose_kill_went_never_says_its_program_still_runs() {
         let (scene, _) = restart_asked_of(&mut app, dir.path());
         app.handle_key(key('y')).unwrap();
         let holding = reached(&dir.path().join("signal-looked"));
-        rustix::process::kill_process(scene.jar_pid(), rustix::process::Signal::KILL).unwrap();
-        drop(holding);
+        killed_holding(scene.jar_pid(), holding);
         eventually("the restart to start or refuse", || {
             app.apply_pane_starts();
             starts(dir.path()).len() > 1
@@ -1390,7 +1455,7 @@ fn told_and_outlived(app: &mut App, dir: &Path) -> (i32, PathBuf) {
     land(app);
     eventually("its program started", || !starts(dir).is_empty());
     let first = starts(dir)[0];
-    let ends = Ends(vec![first]);
+    let mut ends = Ends(vec![first]);
     let socket = tabs(app).active().jar_socket().unwrap().to_path_buf();
     let jar: i32 = jar_says(&socket, "pid").unwrap().parse().unwrap();
     app.restart_active_tab();
@@ -1398,8 +1463,7 @@ fn told_and_outlived(app: &mut App, dir: &Path) -> (i32, PathBuf) {
     app.handle_key(key('y')).unwrap();
     let holding = reached(&dir.join("signal-looked"));
     let jar = rustix::process::Pid::from_raw(jar).unwrap();
-    rustix::process::kill_process(jar, rustix::process::Signal::KILL).unwrap();
-    drop(holding);
+    killed_holding(jar, holding);
     eventually("the restart to start or refuse", || {
         app.apply_pane_starts();
         starts(dir).len() > 1
@@ -1407,6 +1471,8 @@ fn told_and_outlived(app: &mut App, dir: &Path) -> (i32, PathBuf) {
                 .replace('\n', "")
                 .contains("nothing was started")
     });
+    // A copy it started ignores the hangup too, and would outlive the test.
+    ends.0 = starts(dir);
     assert!(alive(first), "premise: the program outlived its jar");
     assert_eq!(starts(dir), vec![first], "premise: nothing started");
     // The stand-in's text is read before its end is, and until then the tab
@@ -1423,16 +1489,15 @@ fn told_and_outlived(app: &mut App, dir: &Path) -> (i32, PathBuf) {
 /// while its program, which ignored the hangup, outlived the jar: the tab
 /// isn't labelled `[detached]`, as its jar has gone, and neither `^a R`
 /// again nor `:hooks on!`'s restart starts a second copy beside the
-/// program, whose end nothing saw: they refuse, naming the tab's jar and
-/// `^a x`, since nothing names the program once a start has refused in its
-/// place (#1792, D3 and D5; option 1).
+/// program, whose end nothing saw: they refuse, naming the program and the
+/// `kill` that ends it (#1792, D3 and D5; #2025).
 #[test]
 fn a_restart_after_a_kill_whose_end_wasnt_seen_starts_no_second_copy() {
     let dir = short_dir();
     let jar = pausing_at(dir.path(), "signal-looked");
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), jar, crate::pane::jar::place::HOLD);
-        let (first, socket) = told_and_outlived(&mut app, dir.path());
+        let (first, _socket) = told_and_outlived(&mut app, dir.path());
         let _ends = Ends(vec![first]);
         let label = tabs(&mut app)
             .active()
@@ -1459,10 +1524,8 @@ fn a_restart_after_a_kill_whose_end_wasnt_seen_starts_no_second_copy() {
             wrong.push(format!(
                 "^a R started a second copy beside the program: {said}"
             ));
-        } else if !names_its_jar(&said, &socket) {
-            wrong.push(format!(
-                "^a R refused without naming the tab's jar and ^a x: {said}"
-            ));
+        } else if !names_what_outlived(&said, first) {
+            wrong.push(format!("^a R refused without naming the program: {said}"));
         }
         if !app.refuses_restart_beside_its_jar(idx) {
             wrong.push(":hooks on!'s restart goes ahead beside the program".to_string());
@@ -1633,8 +1696,7 @@ fn a_restart_whose_jar_goes_before_its_programs_exit_starts_nothing_and_says_so(
         let (scene, _) = restart_asked_of(&mut app, dir.path());
         app.handle_key(key('y')).unwrap();
         let holding = reached(&dir.path().join("signal-looked"));
-        rustix::process::kill_process(scene.jar_pid(), rustix::process::Signal::KILL).unwrap();
-        drop(holding);
+        killed_holding(scene.jar_pid(), holding);
         landed(&mut app, dir.path());
         assert_eq!(
             starts(dir.path()),
@@ -1737,8 +1799,7 @@ fn a_token_restart_whose_jar_dies_holding_its_kill_starts_nothing() {
         }
         let holding = reached(&dir.path().join("signal-looked"));
         let jar = rustix::process::Pid::from_raw(jar).unwrap();
-        rustix::process::kill_process(jar, rustix::process::Signal::KILL).unwrap();
-        drop(holding);
+        killed_holding(jar, holding);
         eventually("the restart to start or refuse", || {
             app.apply_pane_starts();
             starts(dir.path()).len() > 1
@@ -1789,8 +1850,7 @@ fn a_token_restart_whose_jar_dies_with_its_files_after_the_kill_starts_no_second
         std::fs::remove_file(&socket).unwrap();
         std::fs::remove_file(spyc_jar::lock::path(&socket)).unwrap();
         let jar = rustix::process::Pid::from_raw(jar).unwrap();
-        rustix::process::kill_process(jar, rustix::process::Signal::KILL).unwrap();
-        drop(holding);
+        killed_holding(jar, holding);
         eventually("the restart to start or refuse", || {
             app.apply_pane_starts();
             starts(dir.path()).len() > 1
@@ -2400,7 +2460,7 @@ fn a_told_tabs_restart_confirmed_once_its_jar_is_seen_gone_starts_no_second_copy
             vec![first],
             "a second copy started beside the program: {shown}"
         );
-        assert!(names_its_jar(&shown, &socket), "{shown}");
+        assert!(names_what_outlived(&shown, first), "{shown}");
     });
 }
 

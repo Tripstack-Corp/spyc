@@ -529,3 +529,84 @@ fn a_quit_gives_up_a_task_whose_jar_never_starts_its_program() {
     no_task_saved(&world);
     no_check_fired(&world, "a quit while a task's jar never starts its program");
 }
+
+/// How a terminal with the kitty keyboard protocol sends `^\`.
+const KITTY_CTRL_BACKSLASH: &[u8] = b"\x1b[92;5u";
+
+/// The `!` capture in front, printing so, is killed with `key`: its program
+/// ends and its jar too, spyc's tabs running on.
+fn kills_the_capture(prints: Prints, jars: bool, key: &[u8]) {
+    let _turn = Turn::take();
+    let world = World::new();
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let home = world.home("ha", 0);
+    configure(&world, &home, jars);
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let a = Spyc::start_with(&world, spyc, (&home, &world.project("alpha")), &[], &[]);
+    a.wait_drawn("alpha-files.txt");
+    let ours = if jars { TABS } else { 0 };
+    eventually(
+        "each tab's program starts",
+        || world.starts().len() == TABS && world.jars().len() == ours,
+        || a.tail(),
+    );
+    let tabs = world.jars();
+    let script = script(&world, prints);
+    let program = run_capture(
+        &world,
+        |k| a.type_keys(k),
+        &format!("echo up-$((40+2)); exec sh {}", script.display()),
+        || a.tail(),
+    );
+    // Its output shows, so its start has landed.
+    eventually(
+        "the capture's output shows",
+        || {
+            let shown = squeezed(&a.text());
+            shown.contains("up-42") || shown.contains(LOUD_LINE)
+        },
+        || a.tail(),
+    );
+    let jar = (world.jars().iter())
+        .find(|s| !tabs.contains(s))
+        .map(|s| answered_pid(s, "pid"));
+    assert_eq!(jar.is_some(), jars, "premise: the capture's jar");
+    a.type_keys(key);
+    eventually(
+        "the killed capture's program and its jar end",
+        || !alive(program) && jar.is_none_or(|j| !alive(j)),
+        || {
+            format!(
+                "its program {program} runs: {}; its jar {jar:?} runs: {}; {}",
+                alive(program),
+                jar.is_some_and(alive),
+                a.tail()
+            )
+        },
+    );
+    assert!(alive(a.pid()), "spyc ended with it: {}", a.tail());
+    let tabs_run = (world.starts().into_iter()).filter(|(pid, _)| *pid != program && alive(*pid));
+    assert_eq!(tabs_run.count(), TABS, "a tab's program ended with it");
+    no_check_fired(&world, "a capture killed");
+}
+
+/// #2467: what the program printed and nobody read must not keep its exit
+/// from spyc, or its jar waits for that to be read, for good.
+#[test]
+fn a_killed_captures_jar_ends_while_the_program_prints() {
+    kills_the_capture(Prints::WithoutEnd, true, KITTY_CTRL_BACKSLASH);
+}
+
+/// Without a jar, macOS holds the program in its exit until its terminal's
+/// output is read.
+#[test]
+fn a_killed_capture_without_a_jar_ends_while_it_prints() {
+    kills_the_capture(Prints::WithoutEnd, false, KITTY_CTRL_BACKSLASH);
+}
+
+/// #2466: a terminal without the kitty keyboard protocol sends `^\` as one
+/// byte, which reaches spyc as `Ctrl+4`.
+#[test]
+fn the_plain_byte_for_ctrl_backslash_kills_a_capture() {
+    kills_the_capture(Prints::Nothing, true, b"\x1c");
+}

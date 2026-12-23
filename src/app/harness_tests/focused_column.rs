@@ -448,3 +448,114 @@ fn a_copy_in_a_leaves_bs_inventory_cursor_on_its_item() {
         assert_eq!(b_col(&app).cursor.index, 1, "b's cursor stays on its item");
     });
 }
+
+/// The id of the entry `b` draws under its cursor.
+fn bs_entry(app: &App) -> String {
+    let b = b_col(app);
+    let row = b.rows.get(b.cursor.index).expect("b has rows");
+    row.entry_id.clone().expect("b's rows are entries")
+}
+
+/// `b` is restored with its cursor on `one.txt`, and opens the graveyard. A
+/// newer version of a `one.txt` landing there took its cursor up with it.
+#[test]
+fn a_restored_cursor_leaves_bs_graveyard_cursor_on_its_version() {
+    use crate::state::sessions::SavedColumn;
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let (mut app, _a, _b) = two_columns(tmp.path(), &[], &["one.txt"]);
+        let saved = SavedColumn {
+            cursor: Some("one.txt".into()),
+            ..SavedColumn::default()
+        };
+        app.state.restore_column(state::Side::Right, &saved);
+        assert!(b_col(&app).restored_cursor.is_some(), "premise: restored");
+        bury_versions(tmp.path(), &["older", "newer"]);
+        app.state.open_graveyard_view();
+        let was = bs_entry(&app);
+
+        bury(tmp.path(), &["one.txt"]);
+        app.file_graveyard_outcome(GraveyardOutcome::Purged {
+            trashed: 1,
+            errors: 0,
+        });
+        app.apply_graveyard_outcomes();
+
+        assert_eq!(b_col(&app).rows.len(), 3, "premise: the newest is listed");
+        assert_eq!(bs_entry(&app), was, "b's cursor stays on its version");
+    });
+}
+
+/// As `a_restore_in_a_leaves_b_restoring_the_version_it_shows`, for the keys
+/// that purge: `x` and `dd` take the version `b` shows under its cursor.
+#[test]
+fn a_restore_in_a_leaves_b_purging_the_version_it_shows() {
+    for keys in ["x", "dd"] {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let (mut app, _a, _b) = two_columns(tmp.path(), &[], &[]);
+            let all = bury_versions(tmp.path(), &["oldest", "middle", "newest"]);
+            app.state.open_graveyard_view();
+            put_bs_cursor_on(&mut app, 1);
+            keyboard_in(&mut app, state::Side::Left);
+            app.state.open_graveyard_view();
+            app.handle_key(key('p')).unwrap();
+
+            keyboard_in(&mut app, state::Side::Right);
+            for k in keys.chars() {
+                app.handle_key(key(k)).unwrap();
+            }
+            let left: Vec<_> = Graveyard::load()
+                .entries
+                .into_iter()
+                .map(|e| e.id)
+                .collect();
+            assert_eq!(left, [all[0].id.as_str()], "{keys}: {:?}", app.flash_text());
+        });
+    }
+}
+
+/// An item leaves the inventory while another project is in view. Back in the
+/// first, whose rows aren't read again yet, `t` and `x` take the item drawn.
+#[test]
+fn the_inventorys_keys_take_the_item_drawn_after_a_project_switch() {
+    use crate::app::inventory_ops::{InventoryOp, run_inventory_op};
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let files = ["1.txt", "2.txt", "3.txt"];
+        let (mut app, a, _b) = two_columns(tmp.path(), &files, &[]);
+        for name in files {
+            app.state.inventory.yank(&a.join(name)).unwrap();
+        }
+        app.state.toggle_inventory_view();
+        put_bs_cursor_on(&mut app, 1);
+        let shown = bs_entry(&app);
+
+        let first = app.state.active;
+        let home = tmp.path().join("other");
+        std::fs::create_dir(&home).unwrap();
+        let other = app.add_test_project(&home);
+        app.make_active(other);
+        let gone = app.state.inventory.items().next().unwrap().id.clone();
+        app.file_inventory_outcome(run_inventory_op(InventoryOp::Remove {
+            id: gone,
+            show_flash: false,
+        }));
+        app.apply_inventory_outcomes();
+        app.make_active(first);
+        assert_eq!(app.state.inventory.len(), 2, "premise: one has gone");
+        assert_eq!(b_col(&app).rows.len(), 3, "premise: b still draws it");
+
+        app.handle_key(key('t')).unwrap();
+        assert_eq!(app.state.inventory.selected_ids(), [shown.as_str()]);
+        put_bs_cursor_on(&mut app, 1);
+        let took = app.handle_key(key('x')).unwrap();
+        assert!(
+            took.iter().any(|fx| matches!(
+                fx,
+                Effect::Inventory(InventoryOp::Remove { id, .. }) if *id == shown
+            )),
+            "x takes another item than the one drawn"
+        );
+    });
+}

@@ -52,6 +52,34 @@ fn a_gone_sessions_socket_and_token_are_swept() {
     );
 }
 
+/// What a gone session's last terminal was is swept, and a live one's kept.
+#[test]
+fn a_gone_sessions_terminal_is_swept() {
+    let dir = super::super::test_dir::TestDir::new("pt");
+    crate::state::with_state_root(dir.path(), || {
+        let place = place_in(dir.path());
+        let sessions = place.prepare_sessions().unwrap();
+        let [gone, live] = ["CUMIN_TEST", "SUMAC_TEST"].map(|n| sessions.join(format!("{n}.sock")));
+        stale_socket(&gone);
+        let _live = std::os::unix::net::UnixListener::bind(&live).unwrap();
+        for socket in [&gone, &live] {
+            super::super::session::name_terminal(socket, &crate::terminal::named::Named::default())
+                .unwrap();
+        }
+        let kept = |name: &str| {
+            let root = crate::state::state_root().unwrap();
+            root.join("session-terminals").join(name).exists()
+        };
+        assert!(kept("CUMIN_TEST") && kept("SUMAC_TEST"), "premise");
+
+        // Too young for its socket to be swept: its free lock tells.
+        sweep(&place, Duration::from_secs(3600));
+
+        assert!(!kept("CUMIN_TEST"), "the gone session's terminal is left");
+        assert!(kept("SUMAC_TEST"), "the live session's terminal is gone");
+    });
+}
+
 /// A place finds the saved sessions where spyc saves them, from the tokens'
 /// directory, whichever thread asks: a sweep on a start's worker thread
 /// reads the same sessions as the loop.
@@ -1243,6 +1271,7 @@ fn jarred(place: &Place, cwd: &Path) -> crate::pane::pty_host::PtyHost {
             adopt: None,
             adopt_process: None,
             retake: false,
+            after_quit: None,
             replay_from: None,
             exit_linger: None,
             watch: None,
@@ -1316,6 +1345,7 @@ fn a_retake_under_a_directory_open_to_others_is_detached_at_once() {
         adopt: Some(socket.clone()),
         adopt_process: None,
         retake: true,
+        after_quit: None,
         replay_from: None,
         exit_linger: None,
         watch: None,
@@ -1325,7 +1355,8 @@ fn a_retake_under_a_directory_open_to_others_is_detached_at_once() {
     let (tx, rx) = std::sync::mpsc::channel();
     let asked = socket.clone();
     std::thread::spawn(move || {
-        let back = super::super::take::back(&spec, &asked, (24, 80));
+        let back =
+            super::super::take::back(&spec, &asked, (24, 80)).map(super::super::take::Back::jarred);
         let _ = tx.send(back.map_err(|e| format!("{e:#}")));
     });
     // The bound only stops the test: a retake that came back has decided.
@@ -1421,21 +1452,8 @@ fn a_link_in_the_sessions_directory_names_no_session() {
     drop(host);
 }
 
-/// Every contact with a jar's socket goes through the one ownership check in
-/// `place` (the 3.0 review, E2): no production code outside it connects,
-/// looks a jar up or attaches by itself. Fails closed: `place` must hold
-/// each call it wraps, and the scan must have read spyc's sources.
-#[test]
-fn every_jar_socket_is_reached_through_the_ownership_check() {
-    const CALLS: &[&str] = &[
-        "Client::connect(",
-        "client::describe(",
-        "spyc_jar::attach::run(",
-        "answers_now(",
-        "reach_now(",
-    ];
-    const PLACE: &str = "src/pane/jar/place.rs";
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+/// spyc's sources under `root`, but for its tests' own files.
+fn spycs_sources(root: &Path) -> Vec<String> {
     let files: Vec<String> = crate::guard_support::repo_files(root, &["rs"])
         .into_iter()
         .filter(|p| p.starts_with("src/"))
@@ -1455,6 +1473,54 @@ fn every_jar_socket_is_reached_through_the_ownership_check() {
         "only {} source files read: the guard reads the wrong place",
         files.len()
     );
+    files
+}
+
+/// SPYC-TRAP `jar-asked-on-disk-first`: an owner's hello starts a held jar's
+/// program, so only `place`'s two owner connections, which first clear the
+/// start's mark, name the owner's role. A new road that asks a jar for its
+/// program is one of these callers. Fails closed on the roads there are.
+#[test]
+fn every_owners_hello_clears_the_start_mark_first() {
+    const PLACE: &str = "src/pane/jar/place.rs";
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let (mut named, mut roads) = (Vec::new(), Vec::new());
+    for path in spycs_sources(root) {
+        let src = std::fs::read_to_string(root.join(&path)).unwrap();
+        let code = crate::guard_support::code_only(&crate::guard_support::production_half(&src));
+        named.extend(code.matches("Role::Owner").map(|_| path.clone()));
+        if path != PLACE && code.contains("place::connect_owner") {
+            roads.push(path);
+        }
+    }
+    assert_eq!(
+        named, [PLACE; 2],
+        "an owner's hello around the start's mark"
+    );
+    roads.sort();
+    assert_eq!(
+        roads,
+        ["end_held", "mod", "orphans", "take"].map(|f| format!("src/pane/jar/{f}.rs")),
+        "the roads to a jar's program: a start, a take-back, a restart's end, a discard"
+    );
+}
+
+/// Every contact with a jar's socket goes through the one ownership check in
+/// `place` (the 3.0 review, E2): no production code outside it connects,
+/// looks a jar up or attaches by itself. Fails closed: `place` must hold
+/// each call it wraps, and the scan must have read spyc's sources.
+#[test]
+fn every_jar_socket_is_reached_through_the_ownership_check() {
+    const CALLS: &[&str] = &[
+        "Client::connect(",
+        "client::describe(",
+        "spyc_jar::attach::run(",
+        "answers_now(",
+        "reach_now(",
+    ];
+    const PLACE: &str = "src/pane/jar/place.rs";
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let files = spycs_sources(root);
     let mut offenders = Vec::new();
     let mut wrapped = vec![false; CALLS.len()];
     for path in &files {

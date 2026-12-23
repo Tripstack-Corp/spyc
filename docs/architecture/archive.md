@@ -96,10 +96,25 @@ a mount lets its joiners go. **A write in flight owns its archive**
 from an emptied tree, so a second write, a delete, rename or put into that
 archive, a discard, an unmount and a mount of an archive inside it are refused
 until it has landed, and an archive with one mounted inside it is not written.
-An edit saved to an extracted copy can't be refused, so one saved after the
-write was planned is held aside by the re-read, on its worker just before it
-empties the tree, and put back, pending, once the archive is mounted again. **A read-only mount refuses an edit when it
-is made**, with its capability's reason: at the key through
+An edit saved to an extracted copy can't be refused, so the re-read, on its
+worker just before it empties the tree, holds every changed copy aside
+(`app/archive/held.rs`), and once it has read the archive compares each one's
+bytes with what the archive now has for that member. Only the bytes say what was
+written: a size and a modification time from before the write can match an edit
+made during it. A copy with the same bytes goes back in the tree as spyc's own, so a later save
+to it, from an editor left open across the write, is noticed; one with others
+is put back pending once the archive is mounted again. Between the two the
+copies are in no journal, so the archive counts as one with unwritten changes
+until its mount has them, and stays one when the re-read fails. A note beside
+the folder they are held in (`<pid>-<hash>.held-N.note`) names each, with the
+SHA-256 of what the write took for its member, so a start after a kill keeps
+the copies the archive doesn't have and deletes the others. The note is written
+before the copies move, and the tree's own list goes after, so a kill at any
+step leaves each copy named by one of them. The worker and the loop share the
+held copies behind a lock (`ReadBack`): a question asked before the worker has
+moved them moves them itself, and what an ending spyc takes, the worker leaves
+alone. **A read-only mount refuses an edit when it is made**, with its
+capability's reason: at the key through
 `AppState::mount_refusal`, which the entry menu filters on, and at the effect
 screen, which every change the journal records passes through. An edit saved
 to an extracted copy outside spyc can't be refused, so it stays pending and
@@ -108,8 +123,40 @@ clean-up takes only the tree it was handed**: it runs on its own thread, so
 the unmount or eviction that asks for it first moves the tree aside, and a
 read of the same archive starting at once gets a fresh tree at its path.
 
+**Unwritten changes end only on the person's word** (`app/archive/kept.rs`).
+They live in this process and its staging trees, and no saved session carries a
+mount, so whatever ends spyc or hands its session over would drop them. `:q`,
+`Q`, a plain spyc's `^d` and `:upgrade` ask first; `spyc/upgrade` and
+`spyc/release` are refused, since nobody need be at the terminal. `spyc shutdown`
+asks at its own: the session's spyc names the archives (`spyc/unwritten`), and
+the shutdown carries back those its user let go. A yes lets go the changes there
+were when its question named the archive and no others: with each name goes the
+state of each pending change, a changed file's identity, size and time or what
+the delete or rename says, the staging trees are looked at once more as they are
+cleared, and an archive with any other state by then moves, whole, to
+`archives/unwritten-*`, a name no spyc's sweep of dead processes' trees reads as
+a process id, an older spyc's included. A spyc killed by a signal runs nothing
+more, so the list of an archive's unwritten changes is written beside its tree
+as they are made (`<pid>-<hash>.changed`) and removed with them, and the next
+start's sweep moves a dead spyc's tree with such a list to a kept folder instead
+of deleting it. An editor's private copy is out of that list's sight while `e`
+stops the loop, so a note beside its folder (`edits/<pid>-<id>.note`), written
+before the editor has the copy, says what the copy held when spyc last took it;
+the sweep moves a dead spyc's copy that holds anything else to a kept folder
+too. Every start says what is there.
+
 **The write-back** (`write`) plans repack steps, writes a temp file beside the
 original, carries untouched members across without recompressing, **verifies by
 reading the result back**, then renames atomically — so a failed write leaves
-the original byte-identical. The verification re-read of a compressed tar is
+the original byte-identical. An index names each member by its place in the
+file, and another program may have put another file there, so a write first
+checks that the archive is the one the index was read from
+(`archive/read/print.rs`). A size and a time don't say so, as a rebuilt archive
+can have the old one's, so the check is of the contents: a zip's directory,
+which has a checksum of each member, or every byte of a tar. The write then
+reads from that one open file to its end, and just before the rename looks
+whether the file is still at the path and unchanged, by its identity, size and
+times. What is left is a change between that look and the rename, for which
+there is no call that does both. Either check refuses the write and keeps the
+changes pending. The verification re-read of a compressed tar is
 bounded by the same extract budget the mount used.

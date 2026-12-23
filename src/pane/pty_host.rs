@@ -184,6 +184,8 @@ pub struct PtyHost {
     /// program it runs, which only a welcome or a spawn's pid names (#1792):
     /// read through `jar_facts()`, never written outside this module.
     jar_facts: super::jar::JarFacts,
+    /// The wait for the end of a jar that runs and couldn't be reached.
+    unreached_exit: Option<super::jar::ExitWatch>,
     /// Whether a start in the tab's place ran (`super::earlier::Forget`).
     pub forget: super::earlier::Forget,
     /// A program taken back from its jar, until the pane takes its snapshot.
@@ -376,6 +378,7 @@ impl PtyHost {
             snapshots: None,
             jar_socket: None,
             jar_facts: super::jar::JarFacts::NONE,
+            unreached_exit: None,
             forget: super::earlier::Forget::default(),
             adoption: None,
             adopted: false,
@@ -875,6 +878,7 @@ fn spawn_native(
     let input = InputWriter::new(master.take_writer()?)?;
     #[cfg(target_os = "macos")]
     settle_libnotify_before_fork();
+    let marked = super::jar::start_mark::mark_native(&spec.forget);
     let super::earlier::Started::Pty(child) = super::earlier::start_program(
         spec.earlier,
         &spec.forget,
@@ -888,6 +892,10 @@ fn spawn_native(
     else {
         anyhow::bail!("a start on a PTY started no program there");
     };
+    if let Some(mut marked) = marked {
+        marked.runs(child.process_id().and_then(super::jar::process_of));
+        marked.keep();
+    }
     // We don't need our own handle on the slave — once the child
     // exits, the master read side will see EOF.
     drop(slave);

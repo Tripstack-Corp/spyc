@@ -448,6 +448,14 @@ const KEPT: &[Kept] = &[
         "a session jar silent past the 20 s spyc once waited for its welcome: a link waiting on a live jar reports nothing, and load only lengthens the hold",
     ),
     kept(
+        "src/pane/jar/session/own_link.rs",
+        "with_its_jars_files_gone_spyc_waits_by_its_parent",
+        Shape::SleepThenAssert,
+        "std::thread::sleep(PAST_ONE_LINK_WAIT);",
+        1,
+        "a session jar's files gone past the 20 s spyc once gave up at, its parent a jar: a link waiting on a live jar reports nothing, and load only lengthens the hold",
+    ),
+    kept(
         "tests/session_jar.rs",
         "ctrl_c_from_an_attached_terminal_ends_a_spyc_waiting_on_its_wedged_session_jar",
         Shape::SleepThenAssert,

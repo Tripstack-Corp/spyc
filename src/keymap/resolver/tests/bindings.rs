@@ -346,6 +346,20 @@ fn f10_toggles_pane() {
     );
 }
 
+/// Each way a terminal sends `^\`: with the kitty protocol, and as the byte
+/// 0x1c, which crossterm reads as Ctrl+4 (#2466).
+#[test]
+fn ctrl_backslash_toggles_pane_however_it_is_sent() {
+    for sent in [ctrl('\\'), ctrl('4'), key('\x1c')] {
+        let mut r = Resolver::new();
+        assert_eq!(
+            feed(&mut r, sent),
+            ResolverOutcome::Action(Action::TogglePane),
+            "{sent:?}"
+        );
+    }
+}
+
 #[test]
 fn page_up_down() {
     let mut r = Resolver::new();

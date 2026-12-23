@@ -32,12 +32,37 @@ use std::time::{Duration, Instant};
 
 use portable_pty::ExitStatus;
 use spyc_jar::client::{Client, Refusal};
-use spyc_jar::proto::{JarSignal, Msg, Role, reason};
+use spyc_jar::proto::{JarSignal, Msg, reason};
 
-use super::link::{Link, Lost, RESTART_PING, Watch};
+use super::link::{Link, Lost, RESTART_PING};
 use super::place::{SocketState, socket_state};
 use super::take::{Holder, LET_GO_POLL, NoToken, OwnedElsewhere, holder};
+use super::watch::Watch;
 use super::{END_HELD_WAIT, ENDING_POLL, JarProcess, PING_EVERY, Place, REBIND_WAIT, held, tokens};
+
+/// Give the jar `process` names up to `wait` to go, where it runs with its
+/// files let go of: one that ends, or was killed, frees its lock a moment
+/// before its process has gone, and isn't one that can't be reached.
+pub fn wait_to_go(socket: &Path, process: Option<JarProcess>, wait: Duration) {
+    let runs = || {
+        let runs = super::unreached(socket, process).is_some();
+        #[cfg(test)]
+        if runs && let Some(goes) = AS_IT_GOES.take() {
+            goes();
+        }
+        runs
+    };
+    super::link::runs_on(runs, wait);
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What a test has happen once, on this thread, after a look finds a jar
+    /// that runs with its files let go of: its process ends, in a moment no
+    /// test can hold.
+    pub static AS_IT_GOES: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
 
 /// A restart's kill went to the program, but its exit didn't come: the
 /// connection the kill went over closed first, or the tab closed. Whether
@@ -317,7 +342,7 @@ fn end_in(place: &Place, own: Option<&OwnLink>, ending: &mut Ending<'_>) -> anyh
             }
             continue;
         };
-        if end_as_owner(&token, ending, &mut unanswered)? {
+        if end_as_owner(place, &token, ending, &mut unanswered)? {
             return Ok(());
         }
     }
@@ -327,12 +352,13 @@ fn end_in(place: &Place, own: Option<&OwnLink>, ending: &mut Ending<'_>) -> anyh
 /// `token`: whether it ended and the jar went. False to look again,
 /// `unanswered` set when the jar closed the connection before answering.
 fn end_as_owner(
+    place: &Place,
     token: &[u8],
     ending: &mut Ending<'_>,
     unanswered: &mut bool,
 ) -> anyhow::Result<bool> {
     let (socket, process) = (ending.socket, ending.process);
-    match super::place::connect(socket, Role::Owner, ending.left(), token) {
+    match super::place::connect_owner(place, socket, ending.left(), token) {
         Ok((client, _)) => {
             if end_through(client, ending)? {
                 return Ok(true);

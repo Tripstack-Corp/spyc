@@ -105,6 +105,21 @@ impl OwnJar {
         Some(kind == spyc_jar::attach::terminal_kind(true))
     }
 
+    /// Take the terminal attached now for the one spyc draws on
+    /// (`terminal::named`), as its `spyc attach` named it (#1864); one whose
+    /// client didn't is taken for the terminal spyc started in.
+    pub fn follow_terminal(&self) {
+        let client = super::place::describe(&self.socket)
+            .ok()
+            .and_then(|fields| {
+                let (_, pid) = fields.iter().find(|(k, _)| k == "owner_pid")?;
+                pid.parse().ok()
+            });
+        crate::terminal::named::attached(
+            client.and_then(|pid| terminal_file::terminal_named(&self.socket, pid)),
+        );
+    }
+
     /// Why the terminal attached last left, as the jar recorded it. `None`
     /// when the jar can't be asked or doesn't say: one built before it did,
     /// or one still ending a terminal spyc detached.
@@ -211,6 +226,15 @@ pub fn own_jar_socket(socket: &Path, sessions: &Path) -> Option<PathBuf> {
     (in_sessions && named).then(|| socket.to_path_buf())
 }
 
+/// `path` with its links resolved, those of what is there: a cleaner may have
+/// taken the sessions directory itself, which its jar makes again (#2513).
+fn resolved(path: &Path) -> Option<PathBuf> {
+    path.ancestors().find_map(|there| {
+        let real = std::fs::canonicalize(there).ok()?;
+        Some(real.join(path.strip_prefix(there).ok()?))
+    })
+}
+
 /// The socket of the session jar this spyc runs in, as its
 /// `SPYC_JAR_SOCKET` gives it; `None` for a plain spyc.
 pub fn own_session() -> Option<PathBuf> {
@@ -219,7 +243,6 @@ pub fn own_session() -> Option<PathBuf> {
     // socket is in the sessions directory; every pane's program has a
     // `SPYC_JAR_SOCKET` too, and a spyc run as one must not take that jar for
     // its own.
-    let resolved = |p: &Path| std::fs::canonicalize(p).ok();
     let given = PathBuf::from(env);
     let canonical = resolved(given.parent()?)?.join(given.file_name()?);
     own_jar_socket(&canonical, &resolved(&this_users_sessions())?)?;
@@ -228,6 +251,7 @@ pub fn own_session() -> Option<PathBuf> {
 
 mod named;
 mod own_link;
+mod terminal_file;
 
 #[cfg(all(test, target_os = "linux"))]
 pub use named::program_ended;
@@ -237,19 +261,15 @@ use named::{ended_by, locks_named};
 #[cfg(test)]
 use own_link::link;
 pub use own_link::link_own;
+pub use terminal_file::name_terminal;
+pub(super) use terminal_file::sweep_terminals;
 
 /// The socket of session `name`'s own jar in `sessions`, when one can be
-/// bound there: `sun_path` holds at most 103 bytes of a path on macOS and 107
-/// on Linux, and a session whose socket is longer can't start its jar.
+/// bound there: a session whose socket is longer can't start its jar.
 pub fn socket_in(sessions: &Path, name: &str) -> anyhow::Result<PathBuf> {
     let socket = sessions.join(format!("{name}.sock"));
-    if std::os::unix::net::SocketAddr::from_pathname(&socket).is_err() {
-        anyhow::bail!(
-            "{name} is too long a session name here: its jar's socket, {}, would be {} bytes, \
-             longer than a socket's path can be",
-            socket.display(),
-            socket.as_os_str().len()
-        );
+    if let Some(long) = super::place::too_long(&socket) {
+        anyhow::bail!("{name} is too long a session name here: {long}");
     }
     Ok(socket)
 }
@@ -306,10 +326,32 @@ pub fn token_of(socket: &Path) -> Option<Vec<u8>> {
 /// Forget the token of the session whose jar is at `socket`, once its jar
 /// has ended or is ending (the 3.0 review, E7): it opens nothing any more,
 /// and a token kept for a name is what a socket planted under that name
-/// would collect.
+/// would collect. What its last terminal was goes with it.
 pub fn forget_token(socket: &Path) {
+    terminal_file::forget_terminal(socket);
     if let Ok(dir) = super::place::tokens_dir() {
         super::tokens::forget_in(&dir, socket);
+    }
+}
+
+/// How long [`forget_this_token`] waits for a session's start to finish.
+const FORGET_WAIT: Duration = Duration::from_secs(2);
+
+/// [`forget_token`], only while the token kept is `token`: another is a later
+/// session's at that name (#2491). Under the lock every session's start holds
+/// from before it keeps its token, so none is kept between the look and the
+/// removal. Without that lock the token stays, for the sweep of gone sessions'.
+pub fn forget_this_token(socket: &Path, token: &[u8]) {
+    let Some(sessions) = socket.parent() else {
+        return;
+    };
+    match starting(sessions, FORGET_WAIT, &mut || {}) {
+        Ok(_starting) => {
+            if token_of(socket).as_deref() == Some(token) {
+                forget_token(socket);
+            }
+        }
+        Err(e) => crate::spyc_debug!("token of {} left: {e:#}", socket.display()),
     }
 }
 

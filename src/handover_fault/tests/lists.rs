@@ -103,32 +103,69 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
          returns, not a `PtyHost`",
     ),
     (
+        "src/archive/read/print.rs",
+        "digest_more",
+        "update",
+        "`sum` is a SHA-256 taken on: `Digest::update`, not `App::update`",
+    ),
+    (
         "src/fs/disk_tree.rs",
         "walk",
         "run",
         "the `ignore` crate's parallel walker: `WalkParallel::run`",
     ),
     (
-        "src/pane/jar/link.rs",
+        "src/app/pane_starts.rs",
+        "start_jarred_pane",
+        "hand_over",
+        "`taking` is a `Taking`: it hands the start the replaced tab's own \
+         connection (`jar::OwnLink::hand_over`), not `App::hand_over`",
+    ),
+    (
+        "src/pane/jar/watch.rs",
         "told",
         "upgrade",
         "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
     ),
     (
-        "src/pane/jar/link.rs",
+        "src/pane/jar/watch.rs",
         "told_before",
         "upgrade",
         "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
     ),
     (
-        "src/pane/jar/link.rs",
+        "src/pane/jar/watch.rs",
         "told_to_end",
         "upgrade",
         "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
     ),
     (
-        "src/pane/jar/link.rs",
+        "src/pane/jar/watch.rs",
         "told_to_end_at",
+        "upgrade",
+        "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
+    ),
+    (
+        "src/pane/jar/watch.rs",
+        "end_unseen",
+        "upgrade",
+        "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
+    ),
+    (
+        "src/pane/jar/watch.rs",
+        "unended",
+        "upgrade",
+        "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
+    ),
+    (
+        "src/pane/jar/watch.rs",
+        "found_ended",
+        "upgrade",
+        "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
+    ),
+    (
+        "src/pane/jar/watch.rs",
+        "has_found_ended",
         "upgrade",
         "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
     ),
@@ -210,14 +247,10 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
     (
         "src/app/bootstrap.rs",
         "new",
-        false,
-        "spyc's start, before any handover: the git worker",
-    ),
-    (
-        "src/app/capture_starts.rs",
-        "end",
-        false,
-        "ends a capture's program no tab or session keeps (one closed while its jar started)",
+        true,
+        "spyc's start, before any handover. The thread it starts itself, the git worker, reads \
+         and writes no file; the write is a startup tab's, its start marked as asking its jar \
+         (`start_mark::asking`) on a worker of `spawn_worker`'s",
     ),
     (
         "src/app/clipboard.rs",
@@ -272,12 +305,6 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "spawn_jump_default",
         false,
         "reads a pane's output for `J`",
-    ),
-    (
-        "src/app/pager_handler/pager_action.rs",
-        "kill_capture",
-        false,
-        "kills a capture's process and waits for it off the loop: it writes nothing",
     ),
     (
         "src/app/pager_stream.rs",
@@ -484,6 +511,12 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "hears ^C and a terminate signal while spyc waits for its own jar at its start: it writes nothing",
     ),
     (
+        "src/pane/jar/exit_watch.rs",
+        "on",
+        false,
+        "waits for a jar's process to end, then wakes the loop: it writes nothing",
+    ),
+    (
         "src/pane/jar/store.rs",
         "start",
         false,
@@ -502,10 +535,10 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "a taken-back tab's parser, in memory",
     ),
     (
-        "src/pane/mod.rs",
-        "shutdown_detached",
+        "src/pane/closes.rs",
+        "end_off_loop",
         false,
-        "ends a closed tab's program through its jar; a jar a handover let go is severed first, so it ends nothing of the session's",
+        "ends a closed tab's or capture's program, through its jar if it has one; a jar a handover let go is severed first, so it ends nothing of the session's",
     ),
     (
         "src/pane/pty_host.rs",
@@ -542,6 +575,13 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "spawn",
         false,
         "the session's event log, which says where no program runs",
+    ),
+    (
+        "src/state/sessions/mod.rs",
+        "save_aside",
+        false,
+        "a session's save, waited for: save_waited_for tells the check on the caller's own \
+         thread once it returns",
     ),
 ];
 
@@ -658,6 +698,12 @@ pub(super) const HANDED_WORK: &[(&str, &str, &str, &str)] = &[
         "(master, reader, input, child)",
         "the program's pty or jar ends (`Spawned`): only `reader` goes to the \
          thread, which reads the program's output from it",
+    ),
+    (
+        "src/pane/jar/exit_watch.rs",
+        "on",
+        "wake",
+        "a tab's `PaneWake` (`make_pane_wake`): sends one `Wake::Pane` to the loop",
     ),
     (
         "src/pane/jar/session.rs",
@@ -815,13 +861,38 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "a graveyard entry restored into a temporary directory and handed to the trash",
     ),
     (
-        "src/app/archive.rs",
+        "src/app/archive/kept.rs",
         "clean_all_staging",
         "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
     (
+        "src/app/archive/kept.rs",
+        "keep",
+        "an archive's unwritten changes moved out of its staging, which no handover reads",
+    ),
+    (
+        "src/app/archive/kept.rs",
+        "keep_left",
+        "an archive's unwritten changes moved out of its staging, which no handover reads",
+    ),
+    (
+        "src/app/archive/kept.rs",
+        "keep_left_saves",
+        "an editor's save its dead spyc never took back, which no handover reads",
+    ),
+    (
+        "src/app/archive/kept.rs",
+        "keep_save",
+        "an editor's save its dead spyc never took back, which no handover reads",
+    ),
+    (
+        "src/app/archive/kept.rs",
+        "settle_unwritten_notes",
+        "the list of an archive's unwritten changes, beside its staging, which no handover reads",
+    ),
+    (
         "src/app/archive.rs",
-        "sweep_orphan_staging",
+        "sweep_trees",
         "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
     (
@@ -860,14 +931,39 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
     (
-        "src/app/archive/writes.rs",
-        "restore_late_edits",
+        "src/app/archive/held.rs",
+        "move_file",
         "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
     (
-        "src/app/archive/writes.rs",
-        "move_file",
+        "src/app/archive/held.rs",
+        "delete_copies",
         "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/app/archive/held.rs",
+        "hold_edits",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/app/archive/held.rs",
+        "move_aside",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/app/archive/held.rs",
+        "keep_aside",
+        "an archive's unwritten changes moved out of its staging, which no handover reads",
+    ),
+    (
+        "src/app/archive/held.rs",
+        "not_carried",
+        "an archive's unwritten changes moved out of its staging, which no handover reads",
+    ),
+    (
+        "src/app/archive/kept.rs",
+        "list_beside",
+        "the list of an archive's unwritten changes, beside its staging, which no handover reads",
     ),
     (
         "src/app/archive_ops.rs",
@@ -1138,6 +1234,17 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
          its address (in KEPT), and in the sweep, never inside a step of a handover",
     ),
     (
+        "src/pane/jar/session/terminal_file.rs",
+        "name_terminal",
+        "says what terminal `spyc attach` is in, before it attaches: read for how to draw on it, \
+         never to find or take a session",
+    ),
+    (
+        "src/pane/jar/session/terminal_file.rs",
+        "forget_terminal",
+        "removes what terminal an ended session was attached to, read for how to draw on it",
+    ),
+    (
         "src/pane/jar/place.rs",
         "sweep_dir",
         "removes ended jars' sockets and locks, never inside a step of a handover (`jar::sweep_once` \
@@ -1167,11 +1274,12 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "src/pane/jar/start_mark.rs",
         "mark",
         "marks a jar's start, or its take-back, beside its token: no session, token or socket, \
-         and a mark names its spyc only while that spyc runs",
+         and a mark names its spyc only while that spyc runs; what else it says is of a start a \
+         save has yet to list",
     ),
     (
         "src/pane/jar/start_mark.rs",
-        "forget_in",
+        "remove",
         "removes a jar's start mark once a save lists the jar, its start fails, or its token is \
          forgotten: no session, token or socket, and a mark left behind names its spyc only \
          while that spyc runs",
@@ -1356,7 +1464,7 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     (
         "src/state/sessions/mod.rs",
         "save_in",
-        "the body of a session save: save_session and save_session_durably tell once it returns",
+        "the body of a session save: save_session_in and save_waited_for tell once it returns",
     ),
     (
         "src/state/sessions/mod.rs",
