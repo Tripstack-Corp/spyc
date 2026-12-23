@@ -1117,6 +1117,32 @@ mod tests {
         assert!(why.contains("^a x closes the tab"), "{why}");
     }
 
+    /// The same once a kill went to that program: the refusal says so, and
+    /// never that anything of it may still run.
+    #[test]
+    fn a_save_naming_no_program_told_to_end_never_says_it_may_run() {
+        let socket = std::path::Path::new("/nonexistent/j.sock");
+        for (jarred, jar) in [
+            (true, super::LastJar::Unreached(Some(socket))),
+            (true, super::LastJar::Ended(socket, None)),
+            (false, super::LastJar::Unnamed),
+        ] {
+            let refused = crate::pane::earlier::Refused {
+                program: None,
+                left: Vec::new(),
+                untied: false,
+                told: true,
+                jarred,
+                saved: true,
+                starting: false,
+            };
+            let why = super::said(refused.into(), jar).to_string();
+            assert!(why.contains("told to end"), "{why}");
+            assert!(!why.contains("still run"), "{why}");
+            assert!(why.contains("^a x closes the tab"), "{why}");
+        }
+    }
+
     /// Every refusal a start says, and the refusal it carries, opens the
     /// same way: `restart: nothing was started;`, then why; beside what a
     /// program without a jar left, spyc's `kill` on a line of its own.
