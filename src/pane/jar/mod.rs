@@ -145,7 +145,7 @@ use attach::TAKEOVER_WAIT;
 pub use end_held::STOPS_ONCE_TOLD;
 #[cfg(test)]
 pub use end_held::AS_IT_GOES;
-pub use end_held::{GoneFirst, GoneUnseen, OwnLink, ToldToEnd, end_held};
+pub use end_held::{GoneFirst, GoneUnseen, OwnLink, ToldToEnd, end_held, wait_to_go};
 pub use exit_watch::ExitWatch;
 pub use facts::JarFacts;
 pub use kitty_owner::{KittyOwnerAnswer, KittyWake};
