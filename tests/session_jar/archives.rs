@@ -173,10 +173,13 @@ fn a_change_saved_while_a_shutdown_asks_is_kept() {
 fn a_save_in_an_open_editor_is_kept_and_named_after_its_spyc_ends() {
     let dirs = Dirs::new();
     let script = dirs.home.join("editor");
-    // Open until the test's directory goes.
+    // Open until its terminal goes, as an editor is.
     std::fs::write(
         &script,
-        format!("printf '{}\\n' > \"$1\"\n: > \"$0.open\"\nwhile [ -e \"$0.open\" ]; do sleep 0.1; done\n", EDITED.trim_end()),
+        format!(
+            "printf '{}\\n' > \"$1\"\n: > \"$0.open\"\nexec cat\n",
+            EDITED.trim_end()
+        ),
     )
     .unwrap();
     let editor = PathBuf::from(format!("/bin/sh {}", script.display()));

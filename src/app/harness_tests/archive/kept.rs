@@ -244,7 +244,9 @@ type WayOut = (&'static str, fn(&mut App), fn(&mut App), fn(&mut App));
 
 /// `Q` once more, inside its window however slow the test runs.
 fn press_again(app: &mut App) {
-    app.state.quit_pending = Some(std::time::Instant::now());
+    if let Some(asked) = &mut app.state.quit_pending {
+        *asked += std::time::Duration::from_secs(3600);
+    }
     app.request_quit();
 }
 
