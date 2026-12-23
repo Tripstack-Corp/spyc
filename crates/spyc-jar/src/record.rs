@@ -157,10 +157,15 @@ pub(crate) fn note(socket: &Path, kind: Kind, line: &str) {
     let _ = log.write_all(text.as_bytes());
 }
 
-/// The record's line for program `pid`'s end, `status` as `waitpid` gave
-/// it: its code, or the signal that ended it and whether it dumped core.
+/// The record's line for program `pid`'s end, `status` as `waitpid` gave it.
 pub(crate) fn program_ended(pid: i32, status: rustix::process::WaitStatus) -> String {
-    let how = match (status.exit_status(), status.terminating_signal()) {
+    format!("its program, pid {pid}, {}", ended(status))
+}
+
+/// How a process ended, from its `waitpid` status: its code, or the signal
+/// that ended it and whether it dumped core.
+pub(crate) fn ended(status: rustix::process::WaitStatus) -> String {
+    match (status.exit_status(), status.terminating_signal()) {
         (Some(code), _) => format!("exited with code {code}"),
         (None, Some(signal)) => {
             // `WCOREDUMP`'s bit, the same on Linux and macOS.
@@ -172,8 +177,7 @@ pub(crate) fn program_ended(pid: i32, status: rustix::process::WaitStatus) -> St
             format!("was ended by signal {signal}{core}")
         }
         _ => format!("ended with status {:#x}", status.as_raw()),
-    };
-    format!("its program, pid {pid}, {how}")
+    }
 }
 
 /// A record's `line` read: its kind, by its marker, and its text.
