@@ -394,11 +394,17 @@ tab that can't be restarted, which `^a x` closes. So does a tab whose jar
 ended its lease and has gone by the time spyc takes it back: it reads
 `[jar lost]`, and nothing names its program any more. A tab whose jars'
 directory has too long a path for a socket says so, naming the directory
-and the variable that sets it, and starts nothing. A jar that can't be
-found or reached when spyc looks for it, with nothing to show that it ended
-(a session that didn't record which process the jar was, after a logout
-removed its socket and lock file), leaves the tab `[jar unreachable]`: the
-program may still run there, so nothing starts, and `^a R` says so.
+and the variable that sets it, and starts nothing. Sometimes spyc
+can't find or reach a tab's jar and nothing shows that it ended: the session
+didn't record which process the jar was, and a logout has removed its socket
+and lock file. The program may still run there, so `spyc -r` goes by what
+the session recorded of it. If the program or anything it started still
+runs, the tab is left `[detached]` and nothing starts. If all of it has
+ended, the tab starts it again. If the session didn't record the program, or
+was saved while the tab was starting, nothing starts and the tab reads
+`[jar unreachable]`. So does an open tab that finds no such jar when it
+takes its program back. `^a R` on a tab left either way starts nothing
+while its jar can't be found, and says so.
 A program slow to start (macOS checking a new binary before its
 first run, a loaded machine) is waited for as long as its jar runs: after
 10 s the tab says it hasn't started yet, and it opens once it has. A

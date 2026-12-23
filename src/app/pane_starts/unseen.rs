@@ -769,6 +769,53 @@ mod tests {
         assert_eq!(exit.signal(), Some(crate::pane::jar::Lost::Gone.label()));
     }
 
+    /// What a start refused by [`super::refused_beside`] leaves of a tab whose
+    /// jar runs, as this test's own process, its socket and lock file gone: the
+    /// pid of the jar the tab names, whether it keeps a kill gone to the
+    /// program, and its label.
+    fn left_beside_a_running_jar(told: bool) -> (Option<u32>, bool, Option<String>) {
+        let jar = crate::pane::jar::process_of(std::process::id());
+        assert!(jar.is_some(), "premise: this test's own start is readable");
+        let mut facts = crate::pane::jar::JarFacts::NONE;
+        facts.process = jar;
+        facts.told_to_end = told;
+        let socket = std::path::Path::new("/tmp/spyc-no-such-directory/j.sock");
+        let last = super::LastJar::at(Some(socket), jar);
+        let e = super::left_unseen(None, told, last).expect_err("premise: nothing is named");
+        let wake: crate::pane::PaneWake = std::sync::Arc::new(|| {});
+        let mut pane = super::refused_beside(&e, socket, facts, (24, 80), wake).unwrap();
+        let exit = pane.host.child.wait().expect("a stand-in's exit");
+        let now = pane.host.jar_facts();
+        (
+            now.process.map(|p| p.pid),
+            now.told_to_end,
+            exit.signal().map(str::to_string),
+        )
+    }
+
+    /// R4-1: a start refused while the jar the tab names still runs leaves a
+    /// tab that names that jar, so a later `^a R` finds it once it can be
+    /// reached, and that reads `[detached]`, never as a jar that was lost or
+    /// that spyc knows nothing of (#2061).
+    #[test]
+    fn a_tab_refused_while_its_jar_runs_keeps_that_jar_and_reads_detached() {
+        let (jar, _, label) = left_beside_a_running_jar(false);
+        assert_eq!(jar, Some(std::process::id()), "the jar the tab names");
+        assert_eq!(
+            label.as_deref(),
+            Some(crate::pane::jar::Lost::Held.label()),
+            "the tab's label"
+        );
+    }
+
+    /// #1792: a kill gone to the tab's program outlives a refused start, so
+    /// what the tab says next never calls that program still running.
+    #[test]
+    fn a_tab_refused_over_its_jar_keeps_that_a_kill_went() {
+        let told = [true, false].map(|told| left_beside_a_running_jar(told).1);
+        assert_eq!(told, [true, false], "(a kill had gone, none had)");
+    }
+
     /// #1582: the refusal's flash is one clipped row, so the `kill` that
     /// ends what still runs comes before the names, and at most three are
     /// named, the rest counted; every pid is still in the `kill`.

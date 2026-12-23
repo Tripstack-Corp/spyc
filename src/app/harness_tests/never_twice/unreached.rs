@@ -196,6 +196,79 @@ fn a_lapsed_tab_that_names_no_jar_process_never_says_its_running_jar_has_gone() 
     });
 }
 
+/// #2061 at a restart: `^a R` on a lapsed tab that names no jar process, its
+/// jar's socket and lock file gone while the jar and its program run on,
+/// starts no second copy. It gives the `kill` for what still runs of the
+/// tab's program, and never says that outlived a lost jar.
+#[test]
+fn a_restart_beside_a_running_program_whose_jar_cant_be_found_never_calls_that_jar_lost() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let jar = checking_every(dir.path(), NO_CHECK_MS);
+        let mut app = jar_app(dir.path(), jar, crate::pane::jar::place::HOLD);
+        let (first, socket) = marked_tab(&mut app, dir.path());
+        let jar: i32 = jar_says(&socket, "pid").unwrap().parse().unwrap();
+        let _both = Ended {
+            jar: rustix::process::Pid::from_raw(jar).unwrap(),
+            program: first,
+        };
+        tabs(&mut app).active_mut().host.forget_jar_process();
+        tabs(&mut app).active().host.sever_jar();
+        eventually("the tab's lease lapsed", || {
+            app.drain_pane_output();
+            tabs(&mut app).active().lease_lapsed()
+        });
+        files_gone(&socket);
+        app.restart_active_tab();
+        if restart_asked(&app) {
+            app.handle_key(key('y')).unwrap();
+        }
+        let shown = settled_shows(&mut app, dir.path());
+        assert!(alive(jar) && alive(first), "premise: the jar runs");
+        assert_eq!(starts(dir.path()), vec![first], "{shown}");
+        assert!(
+            shown.contains(&format!(
+                "what still runs of this tab's program ends with: kill {first}"
+            )),
+            "{shown}"
+        );
+        let ended = says_its_jar_ended(&shown);
+        assert!(ended.is_empty(), "the tab says {ended:?}: {shown}");
+    });
+}
+
+/// #2061: a restart whose tab names no jar process still knows its jar by
+/// the tab's own connection. When that jar goes before its kill went, its
+/// socket and lock file with it, the restart says that what still runs
+/// outlived a lost jar, never that the jar can't be found.
+#[test]
+fn a_restart_whose_jar_only_its_connection_named_says_that_jar_was_lost() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (first, socket, jar) = hup_tab(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        tabs(&mut app).active_mut().host.forget_jar_process();
+        app.restart_active_tab();
+        assert!(restart_asked(&app), "premise: ^a R asks");
+        stop(jar);
+        app.handle_key(key('y')).unwrap();
+        eventually("the restart to wait on its jar", || {
+            app.apply_pane_starts();
+            held_text(&mut app).contains("Ending its program in its jar first")
+        });
+        panics_away(&socket, jar);
+        let shown = settled_shows(&mut app, dir.path());
+        let _started = Ends(starts(dir.path()));
+        assert!(alive(first), "premise: the program outlived its jar");
+        assert_eq!(starts(dir.path()), vec![first], "{shown}");
+        assert!(names_what_outlived(&shown, first), "{shown}");
+        assert!(!says_it_cant_be_found(&shown), "{shown}");
+        let label = label(&mut app);
+        assert!(label.ends_with("[jar lost]"), "{label:?}");
+    });
+}
+
 /// The other half of #2061: a fact that the jar ended is still said. A
 /// restored tab whose jar was killed reads `[jar lost]`, and `^a R` says its
 /// jar has gone, by its lock file, which nothing holds, for a record that

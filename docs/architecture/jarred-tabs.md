@@ -377,16 +377,26 @@ setting alike: nothing decides what a build does by its version
   and `a_jar_that_ends_with_its_files_gone_reads_jar_lost`.
   A tab says that its jar has gone only by a fact (#2061;
   `jar::shown_ended`): the process its record names doesn't run, or, for a
-  record that names none, its lock file is there and free. With neither, a
-  jar whose files a logout's cleanup took may run on, so the tab reads
-  `[jar unreachable]`, as a capture's or task's does, and its refusals say
-  that the jar can't be found or reached (`LastJar`). The restart is
-  refused either way. A tab that never had a jar is refused with no word
-  of one, and a program of its own whose start can't be read is its child
-  still, never taken as ended (#2080). Guarded by
+  record that names none, its lock file is there and free. A record that
+  names no process, its jar's socket and lock file gone, has neither, and a
+  logout's cleanup leaves a jar that runs on so. A restore of such a tab
+  goes by the program its save names. While that, or anything it left,
+  runs, the tab is left `[detached]` and nothing starts. With nothing of it
+  left, the tab starts its program again, unless the save was written while
+  a start was in flight, or names no program though one ran: nothing can
+  then say what may still run, so nothing starts and the tab reads
+  `[jar unreachable]`, as a capture's or task's does. So does a lapsed tab
+  whose take-back finds no such jar, whatever it knew of its program. What
+  any of them says of the jar is that it can't be found or reached
+  (`LastJar`), never that it has gone. A tab that never had a jar is
+  refused with no word of one in the refusal's text, though its label still
+  reads `[jar lost]`. A program of its own whose start can't be read is its
+  child still, never taken as ended (#2080). Guarded by
   `a_restored_tab_whose_record_names_no_jar_process_never_says_its_running_jar_has_gone`,
   `a_lapsed_tab_that_names_no_jar_process_never_says_its_running_jar_has_gone`,
-  `a_restored_tab_with_a_fact_that_its_jar_ended_says_it_has_gone` and
+  `a_restart_beside_a_running_program_whose_jar_cant_be_found_never_calls_that_jar_lost`,
+  `a_restored_tab_with_a_fact_that_its_jar_ended_says_it_has_gone`,
+  `a_restart_whose_jar_only_its_connection_named_says_that_jar_was_lost` and
   `a_program_whose_start_cant_be_read_hasnt_ended_until_its_exit_is_seen`.
 <!-- SPYC-TRAP: jar-unreached-exit -->
 - **A tab hears the end of a jar it can't reach from the kernel** (#1800). A
