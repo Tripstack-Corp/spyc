@@ -2654,6 +2654,8 @@ fn a_session_jar_killed_while_its_spyc_waits_starts_nothing_twice() {
 mod archives;
 #[path = "session_jar/read_back.rs"]
 mod read_back;
+#[path = "session_jar/read_back_saves.rs"]
+mod read_back_saves;
 #[path = "session_jar/rebuilt.rs"]
 mod rebuilt;
 #[path = "session_jar/stalled.rs"]

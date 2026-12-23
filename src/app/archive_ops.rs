@@ -469,6 +469,9 @@ fn mounted(
     watch: Option<std::sync::mpsc::Sender<super::Message>>,
     held: Option<&super::archive::ReadBack>,
 ) -> ArchiveOutcome {
+    if held.is_some() {
+        crate::pause::at("archive.extracted");
+    }
     let capability = assess(&indexed.facts, indexed.index.format);
     let warnings = warnings(&indexed.facts, &indexed.index);
     let carried = held.map_or_else(Vec::new, |held| {
