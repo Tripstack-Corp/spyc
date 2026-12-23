@@ -32,8 +32,11 @@
 //! has for its address, is refused, so `spyc attach NAME` means one.
 
 mod adopted_name;
+mod argv;
 mod unjarred;
 mod unwritten;
+pub(super) use argv::handover_argv;
+use argv::{HANDED_OVER_BY, HANDED_OVER_SESSION};
 pub use unwritten::Leaving;
 
 use anyhow::Context;
@@ -952,14 +955,6 @@ impl App {
     }
 }
 
-/// The flag that tells the spyc a `^d` or a `:detach` starts in a session's
-/// own jar which spyc it takes the session from
-/// (`pane::jar::take::took_over_from`).
-pub const HANDED_OVER_BY: &str = "--handed-over-by";
-
-/// The flag that tells that spyc the id of the save it restores.
-pub const HANDED_OVER_SESSION: &str = "--handed-over-session";
-
 /// What a quit, `spyc shutdown` or an MCP call that changes the session is
 /// told while the jar a `^d` or a `:detach` hands a session to starts.
 pub(super) const MID_HANDOVER: &str = "a session is moving into its own jar: ask again once it has";
@@ -979,20 +974,6 @@ fn own_session_save(
         .filter(|m| handed.map_or(m.name == name || m.name == address, |id| m.id == id))
         .filter(|m| !running(m))
         .max_by_key(|m| m.epoch_secs)
-}
-
-/// The command line of the spyc a `^d` or a `:detach` starts in a session's
-/// own jar: the binary installed, handed a debug build's knobs
-/// (`spyc_jar::knobs`), told this spyc's pid, whose jars it waits for, and
-/// the id of the save it restores when there is one.
-pub(super) fn handover_argv(exe: &std::path::Path, saved: Option<u64>) -> Vec<String> {
-    let mut argv = vec![exe.display().to_string()];
-    argv.extend(spyc_jar::knobs::spyc_args());
-    argv.extend([HANDED_OVER_BY.to_string(), std::process::id().to_string()]);
-    if let Some(saved) = saved {
-        argv.extend([HANDED_OVER_SESSION.to_string(), saved.to_string()]);
-    }
-    argv
 }
 
 /// What a `^d` that stays says.

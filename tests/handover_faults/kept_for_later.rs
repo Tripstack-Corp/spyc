@@ -420,8 +420,10 @@ fn a_take_overs_kept_jar_stays_kept_across_spycs_and_an_upgrade() {
     a_kept_jar_stays_kept_across_spycs_and_a_handover(true, By::Upgrade);
 }
 
-/// The point a spyc's debounced autosave stands at before it writes.
-const AUTOSAVE: &str = "autosave";
+/// The point a spyc's first autosave stands at before it writes, on its worker:
+/// a start that lands is saved at once (#2539), so held on the loop it could
+/// stop spyc before it drew what its restore says.
+const AUTOSAVE: &str = "autosave.writing";
 
 /// A pause point's FIFO in [`pauses`], held open to read and write by the
 /// test: a spyc that reaches the point opens it at once and waits there for

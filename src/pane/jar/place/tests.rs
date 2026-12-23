@@ -1355,8 +1355,8 @@ fn a_retake_under_a_directory_open_to_others_is_detached_at_once() {
     let (tx, rx) = std::sync::mpsc::channel();
     let asked = socket.clone();
     std::thread::spawn(move || {
-        let back = super::super::take::back(&spec, &asked, (24, 80))
-            .map(super::super::take::Back::jarred);
+        let back =
+            super::super::take::back(&spec, &asked, (24, 80)).map(super::super::take::Back::jarred);
         let _ = tx.send(back.map_err(|e| format!("{e:#}")));
     });
     // The bound only stops the test: a retake that came back has decided.
