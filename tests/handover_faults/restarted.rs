@@ -1,9 +1,10 @@
 //! A spyc that crashes between starting a tab's program and saving the
 //! session that names it (#2541, #2539). `^a R` ends a tab's program and
 //! starts another in a jar of its own, and the save on disk still names the
-//! first: `spyc -r` takes back the second, never starts a third. A first
-//! start a save caught in flight names a jar and no program: once that program
-//! has ended, `spyc -r` starts the tab.
+//! first: `spyc -r` takes back the second, never starts a third, and leaves
+//! none running in a jar with no tab (#2493). A first start a save caught in
+//! flight names a jar and no program: once that program has ended, `spyc -r`
+//! starts the tab.
 
 use super::detach_window::{crash, hold, spyc_r_row_in};
 use super::*;
@@ -112,6 +113,21 @@ fn running_programs(world: &World) -> Vec<i32> {
     pids.filter(|pid| alive(*pid)).collect()
 }
 
+/// Every jar left is `r`'s, a tab of it: none runs on with no tab to show it
+/// (#2493).
+fn no_jar_left_over(world: &World, r: &Spyc) {
+    let others = || -> Vec<PathBuf> {
+        let mut jars = world.jars();
+        jars.retain(|s| matches!(ask(s, "pid"), Said::Is(_)) && answered_owner(s) != Some(r.pid()));
+        jars
+    };
+    eventually(
+        "every jar to be the -r spyc's",
+        || others().is_empty(),
+        || format!("not its own: {:?}\n{}", others(), r.tail()),
+    );
+}
+
 /// `spyc -r`, its one session picked.
 fn restored(world: &World) -> Spyc {
     let name = session_name(world);
@@ -164,6 +180,7 @@ fn comes_back_once(world: &World, home: &Path, point: &str) {
         "a program was started beside the one ^a R started: {}",
         r.tail()
     );
+    no_jar_left_over(world, &r);
     no_check_fired(world, "after the -r");
 }
 
@@ -284,6 +301,7 @@ fn a_restart_crashed_early_runs_once(point: &str) {
         "(refused, started, running): {}",
         r.tail()
     );
+    no_jar_left_over(&world, &r);
     no_check_fired(&world, "after the -r");
 }
 

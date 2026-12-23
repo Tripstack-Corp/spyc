@@ -204,7 +204,8 @@ a spyc to offer or take back.
 `^a R` gives a tab a new id and a new jar, so until the next save the session
 on disk names the program the restart ended. A spyc that crashed then left a
 restarted program running that no session named: `spyc -r` found the old one
-ended and started another copy (#2541). Saving sooner only shortens that. So
+ended and started another copy (#2541), leaving the restarted one in a jar no
+tab showed (#2493). Saving sooner only shortens that. So
 the mark, on disk before the new jar runs, also says what the start is: the
 tab's id, the ids it had since a save last listed it, the jar's socket, and,
 as each becomes known, the jar's process and the program's. Every read of the
