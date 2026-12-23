@@ -1,0 +1,215 @@
+//! A spyc that crashes between starting a tab's program and saving the
+//! session that names it (#2541, #2539). `^a R` ends a tab's program and
+//! starts another in a jar of its own, and the save on disk still names the
+//! first: `spyc -r` takes back the second, never starts a third. A first
+//! start a save caught in flight names a jar and no program: once that program
+//! has ended, `spyc -r` starts the tab.
+
+use super::detach_window::{crash, hold, spyc_r_row_in};
+use super::*;
+
+/// A world whose spycs stop at `points` (comma-separated), each once a test
+/// makes its FIFO ([`fifo`]).
+fn world_pausing_at(points: &str) -> World {
+    let mut world = World::new();
+    std::fs::create_dir(world.root.join("sp")).unwrap();
+    world.spyc_pausing = Some(points.to_string());
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    world
+}
+
+/// The FIFO of the pause point `point`, made now: from now, a spyc that
+/// reaches the point stands there.
+fn fifo(world: &World, point: &str) -> PathBuf {
+    let fifo = world.root.join("sp").join(point);
+    let made = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .fork_status()
+        .unwrap();
+    assert!(made.success(), "mkfifo {}", fifo.display());
+    fifo
+}
+
+/// A plain spyc with one tab, its program started.
+fn one_tab(world: &World) -> Spyc {
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    // macOS scans a new executable on its first run: not inside the waits.
+    let _ = std::process::Command::new(spyc)
+        .arg("--version")
+        .fork_output();
+    let a = Spyc::start(
+        world,
+        spyc,
+        (&world.home("ha", 1), &world.project("alpha")),
+        &[],
+        None,
+    );
+    a.wait_drawn("alpha-files.txt");
+    started(world, 1, &a);
+    a
+}
+
+/// Wait for `n` programs to have started.
+fn started(world: &World, n: usize, s: &Spyc) {
+    eventually(
+        &format!("{n} programs have started"),
+        || world.starts().len() >= n,
+        || format!("starts {:?}\n{}", world.starts(), s.tail()),
+    );
+}
+
+/// The one saved session's tabs, each as its save has it.
+fn saved_tabs(world: &World) -> Vec<serde_json::Value> {
+    std::fs::read_dir(world.state().join("spyc/sessions"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .filter_map(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .flat_map(|v| {
+            v["projects"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|p| p["tabs"].as_array())
+                .flatten()
+                .cloned()
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// Wait for the save to say its one tab's program is `state`.
+fn saved_as(world: &World, state: &str, s: &Spyc) {
+    eventually(
+        &format!("the save says its tab is {state}"),
+        || {
+            let tabs = saved_tabs(world);
+            tabs.len() == 1 && tabs[0]["program_state"] == state
+        },
+        || format!("saved {:?}\n{}", saved_tabs(world), s.tail()),
+    );
+}
+
+/// `^a R` on the tab in front, and its `y`.
+fn restart(s: &Spyc) {
+    let at = s.seen.lock().unwrap().len();
+    s.type_keys(b"\x01R");
+    eventually(
+        "spyc asks whether to restart the tab",
+        || {
+            let seen = s.seen.lock().unwrap();
+            squeezed(&String::from_utf8_lossy(&seen[at..])).contains("restartrunningtab")
+        },
+        || s.tail(),
+    );
+    s.type_keys(b"y");
+}
+
+/// The programs still running, of every one started.
+fn running_programs(world: &World) -> Vec<i32> {
+    let pids = world.starts().into_iter().map(|(pid, _)| pid);
+    pids.filter(|pid| alive(*pid)).collect()
+}
+
+/// `spyc -r`, its one session picked.
+fn restored(world: &World) -> Spyc {
+    let name = session_name(world);
+    let (r, _, number) = spyc_r_row_in(world, &name, "hr");
+    r.type_keys(&[number]);
+    r
+}
+
+/// The crash comes after `^a R` and before a save names what it started, the
+/// spyc standing at `point`: `spyc -r` takes back the restarted tab's
+/// program, and starts none.
+fn a_restarted_tab_comes_back_once(point: &str) {
+    let _turn = Turn::take();
+    let world = world_pausing_at(point);
+    let mut a = one_tab(&world);
+    saved_as(&world, "running", &a);
+    let before = saved_tabs(&world);
+    let go = fifo(&world, point);
+    restart(&a);
+    let held = hold(&go, "the spyc stands after its restart");
+    started(&world, 2, &a);
+    assert_eq!(
+        saved_tabs(&world),
+        before,
+        "premise: no save since the restart"
+    );
+    let second = world.starts()[1].0;
+    crash(&mut a);
+    drop(held);
+    let r = restored(&world);
+    let owned = || {
+        world.jars().iter().any(|s| {
+            pid_of(s, "program_pid") == Some(second) && pid_of(s, "owner_pid") == Some(r.pid())
+        })
+    };
+    eventually(
+        "the -r spyc has the restarted program, or starts another",
+        || owned() || world.starts().len() > 2,
+        || format!("starts {:?}\n{}", world.starts(), r.tail()),
+    );
+    assert_eq!(
+        (world.starts().len(), running_programs(&world)),
+        (2, vec![second]),
+        "a program was started beside the one ^a R started: {}",
+        r.tail()
+    );
+    no_check_fired(&world, "after the -r");
+}
+
+/// #2541, the start's pane not yet landed on the loop.
+#[test]
+fn a_crash_as_a_restart_lands_brings_back_the_restarted_program_alone() {
+    a_restarted_tab_comes_back_once("tab.jar-started");
+}
+
+/// #2541, the start landed and its save not yet made.
+#[test]
+fn a_crash_before_the_save_after_a_restart_brings_back_the_restarted_program_alone() {
+    a_restarted_tab_comes_back_once("autosave");
+}
+
+/// #2539: a save made while the tab's first start was still going names no
+/// program. The spyc, the jar and the program all gone since, `spyc -r`
+/// starts the tab: the jar's welcome named the program, which has ended.
+#[test]
+fn a_tab_a_save_caught_starting_starts_again_once_its_program_has_ended() {
+    let _turn = Turn::take();
+    let world = world_pausing_at("tab.jar-started");
+    let go = fifo(&world, "tab.jar-started");
+    let mut a = one_tab(&world);
+    let held = hold(&go, "the tab's start stands, not yet landed");
+    saved_as(&world, "starting", &a);
+    let socket = world.jars().remove(0);
+    let jar = answered_pid(&socket, "pid");
+    let program = world.starts()[0].0;
+    crash(&mut a);
+    drop(held);
+    for pid in [jar, program] {
+        let pid = rustix::process::Pid::from_raw(pid).unwrap();
+        let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+    }
+    eventually(
+        "the jar and its program have ended",
+        || !alive(jar) && !alive(program),
+        String::new,
+    );
+    let r = restored(&world);
+    let refused = || squeezed(&r.text()).contains("can'tberestarted");
+    eventually(
+        "the -r spyc starts the tab, or refuses to",
+        || world.starts().len() > 1 || refused(),
+        || r.tail(),
+    );
+    assert!(
+        !refused() && world.starts().len() == 2,
+        "the tab wasn't started, though its program has ended: {}",
+        r.tail()
+    );
+    no_check_fired(&world, "after the -r");
+}

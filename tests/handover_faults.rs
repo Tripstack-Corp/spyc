@@ -77,6 +77,9 @@ mod kept_for_later;
 #[path = "handover_faults/starting_tab.rs"]
 mod starting_tab;
 
+#[path = "handover_faults/restarted.rs"]
+mod restarted;
+
 #[path = "handover_faults/quit_tasks.rs"]
 mod quit_tasks;
 
