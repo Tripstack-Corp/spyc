@@ -310,6 +310,8 @@ fn act(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>, msg: Msg) -> Next {
         }
         Msg::Upgrade { binary } => crate::upgrade::begin(shared, conn, binary),
         Msg::SetInfo { key, value } if owner => {
+            // A pair its owner sent read, and not yet kept: nor is any after it.
+            crate::pause::at_once_ready("owner-pair-read");
             let mut st = shared.lock();
             // S5 (#1723): a pair past what a jar keeps is refused.
             match crate::state::pair_fits(&st.info, &key, &value) {
