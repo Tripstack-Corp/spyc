@@ -784,13 +784,38 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "a graveyard entry restored into a temporary directory and handed to the trash",
     ),
     (
-        "src/app/archive.rs",
+        "src/app/archive/kept.rs",
         "clean_all_staging",
         "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
     (
+        "src/app/archive/kept.rs",
+        "keep",
+        "an archive's unwritten changes moved out of its staging, which no handover reads",
+    ),
+    (
+        "src/app/archive/kept.rs",
+        "keep_left",
+        "an archive's unwritten changes moved out of its staging, which no handover reads",
+    ),
+    (
+        "src/app/archive/kept.rs",
+        "keep_left_saves",
+        "an editor's save its dead spyc never took back, which no handover reads",
+    ),
+    (
+        "src/app/archive/kept.rs",
+        "keep_save",
+        "an editor's save its dead spyc never took back, which no handover reads",
+    ),
+    (
+        "src/app/archive/kept.rs",
+        "settle_unwritten_notes",
+        "the list of an archive's unwritten changes, beside its staging, which no handover reads",
+    ),
+    (
         "src/app/archive.rs",
-        "sweep_orphan_staging",
+        "sweep_trees",
         "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
     (

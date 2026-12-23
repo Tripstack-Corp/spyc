@@ -54,10 +54,20 @@ they land in a session-scoped staging dir that is cleaned up on exit.
   `:undo` can bring the old one back. `:archive discard` throws the pending
   changes away instead; unmounting a changed archive offers to write it first:
   `Y` writes it and leaves it mounted, so unmount again, and `n` unmounts it and
-  drops the changes. `Q`, `ZZ` and `:q` warn before dropping unwritten changes.
-  `spyc shutdown` drops them and its question doesn't say so, and `:upgrade`
-  drops them without asking, as does the first `^d` after you start spyc or run
-  `spyc -r`. While a write runs,
+  drops the changes. `Q`, `ZZ` and `:q` warn before dropping unwritten changes,
+  and `spyc shutdown`'s question names the archives.
+  `:upgrade`, and the first `^d` after you start spyc or run `spyc -r`, which
+  moves spyc into a jar of its own, would drop them too, so each asks first
+  (`[y/N]`); after that a `^d` keeps them. A yes drops the changes there were
+  when spyc asked. An archive changed again since then, as by an agent saving a
+  member while the question waits or while spyc ends, isn't dropped: spyc says
+  on the terminal which folder it moved its extracted files to, the earlier
+  changes among them, under `~/.local/state/spyc/archives/`, with a list of the
+  changes in its `changes.txt`. The changes of a spyc that was killed, crashed
+  or lost its terminal are kept there by the next spyc you start, and so is what
+  you had saved in an editor still open on a member. Every start says so, and
+  `:events` says where, until you delete the folder: copy out what you need
+  first. While a write runs,
   another write, a delete, rename or put into that archive, a discard, an
   unmount and entering an archive inside it are refused until it finishes. An
   edit saved to an extracted copy meanwhile, by an editor or an agent, isn't

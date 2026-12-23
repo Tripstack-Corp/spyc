@@ -358,6 +358,7 @@ impl AppState {
             | PromptKind::ProjectTabsConsent { .. }
             | PromptKind::ClosePane
             | PromptKind::QuitConfirm
+            | PromptKind::LeaveConfirm(_)
             | PromptKind::CloseProject(_)
             | PromptKind::PipeConfirm { .. }
             | PromptKind::RestoreElsewhere(..)

@@ -156,6 +156,13 @@ const WRITES: &[(&str, &str, &str, usize, &str)] = &[
         "`spyc/shutdown`'s empty answer, to spyc's own `shutdown`",
     ),
     (
+        "send_result(",
+        "src/mcp/protocol/control.rs",
+        "request/UNWRITTEN_METHOD",
+        1,
+        "`spyc/unwritten`'s archive paths, to spyc's own `shutdown`, which cleans each as it shows it",
+    ),
+    (
         "send_message(",
         "src/mcp/framing.rs",
         "send_result",

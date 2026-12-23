@@ -7,7 +7,8 @@ Part of [ARCHITECTURE.md](../../ARCHITECTURE.md): `^d`, `:upgrade`, `:detach`, `
 Every process of the user reaches spyc's MCP socket, a hosted agent's shell
 included, and three of its methods act on the whole session: `spyc/shutdown`
 ends spyc and every tab, `spyc/release` lets the session go, and
-`spyc/upgrade` hands spyc over to a newer install. Each carries
+`spyc/upgrade` hands spyc over to a newer install. Each, and the
+`spyc/unwritten` that `spyc shutdown` asks before its question, carries
 `params.token`, and the socket thread asks the loop (`McpCommand::Authorize`)
 before it acts: a spyc in no session jar of its own takes none, and the loop
 names its session jar, which the socket thread then asks, as a reader with
@@ -20,7 +21,8 @@ does. There is no prompt in the TUI: a detached spyc has no one to ask. A
 refusal is answered with why, and flashed and logged in the session. All
 three are requests: `spyc/upgrade` is answered before anything starts, once
 spyc has checked what `:upgrade` needs (a newer install, a named session,
-every tab in a jar), so `spyc attach` says a refusal and attaches at once
+every tab in a jar, no archive with unwritten changes, which `:upgrade` typed
+in spyc asks about), so `spyc attach` says a refusal and attaches at once
 (H7). Its wait for the new spyc's socket then only bounds the wait.
 
 ## spyc knows its own jar by where it is

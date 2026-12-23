@@ -108,6 +108,28 @@ clean-up takes only the tree it was handed**: it runs on its own thread, so
 the unmount or eviction that asks for it first moves the tree aside, and a
 read of the same archive starting at once gets a fresh tree at its path.
 
+**Unwritten changes end only on the person's word** (`app/archive/kept.rs`).
+They live in this process and its staging trees, and no saved session carries a
+mount, so whatever ends spyc or hands its session over would drop them. `:q`,
+`Q`, a plain spyc's `^d` and `:upgrade` ask first; `spyc/upgrade` and
+`spyc/release` are refused, since nobody need be at the terminal. `spyc shutdown`
+asks at its own: the session's spyc names the archives (`spyc/unwritten`), and
+the shutdown carries back those its user let go. A yes lets go the changes there
+were when its question named the archive and no others: with each name goes a
+digest of the pending changes and of each changed file's identity, size and
+time, the staging trees are looked at once more as they are cleared, and an
+archive whose digest is another by then moves, whole, to
+`archives/unwritten-*`, a name no spyc's sweep of dead processes' trees reads as
+a process id, an older spyc's included. A spyc killed by a signal runs nothing
+more, so the list of an archive's unwritten changes is written beside its tree
+as they are made (`<pid>-<hash>.changed`) and removed with them, and the next
+start's sweep moves a dead spyc's tree with such a list to a kept folder instead
+of deleting it. An editor's private copy is out of that list's sight while `e`
+stops the loop, so a note beside its folder (`edits/<pid>-<id>.note`), written
+before the editor has the copy, says what the copy held when spyc last took it;
+the sweep moves a dead spyc's copy that holds anything else to a kept folder
+too. Every start says what is there.
+
 **The write-back** (`write`) plans repack steps, writes a temp file beside the
 original, carries untouched members across without recompressing, **verifies by
 reading the result back**, then renames atomically — so a failed write leaves

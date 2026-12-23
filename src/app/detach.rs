@@ -33,6 +33,8 @@
 
 mod adopted_name;
 mod unjarred;
+mod unwritten;
+pub use unwritten::Leaving;
 
 use anyhow::Context;
 
@@ -128,10 +130,19 @@ impl App {
             self.runtime.detach_pending = true;
             return;
         }
+        if self.handover_refusal().is_some() || !self.asks_about_unwritten(Leaving::Detach) {
+            self.detach_answered();
+        }
+    }
+
+    /// `^d` in a plain spyc, with nothing left to ask: ask the loop for the
+    /// handover, or say why there can be none.
+    fn detach_answered(&mut self) {
         if let Some(why) = self.handover_refusal() {
             self.state.flash_error(why);
             return;
         }
+        self.agree_to_drop();
         self.runtime.handover_state.asked = true;
     }
 
@@ -434,6 +445,7 @@ impl App {
     /// A `^d` that stays, for `e`: the session goes by the name it had
     /// before the handover took others, and says why.
     fn handover_stays(&mut self, e: &anyhow::Error) {
+        self.withdraw_agreement();
         self.runtime.handover_state.names_taken = 0;
         self.back_event_log();
         if let Some(first) = self.runtime.handover_state.first_name.take() {
@@ -452,13 +464,22 @@ impl App {
     }
 
     /// `:upgrade`, with the loop: only to a binary installed since spyc
-    /// started, in place in spyc's own jar, else by `^d`'s handover.
-    fn upgrade(&mut self) {
+    /// started, in place in spyc's own jar, else by `^d`'s handover. Either
+    /// drops an archive's unwritten changes, so it asks first.
+    pub(super) fn upgrade(&mut self) {
+        let answered = std::mem::take(&mut self.runtime.handover_state.drop_unwritten);
         let (newer, now) = self.newer_install();
         if !newer {
             let at = now.map_or_else(String::new, |n| format!(" at {}", n.path.display()));
             self.state
                 .flash_error(format!("upgrade: no newer spyc is installed{at}"));
+            return;
+        }
+        let in_place = self.runtime.own_jar.is_some();
+        if !answered
+            && (in_place || self.handover_refusal().is_none())
+            && self.asks_about_unwritten(Leaving::Upgrade)
+        {
             return;
         }
         if let Some(at) = &now {
@@ -483,6 +504,7 @@ impl App {
                 // Before the loop leaves: from here `spyc/behind` gets no
                 // answer, so `spyc attach` waits for the new image (#1991).
                 crate::mcp::leaving_for_upgrade(true);
+                self.agree_to_drop();
                 self.runtime.released = true;
                 self.runtime.handover_state.handover = Some(Handover {
                     name,
@@ -492,7 +514,8 @@ impl App {
                 });
                 self.state.should_quit = true;
             }
-            _ => self.detach(),
+            _ if in_place => self.detach(),
+            _ => self.detach_answered(),
         }
     }
 
@@ -861,7 +884,8 @@ impl App {
     }
 
     /// What another spyc asks of this session's on its MCP socket through the
-    /// loop: `spyc/holds`, and whether a control request may be acted on.
+    /// loop: `spyc/holds`, whether a control request may be acted on,
+    /// `spyc/unwritten` and `spyc/upgrade`.
     /// The socket thread answers `spyc/behind` itself (`mcp::publish_behind`).
     pub(super) fn answer_attach(
         &mut self,
@@ -877,7 +901,11 @@ impl App {
             McpCommand::HoldsJars { sockets } => McpResponse::Ok {
                 message: serde_json::json!({ "holds": self.holds_jars(&sockets) }).to_string(),
             },
-            _ => unreachable!("answer_attach is given only spyc/holds and authorizations"),
+            McpCommand::UnwrittenArchives => McpResponse::Ok {
+                message: serde_json::json!({ "archives": self.unwritten_named() }).to_string(),
+            },
+            McpCommand::Upgrade => self.accept_upgrade(),
+            _ => unreachable!("answer_attach is given only what another spyc asks"),
         }
     }
 
@@ -1496,7 +1524,7 @@ mod tests {
                 .collect();
             assert_eq!(pids, [None], "the session was saved as this spyc's");
 
-            let shut = app.execute_mcp_command(McpCommand::Shutdown);
+            let shut = app.execute_mcp_command(McpCommand::Shutdown { drop: Vec::new() });
             assert!(matches!(shut, McpResponse::Error { .. }), "{shut:?}");
             assert!(!app.state.should_quit, "spyc shutdown ended the session");
             let given = app.execute_mcp_command(McpCommand::Release {

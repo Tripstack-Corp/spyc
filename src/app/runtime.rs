@@ -77,12 +77,19 @@ pub(super) struct PendingScopeWait {
 
 /// One `^d`'s handover, from its ask to the handover once its session jar
 /// is bound: what it carries across the names it tries and the starts it
-/// waits on; and whether a `:detach`'s session jar starts.
+/// waits on; whether a `:detach`'s session jar starts; and which archives'
+/// unwritten changes may go with this spyc, however it ends.
 #[derive(Default)]
 pub(super) struct HandoverState {
     /// `^d` in a plain spyc, for the loop to save the session and start its
     /// jar before it hands over (`App::prepare_handover`).
     pub(super) asked: bool,
+    /// The user let the `:upgrade` now pending drop an archive's unwritten
+    /// changes (`detach::Leaving`).
+    pub(super) drop_unwritten: bool,
+    /// The archives whose unwritten changes the person was asked about and
+    /// let go, by a quit or `spyc shutdown` too.
+    pub(super) unwritten: super::archive::Unwritten,
     /// `^d`'s session jar is starting on a worker (`App::prepare_handover`).
     pub(super) starting: bool,
     /// A `:detach project` or `:detach tab`'s session jar is starting on a

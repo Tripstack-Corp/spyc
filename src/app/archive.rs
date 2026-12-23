@@ -19,6 +19,7 @@ use super::{App, Effect, Mode, Prompt, PromptKind};
 
 mod command;
 mod edits;
+mod kept;
 mod reads;
 mod screen;
 mod writes;
@@ -30,6 +31,7 @@ pub(super) use edits::on_disk_stats;
 pub(super) use edits::{EditorCopy, StagingWatch};
 #[cfg(test)]
 pub(super) use edits::{Seen, staged_stats_taken};
+pub(super) use kept::Unwritten;
 
 pub(super) use reads::Joined;
 
@@ -750,44 +752,61 @@ impl App {
         }
         out
     }
-
-    /// Best-effort removal of every staging tree this process created. Called at
-    /// teardown; the startup sweep is the backstop for a process that died.
-    pub(super) fn clean_all_staging(&mut self) {
-        for root in self.state.mounts.drain_all() {
-            let _ = crate::state::private::remove_tree(&root);
-        }
-    }
 }
 
 /// Remove staging trees left by spyc processes that are gone.
 ///
 /// Staging directories are named `<pid>-<hash>`, so a dir whose pid no longer
 /// exists belongs to a crashed or killed run and nothing will ever come back for
-/// it. Runs at startup, off the hot path, and ignores every error — a stale
-/// directory is untidy, never fatal.
+/// it. One with a list of unwritten changes beside it is kept for the person
+/// ([`kept::keep_left`]). Runs at startup, off the hot path, and ignores every
+/// error — a stale directory is untidy, never fatal.
 ///
 /// Listed and removed through the folder's handle (`crate::state::private`),
 /// walked down from the root spyc's start checked, so a link swapped in for
 /// the root since deletes nothing of anyone's.
 pub fn sweep_orphan_staging() {
+    sweep_trees();
+    kept::keep_left_saves();
+}
+
+fn sweep_trees() {
     let Some(root) = archives_root() else { return };
     let Ok(entries) = crate::state::private::list(&root) else {
         return;
     };
-    let me = std::process::id();
+    let noted: std::collections::HashSet<String> = entries
+        .iter()
+        .filter_map(|e| Some(e.name.to_str()?.strip_suffix(kept::NOTED)?.to_string()))
+        .collect();
     for entry in entries {
         let name = entry.name.to_string_lossy();
-        let Some((pid, _)) = name.split_once('-') else {
+        if !left_by_one_gone(&name) {
             continue;
-        };
-        let Ok(pid) = pid.parse::<u32>() else {
-            continue;
-        };
-        if pid != me && !crate::sysinfo::pid_alive(pid) {
+        }
+        if let Some(tree) = name.strip_suffix(kept::NOTED) {
+            kept::keep_left(&root.join(tree), &entry.path);
+        } else if !noted.contains(&*name) {
             let _ = crate::state::private::remove_tree(&entry.path);
         }
     }
+}
+
+/// Whether `name`, `<pid>-<rest>`, is of a spyc that has ended, never this one.
+fn left_by_one_gone(name: &str) -> bool {
+    name.split_once('-')
+        .and_then(|(pid, _)| pid.parse().ok())
+        .is_some_and(|pid: u32| pid != std::process::id() && ended(pid))
+}
+
+/// Whether the spyc that was `pid` has ended: no process has the pid, or one
+/// that ended and wasn't waited for, as a spyc killed in its session jar stays
+/// while the jar does. One that can't be read counts as running, and so does
+/// every one where this process itself can't be read (no `/proc`).
+fn ended(pid: u32) -> bool {
+    use crate::proc_group::{Start, start_of};
+    let gone = |pid| start_of(pid) == Start::Gone;
+    !crate::sysinfo::pid_alive(pid) || (gone(pid) && !gone(std::process::id()))
 }
 
 /// [`super::archive_route::archive_ancestor`] against the real filesystem.
