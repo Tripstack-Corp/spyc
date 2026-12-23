@@ -99,7 +99,7 @@ fn two_deaf_tabs(world: &World, exe: &Path) -> (Spyc, Before, Vec<PathBuf>) {
 }
 
 /// The `n`th tab brought forward and its close asked about, by `type_keys`.
-pub(super) fn asks_to_close(n: u8, type_keys: impl Fn(&[u8]), text: impl Fn() -> String) {
+pub fn asks_to_close(n: u8, type_keys: impl Fn(&[u8]), text: impl Fn() -> String) {
     let from = text().len();
     type_keys(&[1, b'0' + n, 1, b'x']);
     eventually(

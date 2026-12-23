@@ -18,7 +18,10 @@ fn deaf(world: &World) -> String {
 fn two_starting_tabs(world: &World, exe: &Path) -> Spyc {
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
     let home = world.home("ha", 0);
-    let config = format!("[pane]\njars = true\ntabs = {:?}\n", [deaf(world), deaf(world)]);
+    let config = format!(
+        "[pane]\njars = true\ntabs = {:?}\n",
+        [deaf(world), deaf(world)]
+    );
     std::fs::write(home.join(".spycrc.toml"), config).unwrap();
     let a = Spyc::start(world, exe, (&home, &world.project("alpha")), &[], None);
     a.wait_drawn("alpha-files.txt");
@@ -50,7 +53,11 @@ fn one_still_starts(world: &World, point: &Path, landed: &str) -> (Gate, u8) {
         },
         || noted(world),
     );
-    let starting = if line.unwrap().contains("alpha tab 1") { 2 } else { 1 };
+    let starting = if line.unwrap().contains("alpha tab 1") {
+        2
+    } else {
+        1
+    };
     (held.unwrap(), starting)
 }
 
@@ -159,13 +166,22 @@ fn an_upgrade_keeps_a_new_tab_that_lands_while_a_closed_one_is_awaited() {
         .find(|s| !tabs.contains_key(s))
         .expect("the new tab's jar runs on");
     let new_program = world.starts()[2].0;
-    let closed = |s: &Path| s != new && pid_of(s, "owner_pid") != Some(own);
+    let owned = |s: &Path| pid_of(s, "owner_pid") == Some(own);
+    let closed = |s: &Path| s != new && !owned(s);
     eventually(
         "the upgraded spyc has the open tabs, and the closed one's program ends",
         || {
-            pid_of(&new, "owner_pid") == Some(own)
-                && tabs.iter().filter(|(s, p)| closed(s) && !alive(**p)).count() == 1
-                && tabs.iter().filter(|(s, p)| !closed(s) && alive(**p)).count() == 1
+            owned(&new)
+                && tabs
+                    .iter()
+                    .filter(|(s, p)| closed(s) && !alive(**p))
+                    .count()
+                    == 1
+                && tabs
+                    .iter()
+                    .filter(|(s, p)| !closed(s) && alive(**p))
+                    .count()
+                    == 1
         },
         || format!("{tabs:?}, the new one {new:?}: {}", noted(&world)),
     );
