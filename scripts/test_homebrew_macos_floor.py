@@ -1,5 +1,5 @@
-"""The Homebrew formula asks for the macOS spyc is built for, and installs
-spyc-jar beside spyc.
+"""The Homebrew formula asks for the macOS spyc is built for, installs spyc-jar
+beside spyc, and keeps an Intel Mac on the last release built for one.
 
 `.cargo/config.toml` sets `MACOSX_DEPLOYMENT_TARGET`, and
 `.github/workflows/homebrew.yml` writes `depends_on macos: :$MACOS_MIN` into
@@ -84,12 +84,47 @@ def rewrite_step():
     return macos, script
 
 
-def write_sums(d):
-    """A SHA256SUMS naming each of 2.5.0's tarballs."""
+def write_sums(d, version="2.5.0"):
+    """A SHA256SUMS naming each of `version`'s tarballs."""
     Path(d, "SHA256SUMS").write_text(
-        "".join(f"{c * 64}  spyc-v2.5.0-{name}.tar.gz\n"
+        "".join(f"{c * 64}  spyc-v{version}-{name}.tar.gz\n"
                 for c, name in [("a", "macos-aarch64"), ("b", "linux-x86_64"),
                                 ("c", "linux-aarch64")]), encoding="utf-8")
+
+
+def rewritten(formula, *versions):
+    """`formula` after a bump to each of `versions` in turn: (the last run's
+    result, the formula it left)."""
+    macos, script = rewrite_step()
+    with tempfile.TemporaryDirectory() as d:
+        Path(d, "tap/Formula").mkdir(parents=True)
+        path = Path(d, "tap/Formula/spyc.rb")
+        path.write_text(formula, encoding="utf-8")
+        for v in versions:
+            write_sums(d, v)
+            r = subprocess.run(["bash", "-c", script.replace("${{ steps.ver.outputs.version }}", v)], cwd=d,
+                               env={"MACOS_MIN": macos, "PATH": "/usr/bin:/bin"}, capture_output=True, text=True)
+            if r.returncode != 0:
+                break
+        return r, path.read_text(encoding="utf-8")
+
+
+# `on_macos` as a bump leaves it, but for the version an Intel Mac stays on.
+ON_MACOS = """\
+  on_macos do
+    on_arm do
+      url "https://example.invalid/v#{version}/spyc-v#{version}-macos-aarch64.tar.gz"
+      sha256 "%s"
+      depends_on macos: :%s
+    end
+    on_intel do
+      # The last release built for Intel Macs: homebrew.yml in spyc leaves it as it is.
+      version "2.4.0"
+      url "https://example.invalid/v#{version}/spyc-v#{version}-macos-universal.tar.gz"
+      sha256 "0000000000000000000000000000000000000000000000000000000000000001"
+    end
+  end
+"""
 
 
 class HomebrewMacosFloor(unittest.TestCase):
@@ -120,22 +155,17 @@ class HomebrewMacosFloor(unittest.TestCase):
                 self.assertEqual(r.returncode, 0, f"run {run}: {r.stdout}{r.stderr}")
                 out = formula.read_text(encoding="utf-8")
                 self.assertEqual(out.count("depends_on macos:"), 1, f"run {run}")
-                self.assertEqual(out.count("depends_on arch: :arm64"), 1, f"run {run}")
-                self.assertIn(
-                    f"  on_macos do\n    depends_on macos: :{macos}\n    depends_on arch: :arm64\n    on_arm do\n",
-                    out)
-                # spyc ships no Intel macOS tarball: the rewrite drops on_macos's
-                # on_intel block, but on_linux's own on_intel (the x86_64 build)
-                # is a different block and must survive.
-                self.assertNotIn("on_intel do", out.split("on_linux do")[0])
+                # On `on_arm` alone: an Intel Mac's 2.x runs on older macOS too.
+                self.assertIn(f'      sha256 "{"a" * 64}"\n      depends_on macos: :{macos}\n    end\n', out)
+                self.assertNotIn("depends_on arch:", out)
                 self.assertIn("on_linux do\n    on_intel do\n", out)
                 self.assertIn('  version "2.5.0"', out)
             self.assertIn('depends_on "rust" => :build', out)
 
     def test_the_rewrite_moves_the_universal_macos_tarball_to_aarch64(self):
-        # spyc ships no universal macOS tarball from 3.0 on: the tap's url
+        # spyc ships no universal macOS tarball from 3.0 on: `on_arm`'s url
         # moves to the arm64 one and takes its sha256, and the comment about
-        # the universal binary goes with it.
+        # one binary for both Macs goes.
         macos, script = rewrite_step()
         script = script.replace("${{ steps.ver.outputs.version }}", "2.5.0")
         with tempfile.TemporaryDirectory() as d:
@@ -148,13 +178,8 @@ class HomebrewMacosFloor(unittest.TestCase):
                                    capture_output=True, text=True)
                 self.assertEqual(r.returncode, 0, f"run {run}: {r.stdout}{r.stderr}")
                 out = formula.read_text(encoding="utf-8")
-                self.assertNotIn("universal", out, f"run {run}")
-                mac = out.split("  on_macos do\n", 1)[1].split("\n  end\n", 1)[0]
-                self.assertIn(
-                    '    on_arm do\n'
-                    '      url "https://example.invalid/v#{version}/spyc-v#{version}-macos-aarch64.tar.gz"\n'
-                    f'      sha256 "{"a" * 64}"\n'
-                    '    end', mac, f"run {run}")
+                self.assertNotIn("One universal binary", out, f"run {run}")
+                self.assertIn(ON_MACOS % ("a" * 64, macos), out, f"run {run}")
                 self.assertEqual(out.count("-macos-aarch64.tar.gz"), 1, f"run {run}")
                 self.assertIn('shell_output("#{bin}/spyc --version")', out)
 
@@ -171,8 +196,40 @@ class HomebrewMacosFloor(unittest.TestCase):
                                    capture_output=True, text=True)
                 self.assertEqual(r.returncode, 0, f"run {run}: {r.stdout}{r.stderr}")
                 out = formula.read_text(encoding="utf-8")
-                self.assertEqual(out.count('bin.install "spyc", "spyc-jar"\n'), 1, f"run {run}: {out}")
-                self.assertNotIn('bin.install "spyc"\n', out)
+                # Not from 2.x's tarball, which has none and which an Intel Mac installs.
+                self.assertIn('    else\n      bin.install "spyc"\n'
+                              '      bin.install "spyc-jar" if version >= "3.0.0"\n    end\n', out, f"run {run}")
+                self.assertEqual(out.count("bin.install"), 2, f"run {run}: {out}")
+
+    def test_an_intel_mac_stays_on_the_version_the_first_3x_bump_found(self):
+        r, out = rewritten(FORMULA, "3.0.0", "3.0.1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('\n  version "3.0.1"\n', out)
+        self.assertIn(ON_MACOS % ("a" * 64, rewrite_step()[0]), out)
+
+    def test_a_formula_of_the_arm64_only_shape_installs_the_jar_on_its_own_line(self):
+        old = FORMULA.replace('bin.install "spyc"', 'bin.install "spyc", "spyc-jar"')
+        self.assertNotEqual(old, FORMULA, "premise")
+        self.assertEqual(rewritten(old, "3.0.0")[1], rewritten(FORMULA, "3.0.0")[1])
+
+    def test_the_rewrite_fails_when_it_would_leave_an_intel_mac_with_no_build(self):
+        universal = "-macos-universal.tar.gz"
+        head, on_macos, rest = FORMULA.partition("  on_macos do\n")
+        arm, on_intel, intel = rest.partition("    on_intel do\n")
+        intel, linux, tail = intel.partition("  on_linux do\n")
+        cases = {
+            "no on_intel block": head + on_macos + arm + "  end\n\n" + linux + tail,
+            "another tarball": head + on_macos + arm + on_intel
+                               + intel.replace(universal, "-macos-aarch64.tar.gz") + linux + tail,
+            "a 3.x to pin": FORMULA.replace('version "2.4.0"', 'version "3.0.0"'),
+        }
+        for name, formula in cases.items():
+            with self.subTest(name):
+                self.assertNotEqual(formula, FORMULA, "premise")
+                r, out = rewritten(formula, "3.0.1")
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn("Intel", r.stdout)
+                self.assertEqual(out, formula, "a refused bump leaves the formula alone")
 
     def test_the_rewrite_fails_without_a_bin_install_line(self):
         macos, script = rewrite_step()
