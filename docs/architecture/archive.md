@@ -138,5 +138,15 @@ too. Every start says what is there.
 **The write-back** (`write`) plans repack steps, writes a temp file beside the
 original, carries untouched members across without recompressing, **verifies by
 reading the result back**, then renames atomically — so a failed write leaves
-the original byte-identical. The verification re-read of a compressed tar is
+the original byte-identical. An index names each member by its place in the
+file, and another program may have put another file there, so a write first
+checks that the archive is the one the index was read from
+(`archive/read/print.rs`). A size and a time don't say so, as a rebuilt archive
+can have the old one's, so the check is of the contents: a zip's directory,
+which has a checksum of each member, or every byte of a tar. The write then
+reads from that one open file to its end, and just before the rename looks
+whether the file is still at the path and unchanged, by its identity, size and
+times. What is left is a change between that look and the rename, for which
+there is no call that does both. Either check refuses the write and keeps the
+changes pending. The verification re-read of a compressed tar is
 bounded by the same extract budget the mount used.

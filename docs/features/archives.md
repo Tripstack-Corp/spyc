@@ -51,10 +51,16 @@ they land in a session-scoped staging dir that is cleaned up on exit.
   back, and only then renamed over the original. **A failed write can't damage
   the original** — nothing touches it until that rename. Archives up to
   `[archive] snapshot_max_mb` are also copied into the graveyard first, so
-  `:undo` can bring the old one back. `:archive discard` throws the pending
-  changes away instead; unmounting a changed archive offers to write it first:
-  `Y` writes it and leaves it mounted, so unmount again, and `n` unmounts it and
-  drops the changes. `Q`, `ZZ` and `:q` warn before dropping unwritten changes,
+  `:undo` can bring the old one back. An archive that another program rebuilt,
+  replaced or changed on disk since you entered it, or while the write runs,
+  isn't written, so nothing it put there is lost and no member gets another
+  one's contents. Your changes stay pending: copy your changed files out,
+  `:archive unmount` it, and enter it again. One whose contents are the same,
+  only touched or copied over itself, is written. `:archive discard` throws the
+  pending changes away instead; unmounting a changed archive offers to write it
+  first: `Y` writes it and leaves it mounted, so unmount again, and `n` unmounts
+  it and drops the changes. `Q`, `ZZ` and `:q` warn before dropping unwritten
+  changes,
   and `spyc shutdown`'s question names the archives.
   `:upgrade`, and the first `^d` after you start spyc or run `spyc -r`, which
   moves spyc into a jar of its own, would drop them too, so each asks first

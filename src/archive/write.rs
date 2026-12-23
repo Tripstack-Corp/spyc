@@ -6,12 +6,20 @@
 //! and only then renamed over it. A failure anywhere leaves the original
 //! byte-identical, because nothing touches it until the rename.
 //!
+//! Another program can change the archive too. An index names each untouched
+//! member by its place in the file it was read from, so a write goes by the one
+//! open file from its start to its end, and only once that file is the one read
+//! ([`read::print`]); and it takes the old archive's place only while that file
+//! is still there, unchanged since ([`Original`]). Anything else refuses the
+//! write, what the other program put there left as it is.
+//!
 //! Untouched members are carried across without being decompressed — a zip raw
 //! copy, a tar re-emit — so a repack costs I/O rather than CPU, and members spyc
 //! can't even read (an encrypted zip entry) survive it verbatim.
 
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -48,10 +56,97 @@ pub struct RepackReport {
     pub snapshot: Option<String>,
 }
 
+/// What a write refused for an archive another program changed says to do.
+const CHANGED: &str = "copy your changed files out of it, `:archive unmount` it, and open it again";
+
+/// The archive as a write found it: open, so that every byte comes from one
+/// file, whatever is at its path by then.
+struct Original {
+    file: File,
+    was: Stat,
+}
+
+/// What a change to a file changes: another file put in its place has another
+/// inode, and every write to it, or to its times, moves its change time, which
+/// no program can set.
+#[derive(PartialEq, Eq)]
+struct Stat {
+    file: (u64, u64),
+    size: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+}
+
+impl Stat {
+    fn of(md: &std::fs::Metadata) -> Self {
+        Self {
+            file: (md.dev(), md.ino()),
+            size: md.len(),
+            modified: (md.mtime(), md.mtime_nsec()),
+            changed: (md.ctime(), md.ctime_nsec()),
+        }
+    }
+}
+
+impl Original {
+    fn opened(archive: &Path) -> Result<Self> {
+        let opening = || format!("opening {}", archive.display());
+        let file = File::open(archive).with_context(opening)?;
+        let was = Stat::of(&file.metadata().with_context(opening)?);
+        Ok(Self { file, was })
+    }
+
+    /// The zip `index` was read from, to copy its members out of by their
+    /// places in the directory checked here.
+    fn zip_read_as(&self, index: &ArchiveIndex) -> Result<zip::ZipArchive<BufReader<&File>>> {
+        let mut zip = zip::ZipArchive::new(BufReader::new(&self.file))?;
+        same_print(&read::print::of_zip(&mut zip), index)?;
+        Ok(zip)
+    }
+
+    /// Whether the archive is still at its path as it was when the write
+    /// opened it: the last look before the rename. A `chmod` since then is no
+    /// change to what is in it.
+    fn is_still_at(&self, archive: &Path, index: &ArchiveIndex) -> Result<()> {
+        let now = || std::fs::metadata(archive).map(|md| Stat::of(&md)).ok();
+        let Some(found) = now() else {
+            bail!("another program moved it while spyc was writing it: {CHANGED}");
+        };
+        if found == self.was {
+            return Ok(());
+        }
+        let chmod = Stat {
+            changed: self.was.changed,
+            ..found
+        } == self.was;
+        let again = Self::opened(archive)?;
+        if !chmod || again.is_as_read(index).is_err() || now() != Some(again.was) {
+            bail!("another program changed it on disk while spyc was writing it: {CHANGED}");
+        }
+        Ok(())
+    }
+
+    /// Whether this is the archive `index` was read from.
+    fn is_as_read(&self, index: &ArchiveIndex) -> Result<()> {
+        match index.format {
+            ArchiveFormat::Zip => self.zip_read_as(index).map(drop),
+            _ => same_print(&read::print::of_tar(&self.file)?, index),
+        }
+    }
+}
+
+fn same_print(now: &[u8], index: &ArchiveIndex) -> Result<()> {
+    if index.print.is_empty() || now != index.print {
+        bail!("another program changed it on disk since spyc opened it: {CHANGED}");
+    }
+    Ok(())
+}
+
 /// Write `steps` over the archive's [`ArchiveIndex::source`] file.
 ///
-/// The order of operations is the safety property: precheck, write a temp,
-/// verify the temp, snapshot the original, rename. The snapshot comes *after*
+/// The order of operations is the safety property: precheck, check that the
+/// archive is the one read, write a temp, verify the temp, snapshot the
+/// original, check that it is still there, rename. The snapshot comes *after*
 /// verification so a doomed repack doesn't fill the graveyard, and *before* the
 /// rename so there is never a moment where neither copy is intact.
 pub fn repack(
@@ -77,37 +172,18 @@ pub fn repack(
         );
     }
 
-    // A streamed archive's untouched members are carried across *from staging*,
-    // which is a cache: something outside spyc can remove a file from it, and then
-    // the archive could never be written again. The container still holds those
-    // bytes, so refill what's gone before writing — never overwriting a staged copy
-    // that's there, since an edited one is the change being written.
-    if !index.format.is_seekable() {
-        let missing = steps.iter().any(|step| match &step.source {
-            StepSource::Archived { inner } => index.get(inner).is_some_and(|entry| {
-                matches!(entry.locator, Locator::Staged)
-                    && !staging_root.join(entry.staging_rel()).exists()
-            }),
-            StepSource::Staging { .. } => false,
-        });
-        if missing {
-            read::restage_missing(
-                archive,
-                index,
-                staging_root,
-                index.entries.len().saturating_add(1024),
-            )
-            .context("refilling the staging tree from the archive")?;
-        }
-    }
-
+    let original = Original::opened(archive)?;
     // The temp file lives in the archive's own directory so the final rename
     // stays on one filesystem, where it is atomic.
     let tmp = tempfile::NamedTempFile::new_in(parent)
         .with_context(|| format!("staging a new {}", archive.display()))?;
-    match index.format {
-        ArchiveFormat::Zip => write_zip(index, steps, staging_root, tmp.path())?,
-        _ => write_tar(index, steps, staging_root, tmp.path())?,
+    if index.format == ArchiveFormat::Zip {
+        let mut src = original.zip_read_as(index)?;
+        write_zip(index, &mut src, steps, staging_root, tmp.path())?;
+    } else {
+        original.is_as_read(index)?;
+        refill_staging(index, &original.file, steps, staging_root)?;
+        write_tar(index, &original.file, steps, staging_root, tmp.path())?;
     }
 
     verify(tmp.path(), index.format, steps, opts.verify_budget)
@@ -127,6 +203,7 @@ pub fn repack(
 
     let bytes = std::fs::metadata(tmp.path()).map_or(0, |m| m.len());
     // `persist` is the rename. Until this line the original is untouched.
+    original.is_still_at(archive, index)?;
     tmp.persist(archive)
         .map_err(|e| e.error)
         .with_context(|| format!("replacing {}", archive.display()))?;
@@ -150,16 +227,46 @@ pub fn once_packed(then: impl FnOnce() + 'static) {
     PACKED.set(Some(Box::new(then)));
 }
 
+/// Put back the staged copies `steps` carry across that are gone.
+///
+/// A streamed archive's untouched members are carried across *from staging*,
+/// which is a cache: something outside spyc can remove a file from it, and then
+/// the archive could never be written again. The container still holds those
+/// bytes, so refill what's gone before writing — never overwriting a staged copy
+/// that's there, since an edited one is the change being written.
+fn refill_staging(
+    index: &ArchiveIndex,
+    original: &File,
+    steps: &[RepackStep],
+    staging_root: &Path,
+) -> Result<()> {
+    let missing = steps.iter().any(|step| match &step.source {
+        StepSource::Archived { inner } => index.get(inner).is_some_and(|entry| {
+            matches!(entry.locator, Locator::Staged)
+                && !staging_root.join(entry.staging_rel()).exists()
+        }),
+        StepSource::Staging { .. } => false,
+    });
+    if missing {
+        read::restage_missing(
+            index.source(),
+            original,
+            index,
+            staging_root,
+            index.entries.len().saturating_add(1024),
+        )
+        .context("refilling the staging tree from the archive")?;
+    }
+    Ok(())
+}
+
 fn write_zip(
     index: &ArchiveIndex,
+    src: &mut zip::ZipArchive<impl Read + Seek>,
     steps: &[RepackStep],
     staging_root: &Path,
     dest: &Path,
 ) -> Result<()> {
-    let mut src = zip::ZipArchive::new(BufReader::new(
-        File::open(index.source())
-            .with_context(|| format!("opening {}", index.source().display()))?,
-    ))?;
     let out_file = File::create(dest).with_context(|| format!("writing {}", dest.display()))?;
     let mut out = zip::ZipWriter::new(BufWriter::new(out_file));
 
@@ -223,6 +330,7 @@ fn write_from_staging_zip<W: Write + Seek>(
 
 fn write_tar(
     index: &ArchiveIndex,
+    original: &File,
     steps: &[RepackStep],
     staging_root: &Path,
     dest: &Path,
@@ -271,9 +379,7 @@ fn write_tar(
                         let bytes = match entry.locator {
                             // A plain tar is seekable, so untouched bytes come
                             // straight from it.
-                            Locator::TarData { offset } => {
-                                read_at(index.source(), offset, entry.size)?
-                            }
+                            Locator::TarData { offset } => read_at(original, offset, entry.size)?,
                             // A streamed mount extracted everything, so its
                             // "archived" bytes are the staged copy.
                             Locator::Staged => {
@@ -355,8 +461,7 @@ fn header_for(entry: &super::IndexEntry, size: u64) -> tar::Header {
 /// see [`read::reserve_for`]. A plain `.tar` is seekable, so mounting one costs
 /// no disk and the extract budget never looks at it: a header lying about its
 /// size sails through the mount and lands here on the first `:archive write`.
-fn read_at(archive: &Path, offset: u64, size: u64) -> Result<Vec<u8>> {
-    let mut f = File::open(archive).with_context(|| format!("opening {}", archive.display()))?;
+fn read_at(mut f: &File, offset: u64, size: u64) -> Result<Vec<u8>> {
     f.seek(SeekFrom::Start(offset))?;
     let mut bytes = Vec::with_capacity(read::reserve_for(size));
     f.take(size).read_to_end(&mut bytes)?;

@@ -55,7 +55,7 @@ const NAMES: &[&str] = &["pkg.zip", "pkg.tar", "pkg.tar.gz"];
 
 /// The bytes of an archive of `members`, in the format `name` says.
 fn packed(name: &str, members: Members) -> Vec<u8> {
-    if name.ends_with(".zip") {
+    if name == "pkg.zip" {
         let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
         for (member, body) in members {
             zip.start_file(*member, zip::write::SimpleFileOptions::default())
@@ -73,7 +73,7 @@ fn packed(name: &str, members: Members) -> Vec<u8> {
         tar.append_data(&mut h, member, body.as_bytes()).unwrap();
     }
     let tar = tar.into_inner().unwrap();
-    if name.ends_with(".tar") {
+    if name == "pkg.tar" {
         return tar;
     }
     // Stored, so that as many bytes in it are as many on disk.
@@ -136,14 +136,20 @@ fn with_an_edit(name: &str, nested: bool, check: impl FnOnce(&mut App, &Path, &P
         let copy = mount.bytes_at(&at).expect("a member");
         assert!(copy.exists(), "premise: {name}'s a.txt was extracted");
         std::fs::write(copy, "changed by an agent\n").unwrap();
-        let source = app.state.mounts.get(&archive).unwrap().source().to_path_buf();
+        let source = app
+            .state
+            .mounts
+            .get(&archive)
+            .unwrap()
+            .source()
+            .to_path_buf();
         check(&mut app, &archive, &source);
     });
 }
 
 /// The write was refused: the file still holds `theirs`, the change is still
 /// pending, and spyc says so and what to do.
-fn assert_refused(app: &mut App, archive: &Path, source: &Path, theirs: &[u8], how: &str) {
+fn assert_refused(app: &App, archive: &Path, source: &Path, theirs: &[u8], how: &str) {
     let said = app.flash_text().unwrap_or_default().to_string();
     assert!(
         std::fs::read(source).unwrap() == theirs,
@@ -217,7 +223,30 @@ fn a_write_over_an_archive_with_the_same_bytes_goes_ahead() {
             let fx = app.cmd_archive("write");
             settle(app, fx);
             let said = app.flash_text().unwrap_or_default().to_string();
-            assert_ne!(std::fs::read(source).unwrap(), packed(name, OPENED), "{said}");
+            assert_ne!(
+                std::fs::read(source).unwrap(),
+                packed(name, OPENED),
+                "{said}"
+            );
+            let mount = app.state.mounts.get(archive).expect("mounted again");
+            assert_eq!(mount.journal.counts().badge(), "", "{name}: {said:?}");
+        });
+    }
+}
+
+/// Permissions changed while the write runs change nothing that is in it.
+#[test]
+fn a_write_whose_archive_is_given_other_permissions_while_it_runs_goes_ahead() {
+    use std::os::unix::fs::PermissionsExt;
+    for name in NAMES {
+        with_an_edit(name, false, |app, archive, source| {
+            let at = source.to_path_buf();
+            crate::archive::write::once_packed(move || {
+                std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o600)).unwrap();
+            });
+            let fx = app.cmd_archive("write");
+            settle(app, fx);
+            let said = app.flash_text().unwrap_or_default().to_string();
             let mount = app.state.mounts.get(archive).expect("mounted again");
             assert_eq!(mount.journal.counts().badge(), "", "{name}: {said:?}");
         });

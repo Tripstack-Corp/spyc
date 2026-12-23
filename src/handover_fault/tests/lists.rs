@@ -103,6 +103,12 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
          returns, not a `PtyHost`",
     ),
     (
+        "src/archive/read/print.rs",
+        "digest_more",
+        "update",
+        "`sum` is a SHA-256 taken on: `Digest::update`, not `App::update`",
+    ),
+    (
         "src/fs/disk_tree.rs",
         "walk",
         "run",
