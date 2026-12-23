@@ -591,9 +591,9 @@ impl App {
         if self.state.mounts.is_empty() {
             return false;
         }
-        let put_back = self.put_back_edits();
+        let taken_back = self.put_back_edits();
         let candidates = self.edit_candidates(false);
-        self.record_changed(candidates) || put_back
+        self.record_changed(candidates) || taken_back
     }
 
     /// The same over every staged member of a mount that isn't watched — for
@@ -606,9 +606,9 @@ impl App {
         if self.state.mounts.is_empty() {
             return false;
         }
-        let put_back = self.put_back_edits();
+        let taken_back = self.put_back_edits();
         let candidates = self.edit_candidates(true);
-        self.record_changed(candidates) || put_back
+        self.record_changed(candidates) || taken_back
     }
 
     /// Record which of each mount's `candidates` changed.
