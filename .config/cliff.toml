@@ -88,6 +88,12 @@ commit_preprocessors = [
   # this pull request…"), captured by a merge script instead of the PR's title.
   # Retyped to the PR's title so it files under test(jar).
   { pattern = '(?s)^hint: if you need to wait for this pull request.*?/pull/1504 .*', replace = "test(jar): red case for a new image held up by its holder" },
+
+  # #1558 dropped the Intel macOS build, the line Intel Mac users need, but its
+  # `chore(release)` type is skipped below as a version bump. Retyped to
+  # `build(release)` so the notes carry it. Checked by
+  # scripts/test_changelog_retypes.py.
+  { pattern = '^chore\(release\): spyc no longer builds for Intel Macs', replace = "build(release): spyc no longer ships a macOS build for Intel Macs" },
 ]
 
 commit_parsers = [
