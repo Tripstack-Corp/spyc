@@ -6,13 +6,14 @@ use super::*;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// A program that changes into the directory its last argument names and waits
-/// there, as a shell does after `cd`. One script beside the test binary, named by a hash
-/// of its text, so a new executable isn't scanned for every test.
+/// A program that changes into the directory it is given, alone or as claude's
+/// `--add-dir`, and waits there, as a shell does after `cd`. One script beside
+/// the test binary, named by a hash of its text, so a new executable isn't
+/// scanned for every test.
 fn wanderer_script() -> PathBuf {
     use std::hash::{Hash, Hasher};
     use std::os::unix::fs::PermissionsExt;
-    const TEXT: &str = "#!/bin/sh\nfor dir; do :; done; cd \"$dir\" && exec tail -f /dev/null\n";
+    const TEXT: &str = "#!/bin/sh\n[ \"$1\" = --add-dir ] && shift\ncd \"$1\" && exec tail -f /dev/null\n";
     static SCRIPT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     SCRIPT
         .get_or_init(|| {
