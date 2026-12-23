@@ -2763,8 +2763,7 @@ fn left_by_a_crash(place: &Place, dir: &Path) -> (PathBuf, u32) {
 }
 
 fn running(pid: u32) -> bool {
-    rustix::process::Pid::from_raw(i32::try_from(pid).unwrap())
-        .is_some_and(|p| rustix::process::test_kill_process(p).is_ok())
+    crate::running::runs(pid)
 }
 
 /// S2c: a live jar with no owner, whose token this spyc keeps, is found by
@@ -2902,15 +2901,15 @@ fn a_record_naming_a_running_jar_is_held_though_its_files_are_gone() {
 /// whose socket has gone isn't held for it, said to be its jar.
 #[test]
 fn a_pid_another_user_holds_names_no_running_jar() {
-    let init = rustix::process::Pid::from_raw(1).unwrap();
+    use crate::running::{Signalable, signalable};
     // Where pid 1 is this user's own (as root, or in a container whose init
     // runs as this user), there is no other user's pid to name.
-    if rustix::process::test_kill_process(init).is_ok() {
+    if signalable(1) == Signalable::Yes {
         return;
     }
     assert_eq!(
-        rustix::process::test_kill_process(init),
-        Err(rustix::io::Errno::PERM),
+        signalable(1),
+        Signalable::NotPermitted,
         "premise: pid 1 is another user's"
     );
     let started = match crate::proc_group::start_of(1) {

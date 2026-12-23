@@ -370,7 +370,11 @@ each event of the session's life:
   (with its size) and detaching. A terminal you didn't detach says why it
   left: its connection closed, or it went silent past the jar's deadline, as
   a terminal can while the computer sleeps;
-- `:upgrade`, and each tab's jar moving to the new build;
+- `:upgrade`, and each tab's jar moving to the new build, or why it stays on
+  its old one until the next spyc asks it again. A jar that took the new build
+  and then says nothing is named too, and no other tab's jar is asked to move
+  until it answers. If its connection is lost instead, the others stay on
+  their old build until the next spyc asks them;
 - a tab started, taken back from its jar after a restart, failing to start,
   or ending. A command that opens with variables, `FOO=token claude`, is
   kept as `FOO=… claude`, as is a backgrounded `!` command's when it ends;

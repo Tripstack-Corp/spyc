@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+use portable_pty::{PtySize, native_pty_system};
 
 #[path = "common/saved_sessions.rs"]
 mod saved_sessions;
@@ -21,6 +21,8 @@ use saved_sessions::{saved_jar_socket, saved_jar_sockets, saved_pids, saved_sess
 
 #[path = "../src/patience.rs"]
 mod patience;
+#[path = "../src/running.rs"]
+mod running;
 #[path = "../src/test_jars.rs"]
 mod test_jars;
 #[path = "../src/test_programs.rs"]
@@ -28,7 +30,7 @@ mod test_programs;
 
 #[path = "../src/fork_lock.rs"]
 mod fork_lock;
-use fork_lock::{Fork, append_file, copy_program, spawn_on, write_program};
+use fork_lock::{Fork, append_file, copy_program, pty_command, spawn_on, write_program};
 
 /// Wait for a terminal's reader to read its PTY to the end (EOF, or EIO on
 /// Linux), its sender dropped then. A process can exit with what it wrote
@@ -139,7 +141,7 @@ impl Spyc {
                 pixel_height: 0,
             })
             .unwrap();
-        let mut cmd = CommandBuilder::new(binary);
+        let mut cmd = pty_command(binary);
         cmd.args(args);
         cmd.cwd(&dirs.project);
         cmd.env_clear();
@@ -352,8 +354,7 @@ fn kill(pid: i32) {
 }
 
 fn alive(pid: i32) -> bool {
-    rustix::process::Pid::from_raw(pid)
-        .is_some_and(|p| rustix::process::test_kill_process(p).is_ok())
+    crate::running::runs(pid)
 }
 
 /// Poll until `done` holds; a clock never decides that it won't

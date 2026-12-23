@@ -135,7 +135,7 @@ file view.
 | `^a C` | New tab: asks for the command, then the directory |
 | `^a n` / `^a ]` | Next tab |
 | `^a p` / `^a [` | Prev tab |
-| `^a K` / `^a x` | Close tab (confirms first while its child is still running) |
+| `^a K` / `^a x` | Close tab (confirms first while its child is still running; an `[exited ?]` tab closes with no question, though its program may still run) |
 | `^a 1`..`9` | Switch to tab N |
 | `^a ^a` | Jump to last-active tab |
 | `^a r` | Rename tab |

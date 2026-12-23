@@ -161,8 +161,7 @@ fn taken(app: &mut App, c: char) {
 }
 
 fn running(pid: i32) -> bool {
-    rustix::process::Pid::from_raw(pid)
-        .is_some_and(|p| rustix::process::test_kill_process(p).is_ok())
+    crate::running::runs(pid)
 }
 
 /// Restored, a jar no spyc owns comes back as a tab, the same program,

@@ -426,12 +426,17 @@ or never coming.
   ahead of the close is still taken (#2082). When the lease goes, the
   program is handed what it takes at once of the input that owner sent, and
   what it isn't taking goes with the owner, the chunk the input's writer
-  holds included (`Shared::drop_input`). A connection whose writer has
-  stopped queues nothing more (`Conn::queue`). The writer once let the lease
-  go and closed the connection itself, on a failed write or a hangup it saw
-  after a write that landed, and frames its reader still held (a quitting
-  spyc's snapshot) were refused; a full outbox shut the connection both
-  ways, and on macOS discarded the frames the jar hadn't read (#1827).
+  holds included (`Shared::drop_input`). Both happen under the state's
+  lock, in the step the lease goes in, so the next owner finds the queue
+  empty (#2458); and each message only an owner may send looks at the lease
+  again under the lock it acts under, so one the jar read before the lease
+  went changes nothing after it (`conn::held_by`, #2085). A connection
+  whose writer has stopped queues nothing more (`Conn::queue`). The writer
+  once let the lease go and closed the connection itself, on a failed write
+  or a hangup it saw after a write that landed, and frames its reader still
+  held (a quitting spyc's snapshot) were refused; a full outbox shut the
+  connection both ways, and on macOS discarded the frames the jar hadn't
+  read (#1827).
 <!-- SPYC-TRAP: jar-start-told-never-concluded -->
 - **A program slow to start is reported, never taken for failed** (issue
   #1473). The jar starts its program through its own helper,
@@ -601,8 +606,9 @@ or never coming.
   first owner's `hello` is accepted, then starts it before that owner's
   `welcome`, so a program's start-up probes (Claude Code's and agy's give
   about two seconds) are always answered by an owner that is there. A jar
-  whose spyc died before connecting ends after 30 s having started nothing,
-  and spyc waits as long for it to answer: the jar's clock starts after
-  spyc's, so spyc never gives up on a jar that may still start the program.
+  whose spyc died before connecting ends after 30 s having started nothing.
+  spyc tries to reach its jar, and waits for its welcome, while the jar's
+  process runs and the tab wants it (#1924), so spyc never gives up on a jar
+  that may still start the program.
   Until the program starts, `describe` gives `program_pid` 0 and an upgrade
   is refused as busy.

@@ -406,7 +406,7 @@ fn a_validator_past_its_deadline_is_ended_with_its_children() {
         .parse()
         .expect("a pid");
     let pid = rustix::process::Pid::from_raw(child).expect("a pid");
-    let gone = || rustix::process::test_kill_process(pid).is_err();
+    let gone = || !crate::running::runs(child);
     let mut patience = Patience::new("the validator's child to go");
     while !gone() && !patience.over() {
         std::thread::sleep(Duration::from_millis(50));
@@ -1155,8 +1155,9 @@ fn a_holder_held_mid_blob_still_hands_the_program_over() {
 
 /// A counting jar's upgrade to its own binary, its holder held at
 /// `holder-blob`, mid-blob (the blob's length sent, its bytes not), and the
-/// new image started, reading the blob. The owner asks on a thread, which
-/// sends the answer and hands the owner back.
+/// new image, which came a second late, in possession of its descriptors
+/// (`resume-received`) and going on to read the blob. The owner asks on a
+/// thread, which sends the answer and hands the owner back.
 struct MidBlob {
     jar: Jar,
     program: u32,
@@ -1171,19 +1172,17 @@ struct MidBlob {
 
 impl MidBlob {
     fn start() -> Self {
-        let pause = Pause::new(&["holder-blob"]);
+        let pause = Pause::new(&["holder-blob", "resume-received"]);
         let mut jar = Jar::start_env(&pause.env(), &[], &counter());
         let mut owner = jar.connect(Role::Owner);
         let program = jar.program.expect("the program's pid");
         let pid_at = jar.dir.path().join("holder.pid");
-        let resumed = jar.dir.path().join("resumed");
         let script = jar_script(
             jar.dir.path(),
             "jar-telling-holder",
             &format!(
-                "hold-handover) echo $$ > {};;\nresume-handover) : > {};;",
-                pid_at.display(),
-                resumed.display()
+                "hold-handover) echo $$ > {};;\nresume-handover) sleep 1;;",
+                pid_at.display()
             ),
         );
         let (tx, answer) = std::sync::mpsc::channel();
@@ -1194,10 +1193,11 @@ impl MidBlob {
             owner
         });
         let held = pause.reached("holder-blob");
-        // The jar `exec`s the new image only once the holder has answered:
-        // a holder stopped or killed before then makes the upgrade busy
-        // instead, or failed if it crashed.
-        eventually("the new image to have started", || resumed.exists());
+        // The new image takes its descriptors only after the holder has
+        // answered, before which a holder stopped or killed makes the upgrade
+        // busy, or failed if it crashed. Between the two, the holder's copies
+        // are all that keep macOS from flushing the sockets.
+        drop(pause.reached("resume-received"));
         let holder = std::fs::read_to_string(&pid_at)
             .ok()
             .and_then(|s| s.trim().parse().ok())
@@ -1290,10 +1290,14 @@ fn a_holder_stopped_mid_blob_is_continued_by_the_new_image() {
 /// upgrade failed (reason 7) and why; its pings are answered and anything
 /// else is refused the same way. A lookup is answered and says the jar is
 /// held, and a new reader is refused. The program lives while a connection
-/// that crossed is open, and ends once none is.
+/// that crossed is open, and ends once none is. The new image comes a second
+/// late to its descriptors while unix sockets close elsewhere, so on macOS a
+/// holder killed before it has them loses the requester's connection
+/// (SPYC-TRAP `jar-upgrade-holder`).
 #[test]
 fn a_holder_that_dies_mid_blob_leaves_the_program_held() {
     use spyc_jar::proto::reason::UPGRADE_FAILED;
+    let churn = Churn::start();
     let mid = MidBlob::start();
     mid.signal_holder(rustix::process::Signal::KILL);
     let MidBlob {
@@ -1306,6 +1310,7 @@ fn a_holder_that_dies_mid_blob_leaves_the_program_held() {
         _pause,
     } = mid;
     let answer = received(&answer, "the upgrade's answer");
+    drop(churn);
     // The new image reaped it as it took the program into its hold.
     holder.0 = None;
     drop(held);

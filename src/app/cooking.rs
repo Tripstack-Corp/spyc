@@ -23,9 +23,13 @@ pub const COOKING_GRACE: Duration = Duration::from_millis(250);
 /// One frame of the simmer, the agent dots' 100 ms.
 pub const COOKING_FRAME: Duration = Duration::from_millis(100);
 
-/// How many workers are cooking. Cloned into each worker as a guard.
-#[derive(Clone, Default)]
-pub struct Cooking(Arc<AtomicUsize>);
+/// How many workers are cooking, shared with each one's guard.
+#[derive(Default)]
+pub struct Cooking {
+    held: Arc<AtomicUsize>,
+    /// When the loop saw cooking start; `None` while nothing cooks.
+    since: Option<Instant>,
+}
 
 /// One worker's share of [`Cooking`]: counted from [`Cooking::start`] until
 /// it drops, a panic's unwind included.
@@ -36,13 +40,13 @@ impl Cooking {
     /// Count a worker as cooking until the guard drops. Taken on the loop,
     /// before the spawn, so the loop sees the work at once.
     pub fn start(&self) -> CookingGuard {
-        self.0.fetch_add(1, Ordering::Relaxed);
-        CookingGuard(Arc::clone(&self.0))
+        self.held.fetch_add(1, Ordering::Relaxed);
+        CookingGuard(Arc::clone(&self.held))
     }
 
     /// Whether any worker is cooking.
     pub fn any(&self) -> bool {
-        self.0.load(Ordering::Relaxed) > 0
+        self.held.load(Ordering::Relaxed) > 0
     }
 }
 
@@ -78,11 +82,11 @@ impl App {
     /// Whether the frame changed.
     pub(super) fn settle_cooking(&mut self, now: Instant, ctx: &mut RunCtx) -> bool {
         if !self.runtime.cooking.any() {
-            self.runtime.cooking_since = None;
+            self.runtime.cooking.since = None;
             ctx.scheduler.disarm(Deadline::Cooking);
             return self.view.cooking_frame.take().is_some();
         }
-        let since = *self.runtime.cooking_since.get_or_insert(now);
+        let since = *self.runtime.cooking.since.get_or_insert(now);
         let frame = cooking_frame(since, now);
         ctx.scheduler
             .arm(Deadline::Cooking, next_frame_at(since, frame));
@@ -162,6 +166,6 @@ mod tests {
         assert!(app.settle_cooking(shown + COOKING_FRAME * 2, &mut ctx));
         assert_eq!(app.view.cooking_frame, None);
         assert!(ctx.scheduler.next().is_none(), "done cooking disarms");
-        assert_eq!(app.runtime.cooking_since, None);
+        assert_eq!(app.runtime.cooking.since, None);
     }
 }

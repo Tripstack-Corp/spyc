@@ -306,3 +306,145 @@ fn session_info_counts_the_column_it_names() {
         assert_eq!(field("picks"), "picks    : 1");
     });
 }
+
+/// Bury `buried/one.txt` once for each text, oldest first, 100 s apart.
+fn bury_versions(tmp: &std::path::Path, texts: &[&str]) -> Vec<crate::state::graveyard::Entry> {
+    let buried = tmp.join("buried");
+    std::fs::create_dir_all(&buried).unwrap();
+    let file = buried.join("one.txt");
+    let mut entries = Vec::new();
+    for (i, text) in texts.iter().enumerate() {
+        std::fs::write(&file, text).unwrap();
+        let mut entry = Graveyard::write_entry(&file).unwrap();
+        entry.timestamp = 100 * (i as u64 + 1);
+        let meta = tmp.join("graveyard").join(format!("{}.json", entry.id));
+        std::fs::write(meta, serde_json::to_string(&entry).unwrap()).unwrap();
+        entries.push(entry);
+    }
+    std::fs::remove_file(&file).unwrap();
+    entries
+}
+
+fn keyboard_in(app: &mut App, side: state::Side) {
+    let split = app.state.active_project_mut().vsplit.as_mut();
+    split.expect("two columns").focus = side;
+}
+
+fn put_bs_cursor_on(app: &mut App, row: usize) {
+    let b = app.state.active_project_mut().right.as_mut();
+    b.expect("two columns").cursor.index = row;
+}
+
+/// A copy of `a/new.txt` to `a/copy.txt` lands, the keyboard in `a`.
+fn a_copy_lands_in_a(app: &mut App, a: &std::path::Path) {
+    use crate::app::file_ops::{FileOp, run_file_op};
+    keyboard_in(app, state::Side::Left);
+    let origin = app.state.active;
+    let outcome = run_file_op(FileOp::Copy {
+        paths: vec![a.join("new.txt")],
+        dest: a.join("copy.txt"),
+    });
+    app.runtime.file_results.land((origin, outcome));
+    app.apply_file_outcomes();
+    assert!(a.join("copy.txt").exists(), "premise: the copy was made");
+}
+
+/// Two versions of one file are in the graveyard, and `b`'s cursor is on the
+/// older. A copy landing in `a` moved it to the newer, the first row of that
+/// path, and `P` restored that one.
+#[test]
+fn a_copy_in_a_leaves_bs_graveyard_cursor_on_its_version() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let (mut app, a, _b) = two_columns(tmp.path(), &["new.txt"], &[]);
+        bury_versions(tmp.path(), &["older", "newer"]);
+        app.state.open_graveyard_view();
+        put_bs_cursor_on(&mut app, 1);
+
+        a_copy_lands_in_a(&mut app, &a);
+
+        assert_eq!(b_col(&app).cursor.index, 1, "b's cursor stays on the older");
+        keyboard_in(&mut app, state::Side::Right);
+        app.handle_key(key('P')).unwrap();
+        let restored = std::fs::read_to_string(tmp.path().join("buried/one.txt")).unwrap();
+        assert_eq!(restored, "older");
+    });
+}
+
+/// An undo from `a` takes the newest version out of the graveyard, a row above
+/// the one `b`'s cursor is on. The cursor goes up with its version, not onto
+/// the row that took its number.
+#[test]
+fn an_undo_in_a_leaves_bs_graveyard_cursor_on_its_version() {
+    use crate::app::graveyard_ops::{GraveyardOp, run_graveyard_op};
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let (mut app, a, _b) = two_columns(tmp.path(), &[], &[]);
+        let newest = bury_versions(tmp.path(), &["oldest", "middle", "newest"]).remove(2);
+        app.state.open_graveyard_view();
+        put_bs_cursor_on(&mut app, 1);
+
+        keyboard_in(&mut app, state::Side::Left);
+        app.file_graveyard_outcome(run_graveyard_op(GraveyardOp::Restore {
+            entry: Box::new(newest),
+            dest: a,
+        }));
+        app.apply_graveyard_outcomes();
+
+        assert_eq!(b_col(&app).rows.len(), 2, "premise: the undo is shown");
+        assert_eq!(b_col(&app).cursor.index, 0, "b's cursor stays on its row");
+        keyboard_in(&mut app, state::Side::Right);
+        app.handle_key(key('P')).unwrap();
+        let restored = std::fs::read_to_string(tmp.path().join("buried/one.txt")).unwrap();
+        assert_eq!(restored, "middle");
+    });
+}
+
+/// Both columns show the graveyard, and `a` restores its newest version. `b`
+/// still draws the rows it had, so its row numbers are one off the graveyard's:
+/// `P` restores the version `b` shows under its cursor.
+#[test]
+fn a_restore_in_a_leaves_b_restoring_the_version_it_shows() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let (mut app, a, _b) = two_columns(tmp.path(), &[], &[]);
+        bury_versions(tmp.path(), &["oldest", "middle", "newest"]);
+        app.state.open_graveyard_view();
+        put_bs_cursor_on(&mut app, 1);
+        keyboard_in(&mut app, state::Side::Left);
+        app.state.open_graveyard_view();
+        app.handle_key(key('p')).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(a.join("one.txt")).unwrap(),
+            "newest",
+            "premise: a restored the newest into its directory"
+        );
+
+        keyboard_in(&mut app, state::Side::Right);
+        app.handle_key(key('P')).unwrap();
+        let restored = std::fs::read_to_string(tmp.path().join("buried/one.txt")).unwrap();
+        assert_eq!(restored, "middle");
+    });
+}
+
+/// Two spycs that each took the same file leave two inventory rows of one
+/// path. A copy landing in `a` keeps `b`'s cursor on its own.
+#[test]
+fn a_copy_in_a_leaves_bs_inventory_cursor_on_its_item() {
+    use crate::state::inventory::Inventory;
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let (mut app, a, _b) = two_columns(tmp.path(), &["new.txt"], &[]);
+        for _spyc in 0..2 {
+            Inventory::new().yank(&a.join("new.txt")).unwrap();
+        }
+        app.state.inventory = Inventory::load();
+        app.state.toggle_inventory_view();
+        assert_eq!(b_col(&app).rows.len(), 2, "premise: two rows of one path");
+        put_bs_cursor_on(&mut app, 1);
+
+        a_copy_lands_in_a(&mut app, &a);
+
+        assert_eq!(b_col(&app).cursor.index, 1, "b's cursor stays on its item");
+    });
+}

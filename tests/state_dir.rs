@@ -8,6 +8,8 @@
 
 #[path = "../src/fork_lock.rs"]
 mod fork_lock;
+#[path = "../src/running.rs"]
+mod running;
 #[path = "../src/test_jars.rs"]
 mod test_jars;
 use fork_lock::Fork;

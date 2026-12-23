@@ -172,7 +172,7 @@ jar back marks it the same way: a take-back counts as a change its next
 autosave writes, though nothing the session lists changed, and a take that
 fails removes its mark. The look skips a jar
 whose mark names a spyc that still runs, judged as a saved session's spyc is
-(`sessions::another_spyc_runs`, `proc_group::saved_exactly`), so a dead
+(`sessions::another_spyc_runs`, `proc_group::saved_spyc`), so a dead
 spyc's mark names nobody and its jar is offered as before. A jar a running
 spyc's saved session lists is that spyc's, though it stopped past its lease
 and the jar says it has no owner: the look names it as held by that spyc, not
@@ -319,7 +319,13 @@ starting a jar saves it and stops.
   that jar runs, the session is taken on one of two facts. A `:detach` holds
   the moved session's handover lock (`state::handover_lock::hold`, a
   `flock` beside its file) from before it saves it until it lets its jars
-  go, since its own file names those jars meanwhile. And a live process
+  go, since its own file names those jars meanwhile. The spyc that asks for
+  an `:attach` holds the lock of the session it asks for, from before it asks
+  until it has taken the jars, saved them as its own and removed that
+  session's file (`handover_lock::Taking`, #2102): the giver runs until it
+  has answered, and once it has let its jars go and quit nothing else tells
+  that session from a crash's. A second `:attach` of the session meanwhile
+  is refused. And a live process
   other than this spyc owns a jar it names (`pane::jar::owned`) that no
   running spyc's saved session names: the giver of `^d` or `:attach`,
   until it lets go. A jar a running spyc's session names is that spyc's, as
@@ -574,6 +580,25 @@ with no conversation. An agent started inside a shell tab is saved as the
 shell and holds nothing. A file is only as fresh as its last autosave, a
 couple of seconds behind, so two restores at the same moment can still miss
 each other.
+
+<!-- SPYC-TRAP: session-saves-in-order -->
+## Session saves reach the disk in order
+
+A save syncs, and a sync takes as long as the disk does: a few milliseconds
+on a server's disk, more on macOS, where it is `F_FULLFSYNC`. So the debounced
+autosave writes on a worker (`src/app/session/autosave_worker.rs`) and the loop
+goes on reading keys (#2101). A quit's save, a `^d`'s, a handover's and any
+other a step needs before it goes on still write in place.
+
+The worker and the loop then write one file. An autosave landing over a later
+save would put back what that save dropped: a session given to another spyc
+would name this one again, or a quit would keep a tab closed before it. No
+error shows. So one autosave is in flight at a time, and `build_manifest`, which
+every save of this session is made from, first waits for it to land
+(`App::finish_autosave`). No clock ends that wait: it is the disk's, as the save
+in place that follows is. A quit waits before it looks for the session's file,
+since the autosave may be making it. A save of another session's file (a moved
+project's) needs no wait: no autosave writes it.
 
 <!-- SPYC-TRAP: session-prune-by-last-save -->
 ## Session pruning ranks by last save, not by id

@@ -4,7 +4,7 @@
 
 use std::io::Write;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, PoisonError};
+use std::sync::{Arc, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -13,7 +13,7 @@ use super::describe::describe;
 use super::input::Queued;
 use super::life::{Sent, deliver_for};
 use super::{By, Conn, Shared, TICK, Who, Woke, wait_for};
-use crate::proto::{self, Msg, Role, reason};
+use crate::proto::{self, Msg, Role, Snapshot, reason};
 use crate::state::{Event, OWNER_LEFT, OwnerLeft, State};
 
 /// The program asked to be detached: end the owner's connection once
@@ -309,22 +309,6 @@ fn act(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>, msg: Msg) -> Next {
             send(&Msg::Snapshot(None));
         }
         Msg::Upgrade { binary } => crate::upgrade::begin(shared, conn, binary),
-        Msg::SetInfo { key, value } if owner => {
-            // A pair its owner sent read, and not yet kept: nor is any after it.
-            crate::pause::at_once_ready("owner-pair-read");
-            let mut st = shared.lock();
-            // S5 (#1723): a pair past what a jar keeps is refused.
-            match crate::state::pair_fits(&st.info, &key, &value) {
-                Ok(()) => set_info(&mut st, &key, &value),
-                Err(why) => {
-                    drop(st);
-                    send(&Msg::Refused {
-                        reason: reason::INVALID,
-                        why: why.into(),
-                    });
-                }
-            }
-        }
         Msg::Describe => {
             send(&Msg::Description {
                 fields: describe(shared),
@@ -352,7 +336,22 @@ fn not_the_owner() -> Msg {
     }
 }
 
-/// The messages only the owner may send: they reach the program.
+/// The jar's state while connection `id` holds the lease, for a message only
+/// the owner may send: looked at under the lock the message then acts under,
+/// so one whose lease went after it was taken changes nothing the next owner
+/// has (#2085). `None` once the lease has gone, the refusal sent.
+fn held_by<'a>(shared: &'a Shared, id: u64, conn: &Conn) -> Option<MutexGuard<'a, State>> {
+    let st = shared.lock();
+    if st.owner == Some(id) {
+        return Some(st);
+    }
+    drop(st);
+    conn.send(shared, &not_the_owner());
+    None
+}
+
+/// The messages only the owner may send: they reach the program, or the
+/// records the jar keeps for its owners.
 fn act_as_owner(shared: &Shared, id: u64, conn: &Conn, msg: Msg) {
     // Taken for the owner's, about to act.
     crate::pause::at("owner-acts");
@@ -380,11 +379,10 @@ fn act_as_owner(shared: &Shared, id: u64, conn: &Conn, msg: Msg) {
             };
             // Under the state's lock, and only while this connection holds
             // the lease, as input and signals go.
-            let mut st = shared.lock();
-            if st.owner != Some(id) {
-                drop(st);
-                send(&not_the_owner());
-            } else if rustix::termios::tcsetwinsize(&shared.master, size).is_ok() {
+            let Some(mut st) = held_by(shared, id, conn) else {
+                return;
+            };
+            if rustix::termios::tcsetwinsize(&shared.master, size).is_ok() {
                 st.rows = rows;
                 st.cols = cols;
                 let at = st.log.head;
@@ -393,8 +391,28 @@ fn act_as_owner(shared: &Shared, id: u64, conn: &Conn, msg: Msg) {
                 shared.wake();
             }
         }
+        Msg::SetInfo { key, value } => {
+            // A pair its owner sent read, and not yet kept: nor is any after it.
+            crate::pause::at_once_ready("owner-pair-read");
+            let Some(mut st) = held_by(shared, id, conn) else {
+                return;
+            };
+            // S5 (#1723): a pair past what a jar keeps is refused.
+            match crate::state::pair_fits(&st.info, &key, &value) {
+                Ok(()) => set_info(&mut st, &key, &value),
+                Err(why) => {
+                    drop(st);
+                    send(&Msg::Refused {
+                        reason: reason::INVALID,
+                        why: why.into(),
+                    });
+                }
+            }
+        }
         Msg::Ack { offset } => {
-            let mut st = shared.lock();
+            let Some(mut st) = held_by(shared, id, conn) else {
+                return;
+            };
             st.acked = st.acked.max(offset.min(st.log.head));
             drop(st);
             shared.wake();
@@ -407,47 +425,7 @@ fn act_as_owner(shared: &Shared, id: u64, conn: &Conn, msg: Msg) {
             }),
             Sent::NotOwner => send(&not_the_owner()),
         },
-        // Handed back, a snapshot takes one byte more than it was stored in:
-        // one that would come back over the limit is refused now, rather
-        // than end the connection that fetches it.
-        Msg::StoreSnapshot(snap)
-            if proto::encode(&Msg::Snapshot(Some(snap.clone()))).len() - 4 > proto::MAX_FRAME =>
-        {
-            send(&Msg::Refused {
-                reason: reason::INVALID,
-                why: "a snapshot too big to hand back".into(),
-            });
-        }
-        Msg::StoreSnapshot(snap) if snap.offset > shared.lock().log.head => {
-            send(&Msg::Refused {
-                reason: reason::INVALID,
-                why: "a snapshot past what the program printed".into(),
-            });
-        }
-        Msg::StoreSnapshot(snap) => {
-            let mut st = shared.lock();
-            // S5 (#1723): snapshots past what a jar keeps are refused.
-            if let Err(why) = crate::state::snapshot_fits(&st.snapshots, &snap) {
-                drop(st);
-                send(&Msg::Refused {
-                    reason: reason::INVALID,
-                    why: why.into(),
-                });
-                return;
-            }
-            st.snapshots.retain(|s| s.format != snap.format);
-            st.snapshots.push(snap);
-            // Keep the bytes after the oldest snapshot: either may be used.
-            let keep = st.snapshots.iter().map(|s| s.offset).min().unwrap_or(0);
-            let keep = keep.min(st.log.head);
-            st.log.trim(keep);
-        }
-        Msg::AckExit => {
-            let mut st = shared.lock();
-            st.exit_acked = true;
-            drop(st);
-            shared.wake();
-        }
+        Msg::StoreSnapshot(snap) => store_snapshot(shared, id, conn, snap),
         other => {
             send(&Msg::Refused {
                 reason: reason::INVALID,
@@ -457,13 +435,55 @@ fn act_as_owner(shared: &Shared, id: u64, conn: &Conn, msg: Msg) {
     }
 }
 
+/// Keep the owner's snapshot in place of the one of its format, or refuse it.
+fn store_snapshot(shared: &Shared, id: u64, conn: &Conn, snap: Snapshot) {
+    let refuse = |why: &str| {
+        conn.send(
+            shared,
+            &Msg::Refused {
+                reason: reason::INVALID,
+                why: why.into(),
+            },
+        );
+    };
+    // Handed back, a snapshot takes one byte more than it was stored in: one
+    // that would come back over the limit is refused now, rather than end
+    // the connection that fetches it.
+    if proto::encode(&Msg::Snapshot(Some(snap.clone()))).len() - 4 > proto::MAX_FRAME {
+        refuse("a snapshot too big to hand back");
+        return;
+    }
+    let Some(mut st) = held_by(shared, id, conn) else {
+        return;
+    };
+    // S5 (#1723): snapshots past what a jar keeps are refused.
+    let fits = if snap.offset > st.log.head {
+        Err("a snapshot past what the program printed")
+    } else {
+        crate::state::snapshot_fits(&st.snapshots, &snap)
+    };
+    if let Err(why) = fits {
+        drop(st);
+        refuse(why);
+        return;
+    }
+    st.snapshots.retain(|s| s.format != snap.format);
+    st.snapshots.push(snap);
+    // Keep the bytes after the oldest snapshot: either may be used.
+    let keep = st.snapshots.iter().map(|s| s.offset).min().unwrap_or(0);
+    let keep = keep.min(st.log.head);
+    st.log.trim(keep);
+}
+
 /// A connection ended: it leaves the registry, and if it owned the jar, the
 /// jar has no owner now.
 ///
 /// The connection leaves the registry under the state's lock, in one step
 /// with the owner's going (issue #1398): a `describe`, which reads both
 /// under that lock, sees the owner with its pid or no owner, never one
-/// connected with none.
+/// connected with none. What it sent and the program isn't taking goes in the
+/// same step (#2458): once the lock is let go another owner may have the
+/// lease, and its input joins what is still queued.
 pub(super) fn release(shared: &Shared, id: u64) {
     if shared.lock().owner == Some(id) {
         // Its owner's connection has closed, and the jar hasn't yet said so.
@@ -486,12 +506,12 @@ pub(super) fn release(shared: &Shared, id: u64) {
             set_info(&mut st, OWNER_LEFT, OwnerLeft::Closed.word());
         }
         queue_for_program(shared, &Msg::Detached);
+        shared.drop_input(&st, id);
     }
     shared.wake_held(&st);
     drop(st);
     if was_owner {
         crate::pause::at("owner-released");
-        shared.drop_input(id);
     }
     shared.wake_parked();
 }

@@ -568,6 +568,44 @@ mod checks {
         assert_eq!(owned_elsewhere_now(&socket, WAIT), None, "{word}");
     }
 
+    /// A killed spyc whose other thread can't end yet keeps its connections
+    /// open, so a jar still names it: as its owner, or, a session's own jar,
+    /// as its program. It has gone from both.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_spyc_whose_first_thread_has_ended_owns_no_jar_and_runs_in_none() {
+        use super::super::take::Holder;
+        let mut spyc = crate::proc_group::zombie_tests::FirstThreadEnded::start();
+        let gone = spyc.pid;
+        let (_, host) = pid_and_host();
+        let word = format!("{gone}#00000000000000b6@{host}");
+        let owned = held_by(
+            "jq",
+            &since_2182(&[
+                ("owner", "connected"),
+                ("owner_pid", "1"),
+                ("owner_spyc", word.as_str()),
+            ]),
+        );
+        let dir = TestDir::new("jr");
+        let place = place_in(dir.path());
+        place.prepare().unwrap();
+        let socket = place.socket("jr");
+        let pid = gone.to_string();
+        let jar = DescribingJar::at(&socket, &[("program_pid", pid.as_str())]);
+        let ended = super::super::session::program_ended(&socket);
+        drop(jar);
+        assert!(
+            spyc.runs(),
+            "premise: its other thread ran as it was judged"
+        );
+        assert_eq!(
+            (owned, ended),
+            (Some(Holder::Gone(gone)), Some(true)),
+            "a spyc that has gone still owns its tabs' jars, or runs in its session's"
+        );
+    }
+
     /// #2225 with #2380, owner ruling 92: a jar that answers a `-r` picker
     /// naming, as its owner, a spyc of this host that has gone is held by no
     /// spyc as it was asked, as one naming no owner is. The judge counts it

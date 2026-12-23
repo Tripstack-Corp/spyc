@@ -30,12 +30,13 @@
 //! asks their jars, `restore.read`, a restore with its session read, before
 //! it acts on it, and `restore.saved`, one that left some of its session
 //! with its copy saved, before it takes what it has out of that session's
-//! record (#2481) and gives its claim up (#1882). They are the jar's
-//! mechanism (`spyc_jar::pause`), asked for by spyc's own variables: spyc
-//! stops at a point named in `SPYC_PAUSE` (comma-separated), once per
-//! process, when the test has made a FIFO named after it in
-//! `SPYC_PAUSE_DIR`, until the test writes it a byte, or every copy of the
-//! test's end has closed.
+//! record (#2481) and gives its claim up (#1882); `autosave.writing`, the
+//! first autosave's worker about to write once the test has made the point's
+//! FIFO ([`at_once_made`]). They are the jar's mechanism
+//! (`spyc_jar::pause`), asked for by spyc's own variables: spyc stops at a
+//! point named in `SPYC_PAUSE` (comma-separated), once per process, when the
+//! test has made a FIFO named after it in `SPYC_PAUSE_DIR`, until the test
+//! writes it a byte, or every copy of the test's end has closed.
 //! No clock ends the pause. spyc passes neither variable on to anything it
 //! starts but the spyc it runs in a session's jar, which it hands every knob
 //! (`spyc_jar::knobs::spyc_args`). A release build holds no pause point.
@@ -48,3 +49,17 @@ pub fn at(name: &'static str) {
 
 #[cfg(not(debug_assertions))]
 pub const fn at(_: &'static str) {}
+
+/// [`at`] once the test has made the point's FIFO: what passes it before then
+/// passes freely, and the first to come after stops.
+#[cfg(debug_assertions)]
+pub fn at_once_made(name: &'static str) {
+    let made = spyc_jar::knobs::var_os(spyc_jar::pause::SPYC.dir)
+        .is_some_and(|dir| std::path::Path::new(&dir).join(name).exists());
+    if made {
+        at(name);
+    }
+}
+
+#[cfg(not(debug_assertions))]
+pub const fn at_once_made(_: &'static str) {}

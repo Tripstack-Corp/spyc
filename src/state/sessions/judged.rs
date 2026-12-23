@@ -17,8 +17,9 @@ pub enum Taken {
     /// Saved as no running spyc's, the session jar going by its name runs
     /// its spyc.
     SessionJar,
-    /// Saved as no running spyc's, the spyc that saved it holds its handover
-    /// lock: a `:detach` whose moved session's jar hasn't run yet.
+    /// Saved as no running spyc's, a live spyc holds its handover lock: a
+    /// `:detach` whose moved session's jar hasn't run yet, or the `:attach`
+    /// of a spyc that hasn't taken its jars yet (#2102).
     HandingOver,
     /// Saved as no running spyc's, a live process other than this spyc owns
     /// a jar it names, and no running spyc's saved session names that jar.

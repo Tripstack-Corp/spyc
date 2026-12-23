@@ -705,8 +705,8 @@ mod checks {
     /// lock (`lock::state` takes a read lock for its moment, and every
     /// spyc's launch reads every session's) holds no jar there. Beside a
     /// killed jar's leftovers, its socket and its lock file with nothing
-    /// holding it, a reader holding a read lock is no holder, and a start
-    /// isn't taken.
+    /// holding it, a reader holding a read lock is no holder: a start isn't
+    /// taken, and its jar waits for the reader to let go, then runs (#1913).
     #[test]
     fn a_reader_of_the_names_lock_is_not_another_sessions_jar() {
         let state = tempfile::tempdir().unwrap();
@@ -722,8 +722,13 @@ mod checks {
         std::fs::write(spyc_jar::lock::path(&socket), b"").unwrap();
         let reader = Reader::start("hold", &socket, dir.path());
         let read = spyc_jar::lock::holder(&socket);
-        let ended = wait_for(start_on(place, state.path(), dir.path(), || {}));
+        let started = start_on(place, state.path(), dir.path(), || {});
+        // A hold, not a verdict: a sleep lasts at least this long, so the
+        // reader has kept its lock well past a second.
+        std::thread::sleep(Duration::from_secs(3));
+        let waited = !started.is_finished();
         drop(reader);
+        let ended = wait_for(started);
         end_jar_at(&socket, None);
         assert_eq!(
             read,
@@ -731,8 +736,8 @@ mod checks {
             "a process reading the name's lock was read as its holder"
         );
         assert!(
-            !matches!(ended, Err((true, _))),
-            "a process reading the name's lock, no jar, was read as another session's jar: {ended:?}"
+            waited && ended.is_ok(),
+            "a process reading the name's lock, no jar, wasn't waited out (waited: {waited}): {ended:?}"
         );
     }
 

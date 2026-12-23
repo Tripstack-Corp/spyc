@@ -348,11 +348,7 @@ fn a_tab_closed_while_it_starts_leaves_nothing_running() {
         every_jar_ended(dir.path(), &pid);
         let noted = std::fs::read_to_string(&pid).unwrap_or_default();
         for pid in noted.lines().filter_map(|p| p.trim().parse::<i32>().ok()) {
-            assert!(
-                rustix::process::test_kill_process(rustix::process::Pid::from_raw(pid).unwrap())
-                    .is_err(),
-                "its program still runs"
-            );
+            assert!(!crate::running::runs(pid), "its program still runs");
         }
     });
 }
@@ -791,6 +787,7 @@ fn saved_by_the_loop(app: &mut App) {
     let at = app.view.started_at;
     app.settle_autosave(at, &mut ctx);
     app.settle_autosave(at + Duration::from_secs(3), &mut ctx);
+    app.finish_autosave();
 }
 
 /// R18: a tab's jar knows what it is, whose tab, in which project, so a

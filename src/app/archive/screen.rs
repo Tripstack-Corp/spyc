@@ -245,6 +245,7 @@ impl App {
             return;
         }
         self.state.refresh_listing();
+        self.state.show_mounts();
         let what = [
             (deleted, "removed"),
             (renamed, "renamed"),

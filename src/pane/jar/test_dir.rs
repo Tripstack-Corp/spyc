@@ -198,8 +198,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     fn running(pid: u32) -> bool {
-        rustix::process::Pid::from_raw(i32::try_from(pid).unwrap())
-            .is_some_and(|p| rustix::process::test_kill_process(p).is_ok())
+        crate::running::runs(pid)
     }
 
     fn field(socket: &Path, key: &str) -> u32 {

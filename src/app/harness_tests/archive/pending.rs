@@ -357,6 +357,55 @@ fn an_edited_member_is_marked_in_the_listing() {
     });
 }
 
+/// The mark shows in a column without the keyboard too: an agent's edit lands
+/// while the user works in the other one.
+#[test]
+fn an_edited_member_is_marked_in_a_column_without_the_keyboard() {
+    use crate::app::state::Side;
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let _cwd = CwdGuard;
+        let root = std::fs::canonicalize(tmp.path()).unwrap();
+        let (dir, elsewhere) = (root.join("work"), root.join("elsewhere"));
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::create_dir(&elsewhere).unwrap();
+        let archive = dir.join("pkg.zip");
+        build_zip(&archive);
+        let mut app = App::test_app(dir);
+        mount_inline(&mut app, &archive, &root.join("staging"));
+        app.apply(&Action::Down(1)).unwrap();
+        let fx = app.apply(&Action::EnterOrEdit).unwrap();
+        settle(&mut app, fx);
+        let mount = app.state.mounts.get(&archive).expect("mounted");
+        let staged = mount.staging_path(mount.index.get("README.md").unwrap());
+        app.open_second_commander_at(&elsewhere);
+        assert_eq!(app.state.focused_side(), Side::Right, "premise");
+
+        let readme_row = |app: &mut App| -> String {
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 12)).unwrap();
+            terminal.draw(|f| app.render(f)).unwrap();
+            let buf = terminal.backend().buffer().clone();
+            (0..buf.area.height)
+                .map(|y| {
+                    (0..buf.area.width)
+                        .map(|x| buf[(x, y)].symbol())
+                        .collect::<String>()
+                })
+                .find(|line| line.contains("README"))
+                .expect("column a draws the member")
+        };
+        let before = readme_row(&mut app);
+        assert!(!before.contains('~'), "untouched to begin with: {before:?}");
+
+        std::fs::write(&staged, b"# edited by an agent\n").unwrap();
+        assert!(app.settle_archive_edits(), "the edit is noticed");
+
+        let after = readme_row(&mut app);
+        assert!(after.contains('~'), "the row is marked: {after:?}");
+    });
+}
+
 /// The place the indicator was missing that mattered most: standing in the
 /// directory the archive lives in, looking at the archive file, with an unwritten
 /// change inside it.

@@ -35,6 +35,9 @@ pub fn resume() -> anyhow::Result<()> {
     for fd in &fds {
         let _ = rustix::io::fcntl_setfd(fd, rustix::io::FdFlags::CLOEXEC);
     }
+    // The sockets are this process's own, no longer in flight; the blob is
+    // still unread and the holder still runs.
+    crate::pause::at("resume-received");
     let mut fds = fds.into_iter();
     let pipe = fds.next();
     let blob = holder

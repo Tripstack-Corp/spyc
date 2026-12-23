@@ -46,7 +46,8 @@ impl PtyHost {
         ReadsOn(Arc::clone(&self.untaken))
     }
 
-    /// Orderly shutdown: SIGTERM the child's process group, wait up
+    /// Orderly shutdown: SIGTERM the child's process group (SIGHUP
+    /// for a program whose terminal has closed, which it outlived), wait up
     /// to `grace` for voluntary exit, then SIGKILL the group and
     /// reap. The negative-pid signal reaches grandchildren too
     /// (`native::spawn` calls `setsid`, so child PID == process-group
@@ -59,7 +60,7 @@ impl PtyHost {
     /// still alive a short beat after SIGTERM — i.e. it's about to hold the
     /// caller for up to `grace`. `run_teardown` uses this to name which child
     /// is stalling the exit. `on_linger` never fires on a fast path
-    /// (already-closed, no PID, or a child that exits promptly on SIGTERM).
+    /// (already ended, no PID, or a child that exits promptly on SIGTERM).
     pub fn shutdown_reporting(&mut self, grace: Duration, on_linger: impl FnOnce()) {
         self.end(grace, None, on_linger);
     }
@@ -78,16 +79,17 @@ impl PtyHost {
             self.closed = true;
             return;
         }
-        if self.closed {
-            // Reader thread already saw EOF; harvest exit_status if
-            // we haven't yet. Non-blocking.
-            if self.exit_status.is_none()
-                && let Ok(Some(status)) = self.child.try_wait()
-            {
-                self.exit_status = Some(status);
+        let (first, killed_wait) = if self.closed {
+            if !self.outlived_its_terminal() {
+                return;
             }
-            return;
-        }
+            // Its reader has gone, and macOS holds a program that prints to
+            // its terminal again in its exit until that is read: never wait
+            // for it without a limit.
+            (JarSignal::Hangup, Some(KILLED_WAIT))
+        } else {
+            (JarSignal::Terminate, killed_wait)
+        };
         let Some(pid) = self.child.process_id() else {
             // No PID. Best-effort: ask portable-pty to kill the
             // immediate child and move on.
@@ -98,7 +100,7 @@ impl PtyHost {
 
         let _reads_on = self.drop_output();
         #[cfg(unix)]
-        self.signal_group(pid, JarSignal::Terminate);
+        self.signal_group(pid, first);
         if self.ends_within(grace, on_linger) {
             return;
         }
@@ -138,10 +140,34 @@ impl PtyHost {
                     }
                     std::thread::sleep(Duration::from_millis(20));
                 }
-                Err(_) => break,
+                // Something else took the exit, and the pid may be another
+                // process's: there is nothing left to signal.
+                Err(_) => {
+                    self.closed = true;
+                    return true;
+                }
             }
         }
         false
+    }
+
+    /// Whether the program of this closed host still runs: one of spyc's own
+    /// that let go of its terminal (#1936). Its exit is taken if it has come,
+    /// and only a look that finds it running says so, since once its exit is
+    /// taken its pid may be another process's. A jarred program's end is its
+    /// jar's to give, and a stand-in has no pid.
+    pub(super) fn outlived_its_terminal(&mut self) -> bool {
+        if self.exit_status.is_some() {
+            return false;
+        }
+        match self.child.try_wait() {
+            Ok(None) => self.jar.is_none() && self.child.process_id().is_some(),
+            Ok(status) => {
+                self.exit_status = status;
+                false
+            }
+            Err(_) => false,
+        }
     }
 }
 

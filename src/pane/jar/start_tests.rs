@@ -409,7 +409,7 @@ mod checks {
     #[test]
     fn no_reader_waits_for_the_end_of_a_pipe_another_spawn_can_hold() {
         /// Where a pipe stays, and why.
-        const EXCEPTIONS: [(&str, usize, &str); 11] = [
+        const EXCEPTIONS: [(&str, usize, &str); 12] = [
             (
                 "crates/spyc-jar/src/cli.rs",
                 3,
@@ -427,6 +427,12 @@ mod checks {
                 1,
                 "the PTY spyc opens for a program of its own: both ends close-on-exec \
                  from their open (#1844), so no process another thread starts can hold it",
+            ),
+            (
+                "src/terminal/close_watch.rs",
+                1,
+                "the terminal's close watch's stop line (#2242): it ends by `shutdown`, \
+                 which reaches the watch whoever else holds a copy",
             ),
             (
                 "src/agent/tail/native.rs",

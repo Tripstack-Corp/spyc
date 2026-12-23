@@ -203,6 +203,122 @@ mod checks {
         }
     }
 
+    /// A datagram socket at the socket `place` gives the tab these tests
+    /// start, put there while its jar, slow to start, runs without a socket
+    /// of its own: every connection to it fails, as one to a jar whose backlog
+    /// is full does on macOS, though the jar's process is alive.
+    fn unreachable_at(place: &Place, began: &Path) -> (std::os::unix::net::UnixDatagram, PathBuf) {
+        crate::patience::until("the jar's process", Duration::from_millis(20), || {
+            began.exists()
+        });
+        let socket = place.socket(TAB);
+        let refusing = std::os::unix::net::UnixDatagram::bind(&socket).unwrap();
+        assert!(
+            UnixStream::connect(&socket).is_err(),
+            "premise: no connection reaches the jar"
+        );
+        (refusing, socket)
+    }
+
+    /// The tab `spawn_marking` starts.
+    const TAB: &str = "0123456789abcdef";
+
+    /// A `spyc-jar` in `dir` that notes in `dir/began` that its process runs,
+    /// and starts the jar only once `dir/go` is there.
+    fn jar_whose_process_waits(dir: &Path) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let waits = dir.join("waiting-jar");
+        crate::fork_lock::write_file(
+            &waits,
+            crate::test_programs::gated_jar(
+                Some(&dir.join("began")),
+                &dir.join("go"),
+                &built_jar(),
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&waits, std::fs::Permissions::from_mode(0o755)).unwrap();
+        waits
+    }
+
+    /// #1924: a jar spyc can't reach for longer than its hold (3 s here), its
+    /// socket there and its process alive, is tried again until it answers:
+    /// never ended by the spyc that started it on time alone.
+    #[test]
+    fn a_jar_not_reached_within_its_hold_is_tried_again_not_ended() {
+        let dir = short_dir();
+        let mut place = place_in(dir.path(), jar_whose_process_waits(dir.path()));
+        place.hold = Duration::from_secs(3);
+        let mark = dir.path().join("ran");
+        let started = {
+            let (place, mark) = (place.clone(), mark.clone());
+            std::thread::spawn(move || spawn_marking(&place, &mark).map_err(|e| format!("{e:#}")))
+        };
+        let (refusing, socket) = unreachable_at(&place, &dir.path().join("began"));
+        // Three times the hold with no connection made, the start tries on. A
+        // hold, not a verdict: a sleep lasts at least this long, so the start
+        // has outlasted its hold however loaded the machine.
+        std::thread::sleep(Duration::from_secs(9));
+        assert!(
+            !started.is_finished(),
+            "the tab's start ended while its jar's process ran: {:?}",
+            started.join().unwrap().err()
+        );
+        drop(refusing);
+        std::fs::remove_file(&socket).unwrap();
+        std::fs::write(dir.path().join("go"), "").unwrap();
+        let host = started.join().unwrap();
+        assert!(host.is_ok(), "the tab failed: {:?}", host.as_ref().err());
+        crate::patience::until("its program to run", Duration::from_millis(50), || {
+            mark.exists()
+        });
+        if let Ok(mut host) = host {
+            host.shutdown(END);
+        }
+    }
+
+    /// The other end of #1924's wait: a tab closed while its jar can't be
+    /// reached wants it no longer, and its start ends, long before its hold (an
+    /// hour here).
+    #[test]
+    fn a_tab_closed_while_its_jar_cant_be_reached_ends_its_start() {
+        let dir = short_dir();
+        let mut place = place_in(dir.path(), jar_whose_process_waits(dir.path()));
+        place.hold = Duration::from_secs(3600);
+        let (stand_in, watch) = super::super::super::starting_watched("", None, (24, 80));
+        let spec = Spec {
+            place: place.clone(),
+            name: TAB.into(),
+            adopt: None,
+            adopt_process: None,
+            retake: false,
+            only_back: false,
+            replay_from: None,
+            exit_linger: None,
+            watch: Some(watch),
+            info: Vec::new(),
+        };
+        let cwd = dir.path().to_path_buf();
+        let started = std::thread::spawn(move || {
+            let earlier = crate::pane::earlier::Earlier::None;
+            let forget = crate::pane::earlier::Forget::default();
+            let argv = ["/bin/cat".to_string()];
+            super::super::super::spawn(&spec, "cat", &argv, &cwd, (24, 80), &[], (earlier, &forget))
+                .map(|_| ())
+                .map_err(|e| format!("{e:#}"))
+        });
+        let _refusing = unreachable_at(&place, &dir.path().join("began"));
+        assert!(!started.is_finished(), "premise: the start waits on");
+        drop(stand_in);
+        crate::patience::until(
+            "a closed tab's start to end",
+            Duration::from_millis(50),
+            || started.is_finished(),
+        );
+        let ended = started.join().unwrap();
+        assert!(ended.is_err(), "a closed tab's jar landed: {ended:?}");
+    }
+
     /// #1473, refuter round 4: a jar that dies while its program is slow to
     /// start ends the tab's wait: the start fails, and nothing ran.
     #[test]

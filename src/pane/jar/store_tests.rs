@@ -225,4 +225,53 @@ mod checks {
             "the half-made copy nobody holds goes, not the one being made"
         );
     }
+
+    /// A stand-in for `spyc-jar` in `dir`, which says it is this build's, and
+    /// first runs `in_store` when it runs as the store's copy.
+    fn stand_in(dir: &Path, in_store: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join("spyc-jar");
+        crate::fork_lock::write_file(
+            &path,
+            format!(
+                "#!/bin/sh\ncase \"$0\" in */jar-bin/*) {in_store};; esac\nprintf '%s\\n%s\\n' '{}' '{}'\n",
+                store::OURS.commit,
+                store::OURS.built
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    /// #1954: a copy that fails its run in the store is no entry, so no jar is
+    /// asked to upgrade to it (`app::jar_upgrades` names an entry alone), even
+    /// when the `spyc-jar` it was copied from runs.
+    #[test]
+    fn a_copy_that_fails_its_run_is_no_entry() {
+        let dir = TestDir::new("jst");
+        let source = stand_in(dir.path(), "exit 1");
+        let got = store::install(&dir.path().join("jar-bin"), &source, store::OURS);
+        assert!(
+            matches!(&got, store::Binary::Beside(at, why) if *at == source && why.contains("failed")),
+            "a copy that failed its run was given: {got:?}"
+        );
+    }
+
+    /// #1954: an entry has run once by the time it is given, so macOS has
+    /// checked it before any jar validates it: spyc asks no jar before it
+    /// has an entry to name.
+    #[test]
+    fn an_entry_has_run_before_it_is_given() {
+        let dir = TestDir::new("jst");
+        let ran = dir.path().join("ran");
+        let source = stand_in(dir.path(), &format!("echo \"$1\" >> '{}'", ran.display()));
+        let got = store::install(&dir.path().join("jar-bin"), &source, store::OURS);
+        assert!(matches!(got, store::Binary::Entry(_)), "{got:?}");
+        assert_eq!(
+            std::fs::read_to_string(&ran).unwrap_or_default(),
+            "build-info\n",
+            "the entry's runs before it was given"
+        );
+    }
 }

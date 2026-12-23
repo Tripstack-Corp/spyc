@@ -275,8 +275,16 @@ end of file, on Linux as on macOS (Linux's hung-up terminal returns 0 from a
 read and `EIO` from a write), and crossterm 0.29 reads again for ever rather
 than report it, as it does a failed read, so the reader never stops: spyc
 learns of the close from a refused frame, and lets the reader go unjoined
-(`ReaderHandle::let_go`) rather than wait on it until a `SIGHUP`. `tests/handover_faults/terminal_close.rs` closes
-a plain spyc's terminal while its session's leader holds the `SIGHUP` back.
+(`ReaderHandle::let_go`) rather than wait on it until a `SIGHUP`. An idle
+spyc draws no frame, so a watch of its own sees the close
+(`terminal::close_watch`, #2242): a thread waits on standard input, the
+terminal, reading nothing, on macOS in a kqueue, edge-triggered, and on
+Linux in a `poll` that asks for no events, so only a hangup wakes it. At the
+close it sends the loop a failed read's error, flag and wake, so the loop ends on
+`TerminalLost` as the reader would have ended it. `tests/handover_faults/terminal_close.rs` closes
+a plain spyc's terminal while its session's leader holds the `SIGHUP` back,
+idle as well as drawing, and with tabs in jars checks an idle close keeps
+every one running for `spyc -r`.
 
 A saved session names no capture, so `spyc -r` takes back
 the tabs and tasks, and the capture's jar is among the jars no spyc owns that
