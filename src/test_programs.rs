@@ -44,13 +44,20 @@ pub const CAP_VAR: &str = "SPYC_TEST_PROGRAM_CAP";
 
 /// The job that caps a program, the first command of its script. Each
 /// second it looks whether the shell (`$$`) is still there; once the cap
-/// has passed with it there, it kills the shell's process group, or the
+/// has passed with it there, it kills the group the shell leads, or the
 /// shell alone when it leads none. It holds no terminal and outlasts the
 /// hangup, so a program that ignores it keeps its cap, and it ends itself
 /// within a second of the shell. It holds no quote, so it goes into an
 /// `sh -c '…'` and a TOML string alike: `trap : HUP` keeps the job through
 /// a hangup that ends its `sleep`.
-pub const CAP_JOB: &str = "(trap : HUP; n=0; while [ $n -lt ${SPYC_TEST_PROGRAM_CAP:-300} ] && kill -0 $$ 2>/dev/null; do n=$((n+1)); sleep 1; done; [ $n -lt ${SPYC_TEST_PROGRAM_CAP:-300} ] || kill -KILL -$$ 2>/dev/null || kill -KILL $$ 2>/dev/null) </dev/null >/dev/null 2>&1 &";
+///
+/// On macOS a group's kill sent from inside it ends the sender and can miss
+/// older members, the shell among them (#1895). So the job first kills each
+/// member by pid, passing over itself: the one whose `USR1` it gets
+/// (`me`). It lists them before the first kill, since the shell's end hangs
+/// up the terminal, which would end a `ps` started after it. The group's
+/// kill then takes the job, and whatever was started since the list.
+pub const CAP_JOB: &str = "(trap : HUP; n=0; while [ $n -lt ${SPYC_TEST_PROGRAM_CAP:-300} ] && kill -0 $$ 2>/dev/null; do n=$((n+1)); sleep 1; done; [ $n -lt ${SPYC_TEST_PROGRAM_CAP:-300} ] || { trap me=1 USR1; for p in $(ps -A -o pid=,pgid= | while read p g; do [ $g -ne $$ ] || echo $p || exit 1; done); do me=; kill -USR1 $p; [ $me ] || kill -KILL $p; done; kill -KILL -$$ || kill -KILL $$; }) </dev/null >/dev/null 2>&1 &";
 
 /// `body`, capped: [`CAP_JOB`] first.
 fn capped(body: &str) -> String {
@@ -294,13 +301,16 @@ pub fn outlives_its_terminal_noting_pid(pid: &Path, dir: &Path) -> String {
 /// child's pid in `dir/child` and the grandchild's in `dir/grandchild`,
 /// then its own in `dir/pid` (a line each start), and runs on past its
 /// terminal's end as `tail -f /dev/null` until a job it leaves behind sees
-/// `dir` gone and ends the whole group.
+/// `dir` gone and ends it. The child sees `dir` gone too, and ends its
+/// grandchild and itself, so each goes by pid, whether or not `dir` lasted
+/// until the notes were made.
 pub fn outlives_its_terminal_with_a_family(dir: &Path) -> String {
     let d = dir.display();
     sh_c(&capped(&format!(
-        "trap \"\" HUP; sh -c \"echo \\$\\$ > {d}/child || exit 1; sleep 600 & echo \\$! > {d}/grandchild || exit 1; wait\" & n=0; while [ ! -s {d}/grandchild ] && [ $n -lt {looks} ]; do n=$((n+1)); sleep 0.05; done; echo $$ >> {d}/pid || exit 1; ({gone}; kill 0) & exec tail -f /dev/null",
+        "trap \"\" HUP; sh -c \"echo \\$\\$ > {d}/child || exit 1; sleep 600 & g=\\$!; (echo \\$g > {d}/grandchild || exit 1); {gone_in_child}; kill \\$g\" & n=0; while [ ! -s {d}/grandchild ] && [ -d {d} ] && [ $n -lt {looks} ]; do n=$((n+1)); sleep 0.05; done; echo $$ >> {d}/pid || exit 1; ({gone}; kill $$) & exec tail -f /dev/null",
         looks = looks(20),
-        gone = until_gone(dir)
+        gone = until_gone(dir),
+        gone_in_child = until_gone(dir).replace('$', "\\$")
     )))
 }
 
