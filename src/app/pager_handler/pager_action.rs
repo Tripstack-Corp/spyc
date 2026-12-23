@@ -147,8 +147,8 @@ impl PagerAction {
     pub const fn of_capture_key(key: KeyEvent) -> Option<Self> {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         match key.code {
+            _ if crate::keymap::is_ctrl_backslash(key) => Some(Self::Kill),
             KeyCode::Char('c') if ctrl => Some(Self::Interrupt),
-            KeyCode::Char('\\') if ctrl => Some(Self::Kill),
             KeyCode::Char('z') if ctrl => Some(Self::Background),
             _ => None,
         }
