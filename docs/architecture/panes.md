@@ -45,7 +45,8 @@ Part of [ARCHITECTURE.md](../../ARCHITECTURE.md): a hosted program's PTY and eng
   limit. A handover first ends what a tab or capture closed while it started
   has started (`App::end_closed_starts`). A program whose end wasn't seen,
   because its jar doesn't answer, is named on the terminal and in the event
-  log; the kill waits in the jar's socket for it to run again.
+  log; the kill waits in the jar's socket for it to run again, unless that
+  socket was full: then the program runs on.
 - **Child input never waits for the child on the UI thread.** `PtyHost`
   queues keys, wheel commands and complete pastes to its private input worker.
   Ordinary input is bounded to 512 waiting batches and 8 MiB including the
