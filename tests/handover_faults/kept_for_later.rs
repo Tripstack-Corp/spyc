@@ -931,7 +931,7 @@ fn lock_held(socket: &Path) -> bool {
 }
 
 /// In `c`, `d` then `Y` until every one of `programs`, of `jars`, has
-/// ended and the jars have gone, their locks free.
+/// ended and the jars have gone, their locks free and their processes ended.
 fn ends_every_program(world: &World, c: &Spyc, jars: &[PathBuf], programs: &[i32]) {
     ends_every_program_while(world, c, jars, programs, |_| ());
 }
@@ -945,6 +945,7 @@ fn ends_every_program_while(
     programs: &[i32],
     mut waiting: impl FnMut(&str),
 ) {
+    let processes: Vec<i32> = jars.iter().map(|j| answered_pid(j, "pid")).collect();
     eventually(
         "C offers the jars as no spyc's",
         || squeezed(&c.text()).contains("nospycowns"),
@@ -968,6 +969,16 @@ fn ends_every_program_while(
         || {
             waiting("socket-gone");
             jars.iter().all(|j| !lock_held(j))
+        },
+        || c.tail(),
+    );
+    // Its process ends last. A pick made before then leaves the tab
+    // `[detached]` for good (#2553).
+    eventually(
+        "premise: the ended jars' processes have gone",
+        || {
+            waiting("files-gone");
+            processes.iter().all(|p| !alive(*p))
         },
         || c.tail(),
     );
@@ -1137,10 +1148,11 @@ fn a_pick_of_a_running_row_whose_program_ended_before(another_since: bool) {
         .iter()
         .map(|j| answered_pid(j, "program_pid"))
         .collect();
+    let jar = answered_pid(&jars[0], "pid");
     signal(programs[0], rustix::process::Signal::KILL);
     eventually(
         "premise: the ended program's jar has gone",
-        || !jars[0].exists() && spyc_jar::lock::state(&jars[0]) != spyc_jar::lock::LockState::Held,
+        || !alive(jar) && !jars[0].exists() && !lock_held(&jars[0]),
         || a.tail(),
     );
     let (d, status, number) = spyc_r_row_in(&world, &saved.name, "hd");

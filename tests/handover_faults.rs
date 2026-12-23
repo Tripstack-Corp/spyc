@@ -2066,7 +2066,7 @@ fn an_attach_takes_back_tabs_whose_jars_still_name_the_giver() {
     let _ = std::process::Command::new(spyc)
         .arg("--version")
         .fork_output();
-    let (name, giver, jars, _landing) = left_session(&world, &landing);
+    let (name, giver, jars) = left_session(&world, &landing);
 
     let (a, _) = plain(&world, spyc, ("ha", "alpha"), Runs::Tabs, None);
     let fifo = world.pause_fifo();
@@ -2193,7 +2193,7 @@ fn a_stale_jar_swept_at_a_takes_first_jar_fires_no_check() {
     let _ = std::process::Command::new(spyc)
         .arg("--version")
         .fork_output();
-    let (name, _, jars, _landing) = left_session(&world, &landing);
+    let (name, _, jars) = left_session(&world, &landing);
 
     // A jar a crash left: its socket with nothing listening, its lock free,
     // its token, all older than the sweep's age.
