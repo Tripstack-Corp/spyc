@@ -157,9 +157,10 @@ pub struct PtySpec<'a> {
     pub earlier: super::earlier::Earlier,
     /// What the tab knows of what this start starts.
     pub forget: super::earlier::Forget,
-    /// A tab's start (`Pane::launch`): the guard on a jar this start started
-    /// (`jar::start_mark::Unfinished`) stays armed in the host, for the pane
-    /// to take (`take_unfinished`) and finish once it is made (#2050).
+    /// A tab's start (`Pane::launch`) or a capture's: the guard on a jar this
+    /// start started (`jar::start_mark::Unfinished`) stays armed in the host,
+    /// for the start to take (`take_unfinished`) and finish (`finish_start`)
+    /// once its pane is made (#2050) or its host is ready to land (#2137).
     pub keep_unfinished: bool,
 }
 
@@ -194,6 +195,9 @@ pub struct PtyHost {
     /// A program taken back from its jar, until the pane takes its snapshot.
     adoption: Option<super::jar::Adoption>,
     adopted: bool,
+    /// Taken back from its jar by a start not finished yet (`finish_start`):
+    /// one that panics leaves the program there.
+    taking_back: bool,
     /// The guard on the jar this start started, while its pane is not made
     /// (`PtySpec::keep_unfinished`).
     unfinished: super::jar::start_mark::Unfinished,
@@ -323,7 +327,7 @@ impl PtyHost {
         if spec.keep_unfinished {
             host.unfinished = unfinished;
         } else {
-            unfinished.finished();
+            host.finish_start(unfinished);
         }
         Ok(host)
     }
@@ -345,6 +349,7 @@ impl PtyHost {
         self.jar_facts = jar.facts;
         self.start = jar.start;
         self.adopted = jar.adoption.is_some();
+        self.taking_back = self.adopted;
         self.adoption = jar.adoption;
     }
 
@@ -385,6 +390,7 @@ impl PtyHost {
             forget: super::earlier::Forget::default(),
             adoption: None,
             adopted: false,
+            taking_back: false,
             unfinished: super::jar::start_mark::Unfinished::NONE,
             wake,
             master,
@@ -744,11 +750,13 @@ impl Drop for PtyHost {
         // spyc unwinds is in a crash, not a quit: its jar is told nothing, and
         // keeps the program. The sever keeps it, not a Kill left unsent: one
         // queued before the sever goes with the connection. A panic spyc
-        // outlives, a worker's it caught, ends the program as a quit does. A
-        // stand-in's start is left as it stands (#2556).
+        // outlives, a worker's it caught, ends the program as a quit does,
+        // but one that stopped a take-back: that program isn't the start's to
+        // end (#2134). A stand-in's start is left as it stands (#2556).
         if std::thread::panicking()
-            && crate::terminal::a_panic_here_ends_spyc()
-            && (self.leave_start() || self.jarred())
+            && ((self.taking_back && self.jarred())
+                || (crate::terminal::a_panic_here_ends_spyc()
+                    && (self.leave_start() || self.jarred())))
         {
             self.sever_jar();
             return;
@@ -1346,6 +1354,39 @@ mod panic_drop_tests {
             )),
             "spyc outlives this panic, but its jar wasn't told to kill the program: {frames:?}"
         );
+    }
+
+    /// #2134: a take-back that panics on its worker, its host made and its
+    /// pane not, leaves the program in its jar, which is told nothing. Once
+    /// the pane is made the program is the tab's, and a later panic spyc
+    /// outlives ends it as any other's.
+    #[test]
+    fn a_host_dropped_in_a_panicking_take_back_tells_its_jar_nothing() {
+        for finished in [false, true] {
+            let bystander = Bystander::start();
+            let (jar, mut host) = host_in_fake_jar(bystander.0.id());
+            host.taking_back = true;
+            if finished {
+                host.finish_start(crate::pane::jar::start_mark::Unfinished::NONE);
+            }
+            let worker = std::thread::spawn(move || {
+                let _host = host;
+                panic!("a bug in a take-back, the host held");
+            });
+            assert!(worker.join().is_err(), "premise: the worker panicked");
+            let frames = jar.rest();
+            let killed = frames.iter().any(|m| {
+                matches!(
+                    m,
+                    Msg::Signal { signal }
+                        if JarSignal::from_wire(*signal) == Some(JarSignal::Kill)
+                )
+            });
+            assert_eq!(
+                killed, finished,
+                "the jar told to kill its program, the take-back finished {finished}: {frames:?}"
+            );
+        }
     }
 
     /// A crash's sever is what keeps the program, not only that no Kill is

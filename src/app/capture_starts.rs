@@ -68,7 +68,7 @@ impl App {
         let jars = self.state.active_project().config.pane.jars && !self.runtime.jarless.chosen;
         let env = self.state.active_project().env.pairs();
         if !jars {
-            return Ok((spawn_capture(cmd, dir, None, &env)?, None));
+            return Ok((spawn_capture(cmd, dir, None, &env, false)?, None));
         }
         let (cmd, dir) = (cmd.to_string(), dir.to_path_buf());
         let told = told.map(|(k, v)| (k.to_string(), v.to_string())).to_vec();
@@ -341,11 +341,16 @@ fn start_in_jar(
     let mut spec = jar::spec_for(Some(place), &name, None)?.watched(Some(watch));
     spec.exit_linger = Some(spyc_jar::cli::UNTIL_READ);
     spec.info = told;
-    let host = spawn_capture(cmd, dir, Some(spec), env);
+    // #2137: as a tab's (`Pane::launch`), a start that fails or panics before
+    // it returns drops this guard, which ends and forgets the jar it started.
+    let mut host = spawn_capture(cmd, dir, Some(spec), env, true)?;
+    let unfinished = host.take_unfinished();
+    spyc_jar::panic_at::reached(spyc_jar::panic_at::Point::TuiCaptureStart);
     // A test holds the start here, its jar owned and its program running,
     // the host not yet landed on the loop.
     crate::pause::at("capture.jar-started");
-    host
+    host.finish_start(unfinished);
+    Ok(host)
 }
 
 /// Take back the jar at `socket` in `place` (this user's when `None`):
@@ -364,16 +369,18 @@ fn retake_jar(
         .watched(Some(watch))
         .retaking(socket, None)
         .replaying_from(from);
-    spawn_capture("", Path::new("/"), Some(spec), &[])
+    spawn_capture("", Path::new("/"), Some(spec), &[], false)
 }
 
 /// Spawn a capture's PTY, in `jar` when one is given. TERM=dumb and
 /// cat-pagers so sub-tools don't launch a nested TUI or pager against it.
+/// `keep_unfinished` as [`PtySpec`](crate::pane::pty_host::PtySpec)'s.
 fn spawn_capture(
     cmd: &str,
     cwd: &Path,
     jar: Option<jar::Spec>,
     project_env: &[(String, String)],
+    keep_unfinished: bool,
 ) -> anyhow::Result<PtyHost> {
     let (rows, cols) = capture_size();
     // TERM=dumb so TUI programs refuse to run as a TUI inside our
@@ -417,6 +424,6 @@ fn spawn_capture(
         earlier: crate::pane::earlier::Earlier::None,
         forget: crate::pane::earlier::Forget::default(),
         jar,
-        keep_unfinished: false,
+        keep_unfinished,
     })
 }
