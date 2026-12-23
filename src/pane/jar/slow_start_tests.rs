@@ -385,10 +385,12 @@ mod checks {
     fn a_tab_taken_back_is_ended_by_a_later_panic_as_any_other() {
         let dir = short_dir();
         let place = place_in(dir.path(), built_jar());
-        let first = pane_in(&place, "exec cat", dir.path(), None);
+        let first = pane_in(&place, "cat", dir.path(), None);
         first.host.sever_jar();
         drop(first);
-        let second = pane_in(&place, "exec cat", dir.path(), Some(place.socket(TAB)));
+        // The tab `pane_in` names, not this module's `TAB`.
+        let socket = place.socket(super::super::TAB);
+        let second = pane_in(&place, "cat", dir.path(), Some(socket));
         assert!(second.adopted(), "premise: the running jar was taken back");
         let program = second.process_id().expect("premise: its program's pid");
         let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
