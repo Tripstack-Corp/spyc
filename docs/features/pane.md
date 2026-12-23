@@ -467,8 +467,10 @@ A tab's program never runs twice. A tab whose jar still runs is taken back for a
 jar runs: a jar that's busy or stopped is waited for, and the tab's screen says so. A `!` capture
 or a background task whose jar let spyc go (spyc stopped past its jars' deadline) is taken back
 the same way, still running, and what it prints after shows where it left off. A session restored
-in the moment after its quit, its jars still ending, starts its tabs again once those jars have
-gone, each agent in its conversation. A tab left
+in the moment after its quit, its jars still ending, starts again each tab whose program the
+quit's signal ended, once its jar has gone, an agent in its conversation. A program that handles
+that signal and exits by itself comes back as a tab showing its end (`[exited 143]`, say), where
+`^a R` starts it again. A tab left
 `[detached]` says why on its screen: another spyc owns its jar (naming its pid), this spyc has no
 token for it, nothing can tell whether its jar still runs, its jar runs but can't be reached, or
 this spyc runs tabs without jars. A jar can't be reached when its socket went with the runtime
