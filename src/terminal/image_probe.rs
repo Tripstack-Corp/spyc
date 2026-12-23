@@ -130,7 +130,11 @@ pub fn probe(
 /// asked through it: one that gave no string isn't waited for, or `Esc`
 /// would be held on each attach from it.
 fn still_owed(steer: Steer, got: usize) -> Owed {
-    let asked = if steer.tmux { got } else { strings_asked(steer) };
+    let asked = if steer.tmux {
+        got
+    } else {
+        strings_asked(steer)
+    };
     Owed::before_da1(asked, got)
 }
 
