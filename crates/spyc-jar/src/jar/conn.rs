@@ -251,10 +251,13 @@ fn act(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>, msg: Msg) -> Next {
         crate::pause::at("ack-decides");
         // One look under the state's lock (#1602): the owner acks, and so
         // does the connection the exit was sent to once its lease has gone;
-        // never once another owner has taken the lease.
+        // never once another owner has taken the lease. One sent before
+        // there is an exit acknowledges nothing (#2090): the exit is still
+        // sent when it comes. An owner needn't have been sent it: one that
+        // read it in a description may ack it.
         let mut st = shared.lock();
         let taken = st.owner == Some(id) || (st.owner.is_none() && st.exit_sent_to == Some(id));
-        if taken {
+        if taken && st.exit.is_some() {
             st.exit_acked = true;
         }
         drop(st);
