@@ -22,8 +22,8 @@
 //! lock order can invert: a holder waits on nothing in this process. A test
 //! hands its path, bytes or built command to [`write_file`],
 //! [`append_file`], [`write_program`], [`copy_program`], [`close_unforked`],
-//! [`pipe_unforked`], [`accept_unforked`], [`spawn_on`] or a
-//! [`Fork`] method, each argument made before the lock is taken; never a
+//! [`pipe_unforked`], [`accept_unforked`], [`spawn_on`], [`spawn_as_a_jar`]
+//! or a [`Fork`] method, each argument made before the lock is taken; never a
 //! closure. [`writing`] and [`forking`] take one for spyc's own code alone, a
 //! closure that does the write or the start and nothing more (#1891: a
 //! closure that named this build's jar took another lock, held by a thread
@@ -255,6 +255,13 @@ pub fn spawn_on(
 ) -> anyhow::Result<Box<dyn portable_pty::Child + Send + Sync>> {
     let _one = lookups();
     forking(|| slave.spawn_command(command))
+}
+
+/// A jar's start of `command` (`spyc_jar::spawn`), while no program is open
+/// for writing.
+#[cfg(test)]
+pub fn spawn_as_a_jar(command: spyc_jar::spawn::Spawn) -> io::Result<spyc_jar::spawn::Child> {
+    forking(|| command.spawn())
 }
 
 /// std's `spawn`, `status` and `output`, each started while no program is

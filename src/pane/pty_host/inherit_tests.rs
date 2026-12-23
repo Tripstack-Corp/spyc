@@ -210,7 +210,7 @@ fn variables_spyc_was_started_with() {
     let on_a_pty = output_on_a_pty(&["env".to_string()]);
     let said = tempfile::NamedTempFile::new().expect("a file for a jar's output");
     let jar = spyc_jar::spawn::Spawn::new("env").stdout(said.reopen().expect("open it"));
-    let mut jar = crate::fork_lock::forking(|| jar.spawn()).expect("start env as a jar is");
+    let mut jar = crate::fork_lock::spawn_as_a_jar(jar).expect("start env as a jar is");
     jar.wait().expect("reap it");
     let as_a_jar = std::fs::read_to_string(said.path()).expect("its output");
     for (how, seen) in [("on a PTY", on_a_pty), ("as a jar", as_a_jar)] {
