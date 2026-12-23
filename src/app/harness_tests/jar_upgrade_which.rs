@@ -4,7 +4,9 @@
 
 use super::super::jar_upgrades::{JarUpgrades, Looked};
 use super::jar_start::{built_jar, jar_app, short_dir};
-use super::jar_upgrade_silent::{entry, flashed, next_look, open, says, upgrades};
+use super::jar_upgrade_silent::{
+    SHORT, Stopped, entry, flashed, jar_at, next_look, open, says, upgrades,
+};
 use crate::pane::jar::UPGRADE_WAIT;
 
 /// #2069: a jar started from outside any store takes an upgrade by copying the
@@ -90,5 +92,35 @@ fn a_jar_on_a_newer_build_is_never_upgraded_to_an_older_entry() {
         app.runtime.jar_upgrades = JarUpgrades::default();
         upgrades(&mut app, &same, &id);
         assert_eq!(runs().as_deref(), Some("99.0.0-cccccccccccc"));
+    });
+}
+
+/// #1439: a jar that can't say which build it runs, a stopped one, is known by
+/// the store entry its process runs. One on a newer build is asked nothing, so
+/// it doesn't take an older one once it is continued.
+#[test]
+fn a_stopped_jar_on_a_newer_build_is_not_asked_to_take_an_older_one() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let store = dir.path().join("store");
+        let newer = entry(&store, "99.0.0-aaaaaaaaaaaa");
+        let older = entry(&store, "98.0.0-bbbbbbbbbbbb");
+        let mut app = jar_app(dir.path(), newer, crate::pane::jar::place::HOLD);
+        let (id, socket) = open(&mut app, dir.path());
+        let jar = jar_at(&socket);
+        rustix::process::kill_process(jar, rustix::process::Signal::STOP).unwrap();
+        let stopped = Stopped(jar);
+        let (asked, looked) = next_look(&mut app, &older, SHORT).expect("a tab to look at");
+        assert_eq!(asked, id);
+        assert!(
+            !matches!(looked, Looked::Silent(_)),
+            "asked to take an older build: {looked:?}"
+        );
+        assert!(flashed(&app).contains("99.0.0"), "{}", flashed(&app));
+        drop(stopped);
+        assert_eq!(
+            says(&socket, "build").as_deref(),
+            Some("99.0.0-aaaaaaaaaaaa")
+        );
     });
 }

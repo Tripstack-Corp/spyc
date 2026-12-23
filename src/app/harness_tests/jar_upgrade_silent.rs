@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// How long the stopped jar's answer is waited for: it can't come.
-const SHORT: Duration = Duration::from_secs(1);
+pub(super) const SHORT: Duration = Duration::from_secs(1);
 /// Past every pause before a busy jar may be asked again.
 const PAST_ANY_PAUSE: Duration = Duration::from_mins(10);
 
@@ -63,7 +63,7 @@ pub(super) fn says(socket: &Path, key: &str) -> Option<String> {
 }
 
 /// A jar stopped until this drops, so its directory's sweep can end it.
-struct Stopped(Pid);
+pub(super) struct Stopped(pub(super) Pid);
 
 impl Drop for Stopped {
     fn drop(&mut self) {
@@ -72,7 +72,7 @@ impl Drop for Stopped {
 }
 
 /// The jar at `socket`, by the pid it names.
-fn jar_at(socket: &Path) -> Pid {
+pub(super) fn jar_at(socket: &Path) -> Pid {
     says(socket, "pid")
         .and_then(|p| p.parse().ok())
         .and_then(Pid::from_raw)
