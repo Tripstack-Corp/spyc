@@ -150,6 +150,7 @@ pub use kitty_owner::{KittyOwnerAnswer, KittyWake};
 pub use link::{EXIT_UNKNOWN, Lost};
 pub use place::Place;
 use session::LINK_WAIT;
+use snapshots::choose;
 pub use snapshots::{SnapshotSink, Snapshotter};
 pub use spec::{Spec, spec_for};
 pub use take::{
@@ -849,23 +850,6 @@ fn reap(mut jar: spyc_jar::spawn::Child, socket: PathBuf) -> Option<JarProcess> 
         }
     });
     process
-}
-
-/// R17b and R12c: the snapshot an adoption starts from. The newest this
-/// build can use, binary before portable at one offset; one older than the
-/// jar's oldest byte too, since past a gap it's still where the program's
-/// modes and history come back from.
-fn choose(fetched: &[Snapshot], head: u64, decodes: impl Fn(&[u8]) -> bool) -> Option<&Snapshot> {
-    use spyc_jar::proto::{SNAPSHOT_BINARY, SNAPSHOT_VT};
-    fetched
-        .iter()
-        .filter(|s| s.offset <= head)
-        .filter(|s| match s.format {
-            SNAPSHOT_BINARY => decodes(&s.blob),
-            SNAPSHOT_VT => true,
-            _ => false,
-        })
-        .max_by_key(|s| (s.offset, s.format == SNAPSHOT_BINARY))
 }
 
 /// Where a connection's stream begins, and what the pane already holds.
