@@ -10,7 +10,8 @@ upgrade has no rollback, so spyc takes one tab at a time, and never one whose
 agent is mid-turn (working, blocked or waiting) or whose jar is still starting.
 No other jar is asked while one that may run the new binary hasn't answered.
 Each look asks the jar what it runs first, and confirms after an upgrade that it
-runs this build. A busy refusal (no safe point in time) is asked again after
+runs this build: the entry by name, or a copy with its bytes beside the jar's
+socket, which is what a jar started outside any store makes of it (#2069). A busy refusal (no safe point in time) is asked again after
 10 s, 30 s and 90 s, then left for the next start, and the user is told what
 each try was answered. A rejected or failed upgrade stops upgrades for the
 session, since the next would meet the same binary.

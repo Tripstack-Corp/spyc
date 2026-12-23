@@ -26,7 +26,7 @@
 //! waits on for a late answer, which lands as any other does.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::pane::jar::image::{self, Image, Runs};
@@ -376,8 +376,25 @@ fn counted(tries: &[String]) -> String {
     shown.join("; ")
 }
 
-/// On the worker: what the jar at `socket` runs; when not `build`, its
-/// upgrade to `entry`, confirmed by the build its `upgraded` frame names. An
+/// Whether `named`, the build the jar at `socket` says it runs, is a copy it
+/// made of `entry` beside its socket, as a jar started outside any store does
+/// (#2069): the same bytes, in a file only this user can have put there. The
+/// name is the jar's word, so one that is more than a file's name is none.
+fn own_copy(named: &str, socket: &Path, entry: &Path) -> bool {
+    let mut parts = Path::new(named).components();
+    let plain = matches!((parts.next(), parts.next()), (Some(Component::Normal(one)), None) if one == named);
+    let (true, Some(sockets)) = (plain, socket.parent()) else {
+        return false;
+    };
+    let copies = sockets.join(spyc_jar::store::COPIES);
+    let copy = copies.join(named).join(spyc_jar::store::ENTRY_FILE);
+    crate::state::private::jar_path(entry)
+        .is_ok_and(|entry| spyc_jar::store::still_a_copy_of(&copy, &entry, &copies))
+}
+
+/// On the worker: what the jar at `socket` runs; when not `build`, or its own
+/// copy of it ([`own_copy`]), its upgrade to `entry`, confirmed by the build
+/// its `upgraded` frame names. An
 /// answer that hasn't come after `wait` is told to `waited`, with what the jar's
 /// process, `jar`, runs then, and waited for on.
 fn look(
@@ -389,20 +406,16 @@ fn look(
     wait: Duration,
     waited: impl FnOnce(Looked),
 ) -> Looked {
-    let runs = |socket: &std::path::Path| {
-        crate::pane::jar::place::describe(socket)
-            .ok()
-            .and_then(|fields| fields.into_iter().find(|(k, _)| k == "build"))
-            .map(|(_, v)| v)
-    };
-    if runs(socket).as_deref() == Some(build) {
+    let says = crate::pane::jar::place::describe(socket).unwrap_or_default();
+    let ours = |named: &str| named == build || own_copy(named, socket, entry);
+    if says.iter().any(|(k, v)| k == "build" && ours(v)) {
         return Looked::Current;
     }
     let before = Image::of_jar(jar);
     // C9: the jar's `upgraded` frame names the build it resumed as, the
     // same name its description gives: no second, clocked look.
     let read = |answer| match answer {
-        UpgradeAnswer::Upgraded(now) if now == build => Looked::Upgraded(now),
+        UpgradeAnswer::Upgraded(now) if ours(&now) => Looked::Upgraded(build.to_string()),
         UpgradeAnswer::Upgraded(now) => Looked::Short(UpgradeAnswer::Refused(format!(
             "it resumed as {}, not {build}",
             if now.is_empty() {
@@ -499,6 +512,50 @@ mod tests {
         let looked = looking.join().expect("the look ends");
         assert_eq!(looked, Looked::Upgraded(build));
         drop(host);
+    }
+
+    /// #2069: only a copy beside the jar's socket with the entry's bytes is the
+    /// entry, and a name that leads anywhere else is no copy's, whatever is
+    /// there.
+    #[test]
+    fn a_jars_own_copy_is_one_with_the_entrys_bytes_beside_its_socket() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let mode = |path: &Path, mode| {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let binary = |dir: &Path, bytes: &str, open: u32| {
+            std::fs::create_dir_all(dir).unwrap();
+            mode(dir, 0o700);
+            let file = dir.join(spyc_jar::store::ENTRY_FILE);
+            std::fs::write(&file, bytes).unwrap();
+            mode(&file, open);
+            file
+        };
+        let entry = binary(&tmp.path().join("store/new-build"), "new", 0o700);
+        let sockets = tmp.path().join("jars");
+        let copies = sockets.join(spyc_jar::store::COPIES);
+        binary(&copies.join("spyc-jar.1.a"), "new", 0o555);
+        binary(&copies.join("spyc-jar.1.b"), "old", 0o555);
+        binary(&sockets.join("elsewhere"), "new", 0o555);
+        mode(&copies, 0o700);
+        let copy = |named: &str| own_copy(named, &sockets.join("tab.sock"), &entry);
+        assert!(copy("spyc-jar.1.a"), "a copy of the entry");
+        assert!(!copy("spyc-jar.1.b"), "other bytes");
+        let whole = sockets.join("elsewhere");
+        for named in [
+            "",
+            ".",
+            "..",
+            "spyc-jar.1.a/",
+            "./spyc-jar.1.a",
+            "../elsewhere",
+            "spyc-jar.1.a/../../elsewhere",
+            whole.to_str().unwrap(),
+            "spyc-jar.1.c",
+        ] {
+            assert!(!copy(named), "{named:?}");
+        }
     }
 
     /// The state root swapped for a link to another folder after spyc's start
