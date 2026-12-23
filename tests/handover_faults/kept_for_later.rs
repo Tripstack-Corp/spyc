@@ -888,12 +888,40 @@ fn a_program_ended_has_let_its_jars_lock_go() {
         .collect();
     let between = world.pause_fifo();
     let c = another_spyc(&world, "hc", "gamma");
-    ends_every_program_while(&world, &c, &jars, &programs, || {
-        drop(opened_to_write(&between));
+    ends_every_program_while(&world, &c, &jars, &programs, |point| {
+        if point == "socket-gone" {
+            drop(opened_to_write(&between));
+        }
     });
     assert!(
         jars.iter().all(|j| !lock_held(j)),
         "a jar C ended still holds its lock: {jars:?}"
+    );
+}
+
+/// #2523: a jar that ends lets its lock go, then its process ends.
+/// [`ends_every_program`] returns once that has gone too, however long the
+/// jar stands before it, so a pick made then starts every tab again. One made
+/// sooner doesn't: it leaves the tab `[detached]`, a fault of spyc's own
+/// (#2553), which this wait keeps out of the tests of what a pick says.
+#[test]
+fn a_program_ended_has_seen_its_jars_process_go() {
+    let _turn = Turn::take();
+    let (world, name, jars) = crashed_plain_in(World::pausing_at("files-gone"), |_, _| ());
+    let pids = |key: &str| -> Vec<i32> { jars.iter().map(|j| answered_pid(j, key)).collect() };
+    let (programs, processes) = (pids("program_pid"), pids("pid"));
+    let (d, _, number) = spyc_r_row_in(&world, &name, "hd");
+    let between = world.pause_fifo();
+    let c = another_spyc(&world, "hc", "gamma");
+    ends_every_program_while(&world, &c, &jars, &programs, |point| {
+        if point == "files-gone" {
+            drop(opened_to_write(&between));
+        }
+    });
+    let _ = pick(&world, &d, number, &jars);
+    assert!(
+        processes.iter().all(|p| !alive(*p)),
+        "a jar C ended still ran as D picked: {processes:?}"
     );
 }
 
@@ -905,17 +933,17 @@ fn lock_held(socket: &Path) -> bool {
 /// In `c`, `d` then `Y` until every one of `programs`, of `jars`, has
 /// ended and the jars have gone, their locks free.
 fn ends_every_program(world: &World, c: &Spyc, jars: &[PathBuf], programs: &[i32]) {
-    ends_every_program_while(world, c, jars, programs, || ());
+    ends_every_program_while(world, c, jars, programs, |_| ());
 }
 
-/// [`ends_every_program`], `waiting` run at each look at the jars' locks once
-/// their sockets have gone.
+/// [`ends_every_program`], `waiting` run at each look at what the ended jars
+/// have still to do, given the jars' pause point just before it.
 fn ends_every_program_while(
     world: &World,
     c: &Spyc,
     jars: &[PathBuf],
     programs: &[i32],
-    mut waiting: impl FnMut(),
+    mut waiting: impl FnMut(&str),
 ) {
     eventually(
         "C offers the jars as no spyc's",
@@ -938,7 +966,7 @@ fn ends_every_program_while(
     eventually(
         "premise: the ended jars have let their locks go",
         || {
-            waiting();
+            waiting("socket-gone");
             jars.iter().all(|j| !lock_held(j))
         },
         || c.tail(),
