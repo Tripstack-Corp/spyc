@@ -406,7 +406,7 @@ fn a_validator_past_its_deadline_is_ended_with_its_children() {
         .parse()
         .expect("a pid");
     let pid = rustix::process::Pid::from_raw(child).expect("a pid");
-    let gone = || rustix::process::test_kill_process(pid).is_err();
+    let gone = || !crate::running::runs(child);
     let mut patience = Patience::new("the validator's child to go");
     while !gone() && !patience.over() {
         std::thread::sleep(Duration::from_millis(50));

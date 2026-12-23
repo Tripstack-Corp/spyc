@@ -82,7 +82,8 @@ pub fn find(place: Option<Place>) -> Vec<Orphan> {
     // past its lease, so a jar of a running spyc is listed by now. Sessions
     // read first could miss a save made between.
     let listed = listed_by_running_spycs();
-    let asked = asked_of_listers(&found, &listed);
+    let sockets: Vec<&Path> = found.iter().map(|o| o.socket.as_path()).collect();
+    let asked = asked_of_listers(&sockets, &listed);
     found
         .into_iter()
         .map(|mut o| {
@@ -144,13 +145,13 @@ struct Asked {
     answer: anyhow::Result<Vec<bool>>,
 }
 
-/// Ask each running spyc in `listed` whether it holds the jars of `found`
+/// Ask each running spyc in `listed` whether it holds the jars at `found`
 /// its saved session lists (#2037), by its pid. A jar
 /// whose path isn't text isn't asked about, and stays its.
-fn asked_of_listers(found: &[Orphan], listed: &HashMap<OsString, Vec<u32>>) -> HashMap<u32, Asked> {
+fn asked_of_listers(found: &[&Path], listed: &HashMap<OsString, Vec<u32>>) -> HashMap<u32, Asked> {
     let mut asks: HashMap<u32, Vec<&str>> = HashMap::new();
-    for o in found {
-        let (Some(name), Some(path)) = (o.socket.file_name(), o.socket.to_str()) else {
+    for socket in found {
+        let (Some(name), Some(path)) = (socket.file_name(), socket.to_str()) else {
             continue;
         };
         for pid in listed.get(name).into_iter().flatten() {
@@ -256,6 +257,25 @@ pub fn still_ownerless(socket: &Path) -> bool {
     })
 }
 
+/// The running spyc that holds the jar at `socket`, asked as [`find`] asks,
+/// just before a discard ends it (#2380): the saved sessions read again, a
+/// running spyc whose session lists the jar and doesn't answer that it
+/// doesn't hold it, with whether it answered that it does. A jar a look
+/// offered may since have been kept by a `spyc -r` pick made on what the jar
+/// said when its picker opened, which that pick's save lists. `None` once
+/// every listing spyc has said it doesn't hold the jar, or none lists it.
+pub fn held_now(socket: &Path) -> Option<(u32, bool)> {
+    let listed = listed_by_running_spycs();
+    let listers = (socket.file_name())
+        .and_then(|n| listed.get(n))
+        .map_or(&[][..], Vec::as_slice);
+    if listers.is_empty() {
+        return None;
+    }
+    let asked = asked_of_listers(&[socket], &listed);
+    holder(listers, &asked, socket)
+}
+
 /// How long a discarded program has to end on a hangup before it's killed.
 const HANGUP_GRACE: Duration = Duration::from_secs(2);
 /// How long a discard waits on the jar: to connect, then for its program's
@@ -282,15 +302,27 @@ pub fn discard(place: Option<Place>, socket: &Path) -> anyhow::Result<()> {
         _ => 0,
     };
     jar.send(&Msg::Replay { from: head })?;
+    // SPYC-TRAP(new-owner-caught-up): without it, a jar whose program printed
+    // past the window since its last owner never reads on to the exit.
+    jar.send(&Msg::Ack { offset: head })?;
     jar.send(&Msg::Signal {
         signal: JarSignal::Hangup as i32,
     })?;
     let hung_up = Instant::now();
     let mut killed: Option<Instant> = None;
     loop {
-        if let Some(Msg::Exited { .. }) = jar.recv(DISCARD_POLL)? {
-            let _ = jar.send(&Msg::AckExit);
-            break;
+        match jar.recv(DISCARD_POLL)? {
+            Some(Msg::Exited { .. }) => {
+                let _ = jar.send(&Msg::AckExit);
+                break;
+            }
+            // What it prints as it ends, dropped: the jar reads on.
+            Some(Msg::Output { offset, bytes }) => {
+                let _ = jar.send(&Msg::Ack {
+                    offset: offset + bytes.len() as u64,
+                });
+            }
+            _ => {}
         }
         match killed {
             None if hung_up.elapsed() >= HANGUP_GRACE => {

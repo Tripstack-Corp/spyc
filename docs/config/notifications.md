@@ -11,12 +11,13 @@ on the **transition itself** (0 delay, not a timer). Three channels:
 
 ## The model: Blocked vs Done, per channel
 
-- `Blocked` ("needs me") fires **every enabled channel**.
+- `Blocked` ("needs me") fires **every enabled channel**, and so does an error
+  the agent reports.
 - The routine `Done` (a finished turn, once per turn) fires a channel **only if
   that channel opts in** via its `*_done` flag.
 
-By default the **intrusive** channels (bell + flash) stay **Blocked-only**, while
-the **quiet** desktop ping also fires on `Done`. That keeps a per-turn ring/strobe
+By default the **intrusive** channels (bell + flash) stay silent on `Done`,
+while the **quiet** desktop ping fires on it too. That keeps a per-turn ring/strobe
 from being annoying while you still get a "finished" ping.
 
 ## What a blocked agent waits on

@@ -135,6 +135,19 @@ fn is_count(value: &str) -> bool {
     !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit())
 }
 
+/// Whether `value` is an instance as frozen (owner ruling 83): exactly 16
+/// lowercase hex digits.
+fn is_instance(value: &str) -> bool {
+    value.len() == 16
+        && value
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+#[path = "../../src/pane/jar/owner_word.rs"]
+#[allow(dead_code, reason = "only the writer of the word is used here")]
+mod owner_word;
+
 /// Whether `value` is how a jar with no owner says so, `none` or `none for
 /// N s`, whose `none` spyc reads.
 fn says_no_owner(value: &str) -> bool {
@@ -195,13 +208,21 @@ fn every_describe_key_spyc_reads_keeps_its_grammar() {
         };
         taken_in(&mut owner, &told, n);
     }
+    // Which spyc owns the jar, in its own word (#2182), as spyc writes it.
+    // An instance with leading zeros and a letter, so a word that drops the
+    // padding or shouts is caught below.
+    let word = owner_word::Spyc {
+        pid: 4242,
+        instance: 0x10f2,
+        host: "host-a",
+    }
+    .word();
     // spyc's own socket, which the pane's hooks follow (R30a), and what kind
     // of terminal an attached client is (R18).
     let kinds = [
         ("owner_mcp", "/tmp/spyc/mcp-4242.sock"),
         ("terminal", "ssh"),
-        // Which spyc owns the jar, in its own word (#2182).
-        ("owner_spyc", "4242#00000000000010f2@host-a"),
+        ("owner_spyc", word.as_str()),
     ];
     for (n, (key, value)) in (100..).zip(kinds) {
         let told = Msg::SetInfo {
@@ -298,10 +319,16 @@ fn every_describe_key_spyc_reads_keeps_its_grammar() {
         spyc.split_once('@')
             .and_then(|(named, host)| Some((named.split_once('#')?, host)))
             .is_some_and(|((pid, instance), host)| is_count(pid)
-                && !instance.is_empty()
-                && instance.chars().all(|c| c.is_ascii_hexdigit())
+                && is_instance(instance)
                 && !host.is_empty()),
-        "`owner_spyc` is `PID#INSTANCE@HOST`: {spyc:?}"
+        "`owner_spyc` is `PID#INSTANCE@HOST`, its instance 16 lowercase hex digits: {spyc:?}"
+    );
+    // The jar's own instance, which a spyc in its own jar takes as its own
+    // (`pane/jar/take.rs`, `in_own_jar`; owner ruling 83).
+    let instance = pair(&fields, "instance").expect("the jar's instance");
+    assert!(
+        is_instance(instance),
+        "the jar's `instance` is 16 lowercase hex digits: {instance:?}"
     );
     // A jar that gives all four forgets `owner_spyc` with its owner, so spyc
     // takes it at its word (`pane/jar/take.rs`).

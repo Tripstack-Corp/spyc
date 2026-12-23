@@ -844,12 +844,14 @@ mod guard_tests {
             "detach",
             "project_move",
             "render",
+            "session",
             "state",
             "key_dispatch",
             "pager_handler",
             "harness_tests",
             "git_view_session",
             "pane_starts",
+            "capture_starts",
         ];
 
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));

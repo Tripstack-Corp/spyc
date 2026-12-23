@@ -97,7 +97,7 @@ sudo -v && python3 -c "import json;print(json.load(open('/Library/Application Su
 |---|---|---|
 | `[mouse] capture` | `true` (default) | The wheel scrolls whatever the pointer is over, including panes whose child ignores mouse reports. Costs your terminal's native click-drag select — hold **Shift** (most terminals) or **Option/Fn** (iTerm2), or `:mouse off` for the session. |
 | status hooks | `y` at each agent's first launch | Per-agent hooks let the agent *report* `working`/`blocked`/`done`, which is what makes the tab dots trustworthy instead of guesses from output timing. They live in the agent's own configuration, once for every project; `:hooks` shows each agent's answer. |
-| `[notify]` | `desktop = true` | The "which agent needs me" ping. `Blocked` fires every enabled channel; the routine `Done` only fires channels that opt in via `*_done`. Details in [`AGENT_ORCHESTRATION.md`](AGENT_ORCHESTRATION.md). |
+| `[notify]` | `desktop = true` | The "which agent needs me" ping. `Blocked`, or an error the agent reports, fires every enabled channel; the routine `Done` only fires channels that opt in via `*_done`. Details in [`AGENT_ORCHESTRATION.md`](AGENT_ORCHESTRATION.md). |
 | `[pane] codex_daemon` | `false` (default) | spyc starts codex panes with `--no-daemon`. See "codex's shared daemon" below. |
 | `[clipboard] command` | set it on WSL | No X display by default under WSL2 — point it at `clip.exe`. Alternatively `[clipboard] via = "osc52"`. |
 
@@ -181,7 +181,8 @@ capture is genuine (its output reaches the main buffer) and holds what the
 transcript never will, like whatever the shell printed before the agent started;
 the transcript holds real text where the grid has repaint artifacts. So the
 config gate decides which one `^a v` opens first
-(`[pane] claude_transcript_scrollback`, default off = the capture) and **`T`
+(`[pane] claude_transcript_scrollback`, default off = the capture; for agy
+`agy_transcript_scrollback`, default on) and **`T`
 swaps** — no config edit, no relaunch. The flip sticks for that tab, so `r`
 reloads what you picked, and is dropped when the view closes.
 
@@ -311,7 +312,10 @@ platform; fixture coverage does not establish that acceptance.
 ## 4. Session recovery, per agent
 
 `spyc -r` restores tabs, agent conversations and the vsplit. **How** each agent
-resumes differs, and the differences leak. A shell tab that was running an
+resumes differs, and the differences leak. A tab whose program still runs in
+its jar comes back as it was, nothing typed or resumed, unless another running
+spyc has it: then it stays there. The table is for a tab
+whose program has ended, or ran outside a jar. A shell tab that was running an
 agent restores as its shell: restore relaunches a tab's command, and a
 conversation started inside a shell isn't the shell's to resume.
 
@@ -691,7 +695,8 @@ until then it reads `awaiting metrics`. For a local round:
    and cells drop whole from the right as the pane narrows.
 5. With claude wired, send a message: `context` gains a percentage and `5h` /
    `7d` follow it, matching Claude Code's own statusline; a second Claude tab
-   shows the same plan windows. `:agent hud dump` names their reset times.
+   shows its plan windows once its own Claude Code has reported them.
+   `:agent hud dump` names their reset times.
 6. Ask me to track work with `TodoWrite`, or run a task through
    `TaskCreate`/`TaskUpdate`: the mode row gains a `todo` cell, completed over
    total, with the in-progress count in brackets while any are active. It
@@ -772,7 +777,7 @@ show them on another tab.
 
 Beyond the save on quit, spyc keeps a debounced crash-sufficient autosave —
 **2 seconds** after any tab/cwd/vsplit/geometry change
-(`AUTOSAVE_DEBOUNCE`, `src/app/session.rs`). A `SIGKILL` therefore loses at most
+(`AUTOSAVE_DEBOUNCE`, `src/app/session.rs`), written off the loop. A `SIGKILL` therefore loses at most
 that window, not everything since launch. It's armed only while dirty, so an
 idle spyc still does no work.
 

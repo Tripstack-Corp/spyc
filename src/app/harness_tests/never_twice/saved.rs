@@ -11,7 +11,7 @@ use crate::app::pane_tabs::TabSlot;
 use crate::state::sessions::SavedTab;
 
 /// The active tab as a session saves it.
-fn saved_now(app: &mut App) -> SavedTab {
+pub(super) fn saved_now(app: &mut App) -> SavedTab {
     let tabs = tabs(app);
     let i = tabs.active_index();
     let mut claims = std::collections::HashMap::default();
@@ -20,7 +20,7 @@ fn saved_now(app: &mut App) -> SavedTab {
 
 /// Restore `saved` as a new tab: what it shows once it has started a copy
 /// past the `before` started already, or settled.
-fn restored(app: &mut App, dir: &Path, saved: &SavedTab, before: usize) -> String {
+pub(super) fn restored(app: &mut App, dir: &Path, saved: &SavedTab, before: usize) -> String {
     assert!(app.spawn_pane_tab(
         &saved.command,
         dir,

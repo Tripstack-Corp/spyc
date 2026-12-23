@@ -82,6 +82,10 @@ pub(super) struct Link {
     /// pane signals nothing through it, and output the pane is gone for is
     /// read and dropped, so the program's exit still comes.
     pub handed: AtomicBool,
+    /// The host is being ended (`PtyHost::shutdown`) and takes no more
+    /// output: what still comes is read and dropped, so the program's exit is
+    /// reached, acknowledged and told.
+    pub untaken: AtomicBool,
     /// The jar answered the restart's ping ([`RESTART_PING`]) over it.
     pub answered: AtomicBool,
     /// The jar's answers to the input sent over it (#2073).
@@ -372,7 +376,9 @@ pub(super) fn read_frames(
     let mut asked: Option<Instant> = None;
     let mut pings = 0u64;
     let pane_gone = |sent: Result<(), mpsc::SendError<Vec<u8>>>| {
-        sent.is_err() && !link.handed.load(Ordering::Acquire)
+        sent.is_err()
+            && !link.handed.load(Ordering::Acquire)
+            && !link.untaken.load(Ordering::Acquire)
     };
     loop {
         let now = Instant::now();
@@ -430,7 +436,7 @@ pub(super) fn read_frames(
                 let _ = link.out.send(&Msg::Ack { offset: end });
             }
             Ok(Some(Msg::Exited { code, signaled })) => {
-                link.set_exit(if signaled {
+                let status = if signaled {
                     ExitStatus::with_signal(&format!("signal {code}"))
                 } else if let Ok(code) = u32::try_from(code) {
                     ExitStatus::with_exit_code(code)
@@ -439,8 +445,12 @@ pub(super) fn read_frames(
                     // program ended: its record says why.
                     show_record(socket, bytes);
                     ExitStatus::with_signal(EXIT_UNKNOWN)
-                });
+                };
+                // Before the exit is told: a quit closes the connection once
+                // it has it, and an ack sent after that is refused, so a jar
+                // that keeps its exit until it is read would stay for good.
                 let _ = link.out.send(&Msg::AckExit);
+                link.set_exit(status);
                 break;
             }
             Ok(Some(Msg::Foreground { pgid })) => link.fg.store(pgid, Ordering::Relaxed),
@@ -877,6 +887,15 @@ impl Watch {
     /// meanwhile wants nothing.
     pub fn wanted(&self) -> bool {
         self.tab.strong_count() > 0
+    }
+
+    /// This watch, adding nothing to the stand-in's screen.
+    #[must_use]
+    pub fn unsaid(self) -> Self {
+        Self {
+            notes: mpsc::channel().0,
+            tab: self.tab,
+        }
     }
 
     /// Whether `other` watches the same start: a stand-in's `Starting` is

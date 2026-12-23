@@ -126,6 +126,8 @@ pub(super) fn pump_pty(shared: &Shared, mut reader: File) {
         }
         drop(st);
         shared.wake();
+        // Between two reads: all it has read is in the log.
+        crate::pause::at_once_ready("output-logged");
     }
     let mut st = shared.lock();
     st.pty_eof = true;

@@ -27,9 +27,9 @@ brew install Tripstack-Corp/tap/spyc
 ```
 
 Installs the latest signed release for your platform (macOS arm64,
-Linux x86_64 / aarch64) and upgrades with `brew upgrade spyc`. On an Intel
-Mac the formula refuses with Homebrew's own `arm64`-required message — spyc
-ships no Intel macOS build. Homebrew works on Linux too (Linuxbrew), if
+Linux x86_64 / aarch64) and upgrades with `brew upgrade spyc`. From 3.0, spyc ships no Intel macOS
+build, and Homebrew won't install or upgrade spyc on an Intel Mac.
+Homebrew works on Linux too (Linuxbrew), if
 you'd rather not use `apt`. To build
 the tip of `main` from source through the tap instead:
 
@@ -54,6 +54,10 @@ sudo apt install spyc
 
 `sudo apt upgrade` picks up new releases from then on. Both `amd64` and
 `arm64` are published.
+
+Homebrew and apt carry stable releases only. A release candidate
+(`vN.M.P-rc.K`) is a GitHub pre-release: take its tarball below, or
+`cargo install spyc --version N.M.P-rc.K`.
 
 ### Pre-built binary (any platform)
 
@@ -169,6 +173,9 @@ set, otherwise `xclip` → `xsel`. With none installed, yanks flash
 `yank failed: no clipboard helper available — install xclip, xsel,
 or wl-copy`.
 
+Over SSH no helper is needed: the copy goes through your terminal, when it
+allows that. `[clipboard] command` or `$SPYC_CLIPBOARD` names another helper.
+
 ## Claude Code (pane default)
 
 The lower pane defaults to running `claude` (Claude Code CLI). Install
@@ -202,6 +209,10 @@ and status hooks to the agent's own configuration, for every project:
 | Claude Code | its user-scope MCP servers (`claude mcp add-json -s user`) | `~/.claude/settings.json` |
 | codex | `[mcp_servers.spyc]` in `$CODEX_HOME/config.toml` | `$CODEX_HOME/hooks.json` |
 | agy | `~/.gemini/config/mcp_config.json` | `~/.gemini/config/hooks.json` |
+
+Saying yes also wraps the `statusLine` in claude's `settings.json` and in agy's
+`~/.gemini/antigravity-cli/settings.json`, to read the agent's numbers there: your
+own status line still shows, and `--remove-agents` puts it back.
 
 `$CLAUDE_CONFIG_DIR` and `$CODEX_HOME` move claude's and codex's files as
 they do for the agents themselves. Nothing is written into your projects, so
@@ -315,6 +326,8 @@ registering Claude's MCP entry:
 - **`allowedMcpServers`** — if an allowlist is present, `"spyc"`
   must be included or configuration is blocked.
 - If neither list mentions spyc, it is allowed by default.
+- **`allowManagedHooksOnly`** — when `true`, spyc installs no hooks and no
+  status line for claude, so its tabs get no status from them.
 
 To allow spyc in a managed environment:
 

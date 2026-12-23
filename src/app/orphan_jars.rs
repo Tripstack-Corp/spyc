@@ -23,6 +23,19 @@
 //! discarded here; given up, it is offered as any other. A spyc that answers
 //! nothing, stopped past its lease, keeps it.
 //!
+//! `Y` asks again before it ends anything (#2380). A `spyc -r` pick acts on
+//! what its session's jars said when its picker opened, so it may keep a jar
+//! that didn't answer then and that this spyc's look found with no owner
+//! since, and its save lists that jar. The discard reads the saved sessions
+//! again and asks each running spyc whose session lists the jar, as the look
+//! does: a jar one of them holds, by its answer or its silence, is left
+//! running, and the discard says which spyc holds it, naming the jar as the
+//! offer did. The jars are asked side by side. A `Y` while the picker is
+//! still open, before its pick, ends the jar: no spyc holds it then, as a
+//! listing is not a claim (owner ruling 92). The pick then finds it gone
+//! (`session_restore/flash.rs`) and says its program ended, not by that
+//! spyc, never that it kept the jar.
+//!
 //! The look removes, first, the SSH-agent links of tabs whose jars are gone
 //! (`pane::ssh_agent`), as a crash or a quit leaves them.
 //!
@@ -85,6 +98,22 @@ pub(super) struct OrphanJars {
     /// The jars a restore here left alone, as they didn't answer, kept saved
     /// for a later restore of their session (#2239).
     kept: Vec<PathBuf>,
+    /// The jars `Y` last asked to end, each with the name the offer gave
+    /// it, for what the discard says of one it couldn't end.
+    discarding: Vec<(PathBuf, String)>,
+}
+
+/// Why a jar a discard was asked to end wasn't ended.
+pub(super) enum NotEnded {
+    /// A running spyc holds it since the look offered it (#2380): the jar as
+    /// the offer named it, that spyc, and whether it answered that it does.
+    Held {
+        name: String,
+        pid: u32,
+        answered: bool,
+    },
+    /// The discard failed, said with the jar's name.
+    Failed(String),
 }
 
 impl App {
@@ -282,15 +311,14 @@ impl App {
     /// for a later restore, not at the autosave's debounce (#2340). Until a
     /// save of this spyc's lists the jar, only the record of the spyc that
     /// crashed does, and the look of a spyc started meanwhile that finds the
-    /// jar answering offers it as no running spyc's. A restore that kept
-    /// nothing leaves its save to the autosave.
-    pub(super) fn save_what_a_restore_kept(&mut self) {
+    /// jar answering offers it as no running spyc's. A restore that leaves
+    /// some of the session it claimed (`leaves_some`, #1882) is saved at once
+    /// too; any other leaves its save to the autosave. Whether this saved it.
+    pub(super) fn save_what_a_restore_kept(&mut self, leaves_some: bool) -> bool {
         let kept = (self.state.open_projects())
             .flat_map(|p| &p.deferred_tabs)
             .any(|d| self.keeps_for_a_later_restore(&d.tab));
-        if kept {
-            self.autosave_now();
-        }
+        (kept || leaves_some) && self.autosave_now()
     }
 
     /// A save of this spyc's session listed the jars in `manifest`: the
@@ -314,7 +342,7 @@ impl App {
             .every_tab_set()
             .flat_map(|(_, tabs)| tabs.tabs().iter())
             .filter(|e| e.pane.detached())
-            .filter_map(|e| e.pane.jar_socket())
+            .filter_map(super::session::listed_jar)
             .collect();
         let held: Vec<PathBuf> = self
             .held_jar_sockets()
@@ -328,13 +356,15 @@ impl App {
             .collect()
     }
 
-    /// The jar sockets this spyc's tabs, capture and tasks hold.
+    /// The jar sockets this spyc's tabs, capture and tasks hold: each that a
+    /// save of this spyc's lists, a tab's start that hasn't landed included
+    /// (#2387).
     fn held_jar_sockets(&self) -> Vec<PathBuf> {
         let tabs: Vec<PathBuf> = self
             .runtime
             .every_tab_set()
             .flat_map(|(_, tabs)| tabs.tabs().iter())
-            .filter_map(|e| e.pane.jar_socket().map(Path::to_path_buf))
+            .filter_map(|e| super::session::listed_jar(e).map(Path::to_path_buf))
             .collect();
         let capture = self
             .runtime
@@ -448,6 +478,9 @@ impl App {
         let found = std::mem::take(&mut self.runtime.orphan_jars.found);
         self.runtime.orphan_jars.held.clear();
         self.state.flash_info(discard_flash(&found));
+        self.runtime.orphan_jars.discarding = (found.iter())
+            .map(|o| (o.socket.clone(), named(o)))
+            .collect();
         // C13: ending them is the executor's.
         vec![Effect::DiscardOrphanJars {
             sockets: found.into_iter().map(|o| o.socket).collect(),
@@ -456,41 +489,44 @@ impl App {
 
     /// End the jars no spyc owns at `sockets`, and their programs, on a
     /// worker, as the executor runs it; each that couldn't be ended is said
-    /// when the worker lands (C11), never dropped.
+    /// when the worker lands (C11), never dropped, by the name the offer gave
+    /// it. Each is asked again first, and one a spyc holds since the look
+    /// offered it is left to that spyc, and said (#2380). The jars are asked
+    /// and ended side by side, so a silent holder's wait is paid once, not
+    /// once a jar.
     pub(super) fn discard_orphans(&self, sockets: Vec<PathBuf>) {
         let place = self.runtime.jar_place.clone();
+        let offered = &self.runtime.orphan_jars.discarding;
+        let jars: Vec<(PathBuf, String)> = sockets
+            .into_iter()
+            .map(|socket| {
+                let name = (offered.iter())
+                    .find(|(s, _)| *s == socket)
+                    .map_or_else(|| jar_name(&socket), |(_, name)| name.clone());
+                (socket, name)
+            })
+            .collect();
         let results = self
             .runtime
             .orphan_discards
             .sender_waking(self.loop_waker(Wake::PaneStart));
         spawn_worker(
             results,
-            move || {
-                sockets
-                    .iter()
-                    .filter_map(|socket| {
-                        crate::pane::jar::orphans::discard(place.clone(), socket)
-                            .err()
-                            .map(|e| failed_discard(socket, &e))
-                    })
-                    .collect()
-            },
-            |panic| vec![format!("the discard stopped: {panic}")],
+            move || end_side_by_side(place, jars),
+            |panic| vec![NotEnded::Failed(format!("the discard stopped: {panic}"))],
         );
     }
 
-    /// Say each discard that failed, once its worker lands. Whether any.
+    /// Say each discard that failed, once its worker lands: the jars a
+    /// running spyc holds, by that spyc, in one clause each, then each
+    /// failure. Whether any.
     pub(crate) fn apply_orphan_discards(&mut self) -> bool {
         let landed = self.runtime.orphan_discards.drain();
-        let failed: Vec<String> = landed.into_iter().flatten().collect();
-        if failed.is_empty() {
+        let landed: Vec<NotEnded> = landed.into_iter().flatten().collect();
+        if landed.is_empty() {
             return false;
         }
-        self.state.flash_error(format!(
-            "jars: {} not ended as asked: {}",
-            failed.len(),
-            failed.join("; ")
-        ));
+        self.state.flash_error(not_ended_text(landed));
         true
     }
 
@@ -569,6 +605,18 @@ fn offered(
         .filter(|o| o.held_by.is_some() || (!held.contains(&o.socket) && ownerless(&o.socket)))
         .collect()
 }
+
+/// `names` in one line: the first [`NAMED_AT_MOST`] of them, and how many
+/// more, so a flash naming several jars stays on a 120-column row.
+pub(super) fn some_of(names: &[String]) -> String {
+    match names.len().checked_sub(NAMED_AT_MOST) {
+        None | Some(0) => names.join(", "),
+        Some(more) => format!("{} and {more} more", names[..NAMED_AT_MOST].join(", ")),
+    }
+}
+
+/// How many jars a flash names before it counts the rest.
+const NAMED_AT_MOST: usize = 2;
 
 /// The jars a session in `saved` saved as no running spyc's names, which a
 /// handover gives to the spyc that takes it. A jar named only by a session
@@ -762,6 +810,93 @@ fn failed_discard(socket: &Path, e: &anyhow::Error) -> String {
         SocketState::Unknown => "can't tell whether it still runs",
     };
     format!("{e:#}; {now}")
+}
+
+/// End each of `jars`, a socket and the name the offer gave it, as
+/// [`not_ended`] does, each on a worker of its own, so a silent holder's wait
+/// is paid once, not once a jar. Why each not ended wasn't, in `jars`' order.
+/// Each worker starts through `spawn_worker`, as the one running this did: a
+/// discard forgets a jar's token, and a handover may start while it waits on
+/// a jar.
+fn end_side_by_side(
+    place: Option<crate::pane::jar::Place>,
+    jars: Vec<(PathBuf, String)>,
+) -> Vec<NotEnded> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    for (i, (socket, name)) in jars.into_iter().enumerate() {
+        let place = place.clone();
+        let stopped = name.clone();
+        spawn_worker(
+            crate::fs::WakingSender::new(tx.clone(), std::sync::Arc::new(|| {})),
+            move || (i, not_ended(place, &socket, &name)),
+            move |_| {
+                let why = format!("{stopped}: the discard stopped");
+                (i, Some(NotEnded::Failed(why)))
+            },
+        );
+    }
+    drop(tx);
+    // Every worker lands once, then drops its sender, which ends the receive.
+    let mut ends: Vec<(usize, Option<NotEnded>)> = rx.iter().collect();
+    ends.sort_by_key(|(i, _)| *i);
+    ends.into_iter().filter_map(|(_, end)| end).collect()
+}
+
+/// End the jar at `socket`, which the offer named `name`, unless a running
+/// spyc whose saved session lists it holds it now (#2380). Why not, if it
+/// wasn't ended.
+fn not_ended(
+    place: Option<crate::pane::jar::Place>,
+    socket: &Path,
+    name: &str,
+) -> Option<NotEnded> {
+    if let Some((pid, answered)) = crate::pane::jar::orphans::held_now(socket) {
+        return Some(NotEnded::Held {
+            name: name.to_owned(),
+            pid,
+            answered,
+        });
+    }
+    crate::pane::jar::orphans::discard(place, socket)
+        .err()
+        .map(|e| NotEnded::Failed(format!("{name}: {}", failed_discard(socket, &e))))
+}
+
+/// What a discard says of the jars it didn't end (`landed`): those a running
+/// spyc holds, named as the offer named them, in one clause for each spyc,
+/// then each failure.
+fn not_ended_text(landed: Vec<NotEnded>) -> String {
+    let count = landed.len();
+    let mut held: BTreeMap<(u32, bool), Vec<String>> = BTreeMap::new();
+    let mut failed = Vec::new();
+    for not in landed {
+        match not {
+            NotEnded::Held {
+                name,
+                pid,
+                answered,
+            } => held.entry((pid, answered)).or_default().push(name),
+            NotEnded::Failed(why) => failed.push(why),
+        }
+    }
+    let said: Vec<String> = (held.into_iter())
+        .map(|((pid, answered), names)| {
+            format!(
+                "{} left running, {}",
+                some_of(&names),
+                holder(pid, answered)
+            )
+        })
+        .chain(failed)
+        .collect();
+    format!("jars: {count} not ended as asked: {}", said.join("; "))
+}
+
+/// A jar the offer didn't name, by its socket's name.
+fn jar_name(socket: &Path) -> String {
+    socket.file_stem().map_or_else(String::new, |stem| {
+        spyc_jar::clean::shown_path(&stem.to_string_lossy(), spyc_jar::clean::NAME_AT_MOST)
+    })
 }
 
 /// A tab to restore around an orphan's jar, as a saved session would have it.
@@ -1099,6 +1234,60 @@ mod tests {
         assert!(
             shown.contains("evil") && shown.contains("alpha"),
             "{shown:?}"
+        );
+    }
+
+    /// A jar held by the silent spyc `pid`, named `name`.
+    fn held(name: &str, pid: u32) -> NotEnded {
+        NotEnded::Held {
+            name: name.into(),
+            pid,
+            answered: false,
+        }
+    }
+
+    /// #2380, the refuter's finding: a discard that leaves two jars to a
+    /// silent spyc names them as the offer did, never by their sockets'
+    /// paths, and says so on one 120-column row, holder and all.
+    #[test]
+    fn a_refusal_names_the_jars_as_the_offer_did_on_one_row() {
+        let pid = u32::MAX;
+        let said = not_ended_text(vec![
+            held("sh (in alpha)", pid),
+            held("claude (in beta)", pid),
+        ]);
+        assert!(
+            said.chars().count() <= 120,
+            "{} chars: {said}",
+            said.chars().count()
+        );
+        assert!(
+            said.contains("sh (in alpha)")
+                && said.contains("claude (in beta)")
+                && said.contains(&format!("held by spyc {pid}, not answering")),
+            "{said}"
+        );
+        assert!(!said.contains('/'), "a jar is named by a path: {said}");
+    }
+
+    /// Past two jars a refusal counts the rest rather than run off its row.
+    #[test]
+    fn a_refusal_of_many_jars_counts_those_it_doesnt_name() {
+        let names = [
+            "sh (in alpha)",
+            "sh (in beta)",
+            "sh (in gamma)",
+            "sh (in delta)",
+        ];
+        let said = not_ended_text(names.iter().map(|n| held(n, 4_000_000_000)).collect());
+        assert!(
+            said.chars().count() <= 120,
+            "{} chars: {said}",
+            said.chars().count()
+        );
+        assert!(
+            said.contains("jars: 4 not ended") && said.contains("and 2 more"),
+            "{said}"
         );
     }
 }

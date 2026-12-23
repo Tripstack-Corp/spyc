@@ -14,7 +14,7 @@ program that asks what the terminal supports gets answers about the pane, not
 the host, so claude's and brew's redraws don't flicker even in a host terminal
 that can't do this itself. The pane doesn't offer image protocols or OSC 52
 clipboard writes. How it answers:
-[ARCHITECTURE.md → "Answering the child's queries"](../../ARCHITECTURE.md#answering-the-childs-queries).
+[docs/architecture/panes.md → "Answering the child's queries"](../architecture/panes.md#answering-the-childs-queries).
 
 - **^\\ / F10** toggle the pane open/closed
 - **F9** open pane with `claude --resume`
@@ -387,10 +387,27 @@ terminal, so the program outlives spyc. After a crash, a panic of spyc's
 or a closed terminal window included, `spyc -r` takes each tab's program
 back, still running, with what it printed meanwhile; a `!` capture that was running is offered back with
 the jars no spyc owns. A closed window or a dropped SSH link ends spyc
-quietly, with no crash report. A tab
-whose jar can't start says why and ends `[not started]`, and `^a R` starts
-it again; a jar that started and then failed before spyc reached it leaves a
-tab that can't be restarted, which `^a x` closes. So does a tab whose jar
+quietly, with no crash report.
+
+A tab whose jar can't start says why and ends `[not started]`. What `^a R`
+does then depends on the program the tab had before:
+
+- **It had none, or spyc saw it end:** `^a R` starts the tab.
+- **It may still run**, as one restored from a tab without a jar can: `^a R`
+  looks for it first. It starts nothing beside it and gives the `kill` that
+  ends it, in a later session too, and it starts the tab once the program has
+  ended.
+- **Nothing names it:** `^a R` never starts the tab, even if the program has
+  ended, and the tab's screen says it can't be restarted. That is a tab
+  restored from a save that names no program, or one whose jar still ran as
+  `spyc -r` began and had gone by the time the new one failed to start.
+
+A live tab can't be restarted either once `^a R` has ended its program and the
+new jar then can't start: it reads `[jar lost]` and says so. The way out of
+both is `^a x`, which closes the tab, then `^a c` with the same command.
+
+A jar that started and then
+failed before spyc reached it leaves a tab that can't be restarted, which `^a x` closes. So does a tab whose jar
 ended its lease and has gone by the time spyc takes it back: it reads
 `[jar lost]`, and nothing names its program any more. A program slow to start (macOS checking a new binary before its
 first run, a loaded machine) is waited for as long as its jar runs: after
@@ -403,14 +420,17 @@ keep (closing the tab keeps them); once they have ended, `^a R` starts the
 tab. It names them only while the program itself still runs: once the
 program has gone, what runs under its process group may be a later
 process's that took its pid, so `^a R` refuses beside it and names no pid. A restart whose jar is lost while it waits to end the program starts
-nothing either and gives the same `kill`, but that tab can't be restarted,
-and says so: ending what still runs doesn't make it startable, `^a x`
-closes it, and a new tab starts the program. Nothing says a tab started or
+nothing either and gives the same `kill`; there too `^a R` starts the tab
+once what still runs has ended. Nothing says a tab started or
 restarted until its program has. `spyc -r` leaves such a tab `[detached]`
 with a note saying its program outlived its jar, or, once the program has
 gone, that what runs under its process group can't be tied to it, without
 saying it ran on; written once, it names no pid, since that pid may be
-another process's by the time it's read. A
+another process's by the time it's read. `^a R` on that tab refuses, naming
+no pid, while anything of the program runs, and starts the tab once it has
+ended, in a later session too. A tab restored from a save that names no
+program spyc can look for, as one taken while the tab was starting, can't be
+restarted: `^a x` closes it. A
 command is shown as the process gives it, so wherever spyc names a
 process, a tab or a program it didn't name itself, a control or invisible
 character in it (a bidi override, a zero-width space) is shown escaped,
@@ -441,8 +461,14 @@ program last showed and how it exited (`[exited N]`), where `^a R` starts it
 again (an ended `!` capture or task comes back as a background task, with its
 output and how it exited), and `d` asks to end only the programs still
 running, naming the ended ones apart; when none still runs, `d` asks whether
-to discard their jars, which again only `Y` does. A tab whose jar `spyc -r` kept for a later restore
-stays in the session, unopened (`:session` info names it and why), so `^d`
+to discard their jars, which again only `Y` does. `Y` checks again before it
+ends anything: a jar another running spyc has saved in its session since the
+pop-up came up, as a `spyc -r` pick does when it keeps a jar for a later
+restore, is left running, and spyc names the spyc that holds it. A `spyc -r` pick of
+a session whose jars were ended this way while its picker was open names
+each program as ended, not by this spyc, as the pop-up named it, and starts
+its tab again. A tab whose jar `spyc -r` kept for a later restore
+stays in the session, unopened (session info, `Space s`, names it and why), so `^d`
 and `:upgrade` hand it on with the rest, and the spyc that takes the session
 takes the jar back as that tab. A jar that
 another running spyc has saved in its session is offered only once spyc has
@@ -476,7 +502,8 @@ the tab says it waits for the program to end, then for its jar to go, for as lon
 `^a x` closes the tab and starts nothing, saying the program was told to end in its jar, which it
 names, and that its end wasn't seen. If the jar's connection closes before the program's end
 is seen, nothing starts and the tab says so; once that jar has gone, the tab reads `[jar lost]`,
-and `^a R` and `:hooks on!` refuse while anything the program left outlives the jar, naming it.
+and `^a R` and `:hooks on!` refuse, naming the jar: nothing names the program there, so that tab
+can't be restarted, and `^a x` closes it.
 Nothing `^a R` asks or `:hooks on!` says of such a tab says its program still runs, nor what a second `^a R` shows, whatever refuses it. If the jar dies once the kill has gone, taking its socket and lock file with it, the restart starts nothing while anything the program left outlives the jar, naming it. So it is when the jar dies before anything was sent, or has gone by the time you answer `^a R`'s question: nothing starts in the place of a program whose end wasn't seen while anything it left still runs. With `[pane] jars = false`, `spyc -r`
 leaves a tab whose jar still runs `[detached]` rather than start it a second time. When a cleaner
 of `$TMPDIR` has removed a running jar's socket file, the jar puts it back within a minute: `^a R`
@@ -514,7 +541,8 @@ one, then fails without ending the agent's connection.
 
 A session saved by this version isn't one spyc 2.4.0 or older restores: going back to 2.4.0
 never starts a program a second time beside the jar that still runs it. `spyc -r` in this
-version still restores a session an older one saved. A tab restored from a session an older spyc
+version still restores a session an older one saved, and says when 2.x can no longer restore it
+(`saved by spyc 2.x: 2.x can no longer restore it`). A tab restored from a session an older spyc
 saved, 2.x's included, isn't checked for anything of its program that still runs: it starts as it
 did then.
 
@@ -586,9 +614,9 @@ match is overlaid with a 1- or 2-letter label.
     yank with a flash hint
 - **`q` / `Esc`** — exit without action
 
-Scroll mode just works: scroll up to a Claude reply, hit `^a u`,
-the URLs in *that* reply get labels (the picker scans exactly the
-visible viewport at the user's scroll position). At the bottom of a
+`^a u` labels the live pane, so leave the `^a v` scrollback with
+`Esc` first. In an agent that scrolls its own full-screen view,
+scroll there and press `^a u`. At the bottom of a
 codex or agy pane it leaves out the agent's input box and footer, and an
 approval dialog on screen, so a draft you're typing gets no labels.
 
@@ -597,10 +625,10 @@ Custom patterns in `.spycrc.toml`:
 ```toml
 [[scan.patterns]]
 name = "jira"
-regex = '[A-Z]+-\\d+'
+regex = '[A-Z]+-\d+'
 url = "https://example.atlassian.net/browse/{}"   # optional
 ```
 
 Without `url`, uppercase falls back to yank+hint. Bad regexes are
-dropped at config load and noted in the debug log; a typo never
+dropped at config load with a warning; a typo never
 prevents spyc from starting.

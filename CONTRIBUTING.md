@@ -136,10 +136,13 @@ In 3.0 these tools came during the remediation (slice A and the handover fault t
 
 Where spyc departs from Google's guide on purpose:
 
-- **A poisoned lock is recovered** (`unwrap_or_else(PoisonError::into_inner)`) where its data stays usable after a panic elsewhere: the pty reader's wake target, the `:s` environment overrides, the pane engine the parser worker rebuilds. The guide forbids reaching inside a poisoned mutex; in a TUI, a poison that turns one panicked worker into a dead terminal is the worse failure.
-- **Two `catch_unwind`s in production**, both for defence in depth, which the guide allows; `[profile.release]` keeps `panic = "unwind"` for them.
+- **A poisoned lock is recovered** (`unwrap_or_else(PoisonError::into_inner)`) where its data stays usable after a panic elsewhere: the pty reader's wake target, the `:setenv` environment overrides, the pane engine the parser worker rebuilds. The guide forbids reaching inside a poisoned mutex; in a TUI, a poison that turns one panicked worker into a dead terminal is the worse failure.
+- **Three `catch_unwind`s in spyc**, all for defence in depth, which the guide allows; `[profile.release]` keeps `panic = "unwind"` for them.
   - Around the pane parser's `process` (`src/pane/mod.rs`). A pane's input is untrusted child output, and a panic in the engine costs that pane a blank grid instead of costing the process.
   - At a worker thread's edge, in `app::landing::spawn_worker`. A worker that panics lands as a stopped task, so its feature isn't left busy for the session, and the panic hook leaves the terminal alone for any panic off the UI thread.
+  - Around the write that gives a session to another spyc (`src/mcp/protocol/control.rs`), so a panic there is judged by the bytes that went.
+
+  `spyc-jar` has its own, around an upgrade's threads and a new image's resume.
 
 ### Action dispatch
 
@@ -254,7 +257,7 @@ project status, update **all** of:
   their overview, so touch its summary when an area changes
 - `ROADMAP.md` — strategy/direction only; file or close a **GitHub Issue** for per-item work
 - `AGENTS.md` — only a new module's index line or a new rule; a feature's detail
-  goes in `FEATURES.md`, and `agents_md_stays_slim` caps the file
+  goes in its `docs/features/` page, and `agents_md_stays_slim` caps the file
 - `docs/KEYBINDINGS.md` — the full keymap reference (mirrors the `?` overlay)
 - `src/ui/help.rs` — the `?` help overlay
 - `docs/assets/presentation.html` — stats and feature lists (if significant)
@@ -272,7 +275,7 @@ all four.
 Moving or splitting a doc? `every_relative_markdown_link_resolves`
 (`src/link_guard.rs`) fails on any relative link or `#anchor` left
 pointing at nothing, and `every_section_reference_resolves` does the same
-for a prose reference to a section (`ARCHITECTURE.md → "MCP server"`,
+for a prose reference to a section (`docs/architecture/mcp.md → "MCP server"`,
 `RELEASE_ENGINEERING.md §8`), as long as the section's name is in quotes.
 
 The other guards on documents: hub links (`every_feature_and_config_page_is_linked_from_its_hub`), `:` commands (`every_command_is_documented_for_users`), default key bindings in `docs/KEYBINDINGS.md` and the `?` overlay (`every_default_binding_is_in_the_keymap_reference`, `every_default_binding_is_in_the_help_overlay`), module docs (`every_module_opens_with_a_module_doc`) and hub size (`hub_pages_stay_overviews`).
@@ -419,7 +422,19 @@ code (`make lint-linux` checks that before a push). `make test` runs on macOS to
 changes Rust code or a Cargo file: the jar's macOS-only paths are tested
 nowhere else in CI. Its check, `Tests macOS (make test)`, reports on every
 PR, as skipped on one that changes no Rust, so it can be required. All jobs must pass before merge. CI pins the toolchain via `rust-toolchain.toml`, so it matches your local
-`make check`.
+`make check`. The Linux tests run as parallel parts of `make test`
+(`make test-shard`), and `make test-shards-check` fails if a test is in none of
+them or in two.
+
+**A PR that changes only documentation gets a short run.** Every `.md` outside
+`src/`, `tests/` and `fuzz/` counts, and all of `docs/` but its Rust files and
+`docs/ABOUT.md`, which is compiled into spyc. CI's `changes` job decides with
+`scripts/docs_only.py`, and anything else in the PR, or anything it can't tell,
+is the full run. The short run is the lint job, the package check, the scripts'
+tests and one part of the Rust tests, `docs`: every test that reads a doc
+(`make test-shard SHARD=docs`). So **a test that reads one of the repo's docs
+goes in `docs` in `scripts/test-shard.sh`**. On Linux every other part fails if
+one of its tests opens a doc, and names the doc.
 
 **The lint job also lints the workflows themselves** (`make lint-workflows`:
 actionlint, plus shellcheck over every `run:` block). Worth knowing why that
@@ -501,7 +516,7 @@ cross-compile and packaging targets (`.deb`, checksums, signing).
 ```
 src/
   app/            — the application layer (MVU): mod.rs is the module
-                    root (App/Runtime/ViewState + Message); ~40 child
+                    root (App/Runtime/ViewState + Message); child
                     modules incl. state/ (the Model), render/,
                     key_dispatch/, pager_handler/, run.rs, effect.rs,
                     command_table.rs
@@ -511,14 +526,15 @@ src/
   fs/             — directory listing, file operations, finder, grep
   state/          — cursor, marks, picks, inventory, history, sessions
   git/            — git facade, 100% in-process gix (no subprocess)
-  agent/          — agent profiles (claude/codex/gemini/agy/zot)
+  agent/          — agent profiles (claude/codex/agy/zot)
   mcp/            — MCP server (PID-scoped socket + stdio proxy)
   config/         — TOML config, DSL parser
   shell/          — shell expansion, command execution
   clipboard.rs    — cross-platform clipboard copy
   proc_cwd.rs     — live "cwd of pid N" lookup for the pane divider
   sysinfo.rs      — RSS / PID / thread-count info for the I overlay
-  main.rs         — terminal setup/teardown
+  terminal.rs     — terminal setup/teardown
+  main.rs         — a shim over `spyc::run()` in lib.rs
 ```
 
 See `AGENTS.md` for the full per-module index.

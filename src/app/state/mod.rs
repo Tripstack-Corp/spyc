@@ -405,8 +405,9 @@ pub struct AppState {
     /// asked (#2037).
     pub session_verdicts: Vec<Option<crate::state::sessions::Judged>>,
     /// The `-r` picker's row picked before its jars answered: restored once
-    /// they do.
-    pub session_pick: Option<usize>,
+    /// they do. With it, once they were asked again after the pick (#2225),
+    /// the jars the picker found there before (`Judged::asked`, #2380).
+    pub session_pick: Option<(usize, Option<std::collections::HashSet<PathBuf>>)>,
     /// The name of a session taken over from another process table that
     /// waits in the picker for its jars (#1848, #2037).
     pub taking_over: Option<String>,
@@ -594,6 +595,13 @@ impl AppState {
                     .map(move |c| (p.id, c.listing.dir.clone()))
             })
             .collect()
+    }
+
+    /// Every live column of every open project, mutably.
+    pub fn every_column_mut(&mut self) -> impl Iterator<Item = &mut Commander> {
+        self.projects
+            .iter_mut()
+            .flat_map(|p| std::iter::once(&mut p.left).chain(p.right.as_mut()))
     }
 
     /// How the status bar writes its state suffix: `:set flags=`, else

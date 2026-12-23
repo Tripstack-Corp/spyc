@@ -114,6 +114,8 @@ pub mod test_dir;
 mod tests;
 #[cfg(test)]
 mod wait_guard_tests;
+#[cfg(test)]
+mod window_ahead_tests;
 
 use std::io::Write;
 use std::path::Path;
@@ -337,12 +339,8 @@ pub struct Adoption {
 
 /// A tab's stand-ins while its jar starts or is taken back: `note` on its
 /// screen, what's typed dropped, open until spyc replaces them. `socket` is a
-/// restored tab's jar, which a session saved meanwhile still records.
-pub fn starting(note: &str, socket: Option<&Path>, size: (u16, u16)) -> Jarred {
-    starting_watched(note, socket, size).0
-}
-
-/// [`starting`], and the [`Watch`] its worker sees it through.
+/// restored tab's jar, which a session saved meanwhile still records. The
+/// [`Watch`] is what its worker sees it through.
 pub fn starting_watched(note: &str, socket: Option<&Path>, size: (u16, u16)) -> (Jarred, Watch) {
     link::stand_in(as_screen(note).as_bytes(), socket, None, size)
 }
@@ -449,6 +447,14 @@ impl Signals {
 
     pub fn send(&self, signal: JarSignal) -> std::io::Result<()> {
         self.0.signal(signal)
+    }
+
+    /// The program's output is wanted no more: it is read and dropped up to
+    /// the exit, once whoever took it has gone.
+    pub(super) fn drop_output(&self) {
+        self.0
+            .untaken
+            .store(true, std::sync::atomic::Ordering::Release);
     }
 
     /// The jar offset just past the last byte this connection handed over.
@@ -693,8 +699,7 @@ pub fn spawn(
     };
     // A test holds the start here, its jar running and unowned.
     crate::pause::at("jar-spawned");
-    let (client, welcome) = match answer(&mut jar, &socket, &token, place.hold, spec.watch.as_ref())
-    {
+    let (client, welcome) = match answer(&mut jar, &socket, &token, spec.watch.as_ref()) {
         Ok(answered) => answered,
         Err(e) => {
             let _ = jar.kill();
@@ -780,18 +785,19 @@ struct Resume {
 
 /// Reach the jar just started as `jar` at `socket` and take its welcome.
 ///
-/// Its socket is waited for, and then its welcome on the one connection
-/// spyc makes, for as long as the jar runs and the tab wants it, however slow
-/// its program is to start: never failed on time alone (#1473). Only reaching
-/// the socket, once it is there, is tried again, within `wait` (its hold):
-/// once a hello is sent, the jar may take that connection as its owner, and
-/// another would be refused for it. After [`START_NOTICE`], `watch`'s tab
-/// says the program hasn't started; the jar's exit ends the wait at once.
+/// Its socket is waited for, then a connection to it is tried until one is
+/// made, and then its welcome is waited for on that one connection, each for
+/// as long as the jar runs and the tab wants it, however slow its program is
+/// to start: never failed on time alone (#1473, #1924). A jar no connection
+/// reaches within its hold ends itself, having started nothing. Only the
+/// connection is tried again: once a hello is sent, the jar may take it as
+/// its owner, and another would be refused for it. After [`START_NOTICE`],
+/// `watch`'s tab says the program hasn't started; the jar's exit ends the
+/// wait at once.
 fn answer(
     jar: &mut spyc_jar::spawn::Child,
     socket: &Path,
     token: &[u8],
-    wait: Duration,
     watch: Option<&Watch>,
 ) -> anyhow::Result<(Client, Msg)> {
     let started = Instant::now();
@@ -818,7 +824,7 @@ fn answer(
         tell();
         std::thread::sleep(ANSWER_TRY);
     }
-    let got = place::connect_while(socket, Role::Owner, wait, token, || {
+    let got = place::connect_asking(socket, Role::Owner, token, || {
         tell();
         // A tab closed meanwhile wants it no longer.
         matches!(jar.try_wait(), Ok(None)) && watch.is_none_or(Watch::wanted)
@@ -893,6 +899,7 @@ fn connect(
         replay_note: fake::Reading::default(),
         met: std::sync::OnceLock::new(),
         handed: std::sync::atomic::AtomicBool::new(false),
+        untaken: std::sync::atomic::AtomicBool::new(false),
         answered: std::sync::atomic::AtomicBool::new(false),
         input: link::Answers::default(),
     });

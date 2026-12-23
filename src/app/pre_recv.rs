@@ -132,13 +132,12 @@ impl App {
         {
             ctx.draw.mark(3);
         }
-        // `J`'s default path landed (woke via `Message::Wake(Wake::JumpDefault)`).
-        if self.apply_jump_defaults() {
-            ctx.draw.mark(3);
-        }
-        // A picker's rows landed: the switcher's closed ones (woke via
-        // `Wake::ClosedRows`) or `W l`'s worktrees (`Wake::WorktreeRows`).
-        if self.apply_closed_rows() | self.apply_worktree_rows() {
+        // An autosave landed (woke via `Wake::Autosave`): nothing to draw.
+        self.apply_autosaves();
+        // `J`'s default path landed (woke via `Message::Wake(Wake::JumpDefault)`),
+        // or a picker's rows: the switcher's closed ones (`Wake::ClosedRows`) or
+        // `W l`'s worktrees (`Wake::WorktreeRows`).
+        if self.apply_jump_defaults() | self.apply_closed_rows() | self.apply_worktree_rows() {
             ctx.draw.mark(3);
         }
         // A make menu's Makefile was read (woke via `Wake::Makefile`).
@@ -570,9 +569,11 @@ mod tests {
         let pre_recv = production_half(include_str!("pre_recv.rs"));
         let drain_phase = body(&pre_recv, "fn drain_landed_work");
         for field in &landings {
-            let drainer = sources
+            // Every function that drains it; the loop's drain phase calls one.
+            // A quit's teardown may drain one too (`end_starts_in_flight`).
+            let drainers: Vec<String> = sources
                 .iter()
-                .find_map(|(_, src)| {
+                .filter_map(|(_, src)| {
                     let at = [".drain()", ".latest()"]
                         .iter()
                         .find_map(|call| src.find(&format!(".{field}{call}")))?;
@@ -583,10 +584,13 @@ mod tests {
                         .collect();
                     Some(name)
                 })
-                .unwrap_or_else(|| panic!("nothing drains `Runtime::{field}`"));
+                .collect();
+            assert!(!drainers.is_empty(), "nothing drains `Runtime::{field}`");
             assert!(
-                drain_phase.contains(&format!("self.{drainer}(")),
-                "`Runtime::{field}` is drained by `{drainer}`, which `drain_landed_work` doesn't call"
+                drainers
+                    .iter()
+                    .any(|d| drain_phase.contains(&format!("self.{d}("))),
+                "`Runtime::{field}` is drained by {drainers:?}, none of which `drain_landed_work` calls"
             );
         }
 
@@ -615,14 +619,16 @@ mod tests {
                 );
             }
             // A worker that may start before `run()` wakes the loop once it runs.
-            for (at, _) in src.match_indices(".sender_waking(") {
-                senders += 1;
-                assert!(
-                    src[at + ".sender_waking(".len()..]
-                        .trim_start()
-                        .starts_with("self.loop_waker("),
-                    "{file}: `.sender_waking(…)` doesn't wake the loop"
-                );
+            for call in [".sender_waking(", ".sender_awaited("] {
+                for (at, _) in src.match_indices(call) {
+                    senders += 1;
+                    assert!(
+                        src[at + call.len()..]
+                            .trim_start()
+                            .starts_with("self.loop_waker("),
+                        "{file}: `{call}…)` doesn't wake the loop"
+                    );
+                }
             }
         }
         assert!(

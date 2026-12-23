@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 pub mod claim;
+mod judged;
 mod manifest;
 #[cfg(test)]
 pub mod mid_read;
@@ -19,10 +20,10 @@ mod program_state;
 mod resume_token;
 mod saved_path;
 mod spared;
+pub use judged::{Around, Judged, Taken};
 pub use manifest::{
-    Around, ClosedProject, Held, Judged, MANIFEST_VERSION, Manifest, ProcessExact, SavedLive,
-    SavedProject, SavedTask, Taken, another_spyc_runs, label_of, parse_manifest,
-    project_list_label,
+    ClosedProject, Held, MANIFEST_VERSION, Manifest, ProcessExact, SavedLive, SavedProject,
+    SavedTask, another_spyc_runs, label_of, parse_manifest, project_list_label,
 };
 pub use named_sockets::jar_sockets_named_in;
 pub use program_state::SavedProgramState;
@@ -161,8 +162,9 @@ pub struct SavedTab {
     /// takes the tab learns it from the one that had it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub live: Option<SavedLive>,
-    /// A tab a copy of a session saved on another machine left unstarted
-    /// (#1848): the host its program may still run on, as spyc names it.
+    /// A tab a copy of a session saved on another machine (#1848), or one
+    /// another spyc here still runs (#1997), left unstarted: the host its
+    /// program may still run on, as spyc names it.
     /// Every later restore of the record leaves the tab unstarted too, saying
     /// so, until `^a R` starts it. Whatever else the field holds still holds
     /// the tab ([`crate::proc_group::table::held_on`]).
@@ -206,6 +208,11 @@ impl SavedTab {
             AgentKind::Other if self.agent_session_id.is_some() => AgentKind::Claude,
             k => k,
         }
+    }
+
+    /// Whether the tab is an agent's: its hint names one, or its record does.
+    pub fn is_an_agents(&self) -> bool {
+        self.agent_hint.is_some() || self.effective_kind() != AgentKind::Other
     }
 }
 
@@ -281,29 +288,33 @@ pub fn sessions_dir() -> Option<PathBuf> {
     crate::state::state_root().map(|r| r.join("sessions"))
 }
 
+/// Save `manifest` in its file, on disk before it returns, so neither a
+/// `SIGKILL` mid-write nor a power cut after it leaves an empty or short
+/// `<id>.json` (#2101): the crash-sufficiency the debounced autosave relies
+/// on, which saves on a worker so spyc's loop waits for no sync.
 #[track_caller]
 pub fn save_session(manifest: &Manifest) -> std::io::Result<()> {
     let Some(dir) = sessions_dir() else {
         return Ok(());
     };
-    // Atomic write (temp + rename) so a SIGKILL mid-write can't leave a
-    // truncated/corrupt `<id>.json` — the crash-sufficiency contract the P3-2
-    // debounced autosave relies on (and a free win for the quit-time save).
-    save_in(&dir, manifest, crate::state::private::write)?;
+    save_session_in(&dir, manifest)
+}
+
+/// [`save_session`] in `dir`, a [`sessions_dir`] a worker was handed.
+#[track_caller]
+pub fn save_session_in(dir: &std::path::Path, manifest: &Manifest) -> std::io::Result<()> {
+    save_in(dir, manifest, crate::state::private::write_synced)?;
     crate::handover_fault::wrote(crate::handover_fault::Wrote::Session);
     Ok(())
 }
 
-/// [`save_session`], on disk before it returns, and an error with nowhere to
-/// save it: a moved project's tabs are found by this file once spyc lets
-/// their jars go (finding 6).
+/// [`save_session`], and an error with nowhere to save it: a moved project's
+/// tabs are found by this file once spyc lets their jars go (finding 6).
 #[track_caller]
 pub fn save_session_durably(manifest: &Manifest) -> std::io::Result<()> {
     let dir = sessions_dir()
         .ok_or_else(|| std::io::Error::other("no state directory to save the session in"))?;
-    save_in(&dir, manifest, crate::state::private::write_synced)?;
-    crate::handover_fault::wrote(crate::handover_fault::Wrote::Session);
-    Ok(())
+    save_session_in(&dir, manifest)
 }
 
 fn save_in(
@@ -319,6 +330,28 @@ fn save_in(
     Ok(())
 }
 
+/// Take the tasks whose jars are `gone` out of the session saved under
+/// `id`, the rest of it as saved: a quit saves before it ends them.
+pub fn forget_tasks(id: u64, gone: &[PathBuf]) -> std::io::Result<()> {
+    let Some(path) = sessions_dir().map(|d| d.join(session_file_name(id))) else {
+        return Ok(());
+    };
+    let text = match crate::state::private::read_to_string(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        text => text?,
+    };
+    let saved = serde_json::from_str(&text).map_err(std::io::Error::other)?;
+    let Some(mut manifest) = parse_manifest(saved) else {
+        return Err(std::io::Error::other("not a session this spyc reads"));
+    };
+    let listed = manifest.tasks.len();
+    manifest.tasks.retain(|t| !gone.contains(&t.jar_socket));
+    if manifest.tasks.len() == listed {
+        return Ok(());
+    }
+    save_session(&manifest)
+}
+
 fn session_file_name(id: u64) -> String {
     format!("{id}.json")
 }
@@ -332,6 +365,15 @@ pub fn remove_session(id: u64) -> std::io::Result<()> {
     crate::state::private::remove(&dir.join(session_file_name(id)))?;
     crate::handover_fault::wrote(crate::handover_fault::Wrote::SessionRemoved);
     Ok(())
+}
+
+/// The version of the file saved under `id`, when it is one spyc 2.x
+/// restores ([`manifest::version_2x_restores`]): a restore that adopts it
+/// saves it as this version, which 2.x skips.
+pub fn saved_for_2x(id: u64) -> Option<u32> {
+    let path = sessions_dir()?.join(session_file_name(id));
+    let text = crate::state::private::read_to_string(&path).ok()?;
+    manifest::version_2x_restores(&serde_json::from_str(&text).ok()?)
 }
 
 /// Whether a restore point is already saved under `id`.

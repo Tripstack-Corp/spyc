@@ -305,10 +305,13 @@ const PAGER_HELP_SECTIONS: &[(&str, &[(&str, &str)])] = &[
                 "Y",
                 "yank visible to clipboard (rendered markdown / current view)",
             ),
-            ("V", "enter visual line mode (j/k extend, y yanks range)"),
+            (
+                "V",
+                "place a cursor; V again selects lines (j/k extend, y yanks)",
+            ),
             (
                 "^v",
-                "enter visual block mode (j/k/h/l extend, y yanks rect)",
+                "place a cursor; ^v again selects a block (h/j/k/l extend, y yanks)",
             ),
             (
                 "p",
@@ -372,8 +375,8 @@ const SCROLLBACK_BLURB: &[&str] = &[
     "and `T` swaps between the two whenever both exist. A transcript",
     "shows the local time a message was written in a column left of it",
     "wherever the minute changes, and a date line wherever the day does.",
-    "Line numbers are on by default here so it reads as scrolled-back,",
-    "not live. The pty keeps running off-screen; Esc snaps back to live.",
+    "Line numbers are off by default here (`l` shows them).",
+    "The pty keeps running off-screen; Esc snaps back to live.",
 ];
 
 /// The dedicated help for the `^a v` scrollback / transcript view. Shown in the
@@ -405,8 +408,6 @@ pub fn build_scrollback_help(theme: &Theme) -> PagerView {
         (
             "Jump / search",
             &[
-                ("gf", "jump to a file path referenced in the output"),
-                ("gF", "jump + open the pager at file:line"),
                 (":N", "jump to line N"),
                 ("/  ?  n  N", "search forward / backward, repeat"),
             ],

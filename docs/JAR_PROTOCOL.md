@@ -129,7 +129,7 @@ stays out of the jar for good.
 | R1 | Spawn with argv, environment, working directory and starting size, in a new session with the PTY as controlling terminal | v1 | The minimum. Spawn options travel as an extensible map. | all |
 | R2 | Report the exit: code or signal, and keep it until a client acknowledges it | v1 | A program that exits while nobody is connected must still be reported. The hold counts from the later of the exit and the owner's going, so a program that ends long after spyc crashed keeps its exit. An acknowledgement is taken from the connection that holds the lease, or, while none holds it, from the owner's connection the exit was sent to as it held the lease (a client that acknowledges and closes can lose its lease on the jar's next write before the jar reads the acknowledgement); the jar decides under one lock, and a new owner taking the lease clears whom the exit went to, so an earlier owner's acknowledgement is refused after. A known limit: an upgrade that lands between a client's acknowledgement and the jar's reading of it, its lease already gone, carries no owner's connection, and the exit then lingers its exit linger. | U2, U3, U10 |
 | R3 | Deliver a signal to the program or its process group: `SIGINT`, `SIGSTOP`, `SIGCONT`, `SIGKILL` | v1 | `^z` sends `SIGSTOP` today, and closing a pane kills its group. | all |
-| R4 | Answer "which process group is in the foreground" (`tcgetpgrp`) and "what are the terminal settings" | v1 | spyc reads `tcgetpgrp` on the PTY master today (`PtyHost::foreground_pgrp`), and only the master's holder can. | U1, U2 |
+| R4 | Answer "which process group is in the foreground" (`tcgetpgrp`). The terminal's settings (echo, canonical mode) are not answered in version 1 | v1 | spyc reads `tcgetpgrp` on the PTY master today (`PtyHost::foreground_pgrp`), and only the master's holder can. | U1, U2 |
 | R5 | Restart a program that exits | never | Policy. spyc spawns a new jar. | — |
 | R6 | Several programs in one jar | never | A jar's life and its program's are the same thing. | — |
 
@@ -164,7 +164,7 @@ in the output.
 
 | | Requirement | Verdict | Why | For |
 |---|---|---|---|---|
-| R14 | Take input as frames of whole keys, written whole and in order. A frame never splits an escape sequence; a bracketed paste is one frame. | v1 | With more than one writer, a split arrow key becomes garbage. Holds even with no keyboard lease. | U7 |
+| R14 | Take input as frames of whole keys, written whole and in order. A frame never splits an escape sequence, except where a sender cuts input too long for one of its frames: a long bracketed paste goes as several, cut at any byte, its end marker included, and sent in order with no other input between them. The sender chooses the length; spyc's is 1 MiB. | v1 | With more than one writer, a split arrow key becomes garbage. Holds even with no keyboard lease. | U7 |
 | R15 | Replies to the program's terminal queries are their own frame type, sent only by the owner, never held up by the keyboard lease | v1 | Programs ask the terminal for the cursor position (DSR), its identity (DA1), colours (OSC 10/11) and keyboard modes; spyc's engine answers (`ReplyWriter`). One answer per question, from the owner, even while someone else types. | U5, U7 |
 | R15a | **A replayed tail never answers anything.** spyc parses replayed events with replies suppressed, and answers only queries that arrive live. | v1 | Replaying a tail makes the engine see old questions again. Answering them now would feed the program stale replies it reads as keystrokes. | U1, U2 |
 | R15b | **Queries asked while no owner is connected go unanswered,** and the jar never answers on spyc's behalf, since it would have to parse to do so | v1 | What a program does with an unanswered query (time out, wait, misbehave) is measured in stage 2, not assumed. | U2, U3 |
@@ -188,7 +188,7 @@ in the output.
 | | Requirement | Verdict | Why | For |
 |---|---|---|---|---|
 | R20 | Roles in the `hello`: **owner**, **keyboard**, **reader** ([below](#who-may-connect)) | the field, the owner and a read-only reader v1; the keyboard later | The role field has to exist from the first byte. A reader that only watches and describes is v1 because `spyc --jars` and an upgrade request already use it (decision D). | U5, U6, U7 |
-| R21 | The owner's lease ends when its connection drops **or** it misses a liveness deadline | v1 | A dead process closes its socket, but a hung or `SIGSTOP`ped spyc doesn't, and neither does a forwarded socket whose far end vanished. An owner that shuts its side of the connection, or closes it, has let go of its lease once the jar has read every whole frame it sent before then. An owner's connection is an ordered stream. Every whole frame the owner sent before it shut its side or closed is acted on as the owner's, in order, before that close takes effect; a partial frame at the end is dropped. A jar that can't write to an owner's connection stops writing to it; that ends neither the lease nor the reading of what the owner sends. An owner that sends nothing and doesn't close loses its lease at the deadline, though a copy of its socket lives on elsewhere (#1602). Input goes with its owner. When an owner's lease ends, the jar gives the program what it will take of that owner's input without waiting, in the order sent, and drops the rest; none of it reaches the program later. | U2, U4 |
+| R21 | The owner's lease ends when its connection drops **or** it misses a liveness deadline | v1 | A dead process closes its socket, but a hung or `SIGSTOP`ped spyc doesn't, and neither does a forwarded socket whose far end vanished. An owner that shuts its side of the connection, or closes it, has let go of its lease once the jar has read every whole frame it sent before then. An owner's connection is an ordered stream. Every whole frame the owner sent before it shut its side or closed is acted on as the owner's, in order, before that close takes effect; a partial frame at the end is dropped. A jar that can't write to an owner's connection stops writing to it; that ends neither the lease nor the reading of what the owner sends. An owner that sends nothing and doesn't close loses its lease at the deadline, though a copy of its socket lives on elsewhere (#1602). Input goes with its owner. When an owner's lease ends, the jar gives the program what it will take of that owner's input without waiting, in the order sent, and drops the rest; none of it reaches the program later, except that a jar may close a bracketed paste whose start the program was given and whose end it wasn't, the rest dropped here or never sent, by writing what is missing of its end (`ESC [ 201 ~`) before any later input. | U2, U4 |
 | R22 | Cut before version 1 shipped: the owner handing its lease to a named successor with a new token (`release`). No spyc sent it; a jar changes owner with the token it has (U13). Its kind, 14, is reserved and never reused. | cut | — | U1 |
 | R23 | Taking over: a connection asks for the owner's lease; the current owner is told and drops to reader | later | Decision D. | U5 |
 | R24 | The keyboard lease: taken by the first input frame when free, kept while input keeps coming, freed after an idle gap the owner sets | later | Decision D. | U7 |
@@ -200,19 +200,19 @@ in the output.
 
 | | Requirement | Verdict | Why | For |
 |---|---|---|---|---|
-| R28 | Tell every connection when the program exits, a gap opens, the keyboard or the owner changes, or a snapshot is stored | v1 | Readers have nothing else to go on. | U5, U6, U7 |
+| R28 | Tell every connection that has asked for a `replay` when the program exits or a gap opens in what it is sent, and the program's own connection when an owner comes or goes | v1 | Readers have nothing else to go on. Version 1 tells no other connection of a change of owner, and none of a stored snapshot. | U5, U6, U7 |
 | R29 | Carry an agent's status (working, blocked, done) to readers | later | Hooks and MCP reach the owner's spyc. A status channel the owner writes and the jar only relays would fix that. | U5, U6 |
 
 ### Discovery and lifetime
 
 | | Requirement | Verdict | Why | For |
 |---|---|---|---|---|
-| R30 | **An instance id** for every spyc, naming its MCP socket (`spyc/<instance>/mcp.sock`). **A jar id** for every jar, naming its socket in one directory per user (`spyc/jars/<jar-id>.sock`), not under the instance that spawned it. Both under `$XDG_RUNTIME_DIR` (`$TMPDIR` on macOS), `0700`, within the 104-byte path limit. | v1 | The MCP socket keyed by PID today is what strands agents on an upgrade. A jar can change owner, even to another spyc instance when its project moves (U13), so its name can't belong to the instance that spawned it. | U1, U2, U13 |
+| R30 | **An instance id** for every spyc, naming its MCP socket (`spyc/<instance>/mcp.sock`). **A jar id** for every jar, naming its socket in one directory per user (`spyc/jars/<jar-id>.sock`), not under the instance that spawned it. Both under `$XDG_RUNTIME_DIR` (`$TMPDIR` on macOS), `0700`, within the 104-byte path limit. | v1 | Built otherwise for the MCP socket: it is still named by pid (`mcp-<pid>.sock`, in the state directory), and an agent's proxy follows its jar to the new one (R30a). The jar's socket is as given here. A jar can change owner, even to another spyc instance when its project moves (U13), so its name can't belong to the instance that spawned it. | U1, U2, U13 |
 | R30a | **The jar records its owner's MCP socket,** and a pane's MCP proxy asks its own jar where to reconnect | v1 | The jar is the one rendezvous that outlives every spyc. A proxy that finds its owner through its jar follows an upgrade, a crash and a project move alike, without being told the new path. It asks as a **lookup**, which needs no token ([threat model](#threat-model)). Built in stage 6 for the MCP proxy and the status hooks: after a project moved, and after a `kill -9` of spyc and `spyc -r`, a Claude tab's spyc tools answered from the new spyc without the agent restarting. | U1, U2, U13 |
 | R31 | A jar describes itself: id, instance, created time, jar version, child PID, overflow mode, linger policy | v1 | `spyc --jars` lists them, and a spyc after a crash finds them. Built in stage 4 as `key`, `value` pairs, so a newer jar adds keys an older spyc can still show; its instance and start time survive an upgrade. | U2, U10 |
 | R32 | A stale socket (its jar gone) is recognized and removed, and a live jar whose socket has gone makes it again | v1 | A crash of the jar itself mustn't leave a path that looks alive. macOS removes what's left untouched in `$TMPDIR` for days, and nothing touches a listening socket's file. Built before the freeze: a jar checks that its path is there, and binds a new socket at it, in a `0700` directory, when it isn't; since #1425 once a minute, and every 2 s while it can't put its socket or lock file back (R32b). | U2 |
 | R32b | **A lock that tells busy from gone:** a jar holds an `fcntl` lock on `<socket>.lock` for its whole life, and a client reads it without connecting: held, the jar runs; free, it is gone; no file, nothing can be told | v1 | macOS refuses a connection to a full backlog as it does one to a socket nothing listens on, so a jar that wasn't accepting (parked for an upgrade, stopped, starved) looked gone, and spyc deleted its socket and its token, which can't be undone. Built: the lock is taken before the socket is bound and crosses every upgrade's `exec` (old image, part 9); nothing a jar starts holds it; a deleted lock file is made again on the socket's check, once a minute, locked before it has its name, so it is never there unlocked; and that check sets the socket's and the lock file's times to now, so a cleaner of `$TMPDIR` never finds them old. A check that can't put the socket or the lock file back (a logout took its directory) is followed by another in 2 s until it can. A jar held after a failed resume checks its files the same way. | U2 |
-| R32a | **A linger policy per pane:** how long the jar keeps its program running with no owner: until an owner returns, for a set time, or not at all | v1 | With decision B, no owner means a crash. Each pane says whether its program should wait for a new spyc or end with the old one. Built in stage 4: at the end of its linger the program gets `SIGHUP`, as from a closed terminal, then `SIGKILL` two seconds later. A jar with a finite linger gives its first owner, and the successor a release names, ten seconds to connect. | U2 |
+| R32a | **A linger policy per pane:** how long the jar keeps its program running with no owner: until an owner returns, for a set time, or not at all | v1 | With decision B, no owner means a crash. Each pane says whether its program should wait for a new spyc or end with the old one. Built in stage 4: at the end of its linger the program gets `SIGHUP`, as from a closed terminal, then `SIGKILL` two seconds later. A jar with a finite linger gives its first owner ten seconds to connect. | U2 |
 
 ### The jar itself
 
@@ -501,7 +501,7 @@ of them puts a byte in the terminal stream:
 | Link | Keep-alive |
 |---|---|
 | A client and a jar, locally or over a forwarded socket | R27's ping and pong. They are protocol frames, so they never reach the program or the screen. |
-| A laptop and the host running `spyc attach`, over SSH | SSH's own: `ServerAliveInterval` on the client, or `ClientAliveInterval` on the server. These are SSH messages, invisible to the terminal, and this is the link most likely to die idle. The attach docs will recommend `ServerAliveInterval 30`. |
+| A laptop and the host running `spyc attach`, over SSH | SSH's own: `ServerAliveInterval` on the client, or `ClientAliveInterval` on the server. These are SSH messages, invisible to the terminal, and this is the link most likely to die idle. The attach docs recommend `ServerAliveInterval 30`. |
 | A browser and the gateway | WebSocket's ping and pong control frames (RFC 6455). |
 
 **Why no keep-alive byte in the terminal stream:**
@@ -559,9 +559,9 @@ is decision D; the field is v1 either way.
 
 | Role | May | Lasts |
 |---|---|---|
-| **Owner** (at most one) | Set the size, store the snapshot and the key/value store, choose the overflow mode and linger policy, answer the program's terminal queries, close the pane, hand the lease on. The agent's MCP connection and hooks reach the owner's spyc. | Until its connection drops or it misses the liveness deadline. |
+| **Owner** (at most one) | Set the size, store the snapshot and the key/value store, choose the overflow mode and linger policy, answer the program's terminal queries, close the pane. The agent's MCP connection and hooks reach the owner's spyc. | Until its connection drops or it misses the liveness deadline. |
 | **Keyboard** (at most one at a time) | Type. | From its first frame until an idle gap. |
-| **Reader** (any number) | Watch: the snapshot and the events after it, then the live stream. | As long as its connection. |
+| **Reader** (as many as an upgrade carries) | Watch: the snapshot and the events after it, then the live stream. | As long as its connection. |
 | **Lookup** (a few at once) | Ask the jar to describe itself, or ping. Needs no token. | One question. At most sixteen connections that have shown no token are open at once, the oldest closed to admit another, and none crosses an upgrade. |
 
 **A version-1 jar has one token for its owner and every reader,** and a reader
@@ -579,8 +579,8 @@ the jar enforces the same rules itself.
 
 The owner's jobs don't move with the keyboard. Every resize sends `SIGWINCH`,
 and Claude Code repaints in full on each, so the size stays with the owner.
-Exactly one spyc answers queries (R15). A reader that falls behind is cut over
-to a fresh snapshot and never slows the program.
+Exactly one spyc answers queries (R15). A reader that falls behind is sent a
+`gap` (R12a) and never slows the program.
 
 ## Threat model
 
@@ -591,7 +591,7 @@ approval prompt. No MCP tool can type into a pane today, so jars would open a
 new path.
 
 **The proposed mitigation is a token per jar.** spyc creates a random token
-when it spawns the jar and hands it over on an inherited pipe, never in argv
+when it spawns the jar and hands it over on the jar's standard input, never in argv
 or the environment, which other processes of the same user can read. The jar
 refuses the owner and keyboard roles without it. spyc keeps the tokens in
 memory and writes them, `0600`, into its state directory (`jar-tokens/`, not
@@ -653,7 +653,8 @@ to upgrade to whatever came after (R33). Nothing else has to stay.
   is given none, exits with status 75 before it binds its socket, reads its
   token or starts the program, whatever else the line says. The flags after it
   are that version's, and so is its standard input. In version 1 that is
-  the token, the socket, the program's directory (empty for the jar's own),
+  the token, which neither begins nor ends with ASCII white space, the
+  socket, an absolute path, the program's directory (empty for the jar's own),
   rows, columns, the hold and the exit linger in milliseconds (each empty
   for none; an exit linger of 2^64 - 1 keeps a capture's exit until an
   owner collects it), the number of the program's arguments and the
@@ -678,6 +679,12 @@ to upgrade to whatever came after (R33). Nothing else has to stay.
   and the pairs a start tells the jar (#2182, #2230), both below. A field
   the jar must understand, or a new flag, names a later version, and a
   starter whose jar exits with 75 may start it again with version 1's.
+  Three rules keep the protocol able to grow: a restriction on what a
+  connection may do comes as a new role or kind, never as a capability,
+  since a jar refuses a role or kind it doesn't know but would go on
+  without a capability it doesn't know; a new kind is laid out so it can
+  grow at its end; and use from another host rides SSH, so the jar has no
+  transport of its own to grow.
 - **The frame:** `len` (u32), `kind` (u8), `flags` (u8), the payload. `len`
   counts `kind`, `flags` and the payload, and is at most 16 MiB. Integers are
   big-endian and text is UTF-8. A path a client sends (`upgrade`'s binary) is
@@ -700,7 +707,11 @@ to upgrade to whatever came after (R33). Nothing else has to stay.
 - **The `hello`,** first on every connection and at most 64 KiB: `version`
   (u16), `role` (u8: owner 1, reader 2, lookup 3, program 4), the token's
   length (u16), the token, then capabilities, which version 1 ignores.
-  `version` is the highest the client speaks.
+  `version` is the highest the client speaks. A client sends a frame whole
+  once it has begun it. A jar may close a connection whose `hello` isn't whole
+  within 5 seconds of the jar taking it, with reason 8 or with none, and one
+  whose later frame isn't whole within 5 seconds of its start, or, from the
+  owner, within the owner's deadline.
 - **The `welcome`'s first field,** the version the connection speaks: the
   lower of the `hello`'s and the jar's. Version 0 is refused.
 - **`refused`:** a reason (u16), then text for people. A client acts on the
@@ -708,7 +719,7 @@ to upgrade to whatever came after (R33). Nothing else has to stay.
 
   | Reason | Meaning |
   |---|---|
-  | 0 | unspecified |
+  | 0 | unspecified: a cause no other reason names. Version 1 gives it to a reader or the program when the jar has as many connections as a handover carries, one place kept for the owner; to a first owner when the jar couldn't start its program's process, and the jar then ends; and to a `detach` the jar had no thread for. A later release may give it for other causes |
   | 1 | wrong token |
   | 2 | the jar has an owner |
   | 3 | no version this jar speaks |
@@ -716,8 +727,8 @@ to upgrade to whatever came after (R33). Nothing else has to stay.
   | 5 | an upgrade can't start or finish now (one is under way, or a step an earlier one gave up on still runs; the program hasn't started, its start holding it for a first owner; the jar has more connections than a handover carries; no safe point was reached, the program hasn't read the input it was sent, or an owner couldn't take its last frames in time; the check didn't finish in time, or the holder didn't answer in time; or the machine couldn't copy or start it now: no thread, process, descriptor, room or memory, a copy a file system that hangs holds past its time, a validator or a holder ended by a signal other than a crash's, a holder that exits 71, a wait for the validator that the system fails, an `exec` the system refuses for now); worth asking again |
   | 6 | the new binary is missing or rejected the handover, its validator's crash (`SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGABRT`, `SIGFPE`, `SIGSYS` or `SIGTRAP`) among them; the jar runs on |
   | 7 | the upgrade failed: after the new binary accepted, its holder's crash among them, or by a fault of the jar's own (written to its record). The jar runs on, or, when the new image took over and couldn't resume, holds its program and serves nothing else |
-  | 8 | invalid: no `hello` first, a value out of range, or a kind a client doesn't send |
-  | 9 | a signal for a program that has ended, with nothing left on its terminal |
+  | 8 | invalid: no `hello` first, or a second one from the owner; a value out of range; a `set_info` of a pair only the jar sets; or a kind a client doesn't send. A `signal` whose number isn't 1 to 6 is never refused with 8: while the program runs it is dropped, with no answer, and once the program has ended it is refused with 9. It is also the answer to more than the jar keeps: a snapshot too big to hand back, or a snapshot or a `set_info` pair that would take all it holds of them past its limit. After the `hello`, to an `input` or a `reply`, an empty one included, it means one thing: the jar already holds more input than its limit that the program hasn't taken. None of that frame is taken, and the client may send it again |
+  | 9 | a signal for a program that has ended, with nothing left on its terminal, or whose number isn't 1 to 6 |
 
 - **`unsupported`** (the kind, u8), the answer to a critical kind a jar
   doesn't know.
@@ -749,8 +760,10 @@ to upgrade to whatever came after (R33). Nothing else has to stay.
   `BINARY` as their `argv[0]`, and `exec`s `resume-handover` with its own
   `argv[0]`, the name its starter gave it, so `ps` shows the jar by that name
   across the upgrade. A named
-  file that isn't a regular file of at most 256 MiB is refused (reason 6), opened without blocking and
-  never read; a copy that fails for want of a descriptor, room or memory, as a
+  file outside the jar's store that isn't a regular file of at most 256 MiB,
+  the jar's user's own and writable by no one else, a link to it followed, is
+  refused (reason 6), opened without blocking and never read; an entry of the
+  store is held to part 1's rule; a copy that fails for want of a descriptor, room or memory, as a
   validator, a holder or the handover's pipe and socketpair the machine can't
   give it now, makes the upgrade busy (reason 5);
   and a copy made for an upgrade that doesn't happen is removed, but for a
@@ -765,11 +778,13 @@ to upgrade to whatever came after (R33). Nothing else has to stay.
     A blob with bytes after its end is refused, so that number is the blob's
     length and is always defined, and only a decoder that reached the end can
     give it with the instance. Later validators may append
-    fields, each after a space; a version-1 jar matches the prefix and the
+    fields, each after a space and in ASCII; a version-1 jar matches the prefix and the
     first two fields and ignores the rest. Anything printed before the proof
     line, or a proof whose fields aren't within the first 4,096 bytes, is a
     refusal (reason 6). The line may run on past 4,096 bytes with fields a
-    later validator adds. Exiting 0 without the line, or with
+    later validator adds, but the jar reads only its first 4,096 bytes, so a
+    validator that waits for a much longer line to be taken runs out of time
+    (reason 5). Exiting 0 without the line, or with
     values that aren't the blob's, is a refusal (reason 6), as is a non-zero
     exit, and a crash: an end by `SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGABRT`,
     `SIGFPE`, `SIGSYS` or `SIGTRAP`. Running out of time is not, a proof line
@@ -903,8 +918,11 @@ Each part of the upgrade is placed by where its code runs (decision L):
 **The old image,** in the first release:
 
 1. **One file, in the store.** A binary `upgrade` names that is already an
-   entry of the jar's own store is used as it is, so one without its execute
-   bits is rejected (reason 6). Anything else is copied in once (into the
+   entry of the jar's own store (`<store>/<entry>/spyc-jar`) is used as it
+   is, so one without its execute bits is rejected (reason 6). It is refused
+   (reason 6), never copied, when its folder or its file is a link or isn't
+   this user's, or when others can write the file. Any other file is copied
+   in once (into the
    store, or into the copies directory for a jar with none; part 8), under a
    unique private name, and written whole: to a temporary name there,
    synced, made `0555`, then renamed into place, whatever the named file's
@@ -924,8 +942,9 @@ Each part of the upgrade is placed by where its code runs (decision L):
 3. **The previous image.** `resume-handover` is given the path of the image
    that `exec`ed it: the file it ran from, a store entry for any jar spyc
    started from the store.
-4. **One deadline for the validator.** Its standard error is read under the
-   same deadline as its exit, and a validator that runs out of time is killed
+4. **One deadline for the validator.** The first 4,096 bytes of its standard
+   error are read, under the same deadline as its exit; one that waits for
+   much more to be taken runs out of time. A validator that runs out of time is killed
    with its whole process group, not only the direct child. Each timer is
    sized by what its expiry costs: the first validation, while the program
    is served, has 30 seconds; the parked one has 5. The new binary's copy
@@ -994,7 +1013,9 @@ starting from it. Whatever descriptors came are held:
 - A new connection may look the jar up. Its `describe` has a `held` field
   saying why, beside `id`, `jar`, `build`, `commit`, `pid`, `program_pid`
   (the leader of the PTY's session, the program), `record` (the path of the
-  jar's record) and `drained`.
+  jar's record) and `drained`. A client takes the program's pid from
+  `program_pid` (`0` when the jar can't tell), not from the lookup's `welcome`,
+  whose pid, head and base are 0 as built.
   Any other role is refused with reason 7, since nothing can attach.
 - The jar ends with its program. Once no connection that crossed is left,
   it ends the program as a closed terminal would (`SIGHUP`, then `SIGKILL`
@@ -1032,7 +1053,10 @@ only for a change no capability can express.
   holds its terminal: on Linux such a process keeps the terminal open, and
   the signal goes to every process group of the program's session that
   holds it. The program's `exited` is sent once it is reaped and its
-  terminal has nothing left to read, without waiting for end-of-file.
+  terminal has nothing left to read, without waiting for end-of-file. A
+  signal's number, in `exited`, in a description's `exit` (`signal N`) and
+  in the record, is the jar host's own: one signal can have another number
+  on another system.
 
 | Kind | Name | Payload |
 |---|---|---|
@@ -1040,8 +1064,8 @@ only for a change no capability can express.
 | 2 | `input` | bytes for the program |
 | 3 | `resize` | rows, columns, pixel width, pixel height (u16 each) |
 | 4 | `ack` | offset (u64) |
-| 5 | `replay` | from (u64) |
-| 6 | `signal` | i32: 1 interrupt, 2 terminate, 3 kill, 4 stop, 5 continue, 6 hang up |
+| 5 | `replay` | from (u64); a connection gets no `output`, `resized`, `gap`, `foreground` or `exited` before its first |
+| 6 | `signal` | i32: 1 interrupt, 2 terminate, 3 kill, 4 stop, 5 continue, 6 hang up (any other: reasons 8 and 9) |
 | 7 | `store_snapshot` | format (u16: 1 binary, 2 VT), offset (u64), rows and columns (u16), the snapshot |
 | 8 | `fetch_snapshot` | none |
 | 9 | `ping` | n (u64) |
@@ -1085,10 +1109,13 @@ its exit code or the signal that ended it and whether that dumped core; a
 jar that ends well removes it; its lines are in "A jar's record" below),
 `exit_linger` (how long an ended program's output and exit wait for an
 owner: `<N> ms`, or `until read` for a capture's), `owner`,
-`owner_pid` (the owner's process, when there is one), `log`, `snapshots`, and
+`owner_pid` (the process at the owner's end of the socket, when there is one;
+over a forwarded socket, the forwarding process), `log`, `snapshots`, and
 `exit` once its program has ended, then every pair its owner set (spyc's `is`,
 `command`, `pane_id`, `label`, `agent`, `project`, `project_home`,
-`owner_mcp` and `owner_spyc`). A jar of #2182's build or later also gives,
+`owner_mcp` and `owner_spyc`, and `terminal`, which an attach client sets as
+it connects and which stays after it goes: `ssh` when `SSH_CONNECTION` is in
+the client's environment, else `local`). A jar of #2182's build or later also gives,
 after `size`, where its program is now and what runs in front of it:
 `program_cwd`, `foreground_pid` (the process group in front),
 `foreground_command` and `foreground_cwd` (that group's leader's command line
@@ -1115,8 +1142,10 @@ pane back reads it rather than take the group in front for their owner
 it until the program next changes its flags.
 
 The keys spyc reads from a description freeze with the grammar of their
-values (review H9): `owner` (`connected`, `none`, or `none for N s`),
-`owner_pid` and `program_pid` (a pid in decimal; `owner_pid` empty with no
+values (review H9): `instance` (the jar's own, 16 lowercase hex digits:
+a spyc that runs in its own jar takes it as its own instance, the one its
+`owner_spyc` names it by, in `src/pane/jar/take.rs`, `in_own_jar`), `owner`
+(`connected`, `none`, or `none for N s`), `owner_pid` and `program_pid` (a pid in decimal; `owner_pid` empty with no
 owner), `pid` (the jar's own, in decimal), `created` (when the jar started,
 in whole seconds since the epoch, in decimal), `exit` (the code in
 decimal, or `signal N`),
@@ -1131,7 +1160,8 @@ are there (a jar that gives all four forgets `owner_spyc` with its owner,
 so spyc takes it at its word), and the pairs spyc sets and reads back as
 set: `is`, `label`, `command`, `agent`, `project`, `project_home`,
 `pane_id`, `terminal`, `owner_mcp` and `owner_spyc` (`PID#INSTANCE@HOST`:
-the owner's pid in decimal, its instance in hex, its host last; or
+the owner's pid in decimal, its instance as 16 lowercase hex digits, its
+host last; or
 `PID@HOST` from a spyc before owner ruling 77), the last two gone with their
 owner. `tests/jar_process/describe.rs` pins them.
 
@@ -1165,7 +1195,10 @@ carries none, or pairs that don't read, holds nothing told; a jar of an
 older build reads past them.
 
 `spyc-jar probe SOCKET` prints `held` while a jar holds the socket's lock
-(R32b), `free` once its jar has gone, and `none` where no jar ever ran. It
+(R32b), `free` when its lock file is there and no jar holds it, as after a jar
+was killed, and `none` where there is no lock to read, which concludes
+nothing: no jar ran, one ended, well or not, and removed it, or a cleaner took
+a live jar's, which puts it back (R32b). It
 asks the lock, never a clock or the socket, so a busy jar reads as one.
 
 ### A jar's record
@@ -1231,17 +1264,18 @@ compiles:
 | `PARKED_AT_MOST` | 15 s | The longest a jar reads nothing and answers nothing, parked for an upgrade: reaching the park (3 s), the flush (1 s), the parked validation (5 s, its output included), the second for that output again (a margin: the jar reads it inside the 5 s), and the holder's answer (5 s). It is their sum in `upgrade.rs`, so a longer step moves it. Frames queue meanwhile and are read after. The `exec` itself is the system's and no clock of the jar's bounds it. After it, the new image reads the blob for as long as the holder's end of the pipe is open, which no clock of the jar's bounds either, then ends the holder with `SIGKILL`, so a holder that ignores `SIGTERM` can't hold it (review finding A6). The exception: a holder that stays alive and sends nothing parks the jar for as long as it does. A stopped one is sent `SIGCONT` and goes on; one the person ends leaves the program held. |
 | `UPGRADE_AT_MOST` | 76 s | The longest a jar's own clocks let it take to answer an upgrade it refuses, and to reach the `exec` of one it carries out: the new binary's copy and first start (30 s), the first validation (30 s) and its output (1 s), while the program is still served, then `PARKED_AT_MOST` (15 s). It doesn't bound what has no clock of the jar's: the `exec` itself, which is the system's; the new image's take-over until it sends `upgraded`, which is the new binary's code (its read of the blob lasts while the holder's end of the pipe is open); and the jar's own work between steps (encoding the blob, starting threads), which takes no wait. A requester waits past it, with a margin for those: spyc waits 10 s more (`UPGRADE_WAIT`), and `spyc-jar upgrade` as long. |
 | `OWNER_DEADLINE` | 10 s | How long a jar goes without hearing from its owner before it ends the owner's lease, unless `--deadline-ms` says otherwise. An owner pings more often. |
-| The start's hold | as the start says | How long a jar holds its program for a first owner (decision M). A starter waits as long for its answer. |
+| The start's hold | as the start says | How long a jar holds its program for a first owner (decision M), and then ends, having started nothing. A starter waits for its answer while the jar runs. |
 
 Every time constant in the jar is classified by what running out costs, and
 every step that parks the jar is part of `PARKED_AT_MOST`, which a test of
-spyc's checks. spyc's waits that end a connection or leave a tab detached
-outlast `PARKED_AT_MOST`: the owner connection's write stall (20 s) and an
-adoption's wait for its welcome (20 s).
-It pings every 2 s, inside `OWNER_DEADLINE`. Its shorter waits end in nothing
-that can't be undone: a restart that finds the tab's last jar still running
-after 2 s fails the start, `[not started]`, and `^a R` tries again; shutdown
-waits 2 s for an exit report, then leaves the jar to end its program alone.
+spyc's checks. spyc's waits that end a connection, leave a tab detached or fail a start
+outlast `PARKED_AT_MOST`: the owner connection's write stall (20 s), an
+adoption's wait for its welcome (20 s), and a restart's wait on a last jar
+that doesn't answer or hasn't gone (20 s, a minute more when its socket has
+gone), which fails the start, `[not started]`, and `^a R` tries again.
+It pings every 2 s, inside `OWNER_DEADLINE`. Shutdown's shorter wait ends in
+nothing that can't be undone: it waits 2 s for an exit report, then leaves the
+jar to end its program alone.
 
 ### Fixtures
 
@@ -1359,8 +1393,9 @@ Open unless marked decided:
   numbers instead would need `unsafe`. That is also why an upgrade's sockets
   are kept alive across the `exec` by a holder process (R33) rather than by
   inheriting them: inherited copies would then have to be closed by number.
-  **Decided: no `unsafe` in the jar.** It depends on `anyhow` and `rustix`,
-  and on macOS `nix`, for `getpeereid` (R26); `aes-gcm` went with R19's seal
+  **Decided: no `unsafe` in the jar.** It depends on `anyhow`, `rustix`,
+  `nix` (a peer's user, R26, among others), `unicode-width` and `signal-hook`,
+  and on macOS `sysinfo`; `aes-gcm` went with R19's seal
   when the holder took the blob (decision K). Decision L's store adds
   none: spyc hashes and names the entries, and the jar never hashes.
 
@@ -1422,7 +1457,7 @@ Open unless marked decided:
   first upgrade has nothing to switch back to. The decision has three parts:
   - **Sort by where the code runs, not by wire or not wire** (the table in
     [Upgrading: where each check runs](#upgrading-where-each-check-runs)).
-    Eight parts run in the old image and so ship in the first release,
+    Nine parts run in the old image and so ship in the first release,
     the store's layout and how the jar writes a copy among them.
   - **spyc keeps a store of jar binaries** by content hash, under its state
     directory, and starts every jar from it (`JAR_PRODUCTION_PLAN.md` →

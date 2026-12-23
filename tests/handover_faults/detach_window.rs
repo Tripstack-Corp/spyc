@@ -476,7 +476,7 @@ fn a_spyc_started_mid_upgrade_offers_none_of_its_jars() {
 }
 
 /// Kill `s`, as a crash ends a spyc, and wait for its end.
-fn crash(s: &mut Spyc) {
+pub fn crash(s: &mut Spyc) {
     let pid = s.pid();
     let p = rustix::process::Pid::from_raw(pid).expect("a pid");
     rustix::process::kill_process(p, rustix::process::Signal::KILL).expect("kill -KILL");
@@ -606,7 +606,7 @@ fn a_ctrl_d_restores_its_own_save_not_a_newer_crashed_one_under_its_name() {
 
 /// What the `-r` picker draws on session `name`'s row just after the
 /// name, squeezed: its status column, `running` or blank, then its age.
-fn picker_status(text: &str, name: &str) -> String {
+pub fn picker_status(text: &str, name: &str) -> String {
     let Some(at) = text.rfind(name).map(|at| at + name.len()) else {
         return String::new();
     };
@@ -620,7 +620,7 @@ fn picker_status(text: &str, name: &str) -> String {
 /// jar, held before that spyc takes anything: the picker marks it
 /// `running`, and picked, it is restored as a copy, whose own saved session
 /// names none of `jars`. The `-r` spyc.
-fn spyc_r_restores_a_copy(world: &World, name: &str, jars: &[PathBuf]) -> Spyc {
+pub fn spyc_r_restores_a_copy(world: &World, name: &str, jars: &[PathBuf]) -> Spyc {
     let home = world.home("hd", 0);
     let d = Spyc::start_with(
         world,
@@ -658,7 +658,7 @@ fn spyc_r_restores_a_copy(world: &World, name: &str, jars: &[PathBuf]) -> Spyc {
 
 /// Every jar in `before` holds the program it held, and `owner` owns
 /// `jars`.
-fn kept_for(world: &World, before: &Before, jars: &[PathBuf], owner: i32) {
+pub fn kept_for(world: &World, before: &Before, jars: &[PathBuf], owner: i32) {
     wait_owned(world, jars, owner);
     for (socket, program) in &before.jars {
         if let Err(why) = program_held(socket, *program) {
@@ -1363,7 +1363,7 @@ fn spyc_r(world: &World, home: &str) -> Spyc {
 
 /// Session `name`'s status and number in the `-r` spyc `d`'s picker once
 /// its jars have answered: a row still `checking` is waited out.
-fn judged_row(d: &Spyc, name: &str) -> (String, u8) {
+pub fn judged_row(d: &Spyc, name: &str) -> (String, u8) {
     let mut number = None;
     eventually(
         &format!("the -r picker lists {name}, its jars asked"),
@@ -1665,7 +1665,7 @@ fn a_detach_saves_its_session_without_the_moved_jars_as_it_lets_them_go() {
 pub struct Stopped(Vec<i32>);
 
 impl Stopped {
-    fn pids(pids: Vec<i32>) -> Self {
+    pub fn pids(pids: Vec<i32>) -> Self {
         for &p in &pids {
             signal(p, rustix::process::Signal::STOP);
         }
@@ -2164,7 +2164,6 @@ fn a_dead_jars_tab_is_kept(lock_gone: bool) {
         .into_iter()
         .filter(|m| m.name == name)
         .collect();
-    let said = squeezed(&d.text());
     assert!(
         kept.len() == 1 && kept[0].held == TABS,
         "spyc -r of {name}, the jar of its first tab dead{}, left the session's file with \
@@ -2194,10 +2193,10 @@ fn a_dead_jars_tab_is_kept(lock_gone: bool) {
             "spyc -r took or started again {}, a jar that didn't answer: {its:?}",
             jars[0].display()
         );
-        assert!(
-            said.contains("leftaloneandkeptsavedforalaterrestore"),
-            "spyc -r doesn't say the tab whose jar didn't answer is kept for a later restore; {}",
-            d.tail()
+        eventually(
+            "spyc -r says the tab whose jar didn't answer is kept for a later restore",
+            || squeezed(&d.text()).contains("leftaloneandkeptsavedforalaterrestore"),
+            || d.tail(),
         );
     }
 }

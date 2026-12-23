@@ -82,6 +82,50 @@ impl AgentProfile for ClaudeProfile {
             },
         }
     }
+    /// `-p` and `--print` answer once, `--cloud` and `--environment` start a
+    /// cloud session. The options claude's usage shows as `<x...>` take
+    /// every word up to the next option; one it shows as `[x]` (`--debug`)
+    /// isn't listed, so a word after it holds the tab, but for `--resume`,
+    /// whose id a fresh start drops; an id with a blank in it holds it too.
+    fn gives_a_prompt(&self, cmd: &str) -> bool {
+        use super::codex_command::{Takes, gives_a_prompt};
+        gives_a_prompt(cmd, |option| match option {
+            "-p" | "--print" | "--cloud" | "--environment" => Some(Takes::OneShot),
+            "--add-dir" | "--allowedTools" | "--allowed-tools" | "--disallowedTools"
+            | "--disallowed-tools" | "--betas" | "--file" | "--mcp-config" | "--tools"
+            | "--channels" => Some(Takes::Values),
+            "--resume" | "-r" => Some(Takes::Conversation),
+            "--model"
+            | "--fallback-model"
+            | "--session-id"
+            | "--permission-mode"
+            | "--permission-prompt-tool"
+            | "--settings"
+            | "--setting-sources"
+            | "--system-prompt"
+            | "--system-prompt-file"
+            | "--append-system-prompt"
+            | "--append-system-prompt-file"
+            | "--output-format"
+            | "--input-format"
+            | "--agent"
+            | "--agents"
+            | "--plugin-dir"
+            | "--plugin-url"
+            | "--max-turns"
+            | "--max-budget-usd"
+            | "--json-schema"
+            | "--effort"
+            | "-n"
+            | "--name"
+            | "--debug-file"
+            | "--autocompact"
+            | "--system-prompt-snapshot"
+            | "--permission-prompts"
+            | "--remote-control-session-name-prefix" => Some(Takes::Value),
+            _ => None,
+        })
+    }
     fn fork_mode(&self) -> ForkMode {
         ForkMode::Branch(|cmd, sid| Ok(resume::claude_fork_command(cmd, sid)))
     }

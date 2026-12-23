@@ -13,6 +13,7 @@ use rustix::io::Errno;
 use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
 
 use super::PtyHost;
+use super::reap::Program;
 use super::stray_tests::spec;
 
 /// What `pid`, a child of this process, is now.
@@ -105,24 +106,63 @@ impl Child for Held {
     }
 }
 
-#[test]
-fn a_dropped_host_returns_while_its_programs_wait_still_blocks() {
+/// A host running `cat`, whose exit is [`Held`]'s: what the test lets it go
+/// with, and `cat` to reap.
+fn host_whose_exit_is_held(steps: mpsc::Sender<Step>) -> (PtyHost, mpsc::Sender<()>, Program) {
     let mut host = PtyHost::spawn(super::PtySpec {
         command: "cat",
         ..spec()
     })
     .expect("start cat on a PTY");
     let pid = host.process_id().expect("cat's pid");
-    let (steps_tx, steps) = mpsc::channel();
     let (release, held) = mpsc::channel();
-    let mut cat = std::mem::replace(
-        &mut host.child,
-        Box::new(Held {
-            pid,
-            steps: steps_tx.clone(),
-            release: Mutex::new(held),
-        }),
+    let held = Held {
+        pid,
+        steps,
+        release: Mutex::new(held),
+    };
+    let cat = std::mem::replace(&mut host.child, Box::new(held));
+    (host, release, cat)
+}
+
+/// A quit ends a task so: a program the kill doesn't end, as one in an
+/// uninterruptible call, is left without an exit, and the host's drop has a
+/// thread wait for it.
+#[test]
+fn a_program_the_kill_doesnt_end_is_left_to_the_hosts_drop() {
+    let (steps_tx, steps) = mpsc::channel();
+    let (mut host, release, mut cat) = host_whose_exit_is_held(steps_tx.clone());
+    let quits = thread::spawn(move || {
+        host.shutdown_or_leave(Duration::ZERO, || {});
+        assert!(!host.closed, "it was told as ended");
+        assert!(host.exit_status.is_none(), "an exit was made up");
+        drop(host);
+        let _ = steps_tx.send(Step::Dropped);
+        thread::current().id()
+    });
+    let mut seen = Vec::new();
+    crate::patience::until(
+        "the host to be ended and dropped, its program's wait held",
+        Duration::from_millis(10),
+        || {
+            seen.extend(steps.try_iter());
+            seen.contains(&Step::Dropped)
+        },
     );
+    let quit = quits.join().expect("the thread that ends the host");
+    assert!(
+        !seen.contains(&Step::WaitEntered(quit)),
+        "ending the host waits for its program for ever: {seen:?}"
+    );
+    release.send(()).expect("release the program's wait");
+    let _ = cat.kill();
+    cat.wait().expect("reap cat");
+}
+
+#[test]
+fn a_dropped_host_returns_while_its_programs_wait_still_blocks() {
+    let (steps_tx, steps) = mpsc::channel();
+    let (host, release, mut cat) = host_whose_exit_is_held(steps_tx.clone());
     let dropper = thread::Builder::new()
         .name("drops-the-host".into())
         .spawn(move || {

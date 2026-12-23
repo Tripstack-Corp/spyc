@@ -533,11 +533,11 @@ impl App {
     }
 
     /// Exit teardown: remove the MCP context file, then SIGTERM-grace every
-    /// pane child tree before `App` is dropped (the per-Pane `Drop` is a
-    /// SIGKILL safety net; going through `shutdown` first gives well-behaved
-    /// children — `vite`, `npm run dev`, anything that catches SIGTERM —
-    /// 250ms to flush before we escalate, so quitting with a dev server in a
-    /// pane doesn't orphan its process tree).
+    /// pane child tree, and every task's and capture's, before `App` is
+    /// dropped (the per-Pane `Drop` is a SIGKILL safety net; going through
+    /// `shutdown` first gives well-behaved children — `vite`, `npm run dev`,
+    /// anything that catches SIGTERM — 250ms to flush before we escalate, so
+    /// quitting with a dev server in a pane doesn't orphan its process tree).
     ///
     /// Stays **synchronous** (unlike the interactive `^a x` close, which
     /// off-threads via `Pane::shutdown_detached`): the process is about to
@@ -569,17 +569,16 @@ impl App {
         };
         for (_, tabs) in ending {
             for entry in tabs.tabs_mut() {
-                let label = entry.info.shown_label();
-                let pid = entry.pane.process_id();
-                entry
-                    .pane
-                    .shutdown_reporting(Duration::from_millis(250), || match pid {
-                        Some(p) => eprintln!("spyc: waiting for {label} (pid {p}) to exit…"),
-                        None => eprintln!("spyc: waiting for {label} to exit…"),
-                    });
+                end_at_quit(&entry.info.shown_label(), &mut entry.pane.host);
             }
         }
         if ends_jars {
+            // Ruling 93: each task's and capture's program is ended as a tab's
+            // is, and one still starting once it lands. Before the queues are
+            // sent, which closes each jar's connection: a kill asked for
+            // later, by a host's drop, would reach no jar.
+            self.end_starts_in_flight();
+            self.end_tasks_at_quit();
             self.send_each_jar_its_queue(&mut std::io::stderr());
         }
         // Released jars no quit let go: a loop that ended another way. With
@@ -948,6 +947,25 @@ impl App {
         self.view.last_term_title = Some(title.clone());
         Some(Effect::SetTerminalTitle { title })
     }
+}
+
+/// End `host`'s program, `what` on the terminal, as a quit ends each tab's:
+/// asked to end, given a moment to, then killed. A task's and a capture's
+/// goes the same way (`capture_starts::at_quit`).
+pub(super) fn end_at_quit(what: &str, host: &mut crate::pane::pty_host::PtyHost) {
+    let waits = says_it_waits(what, host);
+    host.shutdown_reporting(Duration::from_millis(250), waits);
+}
+
+/// Says on the terminal that a quit waits for `host`'s program, `what`.
+pub(super) fn says_it_waits(
+    what: &str,
+    host: &crate::pane::pty_host::PtyHost,
+) -> impl FnOnce() + use<> {
+    let what = host
+        .process_id()
+        .map_or_else(|| what.to_string(), |pid| format!("{what} (pid {pid})"));
+    move || eprintln!("spyc: waiting for {what} to exit…")
 }
 
 /// Close `host`'s jar connection once what spyc queued for it is written, or

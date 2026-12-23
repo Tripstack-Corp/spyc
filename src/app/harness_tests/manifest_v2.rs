@@ -480,7 +480,12 @@ fn a_two_project_manifest_restores_every_project() {
             app.as_project(theirs, |app| app.view.project().context_path.exists()),
             "its agents have a context file to read"
         );
-        assert_eq!(app.flash_text(), Some("session restored: 2 projects"));
+        assert_eq!(
+            app.flash_text(),
+            Some(
+                "restored TWO_PROJECTS (2 projects), saved by spyc 2.x: 2.x can no longer restore it"
+            )
+        );
     });
 }
 
@@ -569,6 +574,8 @@ fn a_manifest_with_a_gone_project_restores_the_rest_as_a_copy() {
             flash.contains("as a copy") && flash.contains("vanished"),
             "{flash}"
         );
+        // A copy leaves 2.x's file for 2.x, so it says nothing of 2.x.
+        assert!(!flash.contains("2.x"), "{flash}");
         app.save_session();
         assert_eq!(
             std::fs::read(state_root.join("sessions/504.json")).unwrap(),
@@ -718,7 +725,9 @@ fn a_restored_projects_config_error_is_named() {
         homed_at(&app, &other);
         let flash = app.flash_text().unwrap_or_default().to_owned();
         assert!(
-            flash.starts_with("session restored: 2 projects; other: config: skipped"),
+            flash.starts_with(
+                "restored BAD_RC (2 projects), saved by spyc 2.x: 2.x can no longer restore it; other: config: skipped"
+            ),
             "{flash}"
         );
     });
@@ -1427,6 +1436,90 @@ fn a_fresh_tab_drops_the_resume_its_command_saved() {
     });
 }
 
+/// #2009: the same for a claude tab whose command joins the conversation to its
+/// flag. Its copy would put a second agent in the running one's conversation.
+#[test]
+fn a_copy_of_a_claude_tab_written_with_resume_equals_resumes_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state_root = tmp.path().join("state");
+    crate::state::with_state_root(&state_root, || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let claude = fake_agent(&dir, "claude").display().to_string();
+        let live = std::os::unix::process::parent_id();
+        let resuming = json!({
+            "command": format!("{claude} --resume={UUID} --verbose"), "label": "resuming",
+            "cwd": dir, "agent_kind": "claude", "agent_session_id": UUID
+        });
+        let mut saved = manifest(
+            805,
+            "SAVED_RESUME_EQUALS",
+            1_700_000_100,
+            P1,
+            vec![project(P1, &crate_root(), &crate_root(), vec![resuming])],
+        );
+        saved["pid"] = json!(live);
+        saved["process_started"] = json!(started_at(live));
+        write_v1_decoy(&state_root);
+        write_manifest(&state_root, 805, &saved);
+        let mut app = App::test_app(dir.clone());
+        picker_lines(&mut app);
+        press(&mut app, KeyCode::Char('1'));
+
+        assert_eq!(agent_argv(&dir, "claude"), ["--verbose"]);
+    });
+}
+
+/// A quoted argument comes back from a save and `spyc -r` as its user wrote it,
+/// whatever it holds: `-c` and `-r` inside one are its text, not claude's flags.
+#[test]
+fn quoted_arguments_come_back_from_a_save_and_a_restore_as_given() {
+    let given = [
+        ["--allowedTools", "Bash(git commit -c *)"],
+        ["--allowedTools", "Bash(python -c *)"],
+        ["--disallowedTools", "Bash(rm -r *)"],
+        [
+            "--settings",
+            r#"{"permissions":{"deny":["Bash(rm -r *)"],"allow":["Bash(sh -c ls)"]}}"#,
+        ],
+    ];
+    let tmp = tempfile::tempdir().unwrap();
+    in_temp_home(tmp.path(), |state_root| {
+        let root = std::fs::canonicalize(tmp.path()).unwrap();
+        let dirs: Vec<PathBuf> = (0..given.len())
+            .map(|i| root.join(format!("tab{i}")))
+            .collect();
+        let started =
+            || -> Vec<Vec<String>> { dirs.iter().map(|dir| agent_argv(dir, "claude")).collect() };
+        {
+            let mut app = App::test_app(crate_root());
+            app.state.session_id = Some(806);
+            app.state.active_project_mut().home = Some(crate_root());
+            for (dir, [option, value]) in dirs.iter().zip(given) {
+                let claude = fake_agent(dir, "claude").display().to_string();
+                let quote = if value.contains('"') { '\'' } else { '"' };
+                let written = format!("{claude} {option} {quote}{value}{quote}");
+                assert!(app.open_pane_tab_in(&written, dir));
+            }
+            assert_eq!(started(), given, "premise: each tab starts as written");
+            app.save_session();
+        }
+        // The spyc that saved it has gone, so the restore is no copy.
+        let mut saved = read_manifest(state_root, 806);
+        saved["pid"] = json!(dead_pid());
+        write_manifest(state_root, 806, &saved);
+        for dir in &dirs {
+            std::fs::remove_file(dir.join("claude.argv")).unwrap();
+        }
+
+        let mut app = App::test_app(crate_root());
+        app.state.session_id = Some(9001);
+        picker_lines(&mut app);
+        press(&mut app, KeyCode::Char('1'));
+        assert_eq!(app.state.session_id, Some(806), "{:?}", app.flash_text());
+        assert_eq!(started(), given);
+    });
+}
+
 /// **`-r` restores a project whose `.spycrc.toml` can't load** (#827) on the
 /// user's own settings, not the built-in defaults.
 #[test]
@@ -1465,5 +1558,97 @@ fn a_restored_project_with_a_broken_repo_rc_keeps_the_users_own_settings() {
             app.state.active_project().config.pager.tab_width
         });
         assert_eq!(tab_width, 2, "the user's own setting");
+    });
+}
+
+/// Owner ruling 92: a restore that adopts a session spyc 2.x saved, whose
+/// file the next save rewrites as this version, says so once, since 2.x can't
+/// restore the file after that. A restore of the rewritten file says nothing
+/// more of 2.x.
+#[test]
+fn restoring_a_session_2_x_saved_says_2_x_can_no_longer_restore_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    in_temp_home(tmp.path(), |state_root| {
+        let other = std::fs::canonicalize(tmp.path()).unwrap().join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        write_manifest(
+            state_root,
+            505,
+            &manifest(
+                505,
+                "OLD_SAVE",
+                1_700_000_100,
+                P1,
+                vec![project(
+                    P1,
+                    &crate_root(),
+                    &crate_root(),
+                    vec![tab("mine", &other)],
+                )],
+            ),
+        );
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        app.state.session_id = Some(9001);
+        picker_lines(&mut app);
+        press(&mut app, KeyCode::Char('1'));
+
+        assert_eq!(
+            app.state.session_id,
+            Some(505),
+            "the restore adopts the file"
+        );
+        assert_eq!(
+            app.flash_text(),
+            Some("restored OLD_SAVE, saved by spyc 2.x: 2.x can no longer restore it")
+        );
+        app.save_session();
+        let saved = read_manifest(state_root, 505);
+        assert!(
+            !read_by_2_4_0(&saved),
+            "the message is true: 2.4.0 now skips the file, version {}",
+            saved["version"]
+        );
+
+        let mut again = App::test_app(tmp.path().to_path_buf());
+        again.state.session_id = Some(9002);
+        picker_lines(&mut again);
+        press(&mut again, KeyCode::Char('1'));
+        assert_eq!(again.state.session_id, Some(505));
+        let flash = again.flash_text().unwrap_or_default().to_owned();
+        assert!(!flash.contains("2.x"), "said only once: {flash}");
+    });
+}
+
+/// A session spyc 2.2 or older saved, before files had a version, is one 2.x
+/// restores too, and a restore that adopts it says the same.
+#[test]
+fn restoring_a_version_1_session_says_2_x_can_no_longer_restore_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    in_temp_home(tmp.path(), |state_root| {
+        write_manifest(
+            state_root,
+            506,
+            &json!({
+                "id": 506, "name": "OLDER_SAVE", "saved_at": "", "epoch_secs": 1_700_000_000,
+                "cwd": crate_root(), "project_home": crate_root(),
+                "tabs": [tab("kept", &crate_root())], "active_tab": 0,
+                "pane_height_pct": 40, "pane_focused": false
+            }),
+        );
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        picker_lines(&mut app);
+        press(&mut app, KeyCode::Char('1'));
+
+        assert_eq!(
+            app.state.session_id,
+            Some(506),
+            "the restore adopts the file"
+        );
+        assert_eq!(
+            app.flash_text(),
+            Some("restored OLDER_SAVE, saved by spyc 2.2 or older: 2.x can no longer restore it")
+        );
+        app.save_session();
+        assert!(!read_by_2_4_0(&read_manifest(state_root, 506)));
     });
 }

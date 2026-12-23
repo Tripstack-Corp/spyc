@@ -1416,7 +1416,7 @@ mod foreground_exec_tests {
                 pixel_height: 0,
             })
             .unwrap();
-        let mut cmd = portable_pty::CommandBuilder::new(std::env::current_exe().unwrap());
+        let mut cmd = crate::fork_lock::pty_command(std::env::current_exe().unwrap());
         cmd.args([
             "--exact",
             "app::proc::foreground_exec_tests::a_foreground_shell_on_its_own_terminal",

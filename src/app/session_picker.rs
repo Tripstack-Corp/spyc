@@ -7,7 +7,11 @@
 //! a worker of its own, the row says `checking` until its answers land, and
 //! a pick made meanwhile waits for them, the picker drawn throughout (#2037).
 //! A jar that doesn't answer is asked again for as long as a live jar can be
-//! silent (#2225), the row still `checking`.
+//! silent (#2225), the row still `checking`. A pick of a row whose answers
+//! held the session back, a spyc taking it or owning a jar of it, asks its
+//! jars again before it restores anything: that spyc may have died since the
+//! picker opened (#2225). A record saved again since the picker read it, by a
+//! spyc that has gone, is read and its jars asked afresh (#1882).
 
 use super::landing::spawn_worker;
 use super::{App, Effect, Wake};
@@ -116,6 +120,13 @@ pub(super) fn row_status(judged: Option<&Judged>) -> &'static str {
     }
 }
 
+/// Whether `judged` holds its session back from a restore that takes its
+/// jars: another spyc has it, or owns a jar of it. A pick acts on that only
+/// once its jars were asked after the pick (#2225).
+fn holds_back(judged: &Judged) -> bool {
+    judged.taken.is_some() || !judged.held.is_empty()
+}
+
 /// The `-r` picker's lines: `[n] new session`, then a row per session.
 pub(super) fn picker_lines(manifests: &[Manifest], judged: &[Option<Judged>]) -> Vec<String> {
     // A session saved elsewhere is marked as that, never as running (#1848).
@@ -164,6 +175,8 @@ impl App {
     /// [`Self::judge_sessions`] for the rows `manifests`, among `all` the
     /// saved sessions.
     fn judge_rows(&mut self, manifests: &[Manifest], all: &[Manifest]) -> Vec<Option<Judged>> {
+        // A test holds the picker here, its sessions read (#1882).
+        crate::pause::at("restore.asking");
         self.runtime.sessions_judged.generation += 1;
         let generation = self.runtime.sessions_judged.generation;
         let sessions = crate::pane::jar::place::this_users_sessions();
@@ -178,36 +191,72 @@ impl App {
                 continue;
             }
             judged.push(None);
-            let results = self
-                .runtime
-                .sessions_judged
-                .landed
-                .sender_waking(self.loop_waker(Wake::SessionsJudged));
-            // A worker that stopped asked nothing: every jar is unanswered.
-            let stopped = Judged {
-                unanswered: manifest
-                    .jar_sockets()
-                    .map(std::path::Path::to_path_buf)
-                    .collect(),
-                ..Judged::default()
-            };
-            let (manifest, sessions, own) = (manifest.clone(), sessions.clone(), own.clone());
-            let (saved, all) = (saved.clone(), std::sync::Arc::clone(&all));
-            spawn_worker(
-                results,
-                move || {
-                    let around = Around {
-                        sessions: &sessions,
-                        own: own.as_deref(),
-                        saved: saved.as_deref(),
-                        all: &all,
-                    };
-                    (generation, row, manifest.judge_asking_again(around))
-                },
-                move |_| (generation, row, stopped),
+            let place = (sessions.clone(), own.clone(), saved.clone());
+            self.ask_off_loop(
+                (generation, row),
+                manifest,
+                place,
+                std::sync::Arc::clone(&all),
             );
         }
         judged
+    }
+
+    /// Ask `manifest`'s jars on a worker, `place` saying where its session
+    /// jars, this spyc's own and the saved sessions are, among `all` the
+    /// saved sessions; what they say lands tagged `(generation, row)`.
+    fn ask_off_loop(
+        &self,
+        (generation, row): (u64, usize),
+        manifest: &Manifest,
+        (sessions, own, saved): (
+            std::path::PathBuf,
+            Option<std::path::PathBuf>,
+            Option<std::path::PathBuf>,
+        ),
+        all: std::sync::Arc<Vec<Manifest>>,
+    ) {
+        let results = self
+            .runtime
+            .sessions_judged
+            .landed
+            .sender_waking(self.loop_waker(Wake::SessionsJudged));
+        let (manifest, stopped) = (manifest.clone(), manifest.clone());
+        spawn_worker(
+            results,
+            move || {
+                let around = Around {
+                    sessions: &sessions,
+                    own: own.as_deref(),
+                    saved: saved.as_deref(),
+                    all: &all,
+                };
+                (generation, row, manifest.judge_asking_again(around))
+            },
+            // A worker that stopped asked nothing.
+            move |_| (generation, row, Judged::none_asked(&stopped)),
+        );
+    }
+
+    /// Judge `manifest`, the current picker's row `row`, again: what it is
+    /// now when no jar needs asking, else `None` and its jars asked off the
+    /// loop, the row `checking` until they answer.
+    fn ask_again(&mut self, row: usize, manifest: &Manifest) -> Option<Judged> {
+        let sessions = crate::pane::jar::place::this_users_sessions();
+        let own = crate::pane::jar::session::own_session();
+        let now = manifest.judged_without_asking(&sessions, own.as_deref());
+        if let Some(slot) = self.state.session_verdicts.get_mut(row) {
+            slot.clone_from(&now);
+        }
+        if now.is_some() {
+            return now;
+        }
+        self.redraw_session_picker();
+        let saved = crate::state::sessions::sessions_dir();
+        let all = std::sync::Arc::new(crate::state::sessions::load_manifests());
+        let generation = self.runtime.sessions_judged.generation;
+        self.ask_off_loop((generation, row), manifest, (sessions, own, saved), all);
+        None
     }
 
     /// Take in what the current picker's sessions' jars said: each row
@@ -231,7 +280,7 @@ impl App {
             return (false, Vec::new());
         }
         self.redraw_session_picker();
-        let effects = match self.state.session_pick {
+        let effects = match self.state.session_pick.as_ref().map(|(row, _)| *row) {
             Some(row)
                 if self
                     .state
@@ -273,11 +322,23 @@ impl App {
 
     /// Restore the session on the picker's row `row` once its jars have
     /// answered; until then the pick waits, said in a flash, and the picker
-    /// stays. `None` when there is no such row.
+    /// stays. Answers that held the session back, given before the pick, are
+    /// asked for again (#2225), and the restore looks again at the jars they
+    /// found there too, to name the program of one gone by the pick as ended
+    /// (#2380). `None` when there is no such row.
     pub(super) fn pick_session(&mut self, row: usize) -> Option<Vec<Effect>> {
         let session = self.state.pending_sessions.as_ref()?.get(row)?.clone();
-        let Some(judged) = self.state.session_verdicts.get(row).cloned().flatten() else {
-            self.state.session_pick = Some(row);
+        let mut asked_first = match self.state.session_pick.take() {
+            Some((picked, first)) if picked == row => first,
+            _ => None,
+        };
+        let mut verdict = self.state.session_verdicts.get(row).cloned().flatten();
+        if asked_first.is_none() && verdict.as_ref().is_some_and(holds_back) {
+            asked_first = verdict.as_ref().map(|first| first.asked(&session));
+            verdict = self.ask_again(row, &session);
+        }
+        let Some(judged) = verdict else {
+            self.state.session_pick = Some((row, asked_first));
             let name = spyc_jar::clean::shown(&session.name, ROW_NAME_COLS);
             self.state
                 .flash_info(format!("checking {name}'s jars before restoring it…"));
@@ -294,7 +355,7 @@ impl App {
         if session.saved_where().is_some() {
             return Some(self.restore_or_ask(session));
         }
-        Some(self.restore_session_judged(&session, &judged))
+        Some(self.restore_session_judged(&session, &judged, &asked_first.unwrap_or_default()))
     }
 
     /// Restore `manifest`, a session a person took over from another process
@@ -303,14 +364,36 @@ impl App {
     /// waits in the picker, its one row, as a pick does: a modal pager, so no
     /// tab is opened meanwhile that its restore would end.
     pub(super) fn restore_taken_over(&mut self, manifest: Manifest) -> Vec<Effect> {
-        let all = crate::state::sessions::load_manifests();
-        let judged = self.judge_rows(std::slice::from_ref(&manifest), &all);
         let name = spyc_jar::clean::shown(&manifest.name, ROW_NAME_COLS);
-        let title =
-            format!("taking over {name}: checking its jars, then restoring it — q drops it");
-        self.open_session_picker(&title, vec![manifest], judged);
+        self.show_the_one_to_restore(&format!("taking over {name}"), manifest);
         self.state.taking_over = Some(name);
         self.pick_session(0).unwrap_or_default()
+    }
+
+    /// Restore `manifest`, the record a spyc that has gone saved last, after
+    /// the one a restore read (#1882), as a pick restores one: its own jars
+    /// asked, off spyc's loop, whatever the older record's said, and claimed
+    /// as any restore claims one. It waits as a take-over does
+    /// ([`Self::restore_taken_over`]). `found`, the jars the picker found
+    /// there, is kept for the look at which have gone since (#2380).
+    pub(super) fn restore_saved_since(
+        &mut self,
+        manifest: Manifest,
+        found: std::collections::HashSet<std::path::PathBuf>,
+    ) -> Vec<Effect> {
+        let name = spyc_jar::clean::shown(&manifest.name, ROW_NAME_COLS);
+        self.show_the_one_to_restore(&format!("{name} was saved again since"), manifest);
+        self.state.session_pick = Some((0, Some(found)));
+        self.pick_session(0).unwrap_or_default()
+    }
+
+    /// Show `manifest` as the picker's one row, its jars asked, under a
+    /// title that says `what` and that its restore waits on them.
+    fn show_the_one_to_restore(&mut self, what: &str, manifest: Manifest) {
+        let all = crate::state::sessions::load_manifests();
+        let judged = self.judge_rows(std::slice::from_ref(&manifest), &all);
+        let title = format!("{what}: checking its jars, then restoring it — q drops it");
+        self.open_session_picker(&title, vec![manifest], judged);
     }
 
     /// Show `manifests` as the `-r` picker's rows, as `judged` so far, its

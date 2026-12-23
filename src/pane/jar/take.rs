@@ -15,7 +15,10 @@
 //! (`took_over_from`). That spyc lets its jars go as it hands the session
 //! over, and a jar says so only once it has seen the connection close, so a
 //! jar that still names it is waited for in the same way: on the jar's own
-//! word that it has gone, never taken for another spyc's (#1549).
+//! word that it has gone, never taken for another spyc's (#1549). So is a jar
+//! that names, in its owner's own word, a spyc of this host that this process
+//! table shows gone (#2225): its connection closed when it died, and the jar
+//! hasn't read the close yet.
 //!
 //! A restart of a tab whose jar runs ends the program there first: that is
 //! `end_held`'s.
@@ -171,6 +174,16 @@ pub(super) enum Holder {
     Predecessor(u32),
     /// Another spyc, by the pid the jar gives.
     Other(Option<u32>),
+    /// The jar gives its owner's pid and no word of it, and no process here
+    /// has that pid: a spyc that died before the jar read its word, or one
+    /// on another host, over an ssh forward. Which isn't known, so a judge
+    /// of a saved session asks again, and nothing else takes the jar.
+    NoWord(Option<u32>),
+    /// A spyc of this host, by its own word (`owner_spyc`), that this
+    /// process table shows gone (#2225): its connection closed as it died,
+    /// and the jar says so once it reads the close. Waited for as a
+    /// predecessor is, never taken for another spyc's.
+    Gone(u32),
     /// A connection the jar names no pid for: it says so for a moment as an
     /// owner it took leaves, so it is asked again, never taken for another
     /// spyc's.
@@ -303,23 +316,51 @@ const SINCE_OWNER_SPYC: [&str; 4] = [
 /// `owner_spyc`, when it gave one (#2182), else by the pid the jar gives
 /// for it. A spyc on another host is never this one, nor one this spyc took
 /// a session from; nor is one with this pid on this host but another
-/// instance this one (owner ruling 77).
+/// instance this one (owner ruling 77). The pid the jar gives with no word
+/// is never judged gone: over an ssh forward it is another host's.
+///
+/// SPYC-TRAP(session-gone-only-here): a spyc of this host, by its own word,
+/// whose pid no process of this table has, is gone (#2225), whatever
+/// instance the word names.
 fn holder_by(owner_spyc: Option<&str>, owner_pid: Option<u32>) -> Holder {
-    let pid = match owner_spyc.map(|word| owner_word::read(word, me())) {
+    let (pid, by_word) = match owner_spyc.map(|word| owner_word::read(word, me())) {
         Some(Read::Me) => return Holder::This,
         Some(Read::Elsewhere) => return Holder::Other(None),
         Some(Read::Another(Some(p))) if p == std::process::id() => {
             return Holder::Other(Some(p));
         }
-        Some(Read::Another(pid)) => pid,
-        None => owner_pid,
+        Some(Read::Another(pid)) => (pid, true),
+        None => (owner_pid, false),
     };
     match pid {
         None => Holder::Unnamed,
         Some(p) if p == std::process::id() => Holder::This,
         Some(p) if took_over_from_pid(p) => Holder::Predecessor(p),
+        Some(p) if by_word && gone_here(p) => Holder::Gone(p),
+        Some(p) if gone_here(p) => Holder::NoWord(Some(p)),
         Some(p) => Holder::Other(Some(p)),
     }
+}
+
+/// Whether no process of this table is the spyc `pid`: only "no such process",
+/// or one whose first thread has ended, is gone, never a start that can't be
+/// read. A killed spyc keeps its connection while another thread of it can't
+/// end yet, so its jar goes on naming it.
+fn gone_here(pid: u32) -> bool {
+    crate::proc_group::start_of_spyc(pid) == crate::proc_group::Start::Gone
+}
+
+/// `answer`, as a take-back that heard the jar name a gone spyc (`gone`)
+/// reads it: the jar names that pid again until it reads the close, so a
+/// process that has the pid since is no owner of it. Any other answer ends
+/// that.
+fn still_gone(answer: Option<Holder>, gone: &mut Option<u32>) -> Option<Holder> {
+    match answer {
+        Some(Holder::Gone(p)) => *gone = Some(p),
+        Some(Holder::Other(Some(p))) if *gone == Some(p) => return Some(Holder::Gone(p)),
+        _ => *gone = None,
+    }
+    answer
 }
 
 /// What a jar says of its owner to a judge of a saved session (#2037).
@@ -328,11 +369,16 @@ pub enum Owned {
     /// Another live process, by the pid the jar gives: neither this spyc
     /// nor one it took a session from.
     ByAnother(Option<u32>),
-    /// No other: no owner, this spyc, a spyc it took a session from, a
-    /// passing connection, or a jar whose lock says it is gone.
+    /// The jar answered and names no owner, only a passing connection, or a
+    /// spyc this process table shows gone (#2225): no spyc holds it as it
+    /// was asked.
+    Nobody,
+    /// No other: this spyc, a spyc it took a session from, or a jar whose
+    /// lock says it is gone.
     NotByAnother,
-    /// A jar that may be live and didn't answer in time: nothing is
-    /// concluded of it, never that no one owns it.
+    /// A jar that may be live and didn't answer in time, or that names its
+    /// owner only by a pid no process here has ([`Holder::NoWord`]): nothing
+    /// is concluded of it, never that no one owns it, nor that another does.
     Unanswered,
 }
 
@@ -368,6 +414,14 @@ pub fn may_answer_later(socket: &Path) -> bool {
 pub fn owned(socket: &Path) -> Owned {
     match holder(socket) {
         Some(Holder::Other(pid)) => Owned::ByAnother(pid),
+        Some(Holder::Nobody | Holder::Unnamed | Holder::Gone(_)) => Owned::Nobody,
+        Some(Holder::NoWord(pid)) => {
+            crate::spyc_debug!(
+                "{}: its owner gave no word, and no process here has its pid {pid:?}",
+                socket.display()
+            );
+            Owned::Unanswered
+        }
         Some(_) => Owned::NotByAnother,
         None => match socket_state(socket) {
             SocketState::Stale | SocketState::Missing => Owned::NotByAnother,
@@ -437,7 +491,7 @@ fn this_since_after(since: Option<Instant>, heard: Heard, now: Instant) -> Optio
 fn let_go_verdict(answer: Option<&Holder>, held: Duration, verdict: bool) -> Option<LetGo> {
     match answer {
         Some(Holder::This) if verdict && held >= LET_GO_RESTORING => Some(LetGo::StillThis),
-        Some(Holder::This | Holder::Predecessor(_)) => None,
+        Some(Holder::This | Holder::Predecessor(_) | Holder::Gone(_)) => None,
         Some(Holder::Met(met)) => Some(LetGo::Met(*met)),
         Some(_) => Some(LetGo::Answered),
         None => Some(LetGo::Unanswered),
@@ -547,6 +601,7 @@ fn back_or_left(spec: &Spec, socket: &Path, size: (u16, u16)) -> anyhow::Result<
     let mut asked: Option<Instant> = None;
     // The jar as a process: the saved one while it runs, else asked of it.
     let mut known = spec.adopt_process.and_then(confirmed);
+    let mut gone = None;
     loop {
         if let Some(at) = asked {
             std::thread::sleep(LET_GO_POLL.saturating_sub(at.elapsed()));
@@ -575,8 +630,8 @@ fn back_or_left(spec: &Spec, socket: &Path, size: (u16, u16)) -> anyhow::Result<
             Try::Refused(why) => return Ok(Some(refused_tab(socket, &why, size))),
             // One try, then no more on spyc's own: `^a R` is the person asking.
             Try::Met(met) => return Ok(Some(met_tab(socket, met, size))),
-            Try::Owned => match holder(socket) {
-                Some(Holder::Other(pid)) => {
+            Try::Owned => match still_gone(holder(socket), &mut gone) {
+                Some(Holder::Other(pid) | Holder::NoWord(pid)) => {
                     let why = owned_elsewhere(pid);
                     return Ok(Some(link::detached(socket, &why, size)));
                 }
@@ -606,13 +661,11 @@ fn back_or_left(spec: &Spec, socket: &Path, size: (u16, u16)) -> anyhow::Result<
                     };
                     this_since = this_since_after(this_since, heard, Instant::now());
                 }
-                Some(Holder::Predecessor(pid)) => {
-                    say(format!(
-                        "Its jar is still held by the spyc this session came from (pid {pid}); \
-                         taking it back once that lets it go."
-                    ));
+                Some(held @ (Holder::Predecessor(_) | Holder::Gone(_))) => {
+                    say(letting_go(&held));
                     // That spyc lets go once this one runs, or its jar drops it
-                    // at the jar's deadline if it died: the jar says which.
+                    // at the jar's deadline if it died; a dead one's jar reads
+                    // its close: the jar says which.
                     if let LetGo::Met(met) = wait_let_go(socket, watch, Instant::now(), false) {
                         return Ok(Some(met_tab(socket, met, size)));
                     }
@@ -633,6 +686,24 @@ fn back_or_left(spec: &Spec, socket: &Path, size: (u16, u16)) -> anyhow::Result<
             }
         }
     }
+}
+
+/// What a tab whose jar `held`, a spyc on its way out, still holds says.
+fn letting_go(held: &Holder) -> String {
+    if let Holder::Gone(pid) = held {
+        return format!(
+            "Its jar still names a spyc that has ended (pid {pid}) as its owner; taking it back \
+             once the jar sees it gone."
+        );
+    }
+    let pid = match held {
+        Holder::Predecessor(pid) => by_pid(Some(*pid)),
+        _ => String::new(),
+    };
+    format!(
+        "Its jar is still held by the spyc this session came from{pid}; taking it back once \
+         that lets it go."
+    )
 }
 
 /// A detached tab whose jar at `socket` the ownership check refused.
@@ -761,14 +832,14 @@ pub struct OtherSpyc(pub Option<u32>);
 
 /// Another spyc that owns the jar at `socket`, as the jar says within
 /// `wait`, read as a take-back reads it ([`holder_in`]); `None` when the
-/// jar names this spyc, no one, an owner it gives no pid for, or doesn't
-/// answer in time.
+/// jar names this spyc, no one, a spyc this process table shows gone
+/// (#2225), an owner it gives no pid for, or doesn't answer in time.
 pub fn owned_elsewhere_now(socket: &Path, wait: Duration) -> Option<OtherSpyc> {
     let fields = spyc_jar::client::describe_within(socket, wait).ok()?;
     match holder_in(&fields) {
-        Holder::Other(pid) => Some(OtherSpyc(pid)),
+        Holder::Other(pid) | Holder::NoWord(pid) => Some(OtherSpyc(pid)),
         Holder::Predecessor(pid) => Some(OtherSpyc(Some(pid))),
-        Holder::This | Holder::Unnamed | Holder::Nobody | Holder::Met(_) => None,
+        Holder::This | Holder::Gone(_) | Holder::Unnamed | Holder::Nobody | Holder::Met(_) => None,
     }
 }
 
@@ -915,6 +986,83 @@ mod tests {
             let_go_verdict(Some(&Holder::Other(Some(4242))), Duration::ZERO, true),
             Some(LetGo::Answered),
             "another spyc's jar is answered at once"
+        );
+    }
+
+    /// #2225: a jar that names, in its owner's own word, a spyc of this host
+    /// whose pid no process here has is held by a spyc that has gone, never
+    /// another spyc's, and is waited for. A pid the jar gives with no word,
+    /// a spyc on another host and a live one are judged as before.
+    #[test]
+    fn a_jar_naming_a_spyc_of_this_host_that_has_gone_is_no_other_spycs() {
+        use crate::fork_lock::Fork;
+        let mut ended = std::process::Command::new("true")
+            .fork_spawn()
+            .expect("spawn true");
+        let pid = ended.id();
+        let _ = ended.wait();
+        let word = |p: u32| {
+            Spyc {
+                pid: p,
+                instance: 0xb6,
+                host: own_host(),
+            }
+            .word()
+        };
+        assert_eq!(
+            holder_by(Some(&word(pid)), Some(pid)),
+            Holder::Gone(pid),
+            "a spyc of this host whose pid no process has, whatever its instance"
+        );
+        assert_eq!(
+            holder_by(Some(&format!("{pid}@{}", own_host())), Some(pid)),
+            Holder::Gone(pid),
+            "a word from before the instance (owner ruling 77) of a spyc gone"
+        );
+        assert_eq!(
+            let_go_verdict(Some(&Holder::Gone(pid)), LET_GO_RESTORING * 10, true),
+            None,
+            "a gone spyc's jar is waited for until it says so"
+        );
+        assert_eq!(
+            holder_by(None, Some(pid)),
+            Holder::NoWord(Some(pid)),
+            "a pid the jar gives with no word may be another host's"
+        );
+        assert_eq!(
+            holder_by(Some(&format!("{pid}@another-host")), Some(pid)),
+            Holder::Other(None)
+        );
+        assert_eq!(
+            holder_by(Some(&word(1)), Some(1)),
+            Holder::Other(Some(1)),
+            "a pid a process has"
+        );
+    }
+
+    /// #2225: a take-back that heard its jar name a gone spyc reads the same
+    /// pid named again as that spyc, whatever process has the pid since,
+    /// until the jar answers otherwise.
+    #[test]
+    fn a_gone_spycs_pid_named_again_is_still_that_spyc() {
+        let mut gone = None;
+        assert_eq!(
+            still_gone(Some(Holder::Gone(7)), &mut gone),
+            Some(Holder::Gone(7))
+        );
+        assert_eq!(
+            still_gone(Some(Holder::Other(Some(7))), &mut gone),
+            Some(Holder::Gone(7)),
+            "a process that has the pid since owns no jar"
+        );
+        assert_eq!(
+            still_gone(Some(Holder::Other(Some(8))), &mut gone),
+            Some(Holder::Other(Some(8)))
+        );
+        assert_eq!(
+            still_gone(Some(Holder::Other(Some(7))), &mut gone),
+            Some(Holder::Other(Some(7))),
+            "once the jar answered otherwise"
         );
     }
 

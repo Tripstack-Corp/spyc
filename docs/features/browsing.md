@@ -93,7 +93,7 @@ second, complete file list, each column labelled `a` and `b`.
   (50/50) with a **preview of the file under the cursor** (markdown rendered) in
   the right column. Press it again **on a different file** to swap the preview to
   that file, keeping the layout; **on the same file** it closes. A directory
-  isn't previewable (it warns).
+  isn't previewable: it warns, or with a split open closes it.
 - **^s f** (alias **^a f**) flips the open split's **height**: *full-height* (divider runs the
   whole frame height; the pane is confined under the left column) ⇄ *top-only*
   (splits just the list; the pane stays full-width below both columns). Width and
@@ -102,7 +102,8 @@ second, complete file list, each column labelled `a` and `b`.
   old half-height open. The `^a |` / `^a f` aliases reach the split from the
   **pane**, which passes every key but the `^a` family to its program. `^a a` / `^a h` focus the left pane
   (a), `^a b` / `^a l` the right (b); `^a + / ^a -` resize the split width when
-  a column is focused. The divider shows where your keys go: it is bright
+  a column is focused. From the bottom pane only `^a b` / `^a l` work, in a
+  full-height split; `^a k` leaves the pane. The divider shows where your keys go: it is bright
   beside the focused column (in a full-height split, beside the pane too when
   the pane has focus) and muted elsewhere. Opinionated: exactly two file panes, labelled a/b
   (numbers stay for PTY tabs). The preview **live-reloads**: edit the file
@@ -118,8 +119,8 @@ second, complete file list, each column labelled `a` and `b`.
   the session.)
   `^a a`/`^a h` focus the left commander (a), `^a b`/`^a l` the right
   (b). Everything follows the focused column: navigation, `V`/`D`
-  overlays, file ops (`O`/`+`/`W`), `!`/`;`/`$` shell cwd, the MCP
-  context, and the per-column tools — **grep `F`**, **find**, **MCP
+  overlays, file ops (`O`/`+`), `!`/`;`/`$` shell cwd, the MCP
+  context, and the per-column tools — **the finder (`F`)**, **`:grep`**, **MCP
   search**, and **harpoon** all scope to the focused column's *worktree
   root* (so `b` in a separate worktree searches its own tree, with its
   own pinned harpoon list). **g w** jumps the focused column to its
@@ -140,8 +141,8 @@ second, complete file list, each column labelled `a` and `b`.
   updated, in local time and how long ago: the newest change to a file
   or directory git doesn't ignore, so a build into `target/` doesn't
   count, or a commit or checkout there. The main one is marked
-  **`(main worktree)`** and the one the focused column is in
-  `← current`. The marker is what tells you which
+  **`(main worktree)`** and the one whose root the focused
+  column is at `← current`. The marker is what tells you which
   row is your git home when a feature branch is checked out there
   directly — the branch column can't. With the MCP tools
   (`create_worktree` / `open_worktree` /
@@ -199,8 +200,9 @@ Inside the **inventory view** (`i`):
 - **x / d** remove item to graveyard
 - **ESC** return to directory view
 
-Picks and inventory feed into file operations and shell commands — they
-become `%` in shell expansion.
+Picks feed into file operations and shell commands, where they become
+`%`. Inventory files are put down with `p` or piped to the pane with
+`^a i`.
 
 ## File operations
 
@@ -208,7 +210,7 @@ become `%` in shell expansion.
 - **M** move selection to a destination
 - **R** remove selection (with confirmation). The prompt counts
   files inside any selected directory and surfaces the total
-  ("remove DIR (recursive, N files) + M file(s)?") so the blast
+  (`remove 2 file(s) + 1 dir(s) (recursive, 40 file(s))? (y/N):`) so the blast
   radius is visible before you press `y`. Removed items go to the
   **graveyard** (see below) — recover with `:graveyard` or `:undo`.
 - **+** create a new directory
@@ -226,7 +228,7 @@ become `%` in shell expansion.
   entries and sums the rest on one line. It opens two levels deep: `zr` and
   `zm` open or close a level, `zR` and `zM` all of them, and `za` the
   directory at the top of the view.
-- **:filetype** run `file(1)` on the selection
+- **:filetype** show the detected type of the selection
 - **:chmod** chmod +x
 
   *(`:filetype` / `:chmod` are the rarely-used file ops — kept off the

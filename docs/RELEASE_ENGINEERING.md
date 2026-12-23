@@ -159,11 +159,13 @@ tag RELEASEs directly off `main` until a second major needs `stable/`.
    sit on a commit whose `Cargo.toml` says `N.M.0-rc.1`: the crates job
    publishes whatever version the manifest carries, and the binaries report it.
    The release PR sets it, and `make release-tag` checks it. `release.yml` then
-   builds + publishes a GitHub *pre-release* with full artifacts, and the
-   Homebrew tap, apt and crates.io all take it. Soak (e.g., 3–7 days /
-   dogfood). An rc soaks the code its release ships, so no code may read the
-   version (its `-CURRENT` or `-rc.N`) to decide what a build does: the
-   release would run what no rc ran. `src/version_guard.rs` names every read
+   builds + publishes a GitHub *pre-release* with full artifacts, and
+   crates.io takes it as a prerelease. The Homebrew tap and apt carry stable
+   releases only, so an rc updates neither; at rc.1, dry-run both (§8,
+   "Rehearsing the channels at rc.1"). Soak (e.g., 3–7 days / dogfood).
+   An rc soaks the code its release ships, so no code may read the version
+   (its `-CURRENT` or `-rc.N`) to decide what a build does: the release would
+   run what no rc ran. `src/version_guard.rs` names every read
    of the version, each printing or naming it whole, and fails on any other.
 3. Fix blockers on `main`, which stays at `N.M.0-rc.1` (§3); cut `-rc.2` the
    same way as needed.
@@ -182,8 +184,8 @@ tag RELEASEs directly off `main` until a second major needs `stable/`.
    rc's as much as a release's, kept where the release keeps them: in its
    tarballs on the GitHub release, which nothing prunes or changes (RC
    retention, below, deletes only rcs from before 3.0). CI runs
-   `make test-jar-compat` on Linux (`ci.yml`'s `test` job, the static musl
-   build) and on macOS (`jar-compat.yml`): `scripts/jar_fixtures.py` lists
+   `make test-jar-compat` on Linux (`ci.yml`'s `test-scripts` job, the static
+   musl build) and on macOS (`jar-compat.yml`): `scripts/jar_fixtures.py` lists
    every release and rc from 3.0.0-rc.1 on, fetches each one's binaries for
    the runner's platform into `<build dir>/jar-fixtures/<tag>/`, and runs
    `tests/jar_compat.rs` with `SPYC_OLD_BIN` and `SPYC_JAR_OLD_BIN` naming
@@ -222,15 +224,13 @@ fails CI. Of the rcs before 3.0 it keeps the **3 most recent**, deleting older o
 stable `vN.M.P` releases are never touched. The rcs before 3.0 are throwaway soak
 builds (~38 MB of assets each); the changelog and stable tags are the durable record.
 
-**RC retention in apt** mirrors it, but on a different rule, because a published
-deb is an *installable artifact* rather than a download. `apt.yml` runs
+**No rc in apt.** The apt archive carries stable releases only, as the Homebrew
+tap does: an rc reaches its testers as a GitHub pre-release. `apt.yml` runs
 `scripts/prune-apt-repo.sh` on every publish, before regenerating the index:
 
-- A prerelease deb is dropped **once its final release is present**. dpkg sorts
-  `2.0.0~rc.11` below `2.0.0`, so once the stable exists that deb can never be
-  selected again — it is pure index weight.
-- Otherwise the **3 newest prereleases of an in-flight version** are kept, per
-  version line, so a soak in progress stays installable.
+- **Every prerelease deb is dropped**, whether or not its final release has
+  shipped, so a stable release published during another version's soak (a
+  2.4.1 during 3.0.0's rcs) adds no rc to the archive.
 - **Stable versions are never pruned** — pinning an older release is legitimate.
 
 The prune runs in the same step as the reindex on purpose: `Packages` /
@@ -264,18 +264,24 @@ release carrying `spyc-vt-sys` needed both fixed (#490):
   packaging"*). Bump the requirement whenever the crate's own version moves;
   cargo rejects a path crate whose version no longer satisfies it, so a missed
   bump fails the build rather than shipping.
-- **The crates are published first.** The `crates` job in `release.yml`
-  publishes `spyc-vt-sys`, then `spyc-jar`, then spyc. Each step checks
-  crates.io for that version first and skips it if it's there, so a re-run is
-  a no-op and a release that didn't move `spyc-vt-sys` republishes nothing
-  for it.
+- **The two crates go before spyc, and all three after the GitHub release.** A
+  version on crates.io can't be taken back, so a build that fails, or a Mac
+  runner that never comes, leaves nothing there. The `crates` job in
+  `release.yml` publishes `spyc-vt-sys`, then `spyc-jar`, then spyc. Each step
+  checks crates.io for that version first and skips it if it's there, so a
+  re-run is a no-op and a release that didn't move `spyc-vt-sys` republishes
+  nothing for it. Use "Re-run failed jobs": "Re-run all jobs" on a tag that
+  isn't the newest stable one sets Homebrew back to that version.
 
-By hand, the same order:
+By hand, the same order. crates.io takes no token while a crate requires
+trusted publishing, so first turn that off on each crate's settings page, and
+on again after:
 
 ```
-cargo publish -p spyc-vt-sys     # first
-cargo publish -p spyc-jar        # second
-cargo publish -p spyc            # then, once the registry has both
+age=CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow
+env $age cargo publish --locked -p spyc-vt-sys
+env $age cargo publish --locked -p spyc-jar
+env $age cargo publish --locked -p spyc
 ```
 
 `spyc-jar` is the jar that holds a pane's program (`crates/spyc-jar`). spyc's
@@ -306,20 +312,20 @@ both, an rc's as prereleases. `make release-tag` and the `crates` job refuse
 a tag the jar's version doesn't match, and
 `scripts/test_jar_version_lockstep.py` fails CI while the versions differ.
 
-**`spyc-jar` hasn't had its first publish yet.** It is due at the first tag
-that carries the jar, `v3.0.0-rc.1`: once that release PR has merged, and
-before the tag is pushed, run step 1 above from the merged commit
-(`cargo publish -p spyc-jar`, which publishes `3.0.0-rc.1`) and step 2. The
-`crates` job then finds that version on crates.io, skips it, and publishes
-spyc against it. Without the first publish the job fails at
-`cargo publish -p spyc-jar`.
+**`spyc-jar` had its first publish by hand** (2026-12-22): a placeholder,
+`3.0.0-rc.0`, with this repo's `release.yml` as its trusted publisher. So the
+`crates` job publishes it with every tag that carries the jar, from
+`v3.0.0-rc.1` on.
 
 **CI checks this on every PR.** `make package-check` (the `package` job) runs
 `cargo package --workspace`. That packages the three crates and builds each
 from its own tarball, spyc against the others' through cargo's temporary local
-registry, which is exactly what `cargo publish` will do at the tag. A file the
-build needs but the package leaves out (#426) fails there, and so does a
-dependency the registry can't resolve.
+registry. A file the build needs but the package leaves out (#426) fails there,
+and so does a dependency the registry can't resolve. It can't show one thing:
+that registry has no publish times, and `.cargo/config.toml` refuses a version
+less than a week old, which spyc's own jar is when spyc is published. So the
+`crates` job publishes with `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow`,
+and `scripts/test_jar_version_lockstep.py` runs that step to check it.
 
 The three package separately, which is what makes the vendored archives
 affordable: `spyc-vt-sys` measures **3.6 MiB** as a `.crate` (four
@@ -417,7 +423,20 @@ are the source of truth — Actions *call them* so local and CI never drift.
   workflow lint, and is not a required context. Together the two lint jobs cover
   OS-gated code both ways; `make lint-linux` stays as the local check before a
   push.
-- The `test` job also runs `make test-jar-compat`: each released `spyc-jar`
+- **The Linux tests run in parts, side by side:** `test-part` runs
+  `make test-shard SHARD=docs|guards|lib|programs`, and `test-scripts` the
+  scripts' tests, the released jars, and `make test-shards-check`, which fails
+  unless the parts hold each test of `make test` once. The required
+  `Tests (cargo test --all-targets)` is a last job that passes only when every
+  part did.
+- **A PR that changes only documentation runs less:** the `changes` job reads
+  what the PR changes (`scripts/docs_only.py`), and for docs alone `test-part`
+  runs the `docs` part, every test that reads a doc, and `test-scripts` only
+  the scripts' tests. `lint` and `package` run as on any PR, and
+  `shipped-targets.yml` links nothing. A push, a tag, a run by hand and a change
+  the job can't read get the full run, and the required check fails if the job
+  didn't say which run it was.
+- The `test-scripts` job runs `make test-jar-compat`: each released `spyc-jar`
   from 3.0.0 on, fetched from its release, driven by this build's client
   (§5, step 4).
 - **Follow-up:** extend the trigger to `stable/*` / `releng/*` once Stage 2
@@ -448,12 +467,14 @@ are the source of truth — Actions *call them* so local and CI never drift.
   GITHUB_TOKEN-created release does NOT fire their `on: release` triggers (GitHub
   blocks token events from cascading), so release.yml runs them via
   `gh workflow run` — the one event a GITHUB_TOKEN can trigger.
-- **Permissions:** `contents: write`, `id-token: write` (attestations),
-  `attestations: write`, `actions: write` (dispatch the channel bumps).
+- **Permissions:** `publish` has `contents: write`, `id-token: write`
+  (attestations) and `attestations: write`; `after-release` has
+  `contents: write` (old rcs) and `actions: write` (dispatch the channel
+  bumps); `crates` has `id-token: write`.
 - **As built (deviations from the sketch above):** the `macos`/`linux` build
   jobs run per-runner and call the platform Makefile targets directly (rather
   than `make dist` / `make dist-checksums`, which build *all* platforms on one
-  host); a final `publish` job downloads the artifacts, computes `SHA256SUMS`,
+  host); a `publish` job downloads the artifacts, computes `SHA256SUMS`,
   and creates the release with `gh release create` (no third-party publish
   action). Three platform tarballs ship, each
   holding `spyc` and `spyc-jar`, which the `.deb`s and the Homebrew formula
@@ -499,8 +520,9 @@ are the source of truth — Actions *call them* so local and CI never drift.
 ### `homebrew.yml` — tap bump (on release published) — **TAP LIVE**
 - `Tripstack-Corp/homebrew-tap` is live with `Formula/spyc.rb` (pins the release
   version, its per-platform tarball URLs + SHA256s, and a `--HEAD` source build).
-  On any publish (prereleases included — the tap tracks the current rc stream)
-  this workflow recomputes the SHAs and pushes the formula bump. Auth is an
+  On a stable publish this workflow recomputes the SHAs and pushes the formula
+  bump. The tap carries stable releases only: a published prerelease skips
+  it, and a dispatch for an rc tag fails unless it is a dry run. Auth is an
   org-owned GitHub App (contents:write on the tap repo, no personal PAT): the
   `homebrew-tap` environment's `HOMEBREW_APP_CLIENT_ID` variable (the App's
   client ID, which is public) and `HOMEBREW_APP_KEY` secret mint a short-lived
@@ -509,7 +531,7 @@ are the source of truth — Actions *call them* so local and CI never drift.
   behind without anyone seeing it.
 
 ### `apt.yml` — signed apt repo publish (on release published) — **LIVE**
-- On any publish (prereleases included — apt tracks the rc stream): download the
+- On a stable publish (an rc publishes nothing, as with the tap): download the
   release's Linux tarballs, build
   `.deb`s (`make deb`, which fails on a tarball of a release from 3.0.0 on
   that has no `spyc-jar`, so the publish fails rather than ship a spyc that
@@ -544,10 +566,30 @@ are the source of truth — Actions *call them* so local and CI never drift.
      holds the two `APT_GPG_*` secrets.
   3. The signing key is backed up off-repo (owner's password manager) with a
      revocation certificate.
-- **Prerelease ordering:** rc tags publish too. The deb version is tilde-formed
-  (`make deb`'s `DEB_VERSION` does `-`→`~`, e.g. `2.0.0~rc.4`) because dpkg sorts
-  `2.0.0-rc.4` ABOVE the final `2.0.0` — the `~` form sorts a prerelease BELOW
-  it, so an rc deb never blocks the stable upgrade.
+- **Prerelease ordering:** an rc's deb, which only a dry run builds, is
+  tilde-formed (`make deb`'s `DEB_VERSION` does `-`→`~`, e.g. `3.0.0~rc.1`)
+  because dpkg sorts `3.0.0-rc.1` ABOVE the final `3.0.0`.
+
+### Rehearsing the channels at rc.1
+
+An rc updates neither the Homebrew tap nor the apt archive: `release.yml`
+dispatches neither for a tag with a `-`, a published prerelease skips both, and
+both refuse a dispatched rc tag. So the first run of either over a new major's
+artifacts would otherwise be its stable tag. Once `release.yml` has published
+rc.1, the lead dry-runs both against it:
+
+```sh
+gh workflow run homebrew.yml -f tag=v3.0.0-rc.1 -f dry_run=true
+gh workflow run apt.yml      -f tag=v3.0.0-rc.1 -f dry_run=true
+```
+
+`dry_run` does everything but publish. `homebrew.yml` rewrites the tap's
+formula for the tag and prints the diff in its log, and pushes nothing.
+`apt.yml` builds and signs the archive a publish would deploy, adding the
+rc's own debs, runs the same checks over it, and uploads it as the
+`apt-archive-dry-run` workflow artifact instead of deploying it. A failure in
+either is a blocker for the stable tag. `scripts/release-channel-mode.sh`
+decides publish, dry run or refuse for both.
 
 **Cross-cutting:** `concurrency` groups to cancel superseded runs (already wired
 in `ci.yml`); the `apt-publish` environment holds `APT_GPG_PRIVATE_KEY` +

@@ -25,7 +25,7 @@ pub(super) fn describe(shared: &Shared) -> Vec<(String, String)> {
         .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
     let mut f = vec![
         ("id", id),
-        ("instance", format!("{:016x}", shared.cfg.instance)),
+        ("instance", crate::cli::instance_word(shared.cfg.instance)),
         ("created", shared.cfg.created.to_string()),
         ("jar", jar),
         ("build", build),

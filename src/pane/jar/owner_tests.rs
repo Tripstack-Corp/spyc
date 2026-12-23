@@ -435,13 +435,13 @@ mod checks {
             "jp",
             &[
                 ("owner", "connected"),
-                ("owner_pid", "4242"),
+                ("owner_pid", "1"),
                 ("owner_spyc", this.as_str()),
             ],
         );
         assert_eq!(
             held,
-            Some(Holder::Other(Some(4242))),
+            Some(Holder::Other(Some(1))),
             "an older jar's word of a gone owner, under another"
         );
     }
@@ -507,8 +507,9 @@ mod checks {
     /// jar `PID@HOST`, no instance, and an `:upgrade` in place from such a
     /// build leaves that word on a jar until the jar sees the earlier
     /// image's connection gone. Such a word is known by its pid and host, as
-    /// before: this spyc's pid on this host is this spyc, any other pid
-    /// another spyc.
+    /// before: this spyc's pid on this host is this spyc, any other pid a
+    /// process here has another spyc (#2225: one no process has is a spyc
+    /// that has gone).
     #[test]
     fn a_word_from_before_the_instance_is_known_by_its_pid_and_host() {
         use super::super::take::Holder;
@@ -523,7 +524,7 @@ mod checks {
             ]),
         );
         assert_eq!(held, Some(Holder::This), "{old}");
-        let next = pid.wrapping_add(1);
+        let next = 1;
         let another = format!("{next}@{host}");
         let held = held_by(
             "js",
@@ -534,5 +535,362 @@ mod checks {
             ]),
         );
         assert_eq!(held, Some(Holder::Other(Some(next))), "{another}");
+    }
+
+    /// #2225: a jar whose owner's word names a spyc of this host whose pid
+    /// no process here has, whatever its instance, is held by a spyc that
+    /// has gone: to a take-back (`holder`) and to `^a R`'s ask
+    /// (`owned_elsewhere_now`), no other spyc owns it.
+    #[test]
+    fn a_jar_naming_a_gone_spyc_of_this_host_is_no_other_spycs() {
+        use super::super::take::{Holder, owned_elsewhere_now};
+        use crate::fork_lock::Fork;
+        let mut ended = std::process::Command::new("true")
+            .fork_spawn()
+            .expect("spawn true");
+        let gone = ended.id();
+        let _ = ended.wait();
+        let (_, host) = pid_and_host();
+        let word = format!("{gone}#00000000000000b6@{host}");
+        let fields = since_2182(&[
+            ("owner", "connected"),
+            ("owner_pid", "1"),
+            ("owner_spyc", word.as_str()),
+        ]);
+        assert_eq!(held_by("jg", &fields), Some(Holder::Gone(gone)), "{word}");
+        let dir = TestDir::new("jh");
+        let place = place_in(dir.path());
+        place.prepare().unwrap();
+        let socket = place.socket("jh");
+        let _jar = DescribingJar::at(&socket, &fields);
+        assert_eq!(owned_elsewhere_now(&socket, WAIT), None, "{word}");
+    }
+
+    /// A killed spyc whose other thread can't end yet keeps its connections
+    /// open, so a jar still names it: as its owner, or, a session's own jar,
+    /// as its program. It has gone from both.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_spyc_whose_first_thread_has_ended_owns_no_jar_and_runs_in_none() {
+        use super::super::take::Holder;
+        let mut spyc = crate::proc_group::zombie_tests::FirstThreadEnded::start();
+        let gone = spyc.pid;
+        let (_, host) = pid_and_host();
+        let word = format!("{gone}#00000000000000b6@{host}");
+        let owned = held_by(
+            "jq",
+            &since_2182(&[
+                ("owner", "connected"),
+                ("owner_pid", "1"),
+                ("owner_spyc", word.as_str()),
+            ]),
+        );
+        let dir = TestDir::new("jr");
+        let place = place_in(dir.path());
+        place.prepare().unwrap();
+        let socket = place.socket("jr");
+        let pid = gone.to_string();
+        let jar = DescribingJar::at(&socket, &[("program_pid", pid.as_str())]);
+        let ended = super::super::session::program_ended(&socket);
+        drop(jar);
+        assert!(
+            spyc.runs(),
+            "premise: its other thread ran as it was judged"
+        );
+        assert_eq!(
+            (owned, ended),
+            (Some(Holder::Gone(gone)), Some(true)),
+            "a spyc that has gone still owns its tabs' jars, or runs in its session's"
+        );
+    }
+
+    /// #2225 with #2380, owner ruling 92: a jar that answers a `-r` picker
+    /// naming, as its owner, a spyc of this host that has gone is held by no
+    /// spyc as it was asked, as one naming no owner is. The judge counts it
+    /// among the jars that answered with no owner, so a pick that finds it
+    /// ended since names its program as ended, never as a crash's.
+    #[test]
+    fn a_jar_naming_a_gone_spyc_answered_the_judge_with_no_owner() {
+        use crate::fork_lock::Fork;
+        use crate::state::sessions::{Around, Manifest, SavedTab};
+        let mut ended = std::process::Command::new("true")
+            .fork_spawn()
+            .expect("spawn true");
+        let gone = ended.id();
+        let _ = ended.wait();
+        let (_, host) = pid_and_host();
+        let word = format!("{gone}#00000000000000b6@{host}");
+        let fields = since_2182(&[
+            ("owner", "connected"),
+            ("owner_pid", "1"),
+            ("owner_spyc", word.as_str()),
+        ]);
+        let dir = TestDir::new("jn");
+        let place = place_in(dir.path());
+        place.prepare().unwrap();
+        let socket = place.socket("jn");
+        let _jar = DescribingJar::at(&socket, &fields);
+        let tab: SavedTab = serde_json::from_value(serde_json::json!({
+            "command": "sh", "label": "sh", "cwd": "/", "jar_socket": &socket
+        }))
+        .unwrap();
+        let manifest = Manifest::one_project(1, 0, "SAGE", "/work/alpha", vec![tab]);
+        let sessions = dir.path().join("sessions");
+        std::fs::create_dir(&sessions).unwrap();
+        let judged = manifest.judge_in(Around {
+            sessions: &sessions,
+            own: None,
+            saved: None,
+            all: &[],
+        });
+        assert_eq!(judged.taken, None, "premise: no spyc has the session");
+        assert!(
+            judged.answered.contains(&socket),
+            "a jar naming the gone spyc {word} wasn't counted as answering with no \
+             owner, so its program, ended before the pick, goes unnamed: {judged:?}"
+        );
+    }
+
+    /// #2380 with #2225, the refuter's pid reused before the picker: a jar
+    /// naming, as its owner, a spyc whose pid another live process now has
+    /// holds its session back as on its way to that process. The judge
+    /// counts it among the jars it found there (`Judged::asked`), so a pick
+    /// that asks again and finds it ended since names its program.
+    #[test]
+    fn a_jar_naming_a_live_other_process_is_among_the_jars_a_picker_found() {
+        use crate::fork_lock::Fork;
+        use crate::state::sessions::{Around, Manifest, SavedTab, Taken};
+        let mut other = std::process::Command::new("sleep")
+            .arg("60")
+            .fork_spawn()
+            .expect("spawn sleep");
+        let (_, host) = pid_and_host();
+        let word = format!("{}#00000000000000b6@{host}", other.id());
+        let fields = since_2182(&[
+            ("owner", "connected"),
+            ("owner_pid", "1"),
+            ("owner_spyc", word.as_str()),
+        ]);
+        let dir = TestDir::new("jw");
+        let place = place_in(dir.path());
+        place.prepare().unwrap();
+        let socket = place.socket("jw");
+        let jar = DescribingJar::at(&socket, &fields);
+        let tab: SavedTab = serde_json::from_value(serde_json::json!({
+            "command": "sh", "label": "sh", "cwd": "/", "jar_socket": &socket
+        }))
+        .unwrap();
+        let manifest = Manifest::one_project(1, 0, "SAGE", "/work/alpha", vec![tab]);
+        let sessions = dir.path().join("sessions");
+        std::fs::create_dir(&sessions).unwrap();
+        let judged = manifest.judge_in(Around {
+            sessions: &sessions,
+            own: None,
+            saved: None,
+            all: &[],
+        });
+        drop(jar);
+        let _ = other.kill();
+        let _ = other.wait();
+        assert_eq!(
+            judged.taken,
+            Some(Taken::JarsHeld),
+            "premise: the jar holds the session back: {judged:?}"
+        );
+        assert!(
+            judged.asked(&manifest).contains(&socket),
+            "a jar on its way to {word} isn't among the jars the picker found, so its \
+             program, ended before the pick, goes unnamed: {judged:?}"
+        );
+    }
+
+    /// #2380: what a judge says of session 1, saved by `pid`, naming a jar
+    /// whose files have gone, one whose lock is free and one still there,
+    /// whose owner is `owner` or which never answers. It must have found the
+    /// jar still there and neither of the others. `others` are the other
+    /// saved sessions, given that jar's socket, and `handing` whether the
+    /// session's handover lock is held.
+    fn judged_with_one_jar_there(
+        name: &str,
+        pid: Option<u32>,
+        owner: Option<&str>,
+        others: impl Fn(&Path) -> Vec<crate::state::sessions::Manifest>,
+        handing: bool,
+    ) -> crate::state::sessions::Judged {
+        use crate::state::sessions::{Around, Manifest};
+        let dir = TestDir::new(name);
+        let place = place_in(dir.path());
+        place.prepare().unwrap();
+        let [there, free, missing] = [name, "free", "gone"].map(|n| place.socket(n));
+        drop(UnixListener::bind(&free).unwrap());
+        std::fs::write(spyc_jar::lock::path(&free), "").unwrap();
+        let fields = owner.map(|word| {
+            since_2182(&[
+                ("owner", "connected"),
+                ("owner_pid", "1"),
+                ("owner_spyc", word),
+            ])
+        });
+        let _answers = fields.map(|fields| DescribingJar::at(&there, &fields));
+        let _silent = owner.is_none().then(|| UnixListener::bind(&there).unwrap());
+        let tabs = [&missing, &free, &there].map(|s| naming(s)).to_vec();
+        let mut manifest = Manifest::one_project(1, 0, "SAGE", "/work/alpha", tabs);
+        manifest.pid = pid;
+        let [sessions, saved] = ["sessions", "saved"].map(|d| dir.path().join(d));
+        std::fs::create_dir(&sessions).unwrap();
+        std::fs::create_dir(&saved).unwrap();
+        let _handing = handing.then(|| {
+            let lock = std::fs::File::create(crate::state::handover_lock::path(&saved, 1)).unwrap();
+            rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+            lock
+        });
+        let judged = manifest.judge_in(Around {
+            sessions: &sessions,
+            own: None,
+            saved: Some(&saved),
+            all: &others(&there),
+        });
+        assert_eq!(
+            judged.asked(&manifest),
+            std::iter::once(there).collect(),
+            "the judge found another jar than the one still there: {judged:?}"
+        );
+        judged
+    }
+
+    /// A saved tab naming the jar at `socket`.
+    fn naming(socket: &Path) -> crate::state::sessions::SavedTab {
+        serde_json::from_value(serde_json::json!({
+            "command": "sh", "label": "sh", "cwd": "/", "jar_socket": socket
+        }))
+        .unwrap()
+    }
+
+    /// A process that runs until it is dropped, a spyc to the judge.
+    struct Runs(std::process::Child);
+
+    impl Runs {
+        fn new() -> Self {
+            use crate::fork_lock::Fork;
+            let sleep = std::process::Command::new("sleep").arg("60").fork_spawn();
+            Self(sleep.expect("spawn sleep"))
+        }
+
+        /// It as a jar's owner names itself.
+        fn word(&self) -> String {
+            format!("{}#00000000000000b6@{}", self.0.id(), pid_and_host().1)
+        }
+    }
+
+    impl Drop for Runs {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    /// The pid and the word of a spyc that has gone.
+    fn gone_spyc() -> (u32, String) {
+        let ended = Runs::new();
+        (ended.0.id(), ended.word())
+    }
+
+    /// A jar that gives its owner's pid and no word, a pid no process here
+    /// has: its spyc died before the jar read its word, or runs on another
+    /// host. The judge concludes neither: the session is no other spyc's, so
+    /// no copy starts its agents again, and the jar is left out of a restore,
+    /// its program not started here. It is asked again like one that didn't
+    /// answer.
+    #[test]
+    fn a_jar_whose_dead_owner_gave_no_word_is_left_alone_never_anothers() {
+        use crate::state::sessions::{Around, Manifest};
+        let (gone, _) = gone_spyc();
+        let pid = gone.to_string();
+        let dir = TestDir::new("jo");
+        let place = place_in(dir.path());
+        place.prepare().unwrap();
+        let socket = place.socket("jo");
+        let fields = since_2182(&[("owner", "connected"), ("owner_pid", pid.as_str())]);
+        let _jar = DescribingJar::at(&socket, &fields);
+        let manifest = Manifest::one_project(1, 0, "SAGE", "/work/alpha", vec![naming(&socket)]);
+        let sessions = dir.path().join("sessions");
+        std::fs::create_dir(&sessions).unwrap();
+        let judged = manifest.judge_in(Around {
+            sessions: &sessions,
+            own: None,
+            saved: None,
+            all: &[],
+        });
+        assert_eq!(judged.taken, None, "another spyc's by a pid no process has");
+        assert_eq!(
+            judged.left_out(),
+            std::iter::once(socket.clone()).collect(),
+            "a jar that may run its program was not left alone: {judged:?}"
+        );
+        assert!(crate::pane::jar::may_answer_later(&socket), "asked again");
+    }
+
+    /// #2380: no spyc has the session, and its jar answers naming a gone one.
+    #[test]
+    fn a_verdict_no_spyc_holds_found_only_the_jar_still_there() {
+        let (pid, word) = gone_spyc();
+        let judged = judged_with_one_jar_there("ja", Some(pid), Some(&word), |_| vec![], false);
+        assert_eq!((judged.taken, judged.answered.len()), (None, 1), "premise");
+    }
+
+    /// #2380: its jar takes a connection and never answers.
+    #[test]
+    fn a_verdict_of_a_silent_jar_found_only_the_jar_still_there() {
+        let (pid, _) = gone_spyc();
+        let judged = judged_with_one_jar_there("jb", Some(pid), None, |_| vec![], false);
+        assert_eq!(
+            (judged.taken, judged.unanswered.len()),
+            (None, 1),
+            "premise"
+        );
+    }
+
+    /// #2380: saved as no running spyc's, its jar on its way to another
+    /// process: held by it. Saved by a spyc that has gone, whose pid that
+    /// process has now, no spyc has the session, and the jar is found all
+    /// the same.
+    #[test]
+    fn a_verdict_of_a_jar_on_its_way_found_only_the_jar_still_there() {
+        use crate::state::sessions::Taken;
+        let other = Runs::new();
+        let judged = judged_with_one_jar_there("jc", None, Some(&other.word()), |_| vec![], false);
+        assert_eq!(judged.taken, Some(Taken::JarsHeld), "premise");
+        let (pid, _) = gone_spyc();
+        let judged =
+            judged_with_one_jar_there("jd", Some(pid), Some(&other.word()), |_| vec![], false);
+        assert_eq!(
+            (judged.taken, judged.on_its_way.len()),
+            (None, 1),
+            "premise"
+        );
+    }
+
+    /// #2380: its jar is a running spyc's, whose saved session names it.
+    #[test]
+    fn a_verdict_of_a_jar_a_running_spyc_has_found_only_the_jar_still_there() {
+        use crate::state::sessions::Manifest;
+        let (pid, _) = gone_spyc();
+        let other = Runs::new();
+        let has = |jar: &Path| {
+            let mut m = Manifest::one_project(2, 0, "CLOVE", "/work/beta", vec![naming(jar)]);
+            m.pid = Some(other.0.id());
+            vec![m]
+        };
+        let judged = judged_with_one_jar_there("je", Some(pid), Some(&other.word()), has, false);
+        assert_eq!((judged.taken, judged.held.len()), (None, 1), "premise");
+    }
+
+    /// #2380: the spyc that saved it holds its handover lock.
+    #[test]
+    fn a_verdict_of_a_session_being_handed_over_found_only_the_jar_still_there() {
+        use crate::state::sessions::Taken;
+        let (_, word) = gone_spyc();
+        let judged = judged_with_one_jar_there("jf", None, Some(&word), |_| vec![], true);
+        assert_eq!(judged.taken, Some(Taken::HandingOver), "premise");
     }
 }

@@ -184,6 +184,8 @@ pub(super) struct Runtime {
     /// only while a change awaits its save; cleared on save / when clean. An
     /// OS-ish clock value, correctly in `Runtime` (never the pure Model).
     pub(super) autosave_due: Option<std::time::Instant>,
+    /// The autosave in flight, on its worker (`session::autosave_worker`).
+    pub(super) autosaves: Landing<super::session::Autosaved>,
     /// A deferred terminal scrollback snapshot: when to take it, and which tab
     /// asked for it. `Some` only between `open_pane_scroll_pager` arming the
     /// settle and `settle_pane_scroll` taking the shot, so idle stays 0 dps.
@@ -200,9 +202,6 @@ pub(super) struct Runtime {
     /// How many workers the user may be waiting on are cooking
     /// ([`super::cooking`]); each holds a guard while it runs.
     pub(super) cooking: super::cooking::Cooking,
-    /// When the current cooking began, noted by `settle_cooking`; `None`
-    /// while nothing cooks.
-    pub(super) cooking_since: Option<std::time::Instant>,
     /// Every open project's runtime, keyed by id — an id-addressed side
     /// table (unlike `AppState::projects`, which is ordered for the
     /// switcher). The active one is reached through
@@ -366,7 +365,7 @@ pub(super) struct Runtime {
     /// Where that look's finds land.
     pub(super) orphan_results: Landing<Vec<crate::pane::jar::orphans::Orphan>>,
     /// Why each jar a discard of jars no spyc owns couldn't end didn't.
-    pub(super) orphan_discards: Landing<Vec<String>>,
+    pub(super) orphan_discards: Landing<Vec<super::orphan_jars::NotEnded>>,
     /// This session's upgrades of its jars (`app::jar_upgrades`).
     pub(super) jar_upgrades: super::jar_upgrades::JarUpgrades,
     /// What each look at a tab's jar came to: the tab's id and label too.
@@ -526,10 +525,10 @@ impl Runtime {
             autosave_last_saved_fp: None,
             jar_takes: 0,
             autosave_due: None,
+            autosaves: Landing::default(),
             pane_scroll_settle: None,
             scope_waiters: Vec::new(),
             cooking: super::cooking::Cooking::default(),
-            cooking_since: None,
             projects: std::collections::HashMap::from([(active, ProjectRuntime::default())]),
             active,
             lua: None,

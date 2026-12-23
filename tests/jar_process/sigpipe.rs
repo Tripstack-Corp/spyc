@@ -360,10 +360,8 @@ mod trace {
         }
         ptrace::detach(child, None).map_err(|e| format!("let the holder go: {e}"))?;
         while !patience.over() {
-            let state = std::fs::read_to_string(format!("/proc/{child}/stat")).unwrap_or_default();
             // A zombie or nothing: its descriptors are closed either way.
-            let after_name = state.rsplit_once(')').map_or("", |(_, rest)| rest);
-            if state.is_empty() || after_name.trim_start().starts_with('Z') {
+            if !crate::running::runs(child.as_raw()) {
                 return Ok(());
             }
             std::thread::sleep(std::time::Duration::from_millis(1));

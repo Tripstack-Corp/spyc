@@ -3,7 +3,9 @@
 //! prints nothing, a worker starts its jar, and the jar's host takes the
 //! stand-in's place when it lands ([`App::apply_capture_starts`]), in the
 //! capture or in the task it was sent to meanwhile. A capture closed
-//! meanwhile takes nothing: the host that lands for it is ended at once.
+//! meanwhile takes nothing: the host that lands for it is ended at once. A quit
+//! ends every capture's and task's program, one still starting once it lands
+//! (`at_quit`, ruling 93).
 //!
 //! A capture's jar keeps its output and exit until spyc collects them
 //! (`spyc_jar::cli::UNTIL_READ`): with spyc there, the jar ends as its
@@ -18,6 +20,8 @@ use crate::pane::pty_host::PtyHost;
 
 use super::landing::spawn_worker;
 use super::{App, Wake};
+
+mod at_quit;
 
 /// A capture's host, started in a jar on a worker, or why it wasn't.
 pub(super) struct CaptureStart {
@@ -50,8 +54,9 @@ impl App {
         let (cmd, dir) = (cmd.to_string(), dir.to_path_buf());
         let told = told.map(|(k, v)| (k.to_string(), v.to_string())).to_vec();
         let place = self.runtime.jar_place.clone();
-        let (host, id) =
-            self.start_on_worker(None, move || start_in_jar(&cmd, &dir, place, (&env, told)))?;
+        let (host, id) = self.start_on_worker(None, move |watch| {
+            start_in_jar(&cmd, &dir, place, (&env, told), watch)
+        })?;
         Ok((host, Some(id)))
     }
 
@@ -71,7 +76,7 @@ impl App {
         let socket = socket.to_path_buf();
         let place = self.runtime.jar_place.clone();
         let record = Some(socket.clone());
-        self.start_on_worker(record, move || retake_jar(socket, place, from))
+        self.start_on_worker(record, move |watch| retake_jar(socket, place, from, watch))
     }
 
     /// Take back the jar `host` drove, which ended this spyc's lease with its
@@ -100,26 +105,29 @@ impl App {
         }
     }
 
-    /// A stand-in host, and the id of the start `start` makes on a worker.
+    /// A stand-in host, and the id of the start `start` makes on a worker,
+    /// which gives up once the stand-in has gone.
     fn start_on_worker(
         &mut self,
         socket: Option<std::path::PathBuf>,
-        start: impl FnOnce() -> anyhow::Result<PtyHost> + Send + 'static,
+        start: impl FnOnce(jar::Watch) -> anyhow::Result<PtyHost> + Send + 'static,
     ) -> anyhow::Result<(PtyHost, u64)> {
         let size = capture_size();
-        let stand_in = PtyHost::around_jar(jar::starting("", socket.as_deref(), size), size)?;
+        let (stand_in, watch) = jar::starting_watched("", socket.as_deref(), size);
+        let stand_in = PtyHost::around_jar(stand_in, size)?;
         self.runtime.capture_start_seq += 1;
         let id = self.runtime.capture_start_seq;
         let results = self
             .runtime
             .capture_starts
-            .sender_waking(self.loop_waker(Wake::PaneStart));
+            .sender_awaited(self.loop_waker(Wake::PaneStart));
         let again = socket.clone();
         spawn_worker(
             results,
             move || CaptureStart {
                 id,
-                host: start(),
+                // What the start waits for is no part of the output.
+                host: start(watch.unsaid()),
                 socket,
             },
             move |panic| CaptureStart {
@@ -256,11 +264,12 @@ fn start_in_jar(
     dir: &Path,
     place: Option<jar::Place>,
     (env, told): (&[(String, String)], spyc_jar::cli::Info),
+    watch: jar::Watch,
 ) -> anyhow::Result<PtyHost> {
     // SPYC-TRAP(jar-off-the-loop): a capture's jar is asked for only on this
     // worker.
     let name = uuid::Uuid::now_v7().to_string();
-    let mut spec = jar::spec_for(place, &name, None)?;
+    let mut spec = jar::spec_for(place, &name, None)?.watched(Some(watch));
     spec.exit_linger = Some(spyc_jar::cli::UNTIL_READ);
     spec.info = told;
     let host = spawn_capture(cmd, dir, Some(spec), env);
@@ -276,6 +285,7 @@ fn retake_jar(
     socket: std::path::PathBuf,
     place: Option<jar::Place>,
     from: Option<u64>,
+    watch: jar::Watch,
 ) -> anyhow::Result<PtyHost> {
     // SPYC-TRAP(jar-off-the-loop): only on this worker.
     let name = uuid::Uuid::now_v7().to_string();
@@ -285,6 +295,7 @@ fn retake_jar(
         None => jar::Place::for_this_user()?,
     };
     let spec = jar::spec_for(Some(place), &name, None)?
+        .watched(Some(watch))
         .retaking(socket, None)
         .replaying_from(from);
     spawn_capture("", Path::new("/"), Some(spec), &[])

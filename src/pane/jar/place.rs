@@ -36,9 +36,9 @@ pub struct Place {
     /// Where each jar's token is kept, `0600`, by its socket's name.
     pub tokens: PathBuf,
     /// How long a jar started here holds its program for this spyc to
-    /// connect (decision M), and so how long spyc waits for it to answer: the
-    /// jar's clock starts after spyc's, so spyc never gives up on a jar that
-    /// may still start the program.
+    /// connect (decision M): it ends, having started nothing, when no owner
+    /// comes in that time. spyc waits for it to answer while its process runs,
+    /// so spyc never gives up on a jar that may still start the program.
     pub hold: std::time::Duration,
     /// How long a repaint after a gap holds the program's size a row off
     /// ([`super::repaint`]).
@@ -429,6 +429,18 @@ pub fn socket_state(socket: &Path) -> SocketState {
         LockState::Free => SocketState::Stale,
         LockState::Unknown if spyc_jar::client::answers_now(socket) => SocketState::Live,
         LockState::Unknown => SocketState::Unknown,
+    }
+}
+
+/// Whether the jar at `socket` has gone, on [`socket_state`]'s evidence for
+/// `Stale` or `Missing`, read from its files alone: no jar is connected to,
+/// so spyc's loop may ask it of each jar a session names.
+pub fn gone(socket: &Path) -> bool {
+    use spyc_jar::lock::LockState;
+    match spyc_jar::lock::state(socket) {
+        LockState::Held => false,
+        LockState::Free => true,
+        LockState::Unknown => socket.symlink_metadata().is_err(),
     }
 }
 

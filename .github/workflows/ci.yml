@@ -3,10 +3,14 @@
 # Ported from the retired `bitbucket-pipelines.yml` (archived under
 # docs/archive/). Same contract, plus the package check:
 #   - PR                  → lint ∥ test ∥ package
+#   - docs-only PR        → the same, but of the tests only those that read the
+#                           docs (the `docs` part) and the scripts': the
+#                           `changes` job says which, with scripts/docs_only.py
 #   - push to main (merge)→ lint ∥ test ∥ package ∥ coverage
 #   - macOS lint and links → macos.yml, when they can change
 #   - macOS tests          → macos-test.yml, when Rust or a Cargo file changes
-#   - feature push, no PR → no CI (open the PR for feedback)
+#   - feature push, no PR → no CI: start it by hand on the branch
+#                           (`gh workflow run ci.yml --ref BRANCH`), or open the PR
 #
 # Toolchain is pinned by `rust-toolchain.toml` (rustup auto-installs and
 # selects it on the first cargo call, incl. the rustfmt/clippy components),
@@ -20,6 +24,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 # A newer push to the same PR/branch cancels the in-flight run.
 concurrency:
@@ -93,9 +98,56 @@ jobs:
           install -m 0755 /tmp/actionlint "$HOME/.cargo/bin/actionlint"
           make lint-workflows
 
-  test:
-    name: Tests (cargo test --all-targets)
+  # Whether this is a PR that changes only documentation, and so which parts of
+  # the tests run. Anything it can't tell is the full run (scripts/docs_only.py).
+  changes:
+    name: What the PR changes
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.decide.outputs.docs_only }}
+      parts: ${{ steps.decide.outputs.parts }}
+    steps:
+      # A PR's checkout is GitHub's merge commit; the diff needs its parents.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Documentation only, or code
+        id: decide
+        run: python3 scripts/docs_only.py
+
+  # `make test` in parts, side by side: one after another they took over half an
+  # hour, and a PR waits for them before it merges.
+  test-part:
+    name: Tests, ${{ matrix.part }}
+    needs: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.changes.outputs.parts) }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Toolchain + C compiler
+        run: rustc --version && cc --version
+      - uses: Swatinem/rust-cache@v2
+      # A test of a copy's zsh needs one, and fails where CI is set without it.
+      # The remote jar tests (tests/jar_remote.rs) run their own unprivileged
+      # sshd on 127.0.0.1 and fail here, never skip, without OpenSSH. No test of
+      # the docs part starts either.
+      - name: zsh and OpenSSH
+        if: matrix.part != 'docs'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq zsh openssh-server openssh-client
+      - name: Tests
+        run: make test-shard SHARD=${{ matrix.part }}
+
+  test-scripts:
+    name: Tests, scripts and released jars
+    needs: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
     # actions: read lets the fixture script tell a tag release.yml still
     # publishes from one whose release is gone.
     permissions:
@@ -106,27 +158,49 @@ jobs:
       - name: Toolchain + C compiler
         run: rustc --version && cc --version
       - uses: Swatinem/rust-cache@v2
-      # A test of a copy's zsh needs one, and fails where CI is set without it.
-      # The remote jar tests (tests/jar_remote.rs) run their own unprivileged
-      # sshd on 127.0.0.1 and fail here, never skip, without OpenSSH.
-      - name: zsh and OpenSSH
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq zsh openssh-server openssh-client
-      - name: Tests
-        run: make test
       # scripts/test_vt_sys_version.py compares crates/spyc-vt-sys with the
       # newest release tag, and the checkout fetched none.
       - name: Release tags
         run: git fetch --no-tags --depth=1 origin '+refs/tags/v*:refs/tags/v*'
       - name: Build-directory script tests
         run: make test-scripts
+      # The scripts' tests read the docs and the workflows; no doc changes what
+      # the two steps below check.
+      - name: The parts hold every test once
+        if: needs.changes.outputs.docs_only != 'true'
+        run: make test-shards-check
       # Every release's spyc and spyc-jar (3.0.0-rc.1 on, rcs included), Linux's
       # static musl build, fetched from its release and driven beside this
       # build: a released jar runs on under every later spyc, and a released
       # spyc beside a later jar. macOS's: jar-compat.yml.
       - name: Released jars (jar_compat)
+        if: needs.changes.outputs.docs_only != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: make test-jar-compat
+
+  test:
+    # A REQUIRED STATUS CHECK by this `name`: see `lint`'s before a rename.
+    name: Tests (cargo test --all-targets)
+    # It stands for the parts. GitHub counts a skipped required check as passed,
+    # and a job whose `needs` failed is skipped: so it always runs, and passes
+    # only when `changes` said which parts to run and every one succeeded.
+    if: always()
+    needs: [changes, test-part, test-scripts]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every part succeeded
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
+          PARTS: ${{ needs.test-part.result }}
+          SCRIPTS: ${{ needs.test-scripts.result }}
+        run: |
+          echo "changes: $CHANGES, docs only: $DOCS_ONLY; parts: $PARTS; scripts and released jars: $SCRIPTS"
+          [ "$CHANGES" = success ]
+          [ "$DOCS_ONLY" = true ] || [ "$DOCS_ONLY" = false ]
+          [ "$PARTS" = success ]
+          [ "$SCRIPTS" = success ]
 
   package:
     name: Package (cargo package --workspace)

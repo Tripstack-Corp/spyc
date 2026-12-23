@@ -8,7 +8,7 @@ use super::*;
 
 /// `:q` in `a`, answered yes when it asks for the programs still running,
 /// and its exit, a success.
-fn quit(a: &mut Spyc) {
+pub fn quit(a: &mut Spyc) {
     a.type_keys(b":q\r");
     // It asks first while programs run; a key typed once it has gone meets a
     // closed PTY.
@@ -34,12 +34,12 @@ fn quit(a: &mut Spyc) {
 
 /// A plain spyc in a world of its own running [`TABS`] tabs, and a task with
 /// `task`, with `vars` set: it, and what runs before the test acts.
-fn plain_with(world: &World, task: bool, vars: &[(&str, &str)]) -> (Spyc, Before) {
+pub fn plain_with(world: &World, task: bool, vars: &[(&str, &str)]) -> (Spyc, Before) {
     plain_in(world, &world.home("ha", TABS), task, vars)
 }
 
 /// [`plain_with`], its tabs those `home` opens.
-fn plain_in(world: &World, home: &Path, task: bool, vars: &[(&str, &str)]) -> (Spyc, Before) {
+pub fn plain_in(world: &World, home: &Path, task: bool, vars: &[(&str, &str)]) -> (Spyc, Before) {
     let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
     // macOS scans a new executable on its first run: not inside the waits.
     let _ = std::process::Command::new(spyc)
@@ -107,8 +107,7 @@ fn a_panic_is_a_crash_not_a_quit_and_leaves_every_jar_running() {
 
 /// The control for #1875: a quit, unlike a panic, ends every tab's program. A
 /// jar may keep its program's exit a while for an owner to hear, so only the
-/// programs are looked for. No task runs: a quit ends a task's program only
-/// through its host's drop, whose word to the jar can race spyc's exit.
+/// programs are looked for. The tasks' and the capture's: `quit_tasks`.
 #[test]
 fn a_quit_ends_every_tabs_program() {
     let _turn = Turn::take();
@@ -450,7 +449,7 @@ fn held_programs(world: &World, owner: i32) -> Vec<(i32, bool)> {
 /// (`test_programs::answers_pokes_at`): each marks its start as
 /// `World::home`'s do, and adds each line written to its FIFO,
 /// `pokes/<pid>`, to `pokes/<pid>.heard`.
-fn answering_home(world: &World, tabs: usize) -> PathBuf {
+pub fn answering_home(world: &World, tabs: usize) -> PathBuf {
     let pokes = world.root.join("pokes");
     std::fs::create_dir(&pokes).unwrap();
     let tab = format!(
@@ -488,7 +487,7 @@ fn poke(world: &World, pid: i32) -> bool {
 /// program sent a Kill runs nothing more, so the answer is the verdict, never
 /// a clock. Each such program is poked until a line goes, its pid then in
 /// `poked`.
-fn ran_on_unowned(world: &World, poked: &mut Vec<i32>) -> Option<String> {
+pub fn ran_on_unowned(world: &World, poked: &mut Vec<i32>) -> Option<String> {
     for socket in world.jars() {
         let Ok(fields) = spyc_jar::client::describe(&socket) else {
             continue;
@@ -1077,7 +1076,7 @@ fn ended_or_killed(pid: i32) -> bool {
         return true;
     };
     let fields: Vec<&str> = after.split_whitespace().collect();
-    if matches!(fields.first().copied(), Some("Z" | "X" | "x")) {
+    if crate::running::stat_has_ended(&stat) {
         return true;
     }
     let flags: u64 = fields.get(6).and_then(|s| s.parse().ok()).unwrap_or(0);

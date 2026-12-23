@@ -235,6 +235,39 @@ pub fn ignores_terminate_until(go: &Path) -> String {
     ))
 }
 
+/// A pane's command that prints `READY` and waits to be asked to end; then it
+/// prints 8 MB, more than a host's channel and a terminal hold, writes `out`,
+/// and ends with 7.
+pub fn prints_much_when_asked_to_end(out: &Path) -> String {
+    sh_c(&capped(&format!(
+        "trap \"yes | head -c 8000000; echo printed > {} || exit 1; exit 7\" TERM; echo READY || exit 1; \
+         while :; do [ -t 0 ] || exit 1; sleep 0.05; done",
+        out.display()
+    )))
+}
+
+/// A pane's command that waits for `go` to exist, prints `n` bytes of `y`
+/// lines, and at the hangup prints `bye` and ends, as an agent putting its
+/// terminal back prints as it ends.
+pub fn prints_much_then_bye_on_hangup(n: u64, go: &Path) -> String {
+    sh_c(&capped(&format!(
+        "trap \"echo bye || exit 1; exit 0\" HUP; while [ ! -e {go} ]; do [ -t 0 ] || exit 1; sleep 0.05; done; \
+         yes | head -c {n}; while [ -t 0 ]; do sleep 0.05; done",
+        go = go.display()
+    )))
+}
+
+/// A pane's command that ends when asked to, leaving a job on its terminal
+/// that ignores the ask and the hangup and prints until a write fails or
+/// `dir` goes, then writes `dir/unread`.
+pub fn leaves_a_job_printing(dir: &Path) -> String {
+    let d = dir.display();
+    sh_c(&capped(&format!(
+        "(trap \"\" TERM; trap \"\" HUP; (while [ -d {d} ]; do printf \"%0500d\\n\" 0 || exit 1; done); \
+         echo unread > {d}/unread || exit 1) & wait"
+    )))
+}
+
 /// Ignores the hangup, prints `hangups-ignored`, and runs on past its
 /// terminal's end, until `dir` goes.
 pub fn outlives_its_terminal(dir: &Path) -> String {
@@ -563,11 +596,6 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
         p("floods_until", floods_until(&stop, &file), Term),
         p("floods_marked_lines", floods_marked_lines(), Term),
         p("ignores_hangup", ignores_hangup(), Term),
-        p(
-            "ignores_terminate_until",
-            ignores_terminate_until(&go),
-            Term,
-        ),
         p("outlives_its_terminal", outlives_its_terminal(dir), Dir),
         p(
             "outlives_its_terminal_noting_pid",
@@ -612,6 +640,7 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
         ),
     ];
     all.push(p("held_until", held_until(&go), Dir));
+    all.extend(asked_to_end(dir));
     all.extend(jars(dir));
     all.push(p(
         "spyc_refusing_all_but_restore",
@@ -619,6 +648,20 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
         Term,
     ));
     all
+}
+
+/// The [`catalog`]'s programs that a test asks to end.
+fn asked_to_end(dir: &Path) -> Vec<Program> {
+    use Ends::WithItsTerminal as Term;
+    let ignores = ignores_terminate_until(&dir.join("go"));
+    let much = prints_much_when_asked_to_end(&dir.join("file"));
+    let bye = prints_much_then_bye_on_hangup(3_000_000, &dir.join("go"));
+    vec![
+        p("prints_much_then_bye_on_hangup", bye, Term),
+        p("ignores_terminate_until", ignores, Term),
+        p("prints_much_when_asked_to_end", much, Term),
+        p("leaves_a_job_printing", leaves_a_job_printing(dir), Term),
+    ]
 }
 
 /// The [`catalog`]'s stand-ins for `spyc-jar`, each running `/bin/true`

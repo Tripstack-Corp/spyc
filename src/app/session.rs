@@ -24,6 +24,10 @@ use std::time::{Duration, Instant};
 use super::state::{AppState, ProjectId, Side, VsplitMode};
 use super::{App, Deadline, RunCtx};
 
+mod autosave_worker;
+
+pub(super) use autosave_worker::Autosaved;
+
 /// Which history the history editor popup lists, edits and runs from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum EditedHistory {
@@ -206,19 +210,24 @@ pub(super) fn saved_tab(
         pane_id: t.info.id.clone(),
         agent_hint: t.info.agent_hint,
         unopened: false,
-        // A start that made the tab forget its program keeps its jar.
-        jar_socket: t
-            .pane
-            .jar_socket()
-            .or_else(|| t.pane.host.forget.kept_jar())
-            .map(std::path::Path::to_path_buf),
+        jar_socket: listed_jar(t).map(std::path::Path::to_path_buf),
         live: None,
         jar_process: t.pane.host.jar_facts().process,
-        jar_program: t.pane.host.jar_facts().program(),
+        jar_program: t.pane.host.jar_facts().looks_for(),
         program_state: t.pane.program_state(),
         copy_of: t.info.copy_of.clone(),
         built_by_spyc: t.info.built_by_spyc,
     }
+}
+
+/// The jar a save lists for tab `t`: the one its program runs in, or, while
+/// a start that made the tab forget its program is under way, the jar that
+/// start asked for. `spyc/holds` answers from the same, so a jar a save of
+/// this spyc's lists is one this spyc says it holds (#2387).
+pub(super) fn listed_jar(t: &crate::pane::tabs::TabEntry) -> Option<&std::path::Path> {
+    t.pane
+        .jar_socket()
+        .or_else(|| t.pane.host.forget.kept_jar())
 }
 
 /// [`saved_tab`], given none of the conversations `claims` holds for its codex
@@ -243,6 +252,8 @@ pub(super) type ConversationClaims =
 
 impl App {
     pub fn save_session(&mut self) {
+        // Before the file is looked for, too: the autosave may be making it.
+        self.finish_autosave();
         if self.session_out_of_hand() {
             return;
         }
@@ -269,9 +280,9 @@ impl App {
         self.build_exit_summary(&manifest, &save_result);
     }
 
-    /// P3-2 debounced autosave: persist the current session silently (no exit
-    /// summary), returning whether the write succeeded. Called by
-    /// [`Self::settle_autosave`] when the debounce window elapses.
+    /// Persist the current session silently (no exit summary), before this
+    /// returns: whether the write succeeded. For a step that needs it on disk
+    /// before it goes on; the debounced autosave is `start_autosave`'s.
     pub(super) fn autosave_session(&mut self) -> bool {
         if self.session_out_of_hand() {
             // jar_adopt's autosave-during-^d test waits for this line.
@@ -286,13 +297,14 @@ impl App {
         saved
     }
 
-    /// Save now, as the autosave does once its debounce has run, and count
-    /// this save as the autosave's last. A restore that kept a jar for a
-    /// later restore saves so before it says it did (#2340).
-    pub(super) fn autosave_now(&mut self) {
-        self.autosave_session();
+    /// Save now, on disk before this returns, and count this save as the
+    /// autosave's last. A restore that kept a jar for a
+    /// later restore saves so before it says it did (#2340). Whether it saved.
+    pub(super) fn autosave_now(&mut self) -> bool {
+        let saved = self.autosave_session();
         self.runtime.autosave_last_saved_fp = Some(self.session_fingerprint());
         self.runtime.autosave_due = None;
+        saved
     }
 
     /// Whether this spyc's session is no longer its own to save: let go to
@@ -305,9 +317,10 @@ impl App {
 
     /// Build the [`Manifest`] from live state: every open project, in switcher
     /// order, each read inside it so the column and pane handles name its own.
-    /// Shared by the quit-time [`Self::save_session`] and the debounced
-    /// [`Self::autosave_session`].
+    /// Every save of this session is made from it, once the autosave in flight
+    /// has landed, so the saves reach the disk in the order they were made.
     pub(in crate::app) fn build_manifest(&mut self) -> Manifest {
+        self.finish_autosave();
         // Stable per-process session id (see `AppState::session_id`) so every
         // save overwrites one `<id>.json`; fresh-millis fallback only if it was
         // somehow never assigned.
@@ -560,6 +573,9 @@ impl App {
                 // A tab's jar lands after the save its opening made.
                 t.pane.host.jar_socket().hash(h);
                 t.pane.host.jar_facts().process.hash(h);
+                // A refused restart's program lands after the save its start
+                // made, which names none (#1910).
+                t.pane.host.jar_facts().looks_for().hash(h);
             }
         }
         let project = self.state.active_project();
@@ -608,7 +624,7 @@ impl App {
     /// P3-2 crash-sufficient autosave (PRE-recv settle). Debounce: on a
     /// session-relevant change arm `Deadline::Autosave` `AUTOSAVE_DEBOUNCE` out
     /// (re-armed while changes keep landing); when the quiet window elapses,
-    /// persist. Only armed while dirty ⇒ a clean/idle session wakes nothing
+    /// persist, on a worker (`autosave_worker`). Only armed while dirty ⇒ a clean/idle session wakes nothing
     /// (0 dps). Never needs a redraw.
     pub(crate) fn settle_autosave(&mut self, now: Instant, ctx: &mut RunCtx) {
         // A bare launch (no tabs, split or scope claims) never writes an empty
@@ -629,11 +645,15 @@ impl App {
                 ctx.scheduler.arm(Deadline::Autosave, when);
             }
             AutosaveAction::Wait => {}
+            // Its landing wakes the loop, which comes back here, still due.
+            AutosaveAction::Fire if self.autosave_in_flight() => {
+                ctx.scheduler.disarm(Deadline::Autosave);
+            }
             AutosaveAction::Fire => {
                 // A test holds the save here, a jar being taken back not yet
                 // listed (#1793).
                 crate::pause::at("autosave");
-                self.autosave_now();
+                self.start_autosave();
                 ctx.scheduler.disarm(Deadline::Autosave);
             }
         }
@@ -724,8 +744,8 @@ impl App {
         self.view.project_mut().pager = Some(PagerView::new_plain("session info", lines));
     }
 
-    /// Save the session and quit, ending its tabs: a confirmed quit, and
-    /// `spyc shutdown`, which has no terminal's directory to hand back.
+    /// Save the session and quit, ending its tabs and tasks: a confirmed
+    /// quit, and `spyc shutdown`, which has no terminal's directory to hand back.
     pub(super) fn end_session(&mut self) {
         self.remember_pager_position();
         self.save_session();
@@ -747,7 +767,7 @@ impl App {
                 .flash_info(format!("quit: {}", super::detach::MID_HANDOVER));
         }
         self.state
-            .note_event("quit: the session saved, its tabs ended");
+            .note_event("quit: the session saved, its tabs and tasks ended");
         self.end_session();
         self.write_cwd_file();
     }
@@ -1577,6 +1597,7 @@ mod tests {
             let now = std::time::Instant::now();
             app.settle_autosave(now, &mut ctx);
             app.settle_autosave(now + Duration::from_secs(3), &mut ctx);
+            app.finish_autosave();
             assert!(
                 !crate::state::sessions::session_exists(77),
                 "a bare launch saved"
@@ -1584,6 +1605,7 @@ mod tests {
             app.open_pane_tab("cat");
             app.settle_autosave(now + Duration::from_secs(4), &mut ctx);
             app.settle_autosave(now + Duration::from_secs(7), &mut ctx);
+            app.finish_autosave();
             let tabs = |app: &App| {
                 let file = crate::state::sessions::load_manifests();
                 assert_eq!(file.len(), 1, "{:?}", app.flash_text());
@@ -1593,6 +1615,7 @@ mod tests {
             app.runtime.project_mut().pane_tabs = None;
             app.settle_autosave(now + Duration::from_secs(8), &mut ctx);
             app.settle_autosave(now + Duration::from_secs(11), &mut ctx);
+            app.finish_autosave();
             assert_eq!(tabs(&app), 0, "the closed tab is still saved");
         });
     }

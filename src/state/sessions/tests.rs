@@ -10,6 +10,29 @@ fn now_secs() -> u64 {
     crate::sysinfo::epoch_secs()
 }
 
+/// #2101: every session save, the autosave's and the quit's as well as a
+/// handover's, has the file on disk before it takes the last one's place, so
+/// a power cut leaves the old session or the new one, never an empty file.
+#[test]
+fn a_session_save_is_synced_before_it_replaces_the_last() {
+    use crate::fs::atomic::{Step, steps_of};
+    let tmp = tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let whole = [Step::FileSynced, Step::Renamed, Step::DirSynced];
+        let session = Manifest::one_project(1, now_secs(), "SAGE", "/tmp", Vec::new());
+        assert_eq!(
+            steps_of(|| save_session_durably(&session).unwrap()),
+            whole,
+            "a handover's save"
+        );
+        assert_eq!(
+            steps_of(|| save_session(&session).unwrap()),
+            whole,
+            "an ordinary save"
+        );
+    });
+}
+
 #[test]
 fn slug_replaces_path_separators() {
     assert_eq!(
@@ -1191,4 +1214,43 @@ fn an_older_record_is_never_judged_saved_elsewhere() {
     assert_eq!(older.whereabouts(), None);
     assert!(!older.saved_elsewhere());
     assert_eq!(older.saved_where(), None);
+}
+
+/// A quit takes each task it ended out of the saved session, by its jar, and
+/// leaves the rest of the file as saved. With none of its tasks ended, or no
+/// file, nothing is written.
+#[test]
+fn a_task_a_quit_ended_leaves_the_saved_session() {
+    let tmp = tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let task = |jar: &str| SavedTask {
+            title: jar.into(),
+            cmd_display: "make".into(),
+            jar_socket: jar.into(),
+        };
+        let gone = |jar: &str| [std::path::PathBuf::from(jar)];
+        let dir = std::path::Path::new("/w");
+        let mut saved = Manifest::one_project(7, 100, "CUMIN_TEST", dir, Vec::new());
+        saved.tasks = vec![task("/j/ended.sock"), task("/j/runs-on.sock")];
+        save_session(&saved).unwrap();
+        forget_tasks(7, &gone("/j/ended.sock")).unwrap();
+        saved.tasks.remove(0);
+        let left = load_manifests();
+        assert_eq!(left.len(), 1);
+        assert_eq!(
+            serde_json::to_value(&left[0]).unwrap(),
+            serde_json::to_value(&saved).unwrap(),
+            "only the ended task leaves the file"
+        );
+        let path = sessions_dir().unwrap().join("7.json");
+        let written = std::fs::metadata(&path).unwrap().modified().unwrap();
+        forget_tasks(7, &gone("/j/another.sock")).unwrap();
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().modified().unwrap(),
+            written,
+            "written again with nothing to take out"
+        );
+        forget_tasks(8, &gone("/j/ended.sock")).unwrap();
+        assert!(!session_exists(8), "a session was written for no file");
+    });
 }

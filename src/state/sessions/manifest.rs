@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use super::judged::{Around, Judged, Taken};
 use super::{AgentKind, SavedColumn, SavedTab, SavedVsplit};
 use crate::config::AgentHudMode;
 use crate::proc_group::table::{self, Table, Whereabouts};
@@ -60,72 +61,6 @@ fn running_on(saved: crate::proc_group::Saved, held_named: impl FnOnce() -> bool
 /// says it is on its way to.
 fn taken_on(running: bool, pid: Option<u32>, handed_over: impl FnOnce() -> bool) -> bool {
     running || (pid.is_none() && handed_over())
-}
-
-/// Why a session is another spyc's, so a restore of it here is a copy that
-/// takes none of its jars (#2037).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Taken {
-    /// The spyc that saved it runs ([`Manifest::running`]).
-    Running,
-    /// Saved as no running spyc's, the session jar going by its name runs
-    /// its spyc.
-    SessionJar,
-    /// Saved as no running spyc's, the spyc that saved it holds its handover
-    /// lock: a `:detach` whose moved session's jar hasn't run yet.
-    HandingOver,
-    /// Saved as no running spyc's, a live process other than this spyc owns
-    /// a jar it names, and no running spyc's saved session names that jar.
-    JarsHeld,
-}
-
-/// What a judge of a saved session reads besides its jars (#2037).
-#[derive(Debug, Clone, Copy)]
-pub struct Around<'a> {
-    /// The session jars' directory.
-    pub sessions: &'a Path,
-    /// This spyc's own session jar, when it runs in one.
-    pub own: Option<&'a Path>,
-    /// The saved sessions' directory, where a handover's lock is.
-    pub saved: Option<&'a Path>,
-    /// Every saved session.
-    pub all: &'a [Manifest],
-}
-
-/// What a saved session's jars said when they were asked, once, for the
-/// `-r` picker's row and the restore of it, off spyc's loop (#2037).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Judged {
-    pub taken: Option<Taken>,
-    /// The jars it names that a running spyc owns and its saved session
-    /// names: that spyc's, so a restore leaves them to it.
-    pub held: HashSet<PathBuf>,
-    /// The jars it names that may be live and didn't answer in time: nothing
-    /// is concluded of them, so a restore neither takes nor starts them, and
-    /// keeps the file whole for a later restore to ask again. A session jar
-    /// by its name that didn't answer is here with every jar it names: its
-    /// spyc may be taking them (#2225).
-    pub unanswered: HashSet<PathBuf>,
-}
-
-impl Judged {
-    /// A session whose spyc runs.
-    pub fn running() -> Self {
-        Self {
-            taken: Some(Taken::Running),
-            ..Self::default()
-        }
-    }
-
-    /// What a restore leaves out: what a running spyc's session holds and
-    /// what didn't answer. A copy, of a session another spyc has, takes no
-    /// jar and starts every tab fresh, so it leaves out nothing.
-    pub fn left_out(&self) -> HashSet<PathBuf> {
-        if self.taken.is_some() {
-            return HashSet::new();
-        }
-        self.held.union(&self.unanswered).cloned().collect()
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -326,10 +261,7 @@ pub(super) fn judged(
     started: Option<u64>,
     exact: crate::proc_group::Exact,
 ) -> crate::proc_group::Saved {
-    started.map_or_else(
-        || crate::proc_group::saved_without_start(pid, exact),
-        |started| crate::proc_group::saved_exactly(pid, started, exact),
-    )
+    crate::proc_group::saved_spyc(pid, started, exact)
 }
 
 /// Whether a live spyc holds the handover lock of the session saved in
@@ -378,6 +310,18 @@ impl Manifest {
         open.chain(closed)
             .flat_map(|p| p.tabs.iter().filter_map(|t| t.jar_socket.as_deref()))
             .chain(self.tasks.iter().map(|t| t.jar_socket.as_path()))
+    }
+
+    /// The jars it names that aren't there: gone, by their files alone
+    /// (`place::gone`, which connects to none, so spyc's loop may ask), or
+    /// every one of a session another machine saved, whose paths say nothing
+    /// here and aren't looked at.
+    pub(super) fn jars_not_there(&self) -> HashSet<PathBuf> {
+        let elsewhere = self.saved_elsewhere();
+        self.jar_sockets()
+            .filter(|s| elsewhere || crate::pane::jar::place::gone(s))
+            .map(Path::to_path_buf)
+            .collect()
     }
 
     /// The project to restore: the one the user was in, else the first.
@@ -466,8 +410,10 @@ impl Manifest {
     /// `:detach`, `:attach`) saves it so before it lets any jar go, and
     /// before its session jar runs. A crash leaves its jars with no owner and
     /// the lock free, or the jar holding only its spyc's exit: `spyc -r` takes
-    /// the session whole. This spyc's own session, by its own session jar's
-    /// name, is its to take whoever holds the jars meanwhile. A jar that may
+    /// the session whole. So does one whose jars still name, as their owner,
+    /// a spyc this process table shows gone, before they have read its
+    /// connection's close (#2225). This spyc's own session, by its own
+    /// session jar's name, is its to take whoever holds the jars meanwhile. A jar that may
     /// be live and doesn't answer in time says nothing: it is left alone.
     ///
     /// Every jar it names is asked, so this runs off spyc's loop: a jar
@@ -494,7 +440,7 @@ impl Manifest {
             all,
         } = around;
         if self.running_in(sessions, own) {
-            return Judged::running();
+            return Judged::running(self);
         }
         if self.pid.is_none() {
             use crate::pane::jar::session::{SpycNamed, runs_spyc_named};
@@ -502,17 +448,16 @@ impl Manifest {
                 SpycNamed::Runs => {
                     return Judged {
                         taken: Some(Taken::SessionJar),
+                        not_there: self.jars_not_there(),
                         ..Judged::default()
                     };
                 }
                 // Whether its spyc runs isn't known, so neither is whether
                 // that spyc is taking the jars: each is left alone (#2225).
                 SpycNamed::Unanswered(socket) => {
-                    let jars = self.jar_sockets().map(Path::to_path_buf);
-                    return Judged {
-                        unanswered: std::iter::once(socket).chain(jars).collect(),
-                        ..Judged::default()
-                    };
+                    let mut judged = Judged::none_asked(self);
+                    judged.unanswered.insert(socket);
+                    return judged;
                 }
                 SpycNamed::RunsNone => {}
             }
@@ -541,10 +486,15 @@ impl Manifest {
                     on_its_way |= !taken;
                     if taken {
                         judged.held.insert(socket.to_path_buf());
+                    } else {
+                        judged.on_its_way.insert(socket.to_path_buf());
                     }
                 }
                 Owned::Unanswered => {
                     judged.unanswered.insert(socket.to_path_buf());
+                }
+                Owned::Nobody => {
+                    judged.answered.insert(socket.to_path_buf());
                 }
                 Owned::NotByAnother => {}
             }
@@ -580,7 +530,7 @@ impl Manifest {
     /// its lock. `None` when a jar must be asked, off spyc's loop.
     pub fn judged_without_asking(&self, sessions: &Path, own: Option<&Path>) -> Option<Judged> {
         if self.running_in(sessions, own) {
-            return Some(Judged::running());
+            return Some(Judged::running(self));
         }
         let no_jar = !self.jar_sockets().any(|s| s.symlink_metadata().is_ok());
         let no_session_jar =
@@ -602,7 +552,7 @@ impl Manifest {
     }
 
     /// Whether this is the session of the session jar at `own`, this spyc's.
-    fn is_own(&self, own: Option<&Path>) -> bool {
+    pub fn is_own(&self, own: Option<&Path>) -> bool {
         own.is_some_and(|own| crate::pane::jar::session::goes_by(own, &self.name))
     }
 
@@ -877,6 +827,17 @@ pub fn parse_manifest(value: serde_json::Value) -> Option<Manifest> {
     }
 }
 
+/// The version of a saved file that spyc 2.x restores, as
+/// [`parse_manifest`] reads it: 1 for one with no `version`, 2 for version 2.
+/// `None` for this version's file, which 2.x skips, and any other.
+pub fn version_2x_restores(value: &serde_json::Value) -> Option<u32> {
+    match value.get("version") {
+        None => Some(1),
+        Some(version) if version.as_u64() == Some(u64::from(BEFORE_JARS)) => Some(BEFORE_JARS),
+        Some(_) => None,
+    }
+}
+
 /// Several projects as one picker cell: `spyc (3 tabs) · web (1) · api`. The
 /// first count names its unit; a project with no tabs shows none.
 pub fn project_list_label(projects: &[SavedProject]) -> String {
@@ -1136,6 +1097,22 @@ mod tests {
         );
     }
 
+    /// The files 2.x restores are the ones with no `version` and version 2,
+    /// pinned from 2.4.0's `parse_manifest`; this version's and a newer one
+    /// are not.
+    #[test]
+    fn the_files_2_x_restores_are_versions_1_and_2() {
+        assert_eq!(version_2x_restores(&v1()), Some(1));
+        let mut text = serde_json::to_value(parse_manifest(v1()).unwrap()).unwrap();
+        assert_eq!(version_2x_restores(&text), None, "this version's own save");
+        text["version"] = json!(2);
+        assert_eq!(version_2x_restores(&text), Some(2));
+        text["version"] = json!(MANIFEST_VERSION + 1);
+        assert_eq!(version_2x_restores(&text), None);
+        text["version"] = json!("2");
+        assert_eq!(version_2x_restores(&text), None, "2.4.0 skips a string");
+    }
+
     /// A file from a newer spyc is skipped, not misread.
     #[test]
     fn a_newer_version_is_skipped() {
@@ -1290,6 +1267,39 @@ mod tests {
         let others = judge(Signalable::NotPermitted, Start::At(1), 1);
         assert!(!running_on(others, || false));
         assert!(running_on(others, || true));
+    }
+
+    /// A killed spyc whose other thread can't end yet, in a sync the disk
+    /// holds up, has gone, though a program in that state runs: taken for
+    /// running, its session's restore would be a copy, its agents started twice.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_spyc_whose_first_thread_has_ended_runs_no_session() {
+        use crate::proc_group::{Exact, Saved, saved_exactly};
+        let mut spyc = crate::proc_group::zombie_tests::FirstThreadEnded::start();
+        let (pid, started, exact) = (spyc.pid, spyc.started, spyc.exact);
+        let mut m = parse_manifest(v1()).unwrap();
+        m.pid = Some(pid);
+        m.process_started = Some(started);
+        let judged = [
+            ("running_in", m.running_in(Path::new("/nonexistent"), None)),
+            ("exact", another_spyc_runs(Some(pid), Some(started), exact)),
+            (
+                "seconds",
+                another_spyc_runs(Some(pid), Some(started), Exact::NONE),
+            ),
+            ("no start", another_spyc_runs(Some(pid), None, exact)),
+        ];
+        let as_a_program = saved_exactly(pid, started, exact);
+        assert!(
+            spyc.runs(),
+            "premise: its other thread ran as it was judged"
+        );
+        assert_eq!(as_a_program, Saved::Ours, "a program in that state runs");
+        assert!(
+            judged.iter().all(|(_, runs)| !runs),
+            "a spyc that has gone is taken to run its session: {judged:?}"
+        );
     }
 
     /// #2079: a live spyc of this user's whose start can't be read runs,
@@ -2052,6 +2062,174 @@ mod tests {
             "a session jar by the session's name runs its program, but {} lingering dead ones \
              by the same name hide it (dead_first {dead_first}): {listed:?}",
             dead.len()
+        );
+    }
+
+    /// #2380: a manifest naming three jars: one whose files have gone and one
+    /// whose lock is free, both ended before anyone judged it, and the one at
+    /// the path given, which listens. The listener keeps that one there.
+    fn one_jar_of_three_there(dir: &Path) -> (Manifest, PathBuf, std::os::unix::net::UnixListener) {
+        use std::os::unix::net::UnixListener;
+        let [missing, free, there] =
+            ["missing", "free", "there"].map(|n| dir.join(format!("{n}.sock")));
+        drop(UnixListener::bind(&free).unwrap());
+        std::fs::write(spyc_jar::lock::path(&free), "").unwrap();
+        let listening = UnixListener::bind(&there).unwrap();
+        let mut m = parse_manifest(v1()).unwrap();
+        m.name = "CLOVE".into();
+        m.projects = vec![project("alpha", 3)];
+        for (tab, socket) in m.projects[0]
+            .tabs
+            .iter_mut()
+            .zip([missing, free, there.clone()])
+        {
+            tab.jar_socket = Some(socket);
+        }
+        (m, there, listening)
+    }
+
+    /// #2380, the refuter's `r10_2`: a session's spyc runs, and goes on
+    /// naming the jar of a tab whose program has ended, since it keeps the
+    /// tab. A picker that marks its row `running`, asking no jar, found only
+    /// the jars that were still there.
+    #[test]
+    fn a_running_verdict_found_only_the_jars_still_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut m, there, _listening) = one_jar_of_three_there(dir.path());
+        let mut spyc = std::process::Command::new("sleep")
+            .arg("60")
+            .fork_spawn()
+            .expect("spawn sleep");
+        m.pid = Some(spyc.id());
+        let at_once = m.judged_without_asking(dir.path(), None);
+        let asking = m.judge_in(Around {
+            sessions: dir.path(),
+            own: None,
+            saved: None,
+            all: &[],
+        });
+        let _ = spyc.kill();
+        let _ = spyc.wait();
+        for judged in [
+            at_once.expect("a running spyc's needs no jar asked"),
+            asking,
+        ] {
+            assert_eq!(judged.taken, Some(Taken::Running), "premise");
+            assert_eq!(
+                judged.asked(&m),
+                HashSet::from([there.clone()]),
+                "a jar gone before the picker looked is among those it found: {judged:?}"
+            );
+        }
+    }
+
+    /// #2380: a session another machine saved names that machine's jars,
+    /// which say nothing here: its verdict found none.
+    #[test]
+    fn a_verdict_of_another_machines_session_found_no_jar() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut m, _, _listening) = one_jar_of_three_there(dir.path());
+        m.process_table.boot = Some(uuid::Uuid::from_u128(1));
+        assert!(m.saved_elsewhere(), "premise");
+        let judged = m
+            .judged_without_asking(dir.path(), None)
+            .expect("another machine's needs no jar asked");
+        assert_eq!(judged.taken, Some(Taken::Running), "premise");
+        assert_eq!(judged.asked(&m), HashSet::new(), "{judged:?}");
+    }
+
+    /// #2380: a session handed to the session jar going by its name, which
+    /// runs its spyc, and then one whose session jar doesn't answer: neither
+    /// verdict asks the jars the session names, and each found only the ones
+    /// still there. The silent one leaves every jar alone all the same.
+    #[test]
+    fn a_session_jars_verdict_found_only_the_jars_still_there() {
+        use crate::pane::pty_host::{PtyHost, PtySpec};
+        use std::time::Duration;
+        let dir = crate::pane::jar::test_dir::TestDir::new("jma");
+        let (mut m, there, _listening) = one_jar_of_three_there(dir.path());
+        m.pid = None;
+        let binary = std::env::current_exe()
+            .unwrap()
+            .ancestors()
+            .skip(1)
+            .map(|d| d.join("spyc-jar"))
+            .find(|j| j.is_file())
+            .expect("a built spyc-jar: make test builds it");
+        let place = crate::pane::jar::Place {
+            binary: crate::pane::jar::warmed(binary),
+            dirs: vec![dir.path().join("spyc"), dir.path().join("spyc").join("s")],
+            tokens: dir.path().join("tokens"),
+            hold: crate::pane::jar::place::HOLD,
+            repaint_hold: Duration::from_secs(2),
+        };
+        let host = PtyHost::spawn(PtySpec {
+            project_env: &[],
+            shell: None,
+            command: "exec cat",
+            rows: 24,
+            cols: 80,
+            cwd: dir.path(),
+            env: &[],
+            term: "dumb",
+            nudge_winch: false,
+            debug_dump: false,
+            exec_replace: false,
+            capture_launch_env: false,
+            jar: Some(crate::pane::jar::Spec {
+                place,
+                name: "session".into(),
+                adopt: None,
+                adopt_process: None,
+                retake: false,
+                replay_from: None,
+                exit_linger: None,
+                watch: None,
+                info: Vec::new(),
+            }),
+            record: None,
+            record_process: None,
+            earlier: crate::pane::earlier::Earlier::None,
+            forget: crate::pane::earlier::Forget::default(),
+            keep_unfinished: false,
+        })
+        .unwrap();
+        let socket = host.jar_socket().unwrap().to_path_buf();
+        std::fs::write(socket.with_extension("name"), "CLOVE\n").unwrap();
+        let sessions = socket.parent().unwrap().to_path_buf();
+        let judge = || {
+            m.judge_in(Around {
+                sessions: &sessions,
+                own: None,
+                saved: None,
+                all: &[],
+            })
+        };
+        let jar = spyc_jar::client::describe(&socket)
+            .unwrap()
+            .into_iter()
+            .find(|(k, _)| k == "pid")
+            .and_then(|(_, p)| p.parse::<i32>().ok())
+            .and_then(rustix::process::Pid::from_raw)
+            .unwrap();
+        let runs = judge();
+        rustix::process::kill_process(jar, rustix::process::Signal::STOP).unwrap();
+        let silent = judge();
+        rustix::process::kill_process(jar, rustix::process::Signal::CONT).unwrap();
+        drop(host);
+        assert_eq!(runs.taken, Some(Taken::SessionJar), "premise");
+        assert_eq!(silent.taken, None, "premise");
+        assert!(
+            m.jar_sockets().all(|s| silent.unanswered.contains(s)),
+            "a session jar that didn't answer left a jar to be taken: {silent:?}"
+        );
+        assert_eq!(
+            [runs.asked(&m), silent.asked(&m)],
+            [
+                HashSet::from([there.clone()]),
+                HashSet::from([socket, there])
+            ],
+            "the verdicts of a session jar running its spyc, and of a silent one"
         );
     }
 }
