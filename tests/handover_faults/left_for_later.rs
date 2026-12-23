@@ -352,6 +352,45 @@ fn a_project_away_when_a_session_without_jars_was_restored_comes_back_to_a_later
     a_later_restore_takes_beta(Went::QuitNoJars);
 }
 
+/// X restores `alpha`, `beta` being away, and is killed with its own session
+/// saved and the first session's record not yet cut down to what X left. Both
+/// records then name `alpha`'s tabs, and a later restore of the session takes
+/// every tab back, none started again (#2481).
+#[test]
+fn a_part_restore_killed_between_its_two_saves_loses_no_tab() {
+    let _turn = Turn::take();
+    let world = World::new();
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let away = with_beta_away(&world, Went::Crashed);
+    let (mut x, pauses) = held_at(&world, &away, "hx", &[SAVED]);
+    pick(&away, &x);
+    let gate = hold(&pauses.join(SAVED), "X stands with its copy saved");
+    wait_owned(&world, &away.alphas, x.pid());
+    gone_from_its_jars(&mut x, &away.alphas);
+    drop(gate);
+    std::fs::rename(&away.moved_to, &away.beta).unwrap();
+    let (y, _) = held_at(&world, &away, "hy", &[]);
+    pick(&away, &y);
+    let restored = restore_noted(&world, &y);
+    assert!(
+        !restored.contains("a copy"),
+        "Y restored a copy: {restored}"
+    );
+    let jars = [away.alphas.clone(), away.betas.clone()].concat();
+    wait_owned(&world, &jars, y.pid());
+    for (socket, program) in &away.programs {
+        if let Err(why) = program_held(socket, *program) {
+            panic!("after the later restore: {why}");
+        }
+    }
+    assert_eq!(
+        (tabs_saved_by(&world, &y).len(), world.starts().len()),
+        (2 * TABS, 2 * TABS),
+        "Y lost a tab, or started a program again: {restored}"
+    );
+    no_check_fired(&world, "after the later restore");
+}
+
 /// A jar that doesn't answer X's restore is left to a later one: answering
 /// again, it is Y's, with the program it held, while X keeps the tab it took.
 #[test]

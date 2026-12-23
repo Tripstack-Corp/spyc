@@ -243,8 +243,9 @@ impl App {
     /// it) only when this spyc carries everything in it: every project opened,
     /// every jar answered, and no other spyc still writing it or taking it
     /// ([`Manifest::taken`]).
-    /// Otherwise it is a copy and the file is left as it was, so nothing the
-    /// restore didn't open is lost. What another live spyc owns, which a
+    /// Otherwise it is a copy, and the file keeps what the restore didn't
+    /// open, without the jars' tabs it did, once this spyc's own file has them
+    /// ([`Self::save_and_settle_claim`]). What another live spyc owns, which a
     /// handover gave it before this session's spyc died, is left out of the
     /// restore and of the file it adopts ([`Manifest::without_jars`]). A copy
     /// of a session another spyc has also
@@ -301,6 +302,7 @@ impl App {
         // started again, and its tab stays in the file, which the restore
         // then doesn't adopt, for a later one to try (#2037). This spyc holds
         // it for that restore and keeps its tab saved, unopened (#2239, #2325).
+        let read = manifest;
         let manifest = &self.kept_for_a_later_restore(manifest, judged);
         let Some(active) = manifest.active() else {
             self.state
@@ -377,7 +379,7 @@ impl App {
         }
         self.record_open_roots();
         // Saved before it says what it kept (#2340).
-        self.save_and_settle_claim(claimed.claim, adopt);
+        self.save_and_settle_claim(claimed.claim, (read, &judged.held), adopt);
         self.flash_restored(manifest, judged, &others);
         effects
     }
