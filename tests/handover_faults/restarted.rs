@@ -402,6 +402,59 @@ fn a_crash_in_a_restart_whose_jar_gives_up_waiting_starts_the_tab_again() {
     comes_back_running(&world);
 }
 
+/// `^a R`, the spyc ended at `start.asked` in it, the second start it makes:
+/// the new jar's mark no longer says that no owner asked it, and no hello has
+/// gone, so the jar has run nothing. That jar.
+fn crashed_as_it_asks(world: &mut World) -> i32 {
+    let point = "start.asked:2";
+    world.knobs.push(("SPYC_HANDOVER_FAULT", point.into()));
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let mut a = one_tab(world);
+    saved_as(world, "running", &a);
+    restart(&a);
+    a.killed_at(world, point);
+    let start = restart_mark(world);
+    assert!(
+        start["unasked"].is_null() && start["program"].is_null(),
+        "premise: the mark says asked, and names no program: {start}"
+    );
+    assert_eq!(world.starts().len(), 1, "premise: the new jar ran nothing");
+    marked_jar(&start)
+}
+
+/// Killed between the mark and the hello, the jar still holding the program:
+/// `spyc -r` takes it back and the program runs, once.
+#[test]
+fn a_crash_as_a_restart_asks_its_jar_runs_the_tab_once() {
+    let _turn = Turn::take();
+    let mut world = World::new();
+    crashed_as_it_asks(&mut world);
+    comes_back_running(&world);
+}
+
+/// The same, and the jar gone since: the mark can't say that nothing ran, so
+/// `spyc -r` refuses the tab rather than start what may run already.
+#[test]
+fn a_crash_as_a_restart_asks_a_jar_that_goes_starts_nothing() {
+    let _turn = Turn::take();
+    let mut world = World::new();
+    kill_now(crashed_as_it_asks(&mut world));
+    let r = restored(&world);
+    let refused = || squeezed(&r.text()).contains("can'tberestarted");
+    eventually(
+        "the -r spyc refuses the tab, or starts its program",
+        || refused() || world.starts().len() > 1,
+        || format!("starts {:?}\n{}", world.starts(), r.tail()),
+    );
+    assert_eq!(
+        (refused(), world.starts().len()),
+        (true, 1),
+        "(refused, started): {}",
+        r.tail()
+    );
+    no_check_fired(&world, "after the -r");
+}
+
 /// An older spyc that takes such a jar as its owner starts its program and
 /// says nothing of it in the start's mark. Both gone since, and the program
 /// running on, `spyc -r` starts none beside it.

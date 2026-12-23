@@ -234,7 +234,7 @@ mod checks {
         (
             "src/app/pane_starts.rs",
             "ASK_OWNER",
-            "how long `^a R` waits for a jar to say who owns it before it asks: a bound only, the restart's worker asks again",
+            "how long `^a R` waits for a jar to say who owns it, or for one on its way out to go, before it asks: a bound only, the restart's worker asks and looks again",
         ),
         (
             "src/app/pane_starts.rs",

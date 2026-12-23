@@ -861,8 +861,9 @@ fn before_launch(tab: &str) {
 #[cfg(not(test))]
 const fn before_launch(_: &str) {}
 
-/// How long `^a R` waits for a jar to say who owns it before it asks: a bound
-/// only, since the restart's worker asks again when it gets no answer.
+/// How long `^a R` waits for a jar to say who owns it, or for one on its way
+/// out to go, before it asks: a bound only, since the restart's worker asks
+/// again when it gets no answer.
 const ASK_OWNER: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// How long a stand-in, or a pane nothing will show, has to end.

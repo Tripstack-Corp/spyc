@@ -40,6 +40,30 @@ use super::take::{Holder, LET_GO_POLL, NoToken, OwnedElsewhere, holder};
 use super::watch::Watch;
 use super::{END_HELD_WAIT, ENDING_POLL, JarProcess, PING_EVERY, Place, REBIND_WAIT, held, tokens};
 
+/// Give the jar `process` names up to `wait` to go, where it runs with its
+/// files let go of: one that ends, or was killed, frees its lock a moment
+/// before its process has gone, and isn't one that can't be reached.
+pub fn wait_to_go(socket: &Path, process: Option<JarProcess>, wait: Duration) {
+    let runs = || {
+        let runs = super::unreached(socket, process).is_some();
+        #[cfg(test)]
+        if runs && let Some(goes) = AS_IT_GOES.take() {
+            goes();
+        }
+        runs
+    };
+    super::link::runs_on(runs, wait);
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What a test has happen once, on this thread, after a look finds a jar
+    /// that runs with its files let go of: its process ends, in a moment no
+    /// test can hold.
+    pub static AS_IT_GOES: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// A restart's kill went to the program, but its exit didn't come: the
 /// connection the kill went over closed first, or the tab closed. Whether
 /// the program ended, nothing saw, and nothing was started.

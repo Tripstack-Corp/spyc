@@ -128,6 +128,7 @@ impl App {
         let Some(tabs) = self.runtime.project().pane_tabs.as_ref() else {
             return false;
         };
+        self.let_a_going_jar_go(tabs.active_index());
         if let Some(why) = self.left_by_a_lost_jar(tabs.active_index()) {
             self.state.flash_error(why);
             return true;
@@ -170,6 +171,20 @@ impl App {
             ),
         ));
         true
+    }
+
+    /// Where nothing of the active project's tab at `idx` runs here and its
+    /// jar is on its way out, let it go first, within [`ASK_OWNER`]: a restart
+    /// then says what the jar left, not that it can't be reached.
+    fn let_a_going_jar_go(&self, idx: usize) {
+        let tabs = self.runtime.project().pane_tabs.as_ref();
+        let Some(pane) = tabs.and_then(|t| t.tabs().get(idx)).map(|e| &e.pane) else {
+            return;
+        };
+        let away = pane.is_closed() || pane.exit_status().is_some() || pane.detached();
+        if let Some(socket) = pane.jar_socket().filter(|_| away) {
+            jar::wait_to_go(socket, pane.host.jar_facts().process, ASK_OWNER);
+        }
     }
 
     /// Why a restart of the active project's tab at `idx` must start nothing
@@ -259,6 +274,7 @@ impl App {
     /// Whether a restart nobody confirmed leaves the tab at `idx` alone: its
     /// jar may still hold its program, and nothing of it runs here.
     pub(in crate::app) fn refuses_restart_beside_its_jar(&mut self, idx: usize) -> bool {
+        self.let_a_going_jar_go(idx);
         if let Some(why) = self.left_by_a_lost_jar(idx) {
             self.state.flash_error(why);
             return true;

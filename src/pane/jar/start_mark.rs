@@ -142,13 +142,17 @@ pub(super) fn asking(dir: &Path, socket: &Path) -> anyhow::Result<()> {
     let Some(path) = path_in(dir, socket) else {
         return Ok(());
     };
+    let _step = crate::handover_fault::step();
     let _changing = changing();
     let Some(mut said) = read(&path).filter(|said| said.start.unasked) else {
         return Ok(());
     };
     said.start.unasked = false;
     let said = serde_json::to_vec(&said)?;
-    crate::state::private::write(&path, &said).with_context(|| NotAsked(path))
+    crate::state::private::write(&path, &said).with_context(|| NotAsked(path))?;
+    crate::handover_fault::wrote(crate::handover_fault::Wrote::StartAsked);
+    crate::handover_fault::reached(crate::handover_fault::Point::StartAsked);
+    Ok(())
 }
 
 /// Held while a mark is written or read to be removed: the loop's save takes
