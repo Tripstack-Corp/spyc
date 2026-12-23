@@ -532,6 +532,26 @@ fn read_while_it_comes(client: &mut Client, ack: bool, done: impl Fn(&Seen) -> b
     seen
 }
 
+/// #2281: an owner whose jar ends while it reads says what it had read, so
+/// a program that stalled first shows in the failure. The jar is killed once
+/// the program's mark has come.
+#[test]
+#[should_panic(expected = "ready-mark")]
+fn an_owner_whose_jar_ends_mid_read_says_what_it_read() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let program = test_programs::marks_then_waits_for(&dir.path().join("go"));
+    let mut jar = Jar::start(&[], &["/bin/sh", "-c", &program]);
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    let pid = rustix::process::Pid::from_child(&jar.process);
+    read_while_it_comes(&mut owner, true, |s| {
+        if s.contains("ready-mark") {
+            let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+        }
+        false
+    });
+}
+
 /// Read until `done` holds, acknowledging output as it arrives when `ack`;
 /// a clock never decides that it won't (see [`Patience`]).
 fn read_until(client: &mut Client, ack: bool, done: impl Fn(&Seen) -> bool) -> Seen {
