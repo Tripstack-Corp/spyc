@@ -38,7 +38,8 @@ fn beside_a_silent_spyc_jar(dirs: &Dirs, left: &mut Leftovers) -> (Spyc, PathBuf
 fn screen(spyc: &Spyc) -> String {
     const SIZE: (usize, usize) = (30, 100);
     let text = String::from_utf8_lossy(&spyc.seen.lock().unwrap()).into_owned();
-    let mut cells = vec![vec![' '; SIZE.1]; SIZE.0];
+    let blank = || vec![vec![' '; SIZE.1]; SIZE.0];
+    let mut cells = blank();
     let (mut row, mut col) = (0, 0);
     let mut chars = text.chars();
     while let Some(c) = chars.next() {
@@ -62,16 +63,15 @@ fn screen(spyc: &Spyc) -> String {
                         'd' => row = first.max(1) - 1,
                         'C' => col += first.max(1),
                         'K' if row < SIZE.0 => cells[row][col.min(SIZE.1)..].fill(' '),
-                        'J' => cells.iter_mut().for_each(|line| line.fill(' ')),
-                        'h' if args == "?1049" => {
-                            cells.iter_mut().for_each(|line| line.fill(' '));
-                        }
+                        'J' => cells = blank(),
+                        'h' if args == "?1049" => cells = blank(),
                         _ => {}
                     }
                 }
                 // A string, to its bell or its `ESC \`.
                 Some(']' | '_' | 'P') => {
-                    if chars.by_ref().find(|c| matches!(c, '\x07' | '\x1b')) == Some('\x1b') {
+                    let end = chars.by_ref().find(|c| matches!(c, '\x07' | '\x1b'));
+                    if end == Some('\x1b') {
                         chars.next();
                     }
                 }
