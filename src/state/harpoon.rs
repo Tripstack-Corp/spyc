@@ -29,8 +29,12 @@
 //! This struct is key-agnostic: it persists keyed by whatever `project` path
 //! it's handed. `App::reconcile_harpoon` swaps a column's list (per-column,
 //! on `Commander`) whenever that column's worktree root shifts — so `b` in a
-//! separate worktree gets its own bookmarks, never `a`'s. Missing files are
-//! *not* auto-pruned (the user may have just reverted a deletion); `Hjump`
+//! separate worktree gets its own bookmarks, never `a`'s. Several may hold one
+//! worktree's list (two columns, two projects, two spycs), so a change is made
+//! through [`Harpoon::change`], to the list as it is saved, never to an older
+//! copy; `App::change_harpoon` hands the result to this spyc's other columns
+//! there, and a second spyc takes it up at its own next change, `Hh` or
+//! `H1`..`H9`. Missing files are *not* auto-pruned (the user may have just reverted a deletion); `Hjump`
 //! flashes "gone" if the path no longer resolves and bails.
 
 use std::collections::HashSet;
@@ -60,6 +64,10 @@ pub struct Harpoon {
     /// mutation. Not persisted.
     #[serde(skip)]
     ancestor_cache: HashSet<PathBuf>,
+
+    /// The last save failed, so this copy holds a change the file doesn't.
+    #[serde(skip)]
+    unsaved: bool,
 }
 
 impl Harpoon {
@@ -77,7 +85,7 @@ impl Harpoon {
     }
 
     pub fn contains(&self, path: &Path) -> bool {
-        self.slots.iter().any(|p| p == path)
+        self.position(path).is_some()
     }
 
     /// Append a path to the list. Idempotent (already-harpooned paths
@@ -99,25 +107,29 @@ impl Harpoon {
     /// Remove the first slot matching `path`. Returns the slot number
     /// that was removed (1-based), or `None` if not present.
     pub fn remove(&mut self, path: &Path) -> Option<u8> {
-        let idx = self.slots.iter().position(|p| p == path)?;
+        let idx = self.position(path)?;
         self.slots.remove(idx);
         self.rebuild_ancestors();
         Some((idx + 1) as u8)
     }
 
-    /// Remove the slot at 0-based index. Used by the menu's `dd`
-    /// binding. Returns true if a slot was removed.
-    pub fn remove_at(&mut self, idx: usize) -> bool {
-        if idx >= self.slots.len() {
-            return false;
-        }
-        self.slots.remove(idx);
-        self.rebuild_ancestors();
-        true
+    /// The 0-based index of `path`, if it is in the list.
+    pub fn position(&self, path: &Path) -> Option<usize> {
+        self.slots.iter().position(|p| p == path)
     }
 
-    /// Swap two slots (0-based). Used by the menu's reorder bindings.
-    /// No-op if either index is out of range.
+    /// Put `first` ahead of `then`, the two trading places when it is behind.
+    /// Used by the menu's reorder bindings. By path, so what a second spyc
+    /// moved since the menu was drawn stays moved; no-op if either is gone.
+    pub fn put_ahead(&mut self, first: &Path, then: &Path) {
+        if let (Some(f), Some(t)) = (self.position(first), self.position(then))
+            && f > t
+        {
+            self.swap(f, t);
+        }
+    }
+
+    /// Swap two slots (0-based). No-op if either index is out of range.
     pub fn swap(&mut self, a: usize, b: usize) {
         if a < self.slots.len() && b < self.slots.len() && a != b {
             self.slots.swap(a, b);
@@ -168,16 +180,7 @@ impl Harpoon {
     /// (shouldn't happen given filename keying) we discard the loaded
     /// list rather than apply someone else's slots.
     pub fn load(project: &Path) -> Self {
-        let mut h = (|| -> Option<Self> {
-            let path = Self::disk_path(project)?;
-            let text = crate::state::private::read_to_string(&path).ok()?;
-            let parsed: Self = toml::from_str(&text).ok()?;
-            if parsed.project != project {
-                return None;
-            }
-            Some(parsed)
-        })()
-        .unwrap_or_else(|| Self {
+        let mut h = Self::read(project).unwrap_or_else(|| Self {
             project: project.to_path_buf(),
             ..Default::default()
         });
@@ -186,14 +189,104 @@ impl Harpoon {
         h
     }
 
+    /// The saved list of `project`; `None` when there is none to read.
+    fn read(project: &Path) -> Option<Self> {
+        let path = Self::disk_path(project)?;
+        let text = crate::state::private::read_to_string(&path).ok()?;
+        let parsed: Self = toml::from_str(&text).ok()?;
+        (parsed.project == project).then_some(parsed)
+    }
+
+    /// Make `edit` to the list as it is saved now, not to this copy, since a
+    /// second spyc may have changed the file meanwhile, and save it. The file
+    /// is read, changed and written under a lock, so two spycs' changes at once
+    /// are both kept.
+    ///
+    /// `Err` when it couldn't be saved. This copy then keeps the change, and
+    /// the next one starts from it; only a lock another spyc still holds
+    /// ([`LOCK_WAIT`]) leaves the list as it was. With no saved list to read,
+    /// this copy is what is changed and saved.
+    pub fn change<R>(&mut self, edit: impl FnOnce(&mut Self) -> R) -> std::io::Result<R> {
+        let lock = match lock_lists() {
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return Err(e),
+            lock => lock,
+        };
+        self.refresh();
+        let before = self.slots.clone();
+        let done = edit(self);
+        if self.unsaved || self.slots != before {
+            self.unsaved = true;
+            let _held = lock?;
+            self.save()?;
+            self.unsaved = false;
+        }
+        Ok(done)
+    }
+
+    /// Take up the list as it is saved now, for a key that shows it or goes to
+    /// a slot: a second spyc may have changed it. A copy holding an unsaved
+    /// change stays as it is.
+    pub fn refresh(&mut self) {
+        if !self.unsaved
+            && let Some(saved) = Self::read(&self.project)
+        {
+            self.slots = saved.slots;
+            self.rebuild_ancestors();
+        }
+    }
+
+    /// Try again to save a change whose save failed; nothing to do otherwise.
+    pub fn save_unsaved(&mut self) -> std::io::Result<()> {
+        if self.unsaved {
+            self.change(|_| ())?;
+        }
+        Ok(())
+    }
+
     /// Serialize and write. Creates the parent directory if needed.
     /// Errors are returned to the caller so the App can flash them.
-    pub fn save(&self) -> std::io::Result<()> {
+    fn save(&self) -> std::io::Result<()> {
         let Some(path) = Self::disk_path(&self.project) else {
             return Ok(());
         };
         let text = toml::to_string(self).unwrap_or_default();
         crate::state::private::write(&path, text.as_bytes())
+    }
+}
+
+/// How long a change waits for the lists' lock: far past the longest a peer
+/// holds it, one small file read and written.
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// How often a change asks for a lock a peer holds.
+const LOCK_RETRY: std::time::Duration = std::time::Duration::from_millis(2);
+
+/// Take the lock every change to a saved list is made under, let go when the
+/// file drops: one `flock` for every worktree's list, which the kernel lets go
+/// when its spyc dies. `WouldBlock` when another spyc holds it past
+/// [`LOCK_WAIT`]; `None` with no state directory.
+fn lock_lists() -> std::io::Result<Option<std::fs::File>> {
+    use rustix::fs::{FlockOperation, OFlags, flock};
+    let Some(dir) = state_dir() else {
+        return Ok(None);
+    };
+    let file =
+        crate::state::private::open_file(&dir.join("harpoon/changing.lock"), OFlags::empty())?;
+    let until = std::time::Instant::now() + LOCK_WAIT;
+    loop {
+        match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => return Ok(Some(file)),
+            Err(rustix::io::Errno::WOULDBLOCK) if std::time::Instant::now() < until => {
+                std::thread::sleep(LOCK_RETRY);
+            }
+            Err(rustix::io::Errno::WOULDBLOCK) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::WouldBlock,
+                    "another spyc is changing a harpoon list; nothing was changed",
+                ));
+            }
+            Err(e) => return Err(e.into()),
+        }
     }
 }
 
@@ -328,6 +421,87 @@ mod tests {
             // Ancestor cache rebuilt on load.
             assert!(loaded.ancestor_set().contains(Path::new("/tmp/myproj/src")));
         });
+    }
+
+    /// A change whose save failed isn't dropped by the next one, which reads
+    /// the file again only when this copy holds nothing it lacks.
+    #[test]
+    fn a_change_that_could_not_be_saved_is_saved_with_the_next() {
+        let root = fresh_root();
+        crate::state::with_state_root(root.path(), || {
+            let project = Path::new("/tmp/myproj");
+            let mut h = Harpoon::load(project);
+            h.change(|h| h.append(PathBuf::from("/a"))).unwrap();
+            let path = Harpoon::disk_path(project).unwrap();
+            let saved = path.with_extension("kept");
+            std::fs::rename(&path, &saved).unwrap();
+            std::fs::create_dir(&path).unwrap();
+            h.change(|h| h.append(PathBuf::from("/b"))).unwrap_err();
+            assert!(h.contains(Path::new("/b")), "kept in this copy");
+            std::fs::remove_dir(&path).unwrap();
+            std::fs::rename(&saved, &path).unwrap();
+            assert_eq!(Harpoon::load(project).slots, [PathBuf::from("/a")]);
+
+            h.change(|h| h.append(PathBuf::from("/c"))).unwrap();
+            assert_eq!(
+                Harpoon::load(project).slots,
+                ["/a", "/b", "/c"].map(PathBuf::from)
+            );
+        });
+    }
+
+    /// With the saved list gone, or not readable as one, a change keeps what
+    /// this copy holds.
+    #[test]
+    fn a_change_with_no_saved_list_to_read_keeps_this_copys() {
+        let root = fresh_root();
+        crate::state::with_state_root(root.path(), || {
+            let project = Path::new("/tmp/myproj");
+            let path = Harpoon::disk_path(project).unwrap();
+            let mut h = Harpoon::load(project);
+            h.change(|h| h.append(PathBuf::from("/a"))).unwrap();
+            std::fs::remove_file(&path).unwrap();
+            h.change(|h| h.append(PathBuf::from("/b"))).unwrap();
+            std::fs::write(&path, "slots = [\"/half").unwrap();
+            h.change(|h| h.append(PathBuf::from("/c"))).unwrap();
+            assert_eq!(
+                Harpoon::load(project).slots,
+                ["/a", "/b", "/c"].map(PathBuf::from)
+            );
+        });
+    }
+
+    /// While another spyc holds the lock a change is refused, whole, and it
+    /// goes through once the lock is let go.
+    #[test]
+    fn a_change_is_refused_while_another_spyc_holds_the_lock() {
+        let root = fresh_root();
+        crate::state::with_state_root(root.path(), || {
+            let project = Path::new("/tmp/myproj");
+            let mut h = Harpoon::load(project);
+            let held = lock_lists().unwrap();
+            let refused = h.change(|h| h.append(PathBuf::from("/a"))).unwrap_err();
+            assert_eq!(refused.kind(), std::io::ErrorKind::WouldBlock);
+            assert!(h.slots.is_empty(), "nothing changed: {:?}", h.slots);
+            drop(held);
+            h.change(|h| h.append(PathBuf::from("/a"))).unwrap();
+            assert_eq!(Harpoon::load(project).slots, [PathBuf::from("/a")]);
+        });
+    }
+
+    /// The menu's reorder says which goes ahead, so one a second spyc already
+    /// made isn't undone.
+    #[test]
+    fn put_ahead_trades_places_only_when_behind() {
+        let mut h = Harpoon::default();
+        for p in ["/a", "/b", "/c"] {
+            h.append(PathBuf::from(p));
+        }
+        h.put_ahead(Path::new("/c"), Path::new("/b"));
+        assert_eq!(h.slots, ["/a", "/c", "/b"].map(PathBuf::from));
+        h.put_ahead(Path::new("/c"), Path::new("/b"));
+        h.put_ahead(Path::new("/gone"), Path::new("/a"));
+        assert_eq!(h.slots, ["/a", "/c", "/b"].map(PathBuf::from));
     }
 
     #[test]

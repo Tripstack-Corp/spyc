@@ -1249,6 +1249,11 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/state/harpoon.rs",
+        "lock_lists",
+        "makes the harpoon lists' lock file, which is empty and says nothing",
+    ),
+    (
+        "src/state/harpoon.rs",
         "save",
         "one of spyc's own state files (history, marks, picks, graveyard…), which say where no program runs",
     ),

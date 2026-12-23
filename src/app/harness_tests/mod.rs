@@ -527,6 +527,7 @@ mod disk_tree;
 mod esc_guard;
 mod focused_column;
 mod handover;
+mod harpoon_columns;
 mod history_editor;
 mod hostile_label;
 mod jar_captures;

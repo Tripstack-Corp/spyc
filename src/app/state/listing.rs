@@ -35,11 +35,17 @@ impl AppState {
     /// changed under the user (a refresh, a sort), and a row number alone
     /// would land the cursor, and the next `dd`, on another file (#62).
     pub fn rebuild_rows_keeping_cursor(&mut self) {
-        let col = self.cur();
+        self.rebuild_rows_keeping_cursor_for(self.focused_side());
+    }
+
+    /// [`Self::rebuild_rows_keeping_cursor`] for one specific column.
+    pub fn rebuild_rows_keeping_cursor_for(&mut self, side: Side) {
+        let col = self.col(side);
         let at = col.rows.get(col.cursor.index).map(|row| row.path.clone());
-        self.rebuild_rows();
-        if let Some(at) = at {
-            self.focus_on_path(&at);
+        self.rebuild_rows_for(side);
+        let col = self.col_mut(side);
+        if let Some(i) = at.and_then(|at| col.rows.iter().position(|r| r.path == at)) {
+            col.cursor.index = i;
         }
     }
 
