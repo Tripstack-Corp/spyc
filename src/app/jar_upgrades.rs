@@ -7,11 +7,13 @@
 //!
 //! Never a jar mid-turn (its tab working, waiting on the user or on its
 //! background work), one still starting, or one another spyc owns (only a tab
-//! this spyc holds is looked at); never two at once. A busy refusal (no safe
-//! point in time) is asked again after a growing pause, a bounded number of
-//! times, then left for the next start, the user told what each try was
-//! answered. A rejected or failed upgrade stops upgrades for the session: the
-//! rest run on their build, as before.
+//! this spyc holds is looked at). One look at a time, though not one upgrade: a
+//! jar that hasn't answered and ran its old build when its wait ended may still
+//! take its upgrade, however many others have been asked since. A busy refusal
+//! (no safe point in time) is asked again after a growing pause, a bounded
+//! number of times, then left for the next start, the user told what each try
+//! was answered. A rejected or failed upgrade stops upgrades for the session:
+//! the rest run on their build, as before.
 //!
 //! A clock bounds the wait for an answer and concludes nothing (#1962). What a
 //! jar that gave none runs by then, as the kernel says ([`image`]), decides
