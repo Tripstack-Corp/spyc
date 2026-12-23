@@ -55,9 +55,13 @@ pub const CAP_VAR: &str = "SPYC_TEST_PROGRAM_CAP";
 /// older members, the shell among them (#1895). So the job first kills each
 /// member by pid, passing over itself: the one whose `USR1` it gets
 /// (`me`). It lists them before the first kill, since the shell's end hangs
-/// up the terminal, which would end a `ps` started after it. The group's
-/// kill then takes the job, and whatever was started since the list.
-pub const CAP_JOB: &str = "(trap : HUP; n=0; while [ $n -lt ${SPYC_TEST_PROGRAM_CAP:-300} ] && kill -0 $$ 2>/dev/null; do n=$((n+1)); sleep 1; done; [ $n -lt ${SPYC_TEST_PROGRAM_CAP:-300} ] || { trap me=1 USR1; for p in $(ps -A -o pid=,pgid= | while read p g; do [ $g -ne $$ ] || echo $p || exit 1; done); do me=; kill -USR1 $p; [ $me ] || kill -KILL $p; done; kill -KILL -$$ || kill -KILL $$; }) </dev/null >/dev/null 2>&1 &";
+/// up the terminal, which would end a `ps` started after it. A line of
+/// `ps` counts only when its group is the shell's and its pid a number over
+/// 1: a `case`, as a `[` that can't read its words is an error, and an
+/// error must not name a member. Each pattern opens with `(`, which bash
+/// 3.2 needs inside `$( )`. The group's kill then takes the job, and
+/// whatever was started since the list.
+pub const CAP_JOB: &str = "(trap : HUP; n=0; while [ $n -lt ${SPYC_TEST_PROGRAM_CAP:-300} ] && kill -0 $$ 2>/dev/null; do n=$((n+1)); sleep 1; done; [ $n -lt ${SPYC_TEST_PROGRAM_CAP:-300} ] || { trap me=1 USR1; for p in $(ps -A -o pid=,pgid= | while read p g; do case $g in ($$) ;; (*) continue;; esac; case $p in (0*|1|*[!0-9]*) continue;; esac; echo $p || exit 1; done); do me=; kill -USR1 $p; [ $me ] || kill -KILL $p; done; kill -KILL -$$ || kill -KILL $$; }) </dev/null >/dev/null 2>&1 &";
 
 /// `body`, capped: [`CAP_JOB`] first.
 fn capped(body: &str) -> String {
