@@ -388,6 +388,7 @@ fn resolve_doc(from: &str, name: &str, docs: &BTreeMap<String, String>) -> Optio
 /// Each directory of pages and the hub that must link every one of them: a page
 /// nobody links to is found only by someone already looking for it.
 const HUBS: &[(&str, &str)] = &[
+    ("docs/architecture/", "ARCHITECTURE.md"),
     ("docs/competitive/", "docs/COMPETITIVE_REVIEW.md"),
     ("docs/config/", "CONFIGURATION.md"),
     ("docs/features/", "FEATURES.md"),
