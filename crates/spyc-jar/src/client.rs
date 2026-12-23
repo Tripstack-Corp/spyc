@@ -866,9 +866,30 @@ mod tests {
         (client, jar)
     }
 
+    /// What [`next`] waits for, as the guard on its read names it.
+    const NEXT: &str = "the client's next frame, or its connection's end";
+
     fn next(jar: &mut UnixStream) -> Option<Msg> {
-        jar.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        next_within(jar, Duration::from_secs(5))
+    }
+
+    fn next_within(jar: &mut UnixStream, guard: Duration) -> Option<Msg> {
+        jar.set_read_timeout(Some(guard)).unwrap();
         proto::read_msg(jar).unwrap_or_default()
+    }
+
+    /// A read that times out is no end of the connection (#2055): it fails at
+    /// its guard, which names what it waited for. The client here stays open
+    /// and says nothing.
+    #[test]
+    fn a_read_that_times_out_is_never_the_connections_end() {
+        let (_client, mut jar) = pair();
+        let reading = std::thread::spawn(move || next_within(&mut jar, STALL));
+        let failed = reading
+            .join()
+            .expect_err("a read that timed out was taken for the connection's end");
+        let said = failed.downcast_ref::<String>().map_or("", String::as_str);
+        assert!(said.contains(NEXT), "the guard named no wait: {said:?}");
     }
 
     /// The client rule: a client that meets a critical kind it doesn't know
