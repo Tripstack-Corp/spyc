@@ -109,6 +109,13 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
         "the `ignore` crate's parallel walker: `WalkParallel::run`",
     ),
     (
+        "src/app/pane_starts.rs",
+        "start_jarred_pane",
+        "hand_over",
+        "`taking` is a `Taking`: it hands the start the replaced tab's own \
+         connection (`jar::OwnLink::hand_over`), not `App::hand_over`",
+    ),
+    (
         "src/pane/jar/watch.rs",
         "told",
         "upgrade",
