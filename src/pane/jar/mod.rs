@@ -119,6 +119,8 @@ pub mod test_dir;
 mod tests;
 #[cfg(test)]
 mod wait_guard_tests;
+#[cfg(test)]
+mod window_ahead_tests;
 
 use std::io::Write;
 use std::path::Path;

@@ -435,13 +435,13 @@ mod checks {
             "jp",
             &[
                 ("owner", "connected"),
-                ("owner_pid", "4242"),
+                ("owner_pid", "1"),
                 ("owner_spyc", this.as_str()),
             ],
         );
         assert_eq!(
             held,
-            Some(Holder::Other(Some(4242))),
+            Some(Holder::Other(Some(1))),
             "an older jar's word of a gone owner, under another"
         );
     }
@@ -755,6 +755,41 @@ mod checks {
     fn gone_spyc() -> (u32, String) {
         let ended = Runs::new();
         (ended.0.id(), ended.word())
+    }
+
+    /// A jar that gives its owner's pid and no word, a pid no process here
+    /// has: its spyc died before the jar read its word, or runs on another
+    /// host. The judge concludes neither: the session is no other spyc's, so
+    /// no copy starts its agents again, and the jar is left out of a restore,
+    /// its program not started here. It is asked again like one that didn't
+    /// answer.
+    #[test]
+    fn a_jar_whose_dead_owner_gave_no_word_is_left_alone_never_anothers() {
+        use crate::state::sessions::{Around, Manifest};
+        let (gone, _) = gone_spyc();
+        let pid = gone.to_string();
+        let dir = TestDir::new("jo");
+        let place = place_in(dir.path());
+        place.prepare().unwrap();
+        let socket = place.socket("jo");
+        let fields = since_2182(&[("owner", "connected"), ("owner_pid", pid.as_str())]);
+        let _jar = DescribingJar::at(&socket, &fields);
+        let manifest = Manifest::one_project(1, 0, "SAGE", "/work/alpha", vec![naming(&socket)]);
+        let sessions = dir.path().join("sessions");
+        std::fs::create_dir(&sessions).unwrap();
+        let judged = manifest.judge_in(Around {
+            sessions: &sessions,
+            own: None,
+            saved: None,
+            all: &[],
+        });
+        assert_eq!(judged.taken, None, "another spyc's by a pid no process has");
+        assert_eq!(
+            judged.left_out(),
+            std::iter::once(socket.clone()).collect(),
+            "a jar that may run its program was not left alone: {judged:?}"
+        );
+        assert!(crate::pane::jar::may_answer_later(&socket), "asked again");
     }
 
     /// #2380: no spyc has the session, and its jar answers naming a gone one.

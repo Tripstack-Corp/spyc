@@ -234,9 +234,11 @@ fn send_start(tx: &Outbox, written: &AtomicU64) -> std::io::Result<()> {
         value: terminal_kind(std::env::var_os("SSH_CONNECTION").is_some()).into(),
     })?;
     crate::pause::at("attach-starting");
-    tx.send(&Msg::Replay {
-        from: written.load(Ordering::SeqCst),
-    })?;
+    let from = written.load(Ordering::SeqCst);
+    tx.send(&Msg::Replay { from })?;
+    // SPYC-TRAP(new-owner-caught-up): said even when nothing is to be sent: the
+    // jar starts a new owner as far behind as the last one left it.
+    tx.send(&Msg::Ack { offset: from })?;
     // The jar tells its program this owner attached (`attached`), and the
     // program repaints for it; this terminal's size is all it needs from here.
     tx.send(&resize(size()))

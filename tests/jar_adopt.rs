@@ -2982,3 +2982,5 @@ mod knobs;
 mod moved_held;
 #[path = "jar_adopt/starting.rs"]
 mod starting;
+#[path = "jar_adopt/window_ahead.rs"]
+mod window_ahead;

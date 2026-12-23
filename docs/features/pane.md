@@ -14,7 +14,7 @@ program that asks what the terminal supports gets answers about the pane, not
 the host, so claude's and brew's redraws don't flicker even in a host terminal
 that can't do this itself. The pane doesn't offer image protocols or OSC 52
 clipboard writes. How it answers:
-[ARCHITECTURE.md → "Answering the child's queries"](../../ARCHITECTURE.md#answering-the-childs-queries).
+[docs/architecture/panes.md → "Answering the child's queries"](../architecture/panes.md#answering-the-childs-queries).
 
 - **^\\ / F10** toggle the pane open/closed
 - **F9** open pane with `claude --resume`
