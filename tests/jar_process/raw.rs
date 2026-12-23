@@ -2,16 +2,31 @@
 
 use super::*;
 
-/// A connection to the jar at `socket`, made once the jar listens.
+/// A connection to the jar at `socket`, made once the jar listens: until
+/// then the socket's path is there and a connection is refused. Any other
+/// failure is the test's to see, and so is a jar that has gone, whose lock is
+/// free: a jar still starting holds it before its socket has a path.
 pub fn connected(socket: &std::path::Path) -> UnixStream {
     connected_telling(socket, || {})
 }
 
 /// [`connected`], telling `refused` of each connection refused.
 fn connected_telling(socket: &std::path::Path, mut refused: impl FnMut()) -> UnixStream {
-    UnixStream::connect(socket)
-        .inspect_err(|_| refused())
-        .expect("connect")
+    let mut patience = Patience::new("the jar to listen at its socket");
+    loop {
+        match UnixStream::connect(socket) {
+            Ok(connection) => return connection,
+            Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => refused(),
+            Err(e) => panic!("connect: {e}"),
+        }
+        assert_ne!(
+            spyc_jar::lock::state(socket),
+            spyc_jar::lock::LockState::Free,
+            "the jar went before it took a connection"
+        );
+        patience.tick(String::new);
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// A jar's socket has its path from its `bind`, a moment before the jar
