@@ -1115,12 +1115,14 @@ mod render_tests {
                 display: "run*".to_string(), // ls -F decoration for an executable
                 kind: EntryKind::Executable,
                 deleted: false,
+                entry_id: None,
             },
             RowData {
                 path: dir.join("a.rs"),
                 display: "a.rs".to_string(),
                 kind: EntryKind::File,
                 deleted: false,
+                entry_id: None,
             },
         ];
         // git status keys BOTH by bare basename (no `*`).

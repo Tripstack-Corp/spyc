@@ -2298,6 +2298,7 @@ mod git_key_tests {
             display: display.to_string(),
             kind,
             deleted: false,
+            entry_id: None,
         }
     }
 

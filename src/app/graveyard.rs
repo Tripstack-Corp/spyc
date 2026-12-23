@@ -133,16 +133,20 @@ impl App {
         (c.grid_dims.rows_per_col as usize, c.rows.len())
     }
 
+    /// The entry the focused column shows under its cursor, by the row's id: a
+    /// restore or purge in the other column changes the graveyard under these
+    /// rows, so a row number may name another entry.
+    fn graveyard_cursor_entry(&self) -> Option<crate::state::graveyard::Entry> {
+        let col = self.state.cur();
+        let id = col.rows.get(col.cursor.index)?.entry_id.as_ref()?;
+        self.state.graveyard.iter().find(|e| &e.id == id).cloned()
+    }
+
     /// Restore the cursor entry from the graveyard. `to_original`
     /// = true means the original path (use `Graveyard::restore`
     /// with the orig dir as dest); false = current cwd.
     fn graveyard_restore(&mut self, to_original: bool) {
-        let Some(entry) = self
-            .state
-            .graveyard
-            .get(self.state.cur().cursor.index)
-            .cloned()
-        else {
+        let Some(entry) = self.graveyard_cursor_entry() else {
             self.state.flash_error("graveyard: no entry under cursor");
             return;
         };
@@ -163,8 +167,6 @@ impl App {
                 self.state
                     .flash_info(format!("restored {} ({where_})", entry.filename));
                 self.state.graveyard = crate::state::graveyard::Graveyard::load().entries;
-                let n = self.state.graveyard.len();
-                self.state.cur_mut().cursor.clamp(n);
                 self.state.refresh_listing(); // dest may be cwd
                 self.state.rebuild_rows();
             }
@@ -177,12 +179,7 @@ impl App {
 
     /// Purge the cursor entry to system trash. Used by `dd` and `x`.
     fn graveyard_purge_cursor_entry(&mut self) {
-        let Some(entry) = self
-            .state
-            .graveyard
-            .get(self.state.cur().cursor.index)
-            .cloned()
-        else {
+        let Some(entry) = self.graveyard_cursor_entry() else {
             self.state.flash_error("graveyard: no entry under cursor");
             return;
         };
@@ -191,8 +188,6 @@ impl App {
                 self.state
                     .flash_info(format!("→ system trash: {}", entry.filename));
                 self.state.graveyard = crate::state::graveyard::Graveyard::load().entries;
-                let n = self.state.graveyard.len();
-                self.state.cur_mut().cursor.clamp(n);
                 self.state.rebuild_rows();
             }
             Err(e) => self.state.flash_error(format!("purge failed: {e:#}")),

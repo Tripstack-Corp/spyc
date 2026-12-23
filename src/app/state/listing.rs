@@ -38,10 +38,14 @@ impl AppState {
         self.rebuild_rows_keeping_cursor_for(self.focused_side());
     }
 
-    /// [`Self::rebuild_rows_keeping_cursor`] for one specific column.
+    /// [`Self::rebuild_rows_keeping_cursor`] for one specific column. A row
+    /// with an id is left to [`Self::rebuild_rows_for`], which follows the id:
+    /// its path may be another row's too.
     pub fn rebuild_rows_keeping_cursor_for(&mut self, side: Side) {
         let col = self.col(side);
-        let at = col.rows.get(col.cursor.index).map(|row| row.path.clone());
+        let at = col.rows.get(col.cursor.index);
+        let at = at.filter(|row| row.entry_id.is_none());
+        let at = at.map(|row| row.path.clone());
         self.rebuild_rows_for(side);
         let col = self.col_mut(side);
         if let Some(i) = at.and_then(|at| col.rows.iter().position(|r| r.path == at)) {
@@ -68,9 +72,13 @@ impl AppState {
         }
     }
 
-    /// Rebuild one specific column's rows and bump its `list_generation`.
+    /// Rebuild one specific column's rows and bump its `list_generation`. In
+    /// the graveyard and the inventory the cursor stays on its entry, by id;
+    /// in a directory, or once that entry is gone, on its row number.
     pub fn rebuild_rows_for(&mut self, side: Side) {
         let was_at = self.col(side).cursor.index;
+        let was_on = self.col(side).rows.get(was_at);
+        let was_on = was_on.and_then(|row| row.entry_id.clone());
         self.col_mut(side).list_generation = self.col(side).list_generation.wrapping_add(1);
         self.col_mut(side).rows = match self.col(side).view {
             View::Dir => self.build_dir_rows(side),
@@ -86,6 +94,7 @@ impl AppState {
                     ),
                     kind: crate::fs::EntryKind::File,
                     deleted: false,
+                    entry_id: Some(item.id.clone()),
                 })
                 .collect(),
             View::Graveyard => self
@@ -118,12 +127,19 @@ impl AppState {
                         display: format!("{glyph} {}{count_tag} ({age})  ← {parent}", e.filename),
                         kind,
                         deleted: false,
+                        entry_id: Some(e.id.clone()),
                     }
                 })
                 .collect(),
         };
-        let row_count = self.col(side).rows.len();
-        self.col_mut(side).cursor.clamp(row_count);
+        let col = self.col_mut(side);
+        if was_on.is_some()
+            && let Some(i) = col.rows.iter().position(|r| r.entry_id == was_on)
+        {
+            col.cursor.index = i;
+        }
+        let row_count = col.rows.len();
+        col.cursor.clamp(row_count);
         self.keep_restored_cursor(side, was_at);
     }
 
