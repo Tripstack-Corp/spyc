@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use crate::pane::jar;
 
 use super::super::{App, Mode, Prompt, PromptKind};
-use super::{ASK_OWNER, LastJar, unseen_refusal};
+use super::{ASK_OWNER, LastJar, unended_refusal, unseen_refusal};
 
 /// A restart of a tab whose jar may still hold its program (C2): `^a R`
 /// asks before it ends that program, and refuses, naming the other spyc,
@@ -171,6 +171,9 @@ impl App {
         // A tab restored beside a program only its save names gives that one's
         // pid here, where its start has just been read, and never on its
         // screen, written once (#2071).
+        if let (None, Some(program)) = (facts.looks_for(), facts.unended()) {
+            return Some(unended_refusal(program, facts.told_to_end, jar));
+        }
         unseen_refusal(facts.looks_for(), facts.told_to_end, jar)
     }
 

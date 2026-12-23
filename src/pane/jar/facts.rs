@@ -19,9 +19,12 @@ pub struct JarFacts {
     /// looks for (`crate::pane::earlier`).
     program: Option<JarProcess>,
     /// The program a start in this tab's place was refused beside, found
-    /// running, or what it left, as the start refused (#1910), or that a
-    /// restart was to end first and never saw end (#2025).
+    /// running, or what it left, as the start refused (#1910).
     refused_beside: Option<JarProcess>,
+    /// The program a restart was to end first and never saw end (#2025), only
+    /// to name what of it still runs. Its jar ran on without this spyc, so
+    /// another may have replaced it: no start goes by it, and no save says it.
+    unended: Option<JarProcess>,
     /// A restart told the program to end, and its end wasn't seen (#1792).
     pub told_to_end: bool,
 }
@@ -33,6 +36,7 @@ impl JarFacts {
         unreached: false,
         program: None,
         refused_beside: None,
+        unended: None,
         told_to_end: false,
     };
 
@@ -44,6 +48,7 @@ impl JarFacts {
             unreached: j.unreached,
             program: j.program,
             refused_beside: None,
+            unended: None,
             told_to_end: false,
         }
     }
@@ -69,6 +74,16 @@ impl JarFacts {
             Some(program) => Some(program),
             None => self.refused_beside,
         }
+    }
+
+    /// The program a restart never saw end, to name and never to start by.
+    pub const fn unended(&self) -> Option<JarProcess> {
+        self.unended
+    }
+
+    /// A restart of the tab never saw `program` end.
+    pub(in crate::pane) const fn left_unended(&mut self, program: JarProcess) {
+        self.unended = Some(program);
     }
 
     /// A start in the tab's place was refused beside `program`.

@@ -9,9 +9,10 @@
 //! `jar_facts`, and each call of those two constructors, is one of the
 //! welcome's or the spawn's; a write of `None` names nothing and isn't
 //! counted. The program a refused start keeps looking for (#1910) is set only
-//! where a look has just found it, or what it left, running, or where a
-//! restart stopped at it, its end unseen (#2025). Read with `syn` from `guard_support::production_half`'s copy
-//! of each file.
+//! where a look has just found it, or what it left, running; one whose end a
+//! restart never saw (#2025) is kept apart, to name and never to start by.
+//! Read with `syn` from `guard_support::production_half`'s copy of each
+//! file.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -253,8 +254,7 @@ fn only_a_welcome_or_a_spawns_pid_names_a_tabs_program() {
         named_by, constructed,
         "what makes a tab's facts name a program: a welcome's stand-ins, or a spawn's pid"
     );
-    // Beside a survivor the look has just found (#1910), or the program a
-    // restart stopped at (#2025), and nowhere else;
+    // Beside a survivor the look has just found (#1910), and nowhere else;
     // `PtyHost`'s own hands it to its facts.
     let looks: BTreeSet<(String, String)> = [
         ("app/pane_starts/unseen.rs", "looking_on"),
@@ -266,8 +266,7 @@ fn only_a_welcome_or_a_spawns_pid_names_a_tabs_program() {
     .collect();
     assert_eq!(
         looked_for, looks,
-        "what has a tab look on for a program: only a refusal that found it running, or a \
-         restart that never saw it end"
+        "what has a tab look on for a program: only a refusal that found it running"
     );
     // "Nothing ran" (the owner's (B)): written once, at the spawn's own error.
     assert_eq!(

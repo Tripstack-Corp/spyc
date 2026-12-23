@@ -49,8 +49,8 @@ mod unseen;
 
 pub(super) use codex::note_codex_launch;
 use unseen::{
-    LastJar, failed_start, left_unseen, refused_at, refused_beside, restored_beside_survivors,
-    said, unseen_refusal,
+    LastJar, failed_start, left_behind, refused_at, refused_beside, restored_beside_survivors,
+    said, unended_refusal, unseen_refusal,
 };
 
 /// A jarred tab's pane, launched on a worker, or why it wasn't.
@@ -229,6 +229,20 @@ impl Taking {
             .or_else(|| self.own().and_then(jar::OwnLink::jar_process))
     }
 
+    /// Whether this takes a jar back rather than start a program: a retake,
+    /// or a restored tab whose saved jar is still there.
+    fn takes_back(&self) -> bool {
+        match self {
+            Self::Start {
+                restoring: Some(saved),
+                replacing: None,
+                ..
+            } => jar::held(saved.jar_socket.as_deref(), saved.jar_process).is_some(),
+            Self::Start { .. } | Self::Native(..) => false,
+            Self::Retake(..) => true,
+        }
+    }
+
     /// What the tab's stand-in says meanwhile.
     const fn note(&self) -> &'static str {
         match self {
@@ -289,11 +303,13 @@ impl JarredLaunch {
             let seen = match jar::end_held(&place, old, taking.process(), taking.own(), Some(watch))
             {
                 Err(e) if e.downcast_ref::<jar::GoneUnseen>().is_some() => {
-                    left_unseen(program, true, LastJar::at(Some(old), jar_process))?;
+                    let jar = LastJar::at(Some(old), jar_process);
+                    left_behind(program, watch.unended(), true, jar)?;
                     false
                 }
                 Err(e) if e.downcast_ref::<jar::GoneFirst>().is_some() => {
-                    left_unseen(program, false, LastJar::at(Some(old), jar_process))?;
+                    let jar = LastJar::at(Some(old), jar_process);
+                    left_behind(program, watch.unended(), false, jar)?;
                     false
                 }
                 ended => {
@@ -305,60 +321,62 @@ impl JarredLaunch {
             anyhow::ensure!(watch.wanted(), "its tab closed, so nothing was started");
             Ok(seen)
         };
-        // One whose end wasn't seen is kept, named, for the next start to look
-        // for (#2025); never one another spyc's jar runs, which that spyc may
-        // replace.
+        // One whose end wasn't seen is named while it runs (#2025).
         let end_replaced = |old: &Path| {
-            end_replaced(old).inspect_err(|e| {
-                if let Some(program) = program
-                    && e.downcast_ref::<jar::OwnedElsewhere>().is_none()
-                {
+            end_replaced(old).inspect_err(|_| {
+                if let Some(program) = program {
                     watch.end_unseen(program);
                 }
             })
         };
         let mut earlier = self.earlier;
-        // SPYC-TRAP(jar-off-the-loop): a jar's spec is made only on this
-        // worker; with one, the launch waits on the jar.
-        let spec = match taking {
+        // The jar this start asks for, which a refusal names.
+        let asked = taking
+            .socket()
+            .map(Path::to_path_buf)
+            .or_else(|| place.as_ref().map(|p| p.socket(tab)));
+        // SPYC-TRAP(jar-never-twice): a start in the place of a program whose
+        // end nothing saw looks for what it left before anything else can
+        // refuse the start: one refused first would read as a tab that never
+        // ran a program (#1851).
+        match taking {
             Taking::Start {
-                restoring,
-                replacing,
-                lost,
+                replacing: Some(old),
                 ..
-            } => {
-                // SPYC-TRAP(jar-never-twice): a start in the place of a
-                // program whose end nothing saw looks for what it left first.
-                if let Some(old) = replacing {
-                    if end_replaced(old)? {
-                        earlier = Earlier::Ended;
-                    }
-                } else if let Some((socket, facts)) = lost.as_deref() {
-                    let jar = LastJar::at(Some(socket), facts.process);
-                    left_unseen(program, facts.told_to_end, jar)?;
-                }
-                Some(
-                    jar::spec_for(place.clone(), tab, restoring.as_deref())?
-                        .watched(Some(watch.clone())),
-                )
             }
-            Taking::Native(old, ..) => {
+            | Taking::Native(old, ..) => {
                 if end_replaced(old)? {
                     earlier = Earlier::Ended;
                 }
-                None
             }
+            Taking::Start {
+                lost: Some(lost), ..
+            } => {
+                let jar = LastJar::at(Some(&lost.0), lost.1.process);
+                left_behind(program, watch.unended(), lost.1.told_to_end, jar)?;
+            }
+            Taking::Start { .. } | Taking::Retake(..) => {}
+        }
+        if !taking.takes_back() {
+            earlier
+                .shown_ended()
+                .map_err(|e| said(e.into(), LastJar::at(asked.as_deref(), jar_process)))?;
+            watch.found_ended();
+        }
+        // SPYC-TRAP(jar-off-the-loop): a jar's spec is made only on this
+        // worker; with one, the launch waits on the jar.
+        let spec = match taking {
+            Taking::Start { restoring, .. } => Some(
+                jar::spec_for(place.clone(), tab, restoring.as_deref())?
+                    .watched(Some(watch.clone())),
+            ),
+            Taking::Native(..) => None,
             Taking::Retake(socket, process) => Some(
                 jar::spec_for(place.clone(), tab, None)?
                     .retaking(socket.clone(), *process)
                     .watched(Some(watch.clone())),
             ),
         };
-        // The jar this start asks for, which a refusal names.
-        let asked = taking
-            .socket()
-            .map(Path::to_path_buf)
-            .or_else(|| place.as_ref().map(|p| p.socket(tab)));
         let env: Vec<(&str, &str)> = self
             .extra_env
             .iter()
@@ -446,7 +464,8 @@ impl App {
             (false, None, _) => {
                 if let Record::Lost(socket, facts) = record {
                     let jar = LastJar::at(Some(socket), facts.process);
-                    if let Err(e) = left_unseen(facts.looks_for(), facts.told_to_end, jar) {
+                    let left = (facts.looks_for(), facts.unended());
+                    if let Err(e) = left_behind(left.0, left.1, facts.told_to_end, jar) {
                         return refused_beside(&e, socket, facts, size, wake);
                     }
                 }
@@ -639,9 +658,7 @@ impl App {
             .or_else(|| taking.own().and_then(jar::OwnLink::jar_process));
         let retake = matches!(taking, Taking::Retake(..));
         let (jarred, watch) = jar::starting_watched(taking.note(), socket.as_deref(), size);
-        // What the tab knew of its program (#1582), and a kill an earlier
-        // restart sent it, its end unseen, which is this start's to say
-        // (#1792, D6). A retake's tab keeps its own.
+        // What the tab knew of its program (#1582). A retake's tab keeps its own.
         let replaced = match &taking {
             Taking::Start {
                 replacing: Some(s), ..
@@ -662,12 +679,7 @@ impl App {
                 _ => replaced.and_then(|f| f.looks_for()),
             },
         };
-        if let Some(s) = socket
-            .as_deref()
-            .filter(|_| replaced.is_some_and(|f| f.told_to_end))
-        {
-            watch.told_to_end(s);
-        }
+        carry_over(&watch, replaced, socket.as_deref(), launch.earlier);
         let mut stand_in = Pane::standing_in(jarred.or_process(process), true, size, wake.clone())?
             .started_by(watch.clone());
         stand_in.host.forget = launch.forget.clone();
@@ -853,6 +865,28 @@ impl App {
         {
             self.tab_has_no_usable_jar(project, tab, (socket, process), &why);
         }
+    }
+}
+
+/// What the start `watch` watches takes over from the tab it replaces, which
+/// knew `replaced` of its jar at `socket` and `earlier` of its program: a
+/// kill an earlier restart sent, its end unseen, which is this start's to say
+/// (#1792, D6), the program that restart never saw end (#2025), and that the
+/// tab had none that may run.
+fn carry_over(
+    watch: &jar::Watch,
+    replaced: Option<jar::JarFacts>,
+    socket: Option<&Path>,
+    earlier: Earlier,
+) {
+    if let Some(socket) = socket.filter(|_| replaced.is_some_and(|f| f.told_to_end)) {
+        watch.told_to_end(socket);
+    }
+    if let Some(program) = replaced.and_then(|f| f.unended()) {
+        watch.end_unseen(program);
+    }
+    if matches!(earlier, Earlier::None | Earlier::Ended) {
+        watch.found_ended();
     }
 }
 

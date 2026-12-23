@@ -76,10 +76,13 @@ fn a_start_that_stops_before_its_look_never_reads_as_ended() {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
         let (first, saved) = outlived_its_spyc(&mut app, dir.path());
         let _ends = Ends(vec![first]);
-        crate::app::pane_starts::BEFORE_LAUNCH.lock().unwrap().push((
-            saved.pane_id.clone(),
-            Box::new(|| panic!("a test's fault, before the look")),
-        ));
+        crate::app::pane_starts::BEFORE_LAUNCH
+            .lock()
+            .unwrap()
+            .push((
+                saved.pane_id.clone(),
+                Box::new(|| panic!("a test's fault, before the look")),
+            ));
         let shown = restored(&mut app, dir.path(), &saved, 1);
         let state = saved_now(&mut app).program_state;
         let then = restart_shows(&mut app, dir.path(), 1);
@@ -140,7 +143,10 @@ fn a_restart_refused_by_a_silent_jar_never_starts_beside_another_spycs_copy() {
                     .iter()
                     .all(|s| crate::pane::jar::held(Some(s), None).is_none())
         });
-        assert!(!runs(first) && runs(second), "premise: only the second runs");
+        assert!(
+            !runs(first) && runs(second),
+            "premise: only the second runs"
+        );
         let shown = restart_shows(&mut one, dir.path(), 2);
         let _started = Ends(starts(dir.path()));
         assert_eq!(

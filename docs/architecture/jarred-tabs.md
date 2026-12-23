@@ -230,9 +230,19 @@ setting alike: nothing decides what a build does by its version
   leaves beside its saved program looks on the same way, its screen naming no
   pid; one whose save was taken mid-start doesn't, as that start replaced the program
   the save names; nor does one left to a jar that runs, which may run a
-  program started since the save. A restart that never saw its program end
-  sets it too, having started nothing (#2025, `restart-refuses-before-kill`).
-  Guarded by
+  program started since the save; nor one whose restart never saw its program
+  end, whose jar ran on without this spyc (#2025, `restart-refuses-before-kill`).
+  Nothing may refuse a start before that look (#1851). A start refused first,
+  as by a socket directory whose path is too long, once left a tab that read as
+  one that never ran a program: it was saved as ended, and the next start ran a
+  second copy beside the first. So the start's worker looks before it asks for
+  a place, a binary, a socket or an environment, `jar::spawn` looks again
+  where a jar it was to take back has gone, and each says it found the
+  program ended (`Watch::found_ended`). A start that stops without having said
+  so, a panic of its worker's included, leaves a tab whose program's end
+  wasn't seen, never `[not started]`. Guarded by
+  `a_start_refused_for_its_long_directory_never_runs_a_second_copy` and
+  `a_start_that_stops_before_its_look_never_reads_as_ended`; the kept program by
   `a_restart_refused_beside_a_survivor_starts_once_it_has_gone`,
   `a_tab_restored_beside_a_survivor_starts_once_it_has_gone`,
   `a_tab_restored_from_a_mid_start_save_beside_a_survivor_never_restarts` and
@@ -306,14 +316,19 @@ setting alike: nothing decides what a build does by its version
   refuses outright. Guarded by
   `a_restart_after_a_kill_whose_end_wasnt_seen_starts_no_second_copy`.
   A restart that fails before it saw that program end started nothing, so
-  its worker says which program that was (`Watch::end_unseen`) and the
-  stand-in looks on for it (`JarFacts::looks_for`, #2025): once the jar has
-  gone, the tab and `^a R` name what still runs of it, with its `kill`, and
-  `^a R` starts the tab after that. One whose end was seen isn't kept, since
-  a start may have followed it, nor is one in a jar another spyc owns, which
-  may start another there. Guarded by
-  `an_unacted_restart_kill_then_a_dead_jar_names_the_program_that_runs` and
-  `a_refused_tab_whose_jar_then_dies_names_the_program_that_outlived_it`.
+  its worker says which program that was (`Watch::end_unseen`), and the
+  stand-in keeps it apart from what a start looks for (`JarFacts::unended`,
+  #2025): once the jar has gone, the tab and `^a R` name what still runs of
+  it, with its `kill`. That name starts nothing, and no save says it: the jar
+  ran on without this spyc, so another spyc may have taken the tab back and
+  started the program again there, which this one can't see. So the tab can't
+  be restarted once that program has gone either. One whose end was seen isn't
+  kept, nor is one in a jar another spyc owns, whose program is that spyc's.
+  Guarded by
+  `a_restart_refused_by_a_silent_jar_never_starts_beside_another_spycs_copy`,
+  `an_unacted_restart_kill_then_a_dead_jar_names_the_program_that_runs`,
+  `a_refused_tab_whose_jar_then_dies_names_the_program_that_outlived_it` and
+  `a_restart_refused_for_another_spycs_jar_never_offers_to_kill_its_program`.
   It also keeps that the kill went (`JarFacts::told_to_end`), so what `^a R`
   asks and `:hooks on!` says of it while its jar may still be there names
   the kill and the unseen end, never that the program runs. Guarded by

@@ -24,6 +24,7 @@ use spyc_jar::record::Said;
 use super::offsets::Offsets;
 use super::place::{SocketState, state_after_end};
 use super::repaint::Repaint;
+use super::watch::{Starting, Watch};
 
 mod gone;
 mod input;
@@ -653,7 +654,7 @@ pub enum Lost {
     /// ended the lease (decision G), or spyc closed the connection under the
     /// client rule and the lease goes once the jar has read to its end.
     Held,
-    /// The jar is gone, and its program with it.
+    /// The jar is gone, its program's end unseen.
     Gone,
     /// The jar never started the program: it couldn't run, or didn't answer.
     Unstarted,
@@ -893,106 +894,6 @@ pub(super) fn stand_in(
         program: None,
     };
     (jarred, watch)
-}
-
-/// What a starting tab's stand-in and the worker starting it share.
-#[derive(Debug, Default)]
-struct Starting {
-    /// The jar whose program the restart has sent a kill.
-    told_to_end: std::sync::OnceLock<PathBuf>,
-    /// A restore's save says a kill went to the program, its end unseen.
-    told_before: std::sync::atomic::AtomicBool,
-    /// The program the restart was to end first and never saw end (#2025).
-    unended: std::sync::OnceLock<super::JarProcess>,
-}
-
-/// A starting tab's stand-in, as the worker starting it sees it: whether the
-/// tab still wants what's being started, and lines to add to its screen.
-#[derive(Clone, Debug)]
-pub struct Watch {
-    notes: mpsc::Sender<Vec<u8>>,
-    tab: std::sync::Weak<Starting>,
-}
-
-impl Watch {
-    /// Whether the tab's stand-in is still there: a tab closed or restarted
-    /// meanwhile wants nothing.
-    pub fn wanted(&self) -> bool {
-        self.tab.strong_count() > 0
-    }
-
-    /// This watch, adding nothing to the stand-in's screen.
-    #[must_use]
-    pub fn unsaid(self) -> Self {
-        Self {
-            notes: mpsc::channel().0,
-            tab: self.tab,
-        }
-    }
-
-    /// Whether `other` watches the same start: a stand-in's `Starting` is
-    /// its start's identity, in memory only, so a landing lands only on the
-    /// stand-in of the start that launched it (#1792).
-    pub fn same_start(&self, other: &Self) -> bool {
-        std::sync::Weak::ptr_eq(&self.tab, &other.tab)
-    }
-
-    /// The program in the jar at `socket` has been sent a kill: by this
-    /// restart, or by one before it whose end wasn't seen (#1792).
-    pub fn told_to_end(&self, socket: &std::path::Path) {
-        if let Some(tab) = self.tab.upgrade() {
-            let _ = tab.told_to_end.set(socket.to_path_buf());
-        }
-    }
-
-    /// The jar whose program the restart has sent a kill, once it has.
-    pub fn told_to_end_at(&self) -> Option<PathBuf> {
-        self.tab
-            .upgrade()
-            .and_then(|tab| tab.told_to_end.get().cloned())
-    }
-
-    /// The restart stopped at `program`, which it was to end first: its end
-    /// wasn't seen, so nothing was started (#2025).
-    pub fn end_unseen(&self, program: super::JarProcess) {
-        if let Some(tab) = self.tab.upgrade() {
-            let _ = tab.unended.set(program);
-        }
-    }
-
-    /// The program the restart was to end first and never saw end.
-    pub fn unended(&self) -> Option<super::JarProcess> {
-        self.tab
-            .upgrade()
-            .and_then(|tab| tab.unended.get().copied())
-    }
-
-    /// The restored tab's save says a kill went to its program, its end
-    /// unseen (#1792).
-    pub fn told_before(&self) {
-        if let Some(tab) = self.tab.upgrade() {
-            tab.told_before
-                .store(true, std::sync::atomic::Ordering::Release);
-        }
-    }
-
-    /// Whether a kill went to the tab's program, its end unseen, as the
-    /// restart or the restored tab's save says: what the start says of the
-    /// program never says it still runs.
-    pub fn told(&self) -> bool {
-        self.told_to_end_at().is_some()
-            || self
-                .tab
-                .upgrade()
-                .is_some_and(|tab| tab.told_before.load(std::sync::atomic::Ordering::Acquire))
-    }
-
-    /// Add `line` to the stand-in's screen.
-    pub fn say(&self, line: &str) {
-        let _ = self
-            .notes
-            .send(super::as_screen(&format!("\n{line}")).into_bytes());
-    }
 }
 
 #[cfg(test)]

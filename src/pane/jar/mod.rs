@@ -67,6 +67,7 @@ pub mod store;
 mod take;
 mod tokens;
 mod upgrade_answer;
+mod watch;
 mod welcome;
 
 #[cfg(test)]
@@ -141,7 +142,7 @@ pub use end_held::{GoneFirst, GoneUnseen, OwnLink, ToldToEnd, end_held};
 pub use exit_watch::ExitWatch;
 pub use facts::JarFacts;
 pub use kitty_owner::{KittyOwnerAnswer, KittyWake};
-pub use link::{EXIT_UNKNOWN, Lost, Watch};
+pub use link::{EXIT_UNKNOWN, Lost};
 pub use place::Place;
 use session::LINK_WAIT;
 pub use snapshots::{SnapshotSink, Snapshotter};
@@ -156,6 +157,7 @@ pub use tokens::{
     take_over as take_over_token,
 };
 pub use upgrade_answer::UpgradeAnswer;
+pub use watch::Watch;
 pub use welcome::Unwelcomed;
 use welcome::{closed_after_hello, jar_ended, unwelcomed_after};
 
@@ -637,6 +639,7 @@ pub fn spawn(
     if spec.retake {
         return Err(no_jar_to_take(spec));
     }
+    find_ended(spec, earlier)?;
     let socket = place.bindable_socket(&spec.name)?;
     ending::clear_for_start(place, &socket, spec.watch.as_ref())?;
     set_last_record_aside(&socket, spec.watch.as_ref());
@@ -732,6 +735,20 @@ pub fn spawn(
     let jarred = connect(client, from, &socket, (rows, cols), place.repaint_hold)?;
     marked.keep();
     Ok(jarred.or_process(process))
+}
+
+/// Look for the program the tab had, `earlier`, before anything else can
+/// refuse the start, as the jar `spec` was to take back may have gone since
+/// the start's own look; `start_program` looks again as it spawns.
+///
+/// SPYC-TRAP(jar-never-twice): a start refused before its look would read as
+/// a tab that never ran a program (#1851).
+fn find_ended(spec: &Spec, earlier: crate::pane::earlier::Earlier) -> anyhow::Result<()> {
+    earlier.shown_ended()?;
+    if let Some(watch) = &spec.watch {
+        watch.found_ended();
+    }
+    Ok(())
 }
 
 /// Set aside the record the last jar at `socket` left (#1427), apart from

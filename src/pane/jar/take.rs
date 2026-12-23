@@ -31,9 +31,10 @@ use spyc_jar::client::{Client, Refusal, UnknownKind};
 use spyc_jar::proto::{Msg, Role, reason};
 
 use super::confirmed::confirmed;
-use super::link::{self, Watch};
+use super::link;
 use super::owner_word::{self, Read, Spyc};
 use super::place::{SocketState, socket_state};
+use super::watch::Watch;
 use super::{
     ADOPT_WAIT, Adoption, JarProcess, Jarred, Place, ReplayGate, Resume, Spec, choose, connect,
     offsets, snapshots, tokens,

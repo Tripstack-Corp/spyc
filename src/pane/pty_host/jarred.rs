@@ -25,6 +25,12 @@ impl PtyHost {
         self.jar_facts.keep_looking_for(program);
     }
 
+    /// This stand-in's restart never saw `program` end: the tab names what of
+    /// it still runs, and starts by nothing it says (#2025).
+    pub const fn left_unended(&mut self, program: crate::pane::jar::JarProcess) {
+        self.jar_facts.left_unended(program);
+    }
+
     /// Have `wake` called when the jar of this stand-in, which runs and
     /// couldn't be reached, ends (#1800): nothing else would tell the tab.
     /// Where the kernel won't watch it, `^a R` finds it gone.

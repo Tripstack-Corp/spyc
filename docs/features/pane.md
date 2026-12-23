@@ -500,8 +500,9 @@ the tab says it waits for the program to end, then for its jar to go, for as lon
 `^a x` closes the tab and starts nothing, saying the program was told to end in its jar, which it
 names, and that its end wasn't seen. If the jar's connection closes before the program's end
 is seen, nothing starts and the tab says so; once that jar has gone, the tab reads `[jar lost]`,
-and it, `^a R` and `:hooks on!` give the `kill` that ends what still runs of the program; once
-that has ended, `^a R` starts the tab. The same goes for a restart refused because the jar didn't
+and it, `^a R` and `:hooks on!` give the `kill` that ends what still runs of the program. The tab
+can't be restarted after that either, since another spyc may have started its program again
+meanwhile: `^a x` closes it. The same goes for a restart refused because the jar didn't
 answer, when that jar then dies.
 Nothing `^a R` asks or `:hooks on!` says of such a tab says its program still runs, nor what a second `^a R` shows, whatever refuses it. If the jar dies once the kill has gone, taking its socket and lock file with it, the restart starts nothing while anything the program left outlives the jar, naming it. So it is when the jar dies before anything was sent, or has gone by the time you answer `^a R`'s question: nothing starts in the place of a program whose end wasn't seen while anything it left still runs. With `[pane] jars = false`, `spyc -r`
 leaves a tab whose jar still runs `[detached]` rather than start it a second time. When a cleaner
