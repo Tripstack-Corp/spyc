@@ -753,3 +753,43 @@ fn an_inventory_column_follows_the_inventory_without_the_keyboard() {
         assert!(listed(&app, Side::Left).is_empty(), "the item is gone");
     });
 }
+
+/// A file in the inventory is marked as taken wherever it is listed: in the
+/// column it was yanked from and in the other one, and in neither once it
+/// has left the inventory.
+#[test]
+fn a_taken_file_is_marked_in_both_columns_listing_it() {
+    use crate::app::inventory_ops::{InventoryOp, YankSource, run_inventory_op};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(tmp.path()).unwrap();
+    crate::state::with_state_root(&root.join("state"), || {
+        let dir = root.join("work");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("one.txt"), "").unwrap();
+        let mut app = App::test_app(dir.clone());
+        app.state.refresh_listing();
+        app.open_second_commander_at(&dir);
+        // The rows as drawn, column a's and column b's.
+        let taken = |app: &mut App| {
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 12)).unwrap();
+            terminal.draw(|f| app.render(f)).unwrap();
+            let drawn = app.view.project();
+            [&drawn.cached_rows, &drawn.right_cached_rows].map(|rows| {
+                let row = rows.iter().find(|r| r.display == "one.txt");
+                row.expect("both columns list the file").taken
+            })
+        };
+        assert_eq!(taken(&mut app), [false, false], "premise");
+
+        app.file_inventory_outcome(run_inventory_op(InventoryOp::Yank {
+            sources: vec![YankSource::plain(dir.join("one.txt"))],
+        }));
+        app.apply_inventory_outcomes();
+        assert_eq!(taken(&mut app), [true, true], "yanked");
+
+        app.file_inventory_outcome(run_inventory_op(InventoryOp::Clear));
+        app.apply_inventory_outcomes();
+        assert_eq!(taken(&mut app), [false, false], "dropped");
+    });
+}
