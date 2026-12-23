@@ -547,17 +547,12 @@ enum Try {
     EndedByQuit,
 }
 
-/// One ask of the jar at `socket` to be taken, from `from` when given;
-/// `known`, the jar as a process, is read from the owner connection's peer
-/// if not known yet. Only a session's restore (`after_quit`) finds its
-/// program ended by a quit.
-fn try_once(
-    (place, after_quit): (&Place, bool),
-    socket: &Path,
-    size: (u16, u16),
-    from: Option<u64>,
-    known: &mut Option<JarProcess>,
-) -> Try {
+/// One ask of the jar at `socket` to be taken for `spec`'s tab; `known`, the
+/// jar as a process, is read from the owner connection's peer if not known
+/// yet. Only a session's restore (`after_quit`) finds its program ended by a
+/// quit.
+fn try_once(spec: &Spec, socket: &Path, size: (u16, u16), known: &mut Option<JarProcess>) -> Try {
+    let place = &spec.place;
     // A socket file gone a moment (its jar binds it again) is a silence; a
     // directory or a socket the ownership check refuses is evidence.
     if let Err(e) = super::place::trusted_now(socket) {
@@ -591,7 +586,7 @@ fn try_once(
             .and_then(super::process_of);
     }
     if let Msg::Welcome { child_pid, .. } = welcome
-        && after_quit
+        && spec.after_quit
     {
         match super::quit_ended::ended_by_quit(&mut client, child_pid) {
             Ok(true) => return Try::EndedByQuit,
@@ -599,7 +594,7 @@ fn try_once(
             Err(e) => return silent_or_met(&e),
         }
     }
-    match take(client, welcome, place, socket, size, from) {
+    match take(client, welcome, place, socket, size, spec.replay_from) {
         Ok(jarred) => {
             marked.keep();
             Try::Taken(Box::new(jarred.or_process(*known)))
@@ -666,14 +661,7 @@ fn back_or_left(spec: &Spec, socket: &Path, size: (u16, u16)) -> anyhow::Result<
             }
             SocketState::Live => {}
         }
-        let from = spec.replay_from;
-        match try_once(
-            (&spec.place, spec.after_quit),
-            socket,
-            size,
-            from,
-            &mut known,
-        ) {
+        match try_once(spec, socket, size, &mut known) {
             Try::Taken(jarred) => return Ok(Some(*jarred)),
             Try::NoToken => return Ok(Some(no_token(socket, spec, size))),
             Try::Untrusted(why) => return Ok(Some(untrusted_tab(socket, &why, size))),
