@@ -307,7 +307,7 @@ impl Binding {
     /// Keep `initialize`, as the agent sent it, now `reply` answers it. It is
     /// kept asking for the version the session negotiated, which a later spyc
     /// must answer, rather than a newer one the agent asked for:
-    /// ARCHITECTURE.md → "What a running proxy relies on from a later spyc".
+    /// docs/architecture/mcp.md → "What a running proxy relies on from a later spyc".
     pub(super) fn answered(&mut self, initialize: &str, reply: &str) {
         if self.negotiated.is_none() {
             self.negotiated = serde_json::from_str::<Value>(reply)

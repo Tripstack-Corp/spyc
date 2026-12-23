@@ -424,11 +424,18 @@ are the source of truth — Actions *call them* so local and CI never drift.
   OS-gated code both ways; `make lint-linux` stays as the local check before a
   push.
 - **The Linux tests run in parts, side by side:** `test-part` runs
-  `make test-shard SHARD=guards|lib|programs`, and `test-scripts` the scripts'
-  tests, the released jars, and `make test-shards-check`, which fails unless the
-  parts hold each test of `make test` once. The required
+  `make test-shard SHARD=docs|guards|lib|programs`, and `test-scripts` the
+  scripts' tests, the released jars, and `make test-shards-check`, which fails
+  unless the parts hold each test of `make test` once. The required
   `Tests (cargo test --all-targets)` is a last job that passes only when every
   part did.
+- **A PR that changes only documentation runs less:** the `changes` job reads
+  what the PR changes (`scripts/docs_only.py`), and for docs alone `test-part`
+  runs the `docs` part, every test that reads a doc, and `test-scripts` only
+  the scripts' tests. `lint` and `package` run as on any PR, and
+  `shipped-targets.yml` links nothing. A push, a tag, a run by hand and a change
+  the job can't read get the full run, and the required check fails if the job
+  didn't say which run it was.
 - The `test-scripts` job runs `make test-jar-compat`: each released `spyc-jar`
   from 3.0.0 on, fetched from its release, driven by this build's client
   (§5, step 4).
