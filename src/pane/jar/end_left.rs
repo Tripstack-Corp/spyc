@@ -145,3 +145,139 @@ fn end_through(mut client: Client, grace: Duration) -> anyhow::Result<()> {
     }
     anyhow::bail!("its program was told to end, and no exit came")
 }
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write as _;
+    use std::os::unix::net::{UnixListener, UnixStream};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+    use std::sync::mpsc;
+
+    use spyc_jar::proto;
+
+    use super::super::test_dir::TestDir;
+    use super::super::tests::place_in;
+    use super::*;
+
+    /// Which frame the jar stops partway through.
+    #[derive(Clone, Copy, Debug)]
+    enum StopsIn {
+        Welcome,
+        /// Asked who owns it, once it has refused a second owner.
+        Description,
+        Exit,
+    }
+
+    fn welcome() -> Msg {
+        Msg::Welcome {
+            version: proto::VERSION,
+            child_pid: 0,
+            head: 0,
+            base: 0,
+            rows: 24,
+            cols: 80,
+        }
+    }
+
+    /// A jar on `listener` that writes half of a frame and stops, its
+    /// connections open, until `stop`. What it had been sent by then comes
+    /// back, as it reads it once it goes on.
+    fn jar_that_stops(
+        listener: UnixListener,
+        at: StopsIn,
+        stop: Arc<AtomicBool>,
+    ) -> std::thread::JoinHandle<Vec<Msg>> {
+        let half = |conn: &mut UnixStream, msg: &Msg| {
+            let frame = proto::encode(msg);
+            conn.write_all(&frame[..frame.len() / 2])
+        };
+        std::thread::spawn(move || {
+            let mut heard = Vec::new();
+            for conn in listener.incoming() {
+                if stop.load(SeqCst) {
+                    break;
+                }
+                let Ok(mut conn) = conn else { continue };
+                let Ok(Some(Msg::Hello { role, .. })) = proto::read_msg(&mut conn) else {
+                    continue;
+                };
+                let _ = match (at, role) {
+                    (StopsIn::Welcome, _) => half(&mut conn, &welcome()),
+                    (StopsIn::Description, Role::Owner) => {
+                        let refused = Msg::Refused {
+                            reason: reason::OWNER_PRESENT,
+                            why: "it has an owner".into(),
+                        };
+                        proto::write_msg(&mut conn, &refused)
+                    }
+                    (StopsIn::Description, _) => {
+                        let fields = vec![("owner".into(), "connected".into())];
+                        proto::write_msg(&mut conn, &welcome())
+                            .and_then(|()| half(&mut conn, &Msg::Description { fields }))
+                    }
+                    (StopsIn::Exit, _) => {
+                        let exited = Msg::Exited {
+                            code: 0,
+                            signaled: false,
+                        };
+                        proto::write_msg(&mut conn, &welcome())
+                            .and_then(|()| half(&mut conn, &exited))
+                    }
+                };
+                while let Ok(Some(msg)) = proto::read_msg(&mut conn) {
+                    heard.push(msg);
+                }
+            }
+            heard
+        })
+    }
+
+    /// A spyc that leaves asks such a jar to end its program: whether it was
+    /// told to be killed, once the end is given up as not seen.
+    fn killed_at_a_jar_that_stops(at: StopsIn) -> bool {
+        let dir = TestDir::new("jl");
+        let place = place_in(dir.path(), "/nonexistent".into());
+        place.prepare().unwrap();
+        let socket = place.socket("llll");
+        tokens::save(&place, &socket, b"t").unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let jar = jar_that_stops(UnixListener::bind(&socket).unwrap(), at, stop.clone());
+        let left = LeftJar {
+            socket: socket.clone(),
+            process: None,
+            program: None,
+            tokens: place.tokens,
+        };
+        let (tx, ended) = mpsc::channel();
+        std::thread::spawn(move || {
+            let since = Instant::now();
+            let _ = tx.send(left.end(LET_GO_POLL, || Some(since)));
+        });
+        let ended = ended.recv_timeout(crate::patience::HANG_GUARD);
+        stop.store(true, SeqCst);
+        let _ = UnixStream::connect(&socket);
+        // So the directory's end asks nothing of this jar.
+        std::fs::remove_file(&socket).unwrap();
+        let ended = ended.unwrap_or_else(|_| panic!("a jar stopped in its {at:?} holds the end"));
+        assert!(ended.is_err(), "seen to end: {ended:?}");
+        let kill = JarSignal::Kill as i32;
+        (jar.join().unwrap().iter()).any(|m| matches!(m, Msg::Signal { signal } if *signal == kill))
+    }
+
+    #[test]
+    fn a_jar_stopped_in_its_welcome_holds_no_quit() {
+        assert!(!killed_at_a_jar_that_stops(StopsIn::Welcome));
+    }
+
+    #[test]
+    fn a_jar_stopped_as_it_says_who_owns_it_holds_no_quit() {
+        assert!(!killed_at_a_jar_that_stops(StopsIn::Description));
+    }
+
+    /// The kill waits in the connection, for a jar that goes on to carry out.
+    #[test]
+    fn a_jar_stopped_in_its_exit_holds_no_quit_and_has_the_kill() {
+        assert!(killed_at_a_jar_that_stops(StopsIn::Exit));
+    }
+}
