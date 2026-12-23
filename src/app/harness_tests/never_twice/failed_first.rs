@@ -152,7 +152,10 @@ fn a_restart_after_a_restore_whose_worker_panicked_first_looks_for_the_program()
         crate::app::pane_starts::BEFORE_LAUNCH
             .lock()
             .unwrap()
-            .push((saved.pane_id.clone(), Box::new(|| panic!("before the look"))));
+            .push((
+                saved.pane_id.clone(),
+                Box::new(|| panic!("before the look")),
+            ));
         restored(&mut app, dir.path(), &saved, 1);
         let said = says(&mut app, "the tab's start stopped: before the look");
         still_one_copy(dir.path(), first, &said);
