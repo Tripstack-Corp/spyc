@@ -2526,9 +2526,10 @@ setting alike: nothing decides what a build does by its version
   first owner's `hello` is accepted, then starts it before that owner's
   `welcome`, so a program's start-up probes (Claude Code's and agy's give
   about two seconds) are always answered by an owner that is there. A jar
-  whose spyc died before connecting ends after 30 s having started nothing,
-  and spyc waits as long for it to answer: the jar's clock starts after
-  spyc's, so spyc never gives up on a jar that may still start the program.
+  whose spyc died before connecting ends after 30 s having started nothing.
+  spyc tries to reach its jar, and waits for its welcome, while the jar's
+  process runs and the tab wants it (#1924), so spyc never gives up on a jar
+  that may still start the program.
   Until the program starts, `describe` gives `program_pid` 0 and an upgrade
   is refused as busy.
 - **A replayed query goes unanswered** (R15a). Until the replayed tail has
