@@ -297,6 +297,9 @@ a capture runs, as it is for a tab.
   **`:task-drop`** / **`:task-drop N`** takes a task that has ended or
   reads so out of the list; the program of one that reads so runs on, and
   `spyc --jars` lists its jar.
+- A task whose jar didn't answer `spyc -r` isn't among the tasks. Session info
+  (`Space s`) names it, and a later `spyc -r` of the session takes it back,
+  even while this spyc runs.
 - **`:task-to-pane`** / **`:task-to-pane N`** promotes a
   backgrounded task to a new pane tab. The process keeps running
   through the move, the tab opens showing what the task viewer
@@ -325,7 +328,8 @@ a capture runs, as it is for a tab.
   [Mouse](mouse.md#right-click-the-menu-of-whats-under-it).
 - Quitting (`Q`, `ZZ`, `:q`, `spyc shutdown`) ends the tasks still
   running, as it ends the tabs, and `spyc -r` brings none of them back but
-  one that read `detached` or `jar unreachable`, which the quit can't end.
+  one that read `detached` or `jar unreachable`, or whose jar hadn't
+  answered, which the quit can't end.
   The quit confirmation counts them alongside pane-tab processes. `^d`
   keeps them running.
 

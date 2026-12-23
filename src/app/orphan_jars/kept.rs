@@ -12,6 +12,9 @@ use super::same_jar;
 use crate::app::App;
 use crate::app::state::restore::DeferredTab;
 
+/// Why session info lists a tab or a task a restore here kept.
+const KEPT: &str = "its jar didn't answer: kept for a later restore, which takes it back";
+
 impl App {
     /// The jars this spyc never offers though none of its tabs has them: a
     /// later restore's, or those of a session it or another spyc took over.
@@ -84,8 +87,7 @@ impl App {
             .push(DeferredTab {
                 saved_index: index,
                 tab: tab.clone(),
-                reason: "its jar didn't answer: kept for a later restore, which takes it back"
-                    .into(),
+                reason: KEPT.into(),
             });
     }
 
@@ -128,6 +130,21 @@ impl App {
     /// The tasks kept for a later restore, for a save to name.
     pub(in crate::app) fn tasks_kept_for_a_later_restore(&self) -> &[SavedTask] {
         &self.runtime.orphan_jars.kept_tasks
+    }
+
+    /// Session info's lines on the tasks kept for a later restore, which no
+    /// other list here has; none when there are none.
+    pub(in crate::app) fn kept_task_lines(&self) -> Vec<String> {
+        let tasks = self.tasks_kept_for_a_later_restore();
+        if tasks.is_empty() {
+            return Vec::new();
+        }
+        let mut lines = vec![String::new(), "tasks not taken back (kept saved):".into()];
+        lines.extend(tasks.iter().map(|t| {
+            let command = crate::app::capture_starts::at_quit::shown(&t.cmd_display);
+            format!("  {command} — {KEPT}")
+        }));
+        lines
     }
 
     /// The later restore of the jars at `sockets` is here: they aren't kept

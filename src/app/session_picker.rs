@@ -10,8 +10,10 @@
 //! silent (#2225), the row still `checking`. A pick of a row whose answers
 //! held the session back, a spyc taking it or owning a jar of it, asks its
 //! jars again before it restores anything: that spyc may have died since the
-//! picker opened (#2225). A record saved again since the picker read it, by a
-//! spyc that has gone, is read and its jars asked afresh (#1882).
+//! picker opened (#2225). So does a pick of a session with a task a running
+//! spyc's session names: that spyc may have taken it since (#2339). A record
+//! saved again since the picker read it, by a spyc that has gone, is read and
+//! its jars asked afresh (#1882).
 
 use super::landing::spawn_worker;
 use super::{App, Effect, Wake};
@@ -322,8 +324,9 @@ impl App {
 
     /// Restore the session on the picker's row `row` once its jars have
     /// answered; until then the pick waits, said in a flash, and the picker
-    /// stays. Answers that held the session back, given before the pick, are
-    /// asked for again (#2225), and the restore looks again at the jars they
+    /// stays. Answers given before the pick that held the session back
+    /// (#2225), or of a session with a task a running spyc's names (#2339),
+    /// are asked for again, and the restore looks again at the jars they
     /// found there too, to name the program of one gone by the pick as ended
     /// (#2380). `None` when there is no such row.
     pub(super) fn pick_session(&mut self, row: usize) -> Option<Vec<Effect>> {
@@ -333,7 +336,8 @@ impl App {
             _ => None,
         };
         let mut verdict = self.state.session_verdicts.get(row).cloned().flatten();
-        if asked_first.is_none() && verdict.as_ref().is_some_and(holds_back) {
+        let ask_first = |now: &Judged| holds_back(now) || Self::another_names_a_task_of(&session);
+        if asked_first.is_none() && verdict.as_ref().is_some_and(ask_first) {
             asked_first = verdict.as_ref().map(|first| first.asked(&session));
             verdict = self.ask_again(row, &session);
         }

@@ -392,18 +392,20 @@ fn tasks_a_running_spyc_names(jars: &[std::path::PathBuf]) {
 
 /// #2339: a running spyc's saves name the tasks it runs and those it only
 /// kept for a later restore, and nothing in them tells which. The jars do: a
-/// later restore leaves it the task whose jar it owns, takes back the one
-/// whose jar has no owner, and keeps the one whose jar still says nothing.
+/// later restore leaves it the tasks whose jars a live spyc owns, takes back
+/// the one whose jar has no owner, and keeps the one whose jar still says
+/// nothing.
 #[test]
 fn a_later_restore_takes_the_task_a_running_spyc_only_kept() {
     in_a_home(|dir| {
-        let jars = ["free", "silent", "theirs"].map(|name| silent_jar(dir, name));
+        let jars = ["free", "silent", "theirs", "taken"].map(|name| silent_jar(dir, name));
         tasks_a_running_spyc_names(&jars);
-        let [free, silent, theirs] = jars;
+        let [free, silent, theirs, taken] = jars;
         let judged = crate::state::sessions::Judged {
             answered: std::iter::once(free.clone()).collect(),
             unanswered: std::iter::once(silent.clone()).collect(),
             held: std::iter::once(theirs).collect(),
+            on_its_way: std::iter::once(taken).collect(),
             ..Default::default()
         };
         let mut app = App::test_app(dir.to_path_buf());

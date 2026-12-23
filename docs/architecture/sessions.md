@@ -298,8 +298,8 @@ starting a jar saves it and stops.
   spyc, as for any such jar (#2326), and a handover's save gives the tab to
   the session's taker, whose restore takes the jar back (#2325). A task's
   record, and a closed project with such a tab, go into those saves the same
-  way (#2339); such a task is in no list of that spyc's, and leaves the
-  restored session's record only as a restore takes it back. The jars of
+  way (#2339); that spyc names such a task in session info only, and it leaves
+  the restored session's record only as a restore takes it back. The jars of
   a session a spyc took over (`t`) are its own from the take-over's save, not
   from the restore that makes them tabs: it answers that it holds them while
   it checks them (#2238), and after a take-over dropped then, whose session
@@ -483,7 +483,13 @@ winner of a claim reads every saved session once it has won
 (`less_what_others_have`) and leaves each jar that a running spyc's names to
 it, not even starting an agent afresh: what the jars said may be older than
 that spyc's restore, and a jar still starting says nothing. It ends as a
-`spyc -r` begun after that restore would. A tab without a jar goes by that
+`spyc -r` begun after that restore would. A tab that spyc only keeps for a later
+restore is marked unopened there; a task it keeps has no mark (#2339), so a task
+is left to it only when its jar said a live spyc owns it. That is safe where a
+tab's wouldn't be: a restore never starts a task again, and a jar with an owner
+refuses a second, the task then `detached`. A pick asks the jars again when a
+running spyc's session names a task of the one picked, as its picker's answers
+may be older than that spyc's take. A tab without a jar goes by that
 restore's rules too: a program without one starts again beside the first.
 
 <!-- SPYC-TRAP: part-restored-tabs-leave-the-record -->

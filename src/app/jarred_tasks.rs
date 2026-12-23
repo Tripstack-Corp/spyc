@@ -13,7 +13,7 @@
 //! of its own there: a restore takes it back as any other. So does a capture
 //! that ends so, as a task. `C` takes one back here, and `:task-drop` leaves
 //! its program to run on. A task a restore kept for a later one, its jar not
-//! having answered, is in no list here, and saved all the same
+//! having answered, is only named in session info here, and saved all the same
 //! (`orphan_jars::kept`, #2339).
 
 use std::hash::Hash;
