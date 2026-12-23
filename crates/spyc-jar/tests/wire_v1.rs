@@ -1,7 +1,7 @@
 //! Version 1 of the jar's wire, frozen: one frame of every message kind,
 //! and the handover blob, byte for byte. A jar released with version 1 speaks
 //! these bytes for as long as it runs, so a change here is a new version, not
-//! an edit (`docs/drafts/JAR_PROTOCOL.md` → "Version 1 on the wire").
+//! an edit (`docs/JAR_PROTOCOL.md` → "Version 1 on the wire").
 use spyc_jar::proto::{self, Msg, Role, SNAPSHOT_VT, Snapshot, reason};
 
 const FRAMES: &[(&str, &str)] = &[

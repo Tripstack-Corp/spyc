@@ -1122,7 +1122,12 @@ the pid the kernel gave the jar for that connection is the one in the
 owner's word. Over an ssh forward, either way, the forwarding process stands
 at one of those ends. An owner of whose table nothing says so is another
 spyc, and its tab is left detached. The pid a jar gives with no word may be
-another host's, over an ssh forward, and is never judged gone.
+another host's, over an ssh forward, and is never judged gone. Nor, where no
+process here has it, does it say another spyc has the jar: a spyc that dies
+before its jar has read its word leaves one like it. So the judge of a saved
+session counts that jar as one that hasn't answered (`Owned::Unanswered`) and
+asks it again. If the asking ends with no more said, the jar is left alone,
+neither taken nor its program started.
 
 <!-- SPYC-TRAP: jar-sweep-keeps-the-fact -->
 Any spyc's first jar start sweeps the jar place: the restoring spyc's own,
@@ -3860,6 +3865,14 @@ resume into something one of them holds, in whichever file the tab was saved:
 - with no conversation saved, its agent's newest in the directory it spawns
   in, where a running spyc has that agent with the same codex home: codex's
   `resume --last` and zot's `--continue` pick that one.
+
+A tab whose jar runs isn't started at all, so none of this holds it back
+(#2482): after a crash its agent is still in its own conversation, saved or
+not, and a fresh start gave up the record of its jar and left it running with
+no owner. Such a tab keeps its record, by `jar::held` as every start asks it
+(SPYC-TRAP `jar-never-twice`), and its start takes the jar back. Its command is
+the fresh one, so should the jar go first, it still resumes nothing held. A
+copy of a running session leaves that spyc's jars alone, as ever.
 
 The check reads the plan the agent rebuilds (`reconstruct_saved_tab`), not the
 id alone, so a tab its plan wouldn't resume (a non-claude wrapper, a claude
