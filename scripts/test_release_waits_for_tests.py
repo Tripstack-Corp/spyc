@@ -17,9 +17,11 @@ WORKFLOWS = ROOT / ".github/workflows"
 PUBLISHING = ("gh release create", "cargo publish")
 # release.yml's jobs that publish.
 PUBLISHERS = {"publish", "crates"}
-# ci.yml's job that stands for every Linux test, and what the jobs it needs run.
+# ci.yml's job that stands for every Linux test, and the steps of the jobs it
+# needs that run them. Each step is this line and a name, no more: an `if:`
+# could skip it, and more after the command could pass when the tests fail.
 TESTS = "Tests (cargo test --all-targets)"
-TEST_COMMANDS = ("make test-shard SHARD=", "make test-scripts")
+TEST_STEPS = ("run: make test-shard SHARD=${{ matrix.part }}", "run: make test-scripts")
 LEVELS = ("none", "read", "write")
 
 
@@ -66,6 +68,16 @@ def needs(job):
     return re.findall(r"[\w-]+", inline) + [line.strip().removeprefix("- ") for line in under]
 
 
+def steps(job):
+    """Each step of a job: its lines, without the dash that opens it."""
+    found = []
+    for line in (children(job, "steps", 4) or ("", []))[1]:
+        if line.startswith("      - "):
+            found.append([])
+        found[-1].append(line[8:])
+    return found
+
+
 def permissions(lines, at):
     """The scopes a `permissions:` block at indent `at` grants, or None."""
     found = children(lines, "permissions", at)
@@ -95,9 +107,10 @@ def called_faults(caller, granted, called):
     called_jobs = jobs(called)
     stands = [i for i, job in called_jobs.items() if value(job, "name") == TESTS]
     parts = [called_jobs[n] for i in stands for n in needs(called_jobs[i])]
-    for command in TEST_COMMANDS:
-        if not any(f"run: {command}" in line for job in parts for line in job):
-            faults.append(f"no job that {TESTS!r} needs runs `{command}`")
+    whole = [[line for line in step if not line.startswith("name: ")] for job in parts for step in steps(job)]
+    for step in TEST_STEPS:
+        if [step] not in whole:
+            faults.append(f"no job that {TESTS!r} needs has a step that is `{step}` and a name, no more")
     for job in parts:
         if not (value(job, "runs-on") or "").startswith("ubuntu-"):
             faults.append(f"{value(job, 'name')!r} isn't a Linux job")
