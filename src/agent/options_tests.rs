@@ -173,6 +173,26 @@ const ZOT_HELP: &str = "\
 -v, --version
 ";
 
+/// The commands of claude 2.1.355's `--help`, then those only its CLI
+/// reference has.
+const CLAUDE_COMMANDS: &str = "\
+accept-program agents attach auth auto-mode doctor gateway import install logs
+mcp plugin plugins purge respawn rm setup-token stop kill ultrareview update
+upgrade
+config daemon migrate-installer project remote-control self-hosted-agent-proxy
+self-hosted-runner";
+
+/// The commands of agy 1.5.25's `--help`.
+const AGY_COMMANDS: &str = "\
+acp agent agents changelog conversations help install mcp mic-serve models
+plugin plugins remote-control update usage";
+
+/// The commands of zot 0.2.3's `--help`, then those only its README and
+/// docs/continuous.md have.
+const ZOT_COMMANDS: &str = "\
+ext rpc telegram-bot tg update
+auth continuous run sessions";
+
 /// Every option of `help` with what follows it there.
 fn options(help: &'static str) -> impl Iterator<Item = (&'static str, &'static str)> {
     help.lines().flat_map(|line| {
@@ -290,6 +310,68 @@ fn the_lists_and_the_help_name_the_same_options() {
     assert_eq!(ZOT.reads("-nc"), ("-nc", Some(Takes::Nothing), false));
 }
 
+/// The lists have every command of the help above and no other.
+#[test]
+fn the_lists_and_the_help_name_the_same_commands() {
+    for (agent, help) in [
+        (&CLAUDE, CLAUDE_COMMANDS),
+        (&AGY, AGY_COMMANDS),
+        (&ZOT, ZOT_COMMANDS),
+    ] {
+        let mut listed = [agent.commands, agent.jobs].concat();
+        let mut named: Vec<&str> = help.split_whitespace().collect();
+        listed.sort_unstable();
+        named.sort_unstable();
+        assert_eq!(listed, named, "{}", agent.program);
+    }
+}
+
+/// What a tab starts as beside the one that has its conversation: by no
+/// option that would go on in that, whatever the option is called.
+#[test]
+fn a_fresh_start_names_no_conversation() {
+    const ID: &str = "11111111-1111-1111-1111-111111111111";
+    let mut wrong = Vec::new();
+    for (line, fresh) in [
+        ("zot -s chatty-lake", "zot"),
+        ("zot -s chatty-lake --model x", "zot --model x"),
+        ("zot --session-name chatty-lake", "zot"),
+        ("zot --model x --session-name=chatty-lake", "zot --model x"),
+        ("zot -s=chatty-lake", "zot"),
+        ("zot --new-option -s chatty-lake", "zot --new-option"),
+        ("zot --session a.jsonl", "zot"),
+        ("zot -c", "zot"),
+        ("zot -r", "zot"),
+        // A value that looks like the option is one.
+        ("zot --system-prompt -s", "zot --system-prompt -s"),
+        ("agy --conversation ID", "agy"),
+        ("agy --resume=ID --mode plan", "agy --mode plan"),
+        ("agy -r ID", "agy"),
+        ("agy -c", "agy"),
+        ("claude --resume ID", "claude"),
+        ("claude --session-id ID --ide", "claude --ide"),
+        ("claude --from-pr 12", "claude"),
+        ("claude --teleport ID", "claude"),
+        ("claude -c --fork-session", "claude"),
+    ] {
+        let line = line.replace("ID", ID);
+        let command = resume::fresh_command(&tab(&line, false));
+        if command != fresh {
+            wrong.push(format!("{line} => {command}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A save, and a restore of zot's own tab, keep the name of its session.
+#[test]
+fn zots_own_tab_keeps_the_name_of_its_session() {
+    let line = "zot -s chatty-lake --model x";
+    assert_eq!(resume::command_without_zot_resume(line), line);
+    let plan = reconstruct_saved_tab(&tab(line, false), std::path::Path::new("/tmp"), None);
+    assert!(plan.command.starts_with(line), "{}", plan.command);
+}
+
 /// What `agent`'s list says `option` takes, once for each time it names it.
 fn listed(agent: &Agent, option: &str) -> Vec<Takes> {
     let named = |names: &[&str]| names.iter().filter(|n| **n == option).count();
@@ -336,6 +418,7 @@ fn a_command_with_no_prompt_is_not_held() {
         "claude 2>err.log",
         "claude --model opus 2>&1 | tee log",
         "claude; exec zsh",
+        "claude agents; claude mcp list",
         "claude; cat < notes",
         "claude --add-dir $(cat dirs)",
         "claude --append-system-prompt \"$(cat rules.md)\"",
@@ -418,6 +501,8 @@ fn agys_prompt_option_goes_with_its_prompt() {
             "-i=\"fix it\"",
             "-i \"fix it\"",
             "-i -fix",
+            "-i -c",
+            "-prompt-interactive \"fix it\"",
         ] {
             let mut tab = tab(&format!("agy {given} --mode plan"), false);
             tab.agent_session_id = Some(ID.into());
@@ -430,6 +515,32 @@ fn agys_prompt_option_goes_with_its_prompt() {
             );
         }
     });
+}
+
+/// A word after agy's `-i` is the prompt, one that looks like a resume too.
+#[test]
+fn agys_prompt_is_no_resume() {
+    let line = "agy -i -c";
+    assert_eq!(resume::command_without_agy_resume(line), line);
+}
+
+/// A long option of agy's with one dash is that option.
+#[test]
+fn agys_long_options_may_have_one_dash() {
+    for line in [
+        "agy -model x",
+        "agy -mode plan",
+        "agy -add-dir ../lib",
+        "agy -model=x --sandbox",
+    ] {
+        assert!(!held(line), "{line}: held");
+        let known = resume::without_prompt(line, &AGY);
+        assert_eq!(known.as_deref(), Some(line), "a value went");
+    }
+    assert!(held("agy -model x \"fix it\""));
+    assert!(held("agy -print \"fix it\""));
+    let line = "agy -conversation abc -mode plan";
+    assert_eq!(resume::command_without_agy_resume(line), "agy -mode plan");
 }
 
 /// `-r` and `--resume` are agy's `--conversation` by other names.

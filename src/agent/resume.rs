@@ -227,7 +227,7 @@ fn without_resume(cmd: &str, agent: &Agent) -> String {
 /// `cmd` without the prompt it gives `agent`, its resume flags left in it.
 /// `None` when it gives one no word of it is, as `-p` and a pipe do, or when
 /// spyc can't tell ([`Gives`]).
-fn without_prompt(cmd: &str, agent: &Agent) -> Option<String> {
+pub(super) fn without_prompt(cmd: &str, agent: &Agent) -> Option<String> {
     let line = Line::read(cmd, agent);
     let told = !line.unclear && line.gives <= Gives::Prompt && line.given.is_some();
     let words = line.prompt.into_iter().map(|span| (span, String::new()));
@@ -1360,6 +1360,8 @@ mod claude_resume_tests {
     fn a_line_loses_its_prompt_and_nothing_else() {
         let wrong: Vec<String> = [
             (r#"claude "fix the tests""#, "claude"),
+            // No command of claude's: it comes after a word of the prompt.
+            ("claude fix agents", "claude"),
             (
                 r#"claude --model opus "fix it" --verbose"#,
                 "claude --model opus --verbose",

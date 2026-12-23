@@ -472,6 +472,45 @@ mod tests {
         ]);
     }
 
+    /// A command that goes to a session of its agent's by name, which the
+    /// original may have open, is held; one that names the session it would
+    /// start starts without the name, and a command on no session starts.
+    #[test]
+    fn a_copy_of_a_session_running_here_goes_to_no_session_the_original_has() {
+        let claude = || serde_json::json!({"agent_kind": "claude"});
+        let zot = || serde_json::json!({"agent_kind": "zot"});
+        check_rows(&[
+            ("claude attach 7c5dcf5d", claude(), true, true),
+            ("claude --verbose attach 7c5dcf5d", claude(), true, true),
+            ("cd api && claude attach 7c5dcf5d", claude(), true, true),
+            ("claude respawn 7c5dcf5d", claude(), true, true),
+            ("claude stop 7c5dcf5d", claude(), true, true),
+            ("claude kill 7c5dcf5d", claude(), true, true),
+            ("claude rm 7c5dcf5d", claude(), true, true),
+            ("claude logs 7c5dcf5d", claude(), false, true),
+            ("claude agents", claude(), false, true),
+            ("claude mcp get attach", claude(), false, true),
+            ("claude --model attach", claude(), false, true),
+            ("zot -s chatty-lake", zot(), false, true),
+            ("zot --session-name=chatty-lake", zot(), false, true),
+            ("zot -s chatty-lake 'fix it'", zot(), true, true),
+            ("zot --new-option -schatty-lake", zot(), true, true),
+            ("zot --continuous a.sock", zot(), true, true),
+            (
+                "zot --continuous=a.sock --continuous-workspace main",
+                zot(),
+                true,
+                true,
+            ),
+            (
+                "zot --continuous a.sock --continuous-conversation abc",
+                zot(),
+                true,
+                true,
+            ),
+        ]);
+    }
+
     /// Each row's tab, `(command, marks, held here, held elsewhere)`, is
     /// held as it says by a copy of a session running here and by one of a
     /// session saved elsewhere.

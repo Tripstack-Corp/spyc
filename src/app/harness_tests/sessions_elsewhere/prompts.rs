@@ -133,7 +133,28 @@ const ROWS: &[Row] = &[
         args: " --cloud='fix it'",
         started: None,
     },
+    Row {
+        agent: "zot",
+        kind: AgentKind::Zot,
+        args: " -s chatty-lake --model gpt-5",
+        started: Some(&["--model", "gpt-5"]),
+    },
+    Row {
+        agent: "zot",
+        kind: AgentKind::Zot,
+        args: " --session-name chatty-lake",
+        started: Some(&[]),
+    },
+    Row {
+        agent: "claude",
+        kind: AgentKind::Claude,
+        args: ATTACH,
+        started: None,
+    },
 ];
+
+/// A command that opens a session the original may have open.
+const ATTACH: &str = " attach 7c5dcf5d";
 
 /// The directory row `index`'s stand-in agent logs its arguments in.
 fn row_dir(dir: &std::path::Path, index: usize) -> std::path::PathBuf {
@@ -197,6 +218,25 @@ fn a_copy_of_a_session_running_here_holds_agents_given_a_prompt() {
                 );
             }
         }
+    });
+}
+
+/// The tab held because its command goes to a session the original may have
+/// open says that, and nothing of a prompt.
+#[test]
+fn a_tab_held_for_its_session_says_so() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let mut app = copy_of_the_rows(&dir);
+        let index = ROWS.iter().position(|row| row.args == ATTACH);
+        let index = index.expect("a row that attaches");
+        super::super::jar_start::tabs(&mut app).switch_to(index);
+        super::super::jar_start::shows(&mut app, "goes to a session");
+        let screen = super::super::jar_start::tabs(&mut app)
+            .active()
+            .with_screen(crate::pane::engine::TerminalScreen::contents);
+        assert!(!screen.contains("prompt"), "{screen}");
     });
 }
 
