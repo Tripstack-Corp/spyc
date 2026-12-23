@@ -244,6 +244,34 @@ fn an_edit_saved_while_an_earlier_edit_is_written_stays_pending() {
     }
 }
 
+/// The same with no editor in it, as an agent saves: the later edit has the
+/// size and time of the one the write carried, and only its bytes tell.
+#[test]
+fn an_agents_edit_like_the_one_being_written_stays_pending() {
+    watched_zip(|app, archive| {
+        let copy = staged_copy(app, archive, "README.md");
+        std::fs::write(&copy, "# the first edit\n").unwrap();
+        noticed(app);
+        let before = std::fs::metadata(&copy).unwrap().modified().unwrap();
+        for effect in planned_write(app) {
+            if let Effect::Archive(op) = effect {
+                app.file_archive_outcome(run_archive_op(op));
+            }
+        }
+        std::fs::write(&copy, "# the later edit\n").unwrap();
+        let file = std::fs::File::options().write(true).open(&copy).unwrap();
+        file.set_modified(before).unwrap();
+        let (_, reread) = app.apply_archive_outcomes();
+        settle(app, reread);
+        assert_eq!(held(archive, "README.md"), "# the first edit\n");
+        assert_eq!(badge(app, archive), "~1", "{:?}", app.flash_text());
+        assert_eq!(
+            staged(app, archive, "README.md").as_deref(),
+            Some("# the later edit\n")
+        );
+    });
+}
+
 /// A file brought in and edited again while the write runs: the archive got
 /// the first bytes, and the later ones are pending.
 #[test]
