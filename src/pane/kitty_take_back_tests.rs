@@ -88,7 +88,7 @@ fn a_key_typed_before_the_answer_and_the_replay_goes_as_the_flags_say() {
         "went as {:?}",
         String::from_utf8_lossy(&sent)
     );
-    jar.hang_up();
+    jar.vanish();
 }
 
 /// The jar's answer, then the key, then the replay.
@@ -107,5 +107,5 @@ fn a_key_typed_after_the_answer_before_the_replay_goes_as_the_flags_say() {
         "went as {:?}",
         String::from_utf8_lossy(&sent)
     );
-    jar.hang_up();
+    jar.vanish();
 }

@@ -410,7 +410,7 @@ fn a_killed_captures_exit_is_taken_past_output_nobody_read() {
 fn a_host_whose_jar_has_gone_signals_no_number() {
     let mut other = Bystander::new();
     let (jar, host) = host_in_fake_jar(other.pid());
-    jar.hang_up();
+    jar.vanish();
     let mut patience =
         crate::patience::Patience::new("the wait in a_host_whose_jar_has_gone_signals_no_number");
     while host.signal(JarSignal::Stop).is_ok() {
