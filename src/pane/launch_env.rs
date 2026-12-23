@@ -214,6 +214,28 @@ mod tests {
         );
     }
 
+    /// Nor from a later process that has the program's pid.
+    #[test]
+    fn another_process_with_the_programs_pid_shows_no_homes() {
+        use crate::pane::jar::{JarProcess, process_of};
+        let mut child = std::process::Command::new("cat")
+            .env("CODEX_HOME", "/anothers")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .fork_spawn()
+            .expect("a program starts");
+        let runs = process_of(child.id()).expect("it runs");
+        let earlier = JarProcess {
+            started: runs.started - 1000,
+            exact: crate::proc_group::Exact::default(),
+            ..runs
+        };
+        let read = LaunchEnvironment::of_program(earlier);
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(read.is_none(), "a later process's: {read:?}");
+    }
+
     #[test]
     fn closed_launch_records_cannot_be_recreated_by_a_late_shell() {
         let mut args = vec!["-c".to_string(), "true".to_string()];

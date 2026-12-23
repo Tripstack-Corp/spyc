@@ -4,7 +4,7 @@
 //! (#2479). Every agent here is a fake.
 
 use super::jar_orphans::{crash, drawn, look, offering, typed};
-use super::jar_start::{built_jar, end, eventually, jar_app, land, short_dir, tabs};
+use super::jar_start::{built_jar, end, eventually, jar_app, land, script, short_dir, tabs};
 use super::*;
 use crate::app::state::restore::DeferredTab;
 use crate::state::sessions::{Manifest, SavedTab};
@@ -317,14 +317,7 @@ fn a_codex_tab_saved_before_its_home_is_known_comes_back_after_a_crash() {
         assert!(tabs(&mut app).active().adopted(), "it is taken back");
         assert_eq!(tabs(&mut app).active().process_id(), Some(pid));
         assert!(app.state.active_project().deferred_tabs.is_empty());
-        eventually("the tab's home to be learned from its program", || {
-            app.kick_codex_session_scan();
-            app.runtime
-                .codex_pin_pending
-                .wait(std::time::Duration::from_millis(50));
-            app.apply_codex_session_pins();
-            tabs(&mut app).active_info().codex_home.is_some()
-        });
+        learn_its_home(&mut app);
         let again = saved_at(&mut app, 0);
         assert_eq!(again.codex_home, Some(home));
         assert!(!again.codex_home_unresolved, "the next save has its home");
@@ -386,5 +379,176 @@ fn a_jar_restored_from_the_offer_is_named_once_in_the_next_save() {
             .collect();
         assert_eq!(named, ["reviewer (unopened: false)"]);
         end(&mut app);
+    });
+}
+
+/// The same for a tab another open project keeps: it comes back there.
+#[test]
+fn a_jar_offered_for_another_projects_kept_tab_comes_back_in_that_project() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let (mut saved, pid, _) = codex_left_unresolved(dir.path());
+        saved.label = "reviewer".into();
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let keeps = app.state.active;
+        app.state
+            .active_project_mut()
+            .deferred_tabs
+            .push(DeferredTab {
+                saved_index: 0,
+                tab: saved,
+                reason: "its jar didn't answer".into(),
+            });
+        let other = dir.path().join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        let config = app.state.active_project().config.clone();
+        app.open_project(&other);
+        assert_ne!(app.state.active, keeps, "premise: another is in view");
+        app.state.active_project_mut().config = config;
+        look(&mut app);
+        assert!(offering(&app), "premise: the jar is offered");
+        drawn(&mut app);
+        typed(&mut app, 'r');
+        land(&mut app);
+        let kept = app
+            .state
+            .open_projects()
+            .map(|p| p.deferred_tabs.len())
+            .sum::<usize>();
+        assert_eq!(kept, 0, "the tab is kept beside the one that came back");
+        app.in_project(keeps, |app| {
+            assert_eq!(tabs(app).active().process_id(), Some(pid));
+            assert_eq!(tabs(app).active_info().label.shown(), "reviewer");
+            end(app);
+        });
+    });
+}
+
+/// A tab held for its prompt keeps the conversation its record names, which
+/// claude hadn't written: once it has, `^a R` goes back to it.
+#[test]
+fn a_tab_held_for_its_prompt_keeps_the_conversation_its_record_names() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let program = fake_agent(&dir, "claude").display().to_string();
+        let mut saved = agent_tab(&dir, "claude", &format!("{program} \"fix the tests\""));
+        saved.claude_home = Some(dir.join("claude-home"));
+        saved.agent_session_id = Some(OTHER.into());
+        let mut app = App::test_app(dir);
+        app.restore_session(&session_of(&[saved]));
+        assert!(unstarted(&mut app, 0), "premise: the tab is held");
+        let again = saved_at(&mut app, 0);
+        assert_eq!(again.agent_session_id.as_deref(), Some(OTHER));
+    });
+}
+
+/// A wrapper spyc was told is an agent (#610) is started as written, its words
+/// its own.
+#[test]
+fn a_wrapper_given_a_prompt_starts_as_written() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let program = fake_agent(&dir, "wrap").display().to_string();
+        let mut saved = agent_tab(&dir, "claude", &format!("{program} \"fix the tests\""));
+        saved.agent_hint = Some(crate::state::sessions::AgentKind::Claude);
+        let mut app = App::test_app(dir.clone());
+        app.restore_session(&session_of(&[saved]));
+        assert_eq!(agent_argv(&dir, "wrap"), ["fix the tests"]);
+        assert_eq!(app.flash_text(), Some("session restored"));
+    });
+}
+
+/// A tab with a prompt whose agent ended with its jar, while something the
+/// agent left runs on, comes back `[detached]`, as one without a prompt does.
+#[test]
+fn a_tab_whose_program_left_something_running_comes_back_detached() {
+    use crate::fork_lock::Fork as _;
+    use std::os::unix::process::CommandExt;
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut left = std::process::Command::new("cat")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .process_group(0)
+            .fork_spawn()
+            .unwrap();
+        let command = fake_agent(dir.path(), "claude").display().to_string();
+        let mut detached = Vec::new();
+        for command in [format!("{command} \"fix it\""), command] {
+            let mut saved = agent_tab(dir.path(), "claude", &command);
+            saved.pane_id = "gone".into();
+            saved.program_state = crate::state::sessions::SavedProgramState::Ended;
+            saved.jar_socket = Some(dir.path().join("spyc").join("jars").join("gone.sock"));
+            saved.jar_program = crate::pane::jar::process_of(left.id());
+            assert!(saved.jar_program.is_some(), "premise: it runs");
+            let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+            app.restore_session(&session_of(&[saved]));
+            detached.push(tabs(&mut app).active().detached());
+        }
+        let _ = left.kill();
+        let _ = left.wait();
+        assert_eq!(detached, [true, true], "with a prompt, and without");
+        assert!(!dir.path().join("claude.argv").exists(), "one was started");
+    });
+}
+
+/// A save taken while a tab's jar was starting names no jar: the tab is taken
+/// back from the jar that start made.
+#[test]
+fn a_codex_tab_saved_while_its_jar_started_is_taken_back_from_it() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let (mut saved, pid, _) = codex_left_unresolved(dir.path());
+        saved.jar_socket = None;
+        saved.jar_process = None;
+        saved.jar_program = None;
+        saved.program_state = crate::state::sessions::SavedProgramState::Starting;
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        app.restore_session(&session_of(&[saved]));
+        assert!(
+            app.runtime.project().pane_tabs.is_some(),
+            "the tab didn't come back: {}",
+            app.flash_text().unwrap_or_default()
+        );
+        land(&mut app);
+        assert_eq!(tabs(&mut app).active().process_id(), Some(pid));
+        end(&mut app);
+    });
+}
+
+/// A codex tab this spyc started learns its home from what its launch wrote,
+/// so one whose codex ended before the scan has it too.
+#[test]
+fn a_codex_tab_started_here_learns_its_home_though_its_codex_ended() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let home = dir.path().join("custom");
+        std::fs::create_dir_all(&home).unwrap();
+        let home = home.canonicalize().unwrap();
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let codex = script(dir.path(), "codex", "exit 0").display().to_string();
+        assert!(app.open_pane_tab_in_home(&codex, dir.path(), Some(&home)));
+        land(&mut app);
+        let program = tabs(&mut app).active().host.jar_facts().program();
+        let program = program.expect("premise: its program is known");
+        eventually("codex to end", || !crate::pane::jar::runs(program));
+        tabs(&mut app).active_info_mut().codex_home = None;
+        learn_its_home(&mut app);
+        assert_eq!(tabs(&mut app).active_info().codex_home, Some(home));
+        end(&mut app);
+    });
+}
+
+/// Scan until the active codex tab's home is learned.
+fn learn_its_home(app: &mut App) {
+    eventually("the tab's home to be learned", || {
+        app.kick_codex_session_scan();
+        app.runtime
+            .codex_pin_pending
+            .wait(std::time::Duration::from_millis(50));
+        app.apply_codex_session_pins();
+        tabs(app).active_info().codex_home.is_some()
     });
 }
