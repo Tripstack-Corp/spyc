@@ -7,7 +7,7 @@ use super::*;
 
 /// `ps`'s word for process `pid`'s state, empty once it has gone.
 fn stat(pid: u32) -> String {
-    let out = Command::new("ps")
+    let out = Command::new(crate::fork_lock::tool("ps"))
         .args(["-o", "stat=", "-p", &pid.to_string()])
         .fork_output()
         .expect("ps");
