@@ -262,6 +262,13 @@ fn a_cap_signals_only_its_group_whatever_ps_prints() {
     ];
     let started = [start_as(program, root.path().into(), &script, &env)];
     let _leftovers = Leftovers(&started);
+    // The jar welcomes its owner before the program leads its group, and a
+    // look then finds nothing of it left (seen on macOS).
+    let mut patience = Patience::new("the job's first look at its shell");
+    while std::fs::read(&sent).map_or(true, |noted| noted.is_empty()) {
+        patience.tick(String::new);
+        std::thread::sleep(LOOK_EVERY);
+    }
     until_none_left(&started, "the program's end at its cap");
     let sent = std::fs::read_to_string(&sent).expect("the signals sent");
     let leader = started[0].leader;
