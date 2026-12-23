@@ -225,7 +225,7 @@ impl Holding {
 
 fn hold(pause: &Path) -> Holding {
     let fifo = pause.join("owner-leaving");
-    let made = std::process::Command::new("mkfifo")
+    let made = std::process::Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(&fifo)
         .fork_status()
         .unwrap();
@@ -534,7 +534,7 @@ type Pausing = mpsc::Receiver<std::io::Result<spyc_jar::pause::Gate>>;
 /// `point`.
 fn spyc_held_at(pause: &Path, point: &str) -> Pausing {
     let fifo = pause.join(point);
-    let made = std::process::Command::new("mkfifo")
+    let made = std::process::Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(&fifo)
         .fork_status()
         .unwrap();
@@ -765,7 +765,7 @@ fn a_call_as_the_spyc_a_tab_left_quits_is_answered_where_it_came_back() {
     );
     let first_pid = i64::from(held.first.pid());
     let fifo = pauses.path().join("release.let-go");
-    let made = std::process::Command::new("mkfifo")
+    let made = std::process::Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(&fifo)
         .fork_status()
         .unwrap();
@@ -807,7 +807,7 @@ fn a_call_after_an_unconfirmed_attach_is_answered_where_the_tab_stayed() {
         ],
     );
     let fifo = pauses.path().join("release.answer");
-    let made = std::process::Command::new("mkfifo")
+    let made = std::process::Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(&fifo)
         .fork_status()
         .unwrap();

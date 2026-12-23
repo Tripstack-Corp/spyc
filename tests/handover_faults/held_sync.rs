@@ -195,7 +195,7 @@ fn restored_whole(
         .collect();
     let before = world.starts();
     let fifo = pauses.join(point);
-    let made = std::process::Command::new("mkfifo")
+    let made = std::process::Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(&fifo)
         .fork_status()
         .unwrap();

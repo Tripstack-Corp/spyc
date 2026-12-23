@@ -121,7 +121,7 @@ fn said_until_the_writer_stops(pause: &Pause, say: &impl Fn(&str)) -> Gate {
 fn an_owners_last_frames_are_acted_on(end: End) {
     let files = socket_dir();
     let (said, out) = (files.path().join("say"), files.path().join("out"));
-    let made = Command::new("mkfifo")
+    let made = Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(&said)
         .fork_status()
         .expect("mkfifo");
@@ -356,7 +356,7 @@ fn an_owner_whose_outbox_fills_keeps_its_connection() {
 fn an_owner_that_takes_nothing_more_keeps_its_connection() {
     let files = socket_dir();
     let (said, out) = (files.path().join("say"), files.path().join("out"));
-    let made = Command::new("mkfifo")
+    let made = Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(&said)
         .fork_status()
         .expect("mkfifo");

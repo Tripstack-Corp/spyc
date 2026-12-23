@@ -13,7 +13,7 @@ fn cwd_of(pid: u32) -> PathBuf {
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let out = Command::new("lsof")
+        let out = Command::new(crate::fork_lock::tool("lsof"))
             .args(["-a", "-p", &pid.to_string(), "-d", "cwd", "-Fn"])
             .fork_output()
             .expect("lsof");
@@ -410,7 +410,7 @@ fn a_program_never_starts_while_its_jar_takes_a_connection() {
         });
         let spawning = pause.reached("program-spawn");
         // Made now, so the owner's own connection was taken without a stop.
-        let made = Command::new("mkfifo")
+        let made = Command::new(crate::fork_lock::tool("mkfifo"))
             .arg(&accepting)
             .fork_status()
             .expect("mkfifo");

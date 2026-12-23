@@ -67,7 +67,7 @@ fn holding(tty: Option<&Path>) -> String {
             .map(|p| p.file_name().to_string_lossy().into_owned())
             .collect()
     } else {
-        std::process::Command::new("lsof")
+        std::process::Command::new(crate::fork_lock::tool("lsof"))
             .arg("-t")
             .arg(tty)
             .fork_output()

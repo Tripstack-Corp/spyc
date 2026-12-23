@@ -53,7 +53,7 @@ fn spyc_r_takes_back_a_tab_a_window_ahead_and_its_program_prints_on() {
         printed(&socket) >= gone_at + 3 * WINDOW
     });
     let point = pauses.join("output-logged");
-    let made = std::process::Command::new("mkfifo")
+    let made = std::process::Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(&point)
         .fork_status()
         .unwrap();

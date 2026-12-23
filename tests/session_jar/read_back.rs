@@ -34,7 +34,9 @@ pub fn pauses(dirs: &Dirs, points: &str) -> PathBuf {
     let at = dirs.root.path().join("pause");
     std::fs::create_dir(&at).unwrap();
     for point in points.split(',') {
-        let made = Command::new("mkfifo").arg(at.join(point)).fork_status();
+        let made = Command::new(crate::fork_lock::tool("mkfifo"))
+            .arg(at.join(point))
+            .fork_status();
         assert!(made.unwrap().success(), "mkfifo");
     }
     at

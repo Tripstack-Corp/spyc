@@ -615,7 +615,7 @@ fn holding(tty: Option<&Path>) -> String {
             .map(|p| p.file_name().to_string_lossy().into_owned())
             .collect()
     } else {
-        std::process::Command::new("lsof")
+        std::process::Command::new(crate::fork_lock::tool("lsof"))
             .arg("-t")
             .arg(tty)
             .fork_output()
@@ -2355,7 +2355,10 @@ fn ctrl_c_from_an_attached_terminal_ends_a_spyc_waiting_on_its_wedged_session_ja
     let pause = dirs.root.path().join("pause");
     std::fs::create_dir(&pause).unwrap();
     let fifo = pause.join("describe-reads");
-    let made = Command::new("mkfifo").arg(&fifo).fork_status().unwrap();
+    let made = Command::new(crate::fork_lock::tool("mkfifo"))
+        .arg(&fifo)
+        .fork_status()
+        .unwrap();
     assert!(made.success(), "mkfifo");
     let socket = session_socket(&dirs, "WEDGED_SESSION");
     let jar = Jar::start_env(
@@ -2431,7 +2434,10 @@ fn detached_and_held_at(
         started_times(&starts) == 1
     });
     let fifo = pause.join(point);
-    let made = Command::new("mkfifo").arg(&fifo).fork_status().unwrap();
+    let made = Command::new(crate::fork_lock::tool("mkfifo"))
+        .arg(&fifo)
+        .fork_status()
+        .unwrap();
     assert!(made.success(), "mkfifo");
     plain.type_keys(b"\x04");
     let status = plain.exit();
@@ -2718,7 +2724,10 @@ fn spycs_started_together_each_save_a_session_of_their_own() {
             let pause = dirs.root.path().join(format!("pause-{n}"));
             std::fs::create_dir(&pause).unwrap();
             let fifo = pause.join("app.new");
-            let made = Command::new("mkfifo").arg(&fifo).fork_status().unwrap();
+            let made = Command::new(crate::fork_lock::tool("mkfifo"))
+                .arg(&fifo)
+                .fork_status()
+                .unwrap();
             assert!(made.success(), "mkfifo");
             let spyc = Attached::start_env(
                 &dirs,

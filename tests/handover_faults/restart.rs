@@ -323,7 +323,7 @@ fn stop(pid: i32) {
 
 /// Make the FIFO `fifo`.
 fn mkfifo(fifo: &Path) {
-    let made = std::process::Command::new("mkfifo")
+    let made = std::process::Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(fifo)
         .fork_status()
         .unwrap();

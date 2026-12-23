@@ -100,7 +100,7 @@ fn an_upgrade_naming_a_fifo_is_refused_and_the_next_one_runs() {
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     let fifo = jar.dir.path().join("jar-fifo");
-    let made = Command::new("mkfifo")
+    let made = Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(&fifo)
         .fork_status()
         .expect("mkfifo");
@@ -158,7 +158,9 @@ fn a_validators_children_end_with_the_validation() {
     while children.iter().any(|c| running(*c)) {
         if patience.over() {
             for c in &children {
-                let _ = Command::new("kill").arg(c.to_string()).fork_status();
+                let _ = Command::new(crate::fork_lock::tool("kill"))
+                    .arg(c.to_string())
+                    .fork_status();
             }
             panic!("a validator's child outlived its validation: {children:?}");
         }

@@ -107,7 +107,7 @@ pub fn with_a_startup_tab(dirs: &Dirs) -> PathBuf {
 
 /// Make the FIFO of the pause point `point` in `pause`.
 pub fn fifo(pause: &Path, point: &str) {
-    let made = Command::new("mkfifo")
+    let made = Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(pause.join(point))
         .fork_status()
         .unwrap();

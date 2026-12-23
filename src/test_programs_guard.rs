@@ -21,6 +21,10 @@
 //! - `fork_lock::writing` and `fork_lock::forking`, called or imported, are
 //!   refused: a test hands its path, bytes or command to the lock's helpers,
 //!   never a closure, so what it computes runs before the lock is taken;
+//! - under `tests/` and in [`SHARED`], `Command::new` of a name with no `/`
+//!   is refused: `tool` finds its full path, since macOS makes a process for
+//!   each directory of `PATH` it tries, and those that find nothing outlive
+//!   the start and the lock (#2561);
 //! - under `tests/`, `fs::copy` is refused (`copy_program`), and a string
 //!   that opens with `#!` (a script's first line) stands in the arguments of
 //!   `write_file`, `append_file` or `write_program`: a script's text is made in
@@ -41,6 +45,8 @@
 //!
 //! What it doesn't see:
 //!
+//! - a bare name a variable or a constant holds, and one the library's own
+//!   tests start;
 //! - a program written as bytes with no `#!` line and then made executable,
 //!   a script as a byte string (`b"#!…"`), and one made by `concat!`; in the
 //!   library, a script kept in a constant and written later;
@@ -79,6 +85,9 @@ const PRODUCTION_WRITES: &[(&str, &[&str])] = &[(
     ],
 )];
 
+/// The library's files that integration tests include and that start programs.
+const SHARED: &[&str] = &["src/test_jars.rs", "src/test_programs.rs"];
+
 /// The lock's helpers that write what they are handed.
 const WRITERS: &[&str] = &["write_file", "append_file", "write_program", "copy_program"];
 
@@ -89,6 +98,8 @@ struct Reading {
     strict: bool,
     /// The whole file is test code; else only its test items are.
     whole: bool,
+    /// An integration test, or a file one includes ([`SHARED`]).
+    shared: bool,
 }
 
 /// What one file breaks, and how much it was seen to do.
@@ -244,6 +255,12 @@ fn is_test(attrs: &[syn::Attribute]) -> bool {
     })
 }
 
+/// Whether `arg` is a program's name with no directory, as a literal.
+fn bare_name(arg: &syn::Expr) -> bool {
+    matches!(arg, syn::Expr::Lit(lit)
+        if matches!(&lit.lit, syn::Lit::Str(name) if !name.value().contains('/')))
+}
+
 /// The path a call calls, as its segments' names.
 fn callee(func: &syn::Expr) -> Vec<String> {
     match func {
@@ -359,6 +376,16 @@ impl<'ast> Visit<'ast> for Checker<'_> {
                     "`CommandBuilder` looks the user up in a buffer every thread shares: `pty_command`",
                 );
             }
+            Some("new")
+                if parent("Command")
+                    && self.reading.shared
+                    && call.args.first().is_some_and(bare_name) =>
+            {
+                self.refuse_in_test(
+                    at,
+                    "a bare name makes a process for each directory of `PATH` on macOS: `tool`",
+                );
+            }
             Some("copy") if parent("fs") && self.reading.strict => {
                 self.refuse_in_test(
                     at,
@@ -442,6 +469,7 @@ fn check_all(root: &str) -> (Vec<String>, usize, usize, usize) {
             whole: root == "tests"
                 || crate::size_guard::is_test_module(path)
                 || test_files.contains(path),
+            shared: root == "tests" || SHARED.contains(&path.as_str()),
         };
         let (found, saw, took) = check(path, src, reading);
         refused.extend(found);
@@ -486,6 +514,7 @@ fn the_reading_refuses_each_shape_and_passes_the_lock() {
     let strict = Reading {
         strict: true,
         whole: true,
+        shared: false,
     };
     let refused = |src: &str| check("t.rs", src, strict).0;
     let bad = [
@@ -521,6 +550,41 @@ fn the_reading_refuses_each_shape_and_passes_the_lock() {
     }
 }
 
+/// Where integration tests start programs, a literal name with no directory is
+/// refused, and a path or what `tool` found isn't.
+#[test]
+fn a_start_by_a_bare_name_is_refused_where_integration_tests_share_it() {
+    let shared = Reading {
+        strict: false,
+        whole: true,
+        shared: true,
+    };
+    let refused = |src: &str| check("t.rs", src, shared).0;
+    let bad = [
+        r#"fn f() { Command::new("ps").fork_output(); }"#,
+        r#"fn f() { std::process::Command::new("mkfifo").arg(p).fork_status(); }"#,
+        r#"fn f() { assert!(Command::new("true").fork_status().is_ok()); }"#,
+    ];
+    for src in bad {
+        assert_eq!(refused(src).len(), 1, "{src}: {:?}", refused(src));
+    }
+    let good = [
+        r#"fn f() { Command::new("/bin/ps").fork_output(); }"#,
+        r#"fn f() { Command::new(crate::fork_lock::tool("ps")).fork_output(); }"#,
+        r"fn f() { Command::new(binary).fork_output(); }",
+    ];
+    for src in good {
+        assert!(refused(src).is_empty(), "{src}: {:?}", refused(src));
+    }
+    // The files named are there to be read.
+    for path in SHARED {
+        assert!(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join(path).is_file(),
+            "{path}"
+        );
+    }
+}
+
 /// The library's reading: only test items of a file that isn't wholly a
 /// test's, a `#!` string only where a write writes it, and spyc's own
 /// takings of the lock by their shape.
@@ -529,6 +593,7 @@ fn the_librarys_reading_reads_test_code_and_a_script_where_it_is_written() {
     let library = Reading {
         strict: false,
         whole: false,
+        shared: false,
     };
     let refused = |path: &str, src: &str| check(path, src, library).0;
     let bad = [

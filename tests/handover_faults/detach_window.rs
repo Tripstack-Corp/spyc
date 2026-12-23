@@ -111,7 +111,7 @@ fn found_fifo(world: &World) -> PathBuf {
     let dir = third_pauses(world);
     std::fs::create_dir_all(&dir).unwrap();
     let fifo = dir.join(FOUND);
-    let made = std::process::Command::new("mkfifo")
+    let made = std::process::Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(&fifo)
         .fork_status()
         .unwrap();
@@ -1281,7 +1281,7 @@ fn jars_a_running_session_names_and_no_spyc_owns_are_offered() {
         || term.text(),
     );
     let d_pid = d.pid();
-    let killed = std::process::Command::new("kill")
+    let killed = std::process::Command::new(crate::fork_lock::tool("kill"))
         .arg("-9")
         .arg(d_pid.to_string())
         .fork_status()

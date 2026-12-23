@@ -29,7 +29,10 @@ impl AskedAndGone {
         let pause = dirs.root.path().join("pause");
         std::fs::create_dir(&pause).unwrap();
         let fifo = pause.join("shutdown.asked");
-        let made = Command::new("mkfifo").arg(&fifo).fork_status().unwrap();
+        let made = Command::new(crate::fork_lock::tool("mkfifo"))
+            .arg(&fifo)
+            .fork_status()
+            .unwrap();
         assert!(made.success(), "mkfifo");
         let shutdown = Command::new(env!("CARGO_BIN_EXE_spyc"))
             .args(["shutdown", NAME, "-y"])

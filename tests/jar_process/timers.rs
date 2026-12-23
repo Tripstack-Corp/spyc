@@ -128,7 +128,9 @@ fn gone_soon(pid: u32) -> bool {
 #[test]
 fn a_zombie_has_gone_as_a_tests_wait_sees_it() {
     use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
-    let mut child = Command::new("true").fork_spawn().expect("a child starts");
+    let mut child = Command::new(crate::fork_lock::tool("true"))
+        .fork_spawn()
+        .expect("a child starts");
     let pid = i32::try_from(child.id()).ok().and_then(Pid::from_raw);
     let ended = waitid(
         WaitId::Pid(pid.expect("a child's pid")),
@@ -163,7 +165,7 @@ fn fds(pid: u32) -> Vec<String> {
     } else {
         // lsof's fields, one per line: `f` a descriptor, then its `t` type
         // and `n` name.
-        let out = Command::new("lsof")
+        let out = Command::new(crate::fork_lock::tool("lsof"))
             .args(["-n", "-P", "-F", "ftn", "-p", &pid.to_string()])
             .fork_output()
             .expect("lsof");

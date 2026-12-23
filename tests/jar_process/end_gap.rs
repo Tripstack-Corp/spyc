@@ -45,7 +45,7 @@ fn a_jar_ends_while_its_socket_check_waits_for_its_address() {
     let pause = Pause::new(&["socket-check", "socket-gone", "address-waits"]);
     let files = socket_dir();
     let quit = files.path().join("quit");
-    let made = Command::new("mkfifo")
+    let made = Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(&quit)
         .fork_status()
         .expect("mkfifo");
@@ -93,7 +93,7 @@ fn a_jars_end_gap_holds_its_end_until_a_socket_check_comes() {
     let pause = Pause::new(&["socket-check", "socket-gone", "gap-holds"]);
     let files = socket_dir();
     let quit = files.path().join("quit");
-    let made = Command::new("mkfifo")
+    let made = Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(&quit)
         .fork_status()
         .expect("mkfifo");

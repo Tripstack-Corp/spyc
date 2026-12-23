@@ -1016,7 +1016,7 @@ fn held_between_tries(dirs: &Dirs, left: &mut Leftovers, first: &[&str]) -> Betw
     left.0.push(taking.pid());
     taking.eventually("the offer", || taking.shows("no spyc owns"));
     let accepting = jar_pauses.join("accepting");
-    let made = std::process::Command::new("mkfifo")
+    let made = std::process::Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(&accepting)
         .fork_status()
         .unwrap();
@@ -1101,7 +1101,7 @@ fn pause_dir(dirs: &Dirs, names: &[&str]) -> PathBuf {
     let dir = dirs.root.path().join("pauses");
     std::fs::create_dir_all(&dir).unwrap();
     for name in names {
-        let made = std::process::Command::new("mkfifo")
+        let made = std::process::Command::new(crate::fork_lock::tool("mkfifo"))
             .arg(dir.join(name))
             .fork_status()
             .unwrap();

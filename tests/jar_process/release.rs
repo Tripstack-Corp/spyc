@@ -45,7 +45,7 @@ fn a_gone_owners_input_never_reaches_the_program() {
     let out = tempfile::NamedTempFile::new().expect("a file for the program's input");
     let files = socket_dir();
     let go = files.path().join("go");
-    let made = Command::new("mkfifo")
+    let made = Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(&go)
         .fork_status()
         .expect("mkfifo");
@@ -213,7 +213,7 @@ fn a_detached_owner_is_gone_once_its_connection_ends() {
 fn a_line_taken_before_the_owner_went_never_reaches_the_program() {
     let files = socket_dir();
     let asks = files.path().join("asks");
-    let made = Command::new("mkfifo")
+    let made = Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(&asks)
         .fork_status()
         .expect("mkfifo");
@@ -334,7 +334,7 @@ fn the_next_owners_first_input_never_carries_the_last_owners() {
 /// open waits for the other.
 fn fifo_in(dir: &tempfile::TempDir, name: &str) -> (PathBuf, std::fs::File) {
     let at = dir.path().join(name);
-    let made = Command::new("mkfifo")
+    let made = Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(&at)
         .fork_status()
         .expect("mkfifo");
@@ -544,7 +544,7 @@ fn a_gone_owners_ack_opens_no_window_for_the_next_owner() {
 fn an_exit_acknowledged_as_a_detach_lets_the_lease_go_ends_the_jar() {
     let files = socket_dir();
     let asks = files.path().join("asks");
-    let made = Command::new("mkfifo")
+    let made = Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(&asks)
         .fork_status()
         .expect("mkfifo");
@@ -646,7 +646,7 @@ fn an_exit_acknowledged_as_a_detach_lets_the_lease_go_ends_the_jar() {
 fn an_owner_detached_before_the_exit_is_never_sent_one_it_cant_acknowledge() {
     let files = socket_dir();
     let asks = files.path().join("asks");
-    let made = Command::new("mkfifo")
+    let made = Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(&asks)
         .fork_status()
         .expect("mkfifo");
@@ -682,7 +682,7 @@ fn an_owner_detached_before_the_exit_is_never_sent_one_it_cant_acknowledge() {
         .send(&Msg::Replay { from: 0 })
         .expect("the reader's replay");
     let pid = described(&jar, "program_pid");
-    let hung_up = Command::new("kill")
+    let hung_up = Command::new(crate::fork_lock::tool("kill"))
         .args(["-HUP", pid.as_str()])
         .fork_status()
         .expect("kill");
@@ -758,7 +758,7 @@ fn an_owner_detached_before_the_exit_is_never_sent_one_it_cant_acknowledge() {
 fn an_exit_taken_before_a_detach_lets_the_lease_go_has_its_ack_taken() {
     let files = socket_dir();
     let asks = files.path().join("asks");
-    let made = Command::new("mkfifo")
+    let made = Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(&asks)
         .fork_status()
         .expect("mkfifo");
@@ -868,7 +868,7 @@ fn an_exit_taken_before_a_detach_lets_the_lease_go_has_its_ack_taken() {
 fn an_exit_ack_unread_when_a_detach_closes_the_connection_is_taken() {
     let files = socket_dir();
     let asks = files.path().join("asks");
-    let made = Command::new("mkfifo")
+    let made = Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(&asks)
         .fork_status()
         .expect("mkfifo");
@@ -907,7 +907,7 @@ fn an_exit_ack_unread_when_a_detach_closes_the_connection_is_taken() {
     let _ = std::fs::remove_file(pause.dir.path().join("owner-leaving"));
     // Ended from outside, so no frame of the owner's reaches its reader yet.
     let pid = described(&jar, "program_pid");
-    let hung_up = Command::new("kill")
+    let hung_up = Command::new(crate::fork_lock::tool("kill"))
         .args(["-HUP", pid.as_str()])
         .fork_status()
         .expect("kill");
@@ -965,7 +965,7 @@ fn an_exit_ack_unread_when_a_detach_closes_the_connection_is_taken() {
 fn a_detached_owners_connection_is_read_no_more() {
     let files = socket_dir();
     let asks = files.path().join("asks");
-    let made = Command::new("mkfifo")
+    let made = Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(&asks)
         .fork_status()
         .expect("mkfifo");

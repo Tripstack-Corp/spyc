@@ -37,7 +37,7 @@ fn look_fifo(world: &World) -> PathBuf {
     let dir = pauses(world);
     std::fs::create_dir_all(&dir).unwrap();
     let fifo = dir.join(BEFORE_READS);
-    let made = std::process::Command::new("mkfifo")
+    let made = std::process::Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(&fifo)
         .fork_status()
         .unwrap();
@@ -436,7 +436,7 @@ impl Held {
         let dir = pauses(world);
         std::fs::create_dir_all(&dir).unwrap();
         let fifo = dir.join(point);
-        let made = std::process::Command::new("mkfifo")
+        let made = std::process::Command::new(crate::fork_lock::tool("mkfifo"))
             .arg(&fifo)
             .fork_status()
             .unwrap();

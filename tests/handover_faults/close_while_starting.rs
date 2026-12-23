@@ -48,7 +48,7 @@ fn world() -> World {
 /// From now, the next spyc to reach `point` stops there.
 fn stop_at(world: &World, point: &str) -> PathBuf {
     let fifo = world.root.join("sp").join(point);
-    let made = std::process::Command::new("mkfifo")
+    let made = std::process::Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(&fifo)
         .fork_status()
         .unwrap();

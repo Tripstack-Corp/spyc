@@ -510,7 +510,7 @@ fn processes() -> Vec<(u32, u32, String)> {
     use std::io::{Read, Seek};
     let mut out = tempfile::tempfile().expect("a file for ps");
     let to = out.try_clone().expect("ps's output");
-    let ran = Command::new("ps")
+    let ran = Command::new(crate::fork_lock::tool("ps"))
         .args(["-A", "-o", "pid=,ppid=,comm="])
         .stdin(Stdio::null())
         .stdout(to)
