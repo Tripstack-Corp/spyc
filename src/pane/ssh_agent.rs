@@ -166,8 +166,9 @@ pub fn remove_tab_link(dir: &Path, pane_id: &str) -> anyhow::Result<()> {
 
 /// Remove each tab's link in `dir` whose tab is gone: a link, made over
 /// `settled` ago, whose jar `jar_gone` says is gone, given the jar's socket's
-/// name without its `.sock`. A session's link and a temporary name are kept.
-/// What was removed.
+/// name without its `.sock`. So is one [`point`] left under its temporary
+/// name, that old, whose maker has ended. A session's link is kept. What was
+/// removed.
 pub fn remove_gone(
     dir: &Path,
     settled: std::time::Duration,
@@ -179,22 +180,43 @@ pub fn remove_gone(
     let mut removed = Vec::new();
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with('.') || name.ends_with(".session") {
+        let temporary = name.starts_with('.');
+        if !temporary && name.ends_with(".session") {
             continue;
         }
         let path = entry.path();
-        let old = path.symlink_metadata().is_ok_and(|m| {
-            m.file_type().is_symlink()
-                && m.modified()
-                    .ok()
-                    .and_then(|t| t.elapsed().ok())
-                    .is_some_and(|age| age >= settled)
-        });
-        if old && jar_gone(&jar_of(&name)) && std::fs::remove_file(&path).is_ok() {
+        let old = || {
+            path.symlink_metadata().is_ok_and(|m| {
+                m.file_type().is_symlink()
+                    && m.modified()
+                        .ok()
+                        .and_then(|t| t.elapsed().ok())
+                        .is_some_and(|age| age >= settled)
+            })
+        };
+        let gone = || {
+            if temporary {
+                maker_gone(&name)
+            } else {
+                jar_gone(&jar_of(&name))
+            }
+        };
+        // Its age is read again last: a tab given its link while its jar was
+        // asked after has a new one, under the same name (#2329).
+        if old() && gone() && old() && std::fs::remove_file(&path).is_ok() {
             removed.push(path);
         }
     }
     removed
+}
+
+/// Whether `name` is a temporary one of [`point`]'s,
+/// `.<link>.<pid>.<call>`, whose process has ended.
+fn maker_gone(name: &str) -> bool {
+    let mut parts = name.rsplit('.');
+    let call = parts.next().and_then(|call| call.parse::<u64>().ok());
+    let pid = parts.next().and_then(|pid| pid.parse::<i32>().ok());
+    call.is_some() && pid.is_some_and(|pid| !crate::running::runs(pid))
 }
 
 /// The name of the socket of the jar of the tab whose link is `name`,

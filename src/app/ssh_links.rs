@@ -1,5 +1,5 @@
-//! Each tab's SSH-agent link (`pane::ssh_agent`): made as the tab starts,
-//! removed as it closes, and in between kept in place and pointed at the
+//! Each tab's SSH-agent link (`pane::ssh_agent`): made as the tab starts and
+//! again as its start lands (#2329), removed as it closes, and in between kept in place and pointed at the
 //! agent of the terminal spyc has now. On macOS the links are under
 //! `$TMPDIR`, whose cleaner removes what nothing has used for three days, so
 //! each running tab's is made again at every attach and every [`FRESHEN`]
@@ -96,6 +96,14 @@ impl App {
         {
             self.state.note_event(&reaches);
         }
+    }
+
+    /// Make the links of `landed`, tabs whose start has landed, again: a start
+    /// can take longer than another spyc's sweep waits before it takes a link
+    /// for a gone tab's (`ssh_agent::remove_gone`, #2329). With the jar up,
+    /// the sweep sees the tab.
+    pub(super) fn remake_links(&self, landed: &[String]) {
+        self.point_links(|tab, _| runs_here(tab) && landed.contains(&tab.info.id));
     }
 
     /// Point the link of each tab `wanted`, given the tab and its link, at
