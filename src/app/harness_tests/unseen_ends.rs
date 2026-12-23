@@ -300,7 +300,7 @@ fn refused(handover: impl Fn(&mut App) -> String) {
 fn release(app: &mut App) -> String {
     match app.release_session(crate::mcp_cmd::ReleaseAnswer::written()) {
         crate::mcp_cmd::McpResponse::Error { message } => message,
-        other => format!("released: {other:?}"),
+        released @ crate::mcp_cmd::McpResponse::Ok { .. } => format!("released: {released:?}"),
     }
 }
 

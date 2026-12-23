@@ -377,10 +377,10 @@ fn refuses(world: &World, a: &mut Spyc, program: Family, keys: &[u8], named: &st
             went = a.child.try_wait().unwrap().is_some() || !world.sessions().is_empty();
             went || drawn().contains("can'tdetach")
         },
-        &drawn,
+        drawn,
     );
     if went {
-        eventually("the detach to end it", || gone(program), &drawn);
+        eventually("the detach to end it", || gone(program), drawn);
         panic!(
             "the detach went, and ended the tab's program unsaid: {}",
             drawn()
