@@ -101,6 +101,36 @@ fn asks_one_of(code: &str, judges: &[&str]) -> bool {
     })
 }
 
+/// #2549: a judge is seen however the file names it: its path, a brace
+/// import, one split over lines or renamed, and one of those that judge a
+/// pid with no start.
+#[test]
+fn a_judge_is_seen_however_a_file_names_it() {
+    for src in [
+        "fn f() { crate::proc_group::saved_exactly(p, s, e); }",
+        "use crate::proc_group::{saved_exactly};",
+        "use crate::proc_group::{Exact, Saved, saved_exactly as judged};",
+        "use crate::proc_group::{\n    Exact,\n    saved_exactly,\n};",
+        "use crate::proc_group::{exact::{Exact, same}, read_of};",
+        "use crate::{paths, proc_group::{Saved, start_of}};",
+        "fn f() { crate::running::runs(p); }",
+        "use crate::running::{Signalable, signalable};",
+        "fn f() { crate::proc_group::alive(p); }",
+        "fn f() { crate::sysinfo::pid_alive(p); }",
+        "fn f() { crate::proc_group::left_of_exactly(p, s, e); }",
+    ] {
+        assert!(asks_one_of(src, &OF_ANY), "not seen: {src}");
+    }
+    for src in [
+        "use crate::proc_group::{Exact, Saved, exact_same};",
+        "use crate::proc_group::table::{here, judge};",
+        "fn f() { crate::proc_group::own_start_secs(); saved_exactly_as(x); }",
+        "fn f(running: &[u32]) { crate::proc_group::commands(running); }",
+    ] {
+        assert!(!asks_one_of(src, &OF_ANY), "no judge: {src}");
+    }
+}
+
 #[test]
 fn every_judge_of_a_saved_pid_says_whose_it_is() {
     let sources = rust_sources(Path::new(env!("CARGO_MANIFEST_DIR")));

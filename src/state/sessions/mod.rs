@@ -297,7 +297,7 @@ pub fn save_session(manifest: &Manifest) -> std::io::Result<()> {
     let Some(dir) = sessions_dir() else {
         return Ok(());
     };
-    save_session_in(&dir, manifest)
+    save_waited_for(&dir, manifest)
 }
 
 /// [`save_session`] in `dir`, a [`sessions_dir`] a worker was handed.
@@ -314,7 +314,20 @@ pub fn save_session_in(dir: &std::path::Path, manifest: &Manifest) -> std::io::R
 pub fn save_session_durably(manifest: &Manifest) -> std::io::Result<()> {
     let dir = sessions_dir()
         .ok_or_else(|| std::io::Error::other("no state directory to save the session in"))?;
-    save_session_in(&dir, manifest)
+    save_waited_for(&dir, manifest)
+}
+
+/// [`save_session_in`], for a caller that goes on only once it is on disk.
+#[track_caller]
+fn save_waited_for(dir: &std::path::Path, manifest: &Manifest) -> std::io::Result<()> {
+    save_aside(dir, manifest)?;
+    crate::handover_fault::wrote(crate::handover_fault::Wrote::Session);
+    Ok(())
+}
+
+fn save_aside(dir: &std::path::Path, manifest: &Manifest) -> std::io::Result<()> {
+    crate::pause::at_once_made("session.writing");
+    save_in(dir, manifest, crate::state::private::write_synced)
 }
 
 fn save_in(

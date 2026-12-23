@@ -33,6 +33,65 @@ fn a_session_save_is_synced_before_it_replaces_the_last() {
     });
 }
 
+/// Run `body` as spyc's first thread: on a thread of its own, marked as
+/// the one that runs the TUI, its state in a directory of its own.
+fn on_a_first_thread(body: impl FnOnce(&std::path::Path) + Send) {
+    let tmp = tempdir().unwrap();
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            crate::terminal::this_thread_runs_the_tui();
+            crate::state::with_state_root(tmp.path(), || body(tmp.path()));
+        });
+    });
+}
+
+/// #2549: a save spyc's first thread waits for syncs on another, or a spyc
+/// killed meanwhile reads as running until the disk is done. It is on disk
+/// once the save returns, and the later of two is what is left there.
+#[test]
+fn a_save_the_first_thread_waits_for_is_synced_on_another() {
+    use crate::fs::atomic::steps_of;
+    on_a_first_thread(|_| {
+        let named = |name: &str| Manifest::one_project(1, now_secs(), name, "/tmp", Vec::new());
+        let saved = || {
+            load_manifests()
+                .into_iter()
+                .map(|m| m.name)
+                .collect::<Vec<_>>()
+        };
+        let quits = steps_of(|| save_session(&named("SAGE")).unwrap());
+        assert_eq!(
+            saved(),
+            ["SAGE"],
+            "a quit's save returned before it was made"
+        );
+        let handed = steps_of(|| save_session_durably(&named("MINT")).unwrap());
+        assert_eq!(
+            saved(),
+            ["MINT"],
+            "a handover's save returned before it was made"
+        );
+        assert_eq!((quits, handed), (vec![], vec![]), "the first thread synced");
+    });
+}
+
+/// #2549: a save made on another thread that fails is told to the first, with
+/// its cause.
+#[test]
+fn a_save_the_first_thread_waits_for_says_it_failed() {
+    on_a_first_thread(|root| {
+        std::fs::write(root.join("sessions"), "in the way").unwrap();
+        let session = Manifest::one_project(1, now_secs(), "SAGE", "/tmp", Vec::new());
+        for (what, saved) in [
+            ("a quit's", save_session(&session)),
+            ("a handover's", save_session_durably(&session)),
+        ] {
+            let e = saved.expect_err(what).to_string();
+            assert!(e.contains("sessions"), "{what} save doesn't say why: {e}");
+        }
+    });
+}
+
 #[test]
 fn slug_replaces_path_separators() {
     assert_eq!(
