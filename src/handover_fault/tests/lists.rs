@@ -521,6 +521,12 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
     ),
     (
         "src/pane/pty_host/reap.rs",
+        "end_beside",
+        false,
+        "ends a closed tab's program of spyc's own that outlived its terminal, and reaps it: no jar's, and it writes nothing",
+    ),
+    (
+        "src/pane/pty_host/reap.rs",
         "reap_beside",
         false,
         "waits for a killed program of spyc's own, to reap it: it writes nothing",
@@ -670,6 +676,13 @@ pub(super) const HANDED_WORK: &[(&str, &str, &str, &str)] = &[
         "with_replies",
         "replies",
         "the jar's reply end: takes the answers to the program's queries",
+    ),
+    (
+        "src/pane/pty_host/reap.rs",
+        "end_beside",
+        "program",
+        "a dropped host's program of spyc's own (a `Child`): the thread looks \
+         for its exit, kills its group once the grace has passed, and reaps it",
     ),
     (
         "src/pane/pty_host/reap.rs",

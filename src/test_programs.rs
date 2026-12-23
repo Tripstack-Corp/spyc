@@ -277,6 +277,23 @@ pub fn outlives_its_terminal(dir: &Path) -> String {
     ))
 }
 
+/// A pane's command that starts a child in its process group, lets go of its
+/// terminal, adds its pid and the child's to `dir/let-go` (a line each
+/// start), and runs on until `dir` goes. At the hangup it adds its pid to
+/// `dir/asked` and ends with 0; a `deaf` one ignores it, as its child does.
+pub fn drops_its_terminal(dir: &Path, deaf: bool) -> String {
+    let (d, gone) = (dir.display(), until_gone(dir));
+    let at_hangup = if deaf {
+        String::new()
+    } else {
+        format!("echo $$ >> {d}/asked || exit 1; exit 0")
+    };
+    sh_c(&capped(&format!(
+        "trap \"{at_hangup}\" HUP; ({gone}) </dev/null >/dev/null 2>&1 & c=$!; \
+         exec </dev/null >/dev/null 2>&1; echo $$ $c >> {d}/let-go || exit 1; {gone}"
+    )))
+}
+
 /// A pane's command that ignores the hangup, notes its pid in `pid` (a
 /// line each start), and runs on past its terminal's end as
 /// `tail -f /dev/null`, the name a test sees it by, until a job it leaves
@@ -597,6 +614,7 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
         p("floods_marked_lines", floods_marked_lines(), Term),
         p("ignores_hangup", ignores_hangup(), Term),
         p("outlives_its_terminal", outlives_its_terminal(dir), Dir),
+        p("drops_its_terminal", drops_its_terminal(dir, true), Dir),
         p(
             "outlives_its_terminal_noting_pid",
             outlives_its_terminal_noting_pid(&file, dir),

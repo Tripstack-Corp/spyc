@@ -446,6 +446,12 @@ fn no_number_is_signalled_outside_the_listed_sites() {
             "the helper itself",
         ),
         (
+            "src/pane/pty_host/reap.rs",
+            "let signal = move |sig| kill_group(pid, sig);",
+            "a program on spyc's own PTY, its child, that outlived its terminal and was just found \
+             running (`outlived_its_terminal`, which leaves a jarred one to its jar)",
+        ),
+        (
             "src/app/proc.rs",
             "let _ = rustix::process::kill_process_group(pid, Signal::CONT);",
             "a foreground child spyc started on its own terminal, stopped and not yet reaped, so its \
