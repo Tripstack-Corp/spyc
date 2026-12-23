@@ -31,8 +31,7 @@ pub mod codex_records;
 pub mod codex_recovery;
 pub mod detect_rules;
 pub mod metrics;
-#[cfg(test)]
-mod options_tests;
+mod options;
 pub mod resume;
 pub mod status_hook;
 pub mod tail;
@@ -236,7 +235,7 @@ pub trait AgentProfile: Sync {
     /// session still running here holds its tab. Default: any word that
     /// isn't an option ([`codex_command::gives_a_prompt`]).
     fn gives_a_prompt(&self, cmd: &str) -> bool {
-        codex_command::gives_a_prompt(cmd, |_| None)
+        codex_command::gives_a_prompt(cmd)
     }
 
     /// FORK: how `^a F` branches this agent's conversation. Default: it can't.
@@ -718,16 +717,6 @@ static AGY_DETECTION_RULES: &[DetectionRule] = &[DetectionRule {
     waits_on: None,
 }];
 
-/// What agy's options take.
-fn agy_option(option: &str) -> Option<codex_command::Takes> {
-    use codex_command::Takes;
-    match option {
-        "-p" | "--print" => Some(Takes::OneShot),
-        "-m" | "--mode" | "--model" | "--conversation" => Some(Takes::Value),
-        _ => None,
-    }
-}
-
 pub struct AgyProfile;
 impl AgentProfile for AgyProfile {
     fn kind(&self) -> AgentKind {
@@ -792,7 +781,7 @@ impl AgentProfile for AgyProfile {
         }
     }
     fn gives_a_prompt(&self, cmd: &str) -> bool {
-        codex_command::gives_a_prompt(cmd, agy_option)
+        resume::gives_a_prompt(cmd, &options::AGY)
     }
     fn resolve_short_id(
         &self,
@@ -868,16 +857,6 @@ impl AgentProfile for AgyProfile {
     }
 }
 
-/// What zot's options take.
-fn zot_option(option: &str) -> Option<codex_command::Takes> {
-    use codex_command::Takes;
-    match option {
-        "-p" | "--print" => Some(Takes::OneShot),
-        "--model" | "--session" => Some(Takes::Value),
-        _ => None,
-    }
-}
-
 pub struct ZotProfile;
 impl AgentProfile for ZotProfile {
     fn kind(&self) -> AgentKind {
@@ -910,7 +889,7 @@ impl AgentProfile for ZotProfile {
         }
     }
     fn gives_a_prompt(&self, cmd: &str) -> bool {
-        codex_command::gives_a_prompt(cmd, zot_option)
+        resume::gives_a_prompt(cmd, &options::ZOT)
     }
     // No transcript / short-id / save-target yet: zot's session-file
     // layout (`<cwd-hash>` scheme) and JSONL schema need a real session

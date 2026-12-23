@@ -29,12 +29,18 @@ pub(super) enum ComesBack {
     Unopened(String),
 }
 
-/// What a tab left unstarted for its prompt says. It says "may", since spyc
-/// also holds a command it can't tell.
-const UNSTARTED: &str = "spyc: this tab's agent wasn't started. Its command may give the\n\
-                         agent a prompt, or run it once, and spyc knows no conversation\n\
-                         of it to go back to.\n\n\
+/// What a tab left unstarted for its prompt says.
+const UNSTARTED: &str = "spyc: this tab's agent wasn't started. Its command\n\
+                         gives the agent a prompt, or runs it once, and spyc knows no\n\
+                         conversation of it to go back to.\n\n\
                          ^a R starts it, which sends any prompt again.\n";
+
+/// What a tab says whose command spyc can't tell gives a prompt or not
+/// ([`crate::agent::resume::prompt_is_unknown`]).
+const UNTOLD: &str = "spyc: this tab's agent wasn't started. Its command has an option\n\
+                      spyc doesn't know, or words only the shell can read, so spyc can't\n\
+                      tell whether it gives the agent a prompt.\n\n\
+                      ^a R starts it, which sends any prompt again.\n";
 
 /// What a tab says whose resume spyc can't tell in its command
 /// ([`crate::agent::resume::resume_is_unclear`]).
@@ -154,6 +160,8 @@ impl App {
             UNREAD
         } else if crate::agent::resume::resumes_its_own(tab, plan) {
             UNPARTED
+        } else if crate::agent::resume::prompt_is_unknown(tab) {
+            UNTOLD
         } else {
             UNSTARTED
         };

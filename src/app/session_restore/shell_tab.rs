@@ -402,13 +402,14 @@ mod tests {
             ),
             ("claude --plugin-dir a 'fix it'", claude(), true, true),
             ("claude --plugin-url a 'fix it'", claude(), true, true),
-            ("claude --resume 'fix it'", claude(), true, true),
+            ("claude --resume 'fix it'", claude(), false, true),
+            ("claude --resume 'fix it' now", claude(), true, true),
         ]);
     }
 
     /// A quoted value is one word to a copy too, whatever it holds, and a
-    /// prompt behind any spelling of a resume is still a prompt, as a
-    /// conversation named with a blank may be.
+    /// prompt behind any spelling of a resume is still a prompt. A word after
+    /// `--resume` is what claude looks for, with a blank in it too.
     #[test]
     fn a_copy_of_a_session_running_here_reads_a_quoted_word_whole() {
         for (command, here) in [
@@ -420,8 +421,9 @@ mod tests {
             ("claude -rabc 'fix it'", true),
             ("claude -cr abc 'fix it'", true),
             ("claude --fork-session 'fix it'", true),
-            ("claude -r 'fix it'", true),
-            ("claude --resume 'fix it' --model opus", true),
+            ("claude -r 'fix it'", false),
+            ("claude -r 'fix it' now", true),
+            ("claude --resume 'fix it' --model opus", false),
         ] {
             let claude = serde_json::json!({"agent_kind": "claude"});
             check_rows(&[(command, claude, here, true)]);
@@ -429,8 +431,8 @@ mod tests {
     }
 
     /// An option of claude's that takes one value leaves a word after that a
-    /// prompt. One that starts a cloud session holds the tab in every form,
-    /// and so does a word after an option whose value is optional.
+    /// prompt, and so does one whose value is optional. One that starts a cloud
+    /// session holds the tab in every form.
     #[test]
     fn a_copy_of_a_session_running_here_starts_an_agent_given_one_value() {
         let claude = || serde_json::json!({"agent_kind": "claude"});
@@ -465,7 +467,8 @@ mod tests {
             ("claude --environment=a", claude(), true, true),
             ("claude --debug", claude(), false, true),
             ("claude --debug=api", claude(), false, true),
-            ("claude --debug api", claude(), true, true),
+            ("claude --debug api", claude(), false, true),
+            ("claude --debug api 'fix it'", claude(), true, true),
         ]);
     }
 

@@ -1,13 +1,16 @@
 //! What spyc makes of an agent's command line, held against what the agent's
 //! own help says its options take, a row an option.
 
-use super::resume::{fresh_start_gives_a_prompt, reconstruct_saved_tab, sends_its_prompt_again};
+use super::{AGY, Agent, CLAUDE, Takes, ZOT};
+use crate::agent::resume::{
+    self, fresh_start_gives_a_prompt, reconstruct_saved_tab, sends_its_prompt_again,
+};
 use crate::state::sessions::SavedTab;
 
 /// The options of claude 2.1.355, as its `--help` writes them, then those only
 /// its CLI reference has (code.claude.com/docs/en/cli-reference, 2026-12-23).
 /// `once` is this file's word for one that does a job, whatever it takes.
-const CLAUDE: &str = "\
+const CLAUDE_HELP: &str = "\
 --add-dir <directories...>
 --agent <agent>
 --agents <json-or-file>
@@ -101,7 +104,7 @@ const CLAUDE: &str = "\
 /// The options of agy 1.5.25, from its `--help`, which names no values: they
 /// are read from what it says of each. `prompt` takes the agent's prompt.
 /// `-m` is no longer in it.
-const AGY: &str = "\
+const AGY_HELP: &str = "\
 --add-dir <directory>
 --agent <agent>
 -c, --continue
@@ -130,7 +133,7 @@ const AGY: &str = "\
 
 /// The options of zot 0.2.3, from its `--help`, and those of its README and
 /// docs/continuous.md (github.com/patriceckhart/zot, 2026-12-23).
-const ZOT: &str = "\
+const ZOT_HELP: &str = "\
 -p, --print, --json, --stream once
 --provider <id>
 --model <id>
@@ -183,10 +186,11 @@ fn options(help: &'static str) -> impl Iterator<Item = (&'static str, &'static s
     })
 }
 
-/// A tab running `command`, its first word the agent, no conversation of it
-/// known, or one by a name, which claude finds for itself.
+/// A tab running `command`, of the agent it names, no conversation of it known,
+/// or one by a name, which claude finds for itself.
 fn tab(command: &str, known: bool) -> SavedTab {
-    let agent = command.split_whitespace().next().unwrap();
+    let mut agents = ["claude", "agy", "zot"].into_iter();
+    let agent = agents.find(|agent| command.contains(agent)).unwrap();
     serde_json::from_value(serde_json::json!({
         "command": command, "label": agent, "cwd": "/tmp", "agent_kind": agent,
         "agent_session_id": known.then_some("a-name"),
@@ -238,7 +242,11 @@ fn lines_of(agent: &str, option: &str, form: &str) -> Vec<(String, bool)> {
 #[test]
 fn every_option_is_read_as_its_agent_reads_it() {
     let mut wrong = Vec::new();
-    for (agent, help) in [("claude", CLAUDE), ("agy", AGY), ("zot", ZOT)] {
+    for (agent, help) in [
+        ("claude", CLAUDE_HELP),
+        ("agy", AGY_HELP),
+        ("zot", ZOT_HELP),
+    ] {
         for (option, form) in options(help) {
             for (line, gives) in lines_of(agent, option, form) {
                 if held(&line) != gives {
@@ -250,17 +258,57 @@ fn every_option_is_read_as_its_agent_reads_it() {
     assert!(wrong.is_empty(), "{} lines: {wrong:#?}", wrong.len());
 }
 
+/// The lists have every option of the help above, each with what it takes, and
+/// no other.
+#[test]
+fn the_lists_and_the_help_name_the_same_options() {
+    let mut wrong = Vec::new();
+    for (agent, help) in [(&CLAUDE, CLAUDE_HELP), (&AGY, AGY_HELP), (&ZOT, ZOT_HELP)] {
+        for (option, form) in options(help) {
+            let wants = match form {
+                "once" => Takes::OneShot,
+                "prompt" => Takes::Prompt,
+                "" => Takes::Nothing,
+                _ if form.ends_with("...>") => Takes::Values,
+                _ if form.starts_with('[') => Takes::Optional,
+                _ => Takes::Value,
+            };
+            let resumes = (agent.selector)(option).is_some();
+            let listed = listed(agent, option);
+            if !(resumes && listed.is_empty() || !resumes && listed == [wants]) {
+                wrong.push(format!("{} {option} {form}: {listed:?}", agent.program));
+            }
+        }
+        for name in agent.options.iter().flat_map(|(_, names)| *names) {
+            if !options(help).any(|(option, _)| option == *name) {
+                wrong.push(format!("{} {name} isn't in its help", agent.program));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    // `-nc` is one option, not `-n` with a value.
+    assert_eq!(ZOT.reads("-nc"), ("-nc", Some(Takes::Nothing), false));
+}
+
+/// What `agent`'s list says `option` takes, once for each time it names it.
+fn listed(agent: &Agent, option: &str) -> Vec<Takes> {
+    let named = |names: &[&str]| names.iter().filter(|n| **n == option).count();
+    let all = agent.options.iter();
+    all.flat_map(|(takes, names)| std::iter::repeat_n(*takes, named(names)))
+        .collect()
+}
+
 /// With its conversation known, claude goes back to it with each option as it
 /// was and without the prompt after it.
 #[test]
 fn a_known_conversation_keeps_every_option_and_drops_the_prompt() {
     let mut wrong = Vec::new();
-    for (option, form) in options(CLAUDE).filter(|(_, form)| *form != "once") {
+    for (option, form) in options(CLAUDE_HELP).filter(|(_, form)| *form != "once") {
         let value = if form.is_empty() { "" } else { " a" };
         let before = format!("claude --ide {option}{value}");
         let tab = tab(&format!("{before} -- \"fix it\""), true);
         let plan = reconstruct_saved_tab(&tab, std::path::Path::new("/tmp"), None);
-        let resumes = super::resume::command_without_resume(&format!("claude {option} a"));
+        let resumes = resume::command_without_resume(&format!("claude {option} a"));
         let kept = if resumes.contains(option) {
             before.as_str()
         } else {
@@ -288,6 +336,8 @@ fn a_command_with_no_prompt_is_not_held() {
         "claude 2>err.log",
         "claude --model opus 2>&1 | tee log",
         "claude; exec zsh",
+        "claude; cat < notes",
+        "claude --add-dir $(cat dirs)",
         "claude --append-system-prompt \"$(cat rules.md)\"",
         "claude --append-system-prompt=\"$(cat rules.md)\"",
         "claude --settings ~/a.json --model $MODEL",
@@ -298,6 +348,8 @@ fn a_command_with_no_prompt_is_not_held() {
         "claude --new-option",
         "claude --new-option=api --verbose",
         "FOO=1 claude --advisor opus",
+        "cd api && claude",
+        "cd api && claude --model opus",
         "agy mcp list",
         "agy remote-control start",
         "agy -r 11111111-1111-1111-1111-111111111111",
@@ -309,16 +361,6 @@ fn a_command_with_no_prompt_is_not_held() {
     .filter(|line| held(line))
     .collect();
     assert!(kept.is_empty(), "held for nothing: {kept:#?}");
-    let claude = |command: &str| SavedTab {
-        command: command.into(),
-        ..tab("claude", false)
-    };
-    for line in ["cd api && claude", "cd api && claude --model opus"] {
-        assert!(!fresh_start_gives_a_prompt(&claude(line)), "{line}");
-    }
-    assert!(fresh_start_gives_a_prompt(&claude(
-        "cd api && claude \"fix it\""
-    )));
 }
 
 /// What is held: a prompt however it is given, a job of the agent's, and
@@ -331,8 +373,11 @@ fn a_command_that_may_give_a_prompt_is_held() {
         "claude -- agents",
         "claude < todo.md",
         "claude <<< hi",
+        "cd api && claude \"fix it\"",
         "cat todo.md | claude",
         "cat todo.md | (claude)",
+        "sh -c 'claude \"fix it\"'",
+        "claude -",
         "claude; claude \"fix it\"",
         "claude $OPTIONS",
         "claude --append-system-prompt $(cat rules.md)",
@@ -342,7 +387,7 @@ fn a_command_that_may_give_a_prompt_is_held() {
         "claude --new-option \"fix it\"",
         "claude --new-option=\"fix it\"",
         "claude --new-option -c fix",
-        "claude --debug api agents \"fix it\" -- x",
+        "claude --debug api \"fix it\"",
         "claude ultrareview 12",
         "claude import codex",
         "agy hi",
@@ -352,14 +397,7 @@ fn a_command_that_may_give_a_prompt_is_held() {
         "zot continuous run \"fix it\"",
     ]
     .into_iter()
-    .filter(|line| {
-        let mut tab = tab("claude", false);
-        if !line.starts_with("cat ") {
-            tab = self::tab(line, false);
-        }
-        tab.command = (*line).into();
-        !fresh_start_gives_a_prompt(&tab)
-    })
+    .filter(|line| !held(line))
     .collect();
     assert!(sent.is_empty(), "started again: {sent:#?}");
 }
@@ -397,7 +435,7 @@ fn agys_prompt_option_goes_with_its_prompt() {
 /// `-r` and `--resume` are agy's `--conversation` by other names.
 #[test]
 fn agys_other_names_for_its_conversation_are_read() {
-    use super::resume::{agy_conversation_in_command, command_without_agy_resume};
+    use resume::{agy_conversation_in_command, command_without_agy_resume};
     for flag in ["-r abc", "-r=abc", "--resume abc", "--resume=abc"] {
         let line = format!("agy {flag} --mode plan");
         assert_eq!(
