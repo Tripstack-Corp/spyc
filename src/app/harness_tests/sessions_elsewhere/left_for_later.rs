@@ -348,6 +348,110 @@ fn a_restore_saves_the_task_and_the_closed_project_whose_jars_it_kept() {
     });
 }
 
+/// #2339: session info says which task's jar the restore kept, as it does for
+/// a tab: no other list of that spyc's has it.
+#[test]
+fn session_info_names_a_task_whose_jar_a_restore_kept() {
+    restored_beside_silent_jars(|mut app, _| {
+        app.show_session_info();
+        let shown = app.view.project().pager.as_ref().expect("session info");
+        let lines: Vec<String> = (shown.lines.iter())
+            .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+            .collect();
+        let named = lines.iter().find(|l| l.contains("make"));
+        assert!(
+            named.is_some_and(|l| l.contains("kept for a later restore")),
+            "session info names no kept task: {lines:?}"
+        );
+    });
+}
+
+/// Save session 1, its spyc gone, and session 2, a running spyc's, both
+/// naming the tasks in the jars at `jars`.
+fn tasks_a_running_spyc_names(jars: &[std::path::PathBuf]) {
+    let tasks: Vec<_> = (jars.iter())
+        .map(|jar| crate::state::sessions::SavedTask {
+            title: "! make".into(),
+            cmd_display: "make".into(),
+            jar_socket: jar.clone(),
+        })
+        .collect();
+    let tab = || vec![elsewhere::plain_tab("cat", crate_root())];
+    let left = elsewhere::save_here(1, "LEFT_FOR_LATER", crate_root(), tab());
+    let theirs = elsewhere::save_here(2, "KEEPER", crate_root(), tab());
+    for path in [&left, &theirs] {
+        edit_json(path, |json| json["tasks"] = serde_json::json!(tasks));
+    }
+    let live = std::os::unix::process::parent_id();
+    edit_json(&theirs, |json| {
+        json["pid"] = live.into();
+        json["process_started"] = super::super::manifest_v2::started_at(live).into();
+    });
+    assert!(record(2).running(), "premise: session 2's spyc runs");
+}
+
+/// #2339: a running spyc's saves name the tasks it runs and those it only
+/// kept for a later restore, and nothing in them tells which. The jars do: a
+/// later restore leaves it the task whose jar it owns, takes back the one
+/// whose jar has no owner, and keeps the one whose jar still says nothing.
+#[test]
+fn a_later_restore_takes_the_task_a_running_spyc_only_kept() {
+    in_a_home(|dir| {
+        let jars = ["free", "silent", "theirs"].map(|name| silent_jar(dir, name));
+        tasks_a_running_spyc_names(&jars);
+        let [free, silent, theirs] = jars;
+        let judged = crate::state::sessions::Judged {
+            answered: std::iter::once(free.clone()).collect(),
+            unanswered: std::iter::once(silent.clone()).collect(),
+            held: std::iter::once(theirs).collect(),
+            ..Default::default()
+        };
+        let mut app = App::test_app(dir.to_path_buf());
+        app.state.session_id = Some(COPY);
+        let _ = app.restore_session_judged(&record(1), &judged, &std::collections::HashSet::new());
+        assert!(restored(&app), "premise: the session was restored");
+        let here = app.runtime.background_tasks.tasks.iter();
+        let here: Vec<_> = here.filter_map(|t| t.host.jar_socket()).collect();
+        assert_eq!(here, [free.as_path()], "the tasks being taken back");
+        let saved = record(COPY).tasks.into_iter().map(|t| t.jar_socket);
+        assert_eq!(saved.collect::<Vec<_>>(), [free, silent], "the saved tasks");
+    });
+}
+
+/// A picker's answer that a task's jar has no owner may be older than a
+/// running spyc's take of it, as from the offer of jars no spyc owns: a pick
+/// asks the jar again when a running spyc's session names it, and only then.
+#[test]
+fn a_pick_asks_again_of_a_task_a_running_spyc_names() {
+    in_a_home(|dir| {
+        for named in [true, false] {
+            let jar = silent_jar(dir, "task");
+            tasks_a_running_spyc_names(std::slice::from_ref(&jar));
+            if !named {
+                let holder = crate::state::sessions::sessions_dir().expect("a state directory");
+                edit_json(&holder.join("2.json"), |json| {
+                    json["tasks"] = serde_json::json!([]);
+                });
+            }
+            let judged = crate::state::sessions::Judged {
+                answered: std::iter::once(jar).collect(),
+                ..Default::default()
+            };
+            let mut app = App::test_app(dir.to_path_buf());
+            app.open_session_picker("sessions", vec![record(1)], vec![Some(judged)]);
+            let _ = app.pick_session(0);
+            assert_eq!(
+                (restored(&app), app.state.session_pick.is_some()),
+                (!named, named),
+                "named by a running spyc: {named}; restored, and asking again"
+            );
+            if named {
+                settle_pick(&mut app);
+            }
+        }
+    });
+}
+
 /// #2339: the spyc that takes that session on holds the closed project's jar
 /// too: no look offers it, to be ended there.
 #[test]

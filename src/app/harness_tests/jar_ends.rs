@@ -1466,3 +1466,46 @@ fn a_detached_task_is_taken_back_or_dropped_on_request() {
         }
     });
 }
+
+/// A quit while a task is being taken back, or once it has landed and before
+/// its end is read, keeps it in the saved session when it turns out
+/// `detached`: its program runs on, for a later restore to take back.
+fn a_quit_keeps_a_task_let_go(landed: bool) {
+    let dir = short_dir();
+    let _program = EndIfOutlived(dir.path());
+    crate::state::with_state_root(dir.path(), || {
+        let mut first = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        start(&mut first, dir.path(), End::Lost);
+        let saved = first.build_manifest().tasks;
+        crash_with_its_capture(&mut first);
+        let mut second = without_tokens(dir.path());
+        second.state.session_id = Some(4242);
+        second.restore_tasks(&saved);
+        crate::state::sessions::save_session(&second.build_manifest()).unwrap();
+        if landed {
+            land(&mut second);
+        }
+        second.end_tasks_at_quit();
+        let left = (crate::state::sessions::load_manifests().into_iter())
+            .find(|m| m.id == 4242)
+            .expect("the session is saved")
+            .tasks;
+        assert!(noted(dir.path()).is_some_and(alive), "the quit ended it");
+        let mut next = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        next.restore_tasks(&saved);
+        land(&mut next);
+        next.drain_background_tasks();
+        it_runs_on_here(&mut next);
+        assert_eq!(left, saved, "the quit forgot a task whose program ran on");
+    });
+}
+
+#[test]
+fn a_quit_keeps_a_task_being_taken_back_that_was_let_go() {
+    a_quit_keeps_a_task_let_go(false);
+}
+
+#[test]
+fn a_quit_keeps_a_task_just_landed_that_was_let_go() {
+    a_quit_keeps_a_task_let_go(true);
+}
