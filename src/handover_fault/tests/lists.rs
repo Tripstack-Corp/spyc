@@ -133,6 +133,18 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
         "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
     ),
     (
+        "src/pane/jar/link.rs",
+        "end_unseen",
+        "upgrade",
+        "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
+    ),
+    (
+        "src/pane/jar/link.rs",
+        "unended",
+        "upgrade",
+        "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
+    ),
+    (
         "src/pane/jar/store.rs",
         "copy_hashing",
         "update",
