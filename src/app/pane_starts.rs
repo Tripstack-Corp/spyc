@@ -951,6 +951,7 @@ mod tests {
             replacing_process: Some(gone),
             own: None,
             lost: None,
+            after_quit: None,
         };
         assert_eq!(
             (taking.process(), taking.last_process()),

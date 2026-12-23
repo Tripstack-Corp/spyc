@@ -27,6 +27,15 @@ pub fn pid_alive(pid: u32) -> bool {
     no_pid || crate::running::signalable(pid) != crate::running::Signalable::NoSuchProcess
 }
 
+/// Nanoseconds since the Unix epoch, for a name that sorts by when it was
+/// made. Not an id of its own: two spycs can read the same one.
+pub fn epoch_nanos() -> u128 {
+    let ts = jiff::Timestamp::now();
+    let secs = ts.as_second().max(0) as u128;
+    let subsec = ts.subsec_nanosecond().max(0) as u128;
+    secs * 1_000_000_000 + subsec
+}
+
 /// Resident set size in kilobytes, or None if we can't determine it.
 pub fn rss_kb() -> Option<u64> {
     #[cfg(target_os = "linux")]
