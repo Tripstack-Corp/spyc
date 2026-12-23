@@ -3,21 +3,75 @@
 // Helpers outside `#[test]` fns, where `.config/clippy.toml`'s test allowance stops.
 #![allow(clippy::unwrap_used)]
 
+use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
 
 use portable_pty::{PtySize, native_pty_system};
 
 #[path = "../src/fork_lock.rs"]
 mod fork_lock;
-use fork_lock::{Fork, copy_program, pty_command, spawn_on};
+use fork_lock::{Fork, close_unforked, copy_program, pipe_unforked, pty_command, spawn_on};
 
 /// Copies of a program made, each started at once.
 const ROUNDS: usize = 40;
 /// Threads starting programs on PTYs beside them, as other tests' spycs start.
 const STARTERS: usize = 4;
+
+/// Readers closed while other threads start programs by a bare name.
+const CLOSED: usize = 200;
+
+/// Ends this test program after 60 s unless told the test is done: a start
+/// that never returns holds the fork lock, and nothing else would end it.
+fn end_if_stuck() -> mpsc::Sender<()> {
+    let (done, stuck) = mpsc::channel();
+    std::thread::spawn(move || {
+        if stuck.recv_timeout(Duration::from_secs(60)) != Ok(()) {
+            eprintln!("a test of tests/programs.rs was stuck or failed: its program ends here");
+            std::process::exit(1);
+        }
+    });
+    done
+}
+
+/// A reader a test has closed is gone, whatever other tests have just
+/// started (#2561). macOS makes a process for each directory of `PATH` it
+/// looks for a bare name in. One that finds no program there ends a moment
+/// after the start has returned, and until then keeps a copy of every
+/// descriptor.
+#[test]
+fn a_reader_a_test_closes_is_gone_while_other_tests_start_programs() {
+    let done = end_if_stuck();
+    let stop = Arc::new(AtomicBool::new(false));
+    let starters: Vec<_> = (0..2 * STARTERS)
+        .map(|_| {
+            let stop = Arc::clone(&stop);
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    Command::new("true").fork_status().unwrap();
+                }
+            })
+        })
+        .collect();
+    let read = (0..CLOSED)
+        .filter(|_| {
+            let (reader, mut writer) = pipe_unforked().unwrap();
+            // Long enough for other threads to start programs meanwhile.
+            std::thread::sleep(Duration::from_millis(5));
+            close_unforked(reader);
+            writer.write(b"x").is_ok()
+        })
+        .count();
+    stop.store(true, Ordering::Relaxed);
+    for starter in starters {
+        starter.join().unwrap();
+    }
+    done.send(()).unwrap();
+    assert_eq!(read, 0, "writes of {CLOSED} that found a closed reader");
+}
 
 /// `true` on a PTY of its own, started as a test starts its spyc, and
 /// reaped.

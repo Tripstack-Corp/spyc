@@ -18,7 +18,7 @@
 //! lock order can invert: a holder waits on nothing in this process. A test
 //! hands its path, bytes or built command to [`write_file`],
 //! [`append_file`], [`write_program`], [`copy_program`], [`close_unforked`],
-//! [`accept_unforked`], [`spawn_on`] or a
+//! [`pipe_unforked`], [`accept_unforked`], [`spawn_on`] or a
 //! [`Fork`] method, each argument made before the lock is taken; never a
 //! closure. [`writing`] and [`forking`] take one for spyc's own code alone, a
 //! closure that does the write or the start and nothing more (#1891: a
@@ -155,6 +155,14 @@ pub fn write_program(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> io::
 #[cfg(test)]
 pub fn close_unforked<T>(held: T) {
     writing(|| drop(held));
+}
+
+/// A pipe made while no process is started: macOS makes its ends close-on-exec
+/// a moment after it makes them, and a program started in that moment keeps
+/// them.
+#[cfg(test)]
+pub fn pipe_unforked() -> io::Result<(io::PipeReader, io::PipeWriter)> {
+    writing(io::pipe)
 }
 
 /// The next connection to `listener`, accepted while no process is started.
