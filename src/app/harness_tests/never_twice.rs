@@ -506,6 +506,50 @@ fn a_retake_closes_the_tabs_old_connection_itself() {
     });
 }
 
+/// A live tab whose jar ended its lease, its program killed since: taken
+/// back, it shows how the program ended. A quit's signals start a program
+/// again only in a session's restore (#2480), never in a live tab.
+#[test]
+fn a_lapsed_tab_whose_program_was_killed_shows_its_end() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (first, socket) = marked_tab(&mut app, dir.path());
+        tabs(&mut app).active().host.sever_jar();
+        eventually("the tab's lease lapsed", || {
+            app.drain_pane_output();
+            tabs(&mut app).active().lease_lapsed()
+        });
+        rustix::process::kill_process(
+            rustix::process::Pid::from_raw(first).unwrap(),
+            rustix::process::Signal::KILL,
+        )
+        .unwrap();
+        eventually("its jar keeps its program's exit", || {
+            jar_says(&socket, "exit").is_some()
+        });
+        assert!(app.retake_lapsed_tabs(), "premise: the tab is taken back");
+        land(&mut app);
+        let mut label = String::new();
+        eventually("the tab to mark its end", || {
+            app.drain_pane_output();
+            tabs(&mut app).mark_exited();
+            tabs(&mut app)
+                .active_info()
+                .label
+                .as_given(crate::pane::tabs::AsGiven::ForTest)
+                .clone_into(&mut label);
+            label.ends_with(']') && !label.ends_with("[exited ?]")
+        });
+        assert!(
+            label.ends_with("[exited signal 9]"),
+            "the tab doesn't say how its program ended: {label}"
+        );
+        assert_eq!(starts(dir.path()), vec![first], "its program ran twice");
+        end(&mut app);
+    });
+}
+
 /// The owner's decision 1: a restore with jars off and a live jar brings the
 /// tab back `[detached]`, never started again, its screen saying why and
 /// what to do, and its record of the jar kept for the next save.

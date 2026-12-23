@@ -317,8 +317,8 @@ impl App {
         // pane knows its session id immediately — pin it now so `^a v` is exact
         // from the first keypress (the spawn-time scan handles fresh codex panes).
         let mut info = TabInfo::new(cmd, cwd);
-        let restoring = matches!(record, Record::Restoring(_));
-        if let Record::Restoring(saved) = record {
+        let restoring = record.restoring().is_some();
+        if let Some(saved) = record.restoring() {
             info.id.clone_from(&saved.pane_id);
         }
         info.agent_hint = hint;

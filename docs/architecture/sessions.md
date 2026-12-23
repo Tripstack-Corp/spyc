@@ -65,17 +65,24 @@ session back. A jar token records the table of the spyc that wrote it
 forgotten unless the person took its session over. An older spyc's record
 says nothing of where it ran and is judged by its pid as before, so a home
 shared with a machine still on an older build isn't protected. A jar's owner
-is judged by the same rule (#2225): a spyc of this host, by its own word
+is judged by the same rule (#2225): a spyc of this table, by its own word
 (`owner_spyc`), whose pid no process here has is gone, whatever instance
 the word names, so a restore takes
 the jar back once the jar reads that spyc's close, never leaving it to a
-copy. The pid a jar gives with no word may be another host's, over an ssh
-forward, and is never judged gone. Nor, where no process here has it, does it
-say another spyc has the jar: a spyc that dies before its jar has read its
-word leaves one like it. So the judge of a saved session counts that jar as
-one that hasn't answered (`Owned::Unanswered`) and asks it again. If the
-asking ends with no more said, the jar is left alone, neither taken nor its
-program started.
+copy. The word names a host, and two machines, or a machine and its
+container, can have one name, so the host says nothing of the table (#2410).
+The jar does: it runs here when the process the kernel names at its end of
+the connection has the pid the jar gives as its own, and its owner does when
+the pid the kernel gave the jar for that connection is the one in the
+owner's word. Over an ssh forward, either way, the forwarding process stands
+at one of those ends. An owner of whose table nothing says so is another
+spyc, and its tab is left detached. The pid a jar gives with no word may be
+another host's, over an ssh forward, and is never judged gone. Nor, where no
+process here has it, does it say another spyc has the jar: a spyc that dies
+before its jar has read its word leaves one like it. So the judge of a saved
+session counts that jar as one that hasn't answered (`Owned::Unanswered`) and
+asks it again. If the asking ends with no more said, the jar is left alone,
+neither taken nor its program started.
 
 <!-- SPYC-TRAP: jar-sweep-keeps-the-fact -->
 Any spyc's first jar start sweeps the jar place: the restoring spyc's own,

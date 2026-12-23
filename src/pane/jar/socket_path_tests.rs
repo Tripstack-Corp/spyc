@@ -43,6 +43,7 @@ mod checks {
                 adopt: None,
                 adopt_process: None,
                 retake: false,
+                after_quit: None,
                 replay_from: None,
                 exit_linger: None,
                 watch: None,

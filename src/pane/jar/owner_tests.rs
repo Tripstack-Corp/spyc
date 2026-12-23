@@ -147,13 +147,14 @@ mod checks {
             adopt: Some(socket.clone()),
             adopt_process: None,
             retake: true,
+            after_quit: None,
             replay_from: None,
             exit_linger: None,
             watch: None,
             info: Vec::new(),
         };
         let ended = super::super::take::back(&spec, &socket, (24, 80)).unwrap();
-        assert!(ended.is_some(), "premise: the jar runs");
+        assert!(ended.jarred().is_some(), "premise: the jar runs");
         assert_eq!(
             jar.owner_hellos(),
             2,
@@ -184,6 +185,7 @@ mod checks {
                 adopt: Some(socket.clone()),
                 adopt_process: None,
                 retake: true,
+                after_quit: None,
                 replay_from: None,
                 exit_linger: None,
                 watch: Some(watch),
@@ -549,12 +551,14 @@ mod checks {
             .fork_spawn()
             .expect("spawn true");
         let gone = ended.id();
+        let (owner, here) = (gone.to_string(), std::process::id().to_string());
         let _ = ended.wait();
         let (_, host) = pid_and_host();
         let word = format!("{gone}#00000000000000b6@{host}");
         let fields = since_2182(&[
             ("owner", "connected"),
-            ("owner_pid", "1"),
+            ("pid", here.as_str()),
+            ("owner_pid", owner.as_str()),
             ("owner_spyc", word.as_str()),
         ]);
         assert_eq!(held_by("jg", &fields), Some(Holder::Gone(gone)), "{word}");
@@ -577,11 +581,13 @@ mod checks {
         let gone = spyc.pid;
         let (_, host) = pid_and_host();
         let word = format!("{gone}#00000000000000b6@{host}");
+        let (owner, here) = (gone.to_string(), std::process::id().to_string());
         let owned = held_by(
             "jq",
             &since_2182(&[
                 ("owner", "connected"),
-                ("owner_pid", "1"),
+                ("pid", here.as_str()),
+                ("owner_pid", owner.as_str()),
                 ("owner_spyc", word.as_str()),
             ]),
         );
@@ -589,8 +595,7 @@ mod checks {
         let place = place_in(dir.path());
         place.prepare().unwrap();
         let socket = place.socket("jr");
-        let pid = gone.to_string();
-        let jar = DescribingJar::at(&socket, &[("program_pid", pid.as_str())]);
+        let jar = DescribingJar::at(&socket, &[("program_pid", owner.as_str())]);
         let ended = super::super::session::program_ended(&socket);
         drop(jar);
         assert!(
@@ -602,6 +607,69 @@ mod checks {
             (Some(Holder::Gone(gone)), Some(true)),
             "a spyc that has gone still owns its tabs' jars, or runs in its session's"
         );
+    }
+
+    /// #2518: an owner that gave no word, by a pid no process here has, may run
+    /// on another host: `^a R`'s ask (`owned_elsewhere_now`) finds the jar
+    /// another spyc's, so the restart ends nothing there.
+    #[test]
+    fn an_owner_with_no_word_and_a_pid_not_here_is_another_spyc_to_a_restart() {
+        use super::super::take::{OtherSpyc, owned_elsewhere_now};
+        let (gone, _) = gone_spyc();
+        let pid = gone.to_string();
+        let dir = TestDir::new("jw");
+        let place = place_in(dir.path());
+        place.prepare().unwrap();
+        let socket = place.socket("jw");
+        let fields = since_2182(&[("owner", "connected"), ("owner_pid", pid.as_str())]);
+        let _jar = DescribingJar::at(&socket, &fields);
+        assert_eq!(
+            owned_elsewhere_now(&socket, WAIT),
+            Some(OtherSpyc(Some(gone)))
+        );
+    }
+
+    /// #2410: a host's name names no process table. A jar on another machine
+    /// with this host's name, reached through an ssh forward, and a jar here
+    /// whose owner reaches it from such a machine, each give an owner's word
+    /// with this host's name and a pid no process here has: that spyc may
+    /// run where it is, so it is another spyc, to a take-back (`holder`) and
+    /// to `^a R`'s ask (`owned_elsewhere_now`), never one that has gone.
+    #[test]
+    fn an_owner_of_another_table_with_this_hosts_name_is_never_gone() {
+        use super::super::take::{Holder, OtherSpyc, owned_elsewhere_now};
+        let (gone, word) = gone_spyc();
+        let (owner, here) = (gone.to_string(), std::process::id().to_string());
+        // The far jar's own pid isn't that of the process listening here; the
+        // near one's owner is the forwarding process, whose pid isn't the
+        // word's. Pid 1 is neither's.
+        for (name, jar_pid, owner_pid) in [
+            ("jx", "1", owner.as_str()),
+            ("jy", here.as_str(), "1"),
+            ("jz", "", owner.as_str()),
+        ] {
+            let fields = since_2182(&[
+                ("pid", jar_pid),
+                ("owner", "connected"),
+                ("owner_pid", owner_pid),
+                ("owner_spyc", word.as_str()),
+            ]);
+            assert_eq!(
+                held_by(name, &fields),
+                Some(Holder::Other(Some(gone))),
+                "{word}, its jar's pid {jar_pid:?}, its owner's {owner_pid:?}"
+            );
+            let dir = TestDir::new(name);
+            let place = place_in(dir.path());
+            place.prepare().unwrap();
+            let socket = place.socket(name);
+            let _jar = DescribingJar::at(&socket, &fields);
+            assert_eq!(
+                owned_elsewhere_now(&socket, WAIT),
+                Some(OtherSpyc(Some(gone))),
+                "{word}, its jar's pid {jar_pid:?}, its owner's {owner_pid:?}"
+            );
+        }
     }
 
     /// #2225 with #2380, owner ruling 92: a jar that answers a `-r` picker
@@ -617,12 +685,14 @@ mod checks {
             .fork_spawn()
             .expect("spawn true");
         let gone = ended.id();
+        let (owner, here) = (gone.to_string(), std::process::id().to_string());
         let _ = ended.wait();
         let (_, host) = pid_and_host();
         let word = format!("{gone}#00000000000000b6@{host}");
         let fields = since_2182(&[
             ("owner", "connected"),
-            ("owner_pid", "1"),
+            ("pid", here.as_str()),
+            ("owner_pid", owner.as_str()),
             ("owner_spyc", word.as_str()),
         ]);
         let dir = TestDir::new("jn");
@@ -724,10 +794,12 @@ mod checks {
         let [there, free, missing] = [name, "free", "gone"].map(|n| place.socket(n));
         drop(UnixListener::bind(&free).unwrap());
         std::fs::write(spyc_jar::lock::path(&free), "").unwrap();
+        let here = std::process::id().to_string();
         let fields = owner.map(|word| {
             since_2182(&[
                 ("owner", "connected"),
-                ("owner_pid", "1"),
+                ("pid", here.as_str()),
+                ("owner_pid", word.split('#').next().unwrap_or_default()),
                 ("owner_spyc", word),
             ])
         });

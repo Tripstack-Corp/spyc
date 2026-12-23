@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::pane::earlier::Earlier;
 use crate::pane::jar;
 use crate::state::sessions::SavedTab;
 
@@ -13,6 +14,9 @@ pub(super) enum Taking {
     /// replaces has ended in its jar at `replacing`.
     Start {
         restoring: Option<Box<SavedTab>>,
+        /// Set when `restoring` is a session's (`Record::Restoring`), whose
+        /// quit may have ended its program: that program, as its save says.
+        after_quit: Option<Earlier>,
         replacing: Option<PathBuf>,
         /// The process of the jar at `replacing`, when known.
         replacing_process: Option<jar::JarProcess>,

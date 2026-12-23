@@ -13,6 +13,7 @@
 //! - [`listing`]: `spyc --jars`.
 //! - `offsets`: the jar offset of what the pane has parsed (finding 8).
 //! - [`orphans`]: jars no spyc owns, found and discarded.
+//! - `quit_ended`: a jar a restore finds as the quit before it ends it.
 //! - `repaint`: the program made to draw its screen again after a gap (R12c).
 //! - [`session`]: a session's own jar, the one spyc itself runs in (S4).
 //! - [`snapshots`]: when a pane's engine is snapshotted, and its storing.
@@ -43,6 +44,7 @@
 pub mod attach;
 mod closing;
 mod confirmed;
+mod described;
 mod end_held;
 mod ending;
 mod exit_watch;
@@ -56,6 +58,7 @@ pub mod orphans;
 mod owner_word;
 pub mod place;
 mod ps_name;
+mod quit_ended;
 mod refused;
 mod repaint;
 mod said;
@@ -149,10 +152,12 @@ use session::LINK_WAIT;
 pub use snapshots::{SnapshotSink, Snapshotter};
 pub use spec::{Spec, spec_for};
 pub use take::{
-    ASK_AGAIN_EVERY, ASK_AGAIN_FOR, NoJarToTake, NoToken, OtherSpyc, Owned, OwnedElsewhere,
-    held_says, may_answer_later, owned, owned_elsewhere_now, shown_ended, take_back_found_ended,
-    took_over_from,
+    ASK_AGAIN_EVERY, ASK_AGAIN_FOR, HANDED_INSTANCE, NoJarToTake, NoToken, OtherSpyc, Owned,
+    OwnedElsewhere, held_says, instance_to_hand, may_answer_later, owned, owned_elsewhere_now,
+    shown_ended, take_back_found_ended, took_over_from,
 };
+#[cfg(test)]
+pub use take::{in_own_jar, own_spyc};
 pub use tokens::{
     give_back_all as give_back_tokens, known as token_known, take_notes as take_token_notes,
     take_over as take_over_token,
@@ -671,10 +676,15 @@ pub fn spawn(
     let socket = place.socket(&spec.name);
     // Read before its last jar's mark goes with that jar's token.
     start_mark::note_replaced(forget, place, spec.adopt.as_deref(), &socket);
-    if let Some(at) = held(spec.adopt.as_deref(), spec.adopt_process)
-        && let Some(jarred) = take::back(spec, at, (rows, cols))?
-    {
-        return Ok(jarred);
+    let mut earlier = earlier;
+    if let Some(at) = held(spec.adopt.as_deref(), spec.adopt_process) {
+        match take::back(spec, at, (rows, cols))? {
+            take::Back::Taken(jarred) => return Ok(*jarred),
+            // The jar said its program ended, so what the save names is looked
+            // for: only a jar that went with no word may have run another.
+            take::Back::EndedByQuit => earlier = spec.after_quit.unwrap_or(earlier),
+            take::Back::Gone => {}
+        }
     }
     if spec.retake {
         return Err(no_jar_to_take(spec));
