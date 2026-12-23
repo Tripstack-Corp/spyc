@@ -87,6 +87,21 @@ impl Drop for Leftovers<'_> {
     }
 }
 
+/// `program`, its paths under `dir`, started as `script` in a jar of its
+/// own, the jar given `env`, and owned.
+fn start_as(program: Program, dir: PathBuf, script: &str, env: &[(&str, &Path)]) -> Started {
+    let mut jar = Jar::start_env(env, &[], &["/bin/sh", "-c", script, "sh", "--wire"]);
+    let owner = jar.connect(Role::Owner);
+    let leader = jar.program.expect("the program's pid");
+    Started {
+        program,
+        dir,
+        jar,
+        leader,
+        _owner: owner,
+    }
+}
+
 /// Each program of the catalogue started in a jar of its own, in a
 /// directory of its own under `root`, the jar given `env`, and owned.
 fn start_each(root: &Path, env: &[(&str, &Path)]) -> Vec<Started> {
@@ -103,16 +118,7 @@ fn start_each(root: &Path, env: &[(&str, &Path)]) -> Vec<Started> {
         // In its own directory, where a program that writes beside it
         // (`../where`) writes into the test's.
         let script = format!("cd '{}' || exit 1; {}", dir.display(), program.script);
-        let mut jar = Jar::start_env(env, &[], &["/bin/sh", "-c", &script, "sh", "--wire"]);
-        let owner = jar.connect(Role::Owner);
-        let leader = jar.program.expect("the program's pid");
-        started.push(Started {
-            program,
-            dir,
-            jar,
-            leader,
-            _owner: owner,
-        });
+        started.push(start_as(program, dir, &script, env));
     }
     started
 }
@@ -163,8 +169,54 @@ fn every_test_program_ends_on_its_own_within_its_cap() {
     );
 }
 
-/// The catalogue names every program the module holds, so the test above
-/// runs each.
+/// The family ends once its directory goes, its notes made or not: a test
+/// may remove the directory before the family has started (`unmade`), or
+/// between the child's note and the grandchild's, whose write then fails
+/// (`unnoted`, where that note's path leads nowhere).
+#[test]
+fn a_family_ends_with_its_directory_before_it_has_noted_itself() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let (unmade, unnoted) = (root.path().join("unmade"), root.path().join("unnoted"));
+    std::fs::create_dir(&unnoted).expect("the family's directory");
+    std::os::unix::fs::symlink(root.path().join("no/where"), unnoted.join("grandchild"))
+        .expect("a note's path that leads nowhere");
+    let started = [unmade, unnoted.clone()].map(|dir| {
+        let family = catalog(&dir)
+            .into_iter()
+            .find(|p| p.name == "outlives_its_terminal_with_a_family")
+            .expect("the family is in the catalogue");
+        let script = family.script.clone();
+        start_as(family, dir, &script, &[])
+    });
+    let _leftovers = Leftovers(&started);
+    let mut patience = Patience::new("the child's note");
+    while std::fs::read(unnoted.join("child")).map_or(true, |note| note.is_empty()) {
+        patience.tick(String::new);
+        std::thread::sleep(LOOK_EVERY);
+    }
+    std::fs::remove_dir_all(&unnoted).expect("remove the family's directory");
+    until_none_left(&started, "the family's end, its directory gone");
+}
+
+/// A cap ends its own shell and what that started, never the group of a
+/// shell that started it: the outer shell here leads the group, and runs on
+/// once the capped program has ended.
+#[test]
+fn a_cap_ends_no_group_its_shell_does_not_lead() {
+    let capped = test_programs::sh_c(&test_programs::echoes_lines());
+    let script = format!("{capped}; echo outer-ran-on; exec cat");
+    let mut jar = Jar::start_env(
+        &[(test_programs::CAP_VAR, Path::new("2"))],
+        &[],
+        &sh(&script),
+    );
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    read_until(&mut owner, true, |s| s.contains("outer-ran-on"));
+}
+
+/// The catalogue names every program the module holds, so the tests above
+/// run each.
 #[test]
 fn the_catalog_names_every_program() {
     let src = include_str!("../../src/test_programs.rs");
