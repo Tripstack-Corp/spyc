@@ -46,6 +46,7 @@ mod closing;
 mod confirmed;
 mod described;
 mod end_held;
+mod end_left;
 mod ending;
 mod exit_watch;
 mod facts;
@@ -144,6 +145,7 @@ use attach::TAKEOVER_WAIT;
 #[cfg(test)]
 pub use end_held::STOPS_ONCE_TOLD;
 pub use end_held::{GoneFirst, GoneUnseen, OwnLink, ToldToEnd, end_held};
+pub use end_left::LeftJar;
 pub use exit_watch::ExitWatch;
 pub use facts::JarFacts;
 pub use kitty_owner::{KittyOwnerAnswer, KittyWake};
@@ -152,7 +154,7 @@ pub use place::Place;
 use session::LINK_WAIT;
 use snapshots::choose;
 pub use snapshots::{SnapshotSink, Snapshotter};
-pub use spec::{Spec, spec_for};
+pub use spec::{Spec, jar_of, spec_for};
 pub use take::{
     ASK_AGAIN_EVERY, ASK_AGAIN_FOR, HANDED_INSTANCE, NoJarToTake, NoToken, OtherSpyc, Owned,
     OwnedElsewhere, held_says, instance_to_hand, may_answer_later, owned, owned_elsewhere_now,

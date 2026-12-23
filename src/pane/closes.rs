@@ -1,7 +1,7 @@
 //! Programs that end beside the loop: a closed or restarted tab's, a killed
-//! capture's, one whose tab closed while it started. Each is ended on a
-//! thread of its own (SIGTERM, a grace, SIGKILL), so no close holds the
-//! loop, and counted here until that thread is done.
+//! capture's, one whose tab closed while it started or was taken back. Each
+//! is ended on a thread of its own (SIGTERM, a grace, SIGKILL), so no close
+//! holds the loop, and counted here until that thread is done.
 //!
 //! A thread ends with its process, so a quit and a handover wait for every one
 //! (`App::see_closes_out`): else the kill is never sent, and the program runs
@@ -13,6 +13,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::Pane;
+use super::jar::LeftJar;
 use super::pty_host::PtyHost;
 
 /// How long a closed tab's program has to end once asked.
@@ -113,6 +114,23 @@ impl Closes {
             }
             // Its drop signals what still runs, so before the count goes.
             drop(host);
+            drop(going);
+        });
+    }
+
+    /// End the program in the jar `left` names, which a start for the tab
+    /// `what` was to take back or end first, on a thread of its own. One
+    /// whose end isn't seen is named with its jar, and why.
+    pub fn end_in_its_jar(&self, what: String, left: LeftJar) {
+        let going = self.begin(what.clone());
+        std::thread::spawn(move || {
+            if let Err(e) = left.end(CLOSE_GRACE) {
+                let jar = left.socket.display();
+                going.closes.0.lock().unseen.push(Unseen {
+                    what: format!("{what} (in its jar at {jar}: {e:#})"),
+                    unsent: String::new(),
+                });
+            }
             drop(going);
         });
     }

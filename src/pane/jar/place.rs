@@ -196,7 +196,7 @@ impl Place {
 }
 
 /// Where this user's jars' tokens are kept, by their sockets' names.
-pub(super) fn tokens_dir() -> anyhow::Result<PathBuf> {
+pub fn tokens_dir() -> anyhow::Result<PathBuf> {
     Ok(crate::state::state_root()
         .context("no state directory for jar tokens")?
         .join("jar-tokens"))

@@ -43,6 +43,26 @@ fn spec_in(place: Place, tab: &str, restoring: Option<&crate::state::sessions::S
     }
 }
 
+/// The jar a restored tab takes back: at the socket `saved` names, or else
+/// at `own`, its own name's, and the process it names. A save taken mid-start
+/// names the jar that start replaced, so the start's own, at the tab's name's
+/// socket, is taken back first while it runs (#1869).
+pub fn jar_of(
+    saved: &crate::state::sessions::SavedTab,
+    own: PathBuf,
+) -> (PathBuf, Option<JarProcess>) {
+    use crate::state::sessions::SavedProgramState as State;
+    if matches!(saved.program_state, State::Starting | State::StartingTold)
+        && held(Some(&own), None).is_some()
+    {
+        return (own, None);
+    }
+    match &saved.jar_socket {
+        Some(socket) => (socket.clone(), saved.jar_process),
+        None => (own, None),
+    }
+}
+
 /// A pane's jar, asked for: where, and the tab's id, which names its socket.
 /// A tab's jar that still runs when the tab starts again is waited for, as a
 /// restart's ends a moment after its program; one that goes on running (its
@@ -80,22 +100,12 @@ pub struct Spec {
 }
 
 impl Spec {
-    /// This spec for a restored tab: its jar is at the socket `saved` names,
-    /// or else at its own name's, and is the process it names. A save taken
-    /// mid-start names the jar that start replaced, so the start's own, at
-    /// the tab's name's socket, is taken back first while it runs (#1869).
+    /// This spec for a restored tab, whose jar is [`jar_of`] `saved`'s.
     #[must_use]
     pub fn restoring(mut self, saved: &crate::state::sessions::SavedTab) -> Self {
-        use crate::state::sessions::SavedProgramState as State;
-        let own = self.place.socket(&self.name);
-        if matches!(saved.program_state, State::Starting | State::StartingTold)
-            && held(Some(&own), None).is_some()
-        {
-            self.adopt = Some(own);
-            return self;
-        }
-        self.adopt_process = saved.jar_process.filter(|_| saved.jar_socket.is_some());
-        self.adopt = Some(saved.jar_socket.clone().unwrap_or(own));
+        let (socket, process) = jar_of(saved, self.place.socket(&self.name));
+        self.adopt = Some(socket);
+        self.adopt_process = process;
         self
     }
 

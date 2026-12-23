@@ -100,6 +100,28 @@ impl Taking {
             .or_else(|| self.own().and_then(jar::OwnLink::jar_process))
     }
 
+    /// The program this start looks for: a restored tab's, as its save names
+    /// it, else what the tab named before the start replaced it, read, never
+    /// written (`earlier`, or `replaced`, what it knew of its jar).
+    pub(super) fn program(
+        &self,
+        earlier: Earlier,
+        replaced: Option<jar::JarFacts>,
+    ) -> Option<jar::JarProcess> {
+        match (self, earlier) {
+            (
+                Self::Start {
+                    restoring: Some(saved),
+                    replacing: None,
+                    ..
+                },
+                _,
+            ) => saved.jar_program,
+            (_, Earlier::Ran { program, .. }) => Some(program),
+            _ => replaced.and_then(|f| f.looks_for()),
+        }
+    }
+
     /// Whether this takes a jar back rather than start a program: a retake,
     /// or a restored tab whose saved jar is still there.
     pub(super) fn takes_back(&self) -> bool {

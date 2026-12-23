@@ -506,7 +506,7 @@ the rest.
 
 `Q`, `ZZ` and `:q` quit as before, ending the session's tabs, its background tasks and a running
 `!` command. Each program is asked to end, then killed if it hasn't after a moment, and one still
-starting is waited for and ended too, which spyc says on the terminal. The programs of a `!` command
+starting or being taken back from its jar is ended too, which spyc says on the terminal. The programs of a `!` command
 that joins several (`make && ./run`) aren't asked when your shell is bash or zsh: they are killed
 after that moment. The program of a tab closed just before is waited for the same way, by `^d` and
 `:upgrade` too, and spyc names one it couldn't see end. While something would end, their
