@@ -206,9 +206,10 @@ installs. Four things follow, each written into the steps above or §5a:
   publish by hand at `v3.0.0-rc.1` (§5a).
 - Every release's and rc's `spyc` and `spyc-jar` from 3.0.0-rc.1 on are
   fixtures CI drives beside each later build (step 4).
-- CI runs the jar tests on Linux, and on macOS only `jar_compat`
-  (`jar-compat.yml`); before a tag, `make check-ci` on the Apple silicon Mac
-  at the tagged commit is the macOS run of the rest.
+- CI runs the jar tests on Linux and on macOS (`macos-test.yml`, and
+  `jar-compat.yml` for the released jars), but a release waits only for Linux's
+  (§8, `release.yml`). So before a tag, `make check-ci` passes on a quiet Apple
+  silicon Mac at the commit to be tagged: that is the release's macOS run.
 
 **Stage 2 (parallel majors):** add a freeze on a `releng/N.M` branch forked
 from `stable/N`, run `-beta.X` → `-rc.X` → `vN.M.0` on that branch, and keep
@@ -414,7 +415,7 @@ are the source of truth — Actions *call them* so local and CI never drift.
 > packages and publishes a signed apt repository to GitHub Pages (see below).
 > `snapshot.yml` (nightly cadence) remains to build.
 
-### `ci.yml` — quality gate (PR + push to `main`) — **IMPLEMENTED**
+### `ci.yml` — quality gate (PR + push to `main` + release tag) — **IMPLEMENTED**
 - Direct port of the retired `bitbucket-pipelines.yml`: `lint` (fmt + clippy) ∥
   `test` on PRs, plus a `coverage` job (`cargo llvm-cov --locked
   --all-targets --failure-mode all --fail-under-lines 84`) on pushes to
@@ -466,6 +467,19 @@ are the source of truth — Actions *call them* so local and CI never drift.
     for Intel Macs).
   - `ubuntu-latest` → `make release-linux-x86` + `release-linux-arm` (musl
     static via `cargo-zigbuild`, already wired).
+- **Tests first:** the `tests` job calls `ci.yml` at the tag's commit.
+  `publish` needs it, and `crates` needs `publish` (§5a), so a tag whose Linux
+  tests fail publishes nothing (`scripts/test_release_waits_for_tests.py`).
+  Neither waits for the macOS tests: a GitHub macOS runner may not come for hours, and the macOS run
+  is the one on a Mac before the tag (§5). `macos-test.yml` still runs at the
+  tag, so look at its result.
+- **When the tests fail at a tag:** if a runner or the network failed, re-run
+  the failed jobs; what they held then runs. If the code is at fault, delete the
+  tag (`git push origin :refs/tags/vN.M.P`, then `git tag -d vN.M.P`), fix it on
+  `main`, and tag the fixed commit with the same version, of which nothing was
+  published. (A crate first published by hand, §5a, is out already: if the fix
+  changes it, take the next version.) Don't leave the tag: `make
+  test-jar-compat` fails on a release tag with no release.
 - **Package:** `make dist` collects them into `dist/`; `make dist-checksums`
   emits `SHA256SUMS`.
 - **Sign (§9):** GitHub artifact attestations (SLSA provenance, keyless OIDC) +

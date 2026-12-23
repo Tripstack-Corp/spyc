@@ -1012,6 +1012,8 @@ pub mod cross_version_tests;
 #[path = "elsewhere_tests.rs"]
 pub mod elsewhere;
 #[cfg(test)]
+mod fixture_3_0_tests;
+#[cfg(test)]
 mod frozen_v3;
 #[cfg(test)]
 mod saved_path_tests;

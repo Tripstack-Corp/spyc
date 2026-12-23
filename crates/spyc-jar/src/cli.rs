@@ -83,6 +83,7 @@ pub fn main() -> anyhow::Result<()> {
         Some("validate-handover") => crate::validation::validate_stdin(),
         Some("resume-handover") => crate::resume::resume(),
         Some("hold-handover") => crate::holder::hold_stdin(),
+        #[cfg(debug_assertions)]
         Some("program-events") => program_events(),
         Some("build-info") => {
             let (commit, built) = BUILD.get().copied().unwrap_or(("", ""));
@@ -857,6 +858,7 @@ const UPGRADE_ANSWER_WAIT: Duration =
     crate::limits::UPGRADE_AT_MOST.saturating_add(Duration::from_secs(10));
 const _: () = assert!(UPGRADE_ANSWER_WAIT.as_millis() > crate::limits::UPGRADE_AT_MOST.as_millis());
 /// How often `program-events` wakes with nothing heard.
+#[cfg(debug_assertions)]
 const PROGRAM_EVENTS_TICK: Duration = Duration::from_secs(60);
 
 /// `spyc-jar upgrade SOCKET TOKEN_FILE BINARY`: ask the jar at `SOCKET` to
@@ -894,7 +896,10 @@ fn upgrade(socket: &std::path::Path, token: &[u8], binary: String) -> anyhow::Re
 
 /// `spyc-jar program-events`, a stand-in program for tests: it connects to
 /// its jar as role `program`, prints each event it hears as a line, and asks
-/// the jar to detach its owner when a line `detach` arrives on its input.
+/// the jar to detach its owner when a line `detach` arrives on its input. A
+/// release build has no such subcommand, and exits [`WIRE_NOT_SERVED`] as for
+/// any other it doesn't know (#2094).
+#[cfg(debug_assertions)]
 fn program_events() -> anyhow::Result<()> {
     use crate::client::Client;
     use crate::proto::{Msg, Role};
