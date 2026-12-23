@@ -429,7 +429,13 @@ like a path or a file name; the file itself keeps the message whole.
   selects an allowed alternative, so no copyleft obligation attaches.
 - **Source allow-list.** Only crates from
   `https://github.com/rust-lang/crates.io-index` are accepted.
-  No `git = "..."` deps, no patched forks.
+  No `git = "..."` deps, and one patched crate: `vendor/gix-config-value`,
+  crates.io's 0.21.2 with a fix upstream has merged and not yet released
+  (#1456, `docs/RELEASE_ENGINEERING.md` §5a), its licence files beside it.
+  **`cargo deny` reports no advisory on that copy**, because it matches
+  advisories only with crates from a registry. While the copy is here, look
+  before each release for a `crates/gix-config-value` folder in the
+  [RUSTSEC database](https://github.com/rustsec/advisory-db/tree/main/crates).
 - **MSRV pinned** via `rust-toolchain.toml`. A new stable release
   cannot tighten lints, change behaviour, or drop features behind
   our back.
