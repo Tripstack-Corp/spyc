@@ -92,7 +92,8 @@ fn arguments_of(pid: i32) -> Option<Vec<String>> {
 /// exits on an argument it doesn't know ends the session it was to take on.
 /// The stand-in installed here takes `-r` and nothing else, as a build that
 /// knows none of this one's own flags would, and says what it was run with
-/// and whether it was told it is the upgrade's image.
+/// and whether it was told it is the upgrade's image. Asked its version
+/// first, it answers as any spyc does, and that run isn't the one judged.
 #[test]
 fn an_upgrade_runs_a_spyc_that_knows_none_of_this_ones_flags() {
     let _turn = Turn::take();
@@ -119,7 +120,8 @@ fn an_upgrade_runs_a_spyc_that_knows_none_of_this_ones_flags() {
 /// passed all four on to `claude mcp` (rref45's finding 4.1). Every spyc
 /// here is started with every knob, which the spyc in the session's jar
 /// holds as hidden arguments; the stand-in writes each argument it was run
-/// with, then its environment.
+/// with, then its environment, for the upgrade's run and not for the one
+/// that asked its version.
 #[cfg(debug_assertions)]
 #[test]
 fn an_upgrade_hands_the_new_binary_no_knob() {
@@ -129,10 +131,11 @@ fn an_upgrade_hands_the_new_binary_no_knob() {
         write_program(
             path,
             format!(
-                "#!/bin/sh\n\
+                "{version}\
                  printf 'arg %s\\n' \"$@\" > {said}.new\n\
                  env >> {said}.new\n\
                  mv {said}.new {said}\n",
+                version = test_programs::SAYS_ITS_VERSION,
                 said = said.display()
             ),
         )
