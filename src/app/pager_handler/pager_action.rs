@@ -292,7 +292,7 @@ impl App {
     /// ignores; through its jar when it runs in one. While its jar is still
     /// starting there is no job yet, and it is cancelled as `^\` does.
     fn interrupt_capture(&mut self) -> Vec<Effect> {
-        if self.keep_capture_signal(spyc_jar::proto::JarSignal::Interrupt) {
+        if self.keep_capture_interrupt() {
             return Vec::new();
         }
         let Some(capture) = self.runtime.pending_capture.as_ref() else {
@@ -322,11 +322,9 @@ impl App {
     }
 
     /// `^\` in a live capture: SIGKILL and tear it down, leaving its pager
-    /// open on what it printed, marked interrupted.
+    /// open on what it printed, marked interrupted. One being taken back is
+    /// ended in its jar (`capture_starts::cancel`).
     fn kill_capture(&mut self) -> Vec<Effect> {
-        if self.keep_capture_signal(spyc_jar::proto::JarSignal::Kill) {
-            return Vec::new();
-        }
         let Some(capture) = self.runtime.pending_capture.as_mut() else {
             return Vec::new();
         };

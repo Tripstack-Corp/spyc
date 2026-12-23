@@ -1,8 +1,9 @@
 //! #2579: `^C` and `^\` in a `!` command's viewer, and `^C` in a background
 //! task's, while its jar is still starting cancel it: its command never runs,
 //! also when the jar answers later, and nothing waits for it. While its jar
-//! is being taken back its program runs already: the key reaches it once it
-//! is back, and it is never left running with nobody to end it.
+//! is being taken back its program runs already: `^C` reaches it once it is
+//! back, `^\` ends it at once, and it is never left running with nobody to
+//! end it.
 
 use super::jar_start::{built_jar, eventually, gated_jar, jar_app, short_dir};
 use super::*;
@@ -114,32 +115,57 @@ fn running(dir: &Path) -> App {
     app
 }
 
-/// A key while a capture's program is being taken back ends that program
-/// once it is back, as it ends one that never left.
+/// [`running`], its program, whose pid is returned, being taken back from its
+/// jar.
+fn being_taken_back(dir: &Path) -> (App, u32) {
+    let mut app = running(dir);
+    let capture = app.runtime.pending_capture.as_ref().unwrap();
+    let program = capture.host.process_id().expect("premise: it runs");
+    capture.host.sever_jar();
+    eventually("its take-back starts", || {
+        app.drain_pending_capture();
+        let capture = app.runtime.pending_capture.as_ref();
+        capture.expect("it runs on").jar_start.is_some()
+    });
+    (app, program)
+}
+
+/// `^C` while a capture's program is being taken back reaches it once it is
+/// back, as it reaches one that never left.
 #[test]
-fn a_key_while_a_capture_is_taken_back_reaches_its_program() {
-    for (key, end) in [('\\', "signal 9"), ('c', "signal 2")] {
+fn an_interrupt_while_a_capture_is_taken_back_reaches_its_program() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let (mut app, _) = being_taken_back(dir.path());
+        ctrl(&mut app, 'c');
+        assert!(
+            app.runtime.pending_capture.is_some(),
+            "^C forgot a program that runs"
+        );
+        land(&mut app);
+        eventually("the program's end is read", || {
+            app.drain_pending_capture();
+            app.runtime.pending_capture.is_none()
+        });
+        assert!(title(&app).contains("signal 2"), "{}", title(&app));
+    });
+}
+
+/// `^\` while it is taken back lets the capture go at once, and its program
+/// ends as the take-back lands, after a `^C` too.
+#[test]
+fn a_kill_while_a_capture_is_taken_back_ends_its_program() {
+    for keys in [&['\\'][..], &['c', '\\'][..]] {
         let dir = short_dir();
         crate::state::with_state_root(dir.path(), || {
-            let mut app = running(dir.path());
-            let capture = app.runtime.pending_capture.as_ref().unwrap();
-            capture.host.sever_jar();
-            eventually("its take-back starts", || {
-                app.drain_pending_capture();
-                let capture = app.runtime.pending_capture.as_ref();
-                capture.expect("it runs on").jar_start.is_some()
-            });
-            ctrl(&mut app, key);
-            assert!(
-                app.runtime.pending_capture.is_some(),
-                "^{key} forgot a program that runs"
-            );
+            let (mut app, program) = being_taken_back(dir.path());
+            for key in keys {
+                ctrl(&mut app, *key);
+            }
+            assert!(app.runtime.pending_capture.is_none(), "^\\ waits");
+            assert!(title(&app).contains("interrupted"), "{}", title(&app));
             land(&mut app);
-            eventually("the program's end is read", || {
-                app.drain_pending_capture();
-                app.runtime.pending_capture.is_none()
-            });
-            assert!(title(&app).contains(end), "^{key}: {}", title(&app));
+            eventually("the program ends", || !crate::running::runs(program));
         });
     }
 }

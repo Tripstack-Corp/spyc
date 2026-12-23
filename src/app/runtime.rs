@@ -383,7 +383,7 @@ pub(super) struct Runtime {
     /// (`capture_host`); `apply_capture_starts` puts it in its capture or
     /// task.
     pub(super) capture_starts: Landing<super::capture_starts::CaptureStart>,
-    /// The capture jar starts' ids, and the signals kept for them.
+    /// The capture jar starts' ids, and the `^C`s kept for them.
     pub(super) capture_start_ids: super::capture_starts::StartIds,
     /// The look for jars no spyc owns, and what it found (`app::orphan_jars`).
     pub(super) orphan_jars: super::orphan_jars::OrphanJars,

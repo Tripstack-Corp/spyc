@@ -44,8 +44,8 @@ pub(super) struct CaptureStart {
 pub(super) struct StartIds {
     /// The last one given.
     last: u64,
-    /// The signal kept for the program each start is taking back ([`cancel`]).
-    signals: std::collections::HashMap<u64, spyc_jar::proto::JarSignal>,
+    /// The starts that take back a program a `^C` is kept for ([`cancel`]).
+    interrupts: std::collections::HashSet<u64>,
 }
 
 /// How long a stand-in, or a host nothing will read, has to end.
@@ -180,6 +180,7 @@ impl App {
 
     fn land_capture_start(&mut self, start: CaptureStart) {
         if !self.starts_waited_on().contains(&start.id) {
+            (self.runtime.capture_start_ids.interrupts).remove(&start.id);
             self.end_unwanted_capture(start);
             return;
         }
@@ -261,8 +262,8 @@ impl App {
             self.end_capture(host);
             return;
         };
-        if let Some(signal) = runtime.capture_start_ids.signals.remove(&id) {
-            let _ = host.signal_foreground(signal);
+        if runtime.capture_start_ids.interrupts.remove(&id) {
+            let _ = host.signal_foreground(spyc_jar::proto::JarSignal::Interrupt);
         }
         host.set_wake(wake);
         host.fire_wake_now();
