@@ -264,18 +264,24 @@ release carrying `spyc-vt-sys` needed both fixed (#490):
   packaging"*). Bump the requirement whenever the crate's own version moves;
   cargo rejects a path crate whose version no longer satisfies it, so a missed
   bump fails the build rather than shipping.
-- **The crates are published first.** The `crates` job in `release.yml`
-  publishes `spyc-vt-sys`, then `spyc-jar`, then spyc. Each step checks
-  crates.io for that version first and skips it if it's there, so a re-run is
-  a no-op and a release that didn't move `spyc-vt-sys` republishes nothing
-  for it.
+- **The two crates go before spyc, and all three after the GitHub release.** A
+  version on crates.io can't be taken back, so a build that fails, or a Mac
+  runner that never comes, leaves nothing there. The `crates` job in
+  `release.yml` publishes `spyc-vt-sys`, then `spyc-jar`, then spyc. Each step
+  checks crates.io for that version first and skips it if it's there, so a
+  re-run is a no-op and a release that didn't move `spyc-vt-sys` republishes
+  nothing for it. Use "Re-run failed jobs": "Re-run all jobs" on a tag that
+  isn't the newest stable one sets Homebrew back to that version.
 
-By hand, the same order:
+By hand, the same order. crates.io takes no token while a crate requires
+trusted publishing, so first turn that off on each crate's settings page, and
+on again after:
 
 ```
-cargo publish -p spyc-vt-sys     # first
-cargo publish -p spyc-jar        # second
-cargo publish -p spyc            # then, once the registry has both
+age=CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow
+env $age cargo publish --locked -p spyc-vt-sys
+env $age cargo publish --locked -p spyc-jar
+env $age cargo publish --locked -p spyc
 ```
 
 `spyc-jar` is the jar that holds a pane's program (`crates/spyc-jar`). spyc's
@@ -306,20 +312,20 @@ both, an rc's as prereleases. `make release-tag` and the `crates` job refuse
 a tag the jar's version doesn't match, and
 `scripts/test_jar_version_lockstep.py` fails CI while the versions differ.
 
-**`spyc-jar` hasn't had its first publish yet.** It is due at the first tag
-that carries the jar, `v3.0.0-rc.1`: once that release PR has merged, and
-before the tag is pushed, run step 1 above from the merged commit
-(`cargo publish -p spyc-jar`, which publishes `3.0.0-rc.1`) and step 2. The
-`crates` job then finds that version on crates.io, skips it, and publishes
-spyc against it. Without the first publish the job fails at
-`cargo publish -p spyc-jar`.
+**`spyc-jar` had its first publish by hand** (2026-12-22): a placeholder,
+`3.0.0-rc.0`, with this repo's `release.yml` as its trusted publisher. So the
+`crates` job publishes it with every tag that carries the jar, from
+`v3.0.0-rc.1` on.
 
 **CI checks this on every PR.** `make package-check` (the `package` job) runs
 `cargo package --workspace`. That packages the three crates and builds each
 from its own tarball, spyc against the others' through cargo's temporary local
-registry, which is exactly what `cargo publish` will do at the tag. A file the
-build needs but the package leaves out (#426) fails there, and so does a
-dependency the registry can't resolve.
+registry. A file the build needs but the package leaves out (#426) fails there,
+and so does a dependency the registry can't resolve. It can't show one thing:
+that registry has no publish times, and `.cargo/config.toml` refuses a version
+less than a week old, which spyc's own jar is when spyc is published. So the
+`crates` job publishes with `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow`,
+and `scripts/test_jar_version_lockstep.py` runs that step to check it.
 
 The three package separately, which is what makes the vendored archives
 affordable: `spyc-vt-sys` measures **3.6 MiB** as a `.crate` (four
@@ -454,12 +460,14 @@ are the source of truth — Actions *call them* so local and CI never drift.
   GITHUB_TOKEN-created release does NOT fire their `on: release` triggers (GitHub
   blocks token events from cascading), so release.yml runs them via
   `gh workflow run` — the one event a GITHUB_TOKEN can trigger.
-- **Permissions:** `contents: write`, `id-token: write` (attestations),
-  `attestations: write`, `actions: write` (dispatch the channel bumps).
+- **Permissions:** `publish` has `contents: write`, `id-token: write`
+  (attestations) and `attestations: write`; `after-release` has
+  `contents: write` (old rcs) and `actions: write` (dispatch the channel
+  bumps); `crates` has `id-token: write`.
 - **As built (deviations from the sketch above):** the `macos`/`linux` build
   jobs run per-runner and call the platform Makefile targets directly (rather
   than `make dist` / `make dist-checksums`, which build *all* platforms on one
-  host); a final `publish` job downloads the artifacts, computes `SHA256SUMS`,
+  host); a `publish` job downloads the artifacts, computes `SHA256SUMS`,
   and creates the release with `gh release create` (no third-party publish
   action). Three platform tarballs ship, each
   holding `spyc` and `spyc-jar`, which the `.deb`s and the Homebrew formula

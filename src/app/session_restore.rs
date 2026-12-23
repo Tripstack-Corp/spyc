@@ -16,7 +16,7 @@ mod flash;
 pub(super) mod shell_tab;
 mod take;
 
-use shell_tab::{CopyOf, copy_of, unstarted_in_a_copy};
+use shell_tab::{CopyOf, copy_of, unstarted_for_its_prompt, unstarted_in_a_copy};
 
 impl App {
     /// Restore's spawn: [`Self::spawn_tab_for`], as the saved tab's
@@ -146,6 +146,14 @@ impl App {
         // copy's record, whichever path brings it back (#1848).
         let shell = shell_tab::login_shell();
         let here = shell.as_deref().unwrap_or_default();
+        // Held as the copy would start it, fresh, so `^a R` sends the prompt
+        // and continues no conversation.
+        if let Some(copy) = copy_of.filter(|copy| {
+            tab.copy_of.is_none() && copy.holds_for_its_prompt(tab, shell.as_deref())
+        }) {
+            let why = unstarted_for_its_prompt(&copy.host);
+            return self.open_unstarted_tab(tab, command, cwd, &copy.host, &why);
+        }
         let start = match (tab.copy_of.as_deref(), copy_of) {
             (Some(host), _) => Err(host),
             (None, Some(copy)) if copy.holds(tab, shell.as_deref()) => Err(copy.host.as_str()),
@@ -162,7 +170,10 @@ impl App {
         };
         let (command, start) = match start {
             Ok(start) => start,
-            Err(host) => return self.open_unstarted_tab(tab, cwd, host),
+            Err(host) => {
+                let why = unstarted_in_a_copy(host, tab.is_an_agents());
+                return self.open_unstarted_tab(tab, &tab.command, cwd, host, &why);
+            }
         };
         let home = (tab.effective_kind() == crate::state::sessions::AgentKind::Codex)
             .then_some(tab.codex_home.as_deref())
@@ -183,23 +194,25 @@ impl App {
         }
     }
 
-    /// A tab of a copy left unstarted (#1848): its stand-in says why and what
-    /// `^a R` does, and the tab ends `[not started]`. It keeps `tab`'s saved
-    /// command, codex home and agent hint, which a restart starts as they are,
-    /// and `host`, so a save records it held. Its Claude home is set by
+    /// A tab of a copy left unstarted (#1848): its stand-in says `why` and
+    /// what `^a R` does, and the tab ends `[not started]`. It keeps `command`,
+    /// `tab`'s saved one or, held for its prompt, its fresh start, and its
+    /// codex home and agent hint, which a restart starts as they are, and
+    /// `host`, so a save records it held. Its Claude home is set by
     /// [`Self::restore_tab`], as every restored tab's is.
     fn open_unstarted_tab(
         &mut self,
         tab: &crate::state::sessions::SavedTab,
+        command: &str,
         cwd: &std::path::Path,
         host: &str,
+        why: &str,
     ) -> bool {
         let size = Self::pane_spawn_size(
             self.effective_pane_pct(),
             self.state.active_project().config.layout.status_position,
         );
-        let why = unstarted_in_a_copy(host, tab.is_an_agents());
-        let stand_in = crate::pane::jar::ended(&why, crate::pane::jar::Lost::Unstarted, size);
+        let stand_in = crate::pane::jar::ended(why, crate::pane::jar::Lost::Unstarted, size);
         let pane = match super::Pane::standing_in(stand_in, false, size, self.make_pane_wake()) {
             Ok(pane) => pane,
             Err(e) => {
@@ -207,7 +220,7 @@ impl App {
                 return false;
             }
         };
-        let mut info = super::TabInfo::new(&tab.command, cwd);
+        let mut info = super::TabInfo::new(command, cwd);
         info.copy_of = Some(host.to_owned());
         info.built_by_spyc = tab.built_by_spyc;
         info.agent_hint = tab.agent_hint;
@@ -235,7 +248,8 @@ impl App {
     /// of a session another spyc has also
     /// leaves that spyc's agents alone: their
     /// conversations, tab ids and scope claims stay with it, and the copy's
-    /// agents start fresh. So does any tab that would resume into a
+    /// agents start fresh (one whose command gives it a prompt it holds:
+    /// [`CopyOf::holds_for_its_prompt`]). So does any tab that would resume into a
     /// conversation another running spyc is in, whichever file saved it
     /// ([`restore_plans`]): a copy leaves its file's pid behind, and restoring
     /// that file again would resume the conversations the copy runs. A copy,
@@ -246,20 +260,39 @@ impl App {
     /// take-over ask them off the loop, through [`Self::restore_session_judged`].
     pub fn restore_session(&mut self, manifest: &Manifest) -> Vec<Effect> {
         let judged = manifest.judge();
-        self.restore_session_judged(manifest, &judged)
+        self.restore_session_judged(manifest, &judged, &std::collections::HashSet::new())
     }
 
-    /// [`Self::restore_session`], with what `manifest`'s jars said.
+    /// [`Self::restore_session`], with what `manifest`'s jars said, and the
+    /// jars a picker found there before its pick asked again, `asked_first`
+    /// ([`flash::ended_since_asked`]).
     pub(super) fn restore_session_judged(
         &mut self,
         manifest: &Manifest,
         judged: &crate::state::sessions::Judged,
+        asked_first: &std::collections::HashSet<std::path::PathBuf>,
     ) -> Vec<Effect> {
+        // A test holds a restore here, its session read, while another spyc
+        // restores the same session (#1882).
+        crate::pause::at("restore.read");
+        // What the picker found there counts whatever the claim finds since
+        // (#2380): what running spycs have by then replaces the verdict's
+        // `held`, and a record saved last names the older one's jars too.
+        let found = asked_first | &judged.asked(manifest);
+        let claimed = match take::claimed(manifest, judged) {
+            Ok(claimed) => claimed,
+            Err(saved_last) => return self.restore_saved_since(*saved_last, found),
+        };
+        let judged = &claimed.judged;
         // A session saved elsewhere comes back as a copy, as a running one's
         // does: the other spyc's file and tab ids stay its own (#1848). So
         // does a session a handover gives to its own jar's spyc, which takes
-        // none of its jars (#2037).
+        // none of its jars (#2037), and one another spyc claimed first (#1882).
         let running = manifest.saved_elsewhere() || judged.taken.is_some();
+        // A jar gone since it was asked isn't kept, and the restore names its
+        // program as ended (#2380).
+        let (judged, ended) = flash::ended_since_asked(manifest, judged, &found);
+        let judged = &judged;
         // What a running spyc's session names and that spyc holds, which a
         // handover gave it before this session's spyc died, stays its own;
         // a jar that didn't answer is left alone, never taken as no one's or
@@ -311,6 +344,8 @@ impl App {
         self.restore_project(project, &saved_tabs, plans, copy_of.as_ref());
         let mut others = self.restore_other_projects(manifest, project, running, &held);
         others.held.extend(held_here);
+        others.taken_by.clone_from(&claimed.by);
+        others.ended = ended;
         let adopt = !running && others.unopened.is_empty() && judged.unanswered.is_empty();
         if adopt {
             // Read before any save rewrites the file (owner ruling 92).
@@ -340,7 +375,7 @@ impl App {
         }
         self.record_open_roots();
         // Saved before it says what it kept (#2340).
-        self.save_what_a_restore_kept();
+        self.save_and_settle_claim(claimed.claim, adopt);
         self.flash_restored(manifest, judged, &others);
         effects
     }
@@ -806,7 +841,8 @@ impl App {
 /// What restoring a manifest came to: the labels of the projects that didn't
 /// open, each config problem of those that did, and, in every project, the
 /// claim owners of the tabs that started fresh because another spyc's agent
-/// is in their conversations ([`TabPlans::held`]), one entry per tab.
+/// is in their conversations ([`TabPlans::held`]), one entry per tab; and
+/// the words naming the spyc that claimed the session first (#1882).
 #[derive(Default)]
 struct RestoreOutcome {
     unopened: Vec<String>,
@@ -815,6 +851,10 @@ struct RestoreOutcome {
     /// The version of the adopted file, when spyc 2.x restores it
     /// (`sessions::saved_for_2x`): this spyc's next save rewrites it.
     saved_for_2x: Option<u32>,
+    taken_by: Option<String>,
+    /// The tabs and tasks whose jars didn't answer when asked and have gone
+    /// since, as named ([`flash::ended_since_asked`]).
+    ended: Vec<String>,
 }
 
 /// A project [`App::restore_out_of_view`] opened: its id, what went wrong

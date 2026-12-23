@@ -194,7 +194,7 @@ impl Pane {
             .and_then(jar::Watch::told_to_end_at)
     }
 
-    /// A tab's stand-in pane, around `jar`'s stand-ins (`jar::starting`,
+    /// A tab's stand-in pane, around `jar`'s stand-ins (`jar::starting_watched`,
     /// `jar::unstarted`): `starting` while the tab's jar starts or is taken
     /// back.
     pub fn standing_in(

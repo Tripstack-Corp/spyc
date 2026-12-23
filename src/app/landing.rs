@@ -21,7 +21,8 @@ pub struct Landing<T> {
     /// returns first.
     held: Vec<T>,
     /// Values the workers [`Self::sender_awaited`] handed a sender have yet
-    /// to land: what a quit waits for (`App::end_starts_in_flight`).
+    /// to land: what a quit waits for (`App::end_starts_in_flight`,
+    /// `App::end_tasks_at_quit`).
     awaited: std::cell::Cell<usize>,
 }
 

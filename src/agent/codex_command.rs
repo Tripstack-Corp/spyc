@@ -1,5 +1,8 @@
 //! Token-aware reconstruction of interactive Codex commands. Raw shell words
 //! preserve quoting and expansions; unsupported syntax is never reinterpreted.
+//!
+//! The same words tell whether any agent's command gives it a prompt
+//! ([`gives_a_prompt`]), each profile naming its own options.
 
 use anyhow::{Result, bail};
 
@@ -244,6 +247,69 @@ fn parse(command: &str, strict: bool) -> Result<Invocation> {
         operation,
         selector,
     })
+}
+
+/// How an agent reads an option it knows, for [`gives_a_prompt`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Takes {
+    /// A value, the next word unless it is attached (`--model=x`, `-mx`).
+    Value,
+    /// A conversation, as [`Self::Value`], but one holding a blank may be a
+    /// prompt instead (`--resume 'fix it'`).
+    Conversation,
+    /// Every word up to the next that starts with `-` (`--add-dir a b`), or
+    /// the one attached to it.
+    Values,
+    /// Whatever follows, the command does a job a second start would do
+    /// again: the agent answers one prompt and exits (`-p`), or it starts a
+    /// cloud session (`--cloud`).
+    OneShot,
+}
+
+/// Whether `command`, an agent's command line, gives the agent a prompt or
+/// runs it once, or has a word spyc can't tell from a prompt: a word that is
+/// no option or an option's value, any word after `--`, a one-shot option,
+/// or a line these words can't read. `option` names the agent's options
+/// that take values or run it once; any other takes nothing, so a bare
+/// word after it counts. Leading assignments and the program are skipped.
+pub fn gives_a_prompt(command: &str, option: fn(&str) -> Option<Takes>) -> bool {
+    let Ok(tokens) = words(command) else {
+        return true;
+    };
+    let program = tokens
+        .iter()
+        .take_while(|w| crate::shell::assignments::is_assignment(w.raw))
+        .count();
+    let mut rest = tokens.iter().skip(program + 1).peekable();
+    while let Some(word) = rest.next() {
+        let value = word.value.as_str();
+        if value == "--" {
+            return rest.next().is_some();
+        }
+        if !value.starts_with('-') || value == "-" {
+            return true;
+        }
+        let (name, attached) = option_parts(value);
+        match option(name) {
+            Some(Takes::OneShot) => return true,
+            // A value that reads as an option is read as one.
+            Some(Takes::Value) if !attached => {
+                rest.next_if(|next| !next.value.starts_with('-'));
+            }
+            Some(Takes::Conversation) if !attached => {
+                let taken = rest.next_if(|next| !next.value.starts_with('-'));
+                if taken.is_some_and(|word| word.value.contains(char::is_whitespace)) {
+                    return true;
+                }
+            }
+            // The word after an attached value is none of the option's.
+            Some(Takes::Values) if !attached => {
+                while rest.next_if(|next| !next.value.starts_with('-')).is_some() {}
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// A saved baseline retains every general option, including its raw quoting.
