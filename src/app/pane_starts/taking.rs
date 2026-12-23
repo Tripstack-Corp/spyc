@@ -101,14 +101,23 @@ impl Taking {
     }
 
     /// Whether this takes a jar back rather than start a program: a retake,
-    /// or a restored tab whose saved jar is still there.
-    pub(super) fn takes_back(&self) -> bool {
+    /// or a restored tab whose saved jar is still there, or whose own is,
+    /// `tab`'s in `place` (this user's when `None`), for a save taken as that
+    /// jar started (#2586).
+    pub(super) fn takes_back(&self, tab: &str, place: Option<&jar::Place>) -> bool {
         match self {
             Self::Start {
                 restoring: Some(saved),
                 replacing: None,
                 ..
-            } => jar::held(saved.jar_socket.as_deref(), saved.jar_process).is_some(),
+            } => {
+                let own = place.map_or_else(
+                    || jar::place::this_users_socket(tab),
+                    |place| place.socket(tab),
+                );
+                jar::held(saved.jar_socket.as_deref(), saved.jar_process).is_some()
+                    || jar::caught_starting(saved, &own)
+            }
             Self::Start { .. } | Self::Native(..) => false,
             Self::Retake(..) => true,
         }

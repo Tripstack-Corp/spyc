@@ -151,7 +151,7 @@ pub use link::{EXIT_UNKNOWN, Lost};
 pub use place::Place;
 use session::LINK_WAIT;
 pub use snapshots::{SnapshotSink, Snapshotter};
-pub use spec::{Spec, spec_for};
+pub use spec::{Spec, caught_starting, spec_for};
 pub use take::{
     ASK_AGAIN_EVERY, ASK_AGAIN_FOR, HANDED_INSTANCE, NoJarToTake, NoToken, OtherSpyc, Owned,
     OwnedElsewhere, held_says, instance_to_hand, may_answer_later, owned, owned_elsewhere_now,

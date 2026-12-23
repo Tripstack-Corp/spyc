@@ -1,7 +1,7 @@
 //! A pane's jar, asked for: [`Spec`], which a start's worker builds with
 //! [`spec_for`].
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::{JarProcess, Place, Watch, held};
@@ -79,6 +79,15 @@ pub struct Spec {
     pub info: spyc_jar::cli::Info,
 }
 
+/// Whether `saved` was taken as its tab's jar started, and the jar at `own`,
+/// the socket of the tab's own name, may still hold the program: such a save
+/// names the jar that start replaced, or none (#1869).
+pub fn caught_starting(saved: &crate::state::sessions::SavedTab, own: &Path) -> bool {
+    use crate::state::sessions::SavedProgramState as State;
+    matches!(saved.program_state, State::Starting | State::StartingTold)
+        && held(Some(own), None).is_some()
+}
+
 impl Spec {
     /// This spec for a restored tab: its jar is at the socket `saved` names,
     /// or else at its own name's, and is the process it names. A save taken
@@ -86,11 +95,8 @@ impl Spec {
     /// the tab's name's socket, is taken back first while it runs (#1869).
     #[must_use]
     pub fn restoring(mut self, saved: &crate::state::sessions::SavedTab) -> Self {
-        use crate::state::sessions::SavedProgramState as State;
         let own = self.place.socket(&self.name);
-        if matches!(saved.program_state, State::Starting | State::StartingTold)
-            && held(Some(&own), None).is_some()
-        {
+        if caught_starting(saved, &own) {
             self.adopt = Some(own);
             return self;
         }
