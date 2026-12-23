@@ -247,6 +247,63 @@ fn a_capture_ends(end: End) {
     });
 }
 
+/// #2480: a capture whose jar ended spyc's lease, its program then killed, is
+/// taken back showing its end. Only a session's restore starts such a program
+/// again.
+#[test]
+fn a_killed_capture_whose_jar_ended_its_lease_isnt_started_again() {
+    let dir = short_dir();
+    let _program = EndIfOutlived(dir.path());
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let starts = dir.path().join("starts");
+        app.start_capture(
+            &format!(
+                "echo start >> '{}'; {}",
+                starts.display(),
+                End::Lost.program(dir.path())
+            ),
+            "x",
+            "x",
+        );
+        land(&mut app);
+        eventually("its program started", || noted(dir.path()).is_some());
+        let capture = app.runtime.pending_capture.as_ref().unwrap();
+        let socket = capture.host.jar_socket().unwrap().to_path_buf();
+        // The loop doesn't look at the capture until the drain below, so its
+        // jar has the exit before the take-back asks.
+        capture.host.sever_jar();
+        rustix::process::kill_process(
+            rustix::process::Pid::from_raw(noted(dir.path()).unwrap()).unwrap(),
+            rustix::process::Signal::KILL,
+        )
+        .unwrap();
+        eventually("its jar keeps its program's exit", || {
+            jar_says(&socket, "exit").as_deref() == Some("signal 9")
+        });
+        eventually("the capture is being taken back", || {
+            app.drain_pending_capture();
+            app.runtime
+                .pending_capture
+                .as_ref()
+                .is_some_and(|c| c.jar_start.is_some())
+        });
+        land(&mut app);
+        eventually("the capture finished", || {
+            app.drain_pending_capture();
+            app.runtime.pending_capture.is_none()
+        });
+        let (title, eof) = pager_title_and_last(&app);
+        assert_reads(End::Signal, "the capture's title", &title);
+        assert_reads(End::Signal, "the capture's EOF line", &eof);
+        assert_eq!(
+            std::fs::read_to_string(&starts).unwrap(),
+            "start\n",
+            "its program was started again"
+        );
+    });
+}
+
 /// The task's tag on the divider, drawn under a pane tab: its glyph and its
 /// colour.
 fn task_tag(app: &mut App, dir: &Path, id: u32) -> (String, Option<ratatui::style::Color>) {

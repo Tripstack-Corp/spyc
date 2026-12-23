@@ -167,27 +167,27 @@ mod tests {
         (quit, jar.join().unwrap())
     }
 
-    /// The tab closes once the ended jar was told its exit was read, that jar
-    /// still there, its lock held: the take-back waits for the jar and starts
-    /// nothing for a tab that has gone.
-    #[test]
-    fn a_tab_closed_while_its_ended_jar_goes_starts_nothing() {
-        use crate::pane::jar::client_rule_tests::HeldLock;
-        let dir = crate::pane::jar::test_dir::TestDir::new("jqe");
+    /// A restore's take-back of a jar whose program a signal ended, up to
+    /// its exit being read: the tab's stand-in and the take-back, its jar's
+    /// lock held until what's returned with them is dropped.
+    fn restore_of_an_ended_jar(
+        dir: &Path,
+    ) -> (
+        crate::pane::jar::Jarred,
+        std::thread::JoinHandle<anyhow::Result<bool>>,
+        crate::pane::jar::client_rule_tests::HeldLock,
+    ) {
         let place = crate::pane::jar::Place {
             binary: "/nonexistent".into(),
-            dirs: vec![
-                dir.path().join("spyc"),
-                dir.path().join("spyc").join("jars"),
-            ],
-            tokens: dir.path().join("tokens"),
+            dirs: vec![dir.join("spyc"), dir.join("spyc").join("jars")],
+            tokens: dir.join("tokens"),
             hold: crate::pane::jar::place::HOLD,
             repaint_hold: Duration::from_secs(2),
         };
         place.prepare().unwrap();
         let socket = place.socket("jqe");
         crate::pane::jar::tokens::save(&place, &socket, b"t").unwrap();
-        let _lock = HeldLock::of(&socket);
+        let lock = crate::pane::jar::client_rule_tests::HeldLock::of(&socket);
         let jar = jar(&socket, 0, &["signal 15"]);
         let (tab, watch) = crate::pane::jar::starting_watched("", Some(&socket), (24, 80));
         let spec = crate::pane::jar::spec_for(Some(place), "jqe", None)
@@ -199,12 +199,44 @@ mod tests {
                 .map(|back| back.jarred().is_some())
         });
         assert_eq!(jar.join().unwrap(), (1, true), "premise: its exit was read");
+        (tab, back, lock)
+    }
+
+    /// The tab closes once the ended jar was told its exit was read, that jar
+    /// still there, its lock held: the take-back waits for the jar and starts
+    /// nothing for a tab that has gone.
+    #[test]
+    fn a_tab_closed_while_its_ended_jar_goes_starts_nothing() {
+        let dir = crate::pane::jar::test_dir::TestDir::new("jqe");
+        let (tab, back, _lock) = restore_of_an_ended_jar(dir.path());
         drop(tab);
         let back = back.join().unwrap();
         assert!(
             back.as_ref()
                 .is_err_and(|e| e.to_string().contains("the tab closed")),
             "a program would start for a closed tab, its last jar still there: {back:?}"
+        );
+    }
+
+    /// While the jar goes, the tab says a signal ended its program. It never
+    /// says a quit did: a program killed after a crash is started again too.
+    #[test]
+    fn a_tab_whose_jar_ends_says_a_signal_ended_its_program() {
+        use std::io::Read as _;
+        let dir = crate::pane::jar::test_dir::TestDir::new("jqs");
+        let (tab, back, lock) = restore_of_an_ended_jar(dir.path());
+        let mut screen = tab.master.try_clone_reader().unwrap();
+        drop(lock);
+        assert!(!back.join().unwrap().unwrap(), "premise: the jar has gone");
+        drop(tab);
+        let mut said = String::new();
+        let _ = screen.read_to_string(&mut said);
+        assert!(
+            said.contains(
+                "Its program was ended by a signal before this restore; starting it again once \
+                 its jar has gone."
+            ),
+            "the tab said {said:?}"
         );
     }
 

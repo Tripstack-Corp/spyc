@@ -171,6 +171,8 @@ fn a_jar_no_spyc_owns_is_offered_and_restored_as_its_tab() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let (program, socket) = left_by_a_crash(dir.path());
+        let id = jar_says(&socket, "pane_id").filter(|id| !id.is_empty());
+        let id = id.expect("premise: the jar names its pane");
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
         look(&mut app);
         assert!(offering(&app), "spyc offers the jar back");
@@ -186,6 +188,11 @@ fn a_jar_no_spyc_owns_is_offered_and_restored_as_its_tab() {
             tabs(&mut app).active().process_id(),
             u32::try_from(program).ok(),
             "the same program"
+        );
+        assert_eq!(
+            tabs(&mut app).active_info().id,
+            id,
+            "the tab has another pane id than its program was given"
         );
         assert!(!app.settle_orphan_jars(), "the look is made once");
         end(&mut app);
