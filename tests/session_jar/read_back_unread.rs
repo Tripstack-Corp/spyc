@@ -54,10 +54,7 @@ fn the_save_is_pending(dirs: &Dirs) {
 fn a_save_before_the_read_comes_to_it_is_pending(name: &str, how: Save) {
     let dirs = Dirs::new();
     let (mut spyc, held) = saved_early(&dirs, name, how);
-    assert!(
-        says_or_ends(&mut spyc, b":q\r", LATER),
-        ":q asked nothing"
-    );
+    assert!(says_or_ends(&mut spyc, b":q\r", LATER), ":q asked nothing");
     spyc.type_keys(b"n");
     open_again(&dirs, held);
     the_save_is_pending(&dirs);

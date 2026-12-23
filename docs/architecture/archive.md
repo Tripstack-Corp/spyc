@@ -124,13 +124,20 @@ step leaves each copy named by one of them. The worker and the loop share the
 held copies behind a lock (`ReadBack`): a question asked before the worker has
 moved them moves them itself, and what an ending spyc takes, the worker leaves
 alone. **The new tree can be saved to as well**, before any mount or journal
-knows of it. The files the read puts there are listed beside it
-(`<pid>-<hash>.reading`), each with its size and time, until the mount has
-landed and its own list is written. A file with others is a save: a question
-counts it, a read that fails and an ending spyc hold it with the late edits,
-and the next start keeps it from a killed spyc's tree. A late edit doesn't go
-over such a save of the same member: the save is pending, and the late edit
-moves to a kept folder. **A read-only mount refuses an edit when it is made**, with its
+knows of it, and over a member the read hasn't come to. So the read puts nothing
+over a file: a compressed tar's members are extracted to a folder beside the
+tree (`<pid>-<hash>.new-N`), and until that takes the tree's place, in one
+rename, every file in the tree is a save. Those are held with the late edits
+just before it does (`ReadBack::fill`), each named by the member it was a copy of
+before the write, and the one comparison with the archive judges them all. The
+tree is looked at twice, there and once it is out of its path, so that a save made
+as it goes is held too; the old tree goes the same way. The extracted files are
+listed beside the tree before they are in it (`<pid>-<hash>.reading`), each with
+its size and time, until the mount has landed and its own list is written. A
+file that isn't as the list has it is a save: a question counts it, a read that
+fails and an ending spyc hold it with the late edits, and the next start keeps
+it from a killed spyc's tree. A late edit doesn't go over a later save of the
+same member: the save is pending, and the late edit moves to a kept folder. **A read-only mount refuses an edit when it is made**, with its
 capability's reason: at the key through
 `AppState::mount_refusal`, which the entry menu filters on, and at the effect
 screen, which every change the journal records passes through. An edit saved

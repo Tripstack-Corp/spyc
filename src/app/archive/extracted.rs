@@ -1,14 +1,14 @@
-//! What spyc has put in an archive's staging tree as it reads the archive again
-//! after a write: each file, with its size and time as spyc left it. A file
-//! with others since was saved by another program (#2562). A compressed tar's
-//! read puts every member there, which takes seconds for a large one; any
-//! other's puts back only the copies the write carried, so there a file spyc
-//! didn't put is another program's too.
+//! The staging tree of an archive that is read again after a write. While it is
+//! read spyc puts nothing in the tree: a compressed tar's members are extracted
+//! beside it, and take its place once what another program saved there is held
+//! ([`super::held::ReadBack::fill`]). So until then each file in the tree is a
+//! save, and afterwards one that isn't as spyc left it, by its size and time
+//! (#2562).
 //!
 //! Until the loop has the mount, no journal has such a save and no list of
-//! unwritten changes. So the files are listed beside the tree as they are put
-//! there ([`READING`]), and the sweep of the next spyc to start keeps what a
-//! killed one's tree has besides them ([`super::held::keep_saved`]).
+//! unwritten changes. So the files spyc puts in the tree are listed beside it
+//! before they are there ([`READING`]), and the sweep of the next spyc to start
+//! keeps what a killed one's tree has besides them ([`super::held::keep_saved`]).
 
 use std::collections::HashMap;
 use std::io::Write as _;
@@ -32,8 +32,6 @@ pub(super) struct Tree {
     pub root: PathBuf,
     /// The archive's path.
     pub archive: PathBuf,
-    /// Whether the read extracts every member.
-    streamed: bool,
     files: Extracted,
     /// Its list, unless that can't be written: only a killed spyc's saves are
     /// lost without it.
@@ -44,7 +42,6 @@ pub(super) struct Tree {
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Head {
     archive: PathBuf,
-    streamed: bool,
 }
 
 /// A line of the list: a file.
@@ -57,25 +54,27 @@ struct Line {
 
 impl Tree {
     /// The tree at `root`, empty, and its list.
-    pub fn start(root: PathBuf, archive: PathBuf, streamed: bool) -> Self {
+    pub fn start(root: PathBuf, archive: PathBuf) -> Self {
         let list = private::open_file(&beside(&root, READING), rustix::fs::OFlags::TRUNC);
         let mut tree = Self {
             root,
             archive: archive.clone(),
-            streamed,
             files: Extracted::new(),
             list: list.ok(),
         };
-        tree.add_line(&Head { archive, streamed });
+        tree.add_line(&Head { archive });
         tree
     }
 
     /// The tree the list at `list` is of, left by a spyc that has gone. A line
-    /// it was killed in the middle of is of a file it hadn't finished with.
-    pub fn left(root: PathBuf, list: &Path) -> Option<Self> {
-        let text = private::read(list).ok()?;
+    /// that can't be read, as one it was killed in the middle of, names no file,
+    /// and what no line names is a save.
+    pub fn left(root: PathBuf, list: &Path) -> Self {
+        let text = private::read(list).unwrap_or_default();
         let mut lines = text.split(|b| *b == b'\n');
-        let head: Head = serde_json::from_slice(lines.next()?).ok()?;
+        let head = lines.next().unwrap_or_default();
+        let archive = serde_json::from_slice(head)
+            .map_or_else(|_| PathBuf::from("an archive"), |Head { archive }| archive);
         let files = lines
             .filter_map(|line| serde_json::from_slice::<Line>(line).ok())
             .map(|Line { rel, size, mtime }| {
@@ -90,16 +89,15 @@ impl Tree {
                 )
             })
             .collect();
-        Some(Self {
+        Self {
             root,
-            archive: head.archive,
-            streamed: head.streamed,
+            archive,
             files,
             list: None,
-        })
+        }
     }
 
-    /// spyc put the file `rel` in the tree, and left it as `stat` has it.
+    /// spyc puts the file `rel` in the tree, as `stat` has it.
     pub fn put(&mut self, rel: &Path, stat: StagedStat) {
         self.add_line(&Line {
             rel: rel.to_path_buf(),
@@ -120,19 +118,18 @@ impl Tree {
 
     /// The files another program has saved in it.
     pub fn saved(&self) -> Vec<PathBuf> {
-        let since = |(rel, put): &(&PathBuf, &StagedStat)| saved_since(&self.root.join(rel), put);
-        let mut saved: Vec<PathBuf> = (self.files.iter().filter(since))
-            .map(|(rel, _)| rel.clone())
-            .collect();
-        if !self.streamed {
-            let there = files_under(&self.root).into_iter();
-            // A link put back isn't recorded.
-            let file =
-                |rel: &PathBuf| private::look(&self.root.join(rel)).is_ok_and(|at| at.is_file());
-            saved.extend(there.filter(|rel| !self.files.contains_key(rel) && file(rel)));
-        }
-        saved.sort();
-        saved
+        self.saved_in(&self.root)
+    }
+
+    /// The same with the tree moved to `at`. A link spyc put there isn't
+    /// recorded, and none is a save.
+    pub fn saved_in(&self, at: &Path) -> Vec<PathBuf> {
+        let mut found = files_under(at);
+        found.retain(|rel| match self.files.get(rel) {
+            Some(put) => saved_since(&at.join(rel), put),
+            None => private::look(&at.join(rel)).is_ok_and(|at| at.is_file()),
+        });
+        found
     }
 
     /// The loop has the mount, or what was saved in the tree is held aside.
@@ -180,38 +177,33 @@ mod tests {
         }
     }
 
-    /// A tree with a file as spyc put it, one saved since at the same length,
-    /// and one it hasn't put there; as its list, cut short in a line, gives it.
-    fn left(streamed: bool) -> Vec<PathBuf> {
+    /// A file as spyc put it, one saved since at the same length, and one spyc
+    /// hasn't put there; as the tree has it, and as its list, cut short in a
+    /// line, gives it.
+    #[test]
+    fn a_file_spyc_didnt_leave_so_is_a_save_by_the_tree_and_by_its_list() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("1-tree");
         std::fs::create_dir(&root).unwrap();
         let (then, now) = (SystemTime::UNIX_EPOCH, SystemTime::now());
-        let mut tree = Tree::start(root.clone(), "/p/pkg.tar.gz".into(), streamed);
+        let mut tree = Tree::start(root.clone(), "/p/pkg.tar.gz".into());
         for rel in ["own.txt", "saved.txt"] {
             tree.put(Path::new(rel), save(&root, rel, "put\n", then));
         }
         save(&root, "saved.txt", "new\n", now);
-        save(&root, "half", "of its", now);
-        let live = tree.saved();
+        save(&root, "early.txt", "not put yet\n", now);
+        let saves = [Path::new("early.txt"), Path::new("saved.txt")];
+        assert_eq!(tree.saved(), saves);
         let list = beside(&root, READING);
         let mut cut = std::fs::read(&list).unwrap();
-        cut.extend_from_slice(b"{\"rel\":\"half\",\"si");
+        cut.extend_from_slice(b"{\"rel\":\"early.txt\",\"si");
         std::fs::write(&list, cut).unwrap();
-        let tree = Tree::left(root, &list).unwrap();
+        let tree = Tree::left(root.clone(), &list);
         assert_eq!(tree.archive, Path::new("/p/pkg.tar.gz"));
-        assert_eq!(tree.saved(), live, "the list says other than the spyc");
-        live
-    }
-
-    /// `half` is the member the read was in the middle of.
-    #[test]
-    fn what_a_read_of_every_member_was_writing_isnt_a_save() {
-        assert_eq!(left(true), [Path::new("saved.txt")]);
-    }
-
-    #[test]
-    fn a_file_that_a_read_of_no_member_finds_is_a_save() {
-        assert_eq!(left(false), [Path::new("half"), Path::new("saved.txt")]);
+        assert_eq!(tree.saved(), saves, "its list says otherwise");
+        // Nothing says what is spyc's own.
+        std::fs::write(&list, "{\"arch").unwrap();
+        let all = ["early.txt", "own.txt", "saved.txt"].map(Path::new);
+        assert_eq!(Tree::left(root, &list).saved(), all, "a save is lost");
     }
 }

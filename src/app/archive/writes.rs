@@ -14,9 +14,11 @@
 //! ([`App::restore_late_edits`]). A copy's size and time never decide that it
 //! was written.
 //!
-//! A copy saved in the new tree, while the archive is read, is told by them: it
-//! isn't as spyc extracted it ([`super::extracted`]). It is pending once the
-//! mount lands, and an edit held from before the read doesn't go over it.
+//! A copy saved in the new tree while the archive is read is held like those,
+//! before the extracted members are put there ([`ReadBack::fill`]). One saved
+//! once they are is told by its size and time: it isn't as spyc extracted it
+//! ([`super::extracted`]). It is pending once the mount lands, and an edit held
+//! from before doesn't go over it.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -148,7 +150,9 @@ impl App {
         let (earlier, back): (Vec<_>, Vec<_>) =
             copies.filter(differs).partition(|(copy, _, to)| {
                 let put = mount.staged.get(&copy.inner);
-                put.is_some_and(|put| saved_since(to, put)) || !placed.insert(copy.inner.clone())
+                copy.earlier
+                    || put.is_some_and(|put| saved_since(to, put))
+                    || !placed.insert(copy.inner.clone())
             });
         let changes = back.iter().map(|(copy, member, _)| {
             let inner = copy.inner.clone();
