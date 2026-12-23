@@ -162,14 +162,17 @@ fn a_tab_a_running_spyc_runs_no_more_comes_back() {
 /// its first project and left the other, whose directory has gone. Its tabs
 /// are one with no jar, one whose jar has gone, one that a running spyc's
 /// session names too, and, in the project left, `left`; the restoring spyc
-/// can't save its own session when `unsaved`.
-fn labels_left_in_the_record(unsaved: bool) -> Vec<String> {
+/// can't save its own session when `unsaved`, and runs its tabs in jars only
+/// with `jars`.
+fn labels_left_in_the_record(unsaved: bool, jars: bool) -> Vec<String> {
     let mut left = Vec::new();
     in_a_home(|dir| {
         let jarred = |name: &str| {
             let socket = dir.join(format!("{name}.sock"));
             crate::state::sessions::SavedTab {
                 label: name.into(),
+                // Its end was seen, so it starts again with jars off too.
+                program_state: crate::state::sessions::SavedProgramState::Ended,
                 ..elsewhere::tab("cat", crate_root(), &format!("{name}-pane"), &socket)
             }
         };
@@ -184,7 +187,12 @@ fn labels_left_in_the_record(unsaved: bool) -> Vec<String> {
             let tab = serde_json::to_value(jarred("left")).expect("JSON");
             json["projects"][1]["tabs"] = serde_json::json!([tab]);
         });
-        let holder = elsewhere::save_here(2, "HOLDER", crate_root(), vec![jarred("theirs")]);
+        // The running spyc's own program there hasn't ended, so the jar is its.
+        let theirs = crate::state::sessions::SavedTab {
+            program_state: crate::state::sessions::SavedProgramState::Running,
+            ..jarred("theirs")
+        };
+        let holder = elsewhere::save_here(2, "HOLDER", crate_root(), vec![theirs]);
         let live = std::os::unix::process::parent_id();
         edit_json(&holder, |json| {
             json["pid"] = live.into();
@@ -201,9 +209,13 @@ fn labels_left_in_the_record(unsaved: bool) -> Vec<String> {
         let before = record(1).expect("premise: `-r` reads the session");
         let mut app = App::test_app(dir.to_path_buf());
         app.state.session_id = Some(COPY);
+        app.state.active_project_mut().config.pane.jars = jars;
         let _ = app.restore_session(&before);
         assert!(restored(&app), "premise: the session was restored");
-        assert_eq!(record(COPY).is_none(), unsaved, "premise: the copy's save");
+        let copy = record(COPY);
+        assert_eq!(copy.is_none(), unsaved, "premise: the copy's save");
+        let named = copy.iter().any(|m| m.jar_sockets().next().is_some());
+        assert_eq!(named, jars && !unsaved, "premise: its jars: {copy:?}");
         let after = record(1).expect("the session is still saved");
         assert_eq!(
             crate::state::sessions::claim::generation(&after),
@@ -229,7 +241,17 @@ fn edit_json(path: &std::path::Path, change: impl FnOnce(&mut serde_json::Value)
 /// stays: a later restore can't tell that a spyc has it.
 #[test]
 fn a_part_restore_takes_its_tabs_out_of_the_record() {
-    assert_eq!(labels_left_in_the_record(false), ["unjarred", "left"]);
+    assert_eq!(labels_left_in_the_record(false, true), ["unjarred", "left"]);
+}
+
+/// A tab whose jar had gone, started again with no jar (`[pane] jars =
+/// false`), is the restoring spyc's as well: its id says so.
+#[test]
+fn a_part_restore_without_jars_takes_its_tabs_out_of_the_record_too() {
+    assert_eq!(
+        labels_left_in_the_record(false, false),
+        ["unjarred", "left"]
+    );
 }
 
 /// Until the restoring spyc's own session is saved, the record is the only
@@ -237,5 +259,5 @@ fn a_part_restore_takes_its_tabs_out_of_the_record() {
 #[test]
 fn a_part_restore_whose_own_save_failed_leaves_the_record_whole() {
     let all = ["unjarred", "mine", "theirs", "left"];
-    assert_eq!(labels_left_in_the_record(true), all);
+    assert_eq!(labels_left_in_the_record(true, true), all);
 }

@@ -405,3 +405,40 @@ fn is_this_spyc(who: &claim::Claimant) -> bool {
     let me = claim::Claimant::this_spyc();
     who.pid == me.pid && who.process_started == me.process_started
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A spyc that knows no claims may save the session again while a restore
+    /// of what it was holds the claim: that save is left as it is (#2481).
+    #[test]
+    fn a_record_saved_again_since_it_was_read_isnt_written() {
+        let dir = tempfile::tempdir().expect("a directory for the state");
+        let tab = |label: &str| -> SavedTab {
+            serde_json::from_value(serde_json::json!({
+                "command": "sh", "label": label, "cwd": "/",
+                "jar_socket": dir.path().join(label)
+            }))
+            .expect("fixture")
+        };
+        let session = |labels: &[&str]| {
+            let tabs = labels.iter().copied().map(tab).collect();
+            Manifest::one_project(1, 1, "SAGE", dir.path(), tabs)
+        };
+        let read = session(&["taken", "left"]);
+        crate::state::with_state_root(&dir.path().join("state"), || {
+            let taken = std::iter::once(dir.path().join("taken")).collect();
+            let kept_after = |now: &Manifest| -> Vec<String> {
+                crate::state::sessions::save_session(now).expect("save the session");
+                App::test_app(dir.path().to_path_buf()).leave_the_rest_of(&read, &taken);
+                let kept = crate::state::sessions::load_manifests();
+                let tabs = kept.iter().flat_map(|m| &m.projects).flat_map(|p| &p.tabs);
+                tabs.map(|t| t.label.clone()).collect()
+            };
+            assert_eq!(kept_after(&read), ["left"], "premise: the one read is");
+            let since = ["taken", "left", "new"];
+            assert_eq!(kept_after(&session(&since)), since);
+        });
+    }
+}
