@@ -852,6 +852,7 @@ mod tests {
         f.owe_replies(Owed::before_da1(4, 4));
         assert_eq!(f.sift(esc(), false), Vec::<Event>::new());
         assert_eq!(f.hold_for(), Some(DA1_WAIT));
+        assert!(DA1_WAIT * 5 < LATE_WAIT, "Esc is dead for seconds");
         assert_eq!(f.quiet(), vec![esc()]);
         // It was a user's: the next isn't held. Its rest later still is
         // dropped.

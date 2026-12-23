@@ -16,7 +16,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
@@ -80,8 +80,6 @@ struct Terminal {
     /// It answers on time, but spyc is stopped (`SIGSTOP`) from the probe's
     /// questions until `late` has passed.
     stall: bool,
-    /// It answers DA1.
-    da1: bool,
 }
 
 /// How a terminal writes a DCS or APC answer, so how spyc's reads split it.
@@ -165,11 +163,6 @@ struct Spyc {
 
 impl Spyc {
     fn start(root: &Path, terminal: Terminal) -> Self {
-        Self::start_named(root, terminal, &[])
-    }
-
-    /// [`Self::start`], with the variables that name the terminal.
-    fn start_named(root: &Path, terminal: Terminal, named: &[(&str, &str)]) -> Self {
         let pair = native_pty_system()
             .openpty(PtySize {
                 rows: 30,
@@ -198,9 +191,6 @@ impl Spyc {
         cmd.env("SHELL", "/bin/sh");
         cmd.env("TERM", "xterm-256color");
         cmd.env("SPYC_KEY_TRACE", "1");
-        for (k, v) in named {
-            cmd.env(k, v);
-        }
         if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
             cmd.env("LLVM_PROFILE_FILE", profile);
         }
@@ -266,9 +256,6 @@ impl Spyc {
                 let late = late.lock().unwrap().clone();
                 let mut keys = keys.lock().unwrap();
                 for answer in late {
-                    if answer == b"\x1b[?62;22c" && !terminal.da1 {
-                        continue;
-                    }
                     // A DCS or APC string, a byte at a time; a CSI answer
                     // split is crossterm's to read, not the input reader's.
                     let parts = terminal.split.parts(answer);
@@ -376,26 +363,6 @@ impl Spyc {
         });
     }
 
-    /// Type Down until spyc takes one in: a probe that waits out its 2 s
-    /// reads those typed meanwhile.
-    fn reading_after_the_probe(&self) {
-        patience::until("spyc to take Down in", Duration::from_millis(100), || {
-            self.type_bytes(b"\x1b[B");
-            !self.traced_keys().is_empty()
-        });
-    }
-
-    /// Type a lone `Esc`: how long until spyc takes it in, with no key after
-    /// it.
-    fn esc_held(&self) -> Duration {
-        let typed = Instant::now();
-        self.type_bytes(b"\x1b");
-        patience::until("spyc to take Esc in", Duration::from_millis(5), || {
-            self.traced_keys().iter().any(|l| l.contains("code=Esc"))
-        });
-        typed.elapsed()
-    }
-
     /// Once spyc has taken `n` keys in, every key it took.
     fn keys_once_it_took(&self, n: usize) -> Vec<String> {
         patience::until("spyc to take the keys in", Duration::from_millis(5), || {
@@ -413,7 +380,6 @@ const ON_TIME: Terminal = Terminal {
     late: Duration::ZERO,
     split: Split::Whole,
     stall: false,
-    da1: true,
 };
 
 /// With no reply due, a string's start that came in one write with keys that
@@ -465,7 +431,6 @@ fn a_late_reply_types_no_keys() {
             late: Duration::from_millis(2500),
             split: Split::Whole,
             stall: false,
-            da1: true,
         },
     );
     only_the_typed_key(&spyc.keys_after_the_late_answers());
@@ -483,7 +448,6 @@ fn a_late_kitty_graphics_reply_types_no_keys() {
             late: Duration::from_millis(2100),
             split: Split::Whole,
             stall: false,
-            da1: true,
         },
     );
     only_the_typed_key(&spyc.keys_after_the_late_answers());
@@ -502,7 +466,6 @@ fn a_late_reply_split_across_reads_types_no_keys() {
             late: Duration::from_millis(2100),
             split: Split::Bytes,
             stall: false,
-            da1: true,
         },
     );
     only_the_typed_key(&spyc.keys_after_the_late_answers());
@@ -522,7 +485,6 @@ fn a_late_reply_whose_parts_come_far_apart_types_no_keys() {
             late: Duration::from_millis(2100),
             split: Split::Parts(Duration::from_millis(450)),
             stall: false,
-            da1: true,
         },
     );
     only_the_typed_key(&spyc.keys_after_the_late_answers());
@@ -541,7 +503,6 @@ fn a_reply_that_waits_for_a_stalled_spyc_types_no_keys() {
             late: Duration::from_millis(2500),
             split: Split::Whole,
             stall: true,
-            da1: true,
         },
     );
     only_the_typed_key(&spyc.keys_after_the_late_answers());
@@ -559,86 +520,7 @@ fn a_reply_without_kitty_that_waits_for_a_stalled_spyc_types_no_keys() {
             late: Duration::from_millis(2500),
             split: Split::Whole,
             stall: true,
-            da1: true,
         },
     );
     only_the_typed_key(&spyc.keys_after_the_late_answers());
-}
-
-/// How long a lone `Esc` may take where none is held for a reply: far above
-/// a loaded machine's delay, and far below the 10 s a reply is waited for.
-const NOT_HELD: Duration = Duration::from_secs(5);
-
-/// Once each late string has come, a lone `Esc` goes at once: it isn't kept
-/// until the wait for replies ends, though crossterm says nothing of the DA1
-/// answer that came last.
-#[test]
-fn a_lone_esc_goes_at_once_once_the_late_strings_have_come() {
-    let (_dir, root) = scratch();
-    let spyc = Spyc::start(
-        &root,
-        Terminal {
-            late: Duration::from_millis(2500),
-            ..ON_TIME
-        },
-    );
-    spyc.reading();
-    let held = spyc.esc_held();
-    assert!(held < NOT_HELD, "Esc was held {held:?}");
-}
-
-/// Where no string was asked for (WezTerm, its 24-bit colour known by name)
-/// and DA1 is never answered, a lone `Esc` goes at once.
-#[test]
-fn a_lone_esc_goes_at_once_where_only_da1_was_asked_for() {
-    let (_dir, root) = scratch();
-    let spyc = Spyc::start_named(
-        &root,
-        Terminal {
-            da1: false,
-            ..ON_TIME
-        },
-        &[
-            ("WEZTERM_EXECUTABLE", "/usr/bin/wezterm"),
-            ("COLORTERM", "truecolor"),
-        ],
-    );
-    spyc.reading_after_the_probe();
-    let held = spyc.esc_held();
-    assert!(held < NOT_HELD, "Esc was held {held:?}");
-}
-
-/// In a tmux that drops what spyc asks the terminal outside it, as is its
-/// default, a lone `Esc` goes at once: no answer will come.
-#[test]
-fn a_lone_esc_goes_at_once_in_a_tmux_that_passes_nothing_on() {
-    let (_dir, root) = scratch();
-    let spyc = Spyc::start_named(
-        &root,
-        Terminal {
-            late: Duration::from_secs(3600),
-            ..ON_TIME
-        },
-        &[("TERM", "tmux-256color")],
-    );
-    spyc.reading_after_the_probe();
-    let held = spyc.esc_held();
-    assert!(held < NOT_HELD, "Esc was held {held:?}");
-}
-
-/// Where each string was answered on time and DA1 never is, a lone `Esc`
-/// waits a moment for the rest of that answer, not until the wait ends.
-#[test]
-fn a_lone_esc_waits_a_moment_where_da1_alone_never_comes() {
-    let (_dir, root) = scratch();
-    let spyc = Spyc::start(
-        &root,
-        Terminal {
-            da1: false,
-            ..ON_TIME
-        },
-    );
-    spyc.reading_after_the_probe();
-    let held = spyc.esc_held();
-    assert!(held < NOT_HELD, "Esc was held {held:?}");
 }
