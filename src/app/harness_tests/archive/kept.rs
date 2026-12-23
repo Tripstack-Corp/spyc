@@ -644,11 +644,12 @@ fn a_spyc_ended_unasked_while_an_archive_is_read_again_keeps_its_later_changes()
     });
 }
 
-/// Killed before the worker holds the copies: they are in the staging tree
-/// still, and so is its list.
+/// Killed before the worker holds the copies, the loop having gone round: they
+/// are in the staging tree still, and so is its list.
 #[test]
 fn a_spyc_killed_before_the_copies_are_held_leaves_them_all_to_the_next() {
-    with_a_read_back(|_, read, _, archives| {
+    with_a_read_back(|app, read, _, archives| {
+        app.settle_unwritten_notes();
         drop(read);
         it_has_gone(archives);
         crate::app::archive::sweep_orphan_staging();
