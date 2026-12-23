@@ -256,7 +256,9 @@ fn a_crash_of_the_restore_that_started_a_restarted_tab_starts_no_second_program(
     started(&world, 2, &a);
     let second = world.starts()[1].0;
     let jars = world.jars();
-    let jar = jars.iter().find(|s| pid_of(s, "program_pid") == Some(second));
+    let jar = jars
+        .iter()
+        .find(|s| pid_of(s, "program_pid") == Some(second));
     let jar = answered_pid(jar.expect("the restarted tab's jar"), "pid");
     crash(&mut a);
     drop(held);

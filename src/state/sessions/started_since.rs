@@ -281,10 +281,12 @@ mod tests {
     fn a_closed_projects_tab_is_read_as_its_last_restart() {
         let mut session = session(ran("a"));
         let project = session.projects.remove(0);
-        session.closed_projects.push(crate::state::sessions::ClosedProject {
-            closed_secs: 100,
-            project,
-        });
+        session
+            .closed_projects
+            .push(crate::state::sessions::ClosedProject {
+                closed_secs: 100,
+                project,
+            });
         follow(&mut session, &[start("b", &["a"], Some(20))]);
         let tab = &session.closed_projects[0].project.tabs[0];
         assert_eq!(
