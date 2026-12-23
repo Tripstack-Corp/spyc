@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use super::{App, View, Wake};
+use super::{App, Wake};
 use crate::state::inventory::Inventory;
 
 /// Tier 5: Inventory operations that involve filesystem IO.
@@ -215,11 +215,9 @@ impl App {
         let picks = std::mem::take(&mut self.state.inventory.picks);
         self.state.inventory = Inventory::load();
         self.state.inventory.picks = picks;
-        let focused = self.state.focused_side();
+        // Every column: a directory's rows mark the files that are taken.
         for side in self.state.active_sides() {
-            if side == focused || self.state.col(side).view == View::Inventory {
-                self.state.rebuild_rows_for(side);
-            }
+            self.state.rebuild_rows_for(side);
         }
         if is_put {
             // A put into a mount lands in staging, which is where an addition's
