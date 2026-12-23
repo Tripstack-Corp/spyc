@@ -1374,6 +1374,18 @@ fn screen(pane: &crate::pane::Pane) -> String {
     pane.with_screen(crate::pane::engine::TerminalScreen::contents)
 }
 
+/// [`shows`] for what was typed into a tab taken back, held until its jar has
+/// said who turned the kitty flags on: only a drain takes that answer and lets
+/// the typing go, so drain as the loop would.
+fn shows_typed(pane: &mut crate::pane::Pane, needle: &str) {
+    let mut patience = crate::patience::Patience::new(format!("{needle:?} to show"));
+    while !screen(pane).contains(needle) {
+        patience.tick(|| format!("{needle:?} never showed: {:?}", screen(pane)));
+        pane.drain_output();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// Wait until the pane's screen holds `needle`.
 fn shows(pane: &crate::pane::Pane, needle: &str) {
     let mut patience = crate::patience::Patience::new(format!("{needle:?} to show"));
@@ -1431,7 +1443,7 @@ fn a_restored_tab_takes_its_running_jar_back() {
     first.host.sever_jar();
     drop(first);
 
-    let second = pane_in(&place, "echo started-again", dir.path(), Some(socket));
+    let mut second = pane_in(&place, "echo started-again", dir.path(), Some(socket));
     assert!(second.adopted(), "the running jar was taken back");
     assert_eq!(second.process_id(), pid, "the same program");
     shows(&second, "got-zz");
@@ -1447,16 +1459,8 @@ fn a_restored_tab_takes_its_running_jar_back() {
         "replayed twice: {text:?}"
     );
     assert!(!text.contains("started-again"), "{text:?}");
-    let mut second = second;
     second.send_bytes(b"typed\n").unwrap();
-    // Held until the jar has said who turned the kitty flags on, which the
-    // loop's drain takes: drain as the loop would.
-    let mut waiting = crate::patience::Patience::new("typing to reach the program");
-    while !screen(&second).contains("typed") {
-        waiting.tick(|| format!("the screen: {:?}", screen(&second)));
-        second.drain_output();
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    shows_typed(&mut second, "typed");
     second.shutdown_reporting(END, || {});
 }
 
@@ -1642,21 +1646,19 @@ fn a_replayed_query_is_not_answered_again() {
     first.host.sever_jar();
     drop(first);
 
-    let second = pane_in(&place, "exec cat", dir.path(), Some(socket));
+    let mut second = pane_in(&place, "exec cat", dir.path(), Some(socket));
     assert!(second.adopted());
     // Typed once the replay shows the first answer's echo, which the log
     // holds after the query: the engine has parsed the query by then, so an
     // answer to it is already queued for the program, ahead of what's typed.
     shows(&second, "?62");
-    let mut second = second;
-    // The jar says who turned the kitty flags on only once it is typed: the
-    // typing is held till then, as on a loaded machine (#1887). The program
-    // turned them on, so the replay's end doesn't make the question moot.
+    // Typed before the jar says who turned the kitty flags on, so held till
+    // then (#1887). With them on, the replay's end drops no such question.
     let (jar_says, answer) = std::sync::mpsc::channel();
     second.kitty_owner_asked = Some(answer);
     second.send_bytes(b"done\n").unwrap();
     jar_says.send(None).unwrap();
-    shows(&second, "cdone");
+    shows_typed(&mut second, "cdone");
     let text = screen(&second);
     let line = text.lines().find(|l| l.ends_with("cdone")).unwrap();
     assert_eq!(
@@ -2192,23 +2194,15 @@ fn a_restored_tab_takes_back_a_jar_that_stalls_while_it_attaches() {
         std::thread::sleep(Duration::from_secs(6));
         kill_process(Pid::from_raw(jar).unwrap(), Signal::CONT).unwrap();
     });
-    let second = pane_in(&place, "echo started-again", dir.path(), Some(socket));
+    let mut second = pane_in(&place, "echo started-again", dir.path(), Some(socket));
     resume.join().unwrap();
     assert!(
         second.adopted() && !second.detached(),
         "a jar that answers late is taken back, not left detached"
     );
     assert_eq!(second.process_id(), program, "the same program");
-    let mut second = second;
     second.send_bytes(b"typed\n").unwrap();
-    // Held until the jar has said who turned the kitty flags on, which the
-    // loop's drain takes: drain as the loop would.
-    let mut waiting = crate::patience::Patience::new("typing to reach the program");
-    while !screen(&second).contains("typed") {
-        waiting.tick(|| format!("the screen: {:?}", screen(&second)));
-        second.drain_output();
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    shows_typed(&mut second, "typed");
     assert!(!screen(&second).contains("started-again"));
     second.shutdown_reporting(END, || {});
 }
