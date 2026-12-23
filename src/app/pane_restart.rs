@@ -6,7 +6,7 @@
 //! agent's conversation isn't the shell's to resume.
 
 use super::pane_starts::Record;
-use super::pane_tabs::between_read_and_start;
+use super::pane_tabs::{TabSlot, between_read_and_start};
 use super::session::{ConversationClaims, claimed_saved_tab};
 use super::{App, TabEntry, TabInfo, state};
 use crate::agent::ResumeAction;
@@ -398,6 +398,7 @@ impl App {
         let context_path = self.view.project().context_path.clone();
         let ssh_agent = self.tab_ssh_agent(&pane_id);
         let (project_env, shell) = self.start_env_of(&info.start_env);
+        let (forget, ids) = self.forget_in(TabSlot::Replace(tab_idx), &pane_id);
         let launch = crate::pane::Launch {
             command: &command,
             rows,
@@ -412,7 +413,7 @@ impl App {
             record: None,
             record_process: None,
             earlier: self.earlier_of(tab_idx),
-            forget: crate::pane::earlier::Forget::default(),
+            forget,
         };
         let replaced = self.held_jar_of(tab_idx);
         let lost = self.lost_jar_of(tab_idx);
@@ -420,6 +421,7 @@ impl App {
         let record = Record::replacing(replaced.as_ref(), lost.as_ref());
         match self.launch_tab_pane(launch, jars, &pane_id, record, wake) {
             Ok(p) => {
+                self.runtime.started(&p, ids);
                 super::pane_starts::note_codex_launch(&mut info, home, &p, cmd, cwd);
                 let entry = TabEntry::new(p, info);
                 let closes = self.closes().clone();

@@ -557,7 +557,7 @@ fn try_once(
     // Its owner now, this spyc marks the jar as a start does, in place of a
     // mark a starter that crashed left, until its own save lists the jar
     // (#1793). A take that fails lets the jar go, and the mark with it.
-    let marked = super::start_mark::mark(place, socket);
+    let mut marked = super::start_mark::mark_taken(place, socket);
     // The jar's pid from the connection itself: a lookup could go unanswered
     // under load, and would hold the adoption's replay back meanwhile.
     if known.is_none() {
@@ -569,6 +569,7 @@ fn try_once(
     }
     match take(client, welcome, place, socket, size, from) {
         Ok(jarred) => {
+            marked.runs(jarred.program);
             marked.keep();
             Try::Taken(Box::new(jarred.or_process(*known)))
         }

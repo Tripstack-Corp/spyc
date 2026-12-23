@@ -26,6 +26,7 @@ mod starting;
 mod survivors;
 mod told_right;
 mod unreached;
+mod unsaved;
 
 /// A test's program is ended before the test is: a pane's jar outlives it.
 const END: Duration = Duration::from_millis(500);

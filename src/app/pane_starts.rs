@@ -520,6 +520,10 @@ impl App {
             // Its connection is over; ending the pane signals nothing.
             // What it held for its jar's answer goes on to the stand-in, and
             // from it to the pane taken back.
+            stand_in
+                .host
+                .forget
+                .replacing(entry.pane.host.forget.replaced());
             let mut lapsed = std::mem::replace(&mut entry.pane, stand_in);
             let told = lapsed.host.jar_facts().told_to_end;
             entry.pane.host.set_told_to_end(told);
@@ -670,6 +674,7 @@ impl App {
         for note in crate::pane::jar::take_token_notes() {
             self.state.flash_info(note);
         }
+        self.runtime.autosave_due.start_landed = true;
         true
     }
 
@@ -761,6 +766,9 @@ impl App {
         // SPYC-TRAP(jar-unreached-exit): nothing else says that this jar ended.
         pane.host.watch_unreached_jar(exit_wake);
         pane.carry_held_input(entry.pane.take_held_input());
+        pane.host
+            .forget
+            .replacing(entry.pane.host.forget.replaced());
         let stand_in = std::mem::replace(&mut entry.pane, pane);
         stand_in.shutdown_detached(END_WAIT, A_CLOSED_TAB.into(), self.closes());
         self.runtime.jar_takes += u64::from(adopted);

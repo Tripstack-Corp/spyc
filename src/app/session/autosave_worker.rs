@@ -8,6 +8,7 @@
 //! only once the autosave in flight has landed ([`App::finish_autosave`]).
 
 use crate::app::landing::spawn_worker;
+use crate::app::runtime::AutosaveDue;
 use crate::app::{App, Wake};
 use crate::state::sessions::Manifest;
 
@@ -37,7 +38,7 @@ impl App {
             );
         }
         self.runtime.autosave_last_saved_fp = Some(self.session_fingerprint());
-        self.runtime.autosave_due = None;
+        self.runtime.autosave_due = AutosaveDue::default();
     }
 
     pub(super) const fn autosave_in_flight(&self) -> bool {

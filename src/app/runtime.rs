@@ -64,6 +64,19 @@ pub(super) struct ProjectRuntime {
         std::collections::HashMap<u32, Box<dyn pager_stream::PagerStream>>,
 }
 
+/// When the next autosave is due.
+#[derive(Debug, Default)]
+pub(super) struct AutosaveDue {
+    /// The armed `Deadline::Autosave` fire instant (debounce-window end).
+    /// `Some` only while a change awaits its save. An OS-ish clock value,
+    /// correctly in `Runtime` (never the pure Model).
+    pub(super) at: Option<std::time::Instant>,
+    /// A tab's, capture's or task's start has landed since the last save, so
+    /// what changed is saved as soon as no start is under way, not at the
+    /// debounce (#2539).
+    pub(super) start_landed: bool,
+}
+
 /// A parked `wait_for_scope_clear` MCP call (P2): the caller's resolved owner
 /// key + queried paths, the deadline it times out at, and the one-shot reply
 /// sender the loop fires once its scope clears / the deadline passes. Held in
@@ -184,10 +197,8 @@ pub(super) struct Runtime {
     /// a save lists it (#1793), so each is a change the next autosave writes,
     /// though nothing the session lists has changed.
     pub(super) jar_takes: u64,
-    /// The armed `Deadline::Autosave` fire instant (debounce-window end). `Some`
-    /// only while a change awaits its save; cleared on save / when clean. An
-    /// OS-ish clock value, correctly in `Runtime` (never the pure Model).
-    pub(super) autosave_due: Option<std::time::Instant>,
+    /// When the next autosave is due; cleared on save / when clean.
+    pub(super) autosave_due: AutosaveDue,
     /// The autosave in flight, on its worker (`session::autosave_worker`).
     pub(super) autosaves: Landing<super::session::Autosaved>,
     /// A deferred terminal scrollback snapshot: when to take it, and which tab
@@ -528,7 +539,7 @@ impl Runtime {
             next_sink_id: 0,
             autosave_last_saved_fp: None,
             jar_takes: 0,
-            autosave_due: None,
+            autosave_due: AutosaveDue::default(),
             autosaves: Landing::default(),
             pane_scroll_settle: None,
             scope_waiters: Vec::new(),
@@ -631,6 +642,13 @@ impl Runtime {
         self.projects
             .get_mut(&self.active)
             .expect("active always names a live project")
+    }
+
+    /// `pane` is a tab's, whose earlier ids are `ids` (#2541): a stand-in too,
+    /// even one that refused the start. What changed is saved without delay.
+    pub(super) fn started(&mut self, pane: &Pane, ids: Vec<String>) {
+        pane.host.forget.replacing(ids);
+        self.autosave_due.start_landed = true;
     }
 
     /// Every open project's tab set, by project. What spyc does for its tabs

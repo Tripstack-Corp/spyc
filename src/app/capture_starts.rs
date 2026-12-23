@@ -153,6 +153,7 @@ impl App {
         for note in jar::take_token_notes() {
             self.state.flash_info(note);
         }
+        self.runtime.autosave_due.start_landed |= any;
         any
     }
 

@@ -224,7 +224,23 @@ pub enum Started {
 /// the OS refused ran nothing (the owner's (B)). The tab and the start share
 /// it, so a save taken meanwhile says it too.
 #[derive(Clone, Debug, Default)]
-pub struct Forget(std::sync::Arc<(std::sync::atomic::AtomicU8, std::sync::OnceLock<PathBuf>)>);
+pub struct Forget(
+    std::sync::Arc<(
+        std::sync::atomic::AtomicU8,
+        std::sync::OnceLock<PathBuf>,
+        Named,
+    )>,
+);
+
+/// The tab a [`Forget`] is of, for the mark its start leaves
+/// (`jar::start_mark`, #2541).
+#[derive(Debug, Default)]
+struct Named {
+    /// The tab's id.
+    tab: std::sync::OnceLock<String>,
+    /// The ids it had before its restarts, since a save last listed it.
+    before: std::sync::Mutex<Vec<String>>,
+}
 
 /// A [`Forget`] once the tab has forgotten its program.
 const FORGOT: u8 = 1;
@@ -280,6 +296,37 @@ impl Forget {
     #[must_use]
     pub fn ran_nothing(&self) -> bool {
         self.0.0.load(std::sync::atomic::Ordering::Acquire) == NOTHING_RAN
+    }
+
+    /// The start is the tab `tab`'s.
+    pub fn of_tab(&self, tab: &str) {
+        let _ = self.0.2.tab.set(tab.to_string());
+    }
+
+    /// The tab's id, for a tab's start.
+    #[must_use]
+    pub fn tab(&self) -> Option<&str> {
+        self.0.2.tab.get().map(String::as_str)
+    }
+
+    /// The tab had each of `ids` before: a session on disk may name it so.
+    pub fn replacing(&self, ids: impl IntoIterator<Item = String>) {
+        super::jar::start_mark::also(&mut self.before(), ids);
+    }
+
+    /// The ids the tab had before, those a session on disk may name it by.
+    #[must_use]
+    pub fn replaced(&self) -> Vec<String> {
+        self.before().clone()
+    }
+
+    /// A save lists the tab by its own id: none before matters.
+    pub fn listed(&self) {
+        self.before().clear();
+    }
+
+    fn before(&self) -> std::sync::MutexGuard<'_, Vec<String>> {
+        (self.0.2.before.lock()).unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// The start asks for the jar at `jar`, which the tab keeps once it
