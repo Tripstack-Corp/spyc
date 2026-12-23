@@ -30,6 +30,10 @@
 //! asks their jars, `restore.read`, a restore with its session read, before
 //! it acts on it, and `restore.saved`, one that left some of its session
 //! with its copy saved, before it gives its claim up (#1882);
+//! `restart.before-kill`, a `^a R` with every check that can refuse it
+//! passed and its kill not yet sent, and `app.gone`, the loop ended and the
+//! `App` dropped, the process still to exit, a panic's unwinding included
+//! (#2556);
 //! `autosave.writing`, the first autosave's worker about to write once the
 //! test has made the point's FIFO ([`at_once_made`]). They are the jar's mechanism (`spyc_jar::pause`),
 //! asked for by spyc's own variables: spyc stops at a point named in

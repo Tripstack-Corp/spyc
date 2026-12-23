@@ -590,6 +590,7 @@ impl OwnLink {
         if !self.answers(ending)? {
             return Ok(false);
         }
+        crate::pause::at("restart.before-kill");
         // SPYC-TRAP(restart-refuses-before-kill): every check that can
         // refuse the restart is behind it, and the jar has just answered on
         // this connection; only now does the kill go.

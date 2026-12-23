@@ -57,6 +57,9 @@ mod upgrade;
 #[path = "handover_faults/terminal_close.rs"]
 mod terminal_close;
 
+#[path = "handover_faults/close_while_starting.rs"]
+mod close_while_starting;
+
 #[cfg(target_os = "linux")]
 #[path = "handover_faults/failed_start.rs"]
 mod failed_start;
