@@ -925,6 +925,35 @@ fn a_program_ended_has_seen_its_jars_process_go() {
     );
 }
 
+/// A test's jar that stands at its pause as the test ends, as one does when
+/// the test fails there, goes on and ends: at `files-gone` its socket has
+/// gone, so nothing else finds it to end it.
+#[test]
+fn a_world_that_ends_lets_its_paused_jars_go() {
+    let _turn = Turn::take();
+    let world = World::pausing_at("files-gone");
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let (a, n) = plain(&world, spyc, ("ha", "alpha"), Runs::Tabs, None);
+    let before = running(&world, &[(a.pid(), n)]);
+    let (socket, program) = before.jars.first_key_value().expect("a tab's jar");
+    let jar = answered_pid(socket, "pid");
+    let _between = world.pause_fifo();
+    signal(*program, rustix::process::Signal::KILL);
+    eventually(
+        "premise: the ended program's jar has let its files go",
+        || !socket.exists() && !lock_held(socket),
+        || a.tail(),
+    );
+    assert!(alive(jar), "premise: the jar stands at its pause");
+    drop(a);
+    drop(world);
+    eventually(
+        "the paused jar ends with the test's world",
+        || !alive(jar),
+        String::new,
+    );
+}
+
 /// Whether the jar at `socket` holds its lock: it may run.
 fn lock_held(socket: &Path) -> bool {
     spyc_jar::lock::state(socket) == spyc_jar::lock::LockState::Held
