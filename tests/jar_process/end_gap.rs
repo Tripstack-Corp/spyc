@@ -57,7 +57,7 @@ fn a_jar_ends_while_its_socket_check_waits_for_its_address() {
     // The program ends once the test has written to `quit`, which it holds
     // open until then: macOS can lose a FIFO's end of file (#2448). No owner
     // comes, and with no linger after the exit the jar ends with it.
-    let program = format!("exec cat '{}'", quit.display());
+    let program = format!("exec head -c 1 '{}'", quit.display());
     let mut jar = Jar::start_env(&env, &["--linger-ms", "0"], &sh(&program));
     let lock = spyc_jar::lock::path(&jar.socket);
 
@@ -104,7 +104,7 @@ fn a_jars_end_gap_holds_its_end_until_a_socket_check_comes() {
     let mut env = pause.env().to_vec();
     env.push(("SPYC_JAR_END_GAP", Path::new("1")));
     env.push(("SPYC_JAR_SOCKET_CHECK_MS", Path::new("100")));
-    let program = format!("exec cat '{}'", quit.display());
+    let program = format!("exec head -c 1 '{}'", quit.display());
     let mut jar = Jar::start_env(&env, &["--linger-ms", "0"], &sh(&program));
     let lock = spyc_jar::lock::path(&jar.socket);
 
