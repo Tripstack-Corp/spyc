@@ -94,7 +94,7 @@ pub fn goes_by(socket: &Path, name: &str) -> bool {
 /// asked on each side of the read of that pid's start: it keeps the exit
 /// only once it has reaped the program, and only then can the pid be
 /// another process's. `None` when the jar doesn't answer the first time.
-fn program_ended(socket: &Path) -> Option<bool> {
+pub fn program_ended(socket: &Path) -> Option<bool> {
     ended_by(|| place::describe(socket).ok(), crate::proc_group::start_of)
 }
 

@@ -29,7 +29,9 @@
 //! and `restore.asking`, the `-r` picker with its sessions read, before it
 //! asks their jars, `restore.read`, a restore with its session read, before
 //! it acts on it, and `restore.saved`, one that left some of its session
-//! with its copy saved, before it gives its claim up (#1882). They are the jar's mechanism (`spyc_jar::pause`),
+//! with its copy saved, before it gives its claim up (#1882);
+//! `autosave.writing`, the first autosave's worker about to write once the
+//! test has made the point's FIFO ([`at_once_made`]). They are the jar's mechanism (`spyc_jar::pause`),
 //! asked for by spyc's own variables: spyc stops at a point named in
 //! `SPYC_PAUSE` (comma-separated), once per process, when the test has made
 //! a FIFO named after it in `SPYC_PAUSE_DIR`, until the test writes it a
@@ -46,3 +48,17 @@ pub fn at(name: &'static str) {
 
 #[cfg(not(debug_assertions))]
 pub const fn at(_: &'static str) {}
+
+/// [`at`] once the test has made the point's FIFO: what passes it before then
+/// passes freely, and the first to come after stops.
+#[cfg(debug_assertions)]
+pub fn at_once_made(name: &'static str) {
+    let made = spyc_jar::knobs::var_os(spyc_jar::pause::SPYC.dir)
+        .is_some_and(|dir| std::path::Path::new(&dir).join(name).exists());
+    if made {
+        at(name);
+    }
+}
+
+#[cfg(not(debug_assertions))]
+pub const fn at_once_made(_: &'static str) {}

@@ -1007,6 +1007,20 @@ mod tests {
         );
     }
 
+    /// A session's spyc whose first thread has ended has gone, whatever other
+    /// thread of it can't end yet: `spyc attach` says how to bring it back.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_spyc_whose_first_thread_has_ended_is_gone() {
+        let mut spyc = crate::proc_group::zombie_tests::FirstThreadEnded::start();
+        let judged = gone((spyc.pid, spyc.started, spyc.exact));
+        assert!(
+            spyc.runs(),
+            "premise: its other thread ran as it was judged"
+        );
+        assert!(judged, "a spyc that has gone was taken to run its session");
+    }
+
     /// The refuter's finding on D3's fix: a session whose jar ended while
     /// `spyc attach` asked which to take says so, rather than that it can't
     /// tell which terminal is attached.

@@ -87,6 +87,10 @@ use ready::running;
 #[path = "handover_faults/dead_owner.rs"]
 mod dead_owner;
 
+#[cfg(target_os = "linux")]
+#[path = "handover_faults/held_sync.rs"]
+mod held_sync;
+
 #[path = "handover_faults/two_restores.rs"]
 mod two_restores;
 
