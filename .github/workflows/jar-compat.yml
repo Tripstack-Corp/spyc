@@ -20,6 +20,7 @@ on:
       - Cargo.lock
       - Cargo.toml
       - "crates/spyc-jar/**"
+      - "!crates/spyc-jar/README.md"
       - "src/pane/**"
       - "src/mcp/**"
       - "src/state/sessions/**"

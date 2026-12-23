@@ -10,6 +10,9 @@
 #
 # No rust-cache: the repo's Actions cache sits near its 10 GB limit, and two
 # more caches per PR would evict main's, which the required jobs restore.
+#
+# A PR that changes only documentation links nothing: `changes` says so, as in
+# ci.yml, and if it fails the links run.
 name: Shipped targets link
 
 on:
@@ -25,8 +28,25 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: What the PR changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.decide.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Documentation only, or code
+        id: decide
+        run: python3 scripts/docs_only.py
+
   musl:
     name: Link ${{ matrix.target }} (dev)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
