@@ -1425,12 +1425,8 @@ fn a_finite_linger_ends_the_program_once_its_owner_has_gone() {
             jar.ended_within(Duration::from_secs(6)),
             "{why}: the jar ended after its linger"
         );
-        let pid = jar
-            .program
-            .and_then(|p| i32::try_from(p).ok())
-            .and_then(rustix::process::Pid::from_raw);
         assert!(
-            pid.is_some_and(|p| rustix::process::test_kill_process(p).is_err()),
+            jar.program.is_some_and(|p| !running(p)),
             "{why}: the program is gone too"
         );
     }
@@ -2399,12 +2395,9 @@ fn a_lookup_that_wont_read_outlives_a_later_one(socket: &std::path::Path) -> boo
     })
 }
 
-/// Whether process `pid` exists.
+/// Whether process `pid` runs: a zombie doesn't.
 fn running(pid: u32) -> bool {
-    i32::try_from(pid)
-        .ok()
-        .and_then(rustix::process::Pid::from_raw)
-        .is_some_and(|p| rustix::process::test_kill_process(p).is_ok())
+    crate::running::runs(pid)
 }
 
 /// The CPU time process `pid` has used, as `ps` reports it on macOS
@@ -2914,6 +2907,8 @@ fn a_snapshot_too_big_to_hand_back_is_refused() {
 #[path = "jar_process/sequences.rs"]
 mod sequences;
 
+#[path = "../src/running.rs"]
+mod running;
 #[path = "../src/test_jars.rs"]
 mod test_jars;
 #[path = "../src/test_programs.rs"]

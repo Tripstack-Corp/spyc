@@ -15,8 +15,7 @@ fn starts(dir: &Path) -> Vec<i32> {
 }
 
 fn alive(pid: i32) -> bool {
-    rustix::process::Pid::from_raw(pid)
-        .is_some_and(|p| rustix::process::test_kill_process(p).is_ok())
+    crate::running::runs(pid)
 }
 
 /// Each start the test made is ended with it, however it ends, with the
@@ -151,6 +150,105 @@ fn restarting_a_lost_jars_tab_whose_program_outlived_it_starts_no_second_copy() 
         flash.contains(&format!("{first}: tail -f /dev/null")),
         "the refusal names the pid without its command: {flash:?}"
     );
+}
+
+/// #1968: a lost jar's program that has ended but that nothing reaps, as in
+/// a container with no init, has ended: `^a R` starts it again. A process of
+/// its own takes the orphans in and reaps none.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_lost_jars_tab_starts_again_though_nothing_reaps_its_ended_program() {
+    use crate::fork_lock::Fork;
+    let mut restart = std::process::Command::new(std::env::current_exe().unwrap());
+    restart
+        .args([
+            "--exact",
+            "app::harness_tests::jar_lost_restart::restart_where_nothing_reaps",
+            "--ignored",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env("JAR_TEST_NO_REAPER", "1")
+        .stdin(std::process::Stdio::null());
+    let out = crate::test_jars::in_this_slot(&mut restart)
+        .fork_output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && said.contains("started again beside a zombie"),
+        "{said}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// Run by the test above, in a process of its own.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "run by the test above, in a process of its own"]
+fn restart_where_nothing_reaps() {
+    use rustix::process::{Pid, WaitId, WaitIdOptions, getpid, set_child_subreaper, waitid};
+    if std::env::var_os("JAR_TEST_NO_REAPER").is_none() {
+        return;
+    }
+    set_child_subreaper(Some(getpid())).unwrap();
+    let dir = short_dir();
+    let _ended = Starts(dir.path());
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        // The hangup of the lost jar's terminal ends it.
+        let program = format!(
+            "sh -c 'echo $$ >> {}; exec cat'",
+            dir.path().join("pid").display()
+        );
+        assert!(app.open_pane_tab_in(&program, dir.path()));
+        land(&mut app);
+        eventually("its program started", || !starts(dir.path()).is_empty());
+        let first = starts(dir.path())[0];
+        let socket = tabs(&mut app).active().jar_socket().unwrap().to_path_buf();
+        let jar: i32 = jar_says(&socket, "pid").unwrap().parse().unwrap();
+        rustix::process::kill_process(Pid::from_raw(jar).unwrap(), rustix::process::Signal::KILL)
+            .unwrap();
+        // Orphaned, the program is this process's child: seen ended, unreaped.
+        eventually("the program is a zombie here", || {
+            matches!(
+                waitid(
+                    WaitId::Pid(Pid::from_raw(first).unwrap()),
+                    WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT,
+                ),
+                Ok(Some(_))
+            )
+        });
+        eventually("the tab reads [jar lost]", || {
+            app.drain_pane_output();
+            tabs(&mut app).mark_exited();
+            app.retake_lapsed_tabs();
+            app.apply_pane_starts();
+            tabs(&mut app)
+                .active_info()
+                .label
+                .as_given(crate::pane::tabs::AsGiven::ForTest)
+                .ends_with("[jar lost]")
+        });
+        app.state.flash = None;
+        app.restart_active_tab();
+        if matches!(&app.state.mode, Mode::Prompting(_)) {
+            app.handle_key(key('y')).unwrap();
+        }
+        let first_text = first.to_string();
+        eventually("it started again, or the restart was refused", || {
+            app.apply_pane_starts();
+            starts(dir.path()).len() > 1
+                || app.flash_text().is_some_and(|f| f.contains(&first_text))
+        });
+        assert_eq!(
+            starts(dir.path()).len(),
+            2,
+            "the restart was refused for a zombie: {:?}",
+            app.flash_text()
+        );
+        println!("started again beside a zombie");
+        super::jar_start::end(&mut app);
+    });
 }
 
 /// #1868: what outlived the jar calls itself a bidi override and a forged

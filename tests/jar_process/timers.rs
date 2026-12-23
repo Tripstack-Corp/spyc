@@ -122,6 +122,24 @@ fn gone_soon(pid: u32) -> bool {
     gone
 }
 
+/// #1968: a process that has ended and waits to be reaped has gone, as a
+/// test's wait sees it, though `kill(pid, 0)` finds it: where pid 1 reaps
+/// nothing, it stays so.
+#[test]
+fn a_zombie_has_gone_as_a_tests_wait_sees_it() {
+    use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+    let mut child = Command::new("true").fork_spawn().expect("a child starts");
+    let pid = i32::try_from(child.id()).ok().and_then(Pid::from_raw);
+    let ended = waitid(
+        WaitId::Pid(pid.expect("a child's pid")),
+        WaitIdOptions::EXITED | WaitIdOptions::NOWAIT,
+    );
+    let runs = running(child.id());
+    child.wait().expect("reap");
+    assert!(matches!(ended, Ok(Some(_))), "premise: it ended: {ended:?}");
+    assert!(!runs, "a zombie reads as running");
+}
+
 /// The descriptors process `pid` has open.
 pub fn open_fds(pid: u32) -> usize {
     fds(pid).len()

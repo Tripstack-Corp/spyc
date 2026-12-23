@@ -22,6 +22,8 @@ use saved_sessions::saved_session_files;
 
 #[path = "../src/patience.rs"]
 mod patience;
+#[path = "../src/running.rs"]
+mod running;
 #[path = "../src/test_jars.rs"]
 mod test_jars;
 

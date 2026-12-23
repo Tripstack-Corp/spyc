@@ -41,8 +41,7 @@ fn starts(dir: &Path) -> Vec<i32> {
 }
 
 fn alive(pid: i32) -> bool {
-    rustix::process::Pid::from_raw(pid)
-        .is_some_and(|p| rustix::process::test_kill_process(p).is_ok())
+    crate::running::runs(pid)
 }
 
 /// Open a jarred tab running [`marking`], landed and started: its program's

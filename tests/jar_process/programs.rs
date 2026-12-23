@@ -32,7 +32,7 @@ struct Started {
 /// to a group of its own.
 fn left_by(leader: u32) -> Vec<u32> {
     let out = Command::new("ps")
-        .args(["-A", "-o", "pid=,pgid=,stat="])
+        .args(["-A", "-o", "pid=,pgid="])
         .fork_output()
         .expect("ps");
     String::from_utf8_lossy(&out.stdout)
@@ -41,8 +41,8 @@ fn left_by(leader: u32) -> Vec<u32> {
             let mut words = l.split_whitespace();
             let pid: u32 = words.next()?.parse().ok()?;
             let group: u32 = words.next()?.parse().ok()?;
-            let live = !words.next()?.starts_with('Z');
-            (live && (group == leader || in_session(pid, leader))).then_some(pid)
+            let left = group == leader || in_session(pid, leader);
+            (left && running(pid)).then_some(pid)
         })
         .collect()
 }
