@@ -979,6 +979,7 @@ mod tests {
                         display: (*n).to_string(),
                         kind: crate::fs::EntryKind::File,
                         deleted: false,
+                        entry_id: None,
                     })
                     .collect();
                 // Geometry the renderer would have settled.
@@ -1038,6 +1039,7 @@ mod tests {
                     display: format!("f{i}"),
                     kind: crate::fs::EntryKind::File,
                     deleted: false,
+                    entry_id: None,
                 })
                 .collect();
             app.view.term_size = (80, 24);

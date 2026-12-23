@@ -59,6 +59,7 @@ impl App {
                 display: (*n).to_string(),
                 kind: EntryKind::File,
                 deleted: false,
+                entry_id: None,
             })
             .collect();
         let len = p.left.rows.len();

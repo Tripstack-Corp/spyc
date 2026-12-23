@@ -214,12 +214,25 @@ fn keys_typed_before_the_client_attaches_are_dropped() {
 #[test]
 fn a_jar_says_why_its_owner_left() {
     use spyc_jar::proto::Role;
-    let jar = Jar::start_with(&["--deadline-ms", "1000"]);
+    // The jar says why, then frees the owner's place: it stands between the
+    // two until the wait below has seen it there.
+    let pauses = Pauses::new(&["owner-read-ended"]);
+    let jar = Jar::start_env(
+        &["--deadline-ms", "1000"],
+        &test_programs::echoes_lines(),
+        &pauses.env("owner-read-ended"),
+    );
+    let place = pauses.dir.path().join("owner-read-ended");
+    // Why, once the jar has freed the owner's place too: until then it
+    // refuses another owner (#2523).
     let owner_gone = |what: &str| {
         let mut patience = patience::Patience::new("the wait in a_jar_says_why_its_owner_left");
         loop {
             if let Some(why) = jar.described("owner_left") {
-                return why;
+                if jar.described("owner").as_deref() != Some("connected") {
+                    return why;
+                }
+                drop(Gate::open_now(&place));
             }
             patience.tick(|| format!("{what}: the owner never left"));
             std::thread::sleep(Duration::from_millis(20));

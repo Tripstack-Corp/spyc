@@ -297,7 +297,9 @@ Multiple tabs, each running an independent pty:
 - **^a K / ^a x** close the active tab — confirms first (`y`/`N`) when the
   tab's child is still running, so a stray keystroke can't kill a live agent
   session; an already-exited tab closes silently. So does an `[exited ?]`
-  tab, though its program may still run. Closing a tab ends its program, one
+  tab, though its program may still run. On macOS such a tab still counts as
+  running, and asks, if its program or the shell that started it opened
+  `/dev/tty`, as bash does when it starts. Closing a tab ends its program, one
   that let go of its terminal and runs on (`[exited ?]`) included: without a
   jar that one is hung up on, and killed if it still runs two seconds later.
   If spyc itself ends within those two seconds, a program that ignores the

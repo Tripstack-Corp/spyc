@@ -73,7 +73,10 @@ pub fn running(world: &World, jars: bool) -> (Spyc, String, PathBuf) {
     let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
     let owner = Spyc::start_with(world, spyc, (&home, &dir), &[], &[]);
     let saved = |m: &Saved| {
-        m.pid == Some(owner.pid()) && m.held == TABS && m.jars.len() == if jars { TABS } else { 0 }
+        m.pid == Some(owner.pid())
+            && m.held == TABS
+            && m.jars.len() == if jars { TABS } else { 0 }
+            && m.unnamed.is_empty()
     };
     let whole = |m: &Saved| saved(m) && codex_home_saved(&session_file(world, &m.name));
     eventually(
@@ -266,11 +269,12 @@ fn a_session_picked_after_its_spyc_opened_a_tab_and_died_takes_back_every_jar() 
     read.owner.type_keys(format!("{third}\r").as_bytes());
     let mut jars = Vec::new();
     eventually(
-        "premise: the session is saved with its new tab",
+        "premise: the session is saved with its new tab and that tab's program",
         || {
             let saved = world.saved().into_iter().find(|m| m.name == read.name);
+            let named = saved.as_ref().is_some_and(|m| m.unnamed.is_empty());
             jars = saved.map_or_default(|m| m.jars);
-            jars.len() == TABS + 1 && world.starts().len() == TABS + 1
+            named && jars.len() == TABS + 1 && world.starts().len() == TABS + 1
         },
         || read.owner.tail(),
     );

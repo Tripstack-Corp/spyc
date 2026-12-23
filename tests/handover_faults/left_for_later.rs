@@ -67,6 +67,7 @@ fn with_beta_away(world: &World, went: Went) -> Away {
                 m.name == name
                     && m.held == 2 * TABS
                     && m.jars.len() == if jars { 2 * TABS } else { 0 }
+                    && m.unnamed.is_empty()
             };
             world.saved().iter().any(whole)
                 && codex_home_saved(&file)

@@ -6,6 +6,8 @@
 //! close is seen to end one tab's program and what it started, and to leave
 //! the other's running.
 
+use rustix::process::{Pid, Signal, kill_process_group};
+
 use super::*;
 
 /// What each tab runs.
@@ -14,6 +16,10 @@ enum Runs {
     /// Closes its terminal and ignores the hangup, as does a child it
     /// started in its group (`test_programs::drops_its_terminal`).
     LetsGo,
+    /// The same, deaf to the ask to end too, in a session that opened
+    /// `/dev/tty`: on macOS its terminal stays open while it runs
+    /// (`test_programs::drops_a_terminal_that_stays_open`).
+    LetsGoStillOpen,
     /// Prints without end, ignoring the hangup and the ask to end.
     Loud,
     /// Stopped, as `^z` stops it, ignoring both too.
@@ -47,6 +53,7 @@ fn with_tabs(world: &World, runs: Runs, jars: bool, tabs: usize) -> Spyc {
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
     let command = match runs {
         Runs::LetsGo => test_programs::drops_its_terminal(&world.root, true),
+        Runs::LetsGoStillOpen => test_programs::drops_a_terminal_that_stays_open(&world.root, true),
         Runs::Loud | Runs::Stopped => format!(
             "sh -c 'trap \"\" TERM HUP; echo $$ >> {} || exit 1; exec {}'",
             notes(world).display(),
@@ -65,7 +72,9 @@ fn with_tabs(world: &World, runs: Runs, jars: bool, tabs: usize) -> Spyc {
     let _ = std::process::Command::new(spyc)
         .arg("--version")
         .fork_output();
-    let a = Spyc::start_with(world, spyc, (&home, &world.project("alpha")), &[], &[]);
+    let shell = [("SHELL", test_programs::LETS_GO_SHELL)];
+    let project = world.project("alpha");
+    let a = Spyc::start_with(world, spyc, (&home, &project), &[], &shell);
     a.wait_drawn("alpha-files.txt");
     ready(world, &a, runs, jars, tabs);
     a
@@ -83,11 +92,7 @@ fn ready(world: &World, a: &Spyc, runs: Runs, jars: bool, count: usize) {
     );
     if runs == Runs::Stopped {
         for (pid, _) in families(world) {
-            let pid = i32::try_from(pid)
-                .ok()
-                .and_then(rustix::process::Pid::from_raw);
-            rustix::process::kill_process_group(pid.unwrap(), rustix::process::Signal::STOP)
-                .expect("stop a tab's program");
+            signal_group(pid, Signal::STOP).expect("stop a tab's program");
         }
     }
     // Without a jar the tab learns of the terminal's close; a jar tells
@@ -106,6 +111,24 @@ fn ready(world: &World, a: &Spyc, runs: Runs, jars: bool, count: usize) {
     }
 }
 
+fn signal_group(pid: u32, signal: Signal) -> rustix::io::Result<()> {
+    let pid = i32::try_from(pid).ok().and_then(Pid::from_raw);
+    kill_process_group(pid.expect("a program's pid"), signal)
+}
+
+/// Kills the stopped programs a test leaves as it ends. Linux's hangup
+/// continues one, whose `cat` then reads its terminal's end; macOS's doesn't,
+/// and it would stay stopped for good.
+struct EndsStopped<'a>(&'a World);
+
+impl Drop for EndsStopped<'_> {
+    fn drop(&mut self) {
+        for left in families(self.0).into_iter().filter(|f| !gone(*f)) {
+            let _ = signal_group(left.0, Signal::KILL);
+        }
+    }
+}
+
 /// Whether every process of `family` has gone: the program reaped, not left
 /// a zombie of the running spyc's.
 fn gone((program, child): Family) -> bool {
@@ -114,8 +137,8 @@ fn gone((program, child): Family) -> bool {
 }
 
 /// Answer the question a close asks when its program still runs, if it asks,
-/// until `done`.
-fn answering(a: &Spyc, asks: &str, from: usize, mut done: impl FnMut() -> bool) {
+/// until `done`: whether it asked.
+fn answering(a: &Spyc, asks: &str, from: usize, mut done: impl FnMut() -> bool) -> bool {
     let mut answered = false;
     eventually(
         "the closed tab's program and what it started to end",
@@ -128,6 +151,7 @@ fn answering(a: &Spyc, asks: &str, from: usize, mut done: impl FnMut() -> bool) 
         },
         || a.tail(),
     );
+    answered
 }
 
 /// Close one of two tabs that run `runs` with `keys`: one program ends, with
@@ -139,13 +163,17 @@ fn closes_one(runs: Runs, jars: bool, keys: &[u8]) {
 fn closes_one_by(runs: Runs, jars: bool, close: impl FnOnce(&Spyc)) {
     let _turn = Turn::take();
     let world = World::new();
+    let _ends = (runs == Runs::Stopped).then(|| EndsStopped(&world));
     let a = with_tabs(&world, runs, jars, 2);
     let every = families(&world);
     let from = a.text().len();
     close(&a);
-    answering(&a, "closerunningtab", from, || {
+    let asked = answering(&a, "closerunningtab", from, || {
         every.iter().any(|f| gone(*f))
     });
+    if runs == Runs::LetsGoStillOpen && cfg!(target_os = "macos") {
+        assert!(asked, "premise: the tab reads as running");
+    }
     let left: Vec<_> = every.iter().filter(|f| !gone(**f)).collect();
     assert_eq!(left.len(), 1, "one tab closed, of {every:?}");
     assert!(
@@ -166,6 +194,11 @@ fn a_closed_tab_ends_a_program_that_let_go_of_its_terminal() {
 #[test]
 fn a_closed_tab_in_a_jar_ends_a_program_that_let_go_of_its_terminal() {
     closes_one(Runs::LetsGo, true, CLOSE);
+}
+
+#[test]
+fn a_closed_tab_ends_a_program_that_let_go_of_a_terminal_still_open() {
+    closes_one(Runs::LetsGoStillOpen, false, CLOSE);
 }
 
 #[test]
@@ -251,9 +284,18 @@ fn a_closed_project_ends_a_jarred_program_that_let_go_of_its_terminal() {
 /// `:q` ends every tab's, before spyc has gone.
 #[test]
 fn a_quit_ends_programs_that_let_go_of_their_terminals() {
+    quits(Runs::LetsGo);
+}
+
+#[test]
+fn a_quit_ends_programs_that_let_go_of_terminals_still_open() {
+    quits(Runs::LetsGoStillOpen);
+}
+
+fn quits(runs: Runs) {
     let _turn = Turn::take();
     let world = World::new();
-    let mut a = with_tabs(&world, Runs::LetsGo, false, 2);
+    let mut a = with_tabs(&world, runs, false, 2);
     let every = families(&world);
     panics::quit(&mut a);
     eventually(
