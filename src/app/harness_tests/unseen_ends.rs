@@ -207,11 +207,15 @@ fn a_quit_asks_about_a_program_that_may_still_run() {
     });
 }
 
-/// `Q`'s first press names it, as it counts what still runs.
+/// `Q`'s first press names it, as it counts what still runs. A plain spyc's
+/// `^d` would end it, so the press doesn't offer that; in spyc's own jar `^d`
+/// ends nothing, and it does.
 #[test]
 fn the_first_press_of_a_quit_names_a_program_that_may_still_run() {
     with_three(|t| {
         let app = &mut t.app;
+        // Without a name `^d` is refused whatever runs.
+        app.state.session_name = Some("ANISE".into());
         unseen_tab(app, &t.x_home);
         app.make_active(t.y);
         app.request_quit();
@@ -223,6 +227,53 @@ fn the_first_press_of_a_quit_names_a_program_that_may_still_run() {
         assert!(
             !said.contains("keeps everything running"),
             "`^d` keeps no program outside a jar: {said}"
+        );
+
+        app.runtime.own_jar = Some(crate::pane::jar::session::OwnJar::named(
+            "ANISE",
+            t.home.join("ANISE.sock"),
+        ));
+        app.state.quit_pending = None;
+        app.request_quit();
+        let said = app.flash_text().unwrap_or_default();
+        assert!(
+            said.contains("'vite' may still run")
+                && said.contains("^d detaches and keeps everything running"),
+            "{said}"
+        );
+    });
+}
+
+/// With another tab's program running too, `:q` counts that one and names
+/// this one.
+#[test]
+fn a_quit_names_a_program_that_may_still_run_beside_one_that_does() {
+    with_three(|t| {
+        let app = &mut t.app;
+        unseen_tab(app, &t.x_home);
+        assert!(app.open_pane_tab_in("sh", &t.x_home));
+        app.dispatch_command("q");
+        let asked = question(app).unwrap_or_default();
+        assert!(
+            asked.contains("1 running process; 'vite' may still run, and this ends it"),
+            "{asked}"
+        );
+    });
+}
+
+/// Of several, the first is named and the rest counted, in every project.
+#[test]
+fn a_quit_counts_the_programs_that_may_still_run() {
+    with_three(|t| {
+        let app = &mut t.app;
+        unseen_tab(app, &t.x_home);
+        app.make_active(t.y);
+        unseen_tab(app, &t.y_home);
+        app.dispatch_command("q");
+        let asked = question(app).unwrap_or_default();
+        assert!(
+            asked.contains("'vite' and 1 more may still run, and this ends them"),
+            "{asked}"
         );
     });
 }
