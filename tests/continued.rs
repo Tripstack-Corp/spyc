@@ -302,12 +302,18 @@ fn a_short_stop_and_continue_leaves_every_jarred_tab_its_link() {
     std::fs::create_dir_all(&project).unwrap();
     std::fs::write(project.join("marker-file.txt"), "x").unwrap();
     let pids = home.join("pids");
-    let tab = format!("\"sh -c 'echo $$ >> {}; exec cat'\"", pids.display());
+    // One program is slow to say it started, as on a loaded machine.
+    let tab = |first: &str| {
+        let pids = pids.display();
+        format!("\"sh -c '{first}echo $$ >> {pids}; exec cat'\"")
+    };
+    let mut tabs = vec![tab(""); TABS];
+    tabs[0] = tab("sleep 5; ");
     std::fs::write(
         home.join(".spycrc.toml"),
         format!(
             "[pane]\njars = true\ntabs = [{}]\n",
-            vec![tab; TABS].join(", ")
+            tabs.join(", ")
         ),
     )
     .unwrap();
