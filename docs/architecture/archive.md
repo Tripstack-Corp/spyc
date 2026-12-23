@@ -96,9 +96,14 @@ a mount lets its joiners go. **A write in flight owns its archive**
 from an emptied tree, so a second write, a delete, rename or put into that
 archive, a discard, an unmount and a mount of an archive inside it are refused
 until it has landed, and an archive with one mounted inside it is not written.
-An edit saved to an extracted copy can't be refused, so one saved after the
-write was planned is held aside by the re-read, on its worker just before it
-empties the tree, and put back, pending, once the archive is mounted again. **A read-only mount refuses an edit when it
+An edit saved to an extracted copy can't be refused, so the re-read, on its
+worker just before it empties the tree, holds every changed copy aside, and
+once it has read the archive compares each one's bytes with what the archive
+now has for that member. Only the bytes say what was written: a size and a
+modification time from before the write can match an edit made during it. A
+copy with the same bytes goes back in the tree as spyc's own, so a later save
+to it, from an editor left open across the write, is noticed; one with others
+is put back pending once the archive is mounted again. **A read-only mount refuses an edit when it
 is made**, with its capability's reason: at the key through
 `AppState::mount_refusal`, which the entry menu filters on, and at the effect
 screen, which every change the journal records passes through. An edit saved

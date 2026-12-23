@@ -24,7 +24,7 @@ mod reads;
 mod screen;
 mod writes;
 
-pub(super) use writes::{Held, LateEdits, hold_late_edits};
+pub(super) use writes::{Held, LateEdits, hold_edits, put_back_carried};
 
 use edits::differs;
 pub(super) use edits::on_disk_stats;
@@ -176,7 +176,7 @@ impl App {
     ///
     /// `nested_source` is the staged copy for an archive that lives inside
     /// another one; `None` for a file on disk. `hold` is what the re-read
-    /// needs to hold aside the edits saved since the write was planned.
+    /// needs to hold the changed copies aside.
     pub(super) fn request_remount(
         &mut self,
         archive: &Path,
@@ -611,14 +611,16 @@ impl App {
         let archive = mount.archive().to_path_buf();
         match watch {
             Some(watch) => {
-                self.runtime.staging_watches.insert(archive, *watch);
+                self.runtime.staging_watches.insert(archive.clone(), *watch);
             }
             None => {
                 self.runtime.staging_watches.remove(&archive);
             }
         }
         let protected = self.protected_archives();
-        clean_effects(self.state.mounts.insert(mount, &protected))
+        let evicted = self.state.mounts.insert(mount, &protected);
+        self.rejoin_editor_copies(&archive);
+        clean_effects(evicted)
     }
 
     /// A write-back landed: the journal is clean, and the archive is re-read.

@@ -334,7 +334,7 @@ pub(super) struct Runtime {
     /// archive.
     pub(super) archive_writes:
         std::collections::HashMap<std::path::PathBuf, crate::archive::journal::StagedStats>,
-    /// Edits saved to an archive's extracted copies while it was written,
+    /// Edits to an archive's extracted copies that its write didn't carry,
     /// held aside from its re-read until it is mounted again
     /// (`App::restore_late_edits`).
     pub(super) archive_held: std::collections::HashMap<std::path::PathBuf, super::archive::Held>,
