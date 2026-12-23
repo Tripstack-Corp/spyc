@@ -473,6 +473,7 @@ fn a_refused_tab_whose_jar_then_dies_names_the_program_that_outlived_it() {
             !tabs(&mut app).active().starting()
         });
         killed(&socket, jar);
+        eventually("the jar to have gone", || !runs(jar.as_raw_nonzero().get()));
         let said = refuses_beside(&mut app, dir.path(), first);
         assert!(
             gives_its_kill(&said, first),
@@ -480,5 +481,59 @@ fn a_refused_tab_whose_jar_then_dies_names_the_program_that_outlived_it() {
         );
         assert!(!promises_a_start(&said), "{said}");
         never_starts_again(&mut app, dir.path(), first);
+    });
+}
+
+/// A tab whose restart its stopped jar refused, that jar then as one that
+/// ends stands a moment before its process has gone, its files let go of,
+/// and gone after spyc's first look: the program, which runs on.
+fn refused_and_its_jar_going(app: &mut App, dir: &Path) -> i32 {
+    let (first, socket, jar) = hup_tab(app, dir);
+    app.restart_active_tab();
+    assert!(restart_asked(app), "premise: ^a R asks");
+    stop(jar);
+    app.handle_key(key('y')).unwrap();
+    eventually("the restart to refuse, its jar silent", || {
+        app.apply_pane_starts();
+        !tabs(app).active().starting()
+    });
+    std::fs::remove_file(&socket).unwrap();
+    std::fs::remove_file(spyc_jar::lock::path(&socket)).unwrap();
+    crate::pane::jar::AS_IT_GOES.set(Some(Box::new(move || {
+        killed(&socket, jar);
+        eventually("the jar to have gone", || !runs(jar.as_raw_nonzero().get()));
+    })));
+    first
+}
+
+/// `^a R` as the tab's killed jar goes, its lock free and its process not
+/// yet gone, never says that jar runs and can't be reached: it gives the
+/// `kill` for the program that outlives it.
+#[test]
+fn a_restart_as_its_jar_goes_names_the_program_that_outlives_it() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let first = refused_and_its_jar_going(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        let said = refuses_beside(&mut app, dir.path(), first);
+        assert!(gives_its_kill(&said, first), "{said}");
+        assert!(!said.contains("can't be reached"), "{said}");
+    });
+}
+
+/// So for a restart nobody confirmed (`:hooks on!`), which never sends the
+/// user to `^a R` for a program that jar no longer holds.
+#[test]
+fn an_unconfirmed_restart_as_its_jar_goes_never_says_the_jar_holds_the_program() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let first = refused_and_its_jar_going(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        app.state.flash = None;
+        app.refuses_restart_beside_its_jar(0);
+        let said = app.flash_text().unwrap_or_default();
+        assert!(!said.contains("in its jar"), "{said}");
     });
 }

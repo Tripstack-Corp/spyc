@@ -143,6 +143,8 @@ pub use crate::state::sessions::JarProcess;
 use attach::TAKEOVER_WAIT;
 #[cfg(test)]
 pub use end_held::STOPS_ONCE_TOLD;
+#[cfg(test)]
+pub use end_held::AS_IT_GOES;
 pub use end_held::{GoneFirst, GoneUnseen, OwnLink, ToldToEnd, end_held};
 pub use exit_watch::ExitWatch;
 pub use facts::JarFacts;

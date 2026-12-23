@@ -40,6 +40,15 @@ use super::take::{Holder, LET_GO_POLL, NoToken, OwnedElsewhere, holder};
 use super::watch::Watch;
 use super::{END_HELD_WAIT, ENDING_POLL, JarProcess, PING_EVERY, Place, REBIND_WAIT, held, tokens};
 
+#[cfg(test)]
+thread_local! {
+    /// What a test has happen once, on this thread, after a look finds a jar
+    /// that runs with its files let go of: its process ends, in a moment no
+    /// test can hold.
+    pub static AS_IT_GOES: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// A restart's kill went to the program, but its exit didn't come: the
 /// connection the kill went over closed first, or the tab closed. Whether
 /// the program ended, nothing saw, and nothing was started.
