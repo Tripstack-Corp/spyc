@@ -19,8 +19,9 @@
 //! jar listed by a running spyc's session.
 
 use super::detach_window::{
-    LOOKED, Stopped, crashed_plain, crashed_plain_in, each_session_takes_back_its_own, hold,
-    jars_kept_unopened_by, listed, made_elsewhere, ownerless, signal, spyc_r_picks, spyc_r_row_in,
+    LOOKED, Stopped, crashed_plain, crashed_plain_in, crashed_with_a_task,
+    each_session_takes_back_its_own, hold, jars_kept_unopened_by, listed, made_elsewhere,
+    ownerless, signal, spyc_r_picks, spyc_r_row_in,
 };
 use super::*;
 
@@ -294,7 +295,16 @@ fn newer_installed(exe: &Path) {
 /// on throughout, the one that ran, in the jar that held it.
 fn a_kept_jar_stays_kept_across_spycs_and_a_handover(take_over: bool, by: By) {
     let _turn = Turn::take();
-    let (world, name, jars) = crashed_plain();
+    stays_kept_across_spycs_and_a_handover(crashed_plain(), take_over, by);
+}
+
+/// [`a_kept_jar_stays_kept_across_spycs_and_a_handover`], for the first jar
+/// of the crashed session given.
+fn stays_kept_across_spycs_and_a_handover(
+    (world, name, jars): (World, String, Vec<PathBuf>),
+    take_over: bool,
+    by: By,
+) {
     let program = answered_pid(&jars[0], "program_pid");
     let jar = answered_pid(&jars[0], "pid");
     if take_over {
@@ -418,6 +428,14 @@ fn a_picks_kept_jar_stays_kept_across_spycs_and_an_upgrade() {
 #[test]
 fn a_take_overs_kept_jar_stays_kept_across_spycs_and_an_upgrade() {
     a_kept_jar_stays_kept_across_spycs_and_a_handover(true, By::Upgrade);
+}
+
+/// #2339: [`a_kept_jar_stays_kept_across_spycs_and_a_handover`] for a
+/// background task's jar: the spyc that kept it has no tab to save it by.
+#[test]
+fn a_kept_task_jar_is_carried_across_a_handover() {
+    let _turn = Turn::take();
+    stays_kept_across_spycs_and_a_handover(crashed_with_a_task(), false, By::CtrlD);
 }
 
 /// The point a spyc's debounced autosave stands at before it writes.

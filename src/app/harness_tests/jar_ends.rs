@@ -615,7 +615,10 @@ fn a_restored_task_whose_jar_runs_unreached_never_says_jar_lost() {
         let id = second.runtime.background_tasks.tasks[0].id;
         let output =
             String::from_utf8_lossy(&second.runtime.background_tasks.tasks[0].buffer).into_owned();
+        // #2045: its program may still run, so a later restore looks again.
+        assert_eq!(second.build_manifest().tasks, saved, "its saved session");
         assert_task_reads(&mut second, dir.path(), id, End::Unreached);
+        assert_eq!(second.build_manifest().tasks, saved, "looking at it lost it");
         assert!(
             output.contains("can't be found or reached") && !output.contains("has gone"),
             "the task's output doesn't say its jar can't be found or reached: {output:?}"
@@ -1247,5 +1250,137 @@ fn a_jar_that_ends_with_its_files_gone_reads_jar_lost() {
                 .and_then(portable_pty::ExitStatus::signal),
             Some("jar lost")
         );
+    });
+}
+
+/// Write `go` to task 0's program, wait for its exit, 0, and end the test's
+/// interest in it.
+fn it_runs_on_here(app: &mut App) {
+    assert!(
+        matches!(
+            app.runtime.background_tasks.tasks[0].status,
+            TaskStatus::Running
+        ),
+        "the task wasn't taken back: {:?}",
+        app.runtime.background_tasks.tasks[0].status
+    );
+    app.runtime.background_tasks.tasks[0]
+        .host
+        .write_all(b"go\r")
+        .unwrap();
+    finished(app);
+    assert!(
+        matches!(
+            app.runtime.background_tasks.tasks[0].status,
+            TaskStatus::Exited(crate::pane::pty_host::ProgramEnd::Code(0))
+        ),
+        "its program's end: {:?}",
+        app.runtime.background_tasks.tasks[0].status
+    );
+    assert_eq!(app.build_manifest().tasks, [], "an ended task stays saved");
+}
+
+/// Let `app`'s capture go as a crash of spyc does: its jar and its program
+/// run on.
+fn crash_with_its_capture(app: &mut App) {
+    let capture = app.runtime.pending_capture.take().unwrap();
+    capture.host.sever_jar();
+    std::mem::forget(capture);
+}
+
+/// #1806: a restored task whose jar another spyc holds is `detached`, and
+/// stays in the restoring spyc's session: once that other spyc has gone, a
+/// restore of the session takes the program back, the one that ran. This spyc
+/// doesn't say meanwhile that it holds the jar.
+#[test]
+fn a_detached_task_stays_saved_and_is_taken_back_by_a_later_restore() {
+    let dir = short_dir();
+    let _program = EndIfOutlived(dir.path());
+    crate::state::with_state_root(dir.path(), || {
+        let mut first = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let socket = start(&mut first, dir.path(), End::Lost);
+        let program = noted(dir.path());
+        let saved = first.build_manifest().tasks;
+
+        let mut second = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        second.restore_tasks(&saved);
+        land(&mut second);
+        finished(&mut second);
+        let id = second.runtime.background_tasks.tasks[0].id;
+        let title = App::build_task_viewer_for(id, &second.runtime.background_tasks.tasks[0]).title;
+        assert!(title.contains("detached"), "premise: {title:?}");
+        assert_eq!(second.build_manifest().tasks, saved, "its saved session");
+        assert_eq!(second.holds_jars(&[socket]), [false], "it says it holds it");
+
+        crash_with_its_capture(&mut first);
+        let mut third = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        third.restore_tasks(&second.build_manifest().tasks);
+        land(&mut third);
+        third.drain_background_tasks();
+        assert_eq!(noted(dir.path()), program, "a second program was started");
+        it_runs_on_here(&mut third);
+    });
+}
+
+/// #1806: a capture whose jar let spyc go, its program running on, stays as a
+/// background task once its pager shows its end, so the session names its jar.
+#[test]
+fn a_capture_let_go_stays_as_a_task_and_saved() {
+    let dir = short_dir();
+    let _program = EndIfOutlived(dir.path());
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let socket = start(&mut app, dir.path(), End::Lost);
+        let saved = app.build_manifest().tasks;
+        let size = (24, 80);
+        let stand_in = crate::pane::jar::detached(&socket, "let go\n", size);
+        let host = &mut app.runtime.pending_capture.as_mut().unwrap().host;
+        host.sever_jar();
+        let let_go = std::mem::replace(
+            host,
+            crate::pane::pty_host::PtyHost::around_jar(stand_in, size).unwrap(),
+        );
+        std::mem::forget(let_go);
+        eventually("the capture finished", || {
+            app.drain_pending_capture();
+            app.runtime.pending_capture.is_none()
+        });
+        let (title, _) = pager_title_and_last(&app);
+        assert!(title.contains("detached"), "premise: {title:?}");
+        assert_eq!(app.build_manifest().tasks, saved, "its saved session");
+
+        // A later restore takes it back, so the test ends its program there.
+        let mut next = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        next.restore_tasks(&saved);
+        land(&mut next);
+        next.drain_background_tasks();
+        it_runs_on_here(&mut next);
+    });
+}
+
+/// #2045: a quit takes the tasks it ended out of the saved session, and
+/// leaves there one whose program it couldn't reach.
+#[test]
+fn a_quit_leaves_a_detached_task_in_the_saved_session() {
+    let dir = short_dir();
+    let _program = EndIfOutlived(dir.path());
+    crate::state::with_state_root(dir.path(), || {
+        let mut first = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        start(&mut first, dir.path(), End::Lost);
+        let saved = first.build_manifest().tasks;
+        let mut second = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        second.state.session_id = Some(4242);
+        second.restore_tasks(&saved);
+        land(&mut second);
+        finished(&mut second);
+        crate::state::sessions::save_session(&second.build_manifest()).unwrap();
+        second.end_tasks_at_quit();
+        let left = (crate::state::sessions::load_manifests().into_iter())
+            .find(|m| m.id == 4242)
+            .expect("the session is saved");
+        assert_eq!(left.tasks, saved, "the quit forgot it");
+        assert!(noted(dir.path()).is_some_and(alive), "the quit ended it");
+        let host = &mut first.runtime.pending_capture.as_mut().unwrap().host;
+        host.shutdown(std::time::Duration::from_millis(500));
     });
 }

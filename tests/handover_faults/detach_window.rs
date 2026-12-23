@@ -2138,6 +2138,43 @@ pub fn crashed_plain_in(
     (world, saved.name, jars)
 }
 
+/// [`crashed_plain`], its spyc with a background task too: that task's jar
+/// is the first of the jars.
+pub fn crashed_with_a_task() -> (World, String, Vec<PathBuf>) {
+    let world = World::new();
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let _ = std::process::Command::new(spyc)
+        .arg("--version")
+        .fork_output();
+    let (mut a, n) = plain(&world, spyc, ("ha", "alpha"), Runs::Task, None);
+    let _before = running(&world, &[(a.pid(), n)]);
+    let mut saved = None;
+    eventually(
+        "premise: a's session names its tabs' jars and its task's",
+        || {
+            saved = (world.saved().into_iter()).find(|m| {
+                m.pid == Some(a.pid()) && m.tabs.len() == TABS && m.jars.len() == TABS + 1
+            });
+            saved.is_some()
+        },
+        || format!("{:?}; {}", world.saved(), a.tail()),
+    );
+    let saved = saved.expect("just found");
+    signal(a.pid(), rustix::process::Signal::KILL);
+    let _ = a.exit();
+    let (tabs, mut jars): (Vec<PathBuf>, Vec<PathBuf>) =
+        (saved.jars.into_iter()).partition(|j| saved.tabs.contains(j));
+    assert_eq!(jars.len(), 1, "premise: one task's jar: {jars:?}");
+    jars.extend(tabs);
+    eventually(
+        "premise: every jar of the crashed session has no owner",
+        || jars.iter().all(|j| ownerless(j)),
+        String::new,
+    );
+    (world, saved.name, jars)
+}
+
 /// #2523: a tab whose start outlasts the autosave's wait is saved with its
 /// jar and no program, until the next autosave names it. A crash that
 /// [`crashed_plain`] makes leaves a save that names every tab's program,
