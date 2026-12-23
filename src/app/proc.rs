@@ -496,17 +496,29 @@ fn foreground_command(
 /// signal would stop it as it sets the terminal's modes, spyc waiting on it
 /// for good.
 ///
+/// On macOS the program is also handed its standard input, output and error
+/// alone (`pty_host::own_fds`).
+///
 /// A start with a step before `exec` is a fork, never a spawn: on macOS
 /// [`run_child_in_foreground`] settles libnotify before it (#1610).
 #[cfg(unix)]
 fn take_terminal_in_child(cmd: &mut std::process::Command) {
     use std::os::unix::process::CommandExt;
+    #[cfg(target_os = "macos")]
+    let mut own = crate::pane::pty_host::own_fds::OwnFds::with_room_for(4096);
     // SAFETY: the closure runs in the forked child before `exec`, where only
     // async-signal-safe calls may run: `signal`, `setpgid`, `getpid` and
-    // `tcsetpgrp`, each on POSIX's list. It allocates nothing, takes no lock
-    // and touches nothing but its own stack.
+    // `tcsetpgrp`, each on POSIX's list, and on macOS what
+    // `OwnFds::close_on_exec` calls. It allocates nothing, takes no lock and
+    // touches nothing but its own stack and its own copy of `own`.
     unsafe {
-        cmd.pre_exec(|| {
+        cmd.pre_exec(move || {
+            // SPYC-TRAP(foreground-child-fds): macOS marks a new pipe or
+            // socket close-on-exec a moment after making it; one another
+            // thread was making as spyc forked would stay open here for as
+            // long as the program runs.
+            #[cfg(target_os = "macos")]
+            own.close_on_exec();
             let before = libc::signal(libc::SIGTTOU, libc::SIG_IGN);
             libc::setpgid(0, 0);
             let took = libc::tcsetpgrp(libc::STDIN_FILENO, libc::getpid()) == 0;
@@ -994,7 +1006,8 @@ mod reader_tests {
 /// What a foreground program is handed on macOS, where a new pipe or socket is
 /// marked close-on-exec only a moment after it is made: a program started in
 /// that moment by another thread holds it for its life.
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
+#[cfg(target_os = "macos")]
 mod foreground_fd_tests {
     use super::{ChildPlace, foreground_command};
     use crate::fork_lock::Fork;

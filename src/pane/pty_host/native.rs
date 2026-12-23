@@ -188,7 +188,7 @@ pub(super) fn mark_each_close_on_exec(open_max: i32) {
 }
 
 /// One past the highest descriptor this process may hold: the bound of
-/// [`mark_each_close_on_exec`].
+/// [`mark_each_close_on_exec`] and of `own_fds`' walk.
 pub(super) fn open_max() -> i32 {
     rustix::process::getrlimit(rustix::process::Resource::Nofile)
         .current
