@@ -42,11 +42,23 @@ fn fill(socket: &Path, token: &[u8]) -> Vec<Client> {
     }
 }
 
+/// Raise this process's open-file limit to `n`, if its hard limit allows, for
+/// a test and the jars it starts, which inherit it: macOS usually gives 256.
+fn allow_open_files(n: u64) {
+    use rustix::process::{Resource, getrlimit, setrlimit};
+    let mut limit = getrlimit(Resource::Nofile);
+    if limit.current.is_some_and(|c| c < n) {
+        limit.current = Some(limit.maximum.map_or(n, |m| m.min(n)));
+        setrlimit(Resource::Nofile, limit).expect("raise the open-file limit");
+    }
+}
+
 /// A `^d`'s session jar has as many connections as it takes when its spyc
 /// connects. That spyc says so and ends, its tab's program running on, and
 /// `spyc -r` takes the tab back.
 #[test]
 fn a_spyc_its_full_jar_refuses_says_so_and_spyc_r_brings_the_session_back() {
+    allow_open_files(2048);
     let dirs = Dirs::new();
     let _sessions = EndSessions(&dirs);
     let (tab, held, starts, session) = detached_and_held_at(&dirs, "program-start");
