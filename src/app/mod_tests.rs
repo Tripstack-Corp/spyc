@@ -918,6 +918,7 @@ mod guard_tests {
             "pane_starts",
             "capture_starts",
             "orphan_jars",
+            "tasks",
         ];
 
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
