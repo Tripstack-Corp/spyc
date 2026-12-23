@@ -501,7 +501,7 @@ const GOING_WAIT: Duration = Duration::from_secs(1);
 /// still there a moment after its connections close. Whether it runs is never
 /// the wait's to say: one that goes later is found gone by the take-back
 /// (#2060).
-fn runs_on(runs: impl Fn() -> bool, wait: Duration) -> bool {
+pub(super) fn runs_on(runs: impl Fn() -> bool, wait: Duration) -> bool {
     let until = Instant::now() + wait;
     while runs() {
         if Instant::now() >= until {

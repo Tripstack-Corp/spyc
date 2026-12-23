@@ -20,6 +20,11 @@
 //! `state::sessions::started_since`). A restart with jars off is marked the
 //! same way, beside no token ([`mark_native`]).
 //!
+//! A jar holds its program until an owner's first hello, and one no owner
+//! asks goes with nothing run, so its start's mark says so until one does
+//! (`unasked`, [`asking`]): a tab whose restart got no further starts again
+//! ([`Start::ran_nothing`]).
+//!
 //! A mark a crashed starter leaves goes with the jar's token
 //! (`tokens::forget`: a discard, an ending, the sweep of the jar's stale
 //! socket), or when a spyc takes the jar back (`take::try_once`), whose mark
@@ -28,6 +33,7 @@
 
 use std::path::{Path, PathBuf};
 
+use anyhow::Context as _;
 use serde::{Deserialize, Serialize};
 
 use super::JarProcess;
@@ -81,6 +87,10 @@ pub struct Start {
     /// The program, once the jar's welcome or the spawn named it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program: Option<JarProcess>,
+    /// No owner's hello has gone to the jar ([`asking`]). Absent on a mark
+    /// that doesn't say, whose jar may have been asked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unasked: bool,
 }
 
 impl Start {
@@ -91,6 +101,58 @@ impl Start {
         let bound = |s: &PathBuf| super::socket_state(s) != super::SocketState::Missing;
         self.jar.is_some() || self.program.is_some() || self.socket.as_ref().is_some_and(bound)
     }
+
+    /// Whether the start is over and ran nothing: no spyc asked its jar, and
+    /// the jar has gone as one does that started no program. An older spyc
+    /// asks a jar and leaves the mark as it was, so the jar's end says it
+    /// too: one that ends itself with its program over, or never started,
+    /// leaves no socket and no record, one killed with its program running
+    /// leaves its socket, and one that failed its record.
+    pub fn ran_nothing(&self) -> bool {
+        let no_trace = |s: &PathBuf| {
+            super::socket_state(s) == super::SocketState::Missing
+                && spyc_jar::record::path(s).symlink_metadata().is_err()
+        };
+        self.unasked
+            && self.program.is_none()
+            && self.jar.is_some_and(|jar| !super::runs(jar))
+            && self.socket.as_ref().is_some_and(no_trace)
+    }
+}
+
+/// Why no hello went to a jar: its start's mark, at this path, would go on
+/// saying that no owner has asked it.
+#[derive(Debug)]
+pub(super) struct NotAsked(PathBuf);
+
+impl std::fmt::Display for NotAsked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "spyc didn't ask the tab's jar for its program, as it can't write {}",
+            self.0.display()
+        )
+    }
+}
+
+/// An owner's hello is about to go to the jar at `socket`, which may start its
+/// program on it: its start's mark, in the tokens directory `dir`, stops
+/// saying that none has. No hello goes when it can't be written.
+pub(super) fn asking(dir: &Path, socket: &Path) -> anyhow::Result<()> {
+    let Some(path) = path_in(dir, socket) else {
+        return Ok(());
+    };
+    let _step = crate::handover_fault::step();
+    let _changing = changing();
+    let Some(mut said) = read(&path).filter(|said| said.start.unasked) else {
+        return Ok(());
+    };
+    said.start.unasked = false;
+    let said = serde_json::to_vec(&said)?;
+    crate::state::private::write(&path, &said).with_context(|| NotAsked(path))?;
+    crate::handover_fault::wrote(crate::handover_fault::Wrote::StartAsked);
+    crate::handover_fault::reached(crate::handover_fault::Point::StartAsked);
+    Ok(())
 }
 
 /// Held while a mark is written or read to be removed: the loop's save takes
@@ -172,6 +234,7 @@ impl Marked {
     /// The tab's program runs, as `program`.
     pub(in crate::pane) fn runs(&mut self, program: Option<JarProcess>) {
         self.starter.start.program = program;
+        self.starter.start.unasked = false;
         self.write();
     }
 
@@ -193,6 +256,7 @@ pub(super) fn mark_start(place: &Place, socket: &Path, tab: &str, replaces: Vec<
         tab: tab.to_string(),
         replaces,
         socket: socket.to_str().map(PathBuf::from),
+        unasked: true,
         ..Start::default()
     };
     let marked = Marked::new(path_in(&place.tokens, socket), start, None);
@@ -618,6 +682,108 @@ mod tests {
             &session(serde_json::json!({"pane_id": "tab"})),
         );
         assert!(!path.exists(), "a save that lists the tab left its mark");
+    }
+
+    /// SPYC-TRAP `jar-asked-on-disk-first`: an owner's hello goes only once the
+    /// start's mark on disk no longer says that none has; where that can't be
+    /// written none goes, and the error says why.
+    #[test]
+    fn no_owner_asks_a_jar_whose_mark_says_none_has() {
+        use std::os::unix::fs::PermissionsExt as _;
+        type Road = fn(&Place, &Path) -> anyhow::Result<()>;
+        let roads: [(&str, Road); 2] = [
+            ("connect_owner", |place, socket| {
+                super::super::place::connect_owner(place, socket, Duration::from_secs(5), b"t")
+                    .map(drop)
+            }),
+            ("connect_owner_asking", |place, socket| {
+                let mut looks = 0;
+                let waiting = || {
+                    looks += 1;
+                    looks < 100
+                };
+                super::super::place::connect_owner_asking(place, socket, b"t", waiting).map(drop)
+            }),
+        ];
+        for (road, asks) in roads {
+            let tmp = crate::pane::jar::test_dir::TestDir::new("ask");
+            let place = place_in(tmp.path());
+            place.prepare().unwrap();
+            let socket = place.socket("tab");
+            super::super::tokens::save(&place, &socket, b"t").unwrap();
+            super::mark_start(&place, &socket, "tab", vec!["old".into()]).keep();
+            let mark = super::path_in(&place.tokens, &socket).unwrap();
+            let unasked = |mark: &Path| super::read(mark).expect("a mark").start.unasked;
+            assert!(unasked(&mark), "premise: a new start's jar is unasked");
+            let jar = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+            jar.set_nonblocking(true).unwrap();
+
+            let set = |mode| {
+                let mode = std::fs::Permissions::from_mode(mode);
+                std::fs::set_permissions(&place.tokens, mode).unwrap();
+            };
+            set(0o500);
+            let said = asks(&place, &socket);
+            set(0o700);
+            let said = format!("{:#}", said.expect_err(road));
+            assert!(
+                said.contains("can't write") && said.contains(&mark.display().to_string()),
+                "{road}: {said}"
+            );
+            assert!(jar.accept().is_err(), "{road}: the jar was asked");
+            assert!(unasked(&mark), "{road}");
+
+            jar.set_nonblocking(false).unwrap();
+            let seen = std::thread::spawn(move || {
+                use std::io::Read as _;
+                let (mut hello, _) = jar.accept().unwrap();
+                hello.read_exact(&mut [0]).unwrap();
+                super::read(&mark).expect("a mark").start.unasked
+            });
+            assert!(asks(&place, &socket).is_err(), "{road}: no jar answers");
+            assert!(
+                !seen.join().unwrap(),
+                "{road}: asked, and the mark says not"
+            );
+        }
+    }
+
+    /// A start no spyc asked ran nothing once its jar has gone with no trace.
+    /// An older spyc asks and leaves the mark, so a jar killed with a program
+    /// (its socket left) or one that failed (its record) isn't one.
+    #[test]
+    fn only_a_jar_gone_without_a_trace_ran_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let socket = tmp.path().join("j.sock");
+        let runs = crate::pane::jar::process_of(std::process::id());
+        let gone = Some(crate::pane::jar::test_dir::gone_jar());
+        assert!(runs.is_some(), "premise: this test's own start is read");
+        let start = |jar, program, unasked| super::Start {
+            tab: "b".into(),
+            socket: Some(socket.clone()),
+            jar,
+            program,
+            unasked,
+            ..super::Start::default()
+        };
+        let ran_nothing = |jar, program, unasked| start(jar, program, unasked).ran_nothing();
+        assert_eq!(
+            [
+                ran_nothing(gone, None, true),
+                ran_nothing(gone, None, false),
+                ran_nothing(gone, gone, true),
+                ran_nothing(runs, None, true),
+                ran_nothing(None, None, true),
+            ],
+            [true, false, false, false, false],
+            "(gone unasked, asked, a program named, the jar running, no jar named)"
+        );
+        let record = spyc_jar::record::path(&socket);
+        std::fs::write(&record, "").unwrap();
+        assert!(!ran_nothing(gone, None, true), "a jar that failed");
+        std::fs::remove_file(&record).unwrap();
+        super::super::test_dir::dead_socket(&socket);
+        assert!(!ran_nothing(gone, None, true), "a jar killed");
     }
 
     /// #2541: a take-back keeps what a crashed starter's mark says of the

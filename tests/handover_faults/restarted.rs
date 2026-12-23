@@ -9,6 +9,9 @@
 use super::detach_window::{crash, hold, spyc_r_row_in};
 use super::*;
 
+#[path = "mid_start.rs"]
+mod mid_start;
+
 /// A world whose spycs stop at `points` (comma-separated), each once a test
 /// makes its FIFO ([`fifo`]).
 fn world_pausing_at(points: &str) -> World {
@@ -279,12 +282,18 @@ fn a_restart_crashed_early_runs_once(point: &str) {
     let held = hold(&go, "the spyc stands in its restart");
     crash(&mut a);
     drop(held);
-    let r = restored(&world);
+    comes_back_running(&world);
+}
+
+/// `spyc -r` has the tab running, one copy of it, after a crash in its
+/// restart.
+fn comes_back_running(world: &World) {
+    let r = restored(world);
     let refused = || squeezed(&r.text()).contains("can'tberestarted");
     let runs = || {
         world.jars().iter().any(|s| {
             pid_of(s, "owner_pid") == Some(r.pid())
-                && pid_of(s, "program_pid").is_some_and(|p| running_programs(&world).contains(&p))
+                && pid_of(s, "program_pid").is_some_and(|p| running_programs(world).contains(&p))
         })
     };
     eventually(
@@ -296,14 +305,40 @@ fn a_restart_crashed_early_runs_once(point: &str) {
         (
             refused(),
             world.starts().len(),
-            running_programs(&world).len()
+            running_programs(world).len()
         ),
         (false, 2, 1),
         "(refused, started, running): {}",
         r.tail()
     );
-    no_jar_left_over(&world, &r);
-    no_check_fired(&world, "after the -r");
+    no_jar_left_over(world, &r);
+    no_check_fired(world, "after the -r");
+}
+
+/// What the mark of the last restart says of its start.
+fn restart_mark(world: &World) -> serde_json::Value {
+    let marks = std::fs::read_dir(world.state().join("spyc/jar-tokens")).unwrap();
+    marks
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "starting"))
+        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .filter_map(|said| serde_json::from_str::<serde_json::Value>(&said).ok())
+        .map(|said| said["start"].clone())
+        .find(|start| start["replaces"].is_array())
+        .expect("a restart's mark")
+}
+
+/// The jar the mark `start` names.
+fn marked_jar(start: &serde_json::Value) -> i32 {
+    let pid = start["jar"]["pid"].as_i64().expect("the mark names a jar");
+    pid.try_into().unwrap()
+}
+
+/// End the process `pid` as it stands, and wait for its end.
+fn kill_now(pid: i32) {
+    let p = rustix::process::Pid::from_raw(pid).expect("a pid");
+    let _ = rustix::process::kill_process(p, rustix::process::Signal::KILL);
+    eventually(&format!("{pid} has ended"), || !alive(pid), String::new);
 }
 
 /// The start marked, its jar not started: nothing of it runs, so the tab
@@ -317,6 +352,153 @@ fn a_crash_before_a_restarts_jar_starts_the_tab_again() {
 #[test]
 fn a_crash_before_a_restarts_jar_answers_runs_the_tab_once() {
     a_restart_crashed_early_runs_once("jar-spawned");
+}
+
+/// The jar goes before any spyc asks it for its program, as one does whose
+/// terminal closes before it has left that terminal's session: nothing of it
+/// ran, so the tab starts again.
+#[test]
+fn a_crash_in_a_restart_whose_jar_dies_unasked_starts_the_tab_again() {
+    let _turn = Turn::take();
+    let world = world_pausing_at("jar-spawned").jars_pausing_at("lock-taken");
+    let mut a = one_tab(&world);
+    saved_as(&world, "running", &a);
+    let go = fifo(&world, "jar-spawned");
+    let jars_stop = world.pause_fifo();
+    restart(&a);
+    let held = hold(&go, "the spyc stands in its restart");
+    crash(&mut a);
+    drop(held);
+    kill_now(marked_jar(&restart_mark(&world)));
+    std::fs::remove_file(jars_stop).unwrap();
+    comes_back_running(&world);
+}
+
+/// So for a jar no spyc asked in all the time it waits, which ends itself.
+#[test]
+fn a_crash_in_a_restart_whose_jar_gives_up_waiting_starts_the_tab_again() {
+    let world = world_pausing_at("jar-spawned");
+    let jar = {
+        let _turn = Turn::take();
+        let mut a = one_tab(&world);
+        saved_as(&world, "running", &a);
+        let go = fifo(&world, "jar-spawned");
+        restart(&a);
+        let held = hold(&go, "the spyc stands in its restart");
+        eventually(
+            "the new jar listens",
+            || {
+                let socket = &restart_mark(&world)["socket"];
+                Path::new(socket.as_str().expect("the mark names a socket")).exists()
+            },
+            || a.tail(),
+        );
+        crash(&mut a);
+        drop(held);
+        marked_jar(&restart_mark(&world))
+    };
+    eventually("the jar ends itself", || !alive(jar), String::new);
+    let _turn = Turn::take();
+    comes_back_running(&world);
+}
+
+/// `^a R`, the spyc ended at `start.asked` in it, the second start it makes:
+/// the new jar's mark no longer says that no owner asked it, and no hello has
+/// gone, so the jar has run nothing. That jar.
+fn crashed_as_it_asks(world: &mut World) -> i32 {
+    let point = "start.asked:2";
+    world.knobs.push(("SPYC_HANDOVER_FAULT", point.into()));
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let mut a = one_tab(world);
+    saved_as(world, "running", &a);
+    restart(&a);
+    a.killed_at(world, point);
+    let start = restart_mark(world);
+    assert!(
+        start["unasked"].is_null() && start["program"].is_null(),
+        "premise: the mark says asked, and names no program: {start}"
+    );
+    assert_eq!(world.starts().len(), 1, "premise: the new jar ran nothing");
+    marked_jar(&start)
+}
+
+/// Killed between the mark and the hello, the jar still holding the program:
+/// `spyc -r` takes it back and the program runs, once.
+#[test]
+fn a_crash_as_a_restart_asks_its_jar_runs_the_tab_once() {
+    let _turn = Turn::take();
+    let mut world = World::new();
+    crashed_as_it_asks(&mut world);
+    comes_back_running(&world);
+}
+
+/// The same, and the jar gone since: the mark can't say that nothing ran, so
+/// `spyc -r` refuses the tab rather than start what may run already.
+#[test]
+fn a_crash_as_a_restart_asks_a_jar_that_goes_starts_nothing() {
+    let _turn = Turn::take();
+    let mut world = World::new();
+    kill_now(crashed_as_it_asks(&mut world));
+    let r = restored(&world);
+    let refused = || squeezed(&r.text()).contains("can'tberestarted");
+    eventually(
+        "the -r spyc refuses the tab, or starts its program",
+        || refused() || world.starts().len() > 1,
+        || format!("starts {:?}\n{}", world.starts(), r.tail()),
+    );
+    assert_eq!(
+        (refused(), world.starts().len()),
+        (true, 1),
+        "(refused, started): {}",
+        r.tail()
+    );
+    no_check_fired(&world, "after the -r");
+}
+
+/// An older spyc that takes such a jar as its owner starts its program and
+/// says nothing of it in the start's mark. Both gone since, and the program
+/// running on, `spyc -r` starts none beside it.
+#[test]
+fn a_crash_in_a_restart_whose_jar_an_older_spyc_asked_starts_no_second_program() {
+    let _turn = Turn::take();
+    let world = world_pausing_at("jar-spawned");
+    let mut a = one_tab_in(&world, &home_running(&world, STUBBORN, true));
+    saved_as(&world, "running", &a);
+    let go = fifo(&world, "jar-spawned");
+    restart(&a);
+    let held = hold(&go, "the spyc stands in its restart");
+    crash(&mut a);
+    drop(held);
+    let start = restart_mark(&world);
+    let socket = PathBuf::from(start["socket"].as_str().expect("the mark names a socket"));
+    let tokens = world.state().join("spyc/jar-tokens");
+    let token = std::fs::read(tokens.join(socket.file_stem().unwrap())).unwrap();
+    let older = connect_jar(&socket, Role::Owner, token.trim_ascii());
+    started(&world, 2, &a);
+    let second = world.starts()[1].0;
+    kill_now(marked_jar(&start));
+    drop(older);
+    assert_eq!(
+        restart_mark(&world)["unasked"],
+        true,
+        "premise: the mark still says no spyc asked the jar"
+    );
+    assert!(alive(second), "premise: the program outlives its jar");
+    let r = restored(&world);
+    let refused = || squeezed(&r.text()).contains("can'tberestarted");
+    eventually(
+        "the -r spyc refuses the tab, or starts another program",
+        || refused() || world.starts().len() > 2,
+        || format!("starts {:?}\n{}", world.starts(), r.tail()),
+    );
+    assert_eq!(
+        (refused(), running_programs(&world)),
+        (true, vec![second]),
+        "(refused, running): {}",
+        r.tail()
+    );
+    kill_now(second);
+    no_check_fired(&world, "after the -r");
 }
 
 /// With jars off the program dies with its spyc, unless it ignores the

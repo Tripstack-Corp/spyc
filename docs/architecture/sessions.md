@@ -229,6 +229,24 @@ knows only the pid and start in it reads those. A restart with
 `[pane] jars = false` is marked the same way, by its tab's id. The sweep of gone jars spares
 the jars both the save and the marks name.
 
+<!-- SPYC-TRAP: jar-asked-on-disk-first -->
+A crash between a restart's jar starting and its answer left that jar with no
+program: it holds it for its first owner, and goes with nothing run, after its
+wait or, still in the crashed spyc's session, with that spyc's terminal. The
+mark named a jar and no program, so `spyc -r` read the tab as one whose program
+nothing can look for, and refused it for good. The mark now says `unasked`
+until an owner's hello is about to go: `place::connect_owner` and
+`place::connect_owner_asking`, the only roads to one (a start, a take-back, a
+restart's end, a discard), first write the mark without it, and send no hello
+when they can't. Written after the hello, a crash between the two would leave
+a program running that the mark says never started, and `spyc -r` would start
+a second. A spyc from before the mark said so asks without clearing it, so the
+mark isn't believed alone (`Start::ran_nothing`): the jar must also have gone
+as one does that ends itself, its socket and its record gone. One killed with
+its program running leaves its socket, one that failed its record, and the tab
+stays refused. Nothing is synced: a power cut that could undo the write ends
+the program too.
+
 A start that lands is saved without the autosave's debounce, once no start is
 under way, so a burst of them makes one save, on the autosave's worker. That
 keeps the time a mark is needed short; the mark is what closes the gap.

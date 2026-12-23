@@ -567,7 +567,12 @@ impl App {
                 self.land_in(project, |app| app.restore_kept_tab(kept, orphan.socket));
                 continue;
             }
-            let saved = saved_tab(orphan);
+            let mut saved = saved_tab(orphan);
+            // As a session's restore does (`open_restored_pane_tab`): a tab
+            // here can have its id, one refused beside this very jar.
+            if self.runtime.project_of_pane(&saved.pane_id).is_some() {
+                saved.pane_id = uuid::Uuid::now_v7().to_string();
+            }
             self.land_in(project, |app| {
                 app.spawn_tab_for(
                     &saved.command,

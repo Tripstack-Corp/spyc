@@ -749,8 +749,7 @@ impl App {
             .project_mut()
             .pane_tabs
             .as_mut()
-            .and_then(|tabs| tabs.tabs_mut().iter_mut().find(|e| e.info.id == tab))
-            .filter(|e| e.pane.stands_in_for(&start))
+            .and_then(|tabs| stand_in_of(tabs, &tab, &start))
         else {
             if let Ok(pane) = pane {
                 pane.shutdown_detached(END_WAIT, A_CLOSED_TAB.into(), self.closes());
@@ -884,8 +883,9 @@ fn before_launch(tab: &str) {
 #[cfg(not(test))]
 const fn before_launch(_: &str) {}
 
-/// How long `^a R` waits for a jar to say who owns it before it asks: a bound
-/// only, since the restart's worker asks again when it gets no answer.
+/// How long `^a R` waits for a jar to say who owns it, or for one on its way
+/// out to go, before it asks: a bound only, since the restart's worker asks
+/// again when it gets no answer.
 const ASK_OWNER: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// How long a stand-in, or a pane nothing will show, has to end.
@@ -895,6 +895,17 @@ const END_WAIT: std::time::Duration = std::time::Duration::from_millis(250);
 const A_CLOSED_TAB: &str = "a tab closed as it started";
 /// A tab whose jar ended spyc's lease, its old connection put away.
 const A_LAPSED_TAB: &str = "a tab taken back";
+
+/// The tab in `tabs` that the start `start` of tab `tab` lands in: its
+/// stand-in, never just the first of that id, or a start another tab of its id
+/// comes before would be ended as a closed tab's.
+fn stand_in_of<'a>(
+    tabs: &'a mut crate::pane::PaneTabs,
+    tab: &str,
+    start: &jar::Watch,
+) -> Option<&'a mut crate::pane::TabEntry> {
+    (tabs.tabs_mut().iter_mut()).find(|e| e.info.id == tab && e.pane.stands_in_for(start))
+}
 
 /// The tab's state, for the pane that took its stand-in's place: a program
 /// taken back, or left to another spyc, is in its conversation already and

@@ -1454,21 +1454,8 @@ fn a_link_in_the_sessions_directory_names_no_session() {
     drop(host);
 }
 
-/// Every contact with a jar's socket goes through the one ownership check in
-/// `place` (the 3.0 review, E2): no production code outside it connects,
-/// looks a jar up or attaches by itself. Fails closed: `place` must hold
-/// each call it wraps, and the scan must have read spyc's sources.
-#[test]
-fn every_jar_socket_is_reached_through_the_ownership_check() {
-    const CALLS: &[&str] = &[
-        "Client::connect(",
-        "client::describe(",
-        "spyc_jar::attach::run(",
-        "answers_now(",
-        "reach_now(",
-    ];
-    const PLACE: &str = "src/pane/jar/place.rs";
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+/// spyc's sources under `root`, but for its tests' own files.
+fn spycs_sources(root: &Path) -> Vec<String> {
     let files: Vec<String> = crate::guard_support::repo_files(root, &["rs"])
         .into_iter()
         .filter(|p| p.starts_with("src/"))
@@ -1488,6 +1475,54 @@ fn every_jar_socket_is_reached_through_the_ownership_check() {
         "only {} source files read: the guard reads the wrong place",
         files.len()
     );
+    files
+}
+
+/// SPYC-TRAP `jar-asked-on-disk-first`: an owner's hello starts a held jar's
+/// program, so only `place`'s two owner connections, which first clear the
+/// start's mark, name the owner's role. A new road that asks a jar for its
+/// program is one of these callers. Fails closed on the roads there are.
+#[test]
+fn every_owners_hello_clears_the_start_mark_first() {
+    const PLACE: &str = "src/pane/jar/place.rs";
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let (mut named, mut roads) = (Vec::new(), Vec::new());
+    for path in spycs_sources(root) {
+        let src = std::fs::read_to_string(root.join(&path)).unwrap();
+        let code = crate::guard_support::code_only(&crate::guard_support::production_half(&src));
+        named.extend(code.matches("Role::Owner").map(|_| path.clone()));
+        if path != PLACE && code.contains("place::connect_owner") {
+            roads.push(path);
+        }
+    }
+    assert_eq!(
+        named, [PLACE; 2],
+        "an owner's hello around the start's mark"
+    );
+    roads.sort();
+    assert_eq!(
+        roads,
+        ["end_held", "mod", "orphans", "take"].map(|f| format!("src/pane/jar/{f}.rs")),
+        "the roads to a jar's program: a start, a take-back, a restart's end, a discard"
+    );
+}
+
+/// Every contact with a jar's socket goes through the one ownership check in
+/// `place` (the 3.0 review, E2): no production code outside it connects,
+/// looks a jar up or attaches by itself. Fails closed: `place` must hold
+/// each call it wraps, and the scan must have read spyc's sources.
+#[test]
+fn every_jar_socket_is_reached_through_the_ownership_check() {
+    const CALLS: &[&str] = &[
+        "Client::connect(",
+        "client::describe(",
+        "spyc_jar::attach::run(",
+        "answers_now(",
+        "reach_now(",
+    ];
+    const PLACE: &str = "src/pane/jar/place.rs";
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let files = spycs_sources(root);
     let mut offenders = Vec::new();
     let mut wrapped = vec![false; CALLS.len()];
     for path in &files {

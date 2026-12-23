@@ -13,8 +13,8 @@
 //! Every client reaches a jar's socket through this one check (the 3.0
 //! review, E2): [`trusted_dir`] before a directory of sockets is read,
 //! [`trusted`] before a socket is reached, and the wrappers [`connect`],
-//! [`connect_while`], [`connect_asking`], [`describe`], [`describe_within`]
-//! and [`attach`], the only places spyc connects to a jar.
+//! [`connect_owner`], [`connect_owner_asking`], [`connect_while`],
+//! [`connect_asking`], [`describe`], [`describe_within`] and [`attach`], the only places spyc connects to a jar.
 //! Spawn, adopt, retake, a session's start, `spyc attach`, `spyc shutdown`,
 //! `spyc --jars`, the orphan finder, the store's sweep and the MCP proxy that
 //! follows `SPYC_JAR_SOCKET` all pass through them, and so does the SSH-agent
@@ -373,6 +373,32 @@ pub fn connect(
 ) -> anyhow::Result<(spyc_jar::client::Client, spyc_jar::proto::Msg)> {
     trusted_now(socket)?;
     spyc_jar::client::Client::connect(socket, role, wait, token)
+}
+
+/// [`connect`] as the owner of the jar at `socket`, one of `place`'s, once its
+/// start's mark no longer says that no owner has asked it
+/// ([`start_mark::asking`](super::start_mark::asking)).
+// SPYC-TRAP(jar-asked-on-disk-first): an owner's hello may start the jar's
+// program, so every one goes through here or [`connect_owner_asking`].
+pub fn connect_owner(
+    place: &Place,
+    socket: &Path,
+    wait: std::time::Duration,
+    token: &[u8],
+) -> anyhow::Result<(spyc_jar::client::Client, spyc_jar::proto::Msg)> {
+    super::start_mark::asking(&place.tokens, socket)?;
+    connect(socket, spyc_jar::proto::Role::Owner, wait, token)
+}
+
+/// [`connect_owner`], waited for as [`connect_asking`] waits.
+pub fn connect_owner_asking(
+    place: &Place,
+    socket: &Path,
+    token: &[u8],
+    waiting: impl FnMut() -> bool,
+) -> anyhow::Result<(spyc_jar::client::Client, spyc_jar::proto::Msg)> {
+    super::start_mark::asking(&place.tokens, socket)?;
+    connect_asking(socket, spyc_jar::proto::Role::Owner, token, waiting)
 }
 
 /// A lookup's connection to the jar at `socket`, once [`trusted`], its
