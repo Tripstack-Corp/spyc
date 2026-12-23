@@ -1,5 +1,6 @@
 //! Which jars spyc upgrades, with real ones: a jar that runs a copy of the
-//! entry it was asked to take runs this build (#2069).
+//! entry it was asked to take runs this build (#2069), and one on a newer build
+//! is never moved to an older one (#1439).
 
 use super::super::jar_upgrades::{JarUpgrades, Looked};
 use super::jar_start::{built_jar, jar_app, short_dir};
@@ -48,5 +49,46 @@ fn a_jar_that_resumed_as_its_own_copy_of_the_entry_counts_as_upgraded() {
                 "the next spyc finds it on this build"
             );
         }
+    });
+}
+
+/// #1439, the owner's ruling: a running tab is never moved back to an older
+/// build on its own. A jar on a newer build than this spyc's store has is left
+/// on it, and that is said; one on the same version, built from other sources,
+/// is still upgraded.
+#[test]
+fn a_jar_on_a_newer_build_is_never_upgraded_to_an_older_entry() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let store = dir.path().join("store");
+        let newer = entry(&store, "99.0.0-aaaaaaaaaaaa");
+        let older = entry(&store, "98.0.0-bbbbbbbbbbbb");
+        let same = entry(&store, "99.0.0-cccccccccccc");
+        let mut app = jar_app(dir.path(), newer, crate::pane::jar::place::HOLD);
+        let (id, socket) = open(&mut app, dir.path());
+        let runs = || says(&socket, "build");
+        assert_eq!(
+            runs().as_deref(),
+            Some("99.0.0-aaaaaaaaaaaa"),
+            "premise: the jar names its entry"
+        );
+
+        next_look(&mut app, &older, UPGRADE_WAIT).expect("a tab to look at");
+        assert_eq!(
+            runs().as_deref(),
+            Some("99.0.0-aaaaaaaaaaaa"),
+            "moved to an older build"
+        );
+        let said = flashed(&app);
+        assert!(said.contains("99.0.0") && said.contains("98.0.0"), "{said}");
+        assert_eq!(
+            next_look(&mut app, &older, UPGRADE_WAIT),
+            None,
+            "asked once a session"
+        );
+
+        app.runtime.jar_upgrades = JarUpgrades::default();
+        upgrades(&mut app, &same, &id);
+        assert_eq!(runs().as_deref(), Some("99.0.0-cccccccccccc"));
     });
 }
