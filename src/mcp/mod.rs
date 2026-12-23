@@ -162,7 +162,10 @@ fn control_params(token: &[u8]) -> serde_json::Value {
 /// The archives with unwritten changes in the spyc of `pid`, for
 /// `spyc shutdown`'s question, with the session's `token`. `Ok(None)` from a
 /// spyc that predates the question; an error says why it didn't answer.
-pub fn ask_unwritten(pid: i32, token: &[u8]) -> anyhow::Result<Option<Vec<String>>> {
+pub fn ask_unwritten(
+    pid: i32,
+    token: &[u8],
+) -> anyhow::Result<Option<Vec<crate::mcp_cmd::UnwrittenArchive>>> {
     use anyhow::Context as _;
     let pid = u32::try_from(pid).context("a spyc's pid is positive")?;
     let sock = socket_path_for(pid).context("no state directory for spyc's socket")?;
@@ -181,13 +184,18 @@ pub fn ask_unwritten(pid: i32, token: &[u8]) -> anyhow::Result<Option<Vec<String
     }
     let archives = &reply["result"]["archives"];
     anyhow::ensure!(archives.is_array(), "its answer names no archives: {reply}");
-    Ok(Some(protocol::strings(archives)))
+    Ok(Some(protocol::archives(archives)))
 }
 
 /// Have the spyc of `pid` save its session and quit, ending its tabs, as
 /// `:q` would (`spyc shutdown`), with the session's `token`, dropping the
-/// unwritten changes to the archives `drop` and no others.
-pub fn ask_shutdown(pid: i32, token: &[u8], drop: &[String]) -> anyhow::Result<()> {
+/// unwritten changes to the archives `drop`, as [`ask_unwritten`] gave them,
+/// and no others.
+pub fn ask_shutdown(
+    pid: i32,
+    token: &[u8],
+    drop: &[crate::mcp_cmd::UnwrittenArchive],
+) -> anyhow::Result<()> {
     use anyhow::Context as _;
     let pid = u32::try_from(pid).context("a spyc's pid is positive")?;
     let sock = socket_path_for(pid).context("no state directory for spyc's socket")?;
@@ -395,7 +403,11 @@ impl std::fmt::Display for NoAnswer {
 
 /// Ask the spyc at `sock` to shut down, with the session's `token`, dropping
 /// the unwritten changes to `drop`, and read its answer.
-fn request_shutdown(sock: &Path, token: &[u8], drop: &[String]) -> anyhow::Result<()> {
+fn request_shutdown(
+    sock: &Path,
+    token: &[u8],
+    drop: &[crate::mcp_cmd::UnwrittenArchive],
+) -> anyhow::Result<()> {
     let mut params = control_params(token);
     params["drop"] = serde_json::json!(drop);
     let reply = request(sock, protocol::SHUTDOWN_METHOD, &params)?;

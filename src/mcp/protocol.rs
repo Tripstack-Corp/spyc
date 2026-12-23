@@ -15,7 +15,7 @@ use commands::{
     wait_for_scope_clear_command,
 };
 pub(super) use control::{
-    LOOP_DIDNT_ANSWER, RELEASE_METHOD, SHUTDOWN_METHOD, UNWRITTEN_METHOD, UPGRADE_METHOD, strings,
+    LOOP_DIDNT_ANSWER, RELEASE_METHOD, SHUTDOWN_METHOD, UNWRITTEN_METHOD, UPGRADE_METHOD, archives,
 };
 
 use super::deadline::{READ_TOOL_TIMEOUT, REPLY_BUDGETS_META, published_budgets, reply_budget};

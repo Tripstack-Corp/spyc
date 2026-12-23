@@ -766,24 +766,22 @@ impl App {
 /// walked down from the root spyc's start checked, so a link swapped in for
 /// the root since deletes nothing of anyone's.
 pub fn sweep_orphan_staging() {
+    sweep_trees();
+    kept::keep_left_saves();
+}
+
+fn sweep_trees() {
     let Some(root) = archives_root() else { return };
     let Ok(entries) = crate::state::private::list(&root) else {
         return;
     };
-    let me = std::process::id();
     let noted: std::collections::HashSet<String> = entries
         .iter()
         .filter_map(|e| Some(e.name.to_str()?.strip_suffix(kept::NOTED)?.to_string()))
         .collect();
     for entry in entries {
         let name = entry.name.to_string_lossy();
-        let Some((pid, _)) = name.split_once('-') else {
-            continue;
-        };
-        let Ok(pid) = pid.parse::<u32>() else {
-            continue;
-        };
-        if pid == me || !ended(pid) {
+        if !left_by_one_gone(&name) {
             continue;
         }
         if let Some(tree) = name.strip_suffix(kept::NOTED) {
@@ -792,6 +790,13 @@ pub fn sweep_orphan_staging() {
             let _ = crate::state::private::remove_tree(&entry.path);
         }
     }
+}
+
+/// Whether `name`, `<pid>-<rest>`, is of a spyc that has ended, never this one.
+fn left_by_one_gone(name: &str) -> bool {
+    name.split_once('-')
+        .and_then(|(pid, _)| pid.parse().ok())
+        .is_some_and(|pid: u32| pid != std::process::id() && ended(pid))
 }
 
 /// Whether the spyc that was `pid` has ended: no process has the pid, or one

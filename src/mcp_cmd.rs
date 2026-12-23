@@ -50,6 +50,15 @@ pub fn report_note(raw: &str) -> Option<String> {
 
 use std::sync::mpsc;
 
+/// An archive with unwritten changes, and which they were when they were
+/// looked at: `state` is another once anything more is changed, so a yes to a
+/// question that named these lets go no later one.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct UnwrittenArchive {
+    pub path: String,
+    pub state: String,
+}
+
 /// A request sent from an MCP server thread to the main event loop.
 #[derive(Debug)]
 pub struct McpRequest {
@@ -397,10 +406,12 @@ pub enum McpCommand {
     /// `spyc shutdown` asked this spyc to save its session and quit, ending
     /// its tabs (`spyc/shutdown`). `drop` is the archives, as
     /// `UnwrittenArchives` named them, whose unwritten changes its user let
-    /// go; any other's are kept. Fire-and-forget.
-    Shutdown { drop: Vec<String> },
+    /// go; any other's, and those of one changed since, are kept.
+    /// Fire-and-forget.
+    Shutdown { drop: Vec<UnwrittenArchive> },
     /// `spyc shutdown` asks which archives have unwritten changes, for its
-    /// question to name (`spyc/unwritten`): `{"archives": [path, …]}`.
+    /// question to name (`spyc/unwritten`):
+    /// `{"archives": [{"path": …, "state": …}, …]}` ([`UnwrittenArchive`]).
     UnwrittenArchives,
     /// Another spyc's look for jars no spyc owns asks whether this spyc holds
     /// the jars at `sockets` (`spyc/holds`, #2037): its saved session lists

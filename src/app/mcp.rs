@@ -502,7 +502,7 @@ impl App {
             McpCommand::Shutdown { drop } => {
                 self.state
                     .note_event("`spyc shutdown` asked: saving the session and quitting");
-                self.let_go_of(&drop);
+                self.let_go_of(drop);
                 self.end_session();
                 McpResponse::Ok {
                     message: "shutting down".into(),

@@ -215,7 +215,7 @@ fn a_change_unwritten_when_the_terminal_is_lost_outlives_the_next_start() {
 /// didn't name, as when it was changed after the question, is kept.
 #[test]
 fn a_shutdown_drops_only_the_archives_it_names() {
-    use crate::mcp_cmd::{McpCommand, McpResponse};
+    use crate::mcp_cmd::{McpCommand, McpResponse, UnwrittenArchive};
     for (named, left) in [(true, 0), (false, 1)] {
         with_extracted(|app, copy, archives| {
             std::fs::write(copy, CHANGED).unwrap();
@@ -224,8 +224,9 @@ fn a_shutdown_drops_only_the_archives_it_names() {
                 panic!("{asked:?}");
             };
             let answer: serde_json::Value = serde_json::from_str(&message).unwrap();
-            let archive = answer["archives"][0].as_str().expect("named").to_string();
-            assert!(archive.ends_with("/pkg.zip"), "{answer}");
+            let archive: UnwrittenArchive =
+                serde_json::from_value(answer["archives"][0].clone()).expect("named");
+            assert!(archive.path.ends_with("/pkg.zip"), "{answer}");
             let drop = if named { vec![archive] } else { Vec::new() };
             app.execute_mcp_command(McpCommand::Shutdown { drop });
             assert!(app.state.should_quit);

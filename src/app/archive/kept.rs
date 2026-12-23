@@ -2,10 +2,11 @@
 //! this process and its staging trees, and no saved session carries a mount,
 //! so a spyc that ends drops them. Every way out that has someone to ask asks
 //! first, naming the archives ([`App::ask_about_unwritten`]); a yes lets go
-//! what the question named ([`App::agree_to_drop`]) and no more. An archive
-//! changed since, as by an agent saving a member while `^d`'s session jar
-//! starts, is found as the staging trees go ([`App::clean_all_staging`]): its
-//! tree is moved to a folder of its own, under [`KEPT`], which no start's sweep
+//! the changes there were as it asked ([`App::agree_to_drop`]) and no more. An
+//! archive changed since, as by an agent saving a member while the question
+//! waits or `^d`'s session jar starts, is found as the staging trees go
+//! ([`App::clean_all_staging`]), whether or not the question named it: its tree
+//! is moved to a folder of its own, under [`KEPT`], which no start's sweep
 //! deletes, with a list of the changes beside it.
 //!
 //! A spyc that is killed, terminated or loses its terminal can ask nobody and
@@ -15,13 +16,21 @@
 //! start's sweep moves a dead spyc's tree with such a list to a kept folder,
 //! and every start says which are there ([`App::say_kept_archives`]) until the
 //! person deletes them.
+//!
+//! An editor has a private copy of its member, and `e` stops the loop until it
+//! exits, so spyc may be gone before it hears of a save there. The note beside
+//! the copy's folder says what the copy held when spyc last had all of it
+//! ([`Taken`]); the next start's sweep keeps a dead spyc's copy that holds
+//! something else since ([`keep_left_saves`]).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use crate::app::App;
 use crate::archive::Change;
+use crate::archive::mount::ArchiveMount;
+use crate::mcp_cmd::UnwrittenArchive;
 
 /// What the folder of an archive's kept changes is called, before what its
 /// staging tree was. No process id opens it, so no spyc's sweep of the trees
@@ -42,12 +51,84 @@ pub(super) const NOTED: &str = ".changed";
 /// lists of those there are.
 #[derive(Debug, Default)]
 pub struct Unwritten {
-    /// Those the last question named.
-    named: Vec<PathBuf>,
+    /// Those the last question named, as they were then.
+    named: Vec<UnwrittenArchive>,
     /// Those a yes let go, for the spyc that ends now.
-    agreed: Vec<PathBuf>,
+    agreed: Vec<UnwrittenArchive>,
     /// Each changed archive's staging tree, and the changes its list has.
     noted: HashMap<PathBuf, (PathBuf, Vec<Change>)>,
+    /// The archives whose list can't be written, each said once.
+    unnoted: HashSet<PathBuf>,
+}
+
+/// What an editor's copy of a member held when spyc last had all of it: as
+/// spyc wrote it, or as it last put a save back in the staged copy. Kept in
+/// the note beside the copy's folder, for the start after a kill.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub struct Taken {
+    archive: String,
+    /// The member's journal path.
+    inner: String,
+    /// The copy's name in its folder.
+    name: String,
+    /// Its size and modification time.
+    stamp: Option<(u64, std::time::SystemTime)>,
+    /// The SHA-256 of its bytes.
+    sum: Vec<u8>,
+}
+
+impl Taken {
+    pub(super) fn new(
+        archive: &Path,
+        inner: String,
+        name: &std::ffi::OsStr,
+        stamp: Option<(u64, std::time::SystemTime)>,
+        bytes: &[u8],
+    ) -> Self {
+        Self {
+            archive: archive.display().to_string(),
+            inner,
+            name: name.to_string_lossy().into_owned(),
+            stamp,
+            sum: sum_of(bytes),
+        }
+    }
+
+    /// The staged copy now has the copy's `bytes`, which `stamp` stats.
+    pub(super) fn now(&mut self, stamp: Option<(u64, std::time::SystemTime)>, bytes: &[u8]) {
+        self.stamp = stamp;
+        self.sum = sum_of(bytes);
+    }
+
+    pub(super) fn to_note(&self) -> String {
+        serde_json::to_string(self).unwrap_or_default()
+    }
+
+    /// Whether the copy in `folder` holds something spyc never took: only a
+    /// file saved since is read. One that can't be read counts as saved.
+    fn saved_since(&self, folder: &Path) -> bool {
+        use crate::state::private;
+        let at = folder.join(&self.name);
+        let Some(now) = private::look(&at).ok().filter(private::Listed::is_file) else {
+            return false;
+        };
+        if self.stamp == Some((now.len(), now.modified())) {
+            return false;
+        }
+        let mut bytes = Vec::new();
+        let read = private::open_member(&at).and_then(|file| {
+            std::io::Read::read_to_end(
+                &mut std::io::Read::take(file, private::MAX_READ_BACK),
+                &mut bytes,
+            )
+        });
+        read.is_err() || sum_of(&bytes) != self.sum
+    }
+}
+
+fn sum_of(bytes: &[u8]) -> Vec<u8> {
+    use sha2::Digest as _;
+    sha2::Sha256::digest(bytes).to_vec()
 }
 
 impl App {
@@ -61,33 +142,33 @@ impl App {
 
     /// [`Self::unwritten_archives`], for a question whose yes drops them.
     pub(in crate::app) fn ask_about_unwritten(&mut self) -> Option<String> {
-        self.scan_archive_edits();
-        self.runtime.handover_state.unwritten.named = self.dirty_mounts();
-        said_unwritten(self.runtime.handover_state.unwritten.named.len())
+        let named = self.unwritten_named();
+        let said = said_unwritten(named.len());
+        self.runtime.handover_state.unwritten.named = named;
+        said
     }
 
     /// spyc ends, the last question answered yes or with nothing to name:
-    /// what it named may go.
+    /// the changes there were as it asked may go.
     pub(in crate::app) fn agree_to_drop(&mut self) {
         let unwritten = &mut self.runtime.handover_state.unwritten;
         unwritten.agreed = std::mem::take(&mut unwritten.named);
     }
 
-    /// The archives with unwritten changes, for `spyc shutdown`'s question to
-    /// name.
-    pub(in crate::app) fn unwritten_named(&mut self) -> Vec<String> {
+    /// The archives with unwritten changes and which those are now, for a
+    /// question to name, `spyc shutdown`'s too.
+    pub(in crate::app) fn unwritten_named(&mut self) -> Vec<UnwrittenArchive> {
         self.scan_archive_edits();
         let dirty = self.dirty_mounts();
-        dirty.iter().map(|a| a.display().to_string()).collect()
+        (dirty.iter())
+            .filter_map(|archive| self.state.mounts.get(archive).map(unwritten_now))
+            .collect()
     }
 
     /// `spyc shutdown` ends the session, its user having let go the unwritten
-    /// changes to `drop`, archives as [`Self::unwritten_named`] names them.
-    pub(in crate::app) fn let_go_of(&mut self, drop: &[String]) {
-        self.runtime.handover_state.unwritten.agreed = (self.state.mounts.iter())
-            .map(|m| m.archive().to_path_buf())
-            .filter(|a| drop.contains(&a.display().to_string()))
-            .collect();
+    /// changes `drop`, as [`Self::unwritten_named`] gave them.
+    pub(in crate::app) fn let_go_of(&mut self, drop: Vec<UnwrittenArchive>) {
+        self.runtime.handover_state.unwritten.agreed = drop;
     }
 
     /// spyc stays after all: a later end drops nothing on this yes.
@@ -97,20 +178,21 @@ impl App {
 
     /// Bring each archive's list of unwritten changes up to its journal, for
     /// the spyc that starts after this one was killed. Writes only what
-    /// changed since the last pass.
-    pub(in crate::app) fn settle_unwritten_notes(&mut self) {
+    /// changed since the last pass, and what couldn't be written then, which
+    /// it says once. Whether it said so.
+    pub(in crate::app) fn settle_unwritten_notes(&mut self) -> bool {
         use crate::state::private;
-        let noted = &mut self.runtime.handover_state.unwritten.noted;
+        let Unwritten { noted, unnoted, .. } = &mut self.runtime.handover_state.unwritten;
         let mounts = &self.state.mounts;
         noted.retain(|archive, (root, _)| {
-            let still = mounts
-                .get(archive)
-                .is_some_and(crate::archive::mount::ArchiveMount::is_dirty);
+            let still = mounts.get(archive).is_some_and(ArchiveMount::is_dirty);
             if !still {
                 let _ = private::remove(&note_beside(root));
             }
             still
         });
+        unnoted.retain(|archive| mounts.get(archive).is_some_and(ArchiveMount::is_dirty));
+        let mut failed = None;
         for mount in mounts.iter().filter(|m| m.is_dirty()) {
             let (archive, changes) = (mount.archive(), mount.journal.changes());
             if noted.get(archive).is_some_and(|(_, had)| had == changes) {
@@ -119,17 +201,44 @@ impl App {
             let root = mount.staging_root.clone();
             let note = note_of(archive, changes);
             if let Err(e) = private::write(&note_beside(&root), note.as_bytes()) {
-                crate::spyc_debug!("archive: no list beside {}: {e:#}", root.display());
+                if unnoted.insert(archive.to_path_buf()) {
+                    failed = Some(format!(
+                        "archive: can't list {}'s unwritten changes in {}, so a spyc that is \
+                         killed loses them (:archive write): {e:#}",
+                        super::display_name(archive),
+                        shown(&note_beside(&root)),
+                    ));
+                }
+                continue;
             }
+            unnoted.remove(archive);
             noted.insert(archive.to_path_buf(), (root, changes.to_vec()));
         }
+        // After the lists: a save spyc took is then in one of the two.
+        for copy in &mut self.runtime.editor_copies {
+            if !copy.noted && !unnoted.contains(copy.archive()) {
+                copy.noted = copy.folder.note(&copy.taken.to_note()).is_ok();
+            }
+        }
+        let said = failed.is_some();
+        if let Some(why) = failed {
+            self.state.flash_error(why);
+        }
+        said
     }
 
     /// spyc ends with nobody to ask, its terminal gone: the staging trees
     /// stay, and their lists have every change made until now.
     pub(in crate::app) fn leave_unwritten_noted(&mut self) {
-        self.scan_archive_edits();
+        self.look_once_more();
         self.settle_unwritten_notes();
+    }
+
+    /// The last look for changes as spyc ends: at every extracted copy, since
+    /// a watch may not have named one saved a moment ago yet.
+    fn look_once_more(&mut self) {
+        self.runtime.staging_watches.clear();
+        self.scan_archive_edits();
     }
 
     /// Say which archives' unwritten changes are kept from a spyc that ended,
@@ -148,7 +257,9 @@ impl App {
                 shown(folder)
             ));
         }
-        let of = match kept.len() {
+        // One archive has two folders when an editor's copy was kept too.
+        let archives: HashSet<&PathBuf> = kept.iter().map(|(_, archive)| archive).collect();
+        let of = match archives.len() {
             1 => spyc_jar::clean::shown_name(&super::display_name(first)),
             n => format!("{n} archives"),
         };
@@ -164,40 +275,45 @@ impl App {
 
     /// Remove every staging tree this process created, as it ends; the
     /// startup sweep is the backstop for a process that died. Looks for
-    /// changes once more first: an archive with some that nobody let go is
-    /// kept, and spyc says where.
+    /// changes once more first: an archive with some that nobody let go, or
+    /// with more than were let go, is kept, and spyc says where.
     pub(in crate::app) fn clean_all_staging(&mut self) {
-        self.scan_archive_edits();
-        let mut failed = Vec::new();
-        let mut unasked = self.dirty_mounts();
-        unasked.retain(|a| !self.runtime.handover_state.unwritten.agreed.contains(a));
-        for archive in unasked {
+        self.look_once_more();
+        // A tree that can't be moved stays, its list beside it, for the next
+        // start to try again.
+        self.settle_unwritten_notes();
+        let Unwritten { agreed, noted, .. } =
+            std::mem::take(&mut self.runtime.handover_state.unwritten);
+        let mut stay = Vec::new();
+        for archive in self.dirty_mounts() {
             let Some(mount) = self.state.mounts.get(&archive) else {
                 continue;
             };
+            if agreed.contains(&unwritten_now(mount)) {
+                continue;
+            }
             let root = mount.staging_root.clone();
-            let at = match keep(&root, &note_of(&archive, mount.journal.changes())) {
-                Ok(kept) => kept,
+            let said = match keep(&root, &note_of(&archive, mount.journal.changes())) {
+                Ok(kept) => format!("are kept in {}", shown(&kept)),
                 Err(e) => {
-                    crate::spyc_debug!("archive: {} stays: {e:#}", root.display());
-                    failed.push(root.clone());
-                    root
+                    stay.push(root.clone());
+                    let next = if noted.contains_key(&archive) {
+                        "the next spyc you start tries again"
+                    } else {
+                        "copy them out before you start spyc again, which deletes them"
+                    };
+                    format!(
+                        "are left in {}, not moved to a folder of their own ({e:#}): {next}",
+                        shown(&root)
+                    )
                 }
             };
-            let said = format!(
-                "unwritten changes to {} are kept in {}",
-                shown(&archive),
-                shown(&at)
-            );
+            let said = format!("unwritten changes to {} {said}", shown(&archive));
             self.state.note_event(&said);
             let _ = writeln!(std::io::stderr(), "spyc: {said}");
         }
-        // A tree that couldn't be moved stays, its list beside it, for the
-        // next start to try again.
-        self.settle_unwritten_notes();
-        self.runtime.handover_state.unwritten.noted.clear();
         for root in self.state.mounts.drain_all() {
-            if !failed.contains(&root) {
+            if !stay.contains(&root) {
                 let _ = crate::state::private::remove(&note_beside(&root));
                 let _ = crate::state::private::remove_tree(&root);
             }
@@ -208,6 +324,30 @@ impl App {
 /// `archives` archives with unwritten changes, in words.
 fn said_unwritten(archives: usize) -> Option<String> {
     (archives > 0).then(|| format!("{archives} archive(s) have unwritten changes (:archive write)"))
+}
+
+/// The unwritten changes to `mount` as they are now: the journal's, and each
+/// changed file's identity, size and time, so that another save over a member
+/// already changed is another state too.
+fn unwritten_now(mount: &ArchiveMount) -> UnwrittenArchive {
+    use std::hash::{Hash as _, Hasher as _};
+    let changes = mount.journal.changes();
+    let mut state = std::hash::DefaultHasher::new();
+    note_of(mount.archive(), changes).hash(&mut state);
+    for change in changes {
+        let at = match change {
+            Change::Added { inner } => Some(mount.staging_root.join(inner)),
+            Change::Replaced { inner } => mount.index.get(inner).map(|e| mount.staging_path(e)),
+            Change::Deleted { .. } | Change::Renamed { .. } => None,
+        };
+        let file = at.and_then(|at| crate::state::private::look(&at).ok());
+        file.map(|f| (f.ino(), f.len(), f.modified()))
+            .hash(&mut state);
+    }
+    UnwrittenArchive {
+        path: mount.archive().display().to_string(),
+        state: format!("{:016x}", state.finish()),
+    }
 }
 
 /// A path, for a line of text.
@@ -255,6 +395,68 @@ pub(super) fn keep_left(root: &Path, note: &Path) {
         // Another spyc starting now kept it first.
         let _ = private::remove_tree(&kept);
     }
+}
+
+/// Keep what an editor saved to its copy of a member and the spyc that handed
+/// it the copy, gone since, never took back: the whole folder, what the editor
+/// itself left there with it. A copy that holds nothing new stays where it is:
+/// its editor may still be open.
+pub(super) fn keep_left_saves() {
+    use crate::state::private;
+    let Some(root) = crate::state::state_root() else {
+        return;
+    };
+    for entry in private::list(&root.join("edits")).unwrap_or_default() {
+        if !entry.is_dir() || !super::left_by_one_gone(&entry.name.to_string_lossy()) {
+            continue;
+        }
+        let note = private::note_beside(&entry.path);
+        let taken = private::read_to_string(&note)
+            .ok()
+            .and_then(|text| serde_json::from_str::<Taken>(&text).ok());
+        if let Some(taken) = taken.filter(|t| t.saved_since(&entry.path))
+            && keep_save(&entry.path, &taken).is_ok()
+        {
+            let _ = private::remove(&note);
+        }
+    }
+}
+
+/// Move the editor's `folder` to a kept folder of its own, where its member's
+/// folder is in the archive. Of two spycs starting at once one moves it, and
+/// the other keeps nothing.
+fn keep_save(folder: &Path, taken: &Taken) -> std::io::Result<()> {
+    use crate::state::private;
+    let name = folder.file_name().unwrap_or_default().to_string_lossy();
+    let kept = super::archives_root()
+        .ok_or(std::io::ErrorKind::NotFound)?
+        .join(format!("{KEPT}{}-{name}", crate::sysinfo::epoch_nanos()));
+    // As the archive has it, unless the note was changed to lead elsewhere.
+    let within = Path::new(&taken.inner)
+        .parent()
+        .filter(|p| {
+            p.components()
+                .all(|c| matches!(c, std::path::Component::Normal(_)))
+        })
+        .unwrap_or_else(|| Path::new(""));
+    let changes = [Change::Replaced {
+        inner: taken.inner.clone(),
+    }];
+    let to = if within.as_os_str().is_empty() {
+        kept.join(FILES)
+    } else {
+        kept.join(FILES).join(within)
+    };
+    let moved = private::make_dir(to.parent().unwrap_or(&kept))
+        .and_then(|()| {
+            let note = note_of(Path::new(&taken.archive), &changes);
+            private::write(&kept.join(NOTE), note.as_bytes())
+        })
+        .and_then(|()| private::rename(folder, &to));
+    if moved.is_err() {
+        let _ = private::remove_tree(&kept);
+    }
+    moved
 }
 
 /// The folders of kept changes, each with its archive's path, oldest first.

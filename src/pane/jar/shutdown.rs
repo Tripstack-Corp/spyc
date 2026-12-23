@@ -5,8 +5,8 @@
 //! drop, which that spyc is asked for (`spyc/unwritten`), and asks first
 //! unless `-y`. The session's spyc is asked on its MCP socket
 //! (`spyc/shutdown`), and one too old to know the
-//! request says so rather than nothing. It drops the changes to the archives
-//! named here and keeps any other's (`app::archive::kept`). It saves the
+//! request says so rather than nothing. It drops the changes there were when it
+//! was asked and keeps an archive changed since (`app::archive::kept`). It saves the
 //! session and quits, ending its tabs. Its jar keeps the exit a while for an
 //! owner, so the wait is for the exit, not for the jar.
 //!
@@ -23,6 +23,8 @@ use std::time::{Duration, Instant};
 use anyhow::Context;
 
 use super::attach::{Running, ask, choose, ended, running_in};
+use crate::mcp_cmd::UnwrittenArchive;
+
 use super::place::{SocketState, socket_dirs, socket_state, this_users_sessions};
 
 /// How long `spyc shutdown` waits for the session's spyc to end: its quit,
@@ -86,7 +88,9 @@ pub fn run(name: Option<&str>, yes: bool) -> anyhow::Result<()> {
     eprintln!("spyc: {} has shut down", chosen.name);
     if !unwritten.named().is_empty() {
         eprint!(
-            "spyc: dropped the unwritten changes to:\n{}",
+            "spyc: dropped the unwritten changes to:\n{}\
+             (one changed since it was named here is kept instead, and the next spyc you \
+             start says where)\n",
             listed(unwritten.named())
         );
     }
@@ -97,15 +101,15 @@ pub fn run(name: Option<&str>, yes: bool) -> anyhow::Result<()> {
 #[derive(Debug)]
 enum Unwritten {
     /// The archives that have some, which the shutdown drops.
-    Named(Vec<String>),
+    Named(Vec<UnwrittenArchive>),
     /// It predates the question, and drops any there are.
     CantSay,
     /// It didn't say, and why: told of none to drop, it keeps any there are.
     DidntSay(String),
 }
 
-impl From<anyhow::Result<Option<Vec<String>>>> for Unwritten {
-    fn from(answer: anyhow::Result<Option<Vec<String>>>) -> Self {
+impl From<anyhow::Result<Option<Vec<UnwrittenArchive>>>> for Unwritten {
+    fn from(answer: anyhow::Result<Option<Vec<UnwrittenArchive>>>) -> Self {
         match answer {
             Ok(Some(archives)) => Self::Named(archives),
             Ok(None) => Self::CantSay,
@@ -115,7 +119,7 @@ impl From<anyhow::Result<Option<Vec<String>>>> for Unwritten {
 }
 
 impl Unwritten {
-    fn named(&self) -> &[String] {
+    fn named(&self) -> &[UnwrittenArchive] {
         match self {
             Self::Named(archives) => archives,
             Self::CantSay | Self::DidntSay(_) => &[],
@@ -139,11 +143,11 @@ impl Unwritten {
     }
 }
 
-/// One line for each of `items`, indented, as text a terminal can be sent.
-fn listed(items: &[String]) -> String {
-    let lines: Vec<String> = items
+/// One line for each of `archives`, indented, as text a terminal can be sent.
+fn listed(archives: &[UnwrittenArchive]) -> String {
+    let lines: Vec<String> = archives
         .iter()
-        .map(|item| format!("  {}", spyc_jar::clean::seen(item)))
+        .map(|archive| format!("  {}", spyc_jar::clean::seen(&archive.path)))
         .collect();
     lines.join("\n") + "\n"
 }
@@ -291,9 +295,13 @@ mod tests {
     /// older spyc drops them, and one that didn't answer keeps them.
     #[test]
     fn it_says_what_becomes_of_unwritten_archive_changes() {
+        let archive = |path: &str| UnwrittenArchive {
+            path: path.to_string(),
+            state: String::new(),
+        };
         let named = Unwritten::from(Ok(Some(vec![
-            "/w/pkg.zip".to_string(),
-            "/w/\u{1b}[2Jlogs.tar".to_string(),
+            archive("/w/pkg.zip"),
+            archive("/w/\u{1b}[2Jlogs.tar"),
         ])));
         let said = what_ends(&session(None), &[], &named);
         assert!(

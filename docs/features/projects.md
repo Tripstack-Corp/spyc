@@ -486,8 +486,8 @@ after that moment. While something would end, their
 warning says that `^d` detaches and keeps everything running, when it would. `spyc shutdown` does the same
 from outside the session, attached or not: it picks the session as `spyc attach` does, lists
 the tabs and tasks that end with it and the archives whose unwritten changes it would drop, and asks
-first (`-y` doesn't ask, and says afterwards which changes it dropped). A change made after the
-question is kept, as [Archives](archives.md) says. Like `spyc attach`, it refuses to run
+first (`-y` doesn't ask, and says afterwards which changes it dropped). An archive changed
+after the question is kept, as [Archives](archives.md) says. Like `spyc attach`, it refuses to run
 from inside spyc, a pane or a shell spyc started; run it from a terminal outside spyc. The session is saved, so `spyc -r`
 can bring it back, its programs started afresh. `^D` detaches too: most
 terminals send it as `^d`. A session renamed with `:name` while it runs in its own jar

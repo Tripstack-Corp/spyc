@@ -58,12 +58,14 @@ they land in a session-scoped staging dir that is cleaned up on exit.
   and `spyc shutdown`'s question names the archives.
   `:upgrade`, and the first `^d` after you start spyc or run `spyc -r`, which
   moves spyc into a jar of its own, would drop them too, so each asks first
-  (`[y/N]`); after that a `^d` keeps them. A change made after you answered, as
-  by an agent saving a member while spyc ends, is never dropped: spyc says on
-  the terminal which folder it moved the extracted files to, under
-  `~/.local/state/spyc/archives/`, with a list of the changes in its
-  `changes.txt`. The changes of a spyc that was killed, crashed or lost its
-  terminal are kept there by the next spyc you start. Every start says so, and
+  (`[y/N]`); after that a `^d` keeps them. A yes drops the changes there were
+  when spyc asked. An archive changed again since then, as by an agent saving a
+  member while the question waits or while spyc ends, isn't dropped: spyc says
+  on the terminal which folder it moved its extracted files to, the earlier
+  changes among them, under `~/.local/state/spyc/archives/`, with a list of the
+  changes in its `changes.txt`. The changes of a spyc that was killed, crashed
+  or lost its terminal are kept there by the next spyc you start, and so is what
+  you had saved in an editor still open on a member. Every start says so, and
   `:events` says where, until you delete the folder: copy out what you need
   first. While a write runs,
   another write, a delete, rename or put into that archive, a discard, an

@@ -41,7 +41,11 @@ pub struct EditorCopy {
     name: std::ffi::OsString,
     /// The copy's size and modification time when spyc last looked.
     seen: Option<(u64, std::time::SystemTime)>,
-    folder: crate::state::private::HeldFolder,
+    /// What it held when the staged copy last held the same.
+    pub(super) taken: super::kept::Taken,
+    /// Whether the note beside `folder` says so.
+    pub(super) noted: bool,
+    pub(super) folder: crate::state::private::HeldFolder,
 }
 
 /// What a staging watch saw.
@@ -104,6 +108,13 @@ impl StagingWatch {
     #[cfg(test)]
     pub(in crate::app) fn inject(&self, event: Seen) {
         let _ = self.tx.send(event);
+    }
+}
+
+impl EditorCopy {
+    /// The archive whose member it is.
+    pub(super) fn archive(&self) -> &Path {
+        &self.archive
     }
 }
 
@@ -171,7 +182,7 @@ impl App {
     pub(in crate::app) fn editor_target(&mut self, real: &Path) -> anyhow::Result<PathBuf> {
         use crate::state::private::{self, MAX_READ_BACK};
         use anyhow::Context as _;
-        let Some((archive, _)) = self.staged_owner(real) else {
+        let Some((archive, inner)) = self.staged_owner(real) else {
             return Ok(real.to_path_buf());
         };
         if let Some(open) = self.runtime.editor_copies.iter().find(|c| c.staged == real) {
@@ -195,10 +206,19 @@ impl App {
         crate::state::private::write(&copy, &bytes)
             .with_context(|| format!("writing {}", copy.display()))?;
         let named = private::member_path(&copy)?;
+        let seen = folder.stamp(name);
+        let taken = super::kept::Taken::new(&archive, inner, name, seen, &bytes);
+        // Before the editor has it: `e` stops the loop until the editor
+        // exits, and a spyc killed meanwhile writes nothing more.
+        folder
+            .note(&taken.to_note())
+            .with_context(|| format!("writing the note beside {}", copy.display()))?;
         self.runtime.editor_copies.push(EditorCopy {
             archive,
             staged: real.to_path_buf(),
-            seen: folder.stamp(name),
+            seen,
+            taken,
+            noted: true,
             copy,
             name: name.to_os_string(),
             folder,
@@ -266,7 +286,10 @@ impl App {
                     c.staged.display(),
                     c.copy.display()
                 ));
+                continue;
             }
+            c.taken.now(now, &saved);
+            c.noted = false;
         }
         for why in failed {
             self.state.flash_error(why);
