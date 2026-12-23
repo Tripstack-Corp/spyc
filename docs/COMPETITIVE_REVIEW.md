@@ -265,7 +265,11 @@ Filed for 3.1:
 - an agent's background work while it waits, from `background_tasks` (#2427);
 - a timeline of agent turns from the events log (#2428);
 - the progress of a run of worktrees, such as 2 of 3 merged, which needs a
-  design first (#2429).
+  design first (#2429);
+- answering a permission, a plan or a question from the board, which needs a
+  design first (#2442);
+- marks in the file view on the files an agent is working on, and on a file two
+  agents share, which needs a design first (#2443).
 
 ### 3. The review loop — diff & merge across worktrees *(demand: high · effort: low, already built · asset: in-house gix diff/show/blame)*
 
