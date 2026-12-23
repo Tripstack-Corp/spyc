@@ -502,6 +502,12 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "hears ^C and a terminate signal while spyc waits for its own jar at its start: it writes nothing",
     ),
     (
+        "src/pane/jar/exit_watch.rs",
+        "on",
+        false,
+        "waits for a jar's process to end, then wakes the loop: it writes nothing",
+    ),
+    (
         "src/pane/jar/store.rs",
         "start",
         false,
@@ -670,6 +676,12 @@ pub(super) const HANDED_WORK: &[(&str, &str, &str, &str)] = &[
         "(master, reader, input, child)",
         "the program's pty or jar ends (`Spawned`): only `reader` goes to the \
          thread, which reads the program's output from it",
+    ),
+    (
+        "src/pane/jar/exit_watch.rs",
+        "on",
+        "wake",
+        "a tab's `PaneWake` (`make_pane_wake`): sends one `Wake::Pane` to the loop",
     ),
     (
         "src/pane/jar/session.rs",
