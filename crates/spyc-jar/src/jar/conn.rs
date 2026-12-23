@@ -68,6 +68,16 @@ pub(super) fn detach_owner(shared: &Arc<Shared>) -> std::io::Result<()> {
             if shared.lock().owner != Some(owner) {
                 return;
             }
+            // Its writer has stopped, so nothing more goes out: an owner that
+            // only takes nothing more is detached now (#2090). One that has
+            // closed is its reader's to end, at the end of what it sent
+            // (SPYC-TRAP `owner-read-to-its-end`), which ends this wait.
+            if conn.writer_done.load(Ordering::SeqCst) {
+                if !hung_up(&conn.sock) {
+                    break;
+                }
+                crate::pause::at("detach-waits-on-reader");
+            }
             thread::sleep(TICK);
         }
         owner_leaves(&shared, owner, OwnerLeft::Detached);
@@ -75,6 +85,19 @@ pub(super) fn detach_owner(shared: &Arc<Shared>) -> std::io::Result<()> {
         conn.close_once_read(&shared);
     })
     .map(drop)
+}
+
+/// Whether the peer of `sock` has closed it, looked at once: its reader is
+/// near the end of what the peer sent.
+fn hung_up(sock: &std::os::unix::net::UnixStream) -> bool {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    // Asked to read too: macOS looks for a hangup only then.
+    let mut fds = [PollFd::new(sock, PollFlags::IN)];
+    let now = Timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    poll(&mut fds, Some(&now)).is_ok() && fds[0].revents().contains(PollFlags::HUP)
 }
 
 /// Say why owner `id` leaves (`OWNER_LEFT`), before its connection closes,

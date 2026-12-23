@@ -98,7 +98,7 @@ pub fn output_until(s: &mut UnixStream, seen: &mut Vec<u8>, needle: &str) -> boo
 /// spawns holds a copy of every descriptor until it runs its program, so a
 /// write the jar makes to a client that has closed can still land; a later
 /// one fails once the copy has gone.
-fn said_until_the_writer_stops(pause: &Pause, say: &impl Fn(&str)) -> Gate {
+pub fn said_until_the_writer_stops(pause: &Pause, say: &impl Fn(&str)) -> Gate {
     let mut patience = Patience::new("the jar's pause at writer-stops");
     loop {
         say("ONE");
@@ -638,4 +638,60 @@ fn one_fetch_of_the_largest_snapshots_a_jar_keeps_is_answered_whole() {
         described(&jar, "after") == "kept"
     });
     assert_eq!(described(&jar, "owner"), "connected", "the owner's lease");
+}
+
+/// #2090, F23's other half: a detach asked for after the owner has closed
+/// leaves its last frames its own. The jar's reader holds the first of them
+/// (`owner-acts`) while the owner closes, the jar's writer stops at a write it
+/// can't make, and the program asks to be detached. The detach must leave the
+/// lease to the reader (`detach-waits-on-reader`), and the pair sent last is
+/// kept.
+#[test]
+fn a_detach_leaves_a_closed_owners_last_frames_its_own() {
+    let files = socket_dir();
+    let (said, _say) = super::release::fifo_in(&files, "say");
+    let (asks, mut ask) = super::release::fifo_in(&files, "asks");
+    // Prints each line the test says, beside the program that detaches.
+    let program = format!(
+        "while read l; do echo \"$l\"; done < '{}' & exec '{}' program-events < '{}'",
+        said.display(),
+        env!("CARGO_BIN_EXE_spyc-jar"),
+        asks.display()
+    );
+    let pause = Pause::new(&["owner-acts", "writer-stops", "detach-waits-on-reader"]);
+    let jar = Jar::start_env(&pause.env(), &["--deadline-ms", "600000"], &sh(&program));
+    let mut owner = raw_owner(&jar.socket);
+    assert!(
+        output_until(&mut owner, &mut Vec::new(), "program: attached"),
+        "premise: the program saw its owner attach"
+    );
+    for key in ["first", "last"] {
+        let pair = Msg::SetInfo {
+            key: key.into(),
+            value: "kept".into(),
+        };
+        spyc_jar::proto::write_msg(&mut owner, &pair).expect("a last frame");
+    }
+    let reader = pause.reached("owner-acts");
+    drop(owner);
+    drop(said_until_the_writer_stops(&pause, &|line| {
+        std::fs::write(&said, format!("{line}\n")).expect("say a line");
+    }));
+    ask.write_all(b"detach\n")
+        .expect("ask the program to detach its owner");
+    let mut waits = None;
+    eventually("the detach to wait on the reader, or end the lease", || {
+        waits = pause.at_now("detach-waits-on-reader");
+        waits.is_some() || described(&jar, "owner").starts_with("none")
+    });
+    assert!(
+        waits.is_some(),
+        "a detach ended the lease, its reader holding frames the owner sent"
+    );
+    drop(waits);
+    drop(reader);
+    eventually("the lease to go at the end of what the owner sent", || {
+        described(&jar, "owner").starts_with("none")
+    });
+    assert_eq!(described(&jar, "last"), "kept", "the owner's last pair");
 }

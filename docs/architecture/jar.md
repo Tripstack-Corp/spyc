@@ -170,7 +170,9 @@ program's last bytes. One gave up on a PTY that couldn't drain, because the
 pump stops reading while a live owner is a window behind. The other took the
 log's head while the pump had read the last bytes and not yet logged them. A
 reset cut short leaves the user's terminal in spyc's modes, and nothing
-reports it.
+reports it. An owner that takes nothing more, its connection still open, can't
+be sent those words, so it is detached once its writer has stopped (#2090); one
+that has closed is left for its reader to end, at the end of what it sent.
 
 ## A jar's token arrives on its standard input
 
