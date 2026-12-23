@@ -157,6 +157,16 @@ pub fn close_unforked<T>(held: T) {
     writing(|| drop(held));
 }
 
+/// A socketpair, made while no process forks: macOS has no `SOCK_CLOEXEC`, so
+/// a process forked as it is made would keep both ends open.
+#[cfg(test)]
+pub fn pair_unforked() -> io::Result<(
+    std::os::unix::net::UnixStream,
+    std::os::unix::net::UnixStream,
+)> {
+    writing(std::os::unix::net::UnixStream::pair)
+}
+
 /// The next connection to `listener`, accepted while no process is started.
 /// macOS has no `accept4`: std's `accept` makes the new end close-on-exec a
 /// moment after the accept, and a process another thread starts in that
