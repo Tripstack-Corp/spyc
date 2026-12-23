@@ -653,7 +653,7 @@ fn a_detach_leaves_a_closed_owners_last_frames_its_own() {
     let (asks, mut ask) = super::release::fifo_in(&files, "asks");
     // Prints each line the test says, beside the program that detaches.
     let program = format!(
-        "while read l; do echo \"$l\"; done < '{}' & exec '{}' program-events < '{}'",
+        "cat '{}' & exec '{}' program-events < '{}'",
         said.display(),
         env!("CARGO_BIN_EXE_spyc-jar"),
         asks.display()

@@ -288,7 +288,7 @@ mod tests {
     /// whole one.
     #[test]
     fn only_an_open_paste_is_owed_an_end() {
-        assert!(after(PASTE_END).owed().is_empty());
+        assert_eq!(after(PASTE_END).owed(), b"");
         let twice = [PASTE_START, b"a", PASTE_END, b"keys", PASTE_START, b"b"].concat();
         assert_eq!(after(&twice).owed(), PASTE_END);
     }
