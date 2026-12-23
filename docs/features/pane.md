@@ -299,9 +299,11 @@ Multiple tabs, each running an independent pty:
   session; an already-exited tab closes silently. An `[exited ?]` tab's
   program closed its terminal and may still run, so closing it asks too,
   naming the program, as `Space x`, `:q` and `:pane-to-task` do; a key typed
-  before that question shows doesn't answer it. On macOS such a tab still
-  counts as running, and asks as one, if its program or the shell that
-  started it opened `/dev/tty`, as bash does when it starts. Closing a tab
+  before that question shows doesn't answer it. `:detach project` and
+  `:upgrade`, and in a spyc not yet in a jar of its own `^d`, would end it
+  too, so they refuse until you close the tab. On macOS a tab whose program closed its
+  terminal still counts as running, and asks as one, if that program or the
+  shell that started it opened `/dev/tty`, as bash does when it starts. Closing a tab
   ends its program, one that let go of its terminal and runs on included:
   without a
   jar that one is hung up on, and killed if it still runs two seconds later.
@@ -467,14 +469,18 @@ hangup in that group ends with it. When no
 `spyc-jar`
 beside spyc is usable, spyc says to check its installation and offers, once
 a session, to run tabs without jars. When spyc's own copy of `spyc-jar` can't
-be used (it may only be slow to start under load), jars start from the one
-beside spyc for the session, and spyc says so once. `[pane] jars = false` runs every tab
+run at all, jars start from the one
+beside spyc for the session, and spyc says so once. One that is only slow to start, as a new
+binary can be on macOS or a busy machine, is waited for: tabs and `!` commands start once it
+does, and after a minute spyc says they wait for it. `[pane] jars = false` runs every tab
 without one. Running without jars is deprecated in 3.0 and goes in 3.1, and
 spyc says so when your config turns jars off and when it offers. A tab sent
 to the background as a task (`:pane-to-task`) keeps its jar. A spyc that starts and finds jars no spyc owns, left by a crash
 that no `spyc -r` took back, names them in a pop-up (jars another spyc is
 taking over, as `:detach` or `^d` hands them on, are never among them, nor
-are those of a session `spyc -r` asks whether to take over, nor one `spyc -r`
+are those of a session `spyc -r` asks whether to take over, nor those of a session
+a spyc took over with `t`, while it checks them, after you drop that take-over
+with `Esc`, or in the spyc that was refused it, nor one `spyc -r`
 left alone because it didn't answer and said it kept for a later restore,
 which stays that restore's once it answers, in this spyc and in any spyc
 started while it runs): `r` takes them back as
@@ -484,7 +490,9 @@ ended since is named as ended: `r` brings it back as a tab showing what the
 program last showed and how it exited (`[exited N]`), where `^a R` starts it
 again (an ended `!` capture or task comes back as a background task, with its
 output and how it exited), and `d` asks to end only the programs still
-running, naming the ended ones apart; when none still runs, `d` asks whether
+running, naming the ended ones apart (it asks each jar again first, so a
+program that ended while the pop-up was up counts as ended, and a jar another
+spyc has taken is left out); when none still runs, `d` asks whether
 to discard their jars, which again only `Y` does. `Y` checks again before it
 ends anything: a jar another running spyc has saved in its session since the
 pop-up came up, as a `spyc -r` pick does when it keeps a jar for a later

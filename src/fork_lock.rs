@@ -11,6 +11,10 @@
 //! one its tests make, so no fork holds a program open for writing. Outside
 //! tests nothing is held.
 //!
+//! A start returns with its processes gone or running their program, except
+//! one by a bare name on macOS, so an integration test finds a program's full
+//! path with [`tool`] (#2561).
+//!
 //! The write side also covers a test's accept of a connection, so no process
 //! started meanwhile keeps the new end open ([`accept_unforked`], #2187).
 //!
@@ -18,8 +22,8 @@
 //! lock order can invert: a holder waits on nothing in this process. A test
 //! hands its path, bytes or built command to [`write_file`],
 //! [`append_file`], [`write_program`], [`copy_program`], [`close_unforked`],
-//! [`accept_unforked`], [`spawn_on`] or a
-//! [`Fork`] method, each argument made before the lock is taken; never a
+//! [`pipe_unforked`], [`accept_unforked`], [`spawn_on`], [`spawn_as_a_jar`]
+//! or a [`Fork`] method, each argument made before the lock is taken; never a
 //! closure. [`writing`] and [`forking`] take one for spyc's own code alone, a
 //! closure that does the write or the start and nothing more (#1891: a
 //! closure that named this build's jar took another lock, held by a thread
@@ -150,11 +154,44 @@ pub fn write_program(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> io::
     })
 }
 
+/// The full path of the program `name`, for a test to start: the first on
+/// `PATH`. Started by its bare name on macOS, std's `posix_spawnp` makes a
+/// process for each directory it tries. One that finds nothing there ends a
+/// moment after the start has returned, the lock let go, and until then keeps
+/// a copy of every descriptor (#2561). A name `PATH` doesn't have is given
+/// back as it is, for the start to refuse.
+#[cfg(test)]
+pub fn tool(name: &str) -> std::path::PathBuf {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .map(|dir| dir.join(name))
+        .find(|at| at.is_file())
+        .unwrap_or_else(|| name.into())
+}
+
 /// Close `held`, a descriptor a process forked meanwhile would keep open
 /// until it execs, while no process forks.
 #[cfg(test)]
 pub fn close_unforked<T>(held: T) {
     writing(|| drop(held));
+}
+
+/// A socketpair, made while no process forks: macOS has no `SOCK_CLOEXEC`, so
+/// a process forked as it is made would keep both ends open.
+#[cfg(test)]
+pub fn pair_unforked() -> io::Result<(
+    std::os::unix::net::UnixStream,
+    std::os::unix::net::UnixStream,
+)> {
+    writing(std::os::unix::net::UnixStream::pair)
+}
+
+/// A pipe made while no process is started: macOS makes its ends close-on-exec
+/// a moment after it makes them, and a program started in that moment keeps
+/// them.
+#[cfg(test)]
+pub fn pipe_unforked() -> io::Result<(io::PipeReader, io::PipeWriter)> {
+    writing(io::pipe)
 }
 
 /// The next connection to `listener`, accepted while no process is started.
@@ -218,6 +255,13 @@ pub fn spawn_on(
 ) -> anyhow::Result<Box<dyn portable_pty::Child + Send + Sync>> {
     let _one = lookups();
     forking(|| slave.spawn_command(command))
+}
+
+/// A jar's start of `command` (`spyc_jar::spawn`), while no program is open
+/// for writing.
+#[cfg(test)]
+pub fn spawn_as_a_jar(command: spyc_jar::spawn::Spawn) -> io::Result<spyc_jar::spawn::Child> {
+    forking(|| command.spawn())
 }
 
 /// std's `spawn`, `status` and `output`, each started while no program is

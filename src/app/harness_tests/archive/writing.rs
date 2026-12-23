@@ -734,7 +734,9 @@ fn an_external_edit_makes_the_mount_dirty_and_is_written_back() {
             .get("README.md")
             .unwrap()
             .clone();
-        let real = crate::archive::read::materialize(&archive, &entry, &staging).unwrap();
+        let mut from =
+            crate::archive::read::print::Origin::of(&app.state.mounts.get(&archive).unwrap().index);
+        let real = crate::archive::read::materialize(&mut from, &entry, &staging).unwrap();
         app.state.mounts.get_mut(&archive).unwrap().staged.insert(
             "README.md".to_string(),
             crate::archive::journal::StagedStat {
@@ -763,7 +765,8 @@ fn an_external_edit_makes_the_mount_dirty_and_is_written_back() {
                 .unwrap();
         let entry = after.index.get("README.md").unwrap();
         let check = tmp.path().join("check");
-        let real = crate::archive::read::materialize(&archive, entry, &check).unwrap();
+        let mut from = crate::archive::read::print::Origin::of(&after.index);
+        let real = crate::archive::read::materialize(&mut from, entry, &check).unwrap();
         assert_eq!(std::fs::read(real).unwrap(), b"edited outside spyc");
     });
 }

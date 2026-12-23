@@ -6,9 +6,9 @@ use super::*;
 use crate::app::archive_ops::MaterializeThen;
 use crate::app::file_ops::PagerDest;
 
-type Members<'a> = &'a [(&'a str, &'a str)];
+pub(super) type Members<'a> = &'a [(&'a str, &'a str)];
 
-const OPENED: Members = &[
+pub(super) const OPENED: Members = &[
     ("a.txt", "original a\n"),
     ("b.txt", "original b\n"),
     ("c.txt", "original c\n"),
@@ -49,12 +49,20 @@ const REPLACED: &[(&str, Members)] = &[
             ("c.txt", "replaced c\n"),
         ],
     ),
+    (
+        "another member given a name as long",
+        &[
+            ("a.txt", "original a\n"),
+            ("b.txt", "original b\n"),
+            ("d.txt", "original c\n"),
+        ],
+    ),
 ];
 
-const NAMES: &[&str] = &["pkg.zip", "pkg.tar", "pkg.tar.gz"];
+pub(super) const NAMES: &[&str] = &["pkg.zip", "pkg.tar", "pkg.tar.gz", "pkg.tar.zst"];
 
 /// The bytes of an archive of `members`, in the format `name` says.
-fn packed(name: &str, members: Members) -> Vec<u8> {
+pub(super) fn packed(name: &str, members: Members) -> Vec<u8> {
     if name == "pkg.zip" {
         let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
         for (member, body) in members {
@@ -76,6 +84,9 @@ fn packed(name: &str, members: Members) -> Vec<u8> {
     if name == "pkg.tar" {
         return tar;
     }
+    if name == "pkg.tar.zst" {
+        return zstd::stream::encode_all(&tar[..], 0).unwrap();
+    }
     // Stored, so that as many bytes in it are as many on disk.
     let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::none());
     gz.write_all(&tar).unwrap();
@@ -84,7 +95,7 @@ fn packed(name: &str, members: Members) -> Vec<u8> {
 
 /// Put `bytes` at `path` as another program does: a new file moved over the
 /// old one, with the old one's modification time when `same_time`.
-fn replace(path: &Path, bytes: &[u8], same_time: bool) {
+pub(super) fn replace(path: &Path, bytes: &[u8], same_time: bool) {
     let was = std::fs::metadata(path).unwrap().modified().unwrap();
     let new = path.with_file_name("new.tmp");
     std::fs::write(&new, bytes).unwrap();
@@ -95,10 +106,9 @@ fn replace(path: &Path, bytes: &[u8], same_time: bool) {
     std::fs::rename(&new, path).unwrap();
 }
 
-/// `name` mounted as the user enters it, its `a.txt` changed by an agent:
-/// `check` gets the archive's address and where its bytes are. `nested`: it
-/// is a member of `outer.zip`.
-fn with_an_edit(name: &str, nested: bool, check: impl FnOnce(&mut App, &Path, &Path)) {
+/// `name` mounted as the user enters it: `check` gets the archive's address
+/// and where its bytes are. `nested`: it is a member of `outer.zip`.
+pub(super) fn entered(name: &str, nested: bool, check: impl FnOnce(&mut App, &Path, &Path)) {
     let tmp = tempfile::tempdir().unwrap();
     let dir = std::fs::canonicalize(tmp.path()).unwrap();
     crate::state::with_state_root(&dir.join("state"), || {
@@ -128,22 +138,30 @@ fn with_an_edit(name: &str, nested: bool, check: impl FnOnce(&mut App, &Path, &P
             settle(&mut app, fx);
             archive
         };
-        let at = archive.join("a.txt");
-        let then = MaterializeThen::OpenPager(PagerDest::Overlay { scroll: None });
-        let fx = app.open_member(&at, then);
-        settle(&mut app, fx);
         let mount = app.state.mounts.get(&archive).expect("mounted");
-        let copy = mount.bytes_at(&at).expect("a member");
+        let source = mount.source().to_path_buf();
+        check(&mut app, &archive, &source);
+    });
+}
+
+/// Open `member` in the pager, and return where its extracted copy is, or
+/// would be.
+pub(super) fn opened(app: &mut App, archive: &Path, member: &str) -> PathBuf {
+    let at = archive.join(member);
+    let then = MaterializeThen::OpenPager(PagerDest::Overlay { scroll: None });
+    let fx = app.open_member(&at, then);
+    settle(app, fx);
+    let mount = app.state.mounts.get(archive).expect("mounted");
+    mount.bytes_at(&at).expect("a member")
+}
+
+/// [`entered`], the archive's `a.txt` changed by an agent.
+fn with_an_edit(name: &str, nested: bool, check: impl FnOnce(&mut App, &Path, &Path)) {
+    entered(name, nested, |app, archive, source| {
+        let copy = opened(app, archive, "a.txt");
         assert!(copy.exists(), "premise: {name}'s a.txt was extracted");
         std::fs::write(copy, "changed by an agent\n").unwrap();
-        let source = app
-            .state
-            .mounts
-            .get(&archive)
-            .unwrap()
-            .source()
-            .to_path_buf();
-        check(&mut app, &archive, &source);
+        check(app, archive, source);
     });
 }
 
@@ -208,6 +226,65 @@ fn a_write_whose_archive_is_replaced_while_it_runs_is_refused() {
                 assert_refused(app, archive, source, &theirs, &how);
             });
         }
+    }
+}
+
+/// A zip another program made a program of, as a self-extracting archive is,
+/// has the members spyc read, each further on: a write would drop what is
+/// before them.
+#[test]
+fn a_write_over_a_zip_with_a_program_put_before_it_is_refused() {
+    with_an_edit("pkg.zip", false, |app, archive, source| {
+        let mut theirs = b"#!/bin/sh\nexec unzip \"$0\"\n".to_vec();
+        theirs.extend(packed("pkg.zip", OPENED));
+        replace(source, &theirs, true);
+        let fx = app.cmd_archive("write");
+        settle(app, fx);
+        assert_refused(app, archive, source, &theirs, "a program put before it");
+    });
+}
+
+/// Another program writes a member as long over the old one while the write
+/// runs, in the same file, and gives that its old time: its change time alone
+/// says so.
+#[test]
+fn a_write_whose_archive_is_rewritten_with_its_old_time_while_it_runs_is_refused() {
+    for name in ["pkg.zip", "pkg.tar", "pkg.tar.gz"] {
+        with_an_edit(name, false, |app, archive, source| {
+            let theirs = packed(name, REPLACED[3].1);
+            let old = std::fs::metadata(source).unwrap();
+            assert_eq!(old.len(), theirs.len() as u64, "premise: as long");
+            let (at, bytes) = (source.to_path_buf(), theirs.clone());
+            crate::archive::write::once_packed(move || {
+                std::fs::write(&at, bytes).unwrap();
+                let file = std::fs::File::options().write(true).open(&at).unwrap();
+                file.set_modified(old.modified().unwrap()).unwrap();
+            });
+            let fx = app.cmd_archive("write");
+            settle(app, fx);
+            assert_refused(app, archive, source, &theirs, name);
+        });
+    }
+}
+
+/// One replaced as the write takes its last look, after a `chmod` made it look
+/// inside: what it has open is the old one.
+#[test]
+fn a_write_whose_archive_is_replaced_under_its_last_look_is_refused() {
+    use std::os::unix::fs::PermissionsExt;
+    for name in NAMES {
+        with_an_edit(name, false, |app, archive, source| {
+            let theirs = packed(name, REPLACED[1].1);
+            let (at, to) = (source.to_path_buf(), source.to_path_buf());
+            let bytes = theirs.clone();
+            crate::archive::write::once_packed(move || {
+                std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o600)).unwrap();
+            });
+            crate::archive::write::once_looked(move || replace(&to, &bytes, true));
+            let fx = app.cmd_archive("write");
+            settle(app, fx);
+            assert_refused(app, archive, source, &theirs, name);
+        });
     }
 }
 

@@ -126,7 +126,7 @@ fn a_quit_ends_every_tabs_program() {
 }
 
 /// F12, the key `tui.input` panics the input reader at.
-const F12: &[u8] = b"\x1b[24~";
+pub const F12: &[u8] = b"\x1b[24~";
 
 /// #1875, the owner's rule for every panic: a panic is a crash, not a quit.
 /// A panic of spyc's input reader ends spyc, and leaves the tabs' jars
@@ -574,7 +574,7 @@ fn start_stopped(world: &World, pid: i32) -> bool {
 }
 
 /// `^a R` in `a`, answered yes when it asks, until `done`.
-fn restart_tab(a: &Spyc, mut done: impl FnMut() -> bool) {
+pub fn restart_tab(a: &Spyc, mut done: impl FnMut() -> bool) {
     let from = a.text().len();
     a.type_keys(b"\x01R");
     let mut answered = false;
@@ -939,7 +939,7 @@ fn processes_of(state: &Path, known: &[i32]) -> Vec<i32> {
             })
             .collect()
     } else {
-        let listed = std::process::Command::new("ps")
+        let listed = std::process::Command::new(crate::fork_lock::tool("ps"))
             .args(["-E", "-ww", "-o", "pid=,command="])
             .fork_output()
             .expect("ps lists every process");
@@ -1115,15 +1115,33 @@ fn a_start_that_panics_taking_its_jar_ends_and_forgets_it() {
 /// #2050: the owner's ruling 45 covers only a jar the start itself started.
 /// A `spyc -r` whose take-back of a tab's program fails (`point`,
 /// `tui.jar-parts.err`) or panics (`tui.jar-parts`) as its host takes the
-/// jar's parts leaves that program running in its jar (`keeps_running`) and
-/// keeps the jar's token, so a spyc can still offer it or take it back. One
-/// that panics once its host is made (`tui.start`) keeps the token too,
-/// though the host's drop has ended the program, as on a quit.
-fn a_take_back_that_fails(point: &str, keeps_running: bool) {
+/// jar's parts, or panics once its host is made (`tui.start`, #2134), leaves
+/// that program running in its jar and keeps the jar's token, so a spyc can
+/// still offer it or take it back.
+fn a_take_back_that_fails(point: &str) {
     let _turn = Turn::take();
     let world = World::new();
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
-    let (mut a, before) = plain_with(&world, false, &[("SPYC_PANIC_AT", "tui.command")]);
+    failed_take_back(&world, point, TABS);
+}
+
+/// [`a_take_back_that_fails`], in `world`, of a spyc with `tabs` tabs: the
+/// `-r` spyc, one tab's take-back failed, and what ran before.
+fn failed_take_back(world: &World, point: &str, tabs: usize) -> (Spyc, Before) {
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let _ = std::process::Command::new(spyc)
+        .arg("--version")
+        .fork_output();
+    let (home, dir) = (world.home("ha", tabs), world.project("alpha"));
+    let mut a = Spyc::start_with(
+        world,
+        spyc,
+        (&home, &dir),
+        &[],
+        &[("SPYC_PANIC_AT", "tui.command")],
+    );
+    a.wait_drawn("alpha-files.txt");
+    let before = running(world, &[(a.pid(), tabs)]);
     a.type_keys(b":panic-here\r");
     let _ = a.exit();
     eventually(
@@ -1131,13 +1149,13 @@ fn a_take_back_that_fails(point: &str, keeps_running: bool) {
         || before.jars.keys().all(|s| answered_owner(s).is_none()),
         || format!("jars {:?}", before.jars.keys().collect::<Vec<_>>()),
     );
-    let tokens: Vec<String> = tokens_not_of_sessions(&world)
+    let tokens: Vec<String> = tokens_not_of_sessions(world)
         .into_iter()
         .filter(|t| !t.ends_with(".starting"))
         .collect();
     assert_eq!(
         tokens.len(),
-        TABS,
+        tabs,
         "premise: a token for each tab's jar: {tokens:?}"
     );
     let saved = world.saved();
@@ -1148,8 +1166,8 @@ fn a_take_back_that_fails(point: &str, keeps_running: bool) {
         .unwrap_or_else(|| panic!("no saved session to restore: {saved:?}"));
     let home = world.home("restore", 0);
     let r = Spyc::start_with(
-        &world,
-        Path::new(env!("CARGO_BIN_EXE_spyc")),
+        world,
+        spyc,
         (&home, &world.root),
         &["-r"],
         &[("SPYC_PANIC_AT", point), ("SPYC_DEBUG", "1")],
@@ -1166,8 +1184,8 @@ fn a_take_back_that_fails(point: &str, keeps_running: bool) {
     r.type_keys(&[number.unwrap()]);
     eventually(
         &format!("premise: the -r spyc notes the take-back that failed at {point}"),
-        || stopped_at(&world, r.pid(), point),
-        || format!("{:?}; {}", noted_by(&world, r.pid()), r.tail()),
+        || stopped_at(world, r.pid(), point),
+        || format!("{:?}; {}", noted_by(world, r.pid()), r.tail()),
     );
     // The failed take-back's connection can stay up with no pane, so its jar
     // may name the -r spyc as its owner too.
@@ -1179,47 +1197,130 @@ fn a_take_back_that_fails(point: &str, keeps_running: bool) {
                 .keys()
                 .filter(|s| answered_owner(s) == Some(r.pid()))
                 .count()
-                >= TABS - 1
+                >= tabs - 1
         },
-        || format!("{}\n{}", jars_and_log(&world), r.tail()),
+        || format!("{}\n{}", jars_and_log(world), r.tail()),
     );
-    if keeps_running {
-        nothing_lost(
-            &world,
-            &before,
-            &format!("[{point}] a take-back that failed left its program running"),
+    // Once a jar no longer has the -r spyc for its owner, any Kill that spyc
+    // sent it has reached the program.
+    if point == "tui.start" {
+        eventually(
+            "the failed take-back lets its jar go, or has ended its program",
+            || (before.jars.iter()).any(|(s, p)| !alive(*p) || answered_owner(s) != Some(r.pid())),
+            || format!("{}\n{}", jars_and_log(world), r.tail()),
         );
     }
-    let now = tokens_not_of_sessions(&world);
+    nothing_lost(
+        world,
+        &before,
+        &format!("[{point}] a take-back that failed left its program running"),
+    );
+    let now = tokens_not_of_sessions(world);
     let gone: Vec<&String> = tokens.iter().filter(|t| !now.contains(t)).collect();
     assert!(
         gone.is_empty(),
         "[{point}] a take-back that failed forgot its jar's token: {gone:?}; {}",
-        jars_and_log(&world)
+        jars_and_log(world)
     );
     eprintln!(
         "#2050 [{point}] the -r spyc's look: {:?}; {}",
-        super::detach_window::looked(&world),
-        jars_and_log(&world)
+        super::detach_window::looked(world),
+        jars_and_log(world)
     );
+    (r, before)
 }
 
 /// [`a_take_back_that_fails`], failing there.
 #[test]
 fn a_take_back_that_fails_taking_its_jar_leaves_the_program_running() {
-    a_take_back_that_fails("tui.jar-parts.err", true);
+    a_take_back_that_fails("tui.jar-parts.err");
 }
 
 /// [`a_take_back_that_fails`], panicking there.
 #[test]
 fn a_take_back_that_panics_taking_its_jar_leaves_the_program_running() {
-    a_take_back_that_fails("tui.jar-parts", true);
+    a_take_back_that_fails("tui.jar-parts");
 }
 
-/// [`a_take_back_that_fails`], panicking once its host is made, before its
-/// pane: the guard `Pane::launch` holds there is a take-back's, which never
-/// forgets.
+/// #2134: a take-back that panics once its host is made, before its pane,
+/// kills nothing: the program the user detached and came back for runs on in
+/// its jar, its tab says so, that spyc's quit leaves it, and the next
+/// `spyc -r` takes it back.
+#[test]
+fn a_take_back_that_panics_at_its_start_leaves_its_program_running() {
+    let _turn = Turn::take();
+    let world = World::new();
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let (mut r, before) = failed_take_back(&world, "tui.start", 1);
+    eventually(
+        "the tab whose take-back panicked says its program runs on",
+        || squeezed(&r.text()).contains("[detached]"),
+        || r.tail(),
+    );
+    quit(&mut r);
+    nothing_lost(
+        &world,
+        &before,
+        "after the quit of a spyc that never had it",
+    );
+    let mut back = bring_back(&world, &before, Back::Restore);
+    nothing_lost(&world, &before, "back after the panic");
+    let programs: Vec<i32> = before.jars.values().copied().collect();
+    quit_ends_all(&world, &mut back[0], &programs);
+}
+
+/// [`a_take_back_that_fails`], panicking once its host is made, with a tab
+/// beside it that comes back.
 #[test]
 fn a_take_back_that_panics_before_its_pane_keeps_its_jars_token() {
-    a_take_back_that_fails("tui.start", false);
+    a_take_back_that_fails("tui.start");
+}
+
+/// #2137: a `!` capture whose start panics on its worker once its jar runs
+/// (`tui.capture-start`) ends that jar and forgets it, as a tab's does
+/// (#2050): once the capture says its start stopped, no token or start mark
+/// is left for a look to offer, and neither its program nor its jar runs on.
+#[test]
+fn a_capture_start_that_panics_leaves_no_program() {
+    let _turn = Turn::take();
+    let world = World::new();
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let _ = std::process::Command::new(spyc)
+        .arg("--version")
+        .fork_output();
+    let (home, dir) = (world.home("ha", 0), world.project("alpha"));
+    let a = Spyc::start_with(
+        &world,
+        spyc,
+        (&home, &dir),
+        &[],
+        &[("SPYC_PANIC_AT", "tui.capture-start"), ("SPYC_DEBUG", "1")],
+    );
+    a.wait_drawn("alpha-files.txt");
+    a.type_keys(
+        format!(
+            "!echo $$ $(pwd -P) >> {}; exec cat\r",
+            world.starts_file().display()
+        )
+        .as_bytes(),
+    );
+    let seen = || format!("{}\n{}", jars_and_log(&world), a.tail());
+    eventually(
+        "the capture says its start stopped at tui.capture-start",
+        || squeezed(&a.text()).contains("thestartstopped:apanicattui.capture-start"),
+        seen,
+    );
+    // Said, the failure has dropped the start's guard.
+    let left = tokens_not_of_sessions(&world);
+    assert!(
+        left.is_empty(),
+        "the capture's start that panicked left its jar's token or start mark: {left:?}; {}",
+        seen()
+    );
+    eventually(
+        "neither the capture's program nor its jar runs on",
+        || world.jars().is_empty() && world.starts().iter().all(|(p, _)| !alive(*p)),
+        seen,
+    );
 }

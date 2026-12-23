@@ -244,6 +244,50 @@ fn a_part_restore_takes_its_tabs_out_of_the_record() {
     assert_eq!(labels_left_in_the_record(false, true), ["unjarred", "left"]);
 }
 
+/// A tab the restore held for its prompt, its jar gone (#2478), is the
+/// restoring spyc's too: left in the record, the next restore of what this one
+/// left would open it a second time, beside it or beside what `^a R` made of it.
+#[test]
+fn a_part_restore_takes_a_tab_it_held_out_of_the_record() {
+    in_a_home(|dir| {
+        let held = crate::state::sessions::SavedTab {
+            label: "held".into(),
+            agent_kind: crate::state::sessions::AgentKind::Claude,
+            program_state: crate::state::sessions::SavedProgramState::Ended,
+            ..elsewhere::tab(
+                "claude 'fix the tests'",
+                crate_root(),
+                "held-pane",
+                &dir.join("held.sock"),
+            )
+        };
+        let path = elsewhere::save_here(1, "LEFT_FOR_LATER", crate_root(), vec![held]);
+        add_a_project_away(&path, &dir.join("away"));
+        edit_json(&path, |json| {
+            json["projects"][1]["tabs"][0]["label"] = "left".into();
+            json["projects"][1]["tabs"][0]["pane_id"] = "left-pane".into();
+            json["projects"][1]["tabs"][0]["jar_socket"] =
+                dir.join("left.sock").display().to_string().into();
+        });
+        let labels = |id| -> Vec<String> {
+            let all = crate::state::sessions::load_manifests();
+            let session = all.iter().find(|m| m.id == id).expect("it is saved");
+            let tabs = session.projects.iter().flat_map(|p| &p.tabs);
+            tabs.map(|t| t.label.clone()).collect()
+        };
+        let session = (crate::state::sessions::load_manifests().into_iter())
+            .find(|m| m.id == 1)
+            .expect("premise: `-r` reads the session");
+        let mut app = App::test_app(dir.to_path_buf());
+        app.state.session_id = Some(COPY);
+        let _ = app.restore_session(&session);
+        let tab = super::super::jar_start::tabs(&mut app).active_info();
+        assert!(tab.held_for_its_prompt, "premise: the tab is held");
+        assert_eq!(labels(COPY), ["held"], "the restoring spyc's own record");
+        assert_eq!(labels(1), ["left"], "the record it came from");
+    });
+}
+
 /// A tab whose jar had gone, started again with no jar (`[pane] jars =
 /// false`), is the restoring spyc's as well: its id says so.
 #[test]
@@ -260,4 +304,236 @@ fn a_part_restore_without_jars_takes_its_tabs_out_of_the_record_too() {
 fn a_part_restore_whose_own_save_failed_leaves_the_record_whole() {
     let all = ["unjarred", "mine", "theirs", "left"];
     assert_eq!(labels_left_in_the_record(true, true), all);
+}
+
+/// A jar that doesn't answer: its socket is there and no lock file, so
+/// nothing says it ended.
+fn silent_jar(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
+    let socket = dir.join(format!("{name}.sock"));
+    std::fs::write(&socket, "").expect("a socket's file");
+    assert!(
+        !crate::pane::jar::place::gone(&socket),
+        "premise: nothing says the jar at {} ended",
+        socket.display()
+    );
+    socket
+}
+
+/// The session saved under `id`.
+fn record(id: u64) -> crate::state::sessions::Manifest {
+    (crate::state::sessions::load_manifests().into_iter())
+        .find(|m| m.id == id)
+        .unwrap_or_else(|| panic!("no session {id} is saved"))
+}
+
+/// Restore session 1, its spyc gone, whose jars don't answer: a task's and
+/// that of a tab in a project closed there. A second project closed there
+/// names no jar. Then `test` on the restoring spyc and the two sockets, the
+/// task's first.
+fn restored_beside_silent_jars(test: impl FnOnce(App, [std::path::PathBuf; 2])) {
+    in_a_home(|dir| {
+        let jars = ["task", "shut"].map(|name| silent_jar(dir, name));
+        let tabs = vec![elsewhere::plain_tab("cat", crate_root())];
+        let path = elsewhere::save_here(1, "LEFT_FOR_LATER", crate_root(), tabs);
+        for name in ["shut", "bare"] {
+            let home = dir.join(name);
+            std::fs::create_dir(&home).expect("a project's directory");
+            add_a_project_away(&path, &home);
+        }
+        let shut_tab = elsewhere::tab("cat", &dir.join("shut"), "shut-pane", &jars[1]);
+        edit_json(&path, |json| {
+            let projects = json["projects"].as_array_mut().expect("projects");
+            let mut closed = projects.split_off(1);
+            closed[0]["tabs"] = serde_json::json!([shut_tab]);
+            let closed: Vec<_> = (closed.into_iter())
+                .map(|p| serde_json::json!({ "closed_secs": 7, "project": p }))
+                .collect();
+            json["closed_projects"] = closed.into();
+            json["tasks"] = serde_json::json!([crate::state::sessions::SavedTask {
+                title: "! make".into(),
+                cmd_display: "make".into(),
+                jar_socket: jars[0].clone(),
+            }]);
+        });
+        let judged = crate::state::sessions::Judged {
+            unanswered: jars.iter().cloned().collect(),
+            ..Default::default()
+        };
+        let mut app = App::test_app(dir.to_path_buf());
+        app.state.session_id = Some(COPY);
+        let _ = app.restore_session_judged(&record(1), &judged, &std::collections::HashSet::new());
+        assert!(restored(&app), "premise: the session was restored");
+        test(app, jars);
+    });
+}
+
+/// #2339: a task, and a closed project, whose jar a restore kept for a later
+/// one are in the restoring spyc's own session at once, so a handover carries
+/// them. They stay in the session restored too, as a kept tab does, and no
+/// task is shown as running here. A closed project with no jar kept stays the
+/// restored session's.
+#[test]
+fn a_restore_saves_the_task_and_the_closed_project_whose_jars_it_kept() {
+    restored_beside_silent_jars(|app, jars| {
+        for (id, whose) in [(COPY, "the restoring spyc's"), (1, "the restored")] {
+            let saved = record(id);
+            let named: Vec<_> = saved.jar_sockets().collect();
+            for jar in &jars {
+                assert!(
+                    named.contains(&jar.as_path()),
+                    "{whose} session doesn't name {}: {named:?}",
+                    jar.display()
+                );
+            }
+        }
+        assert_eq!(record(COPY).closed_projects.len(), 1, "closed projects");
+        assert!(app.runtime.background_tasks.tasks.is_empty(), "a task runs");
+        assert_eq!(app.holds_jars(&jars), [true, true]);
+    });
+}
+
+/// #2339: session info says which task's jar the restore kept, as it does for
+/// a tab: no other list of that spyc's has it.
+#[test]
+fn session_info_names_a_task_whose_jar_a_restore_kept() {
+    restored_beside_silent_jars(|mut app, _| {
+        app.show_session_info();
+        let shown = app.view.project().pager.as_ref().expect("session info");
+        let lines: Vec<String> = (shown.lines.iter())
+            .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+            .collect();
+        let named = lines.iter().find(|l| l.contains("make"));
+        assert!(
+            named.is_some_and(|l| l.contains("kept for a later restore")),
+            "session info names no kept task: {lines:?}"
+        );
+    });
+}
+
+/// Save session 1, its spyc gone, and session 2, a running spyc's, both
+/// naming the tasks in the jars at `jars`.
+fn tasks_a_running_spyc_names(jars: &[std::path::PathBuf]) {
+    let tasks: Vec<_> = (jars.iter())
+        .map(|jar| crate::state::sessions::SavedTask {
+            title: "! make".into(),
+            cmd_display: "make".into(),
+            jar_socket: jar.clone(),
+        })
+        .collect();
+    let tab = || vec![elsewhere::plain_tab("cat", crate_root())];
+    let left = elsewhere::save_here(1, "LEFT_FOR_LATER", crate_root(), tab());
+    let theirs = elsewhere::save_here(2, "KEEPER", crate_root(), tab());
+    for path in [&left, &theirs] {
+        edit_json(path, |json| json["tasks"] = serde_json::json!(tasks));
+    }
+    let live = std::os::unix::process::parent_id();
+    edit_json(&theirs, |json| {
+        json["pid"] = live.into();
+        json["process_started"] = super::super::manifest_v2::started_at(live).into();
+    });
+    assert!(record(2).running(), "premise: session 2's spyc runs");
+}
+
+/// #2339: a running spyc's saves name the tasks it runs and those it only
+/// kept for a later restore, and nothing in them tells which. The jars do: a
+/// later restore leaves it the tasks whose jars a live spyc owns, takes back
+/// the one whose jar has no owner, and keeps the one whose jar still says
+/// nothing.
+#[test]
+fn a_later_restore_takes_the_task_a_running_spyc_only_kept() {
+    in_a_home(|dir| {
+        let jars = ["free", "silent", "theirs", "taken"].map(|name| silent_jar(dir, name));
+        tasks_a_running_spyc_names(&jars);
+        let [free, silent, theirs, taken] = jars;
+        let judged = crate::state::sessions::Judged {
+            answered: std::iter::once(free.clone()).collect(),
+            unanswered: std::iter::once(silent.clone()).collect(),
+            held: std::iter::once(theirs).collect(),
+            on_its_way: std::iter::once(taken).collect(),
+            ..Default::default()
+        };
+        let mut app = App::test_app(dir.to_path_buf());
+        app.state.session_id = Some(COPY);
+        let _ = app.restore_session_judged(&record(1), &judged, &std::collections::HashSet::new());
+        assert!(restored(&app), "premise: the session was restored");
+        let here = app.runtime.background_tasks.tasks.iter();
+        let here: Vec<_> = here.filter_map(|t| t.host.jar_socket()).collect();
+        assert_eq!(here, [free.as_path()], "the tasks being taken back");
+        let saved = record(COPY).tasks.into_iter().map(|t| t.jar_socket);
+        assert_eq!(saved.collect::<Vec<_>>(), [free, silent], "the saved tasks");
+    });
+}
+
+/// A picker's answer that a task's jar has no owner may be older than a
+/// running spyc's take of it, as from the offer of jars no spyc owns: a pick
+/// asks the jar again when a running spyc's session names it, and only then.
+#[test]
+fn a_pick_asks_again_of_a_task_a_running_spyc_names() {
+    in_a_home(|dir| {
+        for named in [true, false] {
+            let jar = silent_jar(dir, "task");
+            tasks_a_running_spyc_names(std::slice::from_ref(&jar));
+            if !named {
+                let holder = crate::state::sessions::sessions_dir().expect("a state directory");
+                edit_json(&holder.join("2.json"), |json| {
+                    json["tasks"] = serde_json::json!([]);
+                });
+            }
+            let judged = crate::state::sessions::Judged {
+                answered: std::iter::once(jar).collect(),
+                ..Default::default()
+            };
+            let mut app = App::test_app(dir.to_path_buf());
+            app.open_session_picker("sessions", vec![record(1)], vec![Some(judged)]);
+            let _ = app.pick_session(0);
+            assert_eq!(
+                (restored(&app), app.state.session_pick.is_some()),
+                (!named, named),
+                "named by a running spyc: {named}; restored, and asking again"
+            );
+            if named {
+                settle_pick(&mut app);
+            }
+        }
+    });
+}
+
+/// #2339: the spyc that takes that session on holds the closed project's jar
+/// too: no look offers it, to be ended there.
+#[test]
+fn the_spyc_that_takes_the_session_on_holds_a_closed_projects_kept_jar() {
+    restored_beside_silent_jars(|app, jars| {
+        let session = record(COPY);
+        drop(app);
+        let mut taker = App::test_app(crate_root().to_path_buf());
+        let _ = taker.restore_session_judged(
+            &session,
+            &crate::state::sessions::Judged::default(),
+            &std::collections::HashSet::new(),
+        );
+        assert_eq!(taker.state.session_id, Some(COPY), "premise: it took it");
+        assert_eq!(taker.holds_jars(&jars), [true, true]);
+    });
+}
+
+/// The later restore a closed project's jar was kept for is its reopening:
+/// its tab is there, its jar being taken back, never kept unopened again.
+#[test]
+fn reopening_a_closed_project_takes_its_kept_jar_back() {
+    restored_beside_silent_jars(|mut app, jars| {
+        let closed = app.state.closed_projects.first().cloned();
+        let closed = closed.expect("the closed project was kept");
+        app.state.pending_projects = Some(vec![crate::app::state::SwitcherRow::Closed(Box::new(
+            closed,
+        ))]);
+        app.switch_to_pending_project(0);
+        assert!(
+            app.state.active_project().deferred_tabs.is_empty(),
+            "its tab was kept unopened: {:?}",
+            app.flash_text()
+        );
+        let tabs = super::super::jar_start::tabs(&mut app).tabs();
+        let taken: Vec<_> = tabs.iter().filter_map(|t| t.pane.jar_socket()).collect();
+        assert_eq!(taken, [jars[1].as_path()]);
+    });
 }

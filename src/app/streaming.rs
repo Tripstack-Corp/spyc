@@ -9,6 +9,7 @@
 //! calls (the clear-before-read half of the lost-wakeup protocol — a no-op
 //! until a capture/task installs its wake slot in this phase).
 
+use super::jarred_tasks::{ended_words, say_let_go};
 use super::{App, TASK_BUFFER_CAP, TaskStatus, buffer_to_lines, eof_marker_line};
 use crate::pane::pty_host::ExitOutcome;
 
@@ -78,8 +79,18 @@ impl App {
     fn apply_exit_event(&mut self, ev: ExitEvent) {
         match ev {
             ExitEvent::CaptureExit { status } => {
-                let Some(capture) = self.runtime.pending_capture.take() else {
+                let Some(mut capture) = self.runtime.pending_capture.take() else {
                     return;
+                };
+                // One whose program may run on stays, as a task.
+                let let_go = match &status {
+                    ExitOutcome::Ended(end) if TaskStatus::Exited(end.clone()).let_go() => {
+                        // What it says goes in the buffer the task keeps.
+                        capture.full_log = None;
+                        let why = say_let_go(&mut capture.buffer, &capture.host, end);
+                        Some((end.clone(), why))
+                    }
+                    _ => None,
                 };
                 // A menu open over the capture offers what only a running
                 // capture has.
@@ -95,7 +106,10 @@ impl App {
                 // ✗ for a failure, ? with no exit to judge by) so the pager
                 // title tells the user at a glance how their command ended.
                 let (exit_info, glyph) = match status {
-                    ExitOutcome::Ended(end) => (end.to_string(), end.glyph()),
+                    ExitOutcome::Ended(end) => {
+                        let why = let_go.as_ref().and_then(|(_, why)| why.as_deref());
+                        (ended_words(&end, why), end.glyph())
+                    }
                     ExitOutcome::Errored(e) => (format!("error: {e}"), "\u{2717}"), // ✗
                 };
                 let title = format!(
@@ -125,6 +139,9 @@ impl App {
                     view.streaming = false;
                     view.scroll_to_bottom_auto();
                 }
+                if let Some((end, why)) = let_go {
+                    self.keep_let_go_capture(capture, end, why);
+                }
             }
             ExitEvent::TaskExited { id, status } => {
                 let Some(task) = self
@@ -137,7 +154,13 @@ impl App {
                     return;
                 };
                 let (status_text, status_val) = match status {
-                    ExitOutcome::Ended(end) => (end.to_string(), TaskStatus::Exited(end)),
+                    ExitOutcome::Ended(end) => {
+                        let status = TaskStatus::Exited(end.clone());
+                        if status.let_go() {
+                            task.why = say_let_go(&mut task.buffer, &task.host, &end);
+                        }
+                        (ended_words(&end, task.why.as_deref()), status)
+                    }
                     ExitOutcome::Errored(msg) => {
                         (format!("error: {msg}"), TaskStatus::Crashed(msg))
                     }
@@ -259,7 +282,7 @@ impl App {
         if let Some((socket, reached)) = lapsed
             && let Some(mut capture) = self.runtime.pending_capture.take()
         {
-            match self.retake_lapsed_host(&mut capture.host, &socket, reached) {
+            match self.retake_lapsed_host(&mut capture.host, &socket, Some(reached)) {
                 Some(id) => capture.jar_start = Some(id),
                 None => capture.finished = true,
             }
@@ -324,7 +347,7 @@ impl App {
         for (id, (socket, reached)) in lapsed {
             let mut tasks = std::mem::take(&mut self.runtime.background_tasks.tasks);
             if let Some(task) = tasks.iter_mut().find(|t| t.id == id) {
-                task.jar_start = self.retake_lapsed_host(&mut task.host, &socket, reached);
+                task.jar_start = self.retake_lapsed_host(&mut task.host, &socket, Some(reached));
                 if task.jar_start.is_none() {
                     exited.push((id, task.host.reap_exit()));
                 }

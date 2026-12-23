@@ -62,3 +62,61 @@ fn every_resize_the_jar_applies_comes_back_to_its_owner() {
         "two resizes sent together came back as two, in order"
     );
 }
+
+/// #2090, F24: a replay asked for while the jar's writer is mid-write is
+/// served from where it asks, though that is before what is being written.
+/// The program's output is more than a socket holds, so the writer waits on
+/// the owner with all of it taken when the owner asks for it again.
+#[test]
+fn a_second_replay_from_earlier_is_served_from_there() {
+    use super::last_frames::{raw_owner, readable};
+    use spyc_jar::proto::{read_msg, write_msg};
+    let mut jar = Jar::start(
+        &[],
+        &sh("head -c 600000 /dev/zero | tr '\\000' a; echo; echo END; exec sleep 1000"),
+    );
+    let mut reader = jar.connect(Role::Reader);
+    reader.send(&Msg::Replay { from: 0 }).expect("replay");
+    let printed = read_until(&mut reader, false, |s| s.contains("END\r\n"));
+    assert_eq!(printed.first_offset, Some(0), "premise: nothing dropped");
+    let total = printed.next_offset.expect("output");
+    let mut owner = raw_owner(&jar.socket);
+    eventually("the jar to begin writing", || readable(&owner));
+    write_msg(&mut owner, &Msg::Replay { from: 0 }).expect("a second replay");
+    let pair = Msg::SetInfo {
+        key: "asked".into(),
+        value: "again".into(),
+    };
+    write_msg(&mut owner, &pair).expect("a pair behind it");
+    eventually("the second replay to be read", || {
+        described(&jar, "asked") == "again"
+    });
+    // The first pass read, two pings: the writer takes all it owes between
+    // the first one's answer and the second's.
+    let (mut at, mut starts, mut ends) = (0, 0, 0);
+    loop {
+        match read_msg(&mut owner).expect("a frame") {
+            Some(Msg::Output { offset, bytes }) => {
+                assert!(offset == at || offset == 0, "output jumped to {offset}");
+                starts += u32::from(offset == 0);
+                at = offset + bytes.len() as u64;
+                if at == total {
+                    ends += 1;
+                    if ends == 1 {
+                        write_msg(&mut owner, &Msg::Ping { n: 1 }).expect("a ping");
+                    }
+                }
+            }
+            Some(Msg::Pong { n: 1 }) => {
+                write_msg(&mut owner, &Msg::Ping { n: 2 }).expect("a second ping");
+            }
+            Some(Msg::Pong { n: 2 }) => break,
+            _ => {}
+        }
+    }
+    assert_eq!(
+        (starts, ends),
+        (2, 2),
+        "the times the output was sent from its start, and to its end"
+    );
+}

@@ -411,19 +411,8 @@ impl App {
             .iter()
             .find(|m| real.starts_with(&m.staging_root))?;
         let rel = real.strip_prefix(&mount.staging_root).ok()?;
-        // A case-colliding member stages under the reserved directory
-        // (`<reserved>/case-N/<inner>`), so strip both of those components before
-        // reading the path back as a member. No member name can start with the
-        // reserved component — `index::normalize` refuses it — so a match here is
-        // spyc's own escape and never the archive's.
-        let rel = rel
-            .strip_prefix(crate::archive::index::STAGING_RESERVED)
-            .ok()
-            .and_then(|after| {
-                let rank = after.components().next()?;
-                after.strip_prefix(rank).ok()
-            })
-            .unwrap_or(rel);
+        // A case-colliding member stages under the reserved directory.
+        let rel = crate::archive::index::inner_of_staged(rel);
         // The staging root stands for the archive itself, named without the
         // trailing `/` an empty join adds.
         if rel.is_empty() {

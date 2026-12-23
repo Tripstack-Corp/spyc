@@ -33,10 +33,14 @@ pub enum PagerAction {
     Foreground,
     /// `S`: SIGSTOP to the task viewer's task.
     Pause,
-    /// `C`: SIGCONT to the task viewer's paused task.
+    /// `C`: SIGCONT to the task viewer's paused task, or its let-go one is
+    /// taken back.
     Continue,
     /// `:task-to-pane N`: the task viewer's task becomes a pane tab.
     ToPane,
+    /// `:task-drop N`: the task viewer's let-go task leaves the list, its
+    /// program running on.
+    Drop,
     /// `]t`: the task viewer steps to the next task.
     NextTask,
     /// `[t`: the task viewer steps to the previous task.
@@ -67,6 +71,9 @@ pub struct TaskFacts {
     /// Its command hasn't exited: it can be interrupted, paused, or moved to
     /// a pane tab.
     pub running: bool,
+    /// Its program may run on without this spyc (`TaskStatus::let_go`): it
+    /// can be taken back or dropped.
+    pub let_go: bool,
     /// Stopped by `S` or `:pause`.
     pub paused: bool,
     /// Another background task exists for `]t` and `[t` to step to.
@@ -84,6 +91,7 @@ impl PagerAction {
             Self::Pause => "pause the task",
             Self::Continue => "continue the task",
             Self::ToPane => "move it to a pane tab",
+            Self::Drop => "drop it from the list",
             Self::NextTask => "next task",
             Self::PrevTask => "previous task",
             Self::Save => "save to a file",
@@ -102,6 +110,7 @@ impl PagerAction {
             Self::Pause => "pager_pause",
             Self::Continue => "pager_continue",
             Self::ToPane => "pager_to_pane",
+            Self::Drop => "pager_drop_task",
             Self::NextTask => "pager_next_task",
             Self::PrevTask => "pager_prev_task",
             Self::Save => "pager_save",
@@ -115,6 +124,7 @@ impl PagerAction {
         match self {
             Self::Foreground => Some("fg"),
             Self::ToPane => Some("task-to-pane"),
+            Self::Drop => Some("task-drop"),
             _ => None,
         }
     }
@@ -132,7 +142,7 @@ impl PagerAction {
             Self::PrevTask => "[t",
             Self::Save => "s",
             Self::Close => "q",
-            Self::Foreground | Self::ToPane => {
+            Self::Foreground | Self::ToPane | Self::Drop => {
                 let command = self.command().unwrap_or_default();
                 let id = task.map_or_default(|id| format!(" {id}"));
                 return format!(":{command}{id} (list)");
@@ -200,10 +210,11 @@ pub fn pager_menu(f: PagerFacts) -> Vec<PagerAction> {
     let task = |test: fn(TaskFacts) -> bool| f.task.is_some_and(test);
     [
         (task(|t| t.running), P::Interrupt),
-        (f.task.is_some(), P::Foreground),
+        (task(|t| !t.let_go), P::Foreground),
         (task(|t| t.running && !t.paused), P::Pause),
-        (task(|t| t.running && t.paused), P::Continue),
+        (task(|t| t.running && t.paused || t.let_go), P::Continue),
         (task(|t| t.running), P::ToPane),
+        (task(|t| t.let_go), P::Drop),
         (task(|t| t.others), P::NextTask),
         (task(|t| t.others), P::PrevTask),
         (f.saveable, P::Save),
@@ -245,10 +256,12 @@ impl App {
                 Vec::new()
             }
             PagerAction::Kill => self.kill_capture(),
-            PagerAction::Foreground | PagerAction::ToPane => match (action.command(), task) {
-                (Some(command), Some(id)) => self.dispatch_command(&format!("{command} {id}")),
-                _ => Vec::new(),
-            },
+            PagerAction::Foreground | PagerAction::ToPane | PagerAction::Drop => {
+                match (action.command(), task) {
+                    (Some(command), Some(id)) => self.dispatch_command(&format!("{command} {id}")),
+                    _ => Vec::new(),
+                }
+            }
             PagerAction::Pause => task.map_or_else(Vec::new, |id| self.pause_task(Some(id))),
             PagerAction::Continue => task.map_or_else(Vec::new, |id| self.resume_task(Some(id))),
             PagerAction::NextTask | PagerAction::PrevTask => {
@@ -276,11 +289,18 @@ impl App {
 
     /// `^C` in a live capture: SIGINT to its foreground job, as a real `^C`
     /// in its tty would send, rather than the 0x03 byte a raw-mode reader
-    /// ignores; through its jar when it runs in one.
-    fn interrupt_capture(&self) -> Vec<Effect> {
+    /// ignores; through its jar when it runs in one. While its jar is still
+    /// starting there is no job yet, and it is cancelled as `^\` does.
+    fn interrupt_capture(&mut self) -> Vec<Effect> {
+        if self.keep_capture_interrupt() {
+            return Vec::new();
+        }
         let Some(capture) = self.runtime.pending_capture.as_ref() else {
             return Vec::new();
         };
+        if capture.jar_start.is_some() {
+            return self.kill_capture();
+        }
         #[cfg(unix)]
         {
             let running =
@@ -302,7 +322,8 @@ impl App {
     }
 
     /// `^\` in a live capture: SIGKILL and tear it down, leaving its pager
-    /// open on what it printed, marked interrupted.
+    /// open on what it printed, marked interrupted. One being taken back is
+    /// ended in its jar (`capture_starts::cancel`).
     fn kill_capture(&mut self) -> Vec<Effect> {
         let Some(capture) = self.runtime.pending_capture.as_mut() else {
             return Vec::new();
@@ -358,6 +379,7 @@ impl App {
             Some(TaskFacts {
                 id,
                 running: matches!(t.status, TaskStatus::Running),
+                let_go: t.status.let_go(),
                 paused: t.paused,
                 others: tasks.len() > 1,
             })
@@ -392,13 +414,14 @@ mod tests {
                 task: None,
                 saveable,
             });
-            for bits in 0..8u8 {
+            for bits in 0..16u8 {
                 let bit = |n: u8| bits & (1 << n) != 0;
                 out.push(PagerFacts {
                     capture: false,
                     task: Some(TaskFacts {
                         id: 3,
-                        running: bit(0),
+                        running: bit(0) && !bit(3),
+                        let_go: bit(3),
                         paused: bit(1),
                         others: bit(2),
                     }),

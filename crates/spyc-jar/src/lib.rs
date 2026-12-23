@@ -23,6 +23,7 @@
 //!   the client rule every client keeps through it (`client/rule.rs`).
 //! - [`clean`]: text neither spyc nor the jar wrote, made fit to show: the
 //!   one cleaner both use (#1868).
+//! - `clean_slate`: what a jar's start leaves behind of its starter (#1845).
 //! - [`attach`]: the attach client, a raw relay to a real terminal.
 //! - [`cli`]: the `spyc-jar` command line.
 //! - `threads`: every thread the crate starts, the OS's refusal an error.
@@ -31,9 +32,12 @@
 //! - [`panic_at`]: a debug build's panic at a named point, for the tests.
 //! - [`knobs`]: a debug build's knobs, every one read there; a spyc started
 //!   with one `exec`s itself without it, so nothing it starts gets one.
+//! - [`program_env`]: the variables a tab's program is never given.
 //! - `patience`: a test's wait for a state, under a hang guard, for this
 //!   crate's tests and, behind the `test-support` feature, spyc's.
+//! - `dead_socket`: a socket that refuses every connection, for the same tests.
 //! - [`record`]: a jar's log of how it failed, beside its socket.
+//! - [`child_end`]: whether a child has ended, a stop never taken for it.
 //! - [`process`]: what the jar asks about another process, a 0 the kernel
 //!   answers kept a number; [`spawn`]: a child started with only the
 //!   descriptors it's handed (#1614).
@@ -49,9 +53,13 @@
 pub const PACKAGE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub mod attach;
+pub mod child_end;
 pub mod clean;
+mod clean_slate;
 pub mod cli;
 pub mod client;
+#[cfg(any(test, feature = "test-support"))]
+pub mod dead_socket;
 pub mod handover;
 mod held;
 mod holder;
@@ -64,6 +72,7 @@ pub mod panic_at;
 pub mod patience;
 pub mod pause;
 pub mod process;
+pub mod program_env;
 pub mod proto;
 pub mod pty;
 pub mod record;

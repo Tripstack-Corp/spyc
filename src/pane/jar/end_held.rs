@@ -470,6 +470,7 @@ fn end_through(mut client: Client, ending: &mut Ending<'_>) -> anyhow::Result<bo
             Err(e)
         }
     };
+    ending.wanted()?;
     if let Err(e) = client.send(&Msg::Signal {
         signal: JarSignal::Kill as i32,
     }) {
@@ -616,6 +617,9 @@ impl OwnLink {
         if !self.answers(ending)? {
             return Ok(false);
         }
+        crate::pause::at("restart.before-kill");
+        // A tab closed, or a spyc ended as a crash, since the jar answered.
+        ending.wanted()?;
         // SPYC-TRAP(restart-refuses-before-kill): every check that can
         // refuse the restart is behind it, and the jar has just answered on
         // this connection; only now does the kill go.

@@ -59,6 +59,9 @@ impl std::error::Error for Refusal {}
 pub struct Client {
     read: std::io::BufReader<UnixStream>,
     timeout: Option<Duration>,
+    /// When the rest of a frame is given up, before [`REST_OF_FRAME`]
+    /// ([`Client::rest_by`]).
+    rest_by: Option<Instant>,
     write: Arc<Mutex<UnixStream>>,
 }
 
@@ -157,16 +160,32 @@ impl Client {
         token: &[u8],
         mut waiting: impl FnMut() -> bool,
     ) -> anyhow::Result<(Self, Msg)> {
-        let stream = loop {
-            match connect_now(socket) {
-                Ok(stream) => break stream,
-                Err(e) if !waiting() => {
-                    return Err(anyhow::anyhow!("connect {}: {e}", socket.display()));
-                }
-                Err(_) => std::thread::sleep(CONNECT_RETRY),
-            }
-        };
+        let stream = connect_trying(socket, &mut waiting)?;
         Self::hello(stream, role, token)?.welcome_while(waiting)
+    }
+
+    /// [`Self::connect_within`], its connection tried without waiting, as
+    /// [`Self::connect_asking`]'s is: for one that must go on at `wait`,
+    /// whatever the jar does. A frame begun is given up then too, until
+    /// [`Self::rest_by`] says otherwise.
+    pub fn connect_at_most(
+        socket: &Path,
+        role: Role,
+        wait: Duration,
+        token: &[u8],
+    ) -> anyhow::Result<(Self, Msg)> {
+        let until = Instant::now() + wait;
+        let stream = connect_trying(socket, &mut || Instant::now() < until)?;
+        let mut client = Self::hello(stream, role, token)?;
+        client.rest_by(until);
+        client.welcome_within(until.saturating_duration_since(Instant::now()))
+    }
+
+    /// From now on give up at `until` on a frame whose rest hasn't come:
+    /// for a client that then lets go of the connection, since what was read
+    /// of that frame is lost (SPYC-TRAP `jar-frame-whole`).
+    pub const fn rest_by(&mut self, until: Instant) {
+        self.rest_by = Some(until);
     }
 
     /// The welcome on this connection, waited for as long as `waiting` says,
@@ -207,9 +226,12 @@ impl Client {
         welcome: Duration,
         token: &[u8],
     ) -> anyhow::Result<(Self, Msg)> {
-        let mut client = Self::reach(socket, role, wait, token)?;
-        match client.recv(welcome)? {
-            Some(w @ Msg::Welcome { .. }) => Ok((client, w)),
+        Self::reach(socket, role, wait, token)?.welcome_within(welcome)
+    }
+
+    fn welcome_within(mut self, wait: Duration) -> anyhow::Result<(Self, Msg)> {
+        match self.recv(wait)? {
+            Some(w @ Msg::Welcome { .. }) => Ok((self, w)),
             Some(Msg::Refused { reason, why }) => Err(Refusal {
                 reason,
                 why: clean::shown(&why, SHOWN_AT_MOST),
@@ -245,6 +267,7 @@ impl Client {
         let client = Self {
             read: std::io::BufReader::with_capacity(1 << 16, stream.try_clone()?),
             timeout: None,
+            rest_by: None,
             write: Arc::new(Mutex::new(stream)),
         };
         client.send(&Msg::Hello {
@@ -278,7 +301,8 @@ impl Client {
 
     /// The next frame, or `None` when `wait` passes before one begins. Once
     /// a frame's first byte is in, the rest is read under [`REST_OF_FRAME`]:
-    /// a wait that ran out partway through would lose what was read of it. A
+    /// a wait that ran out partway through would lose what was read of it
+    /// (but [`Self::rest_by`], for a client done with the connection). A
     /// critical kind this client doesn't know closes the connection, every
     /// half of it, and is an [`UnknownKind`] (the client rule).
     pub fn recv(&mut self, wait: Duration) -> anyhow::Result<Option<Msg>> {
@@ -324,7 +348,14 @@ impl Client {
             }
             // macOS refuses a timeout on a socket its peer has closed, and
             // then the rest of the frame is in the buffer or never coming.
-            let _ = self.read_timeout(wait.max(REST_OF_FRAME));
+            let rest = self.rest_by.map_or_else(
+                || wait.max(REST_OF_FRAME),
+                |by| {
+                    by.saturating_duration_since(Instant::now())
+                        .max(crate::limits::SHORTEST_WAIT)
+                },
+            );
+            let _ = self.read_timeout(rest);
             match proto::read_msg(&mut self.read) {
                 Ok(Some(m)) => return Ok(Some(m)),
                 Ok(None) => left = wait,
@@ -484,7 +515,9 @@ impl Drop for WriterEnded<'_> {
     }
 }
 
-/// The frames an outbox closed without writing, by kind, oldest first.
+/// The frames an outbox closed without writing, by kind, oldest first. At
+/// least these: on macOS a write just after the jar shut the connection can
+/// succeed, its bytes dropped (#2205).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Unsent(pub Vec<u8>);
 
@@ -730,6 +763,19 @@ impl std::fmt::Display for Unreached {
 
 impl std::error::Error for Unreached {}
 
+/// [`connect_now`], tried again while `waiting` holds.
+fn connect_trying(socket: &Path, waiting: &mut impl FnMut() -> bool) -> anyhow::Result<UnixStream> {
+    loop {
+        match connect_now(socket) {
+            Ok(stream) => return Ok(stream),
+            Err(e) if !waiting() => {
+                return Err(anyhow::anyhow!("connect {}: {e}", socket.display()));
+            }
+            Err(_) => std::thread::sleep(CONNECT_RETRY),
+        }
+    }
+}
+
 /// A connection to `socket` tried at once, as [`reach_now`] tries it, and
 /// kept: one that would wait (a full backlog, on Linux) fails with
 /// `WouldBlock`. The stream waits on its reads and writes as any other.
@@ -861,14 +907,56 @@ mod tests {
         let client = Client {
             read: std::io::BufReader::new(ours.try_clone().unwrap()),
             timeout: None,
+            rest_by: None,
             write: Arc::new(Mutex::new(ours)),
         };
         (client, jar)
     }
 
+    /// What [`next`] waits for, as the guard on its read names it.
+    const NEXT: &str = "the client's next frame, or its connection's end";
+
+    /// The client's next frame, or `None` once its connection has ended.
     fn next(jar: &mut UnixStream) -> Option<Msg> {
-        jar.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-        proto::read_msg(jar).unwrap_or_default()
+        next_within(jar, crate::patience::HANG_GUARD)
+    }
+
+    /// [`next`], a read that outlasts `guard` failing the test, which names
+    /// [`NEXT`]: only the end of the connection reads as the end.
+    fn next_within(jar: &mut UnixStream, guard: Duration) -> Option<Msg> {
+        let mut patience = crate::patience::Patience::guarded(NEXT, guard);
+        // macOS refuses a timeout on a socket whose peer has closed, whose
+        // reads then don't wait.
+        let _ = jar.set_read_timeout(Some(guard));
+        match proto::read_msg(jar) {
+            Ok(Some(msg)) => Some(msg),
+            Ok(None) => panic!("the client sent a frame of a kind it doesn't know"),
+            Err(proto::ReadError::Io(e)) if e.kind() == io::ErrorKind::UnexpectedEof => None,
+            Err(proto::ReadError::Io(e))
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                patience.tick(String::new);
+                panic!("the read of {NEXT} timed out before its guard, {guard:?}")
+            }
+            Err(e) => panic!("the jar's read of {NEXT}: {e}"),
+        }
+    }
+
+    /// A read that times out is no end of the connection (#2055): it fails at
+    /// its guard, which names what it waited for. The client here stays open
+    /// and says nothing.
+    #[test]
+    fn a_read_that_times_out_is_never_the_connections_end() {
+        let (_client, mut jar) = pair();
+        let reading = std::thread::spawn(move || next_within(&mut jar, STALL));
+        let failed = reading
+            .join()
+            .expect_err("a read that timed out was taken for the connection's end");
+        let said = failed.downcast_ref::<String>().map_or("", String::as_str);
+        assert!(said.contains(NEXT), "the guard named no wait: {said:?}");
     }
 
     /// The client rule: a client that meets a critical kind it doesn't know
@@ -1000,7 +1088,7 @@ mod tests {
         let socket = dir.join("g.sock");
         // A jar that died: its socket's path and its lock file are left,
         // nothing listens, and nothing holds the lock.
-        drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
+        crate::dead_socket::dead_socket(&socket);
         std::fs::write(crate::lock::path(&socket), b"").unwrap();
         assert_eq!(
             crate::lock::state(&socket),
@@ -1385,7 +1473,15 @@ mod tests {
         }
         out.send(&Msg::Ack { offset: 1 }).unwrap();
         stall_from_now(&out, &mut jar);
-        let unsent = out.close_and_wait(Duration::from_secs(60));
+        // Past the hang guard, so only the writer's end returns it (#1986).
+        let close = closing(&out, Duration::from_secs(3600));
+        crate::patience::until(
+            "the close to return as its writer ended at its stall",
+            Duration::from_millis(10),
+            || close.is_finished(),
+        );
+        assert!(out.writing.lock().ended, "the close outran its writer");
+        let unsent = close.join().unwrap();
         assert!(unsent.0.len() >= 2, "{unsent}");
         assert!(
             unsent.0[..unsent.0.len() - 1].iter().all(|&k| k == 2),

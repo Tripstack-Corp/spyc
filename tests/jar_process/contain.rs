@@ -643,3 +643,38 @@ fn a_held_jar_keeps_a_connection_that_stops_reading() {
          {answered}, its program alive: {alive}"
     );
 }
+
+/// #2090, F20: a held jar's record says how its program ended, and never
+/// calls another child's end its program's. A resume that fails at the
+/// handover's head doesn't know its holder, so the holder is left for the
+/// held jar to reap.
+#[test]
+fn a_held_jar_records_only_its_programs_end() {
+    use crate::fork_lock::Fork as _;
+    use spyc_jar::record::Kind;
+    let mut h = held_by("head");
+    assert_failed(&h, "held");
+    let holder = h.holder;
+    // It may have gone by itself, its pipe closed.
+    let _ = std::process::Command::new(crate::fork_lock::tool("kill"))
+        .args(["-KILL", &holder.to_string()])
+        .fork_status()
+        .expect("kill");
+    eventually("the holder to be reaped", || !running(holder));
+    std::fs::write(&h.stop, "").expect("stop the program");
+    assert!(h.jar.ended(), "the held jar outlived its program");
+    let program = h.jar.program.expect("the program's pid");
+    let text = std::fs::read_to_string(spyc_jar::record::path(&h.jar.socket))
+        .unwrap_or_else(|e| format!("({e})"));
+    let ends: Vec<&str> = text
+        .lines()
+        .filter_map(spyc_jar::record::read)
+        .filter(|(kind, _)| *kind == Kind::ProgramEnd)
+        .map(|(_, said)| said)
+        .collect();
+    assert_eq!(
+        ends,
+        [format!("its program, pid {program}, exited with code 0")],
+        "the program {program}, the holder {holder}: {text:?}"
+    );
+}

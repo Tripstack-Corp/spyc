@@ -235,12 +235,13 @@ program: it holds it for its first owner, and goes with nothing run, after its
 wait or, still in the crashed spyc's session, with that spyc's terminal. The
 mark named a jar and no program, so `spyc -r` read the tab as one whose program
 nothing can look for, and refused it for good. The mark now says `unasked`
-until an owner's hello is about to go: `place::connect_owner` and
-`place::connect_owner_asking`, the only roads to one (a start, a take-back, a
-restart's end, a discard), first write the mark without it, and send no hello
-when they can't. Written after the hello, a crash between the two would leave
-a program running that the mark says never started, and `spyc -r` would start
-a second. A spyc from before the mark said so asks without clearing it, so the
+until an owner's hello is about to go: `place::connect_owner`,
+`place::connect_owner_asking` and `place::connect_owner_at_most`, the only
+roads to one (a start, a take-back, a restart's end, a discard, the end of what
+a closed tab or a quit leaves starting), first write the mark without it, and
+send no hello when they can't. Written after the hello, a crash between the two
+would leave a program running that the mark says never started, and `spyc -r`
+would start a second. A spyc from before the mark said so asks without clearing it, so the
 mark isn't believed alone (`Start::ran_nothing`): the jar must also have gone
 as one does that ends itself, its socket and its record gone. One killed with
 its program running leaves its socket, one that failed its record, and the tab
@@ -314,7 +315,18 @@ starting a jar saves it and stops.
   spyc's saves list the jar with no new saved field: the look of a spyc
   started meanwhile finds it named by a running spyc's session and asks that
   spyc, as for any such jar (#2326), and a handover's save gives the tab to
-  the session's taker, whose restore takes the jar back (#2325). A restore
+  the session's taker, whose restore takes the jar back (#2325). A task's
+  record, and a closed project with such a tab, go into those saves the same
+  way (#2339); that spyc names such a task in session info only, and it leaves
+  the restored session's record only as a restore takes it back. The jars of
+  a session a spyc took over (`t`) are its own from the take-over's save, not
+  from the restore that makes them tabs: it answers that it holds them while
+  it checks them (#2238), and after a take-over dropped then, whose session
+  `spyc -r` restores later, it neither offers them nor gives them up (#2228).
+  A spyc refused that take-over leaves them out of its own look but doesn't
+  say it holds them. `d` asks each offered jar again, off the loop, before its
+  question goes up, which counts programs as they are then and leaves out a
+  jar a spyc has taken (#2149). A restore
   that keeps such a tab saves the session at once, through the autosave's
   own save and in the same loop step, before it sets the flash that says it
   kept the jar, and so before that spyc draws it or answers any look's
@@ -444,6 +456,17 @@ leaves the current session and its identity intact. The records belong to the
 project they were restored into (`Project::deferred_tabs`), so a save with
 several projects open merges each project's own back into its own tabs.
 
+A refusal is about starting the tab again. While the jar its record names may
+still hold its program, the restore takes the tab back from it instead
+(`Record::TakingBack`), and a jar gone by then starts nothing
+(`Spec::only_back`). So a codex saved before its home was known comes back after
+a crash, and its home is read from the running process
+(`LaunchEnvironment::of_program`), never from spyc's own environment. A tab
+whose start would send its agent a prompt again is brought back the same way;
+with its jar gone it opens unstarted, for `^a R` to start. A jar the user takes
+back from the offer of jars no spyc owns comes back as the kept tab that names
+it, so no save names one jar twice.
+
 The same rule applies one level up, to whole projects. A restore opens every
 project in the file, so it adopts the file only when every one of them opened
 and no other live spyc is writing it. A project whose directories have gone, or
@@ -490,7 +513,13 @@ winner of a claim reads every saved session once it has won
 (`less_what_others_have`) and leaves each jar that a running spyc's names to
 it, not even starting an agent afresh: what the jars said may be older than
 that spyc's restore, and a jar still starting says nothing. It ends as a
-`spyc -r` begun after that restore would. A tab without a jar goes by that
+`spyc -r` begun after that restore would. A tab that spyc only keeps for a later
+restore is marked unopened there; a task it keeps has no mark (#2339), so a task
+is left to it only when its jar said a live spyc owns it. That is safe where a
+tab's wouldn't be: a restore never starts a task again, and a jar with an owner
+refuses a second, the task then `detached`. A pick asks the jars again when a
+running spyc's session names a task of the one picked, as its picker's answers
+may be older than that spyc's take. A tab without a jar goes by that
 restore's rules too: a program without one starts again beside the first.
 
 <!-- SPYC-TRAP: part-restored-tabs-leave-the-record -->
@@ -499,9 +528,9 @@ stays in it. `^a R` starts a tab in a new jar, so a record that went on naming
 the old one, gone, had its program started again beside the restarted one
 (#2481). So a restore that leaves something of the session takes what it did
 restore out of the record (`leave_the_rest_of`): each tab and task with a jar
-that it has now, and those a running spyc's session names, as a restore that
-adopts the file drops them. It writes the record second, its own session saved
-first, and before it gives its claim up. Killed between the two, both records
+that it has now, a tab it holds for its prompt too, and those a running spyc's
+session names, as a restore that adopts the file drops them. It writes the
+record second, its own session saved first, and before it gives its claim up. Killed between the two, both records
 name the tabs, and the next restore goes by the jars. The record keeps the id,
 time and spyc it was saved by, so it still reads as the session that spyc left,
 and a restore that read it before finds other tabs in it once it has claimed

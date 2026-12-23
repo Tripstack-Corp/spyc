@@ -19,7 +19,8 @@
 //! those tabs too (#1997), since their programs run on in the original, but
 //! no agent's, which starts fresh, unless its command gives the agent a
 //! prompt or runs it once, as its profile reads it, which the original has
-//! done already (the owner's ruling of 2026-12-22). It starts what it does
+//! done already (the owner's ruling of 2026-12-22), or goes to a session of
+//! the agent's that the original may have open. It starts what it does
 //! start as any restore does, in the environment its project saved here
 //! ([`CopyOf::elsewhere`], [`CopyOf::holds`]).
 
@@ -39,12 +40,13 @@ impl CopyOf {
     /// Whether this copy leaves `tab` unstarted: one that [`waits_in_a_copy`],
     /// but in a copy of a session running here an agent's tab, which starts
     /// fresh whoever built its command (#1997), unless it is
-    /// [`Self::holds_for_its_prompt`].
+    /// [`Self::holds_an_agent`].
     pub(super) fn holds(&self, tab: &SavedTab, shell: Option<&str>) -> bool {
         waits_in_a_copy(tab, shell)
             && (self.elsewhere
                 || !tab.is_an_agents()
-                || crate::agent::resume::fresh_start_gives_a_prompt(tab))
+                || crate::agent::resume::fresh_start_gives_a_prompt(tab)
+                || crate::agent::resume::goes_to_a_session(tab))
     }
 
     /// Whether this copy of a session running here holds `tab`, an agent's,
@@ -52,8 +54,9 @@ impl CopyOf {
     /// which the original has done (the owner's ruling of 2026-12-22): two
     /// agents would do one job in one folder. Where spyc can't tell, it
     /// holds: a held tab costs a `^a R`, a prompt sent twice can't be
-    /// taken back.
-    pub(super) fn holds_for_its_prompt(&self, tab: &SavedTab, shell: Option<&str>) -> bool {
+    /// taken back. So it does where the command goes to a session of the
+    /// agent's by name, which would then be open twice.
+    pub(super) fn holds_an_agent(&self, tab: &SavedTab, shell: Option<&str>) -> bool {
         !self.elsewhere && tab.is_an_agents() && self.holds(tab, shell)
     }
 }
@@ -108,11 +111,20 @@ pub(super) fn unstarted_in_a_copy(host: &str, agent: bool) -> String {
     }
 }
 
-/// What an agent's tab a copy of a session running on `host`, this
-/// machine, held for its prompt says ([`CopyOf::holds_for_its_prompt`]):
-/// `^a R` starts its agent fresh, which sends any prompt again. It says
-/// "may", since spyc also holds a command it can't tell.
-pub(super) fn unstarted_for_its_prompt(host: &str) -> String {
+/// What `tab`, an agent's a copy of a session running on `host`, this
+/// machine, held says ([`CopyOf::holds_an_agent`]): `^a R` starts its agent
+/// fresh, which sends any prompt again. It says "may", since spyc also holds
+/// a command it can't tell.
+pub(super) fn unstarted_agent(host: &str, tab: &SavedTab) -> String {
+    use crate::agent::resume::{fresh_start_gives_a_prompt, goes_to_a_session};
+    if goes_to_a_session(tab) && !fresh_start_gives_a_prompt(tab) {
+        return format!(
+            "spyc: this is a copy, so this tab's agent wasn't started.\n\
+             The original runs on {host}, and this command may go to\n\
+             a session of the agent's that it has open.\n\n\
+             ^a R starts it as saved.\n"
+        );
+    }
     format!(
         "spyc: this is a copy, so this tab's agent wasn't started.\n\
          The original runs on {host}, and this command may give\n\
@@ -402,13 +414,14 @@ mod tests {
             ),
             ("claude --plugin-dir a 'fix it'", claude(), true, true),
             ("claude --plugin-url a 'fix it'", claude(), true, true),
-            ("claude --resume 'fix it'", claude(), true, true),
+            ("claude --resume 'fix it'", claude(), false, true),
+            ("claude --resume 'fix it' now", claude(), true, true),
         ]);
     }
 
     /// A quoted value is one word to a copy too, whatever it holds, and a
-    /// prompt behind any spelling of a resume is still a prompt, as a
-    /// conversation named with a blank may be.
+    /// prompt behind any spelling of a resume is still a prompt. A word after
+    /// `--resume` is what claude looks for, with a blank in it too.
     #[test]
     fn a_copy_of_a_session_running_here_reads_a_quoted_word_whole() {
         for (command, here) in [
@@ -420,8 +433,9 @@ mod tests {
             ("claude -rabc 'fix it'", true),
             ("claude -cr abc 'fix it'", true),
             ("claude --fork-session 'fix it'", true),
-            ("claude -r 'fix it'", true),
-            ("claude --resume 'fix it' --model opus", true),
+            ("claude -r 'fix it'", false),
+            ("claude -r 'fix it' now", true),
+            ("claude --resume 'fix it' --model opus", false),
         ] {
             let claude = serde_json::json!({"agent_kind": "claude"});
             check_rows(&[(command, claude, here, true)]);
@@ -429,8 +443,8 @@ mod tests {
     }
 
     /// An option of claude's that takes one value leaves a word after that a
-    /// prompt. One that starts a cloud session holds the tab in every form,
-    /// and so does a word after an option whose value is optional.
+    /// prompt, and so does one whose value is optional. One that starts a cloud
+    /// session holds the tab in every form.
     #[test]
     fn a_copy_of_a_session_running_here_starts_an_agent_given_one_value() {
         let claude = || serde_json::json!({"agent_kind": "claude"});
@@ -465,7 +479,47 @@ mod tests {
             ("claude --environment=a", claude(), true, true),
             ("claude --debug", claude(), false, true),
             ("claude --debug=api", claude(), false, true),
-            ("claude --debug api", claude(), true, true),
+            ("claude --debug api", claude(), false, true),
+            ("claude --debug api 'fix it'", claude(), true, true),
+        ]);
+    }
+
+    /// A command that goes to a session of its agent's by name, which the
+    /// original may have open, is held; one that names the session it would
+    /// start starts without the name, and a command on no session starts.
+    #[test]
+    fn a_copy_of_a_session_running_here_goes_to_no_session_the_original_has() {
+        let claude = || serde_json::json!({"agent_kind": "claude"});
+        let zot = || serde_json::json!({"agent_kind": "zot"});
+        check_rows(&[
+            ("claude attach 7c5dcf5d", claude(), true, true),
+            ("claude --verbose attach 7c5dcf5d", claude(), true, true),
+            ("cd api && claude attach 7c5dcf5d", claude(), true, true),
+            ("claude respawn 7c5dcf5d", claude(), true, true),
+            ("claude stop 7c5dcf5d", claude(), true, true),
+            ("claude kill 7c5dcf5d", claude(), true, true),
+            ("claude rm 7c5dcf5d", claude(), true, true),
+            ("claude logs 7c5dcf5d", claude(), false, true),
+            ("claude agents", claude(), false, true),
+            ("claude mcp get attach", claude(), false, true),
+            ("claude --model attach", claude(), false, true),
+            ("zot -s chatty-lake", zot(), false, true),
+            ("zot --session-name=chatty-lake", zot(), false, true),
+            ("zot -s chatty-lake 'fix it'", zot(), true, true),
+            ("zot --new-option -schatty-lake", zot(), true, true),
+            ("zot --continuous a.sock", zot(), true, true),
+            (
+                "zot --continuous=a.sock --continuous-workspace main",
+                zot(),
+                true,
+                true,
+            ),
+            (
+                "zot --continuous a.sock --continuous-conversation abc",
+                zot(),
+                true,
+                true,
+            ),
         ]);
     }
 

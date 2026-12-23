@@ -628,8 +628,8 @@ fn a_sweep_removes_only_old_sockets_whose_lock_is_free() {
     let unknown = place.socket("dddd");
     let other = place.sockets().join("notes.txt");
     let _listening = UnixListener::bind(&live).unwrap();
-    drop(UnixListener::bind(&dead).unwrap());
-    drop(UnixListener::bind(&unknown).unwrap());
+    test_dir::dead_socket(&dead);
+    test_dir::dead_socket(&unknown);
     // A lock file nothing holds: the jar that held it is gone.
     std::fs::write(spyc_jar::lock::path(&dead), "").unwrap();
     std::fs::write(&other, "x").unwrap();
@@ -692,6 +692,23 @@ pub(super) fn spawn_in(place: &Place, command: &str, cwd: &Path) -> anyhow::Resu
     spawn_named(place, "0123456789abcdef", command, cwd)
 }
 
+/// A first start of the tab `name`, its jar in `place`.
+fn new_spec(place: &Place, name: &str) -> Spec {
+    Spec {
+        place: place.clone(),
+        name: name.into(),
+        adopt: None,
+        adopt_process: None,
+        retake: false,
+        only_back: false,
+        after_quit: None,
+        replay_from: None,
+        exit_linger: None,
+        watch: None,
+        info: Vec::new(),
+    }
+}
+
 /// [`spawn_in`], for the tab `name`.
 fn spawn_named(place: &Place, name: &str, command: &str, cwd: &Path) -> anyhow::Result<PtyHost> {
     PtyHost::spawn(crate::pane::pty_host::PtySpec {
@@ -707,18 +724,7 @@ fn spawn_named(place: &Place, name: &str, command: &str, cwd: &Path) -> anyhow::
         debug_dump: false,
         exec_replace: false,
         capture_launch_env: false,
-        jar: Some(Spec {
-            place: place.clone(),
-            name: name.into(),
-            adopt: None,
-            adopt_process: None,
-            retake: false,
-            after_quit: None,
-            replay_from: None,
-            exit_linger: None,
-            watch: None,
-            info: Vec::new(),
-        }),
+        jar: Some(new_spec(place, name)),
         record: None,
         record_process: None,
         earlier: crate::pane::earlier::Earlier::None,
@@ -1207,18 +1213,7 @@ fn a_quiet_pane_leaves_both_snapshots_in_its_jar() {
             cwd: dir.path(),
             context_path: &dir.path().join("context"),
             extra_env: &[],
-            jar: Some(Spec {
-                place: place.clone(),
-                name: "0123456789abcdef".into(),
-                adopt: None,
-                adopt_process: None,
-                retake: false,
-                after_quit: None,
-                replay_from: None,
-                exit_linger: None,
-                watch: None,
-                info: Vec::new(),
-            }),
+            jar: Some(new_spec(&place, "0123456789abcdef")),
             record: None,
             record_process: None,
             earlier: crate::pane::earlier::Earlier::None,
@@ -1349,16 +1344,8 @@ fn pane_in(place: &Place, command: &str, cwd: &Path, adopt: Option<PathBuf>) -> 
             context_path: &cwd.join("context"),
             extra_env: &[],
             jar: Some(Spec {
-                place: place.clone(),
-                name: TAB.into(),
                 adopt,
-                adopt_process: None,
-                retake: false,
-                after_quit: None,
-                replay_from: None,
-                exit_linger: None,
-                watch: None,
-                info: Vec::new(),
+                ..new_spec(place, TAB)
             }),
             record: None,
             record_process: None,
@@ -1372,6 +1359,18 @@ fn pane_in(place: &Place, command: &str, cwd: &Path, adopt: Option<PathBuf>) -> 
 
 fn screen(pane: &crate::pane::Pane) -> String {
     pane.with_screen(crate::pane::engine::TerminalScreen::contents)
+}
+
+/// [`shows`] for what was typed into a tab taken back, held until its jar has
+/// said who turned the kitty flags on: only a drain takes that answer and lets
+/// the typing go, so drain as the loop would.
+fn shows_typed(pane: &mut crate::pane::Pane, needle: &str) {
+    let mut patience = crate::patience::Patience::new(format!("{needle:?} to show"));
+    while !screen(pane).contains(needle) {
+        patience.tick(|| format!("{needle:?} never showed: {:?}", screen(pane)));
+        pane.drain_output();
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// Wait until the pane's screen holds `needle`.
@@ -1431,7 +1430,7 @@ fn a_restored_tab_takes_its_running_jar_back() {
     first.host.sever_jar();
     drop(first);
 
-    let second = pane_in(&place, "echo started-again", dir.path(), Some(socket));
+    let mut second = pane_in(&place, "echo started-again", dir.path(), Some(socket));
     assert!(second.adopted(), "the running jar was taken back");
     assert_eq!(second.process_id(), pid, "the same program");
     shows(&second, "got-zz");
@@ -1447,16 +1446,8 @@ fn a_restored_tab_takes_its_running_jar_back() {
         "replayed twice: {text:?}"
     );
     assert!(!text.contains("started-again"), "{text:?}");
-    let mut second = second;
     second.send_bytes(b"typed\n").unwrap();
-    // Held until the jar has said who turned the kitty flags on, which the
-    // loop's drain takes: drain as the loop would.
-    let mut waiting = crate::patience::Patience::new("typing to reach the program");
-    while !screen(&second).contains("typed") {
-        waiting.tick(|| format!("the screen: {:?}", screen(&second)));
-        second.drain_output();
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    shows_typed(&mut second, "typed");
     second.shutdown_reporting(END, || {});
 }
 
@@ -1634,7 +1625,7 @@ fn a_replayed_query_is_not_answered_again() {
     let socket = place.socket(TAB);
     let first = pane_in(
         &place,
-        "sh -c 'printf \"\\033[c\"; exec cat -v'",
+        "sh -c 'printf \"\\033[>1u\\033[c\"; exec cat -v'",
         dir.path(),
         None,
     );
@@ -1642,15 +1633,19 @@ fn a_replayed_query_is_not_answered_again() {
     first.host.sever_jar();
     drop(first);
 
-    let second = pane_in(&place, "exec cat", dir.path(), Some(socket));
+    let mut second = pane_in(&place, "exec cat", dir.path(), Some(socket));
     assert!(second.adopted());
     // Typed once the replay shows the first answer's echo, which the log
     // holds after the query: the engine has parsed the query by then, so an
     // answer to it is already queued for the program, ahead of what's typed.
     shows(&second, "?62");
-    let mut second = second;
+    // Typed before the jar says who turned the kitty flags on, so held till
+    // then (#1887). With them on, the replay's end drops no such question.
+    let (jar_says, answer) = std::sync::mpsc::channel();
+    second.kitty_owner_asked = Some(answer);
     second.send_bytes(b"done\n").unwrap();
-    shows(&second, "cdone");
+    jar_says.send(None).unwrap();
+    shows_typed(&mut second, "cdone");
     let text = screen(&second);
     let line = text.lines().find(|l| l.ends_with("cdone")).unwrap();
     assert_eq!(
@@ -2186,23 +2181,15 @@ fn a_restored_tab_takes_back_a_jar_that_stalls_while_it_attaches() {
         std::thread::sleep(Duration::from_secs(6));
         kill_process(Pid::from_raw(jar).unwrap(), Signal::CONT).unwrap();
     });
-    let second = pane_in(&place, "echo started-again", dir.path(), Some(socket));
+    let mut second = pane_in(&place, "echo started-again", dir.path(), Some(socket));
     resume.join().unwrap();
     assert!(
         second.adopted() && !second.detached(),
         "a jar that answers late is taken back, not left detached"
     );
     assert_eq!(second.process_id(), program, "the same program");
-    let mut second = second;
     second.send_bytes(b"typed\n").unwrap();
-    // Held until the jar has said who turned the kitty flags on, which the
-    // loop's drain takes: drain as the loop would.
-    let mut waiting = crate::patience::Patience::new("typing to reach the program");
-    while !screen(&second).contains("typed") {
-        waiting.tick(|| format!("the screen: {:?}", screen(&second)));
-        second.drain_output();
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    shows_typed(&mut second, "typed");
     assert!(!screen(&second).contains("started-again"));
     second.shutdown_reporting(END, || {});
 }

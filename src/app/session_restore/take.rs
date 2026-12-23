@@ -94,6 +94,7 @@ impl App {
                 return Vec::new();
             }
             Ok(Err(refused)) => {
+                self.refused_the_jars_of(&seen);
                 self.state
                     .flash_error(format!("{name} wasn't taken over: {}", refused.why()));
                 return Vec::new();
@@ -116,7 +117,10 @@ impl App {
             return Vec::new();
         }
         match self.make_taken_session_ours(seen) {
-            Ok(manifest) => self.restore_taken_over(manifest),
+            Ok(manifest) => {
+                self.claimed_the_jars_of(&manifest);
+                self.restore_taken_over(manifest)
+            }
             Err(e) => {
                 taken.give_up();
                 self.state
@@ -185,9 +189,10 @@ impl App {
 
     /// The jars `read` names of the tabs and tasks this spyc has now: a tab
     /// by its jar, or by the id it took back, which it has with no jar too.
+    /// Not those it keeps for a later restore, which the record keeps too.
     fn jars_taken_of(&self, read: &Manifest) -> HashSet<PathBuf> {
         let mut jars: HashSet<PathBuf> =
-            (self.saved_tasks().into_iter().map(|t| t.jar_socket)).collect();
+            (self.own_jarred_tasks().into_iter().map(|t| t.jar_socket)).collect();
         let mut ids = HashSet::new();
         for entry in (self.runtime.every_tab_set()).flat_map(|(_, tabs)| tabs.tabs()) {
             jars.extend(crate::app::session::listed_jar(entry).map(Path::to_path_buf));
@@ -201,6 +206,18 @@ impl App {
             .chain(by_id)
             .map(Path::to_path_buf)
             .collect()
+    }
+
+    /// Whether a running spyc's saved session names a task of `read`'s: that
+    /// spyc keeps it for a later restore, or has it, and only the jar, asked
+    /// now, tells which (`less_what_others_have`).
+    pub(in crate::app) fn another_names_a_task_of(read: &Manifest) -> bool {
+        let jars: HashSet<&Path> = (read.tasks.iter())
+            .map(|t| t.jar_socket.as_path())
+            .collect();
+        !jars.is_empty()
+            && (running_beside(read).iter().flat_map(|m| &m.tasks))
+                .any(|t| jars.contains(t.jar_socket.as_path()))
     }
 
     /// Make the record of a session this spyc won the claim on its own: this
@@ -327,20 +344,22 @@ pub(super) fn claimed(read: &Manifest, judged: &Judged) -> Result<Claimed, Box<M
 /// ended, or kept unopened, has no jar there. A session on its way to this
 /// spyc in its own jar is still named by the spyc that hands it over, and is
 /// this one's to take.
+///
+/// A task one of them kept for a later restore has no mark there (#2339), so
+/// a task is theirs only when its jar said a live spyc owns it: a restore
+/// never starts a task again, and a jar with an owner refuses a second.
 fn less_what_others_have(read: &Manifest, judged: &Judged) -> Judged {
     if read.is_own(crate::pane::jar::session::own_session().as_deref()) {
         return judged.clone();
     }
-    let all = crate::state::sessions::load_manifests();
-    let theirs: Vec<&Manifest> = (all.iter())
-        .filter(|m| m.id != read.id && m.running())
-        .collect();
+    let theirs = running_beside(read);
+    let owned = |jar: &Path| judged.held.contains(jar) || judged.on_its_way.contains(jar);
     let runs = |t: &&SavedTab| !t.unopened && t.program_state != SavedProgramState::Ended;
     let projects = theirs.iter().flat_map(|m| &m.projects);
     let tabs = projects.flat_map(|p| &p.tabs).filter(runs);
     let tasks = theirs.iter().flat_map(|m| &m.tasks);
     let jars: HashSet<&Path> = (tabs.filter_map(|t| t.jar_socket.as_deref()))
-        .chain(tasks.map(|t| t.jar_socket.as_path()))
+        .chain(tasks.map(|t| t.jar_socket.as_path()).filter(|s| owned(s)))
         .collect();
     let held: HashSet<PathBuf> = (read.jar_sockets())
         .filter(|s| jars.contains(s))
@@ -351,6 +370,13 @@ fn less_what_others_have(read: &Manifest, judged: &Judged) -> Judged {
         held,
         ..judged.clone()
     }
+}
+
+/// The saved sessions of the spycs that run, but `read`.
+fn running_beside(read: &Manifest) -> Vec<Manifest> {
+    let mut all = crate::state::sessions::load_manifests();
+    all.retain(|m| m.id != read.id && m.running());
+    all
 }
 
 /// Claim `read` for a restore that takes it as its own, then read it again.

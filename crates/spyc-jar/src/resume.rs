@@ -30,6 +30,7 @@ const BLOB_NUDGE: Duration = Duration::from_secs(1);
 /// receiving the descriptors and the head included, the descriptors that
 /// did come are held, the PTY master among them.
 pub fn resume() -> anyhow::Result<()> {
+    crate::clean_slate::settle();
     let mut fds: Vec<OwnedFd> = Vec::new();
     let holder = receive(&mut fds);
     for fd in &fds {

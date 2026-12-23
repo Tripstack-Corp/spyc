@@ -4,10 +4,10 @@
 //! doesn't end (`PtyHost::shutdown_or_leave`). One whose jar is still
 //! starting, or being taken back, is on a stand-in, whose end tells the start
 //! it isn't wanted (`jar::Watch::wanted`): a start not yet past its jar's welcome gives up
-//! and ends that jar itself, and a take-back still waiting on its jar leaves
-//! it as it was. The teardown waits for each start to land, with no clock of
-//! its own, as it does for a tab's (`pane_starts::in_flight`), and ends
-//! what it started.
+//! and ends that jar itself. The teardown waits for each start to land, with
+//! no clock of its own, as it does for a tab's (`pane_starts::in_flight`),
+//! and ends what it started; what one was to take back, and didn't, it ends
+//! in its own jar (`jar::LeftJar`), whatever the start waited for.
 //!
 //! What a quit ended then leaves the saved session, which was written before
 //! the teardown and lists it as running: a crash part-way through the
@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 use crate::pane::pty_host::{ProgramEnd, PtyHost};
 
-use super::{App, CaptureStart, END_WAIT};
+use super::{App, END_WAIT, not_taken};
 
 impl App {
     /// End every background task's program and the capture's, one still
@@ -62,12 +62,18 @@ impl App {
     fn end_task_starts_in_flight(&mut self) -> Vec<EndedAtQuit> {
         let mut ends = Vec::new();
         let mut landed = Vec::new();
+        let mut in_their_jars = Vec::new();
         let mut said = false;
         loop {
-            for CaptureStart { id, host, .. } in self.runtime.capture_starts.drain() {
-                // One that failed started nothing, or took nothing back.
-                if let Ok(mut host) = host {
-                    let what = self.starting_name(id);
+            for start in self.runtime.capture_starts.drain() {
+                let what = self.starting_name(start.id);
+                if let Some(left) = start.left.filter(|_| not_taken(&start.host)) {
+                    let socket = left.socket.clone();
+                    let ended = self.closes().end_in_its_jar(what.clone(), left);
+                    in_their_jars.push((what.clone(), socket, ended));
+                }
+                // One that failed started nothing.
+                if let Ok(mut host) = start.host {
                     ends.push(EndedAtQuit::by(what.clone(), &mut host));
                     landed.push((what, host));
                 }
@@ -90,6 +96,21 @@ impl App {
         for (what, host) in &landed {
             super::super::run::send_its_queue(what, host, until, &mut std::io::stderr());
         }
+        if !in_their_jars.is_empty() {
+            let names: Vec<&str> = in_their_jars.iter().map(|(w, ..)| w.as_str()).collect();
+            self.say_it_waits("quit", &format!("{} to end in its jar", names.join(", ")));
+        }
+        for (what, socket, ended) in in_their_jars {
+            // One not seen to end stays saved: `see_closes_out` names it.
+            if ended.recv().is_ok() {
+                ends.push(EndedAtQuit {
+                    what,
+                    how: "in its jar, not yet taken back".to_string(),
+                    ran: true,
+                    gone: Some(socket),
+                });
+            }
+        }
         ends
     }
 
@@ -99,15 +120,12 @@ impl App {
         let mut open = Vec::new();
         let mut said = false;
         loop {
-            let waited_on: Vec<u64> = (self.runtime.background_tasks.tasks.iter())
-                .filter_map(|t| t.jar_start)
-                .chain((self.runtime.pending_capture.as_ref()).and_then(|c| c.jar_start))
-                .collect();
+            let waited_on = self.starts_waited_on();
             for start in self.runtime.capture_starts.drain() {
                 if waited_on.contains(&start.id) {
                     open.push(start);
-                } else if let Ok(host) = start.host {
-                    self.end_capture(host);
+                } else {
+                    self.end_unwanted_capture(start);
                 }
             }
             if self.runtime.capture_starts.awaited() <= waited_on.len().saturating_sub(open.len()) {

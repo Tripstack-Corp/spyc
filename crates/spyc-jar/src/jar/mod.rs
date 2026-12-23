@@ -86,6 +86,8 @@ pub(crate) struct Conn {
     pub(crate) outbox: Mutex<Outbox>,
     /// Where the writer is in the log; `None` until the first `Replay`.
     pub(crate) cursor: Mutex<Option<(u64, u64)>>,
+    /// How many replays have set the cursor, changed with it under its lock.
+    pub(crate) replays: AtomicU64,
     pub(crate) exit_sent: AtomicBool,
     pub(crate) fg_sent: AtomicU32,
     pub(crate) closed: AtomicBool,
@@ -746,6 +748,7 @@ impl Ready {
 
 /// Take new connections until the jar ends.
 pub(crate) fn accept_loop(shared: &Arc<Shared>) -> ! {
+    end::checks_here();
     let mut next_check = Instant::now() + first_socket_check();
     let mut room = Room::new();
     loop {

@@ -125,6 +125,7 @@ impl App {
             | self.apply_orphan_jars()
             | self.apply_orphan_discards()
             | self.apply_jar_upgrades()
+            | self.apply_upgrade_looks()
             | self.apply_moved_starts()
             | self.apply_handover_starts()
             | self.apply_attach_releases()
@@ -251,7 +252,7 @@ impl App {
 
         // A tab with no usable jar, its offer held while another prompt was
         // open (`app::jarless`).
-        if self.offer_jarless() {
+        if self.offer_jarless() | self.offer_older_upgrade() {
             ctx.draw.mark(3);
         }
         // Jars no spyc owns: looked for once startup settles, and offered once
@@ -303,6 +304,13 @@ impl App {
         // S3: one jar at a time to this build, once its tab is between turns
         // (after the activity settle above).
         self.settle_jar_upgrades(now_pre, ctx);
+        if self.settle_store_wait(now_pre, ctx) {
+            ctx.draw.mark(3);
+        }
+
+        // The running tabs' SSH-agent links, made again twice a day. Nothing
+        // to draw.
+        self.settle_ssh_links(now_pre, std::time::SystemTime::now(), ctx);
 
         // P3-1 visual bell: advance/decay the spice-heat border-pulse flash
         // (armed only after a Blocked/Done transition when `[notify].visual`

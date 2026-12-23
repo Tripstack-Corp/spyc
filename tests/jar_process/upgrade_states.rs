@@ -224,7 +224,7 @@ fn threads_of(pid: u32) -> usize {
     if cfg!(target_os = "linux") {
         std::fs::read_dir(format!("/proc/{pid}/task")).map_or(0, Iterator::count)
     } else {
-        let out = Command::new("ps")
+        let out = Command::new(crate::fork_lock::tool("ps"))
             .args(["-M", "-p", &pid.to_string()])
             .fork_output()
             .expect("ps");

@@ -2111,6 +2111,9 @@ fn a_failed_exec_leaves_a_jar_that_survives_the_next_refusal() {
 #[path = "jar_process/upgrade.rs"]
 mod upgrade;
 
+#[path = "jar_process/raw.rs"]
+mod raw;
+
 #[path = "jar_process/contain.rs"]
 mod contain;
 
@@ -2150,6 +2153,8 @@ mod describe;
 #[path = "jar_process/leftover.rs"]
 mod leftover;
 
+#[path = "jar_process/clean_slate.rs"]
+mod clean_slate;
 #[path = "jar_process/cleaner.rs"]
 mod cleaner;
 #[path = "jar_process/end_gap.rs"]
@@ -2159,6 +2164,8 @@ mod end_gap;
 mod idle;
 #[path = "jar_process/last_frames.rs"]
 mod last_frames;
+#[path = "jar_process/pastes.rs"]
+mod pastes;
 #[path = "jar_process/paths.rs"]
 mod paths;
 #[path = "jar_process/program_start.rs"]
@@ -2174,6 +2181,10 @@ mod remote;
 mod rewritten;
 #[path = "jar_process/room.rs"]
 mod room;
+#[path = "jar_process/state_end.rs"]
+mod state_end;
+#[path = "jar_process/stopped.rs"]
+mod stopped;
 #[path = "jar_process/upgrade_claim.rs"]
 mod upgrade_claim;
 #[path = "jar_process/upgrade_states.rs"]
@@ -2211,7 +2222,7 @@ fn answered_at(
 
 /// What `ps` shows as the command line of process `pid`.
 fn command_line(pid: u32) -> String {
-    let out = Command::new("ps")
+    let out = Command::new(crate::fork_lock::tool("ps"))
         .args(["-o", "command=", "-p", &pid.to_string()])
         .fork_output()
         .expect("ps");
@@ -2437,7 +2448,7 @@ fn running(pid: u32) -> bool {
 /// The CPU time process `pid` has used, as `ps` reports it on macOS
 /// (`M:SS.ss`) and Linux (`[DD-]HH:MM:SS`).
 fn cpu_seconds(pid: u32) -> f64 {
-    let out = Command::new("ps")
+    let out = Command::new(crate::fork_lock::tool("ps"))
         .args(["-o", "time=", "-p", &pid.to_string()])
         .fork_output()
         .expect("ps");

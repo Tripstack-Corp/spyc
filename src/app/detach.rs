@@ -37,6 +37,7 @@ mod unjarred;
 mod unwritten;
 pub(super) use argv::handover_argv;
 use argv::{HANDED_OVER_BY, HANDED_OVER_SESSION};
+pub(super) use unjarred::Unjarred;
 pub use unwritten::Leaving;
 
 use anyhow::Context;
@@ -107,11 +108,13 @@ pub(super) enum Refused {
 const NAME_TRIES: u8 = 8;
 
 mod upgrade;
+mod upgrade_ask;
 pub use upgrade::BinaryStamp;
 pub(super) use upgrade::cmd_upgrade;
 use upgrade::next_image;
 #[cfg(test)]
 use upgrade::upgrade_args;
+pub(super) use upgrade_ask::UpgradeAsk;
 
 impl App {
     /// Quit, or with `detach`, detach: the keys and commands that leave spyc.
@@ -152,7 +155,7 @@ impl App {
     }
 
     /// Why `^d` in a plain spyc would be refused, when it would.
-    fn handover_refusal(&self) -> Option<String> {
+    fn handover_refusal(&mut self) -> Option<String> {
         if let Some(what) = self.unjarred() {
             return Some(format!(
                 "can't detach: {}",
@@ -170,7 +173,7 @@ impl App {
     /// terminal. A plain spyc's handover keeps every program, but drops
     /// unwritten archive changes: `release_jars` cleans every mount's
     /// staging, and a saved session carries no mount.
-    pub(super) fn detach_keeps_everything(&self) -> bool {
+    pub(super) fn detach_keeps_everything(&mut self) -> bool {
         self.runtime.own_jar.is_some()
             || (self.handover_refusal().is_none()
                 && self.dirty_mounts().is_empty()
@@ -472,7 +475,9 @@ impl App {
 
     /// `:upgrade`, with the loop: only to a binary installed since spyc
     /// started, in place in spyc's own jar, else by `^d`'s handover. Either
-    /// drops an archive's unwritten changes, so it asks first.
+    /// is refused for what it would end. To an older one it goes only once the
+    /// user agreed (`upgrade_ask`), and either drops an archive's unwritten
+    /// changes, so it asks about those next.
     pub(super) fn upgrade(&mut self) {
         let answered = std::mem::take(&mut self.runtime.handover_state.drop_unwritten);
         let (newer, now) = self.newer_install();
@@ -483,11 +488,20 @@ impl App {
             return;
         }
         let in_place = self.runtime.own_jar.is_some();
-        if !answered
-            && (in_place || self.handover_refusal().is_none())
-            && self.asks_about_unwritten(Leaving::Upgrade)
-        {
+        if in_place && let Some(why) = self.would_end_in_place() {
+            self.state.flash_error(format!("can't upgrade: {why}"));
             return;
+        }
+        // One refused anyway asks nothing.
+        if in_place || self.handover_refusal().is_none() {
+            if now.as_ref().is_some_and(|at| !self.may_go_to(at)) {
+                return;
+            }
+            if !answered && self.asks_about_unwritten(Leaving::Upgrade) {
+                // Its yes comes back here, the installed spyc looked at.
+                self.runtime.handover_state.upgrade_ask.agree_to(now);
+                return;
+            }
         }
         if let Some(at) = &now {
             self.state.note_event(&format!(
@@ -659,73 +673,6 @@ impl App {
                 .flash_error(format!("detach: the terminal's reset: {e:#}"));
         }
         true
-    }
-
-    /// The link tab `pane_id`'s program is given as its `SSH_AUTH_SOCK`,
-    /// pointed at this spyc's terminal's agent (`pane::ssh_agent`); `None`
-    /// with no agent, and the program keeps the one spyc has. A link that
-    /// can't be made is flashed, saying why.
-    pub(super) fn tab_ssh_agent(&mut self, pane_id: &str) -> Option<std::path::PathBuf> {
-        use crate::pane::ssh_agent;
-        let agent = self.runtime.ssh.agent.as_ref()?;
-        let link = ssh_agent::tab_link(self.runtime.ssh.links.as_deref()?, pane_id);
-        match ssh_agent::point(&link, agent) {
-            Ok(()) => Some(link),
-            Err(e) => {
-                self.state.flash_error(format!(
-                    "SSH agent: the tab reaches spyc's own, not one that follows the terminal: {e:#}"
-                ));
-                None
-            }
-        }
-    }
-
-    /// Remove tab `pane_id`'s SSH-agent link, its program ended
-    /// (`pane::ssh_agent`).
-    pub(super) fn remove_tab_link(&self, pane_id: &str) {
-        let Some(dir) = &self.runtime.ssh.links else {
-            return;
-        };
-        if let Err(e) = crate::pane::ssh_agent::remove_tab_link(dir, pane_id) {
-            crate::spyc_debug!("ssh agent: tab {pane_id}'s link stays: {e:#}");
-        }
-    }
-
-    /// A terminal attached to spyc's own jar: when `spyc attach` named its
-    /// agent, every tab's link points there now (`pane::ssh_agent`).
-    pub(super) fn follow_attached_agent(&mut self) {
-        use crate::pane::ssh_agent;
-        let (Some(jar), Some(dir)) = (&self.runtime.own_jar, &self.runtime.ssh.links) else {
-            return;
-        };
-        let Some(agent) = ssh_agent::pointed_at(&ssh_agent::session_link(dir, jar.address()))
-        else {
-            return;
-        };
-        if self.runtime.ssh.agent.as_ref() == Some(&agent) {
-            return;
-        }
-        let ids: Vec<String> = self
-            .runtime
-            .every_tab_set()
-            .flat_map(|(_, tabs)| tabs.tabs().iter().map(|e| e.info.id.clone()))
-            .collect();
-        let moved = !ids.is_empty();
-        for id in ids {
-            let link = ssh_agent::tab_link(dir, &id);
-            if std::fs::symlink_metadata(&link).is_ok()
-                && let Err(e) = ssh_agent::point(&link, &agent)
-            {
-                crate::spyc_debug!("ssh agent: tab {id} keeps its agent: {e:#}");
-            }
-        }
-        if moved {
-            self.state.note_event(&format!(
-                "SSH agent: the tabs reach {} now",
-                agent.display()
-            ));
-        }
-        self.runtime.ssh.agent = Some(agent);
     }
 
     /// Whether another session's jar is bound at `name`, or may be, in the

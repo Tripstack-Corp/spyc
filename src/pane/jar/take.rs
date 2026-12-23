@@ -268,6 +268,14 @@ pub(super) fn holder(socket: &Path) -> Option<Holder> {
     }
 }
 
+/// [`holder`], given up at `wait` whatever the jar does.
+pub(super) fn holder_at_most(socket: &Path, wait: Duration) -> Option<Holder> {
+    match Described::at_most(socket, wait) {
+        Ok(said) => Some(holder_in(&said)),
+        Err(e) => spyc_jar::client::met_in(&e).map(Holder::Met),
+    }
+}
+
 /// Who owns a jar that says `said` of itself.
 fn holder_in(said: &Described) -> Holder {
     let field = |key: &str| said.field(key);

@@ -45,7 +45,7 @@ fn a_jar_ends_while_its_socket_check_waits_for_its_address() {
     let pause = Pause::new(&["socket-check", "socket-gone", "address-waits"]);
     let files = socket_dir();
     let quit = files.path().join("quit");
-    let made = Command::new("mkfifo")
+    let made = Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(&quit)
         .fork_status()
         .expect("mkfifo");
@@ -54,9 +54,10 @@ fn a_jar_ends_while_its_socket_check_waits_for_its_address() {
     env.push(("SPYC_JAR_END_GAP", Path::new("1")));
     // A debug build looks at its socket this often, not once a minute.
     env.push(("SPYC_JAR_SOCKET_CHECK_MS", Path::new("100")));
-    // The program ends once the test has opened `quit` and closed it. No
-    // owner comes, and with no linger after the exit the jar ends with it.
-    let program = format!("exec cat '{}'", quit.display());
+    // The program ends once the test has written to `quit`, which it holds
+    // open until then: macOS can lose a FIFO's end of file (#2448). No owner
+    // comes, and with no linger after the exit the jar ends with it.
+    let program = format!("exec head -c 1 '{}'", quit.display());
     let mut jar = Jar::start_env(&env, &["--linger-ms", "0"], &sh(&program));
     let lock = spyc_jar::lock::path(&jar.socket);
 
@@ -65,8 +66,10 @@ fn a_jar_ends_while_its_socket_check_waits_for_its_address() {
     std::thread::spawn(move || {
         let _ = tx.send(std::fs::OpenOptions::new().write(true).open(quit));
     });
-    drop(received(&rx, "the program's open of quit").expect("open quit"));
+    let mut quitting = received(&rx, "the program's open of quit").expect("open quit");
+    quitting.write_all(b"q").expect("tell the program to end");
     let ending = pause.reached("socket-gone");
+    drop(quitting);
     drop(checking);
     drop(pause.reached("address-waits"));
     drop(ending);
@@ -93,7 +96,7 @@ fn a_jars_end_gap_holds_its_end_until_a_socket_check_comes() {
     let pause = Pause::new(&["socket-check", "socket-gone", "gap-holds"]);
     let files = socket_dir();
     let quit = files.path().join("quit");
-    let made = Command::new("mkfifo")
+    let made = Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(&quit)
         .fork_status()
         .expect("mkfifo");
@@ -101,7 +104,7 @@ fn a_jars_end_gap_holds_its_end_until_a_socket_check_comes() {
     let mut env = pause.env().to_vec();
     env.push(("SPYC_JAR_END_GAP", Path::new("1")));
     env.push(("SPYC_JAR_SOCKET_CHECK_MS", Path::new("100")));
-    let program = format!("exec cat '{}'", quit.display());
+    let program = format!("exec head -c 1 '{}'", quit.display());
     let mut jar = Jar::start_env(&env, &["--linger-ms", "0"], &sh(&program));
     let lock = spyc_jar::lock::path(&jar.socket);
 
@@ -110,8 +113,10 @@ fn a_jars_end_gap_holds_its_end_until_a_socket_check_comes() {
     std::thread::spawn(move || {
         let _ = tx.send(std::fs::OpenOptions::new().write(true).open(quit));
     });
-    drop(received(&rx, "the program's open of quit").expect("open quit"));
+    let mut quitting = received(&rx, "the program's open of quit").expect("open quit");
+    quitting.write_all(b"q").expect("tell the program to end");
     drop(pause.reached("socket-gone"));
+    drop(quitting);
 
     let pid = jar.process.id();
     let mut patience = Patience::new("the jar's end to stop in its gap");
@@ -141,4 +146,34 @@ fn a_jars_end_gap_holds_its_end_until_a_socket_check_comes() {
         std::thread::sleep(Duration::from_millis(20));
     }
     assert!(!lock.exists(), "the jar left its lock file");
+}
+
+/// #1969: the end gap waits for a socket check, which only the acceptor
+/// runs, so an acceptor that panics must end the jar without it. Its panic
+/// comes just after a check (`socket-checked`). An end that goes into its gap
+/// (`gap-holds`) waits there for a check nothing is left to run.
+#[test]
+fn an_acceptor_that_panics_with_the_end_gap_set_ends_the_jar() {
+    let pause = Pause::new(&["gap-holds"]);
+    let mut env = pause.env().to_vec();
+    env.push(("SPYC_JAR_END_GAP", Path::new("1")));
+    env.push(("SPYC_JAR_SOCKET_CHECK_MS", Path::new("100")));
+    env.push(("SPYC_JAR_PANIC_AT", Path::new("socket-checked")));
+    let mut jar = Jar::start_env(&env, &[], &["/bin/cat"]);
+    let held = pause.reached_or_ended("gap-holds", &mut jar);
+    assert!(
+        held.is_none(),
+        "the panicked acceptor waits in the end's gap for its own next check"
+    );
+    let status = jar.process.wait().expect("the jar's status");
+    assert_eq!(
+        status.code(),
+        Some(101),
+        "the jar's exit status: {status:?}"
+    );
+    let text = std::fs::read_to_string(spyc_jar::record::path(&jar.socket)).unwrap_or_default();
+    assert!(
+        text.contains("a panic at socket-checked"),
+        "the record doesn't hold the acceptor's panic: {text:?}"
+    );
 }

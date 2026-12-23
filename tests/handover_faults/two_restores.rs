@@ -82,7 +82,7 @@ pub fn fifos(world: &World, name: &str, points: &[&str]) -> PathBuf {
     std::fs::create_dir(&pauses).unwrap();
     for point in points {
         let fifo = pauses.join(point);
-        let made = std::process::Command::new("mkfifo")
+        let made = std::process::Command::new(crate::fork_lock::tool("mkfifo"))
             .arg(&fifo)
             .fork_status()
             .unwrap();
@@ -121,7 +121,7 @@ fn of_two_restores_of_one_session_at_once_one_takes_it() {
     let pauses = world.root.join("rp");
     std::fs::create_dir(&pauses).unwrap();
     let fifo = pauses.join(READ);
-    let made = std::process::Command::new("mkfifo")
+    let made = std::process::Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(&fifo)
         .fork_status()
         .unwrap();

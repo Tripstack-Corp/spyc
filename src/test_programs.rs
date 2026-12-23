@@ -567,13 +567,19 @@ pub fn jar_stopping_its_spyc_once_saved(
     )
 }
 
-/// A `spyc` stand-in for an upgrade: an argument but `-r` is refused,
-/// `refused ARG` written to `said` and 2 its exit; else it writes
-/// `ran PID told VALUE` there, `VALUE` its `SPYC_UPGRADED_IN_PLACE`. It
-/// ends at once, so needs no cap of its own.
+/// The start of a `spyc` stand-in for an upgrade: asked its version, which
+/// `:upgrade` does before it goes to it, it answers with a newer one and
+/// ends, noting nothing: the run it notes is the upgrade's.
+pub const SAYS_ITS_VERSION: &str =
+    "#!/bin/sh\ncase \"$*\" in --version) echo 'spyc 99.0.0 (0123abc)' || exit 1; exit 0 ;; esac\n";
+
+/// A `spyc` stand-in for an upgrade ([`SAYS_ITS_VERSION`]): an argument but
+/// `-r` is refused, `refused ARG` written to `said` and 2 its exit; else it
+/// writes `ran PID told VALUE` there, `VALUE` its `SPYC_UPGRADED_IN_PLACE`.
+/// It ends at once, so needs no cap of its own.
 pub fn spyc_refusing_all_but_restore(said: &Path) -> String {
     format!(
-        "#!/bin/sh\n\
+        "{SAYS_ITS_VERSION}\
          for a in \"$@\"; do\n\
          case \"$a\" in -r) ;; *) echo \"refused $a\" > {said} || exit 1; exit 2 ;; esac\n\
          done\n\

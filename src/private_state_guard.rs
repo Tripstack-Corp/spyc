@@ -264,8 +264,8 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "src/state/inventory.rs",
-        "std::fs::copy(&src, &dst)",
-        "puts an inventory item in the user's chosen directory, at their umask",
+        ".create_new(true)",
+        "puts an inventory item in the user's chosen directory, then gives it its mode",
     ),
     (
         "src/proc_group/boot.rs",
@@ -336,6 +336,11 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
         "crates/spyc-jar/src/attach.rs",
         "",
         "a debug build's test handshake files at the path SPYC_ATTACH_HOLD_INPUT names; a release build makes none",
+    ),
+    (
+        "crates/spyc-jar/src/dead_socket.rs",
+        "",
+        "test-only (cfg(any(test, feature = \"test-support\"))): a socket that refuses, in the test's own directory",
     ),
     (
         "crates/spyc-jar/src/patience/sampler.rs",

@@ -205,8 +205,9 @@ pub fn archive_container(data: &[u8]) {
             // Indexing writes nothing; materializing each member is where a
             // seekable container touches the filesystem.
             if let Ok(indexed) = crate::archive::read::index_seekable(&archive, format, CAP) {
+                let mut from = crate::archive::read::print::Origin::of(&indexed.index);
                 for entry in &indexed.index.entries {
-                    let _ = crate::archive::read::materialize(&archive, entry, &staging);
+                    let _ = crate::archive::read::materialize(&mut from, entry, &staging);
                     // A read cap bounds the BYTES, not the archive's claim
                     // about them. A zip understating its uncompressed size
                     // walked straight past the MCP 100 KB ceiling and handed
@@ -216,7 +217,7 @@ pub fn archive_container(data: &[u8]) {
                     // by design — the mount budget is its ceiling — so the
                     // question goes to the function the readers call.
                     if let Ok(bytes) =
-                        crate::archive::read::member_bytes_within(&archive, entry, READ_CAP)
+                        crate::archive::read::member_bytes_within(&mut from, entry, READ_CAP)
                     {
                         assert!(
                             bytes.len() as u64 <= READ_CAP,

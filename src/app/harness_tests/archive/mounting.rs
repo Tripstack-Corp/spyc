@@ -266,7 +266,9 @@ fn re_opening_a_member_skips_the_worker() {
             .get("README.md")
             .unwrap()
             .clone();
-        crate::archive::read::materialize(&archive, &entry, &staging).unwrap();
+        let mut from =
+            crate::archive::read::print::Origin::of(&app.state.mounts.get(&archive).unwrap().index);
+        crate::archive::read::materialize(&mut from, &entry, &staging).unwrap();
 
         app.apply(&Action::Down(1)).unwrap();
         let fx = app.apply(&Action::EnterOrDisplay).unwrap();

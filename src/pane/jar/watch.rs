@@ -17,6 +17,8 @@ pub(super) struct Starting {
     unended: std::sync::OnceLock<super::JarProcess>,
     /// The start found the tab's earlier program ended (#1851).
     looked: std::sync::atomic::AtomicBool,
+    /// spyc is ending as a crash does ([`Watch::leave`]).
+    left: std::sync::atomic::AtomicBool,
 }
 
 /// A starting tab's stand-in, as the worker starting it sees it: whether the
@@ -29,9 +31,28 @@ pub struct Watch {
 
 impl Watch {
     /// Whether the tab's stand-in is still there: a tab closed or restarted
-    /// meanwhile wants nothing.
+    /// meanwhile wants nothing. Asked of a start spyc has left
+    /// ([`Self::leave`]), it never returns: only a start's worker asks.
     pub fn wanted(&self) -> bool {
-        self.tab.strong_count() > 0
+        let Some(tab) = self.tab.upgrade() else {
+            return false;
+        };
+        // SPYC-TRAP(panic-severs-jars): "no" would have the start end the jar
+        // it started, "yes" would have a restart send its kill.
+        while tab.left.load(std::sync::atomic::Ordering::Acquire) {
+            std::thread::park();
+        }
+        true
+    }
+
+    /// Leave the start where it stands, as a crash of spyc does (#2556): its
+    /// worker stops at its next look, and the stand-in's drop is no close of
+    /// its tab. For a spyc about to exit, whose exit ends the worker.
+    pub fn leave(&self) {
+        if let Some(tab) = self.tab.upgrade() {
+            tab.left.store(true, std::sync::atomic::Ordering::Release);
+            std::mem::forget(tab);
+        }
     }
 
     /// This watch, adding nothing to the stand-in's screen.

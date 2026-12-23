@@ -34,12 +34,20 @@
 //! with its copy saved, before it takes what it has out of that session's
 //! record (#2481) and gives its claim up (#1882);
 //! `archive.written`, an archive's write run and its outcome not yet landed,
-//! and `archive.read-back`, that archive about to be read again, the changed
-//! copies held aside, both on their worker (#2545);
+//! `archive.held`, the changed copies held aside for its re-read and the
+//! staging tree not yet emptied, `archive.read-back`, that archive about to be
+//! read again, and `archive.extracted`, that archive read again and the
+//! mount it makes not yet recorded, all on their worker (#2545, #2562);
+//! `archive.restored`, the changes held aside put back in that mount and not
+//! yet in the list beside it;
 //! `shutdown.asked`, `spyc shutdown` with its session's spyc having said it
 //! will end, before it looks whether it has (#2491), and `attach.ended`,
 //! `spyc attach` with its attach over, before it looks whether the session
 //! ended;
+//! `restart.before-kill`, a `^a R` with every check that can refuse it
+//! passed and its kill not yet sent, and `app.gone`, the loop ended and the
+//! `App` dropped, the process still to exit, a panic's unwinding included
+//! (#2556);
 //! `autosave.writing`, the first autosave's worker about to write once the
 //! test has made the point's FIFO ([`at_once_made`]), and `session.writing`,
 //! any other save of a session about to write, on the thread that syncs it,

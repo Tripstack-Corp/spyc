@@ -67,6 +67,7 @@ mod test_jars_tests;
 #[cfg(test)]
 mod test_programs;
 mod ui;
+mod version_order;
 mod wiring;
 
 /// Human-readable build identity, e.g. `1.59.0 (25abd0a)`.
@@ -619,6 +620,7 @@ pub fn run() -> Result<()> {
     let (picker, colour) = terminal::ask_at_start(probe, color_mode);
     let stderr_log = stderr_capture::start(stderr_capture::upgraded_in_place());
     crate::pause::at("app.new");
+    let _gone = AppGone;
     let mut app = App::new(cli.resume, own_jar.is_some(), color_mode, &colour);
     app.set_cwd_file(cwd_file);
     app.set_stderr_log(stderr_log);
@@ -629,6 +631,16 @@ pub fn run() -> Result<()> {
     app.set_handed_save(cli.handed_over_session);
     let result = app.run(&mut terminal);
     finish(&mut app, &mut terminal, result)
+}
+
+/// Dropped after the `App`, as `run` returns or a panic unwinds it: a test
+/// holds spyc there, its tabs gone and its process not yet (#2556).
+struct AppGone;
+
+impl Drop for AppGone {
+    fn drop(&mut self) {
+        crate::pause::at("app.gone");
+    }
 }
 
 /// After the loop: restore the terminal, then either hand the session over

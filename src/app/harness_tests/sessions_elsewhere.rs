@@ -1206,6 +1206,7 @@ fn a_take_claims_past_the_highest_claim_never_into_a_gap() {
     });
 }
 
+mod checking;
 mod held;
 mod left_for_later;
 mod prompts;

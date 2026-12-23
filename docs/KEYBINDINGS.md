@@ -265,7 +265,7 @@ While a `!` capture is running in the pager:
 
 | Key | Action |
 |-----|--------|
-| `^C` | Interrupt the running capture: `SIGINT` to the command in its terminal's foreground, as a terminal's `^C` would, a raw-mode reader included |
+| `^C` | Interrupt the running capture: `SIGINT` to the command in its terminal's foreground, as a terminal's `^C` would, a raw-mode reader included. One whose jar is still starting is cancelled, and never runs |
 | `^\` | Hard-kill the running capture: `SIGKILL` to the command and its shell, a job that ignores the hangup included |
 | `^Z` | Send to background; resume later with `:fg` |
 
@@ -280,6 +280,7 @@ Long captured commands shouldn't lock you out of spyc.
 | `gB` / `:task N` | open the *task viewer* -- a peek view without taking ownership |
 | `[t` / `]t` | (in pager, chord) cycle the task viewer prev/next by id |
 | `:pause [N]` / `:resume [N]` | pause / continue a backgrounded task, the most recent or task N |
+| `:task-drop [N]` | take an ended or detached task out of the list; a detached one's program runs on, and `:resume` (or `C`) takes it back instead |
 | `:task-to-pane [N]` | move a backgrounded task to a new pane tab |
 | `:pane-to-task [N]` | move the active pane tab, or tab N, to the background tasks |
 | `S` / `C` | (in task viewer) pause / continue the underlying task |
@@ -358,7 +359,7 @@ appear on the top bar and persist across `spyc -r`.
 | `:detach project [NAME]` | Move the project in view, or the open one named, into a session of its own, its tabs running on; `spyc attach` reaches it by the name spyc shows |
 | `:attach tab NAME` | Bring session NAME's tabs into the project in view, their programs running on; that session ends |
 | `:detach tab [N]` | Move the active tab, or tab N, into a session of its own, its program running on; its project stays here |
-| `:upgrade` | Move the session to the spyc installed since this one started, its tabs running on. It asks before it drops unwritten archive changes |
+| `:upgrade` | Move the session to the spyc installed since this one started, its tabs running on. It asks first when that one is older, and only `y` moves it; and it asks before it drops unwritten archive changes |
 | `q` | Doesn't quit: flashes a hint instead, keeping the key for macro recording |
 | `gV` / `:version` | Show the spyc version |
 

@@ -107,7 +107,7 @@ pub fn with_a_startup_tab(dirs: &Dirs) -> PathBuf {
 
 /// Make the FIFO of the pause point `point` in `pause`.
 pub fn fifo(pause: &Path, point: &str) {
-    let made = Command::new("mkfifo")
+    let made = Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(pause.join(point))
         .fork_status()
         .unwrap();
@@ -172,7 +172,7 @@ fn refusing(socket: &Path) -> Vec<std::os::unix::net::UnixStream> {
 #[cfg(not(target_os = "macos"))]
 fn refusing(socket: &Path) -> Vec<std::os::unix::net::UnixStream> {
     std::fs::remove_file(socket).unwrap();
-    drop(std::os::unix::net::UnixListener::bind(socket).unwrap());
+    spyc_jar::dead_socket::dead_socket(socket);
     Vec::new()
 }
 

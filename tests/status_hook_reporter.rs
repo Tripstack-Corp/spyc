@@ -207,7 +207,9 @@ fn the_reporter_traces_while_the_spyc_that_asked_lives() {
     let (_, log) = run_reporter_traced("working", "{}", Trace::FlagFile(std::process::id()));
     assert!(log.contains("report-status: state=working"), "{log}");
 
-    let mut gone = Command::new("true").fork_spawn().unwrap();
+    let mut gone = Command::new(crate::fork_lock::tool("true"))
+        .fork_spawn()
+        .unwrap();
     let dead = gone.id();
     gone.wait().unwrap();
     let (_, log) = run_reporter_traced("working", "{}", Trace::FlagFile(dead));
@@ -500,7 +502,7 @@ fn status_hook_reporter_under_codex_shared_daemon_reports_nothing() {
     let socket = temp.path().join("hook.sock");
     let listener = UnixListener::bind(&socket).unwrap();
     listener.set_nonblocking(true).unwrap();
-    let mut daemon = Command::new("sh")
+    let mut daemon = Command::new(crate::fork_lock::tool("sh"))
         .args([
             "-c",
             "\"$0\" --report-status working --status-trace </dev/null; :",

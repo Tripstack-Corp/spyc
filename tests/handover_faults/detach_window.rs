@@ -111,7 +111,7 @@ fn found_fifo(world: &World) -> PathBuf {
     let dir = third_pauses(world);
     std::fs::create_dir_all(&dir).unwrap();
     let fifo = dir.join(FOUND);
-    let made = std::process::Command::new("mkfifo")
+    let made = std::process::Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(&fifo)
         .fork_status()
         .unwrap();
@@ -1281,7 +1281,7 @@ fn jars_a_running_session_names_and_no_spyc_owns_are_offered() {
         || term.text(),
     );
     let d_pid = d.pid();
-    let killed = std::process::Command::new("kill")
+    let killed = std::process::Command::new(crate::fork_lock::tool("kill"))
         .arg("-9")
         .arg(d_pid.to_string())
         .fork_status()
@@ -2130,6 +2130,43 @@ pub fn crashed_plain_in(
     signal(a.pid(), rustix::process::Signal::KILL);
     let _ = a.exit();
     let jars = saved.jars.clone();
+    eventually(
+        "premise: every jar of the crashed session has no owner",
+        || jars.iter().all(|j| ownerless(j)),
+        String::new,
+    );
+    (world, saved.name, jars)
+}
+
+/// [`crashed_plain`], its spyc with a background task too: that task's jar
+/// is the first of the jars.
+pub fn crashed_with_a_task() -> (World, String, Vec<PathBuf>) {
+    let world = World::new();
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let _ = std::process::Command::new(spyc)
+        .arg("--version")
+        .fork_output();
+    let (mut a, n) = plain(&world, spyc, ("ha", "alpha"), Runs::Task, None);
+    let _before = running(&world, &[(a.pid(), n)]);
+    let mut saved = None;
+    eventually(
+        "premise: a's session names its tabs' jars and its task's",
+        || {
+            saved = (world.saved().into_iter()).find(|m| {
+                m.pid == Some(a.pid()) && m.tabs.len() == TABS && m.jars.len() == TABS + 1
+            });
+            saved.is_some()
+        },
+        || format!("{:?}; {}", world.saved(), a.tail()),
+    );
+    let saved = saved.expect("just found");
+    signal(a.pid(), rustix::process::Signal::KILL);
+    let _ = a.exit();
+    let (tabs, mut jars): (Vec<PathBuf>, Vec<PathBuf>) =
+        (saved.jars.into_iter()).partition(|j| saved.tabs.contains(j));
+    assert_eq!(jars.len(), 1, "premise: one task's jar: {jars:?}");
+    jars.extend(tabs);
     eventually(
         "premise: every jar of the crashed session has no owner",
         || jars.iter().all(|j| ownerless(j)),

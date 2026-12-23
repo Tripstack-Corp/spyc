@@ -317,3 +317,27 @@ fn a_jar_started_with_sigchld_ignored_records_its_programs_exit_code() {
         "a jar that kept its program's exit failed: {text:?}"
     );
 }
+
+/// Issue #1933: a jar that couldn't reap its program and whose linger then
+/// ran out with nobody there leaves its record, which says so: a jar that
+/// failed didn't end well, and its record is all that says why it went.
+#[test]
+fn a_jar_that_couldnt_reap_and_whose_linger_ran_out_keeps_its_failure() {
+    let mut jar = Jar::start_env(
+        &[("SPYC_JAR_REAP_FAULT", std::path::Path::new("1"))],
+        &["--linger-ms", "300"],
+        &sh("exit 3"),
+    );
+    let log = spyc_jar::record::path(&jar.socket);
+    assert!(jar.ended(), "premise: the jar's linger ends it");
+    let status = jar.process.wait().expect("the jar's status");
+    assert_eq!(status.code(), Some(0), "the jar's exit status: {status:?}");
+    let text = std::fs::read_to_string(&log).unwrap_or_else(|e| format!("({e})"));
+    assert!(
+        matches!(
+            spyc_jar::record::said(&text),
+            spyc_jar::record::Said::Failed(t) if t.contains("couldn't be reaped")
+        ),
+        "the jar that couldn't reap its program took its failure with it: {text:?}"
+    );
+}

@@ -1,5 +1,6 @@
 //! A tab whose program is slow to start (#1473): its jar held at the
-//! program's spawn, a debug build's pause point, past a welcome's wait.
+//! program's spawn, a debug build's pause point, past a welcome's wait. And a
+//! take-back's start once it is done (#2134).
 
 // A module of its own, which the jar's source scans read as a test's.
 #[cfg(test)]
@@ -292,6 +293,7 @@ mod checks {
             adopt: None,
             adopt_process: None,
             retake: false,
+            only_back: false,
             after_quit: None,
             replay_from: None,
             exit_linger: None,
@@ -375,5 +377,30 @@ mod checks {
         drop(held);
         assert!(got.is_err(), "a tab whose jar died landed: {got:?}");
         assert!(!mark.exists(), "its program ran");
+    }
+
+    /// #2134: a take-back leaves its program running only while it is under
+    /// way. The pane made, the program is the tab's: one dropped later in a
+    /// panic spyc outlives, as by a worker closing the tab, ends it.
+    #[test]
+    fn a_tab_taken_back_is_ended_by_a_later_panic_as_any_other() {
+        let dir = short_dir();
+        let place = place_in(dir.path(), built_jar());
+        let first = pane_in(&place, "cat", dir.path(), None);
+        first.host.sever_jar();
+        drop(first);
+        // The tab `pane_in` names, not this module's `TAB`.
+        let socket = place.socket(super::super::TAB);
+        let second = pane_in(&place, "cat", dir.path(), Some(socket));
+        assert!(second.adopted(), "premise: the running jar was taken back");
+        let program = second.process_id().expect("premise: its program's pid");
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _pane = second;
+            panic!("a bug in a worker, the pane held");
+        }));
+        assert!(caught.is_err(), "premise: the panic was caught");
+        waited_for("the tab's program to end", || {
+            !crate::running::runs(program)
+        });
     }
 }

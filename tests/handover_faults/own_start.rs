@@ -19,7 +19,7 @@ fn the_look_offers_no_jar_its_own_spyc_is_starting() {
     let _turn = Turn::take();
     let (mut world, look) = World::pausing_spyc_at("orphans-before-reads");
     let start = look.with_file_name("jar-spawned");
-    let made = std::process::Command::new("mkfifo")
+    let made = std::process::Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(&start)
         .fork_status()
         .unwrap();

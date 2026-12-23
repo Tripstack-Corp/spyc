@@ -917,6 +917,8 @@ mod guard_tests {
             "git_view_session",
             "pane_starts",
             "capture_starts",
+            "orphan_jars",
+            "tasks",
         ];
 
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));

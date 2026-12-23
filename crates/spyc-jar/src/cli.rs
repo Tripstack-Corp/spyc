@@ -73,12 +73,12 @@ pub fn main() -> anyhow::Result<()> {
     let arg = |i: usize| args.get(i).map(OsString::as_os_str);
     match arg(1).and_then(OsStr::to_str) {
         Some("pty-child") => {
-            let program = args
+            let words = args
                 .iter()
-                .skip(3)
+                .skip(2)
                 .map(|a| text(a, "the program's argument"))
                 .collect::<anyhow::Result<Vec<String>>>()?;
-            crate::pty::child(&program)
+            crate::pty::child(&words)
         }
         Some("validate-handover") => crate::validation::validate_stdin(),
         Some("resume-handover") => crate::resume::resume(),
@@ -149,6 +149,7 @@ fn text(arg: &OsStr, what: &str) -> anyhow::Result<String> {
 /// Start a jar: check the wire version, read the flags and the token, leave
 /// the starter's session, bind the socket and run the program.
 fn run_jar(all: &[OsString]) -> anyhow::Result<()> {
+    crate::clean_slate::close_strays();
     // Before anything else is read: the flags after it are this version's.
     let wire = all
         .iter()
@@ -167,6 +168,9 @@ fn run_jar(all: &[OsString]) -> anyhow::Result<()> {
     if all.iter().any(|a| a == DETACH_FLAG) {
         detach(all);
     }
+    // Not in the detached start above: its jar's program gets the umask that
+    // one was started with.
+    crate::clean_slate::settle();
     crate::pause::prepare();
     keep_children();
     let flags = all
@@ -1208,7 +1212,7 @@ mod tests {
     fn a_dead_socket_is_removed() {
         let dir = SocketDir::new("dead");
         let socket = dir.path().join("j.sock");
-        drop(UnixListener::bind(&socket).unwrap());
+        crate::dead_socket::dead_socket(&socket);
         clear_dead_socket(&socket).expect("a dead socket is no one's");
         assert!(socket.symlink_metadata().is_err(), "the dead socket stayed");
         clear_dead_socket(&socket).expect("nothing there is no one's");
@@ -1253,7 +1257,7 @@ mod tests {
         let dir = SocketDir::new("link");
         let socket = dir.path().join("j.sock");
         let dead = dir.path().join("dead.sock");
-        drop(UnixListener::bind(&dead).unwrap());
+        crate::dead_socket::dead_socket(&dead);
         std::os::unix::fs::symlink(&dead, &socket).unwrap();
         let e = clear_dead_socket(&socket).expect_err("a link is no socket");
         assert!(format!("{e:#}").contains("no socket"), "{e:#}");

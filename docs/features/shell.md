@@ -18,8 +18,10 @@ Three modes of running commands, each for a different use case:
   spaces or shell characters stays one word. `^C`
   interrupts; `^\` hard-kills; `^Z` sends the task to the background,
   where it keeps capturing its output (resume with `:fg` -- see
-  Background tasks). When the command ends, the pager's title and its
-  `[EOF]` line say how: `exit N`, or `signal N` when a signal ended it.
+  Background tasks). `^C` or `^\` while the command's jar is still
+  starting cancels it: it never runs. When the command ends, the pager's
+  title and its `[EOF]` line say how: `exit N`, or `signal N` when a
+  signal ended it.
   On Linux, a command run without a jar names the signal instead, as the
   system words it (`Killed`, `Segmentation fault`).
   A command in a jar can end with no exit to show: `exit unknown` when
@@ -27,7 +29,9 @@ Three modes of running commands, each for a different use case:
   `detached` or `not started` as a tab says them. A task `spyc -r`
   restores says `jar unreachable` when its jar can't be found or reached
   and nothing shows that it ended, as when a logout has emptied the jars'
-  directory: its program may still run there. The title's glyph is
+  directory: its program may still run there. A `detached` one says why,
+  as in `detached: its jar refused this spyc`, and a command that ends in
+  either of these stays in the background tasks. The title's glyph is
   `✓` for `exit 0`, `✗` for any other code or a signal, and `?` when
   there's no exit to judge by: never a number, never success.
 - **!!** — repeat the last captured command.
@@ -288,6 +292,16 @@ a capture runs, as it is for a tab.
 - A task that completes while in the background fires a flash:
   `task #N: cmd — exit 0 (43s)`, or `— signal 9`, `— exit unknown`,
   `— jar lost`, `— jar unreachable` as it ended.
+- A task that reads `detached` or `jar unreachable` may still run in its
+  jar, without this spyc. It stays in the list, when you view and close it
+  too, and in the saved session, so `:upgrade` and `spyc -r` try to take it
+  back. **`:resume`**, or **`C`** in its viewer, tries at once.
+  **`:task-drop`** / **`:task-drop N`** takes a task that has ended or
+  reads so out of the list; the program of one that reads so runs on, and
+  `spyc --jars` lists its jar.
+- A task whose jar didn't answer `spyc -r` isn't among the tasks. Session info
+  (`Space s`) names it, and a later `spyc -r` of the session takes it back,
+  even while this spyc runs.
 - **`:task-to-pane`** / **`:task-to-pane N`** promotes a
   backgrounded task to a new pane tab. The process keeps running
   through the move, the tab opens showing what the task viewer
@@ -310,11 +324,14 @@ a capture runs, as it is for a tab.
 - **Right-click** on a running capture opens its menu: background,
   interrupt and kill, each with its key. On the task viewer it offers
   what applies to the task on screen (foreground, pause or continue,
-  interrupt, move to a pane tab, next and previous task, save, close),
+  interrupt, move to a pane tab, take back or drop a detached one, next and
+  previous task, save, close),
   each with the key that does the same. See
   [Mouse](mouse.md#right-click-the-menu-of-whats-under-it).
 - Quitting (`Q`, `ZZ`, `:q`, `spyc shutdown`) ends the tasks still
-  running, as it ends the tabs, and `spyc -r` brings none of them back.
+  running, one being taken back from its jar too, as it ends the tabs, and
+  `spyc -r` brings none of them back but one the quit can't end: one that
+  read `detached` or `jar unreachable`, or whose jar hadn't answered.
   The quit confirmation counts them alongside pane-tab processes. `^d`
   keeps them running.
 
@@ -329,6 +346,9 @@ a capture runs, as it is for a tab.
   (`setenv NAME`, which Up still finds and which sets nothing until
   `=VALUE` is added), and the bare prompt's answer is
   kept in no history, so a plain `:setenv` writes its value to no file.
+  A tab in a jar never gets `COLUMNS`, `LINES`, `NOTIFY_SOCKET`,
+  `LISTEN_FDS`, `LISTEN_PID`, `LISTEN_FDNAMES` or `INVOCATION_ID`, set this
+  way or not: they describe another terminal, or the service spyc runs in.
 - **`:setenv -p NAME=VALUE`** also saves it with the project, so `spyc -r`
   gives it back before the project's tabs start. The session file holds the
   value as plain text, so keep tokens, keys and passwords out of `-p`. A

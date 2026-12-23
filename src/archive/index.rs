@@ -89,6 +89,22 @@ pub fn staging_rel_for(inner: &str, case_rank: u32) -> PathBuf {
     }
 }
 
+/// The inner path of the member whose bytes are at `rel` under the staging
+/// root: [`staging_rel_for`] undone.
+///
+/// No member's name can start with the
+/// reserved directory ([`normalize`] refuses it), so a match is spyc's own
+/// escape and never the archive's.
+pub fn inner_of_staged(rel: &Path) -> &Path {
+    rel.strip_prefix(STAGING_RESERVED)
+        .ok()
+        .and_then(|after| {
+            let rank = after.components().next()?;
+            after.strip_prefix(rank).ok()
+        })
+        .unwrap_or(rel)
+}
+
 impl IndexEntry {
     /// Path relative to the mount's staging root where this entry's bytes live
     /// once materialized. Identity for all but case-colliding entries, which
@@ -358,6 +374,7 @@ impl IndexBuilder {
                 total_uncompressed,
                 compressed_size,
                 print: Vec::new(),
+                seen: None,
             },
             self.facts,
         )
@@ -437,6 +454,8 @@ pub struct ArchiveIndex {
     /// What tells the file this was read from ([`super::read::print`]). Empty
     /// for an index made any other way, which no write is made by.
     pub print: Vec<u8>,
+    /// That file's stat as the read started.
+    pub seen: Option<super::read::print::Stat>,
 }
 
 impl ArchiveIndex {
@@ -451,6 +470,7 @@ impl ArchiveIndex {
             total_uncompressed: 0,
             compressed_size: 0,
             print: Vec::new(),
+            seen: None,
         }
     }
 

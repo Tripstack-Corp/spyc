@@ -18,7 +18,7 @@ use super::*;
 
 /// What a task or the capture that a quit ends prints.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Prints {
+pub enum Prints {
     /// Nothing: it answers pokes.
     Nothing,
     /// [`LOUD_LINE`], for ever, as fast as its terminal takes it.
@@ -30,13 +30,13 @@ const LOUD_LINE: &str = "a-line-of-a-loud-program";
 
 /// A script that runs such a program in its own process, for a `!` command
 /// to `exec`.
-fn script(world: &World, prints: Prints) -> PathBuf {
+pub fn script(world: &World, prints: Prints) -> PathBuf {
     let script = world.root.join("task.sh");
     let starts = world.starts_file();
     let body = match prints {
         Prints::Nothing => {
             let pokes = world.root.join("pokes");
-            std::fs::create_dir(&pokes).unwrap();
+            std::fs::create_dir_all(&pokes).unwrap();
             format!(
                 "exec {}\n",
                 test_programs::answers_pokes_at(&pokes, &starts)
@@ -117,7 +117,7 @@ fn configure(world: &World, home: &Path, jars: bool) {
 
 /// Type `command` at the `!` prompt through `type_keys`, and wait for its
 /// program to start: its pid.
-fn run_capture(
+pub fn run_capture(
     world: &World,
     type_keys: impl Fn(&[u8]),
     command: &str,
@@ -140,7 +140,7 @@ fn run_capture(
 }
 
 /// Send the capture in front of `a` to the background, as task `id`.
-fn background(world: &World, a: &Spyc, id: usize) {
+pub fn background(world: &World, a: &Spyc, id: usize) {
     a.type_keys(b"\x1a");
     let noted = format!("task #{id} backgrounded");
     eventually(
@@ -196,7 +196,7 @@ fn ended_on(world: &World, pid: i32, what: &str, signal: i32) {
 }
 
 /// The one session saved lists no task's jar.
-fn no_task_saved(world: &World) {
+pub fn no_task_saved(world: &World) {
     let saved = world.saved();
     assert_eq!(saved.len(), 1, "premise: one session is saved: {saved:?}");
     assert_eq!(

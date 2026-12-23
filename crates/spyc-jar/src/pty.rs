@@ -55,7 +55,12 @@ pub(crate) fn open(cfg: &Config) -> anyhow::Result<(OwnedFd, File)> {
 /// Start the program on the PTY whose slave is `slave`: its pid.
 pub(crate) fn start(cfg: &Config, slave: File) -> anyhow::Result<u32> {
     let mut cmd = Command::new(std::env::current_exe().context("the jar's own binary")?);
-    cmd.arg("pty-child").arg("--").args(&cfg.argv);
+    cmd.arg("pty-child");
+    // The jar has a umask of its own by now; the program gets its starter's.
+    if let Some(umask) = crate::clean_slate::starters_umask() {
+        cmd.arg(UMASK_FLAG).arg(format!("{:o}", umask.bits()));
+    }
+    cmd.arg("--").args(&cfg.argv);
     cmd.stdin(slave.try_clone()?)
         .stdout(slave.try_clone()?)
         .stderr(slave);
@@ -136,7 +141,7 @@ fn spawn_exec(program: &str, words: &[&str]) -> nix::Result<nix::unistd::Pid> {
         .map(|w| c_string(w.as_bytes()))
         .collect::<nix::Result<Vec<_>>>()?;
     let envp = std::env::vars_os()
-        .filter(|(k, _)| crate::knobs::passed_on(k))
+        .filter(|(k, _)| crate::program_env::passed_on(k))
         .map(|(k, v)| c_string(&[k.as_bytes(), b"=", v.as_bytes()].concat()))
         .collect::<nix::Result<Vec<_>>>()?;
     let actions = PosixSpawnFileActions::init()?;
@@ -175,7 +180,7 @@ fn exec_at_defaults(program: &str, args: &[String]) -> std::io::Error {
     crate::pause::at("program-exec");
     let mut cmd = Command::new(program);
     cmd.args(args);
-    crate::knobs::scrub(&mut cmd);
+    crate::program_env::scrub(&mut cmd);
     cmd.exec()
 }
 
@@ -232,15 +237,32 @@ pub fn start_notice(secs: u64, helper: &str) -> String {
     )
 }
 
-/// `spyc-jar pty-child -- PROGRAM [ARGS…]`, with the PTY's slave on standard
-/// input, output and error: a new session, the PTY as its controlling
-/// terminal, then the program in this process's place.
-pub fn child(argv: &[String]) -> anyhow::Result<()> {
+/// The flag that gives `pty-child` the program's umask, in octal.
+const UMASK_FLAG: &str = "--umask";
+
+/// `spyc-jar pty-child [--umask MASK] -- PROGRAM [ARGS…]`, its arguments in
+/// `words`.
+///
+/// The PTY's slave is on standard input, output and error: a new session, the
+/// PTY as its controlling terminal, the umask, then the program in this
+/// process's place.
+pub fn child(words: &[String]) -> anyhow::Result<()> {
+    let (umask, argv) = match words {
+        [flag, mask, dashes, argv @ ..] if flag == UMASK_FLAG && dashes == "--" => {
+            let bits = rustix::fs::RawMode::from_str_radix(mask, 8).context("pty-child: umask")?;
+            (Some(rustix::fs::Mode::from_bits_truncate(bits)), argv)
+        }
+        [dashes, argv @ ..] if dashes == "--" => (None, argv),
+        _ => anyhow::bail!("usage: spyc-jar pty-child [--umask MASK] -- PROGRAM [ARGS…]"),
+    };
     let program = argv.first().context("pty-child: no program")?;
     // Started, and not yet the leader of a group of its own.
     crate::pause::at("program-start");
     rustix::process::setsid().context("pty-child: setsid")?;
     rustix::process::ioctl_tiocsctty(std::io::stdin()).context("pty-child: TIOCSCTTY")?;
+    if let Some(umask) = umask {
+        rustix::process::umask(umask);
+    }
     let err = exec_at_defaults(program, &argv[1..]);
     Err(anyhow::anyhow!("{program}: {err}"))
 }

@@ -15,8 +15,12 @@ use crate::pane::tabs::AsGiven;
 use crate::pane::{Pane, PaneTabs, TabEntry, TabInfo};
 use crate::ui::pager::PagerView;
 
+use super::jarred_tasks::ended_words;
 use super::{App, Effect, PendingCapture, SigOk, buffer_to_lines, eof_marker_line, state};
 use spyc_jar::proto::JarSignal;
+
+mod done_counts;
+pub use done_counts::DoneCounts;
 
 /// Lifecycle state of a backgrounded shell capture.
 #[derive(Debug)]
@@ -78,6 +82,9 @@ pub struct BackgroundTask {
     /// A capture's jar start still under way: its host is a stand-in until
     /// that start lands (`app::capture_starts`).
     pub jar_start: Option<u64>,
+    /// Why its program was let go ([`TaskStatus::let_go`]), when more than
+    /// its status says.
+    pub why: Option<String>,
 }
 
 /// Soft cap on per-task buffered output. When exceeded, drop bytes from
@@ -138,39 +145,6 @@ impl BackgroundTasks {
             }
         }
         counts
-    }
-}
-
-/// How many finished tasks ended each way: succeeded, failed (a code, a
-/// signal, or a wait that failed), or with no exit to judge by.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct DoneCounts {
-    pub succeeded: usize,
-    pub failed: usize,
-    pub unknown: usize,
-}
-
-impl DoneCounts {
-    pub const fn total(self) -> usize {
-        self.succeeded + self.failed + self.unknown
-    }
-
-    /// Each count with its verdict's glyph, `M✓K✗J?`, a count of 0 left out.
-    /// An end with no exit to judge by is counted under `?`, apart from both
-    /// others, so its glyph and number say so without colour.
-    pub fn tag(self) -> String {
-        [
-            (self.succeeded, Verdict::Succeeded),
-            (self.failed, Verdict::Failed),
-            (self.unknown, Verdict::Unknown),
-        ]
-        .into_iter()
-        .filter(|(n, _)| *n > 0)
-        .fold(String::new(), |mut tag, (n, verdict)| {
-            use std::fmt::Write as _;
-            let _ = write!(tag, "{n}{}", verdict.glyph());
-            tag
-        })
     }
 }
 
@@ -278,6 +252,7 @@ impl App {
             viewed_in_task_viewer: false,
             paused: false,
             jar_start: capture.jar_start,
+            why: None,
         };
         self.runtime.background_tasks.tasks.push(task);
         self.clear_pager();
@@ -340,10 +315,15 @@ impl App {
     /// (default) or trap. Returns the human-readable result for the
     /// caller to flash in the right place (pager footer, status
     /// bar, etc.). `None` target = most-recent task.
-    pub fn interrupt_task(&self, target: Option<u32>) -> Result<String, String> {
+    /// One whose jar is still starting is cancelled
+    /// (`capture_starts::cancel`).
+    pub fn interrupt_task(&mut self, target: Option<u32>) -> Result<String, String> {
         let id = target
             .or_else(|| self.runtime.background_tasks.most_recent())
             .ok_or_else(|| "no background tasks".to_string())?;
+        if let Some(said) = self.cancel_task_start(id) {
+            return Ok(said);
+        }
         let task = self
             .runtime
             .background_tasks
@@ -367,7 +347,7 @@ impl App {
             .map_err(|_| format!("task #{id}: SIGINT failed"))
     }
 
-    /// Resume a paused task with SIGCONT to its process group.
+    /// Resume a paused task with SIGCONT, or take back one that was let go.
     pub fn resume_task(&mut self, target: Option<u32>) -> Vec<Effect> {
         let Some(id) = target.or_else(|| self.runtime.background_tasks.most_recent()) else {
             self.state.flash_error("no background tasks");
@@ -383,6 +363,10 @@ impl App {
             self.state.flash_error(format!("no task with id {id}"));
             return Vec::new();
         };
+        if task.status.let_go() {
+            self.take_back_let_go_task(id);
+            return Vec::new();
+        }
         if !task.paused {
             self.state.flash_info(format!("task #{id} is not paused"));
             return Vec::new();
@@ -622,6 +606,7 @@ impl App {
             // task that `C` / `:resume` continues.
             paused: info.suspended,
             jar_start: None,
+            why: None,
         };
         self.runtime.background_tasks.tasks.push(task);
         self.view.needs_full_repaint = true;
@@ -634,7 +619,8 @@ impl App {
     /// `:fg` (no arg) or `:fg N`. Bring a backgrounded task to the
     /// foreground. Still-running tasks resume as a streaming pager
     /// seeded with the buffer; already-exited tasks open as a static
-    /// pager and are removed from the background list (one-shot view).
+    /// pager and are removed from the background list (one-shot view). One
+    /// that was let go opens in its viewer, and stays.
     pub fn foreground_task(&mut self, target: Option<u32>) {
         if self.runtime.pending_capture.is_some() {
             self.state
@@ -645,7 +631,12 @@ impl App {
             self.state.flash_error("no background tasks");
             return;
         };
-        let Some(task) = self.runtime.background_tasks.take(id) else {
+        let tasks = &mut self.runtime.background_tasks;
+        if (tasks.tasks.iter()).any(|t| t.id == id && t.status.let_go()) {
+            self.open_task_viewer(Some(id));
+            return;
+        }
+        let Some(task) = tasks.take(id) else {
             self.state.flash_error(format!("no task #{id}"));
             return;
         };
@@ -743,7 +734,9 @@ impl App {
             .as_secs();
         let status_text = match &task.status {
             TaskStatus::Running => format!("running ({elapsed}s)"),
-            TaskStatus::Exited(end) => format!("{end} ({elapsed}s)"),
+            TaskStatus::Exited(end) => {
+                format!("{} ({elapsed}s)", ended_words(end, task.why.as_deref()))
+            }
             TaskStatus::Crashed(msg) => format!("error: {msg} ({elapsed}s)"),
         };
         let title = format!(

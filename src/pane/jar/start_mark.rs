@@ -392,12 +392,12 @@ pub const fn mid_start(tab: &SavedTab) -> bool {
     )
 }
 
-/// A start from when it has started its jar until its pane is made (#2050,
-/// the owner's ruling 45). Dropped before then, because the start failed or
-/// panicked on its worker, it tells the jar to end its program and forgets
-/// the jar, its token and its mark, so no look offers it as a jar no spyc
-/// owns. A jar the start took back is not its own: it is left running, its
-/// token kept. A panic that ends spyc is a crash and does neither
+/// A start from when it has started its jar until its pane is made, or a
+/// capture's host is ready to land (#2050, the owner's ruling 45; #2137).
+/// Dropped before then, because the start failed or panicked on its worker, it
+/// tells the jar to end its program and forgets the jar, its token and its
+/// mark, so no look offers it as a jar no spyc owns. A jar the start took back
+/// is not its own: it is left running, its token kept. A panic that ends spyc is a crash and does neither
 /// (SPYC-TRAP `panic-severs-jars`).
 #[must_use = "dropping it ends and forgets the jar it holds at once"]
 pub struct Unfinished(Option<Started>);
@@ -433,7 +433,7 @@ impl Unfinished {
         }
     }
 
-    /// The pane is made, and the jar is its tab's.
+    /// The start is done, and the jar is its tab's or capture's.
     pub fn finished(mut self) {
         self.0 = None;
     }
@@ -691,7 +691,7 @@ mod tests {
     fn no_owner_asks_a_jar_whose_mark_says_none_has() {
         use std::os::unix::fs::PermissionsExt as _;
         type Road = fn(&Place, &Path) -> anyhow::Result<()>;
-        let roads: [(&str, Road); 2] = [
+        let roads: [(&str, Road); 3] = [
             ("connect_owner", |place, socket| {
                 super::super::place::connect_owner(place, socket, Duration::from_secs(5), b"t")
                     .map(drop)
@@ -703,6 +703,11 @@ mod tests {
                     looks < 100
                 };
                 super::super::place::connect_owner_asking(place, socket, b"t", waiting).map(drop)
+            }),
+            ("connect_owner_at_most", |place, socket| {
+                let wait = Duration::from_secs(5);
+                super::super::place::connect_owner_at_most(&place.tokens, socket, wait, b"t")
+                    .map(drop)
             }),
         ];
         for (road, asks) in roads {

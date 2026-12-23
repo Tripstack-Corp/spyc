@@ -36,9 +36,12 @@ fn own_jar(app: &mut App, archive: &Path) {
     ));
 }
 
-/// Another binary than the one installed: `:upgrade` has one to go to.
+/// Another binary than the one installed: `:upgrade` has one to go to, its
+/// version looked at already (`detach::upgrade_ask`): the one installed is
+/// this test's binary, which can't say it.
 fn started_from_an_older_spyc(app: &mut App, archive: &Path) {
     app.runtime.started_from = crate::app::detach::BinaryStamp::of(archive);
+    app.agree_to_installed();
 }
 
 fn question(app: &App) -> Option<String> {
@@ -153,8 +156,37 @@ fn an_upgrade_of_a_plain_spyc_asks_once_and_goes_ahead_on_yes() {
         assert!(app.runtime.handover_state.asked, "a yes didn't upgrade");
         // The yes was that upgrade's: the next one asks again.
         app.runtime.handover_state.asked = false;
+        app.agree_to_installed();
         app.upgrade();
         asks(app, "upgrade");
+    });
+}
+
+/// With the installed spyc older too, each question is asked once: a yes to
+/// the older one comes to the unwritten changes, and a yes to those upgrades,
+/// the installed spyc not looked at again. After a no, a typed `:upgrade`
+/// starts over.
+#[test]
+fn an_upgrade_to_an_older_spyc_asks_about_it_and_then_about_the_changes() {
+    with_mount(true, |app, archive| {
+        app.runtime.started_from = crate::app::detach::BinaryStamp::of(archive);
+        for answer in ['n', 'y'] {
+            app.found_older_install();
+            assert!(app.offer_older_upgrade(), "{answer}: not asked");
+            press(app, KeyCode::Char('y'), KeyModifiers::NONE);
+            assert!(std::mem::take(&mut app.runtime.upgrade_pending));
+            app.upgrade();
+            asks(app, "upgrade");
+            press(app, KeyCode::Char(answer), KeyModifiers::NONE);
+            assert_eq!(question(app), None);
+            if answer == 'n' {
+                crate::app::detach::cmd_upgrade(app, "");
+            }
+            assert!(std::mem::take(&mut app.runtime.upgrade_pending));
+            app.upgrade();
+            assert_eq!(question(app), None, "after {answer}");
+            assert_eq!(app.runtime.handover_state.asked, answer == 'y');
+        }
     });
 }
 

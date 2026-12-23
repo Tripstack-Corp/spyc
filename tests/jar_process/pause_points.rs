@@ -15,7 +15,7 @@ impl Pause {
     pub fn new(names: &[&str]) -> Self {
         let dir = socket_dir();
         for name in names {
-            let made = Command::new("mkfifo")
+            let made = Command::new(crate::fork_lock::tool("mkfifo"))
                 .arg(dir.path().join(name))
                 .fork_status()
                 .expect("mkfifo");
@@ -42,7 +42,7 @@ impl Pause {
 
     /// Make the FIFO for `name`, one of [`Pause::with_later`]'s `later`.
     pub fn make(&self, name: &str) {
-        let made = Command::new("mkfifo")
+        let made = Command::new(crate::fork_lock::tool("mkfifo"))
             .arg(self.dir.path().join(name))
             .fork_status()
             .expect("mkfifo");
@@ -64,7 +64,7 @@ impl Pause {
         let dir = socket_dir();
         for name in names {
             for end in ["at", "go"] {
-                let made = Command::new("mkfifo")
+                let made = Command::new(crate::fork_lock::tool("mkfifo"))
                     .arg(dir.path().join(format!("{name}.{end}")))
                     .fork_status()
                     .expect("mkfifo");

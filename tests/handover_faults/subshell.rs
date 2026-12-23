@@ -23,7 +23,7 @@ fn stopped_child(parent: i32) -> Option<(i32, String)> {
             (state == "T" && ppid == parent).then(|| (pid, format!("{head}) {state}")))
         });
     }
-    let out = std::process::Command::new("ps")
+    let out = std::process::Command::new(crate::fork_lock::tool("ps"))
         .args(["-A", "-o", "pid=,ppid=,stat=,comm="])
         .fork_output()
         .ok()?;

@@ -237,7 +237,27 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   while the other tabs resume, and its command and conversation stay saved
   for next time. Session info (`Space s`, or `^a Space s` from a pane) lists
   the unopened tabs and why. If every saved tab is refused, the current
-  session stays as it was.
+  session stays as it was. Such a tab whose program still runs in its jar,
+  after a crash say, is taken back from it as any other is.
+- **Tabs given a prompt** — a claude, agy or zot tab whose command gives it a
+  prompt or runs it once, `claude "fix the tests"` or `claude -p` say, isn't
+  started again when spyc knows no conversation of it to resume, since that
+  would send the prompt a second time. spyc never knows zot's. The tab says
+  so, the restore's message counts it, and `^a R` starts it, sending any prompt
+  again. A command with options and no prompt, `zot --provider anthropic` or
+  `claude mcp serve` say, starts as before: spyc knows the options of each
+  agent and what they take. After one it doesn't know, a newer agent's say, it
+  can't tell a prompt from the option's value, so `claude --new-option word` is
+  held, and the tab says that spyc can't tell. So is a resume flag it can't
+  tell from another option's value (`claude --new-option -c "fix it"`), known
+  conversation or not. While its
+  program still runs in its jar the tab is taken back. A claude or agy tab
+  whose conversation spyc knows goes back to it without the prompt, which the
+  conversation has, and so does `^a R`; it is saved without it from then on.
+  Where spyc can't leave the prompt out (`claude -p`, a prompt read from a
+  file, an option spyc doesn't know with a word after it) the tab is held. A
+  command of your own that you told spyc is an agent is started again as you
+  wrote it.
 - **Running sessions** — a session another spyc is still writing is
   marked `running` in the picker, and so is one `^d` or `:upgrade` is
   handing to the spyc in its own jar, from the moment it is saved for that
@@ -252,10 +272,12 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   original has sent that prompt already: the tab says the original runs
   here and that `^a R` sends any prompt again. A command that
   starts a cloud session, `claude --cloud`, isn't started either. A word
-  spyc can't tell from a prompt holds the tab too: one after an option it doesn't know, or after
-  one whose value is optional, `claude --debug api` say. An agent with only
-  options, `claude --model opus` or `claude --add-dir ../a ../b`, starts
-  fresh with them. A copy of a session saved on another machine (below)
+  spyc can't tell from a prompt, one after an option it doesn't know, holds the
+  tab too. So does a command that goes to one of the agent's own sessions,
+  `claude attach` or `zot --continuous` say, which the original may have open.
+  An agent with only options, `claude --model opus` or `claude
+  --add-dir ../a ../b`, starts fresh with them, but without the name of a
+  session, so `zot -s NAME` starts as `zot`. A copy of a session saved on another machine (below)
   holds the agents you opened back as well. A session whose spyc died while it moved a project
   or tab out comes back without what moved, which the new session's spyc
   has. A `running` row is checked again when you pick it: if the spyc that
@@ -426,7 +448,11 @@ through every `^d`, and asks nothing.
 When spyc can't save the session or start its jar, `^d` says why and spyc stays as it was, its
 tabs with it; `:upgrade` does the same when it can't save the session.
 After that, detaching and attaching don't change anything in spyc. Every tab must run in a jar
-to detach; spyc says which one doesn't.
+to detach; spyc says which one doesn't. An `[exited ?]` tab outside a jar counts too while its
+program may still run, since detaching would end it: close the tab first. One whose program has
+ended doesn't. `:upgrade` refuses for the same tabs, and in a session's own jar too, where `^d`
+doesn't: restarting spyc ends what runs outside a jar. A tab in another project is named with its
+project.
 
 A session's spyc starting in its jar (as `^d` or `:upgrade` hands the session over) waits for
 that jar to answer for as long as the jar runs. After 20 s with no answer it says so on the
@@ -441,8 +467,21 @@ or a package update), and says so when there's none. In a session that runs in i
 spyc restarts in place: your terminal stays attached, your tabs come back with their programs
 untouched, and what `spyc -r` doesn't keep starts afresh. In a plain spyc, `:upgrade` is a
 `^d` whose jar runs the new spyc. Either way it asks first when an archive has unwritten changes,
-which it would drop. `spyc attach` notices a session whose spyc is older than
-the one installed where it runs from, and asks whether to upgrade it before you attach. Yes,
+which it would drop.
+
+If the spyc installed is older than the one running, as after you put an earlier release back,
+`:upgrade` says so and asks before it moves the session to it. Only `y` moves it; any other key
+stays. spyc asks the installed one its version first: one slow to answer, as a new binary can be
+on macOS, is waited for, and one that can't run is refused, saying why. The same version built again counts as an upgrade.
+With unwritten archive changes too, it asks about those next.
+
+A plain `^d` doesn't ask about an older one: the session goes to it. From
+3.0.0 on, an older spyc leaves a newer one's tabs running as they are, and says so once.
+3.0.0-rc.1 doesn't check: it moves each tab to its own build at once. The programs run on either way.
+
+`spyc attach` notices a session whose spyc is older than
+the one installed where it runs from, and asks whether to upgrade it before you attach. When the
+one installed is the older of the two, it says so, and no is the default; otherwise yes,
 the default, is an `:upgrade`. When that spyc can't upgrade (no newer spyc where it runs from,
 a tab outside a jar, or an archive with unwritten changes), `spyc attach`
 says why and attaches to it as it is. When that spyc doesn't answer in time, it may be upgrading
@@ -493,11 +532,12 @@ the rest.
 
 `Q`, `ZZ` and `:q` quit as before, ending the session's tabs, its background tasks and a running
 `!` command. Each program is asked to end, then killed if it hasn't after a moment, and one still
-starting is waited for and ended too, which spyc says on the terminal. The programs of a `!` command
-that joins several (`make && ./run`) aren't asked when your shell is bash or zsh: they are killed
-after that moment. The program of a tab closed just before is waited for the same way, by `^d` and
-`:upgrade` too, and spyc names one it couldn't see end. While something would end, their
-warning says that `^d` detaches and keeps everything running, when it would. `spyc shutdown` does the same
+starting or being taken back from its jar is ended too, which spyc says on the terminal. The
+programs of a `!` command that joins several (`make && ./run`) aren't asked when your shell is
+bash or zsh: they are killed after that moment. The program of a tab closed just before is waited
+for the same way, by `^d` and `:upgrade` too, and spyc names one it couldn't see end. While
+something would end, their warning says that `^d` detaches and keeps everything running, when it
+would. `spyc shutdown` does the same
 from outside the session, attached or not: it picks the session as `spyc attach` does, lists
 the tabs and tasks that end with it and the archives whose unwritten changes it would drop, and asks
 first (`-y` doesn't ask, and says afterwards which changes it dropped). An archive changed

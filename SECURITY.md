@@ -357,7 +357,12 @@ socket directories: yours, not a link, and closed to group and other. It
 opens no file there through a link, and reads, restores or writes through
 none that isn't yours. A file of yours there that group or other could
 write isn't read either; when spyc adds to one, it moves it aside as
-`NAME.open-to-others`, says so once, and starts a new file. A FIFO or a device there, or anything else that
+`NAME.open-to-others`, says so once, and starts a new file. An inventory
+item's copy and a graveyard entry's tarball are the exception, as in 2.x: one
+of yours that group or other could read or write (an older spyc at umask
+`002` left them `0664`) is closed to your own bits, through every name it
+has, and used. One that is a link, isn't yours, or isn't a plain file is
+refused and left as it is, with its item, and spyc says so on stderr. A FIFO or a device there, or anything else that
 isn't a plain file, is refused at once rather than waited on. An agent's `spyc --mcp`, its status hook and
 `spyc attach` connect to a spyc's socket there only when its directory
 passes that check, the socket is yours and not a link, and the program

@@ -100,7 +100,7 @@ fn an_upgrade_naming_a_fifo_is_refused_and_the_next_one_runs() {
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     let fifo = jar.dir.path().join("jar-fifo");
-    let made = Command::new("mkfifo")
+    let made = Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(&fifo)
         .fork_status()
         .expect("mkfifo");
@@ -158,7 +158,9 @@ fn a_validators_children_end_with_the_validation() {
     while children.iter().any(|c| running(*c)) {
         if patience.over() {
             for c in &children {
-                let _ = Command::new("kill").arg(c.to_string()).fork_status();
+                let _ = Command::new(crate::fork_lock::tool("kill"))
+                    .arg(c.to_string())
+                    .fork_status();
             }
             panic!("a validator's child outlived its validation: {children:?}");
         }
@@ -719,4 +721,46 @@ mod linux {
             "ELIBBAD at the validator's start: {why}"
         );
     }
+}
+
+/// #2090, F22: an ack of the exit sent before there is one isn't taken for
+/// it. The jar still sends its owner the exit when it comes, runs on until
+/// that is acknowledged, and then ends.
+#[test]
+fn an_ack_before_the_exit_is_not_taken_for_it() {
+    let mut jar = Jar::start(&[], &sh("read go; exit 3"));
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    owner.send(&Msg::AckExit).expect("an ack of no exit");
+    owner
+        .send(&Msg::Input {
+            bytes: b"go\n".to_vec(),
+        })
+        .expect("end the program");
+    loop {
+        match next_msg(&mut owner) {
+            Ok(Some(Msg::Exited { code, .. })) => {
+                assert_eq!(code, 3, "the program's exit");
+                break;
+            }
+            Ok(Some(Msg::Refused { reason, why })) => panic!("refused: {reason} {why}"),
+            Ok(_) => {}
+            Err(e) => panic!("the jar went with its program's exit unsent: {e:#}"),
+        }
+    }
+    let answered = owner.send(&Msg::Ping { n: 1 }).map(|()| {
+        loop {
+            match next_msg(&mut owner) {
+                Ok(Some(Msg::Pong { n: 1 })) => break true,
+                Ok(_) => {}
+                Err(_) => break false,
+            }
+        }
+    });
+    assert!(
+        matches!(answered, Ok(true)),
+        "the jar went before its exit was acknowledged: {answered:?}"
+    );
+    owner.send(&Msg::AckExit).expect("the exit's ack");
+    assert!(jar.ended(), "the jar outlived its collected exit");
 }

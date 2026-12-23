@@ -123,6 +123,7 @@ mod checks {
                     adopt: None,
                     adopt_process: None,
                     retake: false,
+                    only_back: false,
                     after_quit: None,
                     replay_from: None,
                     exit_linger: None,
@@ -409,7 +410,7 @@ mod checks {
     #[test]
     fn no_reader_waits_for_the_end_of_a_pipe_another_spawn_can_hold() {
         /// Where a pipe stays, and why.
-        const EXCEPTIONS: [(&str, usize, &str); 13] = [
+        const EXCEPTIONS: [(&str, usize, &str); 12] = [
             (
                 "crates/spyc-jar/src/cli.rs",
                 3,
@@ -433,12 +434,6 @@ mod checks {
                 1,
                 "the terminal's close watch's stop line (#2242): it ends by `shutdown`, \
                  which reaches the watch whoever else holds a copy",
-            ),
-            (
-                "src/agent/tail/native.rs",
-                2,
-                "the session-file followers' stop lines: each ends by `shutdown`, \
-                 which reaches the reader whoever else holds a copy",
             ),
             (
                 "src/pane/jar/exit_watch.rs",

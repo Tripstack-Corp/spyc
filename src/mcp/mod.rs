@@ -212,10 +212,12 @@ const SHUTDOWN_ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs
 pub struct Behind {
     /// Whether it finds a newer spyc installed where it runs from, as
     /// `:upgrade` would.
-    pub behind: bool,
+    pub replaced: bool,
     /// The path it runs from, as it read it at its start: compared, never
     /// run.
     pub runs_from: PathBuf,
+    /// Its version; `None` from one that predates saying it.
+    pub version: Option<crate::version_order::Version>,
 }
 
 /// The answer of the spyc of `pid` to whether a newer spyc is installed
@@ -239,9 +241,10 @@ pub fn ask_behind(pid: u32) -> anyhow::Result<Option<Behind>> {
     Ok(answer["behind"]
         .as_bool()
         .zip(answer["path"].as_str())
-        .map(|(behind, path)| Behind {
-            behind,
+        .map(|(replaced, path)| Behind {
+            replaced,
             runs_from: PathBuf::from(path),
+            version: answer["version"].as_str().and_then(|v| v.parse().ok()),
         }))
 }
 

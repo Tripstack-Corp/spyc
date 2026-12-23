@@ -9,7 +9,7 @@
 //! process group ends with it, whatever the outcome (finding A9).
 
 use std::io::{BufRead, Read, Write};
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::Stdio;
@@ -240,11 +240,9 @@ pub fn validate(
     // name another process group, so ending its group reaches no stranger.
     let pid = rustix::process::Pid::from_child(child.child());
     let status = loop {
-        use rustix::process::{WaitId, WaitIdOptions};
-        let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
-        match rustix::process::waitid(WaitId::Pid(pid), options) {
+        match crate::child_end::look(pid) {
             Ok(Some(s)) => break s,
-            Ok(None) | Err(rustix::io::Errno::INTR) => {}
+            Ok(None) => {}
             Err(e) => {
                 child.end();
                 return Err(busy(anyhow!("wait for {}: {e}", binary.display())));
@@ -356,14 +354,17 @@ pub fn proves(line: &str, instance: u64, len: usize) -> bool {
         && f.next() == Some(len.to_string().as_str())
 }
 
+/// The most of a blob a validator reads.
+const MAX_READ: usize = 1 << 30;
+
+/// How long a validator's input may be silent before the validator looks
+/// whether it has the whole blob, and at its input afresh.
+const SILENCE: Duration = Duration::from_millis(100);
+
 /// `spyc-jar validate-handover`: the blob on standard input; exit 0 and print
 /// the proof line if this binary would take over from it.
 pub fn validate_stdin() -> anyhow::Result<()> {
-    let mut blob = Vec::new();
-    std::io::stdin()
-        .take(1 << 30)
-        .read_to_end(&mut blob)
-        .context("read the blob")?;
+    let blob = blob_from(&std::io::stdin()).context("read the blob")?;
     let h = crate::handover::decode(&blob)?;
     println!(
         "{PROOF} {} {}",
@@ -371,6 +372,33 @@ pub fn validate_stdin() -> anyhow::Result<()> {
         blob.len()
     );
     Ok(())
+}
+
+/// The blob on `input`: what comes before its end, or before a [`SILENCE`]
+/// once that is a whole blob. On macOS a read that waits as the jar shuts its
+/// side can miss the end and wait for good (#1998), so nothing waits in a
+/// read: each poll sees the input as it is then. The start of a blob is never
+/// a whole one, and one taken for whole before a late byte came is refused by
+/// the jar, whose proof line has another length ([`proves`]).
+fn blob_from(input: &impl AsFd) -> std::io::Result<Vec<u8>> {
+    let mut blob = Vec::new();
+    let mut buf = vec![0u8; 64 << 10];
+    while blob.len() < MAX_READ {
+        if !crate::jar::ready(input, rustix::event::PollFlags::IN, SILENCE) {
+            if crate::handover::validate(&blob).is_ok() {
+                break;
+            }
+            continue;
+        }
+        let room = buf.len().min(MAX_READ - blob.len());
+        match rustix::io::read(input, &mut buf[..room]) {
+            Ok(0) => break,
+            Ok(n) => blob.extend_from_slice(&buf[..n]),
+            Err(rustix::io::Errno::INTR) => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(blob)
 }
 
 #[cfg(test)]

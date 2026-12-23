@@ -80,15 +80,19 @@ pub(super) fn answer() -> Result<Value, &'static str> {
     ))
 }
 
-/// `{"behind": bool, "path": "…"}`: whether a newer spyc is installed where
-/// this one runs from, and that path, which `spyc attach` compares with its
-/// own and never runs (owner ruling 77). No `path` when there is none, or
+/// `{"behind": bool, "path": "…", "version": "…"}`: whether another spyc is
+/// installed where this one runs from since it started; that path, which
+/// `spyc attach` compares with its own and never runs (owner ruling 77); and
+/// this spyc's version, by which it tells an older install (#1439). No `path` when there is none, or
 /// it isn't UTF-8: a JSON string is, and the path shown with U+FFFD in place
 /// of its other bytes may name another file.
 fn answer_of(behind: bool, runs_from: Option<&Path>) -> Value {
     let mut answer = json!({ "behind": behind });
     if let Some(path) = runs_from.and_then(Path::to_str) {
         answer["path"] = path.into();
+    }
+    if let Some(version) = crate::version_order::ours() {
+        answer["version"] = version.to_string().into();
     }
     answer
 }
@@ -97,16 +101,23 @@ fn answer_of(behind: bool, runs_from: Option<&Path>) -> Value {
 mod tests {
     use super::*;
 
+    fn ours() -> String {
+        crate::version_order::ours().unwrap().to_string()
+    }
+
     /// Owner ruling 77: the answer carries the path as it is, a space in it
-    /// and all.
+    /// and all; and this spyc's version (#1439).
     #[test]
     fn the_answer_carries_the_path_this_spyc_runs_from() {
         let path = Path::new("/Users/u/my tools/spyc");
         assert_eq!(
             answer_of(true, Some(path)),
-            json!({ "behind": true, "path": "/Users/u/my tools/spyc" })
+            json!({ "behind": true, "path": "/Users/u/my tools/spyc", "version": ours() })
         );
-        assert_eq!(answer_of(false, None), json!({ "behind": false }));
+        assert_eq!(
+            answer_of(false, None),
+            json!({ "behind": false, "version": ours() })
+        );
     }
 
     /// Owner ruling 77: a path that isn't UTF-8 is left out of the answer,
@@ -115,6 +126,9 @@ mod tests {
     fn a_path_that_isnt_utf8_is_left_out_of_the_answer() {
         use std::os::unix::ffi::OsStrExt as _;
         let path = Path::new(std::ffi::OsStr::from_bytes(b"/x/\xfe/spyc"));
-        assert_eq!(answer_of(true, Some(path)), json!({ "behind": true }));
+        assert_eq!(
+            answer_of(true, Some(path)),
+            json!({ "behind": true, "version": ours() })
+        );
     }
 }

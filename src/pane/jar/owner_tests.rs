@@ -147,6 +147,7 @@ mod checks {
             adopt: Some(socket.clone()),
             adopt_process: None,
             retake: true,
+            only_back: false,
             after_quit: None,
             replay_from: None,
             exit_linger: None,
@@ -185,6 +186,7 @@ mod checks {
                 adopt: Some(socket.clone()),
                 adopt_process: None,
                 retake: true,
+                only_back: false,
                 after_quit: None,
                 replay_from: None,
                 exit_linger: None,
@@ -792,7 +794,7 @@ mod checks {
         let place = place_in(dir.path());
         place.prepare().unwrap();
         let [there, free, missing] = [name, "free", "gone"].map(|n| place.socket(n));
-        drop(UnixListener::bind(&free).unwrap());
+        spyc_jar::dead_socket::dead_socket(&free);
         std::fs::write(spyc_jar::lock::path(&free), "").unwrap();
         let here = std::process::id().to_string();
         let fields = owner.map(|word| {

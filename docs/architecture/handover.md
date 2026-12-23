@@ -21,9 +21,13 @@ does. There is no prompt in the TUI: a detached spyc has no one to ask. A
 refusal is answered with why, and flashed and logged in the session. All
 three are requests: `spyc/upgrade` is answered before anything starts, once
 spyc has checked what `:upgrade` needs (a newer install, a named session,
-every tab in a jar, no archive with unwritten changes, which `:upgrade` typed
-in spyc asks about), so `spyc attach` says a refusal and attaches at once
-(H7). Its wait for the new spyc's socket then only bounds the wait.
+nothing running outside a jar, no archive with unwritten changes, which
+`:upgrade` typed in spyc asks about), so `spyc attach` says a refusal and
+attaches at once (H7). Its wait for the new spyc's socket then only bounds the
+wait. What runs outside a jar would end: an upgrade in place `exec`s the new
+binary, and every such terminal is close-on-exec. So `:upgrade` refuses for it
+in spyc's own jar as in a plain spyc, before anything is saved or let go
+(`App::ends_in_place`).
 
 ## spyc knows its own jar by where it is
 
@@ -293,7 +297,14 @@ it started the jar, also forgets the jar, its token and its start's mark
 (`jar::start_mark::Unfinished`, #2050): its own spyc's look would otherwise
 offer it as a jar no spyc owns once the jar had let its owner go. That start had
 run, so its tab names no program (#1792): `^a R` refuses on it, saying so,
-and `^a x` closes it.
+and `^a x` closes it. A `!` capture's start holds the same guard until its
+host is ready to land (#2137).
+A take-back's panic is the exception (#2134). The program was running before
+the start, so it isn't the start's to end: until the pane is made
+(`PtyHost::finish_start`), the drop severs the jar as a crash would, the jar
+and its token stay, the tab reads `[detached]` and says its program still
+runs, and the next `spyc -r` takes it back. Once the pane is made, the program is the tab's again and a
+panic spyc outlives ends it, so a close cut short by one leaves nothing.
 The input reader's panic doesn't unwind the loop: its thread's death ends
 the loop with a `ReaderPanicked` error, and `App::end_loop` then severs every
 tab's, task's and capture's jar where a quit runs `run_teardown`.
@@ -317,6 +328,19 @@ a plain spyc's terminal while its session's leader holds the `SIGHUP` back,
 idle as well as drawing, and with tabs in jars checks an idle close keeps
 every one running for `spyc -r`.
 
+A tab, task or capture still starting then, or being taken back, is on a
+stand-in with no jar to sever, and dropping the stand-in reads as its tab's
+close: the start gives up and ends the jar it started. So
+`App::leave_starts_in_flight` first marks each such start left
+(`jar::Watch::leave`), and its worker stops at its next look, a `^a R`'s
+last one just before its kill. It then severs what had landed undrained, and
+keeps the landing from being dropped, so nothing that lands later is ended
+(#2556). The process's exit ends the workers, as a `kill -9` would. The UI
+thread's panic does the same as the `App` drops. The event log then counts
+those starts apart from the tabs that run on.
+`tests/handover_faults/close_while_starting.rs` holds a restore, a first
+start, a `^a R` and a capture at each step as spyc goes.
+
 A saved session names no capture, so `spyc -r` takes back
 the tabs and tasks, and the capture's jar is among the jars no spyc owns that
 the next spyc offers back. In a session's own jar (`spyc attach`) the
@@ -335,6 +359,9 @@ thread of the spyc in a session's own jar
 `a_panic_in_an_attached_session_restarts_nothing`), and a tab's start
 and a restart on their worker
 (`a_start_that_panics_on_its_worker_leaves_no_program_running`,
-`a_restart_that_panics_on_its_worker_leaves_no_second_copy`, `tui.start`);
+`a_restart_that_panics_on_its_worker_leaves_no_second_copy`, `tui.start`),
+a tab's take-back (`a_take_back_that_panics_at_its_start_leaves_its_program_running`)
+and a capture's start (`a_capture_start_that_panics_leaves_no_program`,
+`tui.capture-start`);
 `a_quit_ends_every_tabs_program` is the control, with
 `tests/handover_faults/quit_tasks.rs` for the tasks and the capture.

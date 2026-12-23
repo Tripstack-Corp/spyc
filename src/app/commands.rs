@@ -720,6 +720,16 @@ pub(super) fn cmd_task_to_pane(app: &mut App, args: &str) -> Vec<Effect> {
     Vec::new()
 }
 
+/// `:task-drop [N]` — `App::drop_task`.
+pub(super) fn cmd_task_drop(app: &mut App, args: &str) -> Vec<Effect> {
+    match parse_task_id_arg(app, args, "task-drop") {
+        TaskIdArg::Default => app.drop_task(None),
+        TaskIdArg::Id(id) => app.drop_task(Some(id)),
+        TaskIdArg::Invalid => {}
+    }
+    Vec::new()
+}
+
 /// `:exec` — run the executable under the cursor as a `!` capture.
 pub(super) fn cmd_exec(app: &mut App, args: &str) -> Vec<Effect> {
     if !args.is_empty() {

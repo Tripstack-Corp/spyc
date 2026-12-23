@@ -636,8 +636,11 @@ fn a_write_re_reads_the_archive_rather_than_trusting_the_old_index() {
                 .get(inner)
                 .unwrap_or_else(|| panic!("{inner} is still in the archive"))
                 .clone();
-            let bytes = crate::archive::read::member_bytes(mount.source(), &entry)
-                .unwrap_or_else(|e| panic!("reading {inner} after the write: {e:#}"));
+            let bytes = crate::archive::read::member_bytes(
+                &mut crate::archive::read::print::Origin::of(&mount.index),
+                &entry,
+            )
+            .unwrap_or_else(|e| panic!("reading {inner} after the write: {e:#}"));
             assert_eq!(
                 String::from_utf8_lossy(&bytes),
                 want,

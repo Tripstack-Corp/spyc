@@ -1179,7 +1179,9 @@ Version 1's start flags from #2182, for a jar started on another host through
 - `--env`: the program's environment follows the start's arguments, as a
   count, NUL-ended, then that many `KEY=VALUE` fields, each NUL-ended, set on
   the program over the jar's own (sshd's, through ssh). `SPYC_JAR_SOCKET` is
-  the jar's to set. Without the flag the fields after the arguments are read
+  the jar's to set, and `COLUMNS`, `LINES`, `NOTIFY_SOCKET`, `LISTEN_FDS`,
+  `LISTEN_PID`, `LISTEN_FDNAMES` and `INVOCATION_ID` never reach the program,
+  by this flag or from the jar's own environment. Without the flag the fields after the arguments are read
   past, as before.
 - `--detach`: the jar starts in a session of its own and the command exits
   once the jar holds its lock and listens, having printed one line,

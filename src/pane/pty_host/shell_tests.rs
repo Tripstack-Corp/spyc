@@ -16,9 +16,11 @@ use crate::test_jars::{LIFELINE, lifeline};
 
 /// Set in the copy of the test binary that runs a case without `SHELL`.
 const ALONE: &str = "PTY_TEST_WITHOUT_SHELL";
-/// Threads starting programs together, and how many each starts.
-const THREADS: usize = 16;
-const STARTS: usize = 100;
+/// Threads starting programs together, and how many each starts. Few on
+/// macOS, where no count shows the crash and 1,600 run the system out of
+/// terminals, every other program's among them (#2570).
+const THREADS: usize = if cfg!(target_os = "macos") { 4 } else { 16 };
+const STARTS: usize = if cfg!(target_os = "macos") { 2 } else { 100 };
 
 /// Run `case`, an ignored test of this module, in a copy of the test binary
 /// with no `SHELL`, so no other test's environment changes.

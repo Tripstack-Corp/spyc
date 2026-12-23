@@ -107,6 +107,14 @@ pub enum Deadline {
     /// When the soonest busy jar may be asked again for its upgrade
     /// (`app::jar_upgrades`). Armed only while a busy jar waits. PRE-recv.
     JarUpgradeRetry,
+    /// When to say that starts wait for a slow `spyc-jar`
+    /// (`app::pane_starts`). Armed only while one does. PRE-recv.
+    StoreNotice,
+    /// #1865: wake every 12 hours to make the running tabs' SSH-agent links
+    /// again, before a cleaner of the temporary directory takes them. Armed
+    /// only while there is an agent and a running tab; it draws nothing.
+    /// PRE-recv (`settle_ssh_links`).
+    SshLinks,
 }
 
 /// Run()-local deadline scheduler (MVU Phase 2). **Advisory** — it only

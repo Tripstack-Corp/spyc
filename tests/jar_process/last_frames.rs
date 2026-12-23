@@ -42,8 +42,8 @@ fn last_frames() -> (Vec<u8>, Snapshot, (String, String)) {
 
 /// An owner's connection made by hand, so the test can shut one side of
 /// it: welcomed, and streaming from the start of the log.
-fn raw_owner(socket: &std::path::Path) -> UnixStream {
-    let mut s = UnixStream::connect(socket).expect("connect");
+pub fn raw_owner(socket: &std::path::Path) -> UnixStream {
+    let mut s = raw::connected(socket);
     s.set_read_timeout(Some(SETTLE_GUARD)).expect("timeout");
     let hello = Msg::Hello {
         version: spyc_jar::proto::VERSION,
@@ -61,7 +61,7 @@ fn raw_owner(socket: &std::path::Path) -> UnixStream {
 }
 
 /// Whether `s` has bytes to read, looked at once.
-fn readable(s: &UnixStream) -> bool {
+pub fn readable(s: &UnixStream) -> bool {
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
     let mut fds = [PollFd::new(s, PollFlags::IN)];
     let now = Timespec {
@@ -73,7 +73,7 @@ fn readable(s: &UnixStream) -> bool {
 
 /// Read output on `s` until it holds `needle`: false if the connection
 /// ends first. Its read timeout is the hang guard.
-fn output_until(s: &mut UnixStream, seen: &mut Vec<u8>, needle: &str) -> bool {
+pub fn output_until(s: &mut UnixStream, seen: &mut Vec<u8>, needle: &str) -> bool {
     spyc_jar::patience::install_hang_sampler();
     while !String::from_utf8_lossy(seen).contains(needle) {
         match spyc_jar::proto::read_msg(s) {
@@ -98,7 +98,7 @@ fn output_until(s: &mut UnixStream, seen: &mut Vec<u8>, needle: &str) -> bool {
 /// spawns holds a copy of every descriptor until it runs its program, so a
 /// write the jar makes to a client that has closed can still land; a later
 /// one fails once the copy has gone.
-fn said_until_the_writer_stops(pause: &Pause, say: &impl Fn(&str)) -> Gate {
+pub fn said_until_the_writer_stops(pause: &Pause, say: &impl Fn(&str)) -> Gate {
     let mut patience = Patience::new("the jar's pause at writer-stops");
     loop {
         say("ONE");
@@ -121,7 +121,7 @@ fn said_until_the_writer_stops(pause: &Pause, say: &impl Fn(&str)) -> Gate {
 fn an_owners_last_frames_are_acted_on(end: End) {
     let files = socket_dir();
     let (said, out) = (files.path().join("say"), files.path().join("out"));
-    let made = Command::new("mkfifo")
+    let made = Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(&said)
         .fork_status()
         .expect("mkfifo");
@@ -257,7 +257,8 @@ fn the_last_frames_of_an_owner_that_closes_are_acted_on() {
 fn the_last_frames_of_an_owner_that_closes_with_output_unread_are_acted_on() {
     an_owners_last_frames_are_acted_on(End::ClosedUnread);
 }
-/// The answers an owner leaves unread past its outbox's cap.
+/// Questions whose answers, 80 MiB of them left unread, pass an outbox's cap
+/// (48 MiB).
 fn questions_past_the_outbox() -> Vec<u8> {
     let big = Snapshot {
         format: SNAPSHOT_VT,
@@ -267,7 +268,7 @@ fn questions_past_the_outbox() -> Vec<u8> {
         blob: vec![b'x'; 4 << 20],
     };
     let mut frames = spyc_jar::proto::encode(&Msg::StoreSnapshot(big));
-    for _ in 0..10 {
+    for _ in 0..20 {
         frames.extend(spyc_jar::proto::encode(&Msg::FetchSnapshot));
     }
     frames
@@ -356,7 +357,7 @@ fn an_owner_whose_outbox_fills_keeps_its_connection() {
 fn an_owner_that_takes_nothing_more_keeps_its_connection() {
     let files = socket_dir();
     let (said, out) = (files.path().join("say"), files.path().join("out"));
-    let made = Command::new("mkfifo")
+    let made = Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(&said)
         .fork_status()
         .expect("mkfifo");
@@ -576,4 +577,121 @@ fn the_last_line_of_an_owner_that_closes_mid_frame_reaches_the_program() {
 #[test]
 fn the_last_line_of_an_owner_closed_on_a_full_outbox_reaches_the_program() {
     an_owners_last_line_reaches_a_program_that_reads(Going::OutboxFull);
+}
+
+/// Issue #1838: one answer to one question always fits the outbox. The owner
+/// stores two snapshots of 15 MiB, both of which a jar keeps, and asks for
+/// them once while the jar's writers are held, so the whole answer waits in
+/// its outbox (the pair sent behind the question is kept once it does). Let
+/// go, the owner reads both snapshots and the list's end, and keeps its lease.
+#[test]
+fn one_fetch_of_the_largest_snapshots_a_jar_keeps_is_answered_whole() {
+    let files = socket_dir();
+    let hold = files.path().join("hold");
+    let jar = Jar::start_env(
+        &[("SPYC_JAR_HOLD_WRITERS", &hold)],
+        &["--deadline-ms", "60000"],
+        &["/bin/cat"],
+    );
+    // Welcomed, as a held writer would welcome nobody.
+    let mut owner = raw_owner(&jar.socket);
+    std::fs::write(&hold, "").expect("hold the writers");
+    let formats = [spyc_jar::proto::SNAPSHOT_BINARY, SNAPSHOT_VT];
+    for format in formats {
+        let big = Snapshot {
+            format,
+            offset: 0,
+            rows: 24,
+            cols: 80,
+            blob: vec![b'x'; 15 << 20],
+        };
+        spyc_jar::proto::write_msg(&mut owner, &Msg::StoreSnapshot(big)).expect("a snapshot");
+    }
+    let pair = |key: &str| Msg::SetInfo {
+        key: key.into(),
+        value: "kept".into(),
+    };
+    for msg in [Msg::FetchSnapshot, pair("behind")] {
+        spyc_jar::proto::write_msg(&mut owner, &msg).expect("a question, and a pair behind it");
+    }
+    eventually("the pair behind the question to be kept", || {
+        described(&jar, "behind") == "kept"
+    });
+    std::fs::remove_file(&hold).expect("let the writers go");
+    // An ack wakes them to look.
+    spyc_jar::proto::write_msg(&mut owner, &Msg::Ack { offset: 0 }).expect("an ack");
+    let mut got = Vec::new();
+    let end = loop {
+        match spyc_jar::proto::read_msg(&mut owner) {
+            Ok(Some(Msg::Snapshot(Some(s)))) => got.push((s.format, s.blob.len())),
+            Ok(Some(Msg::Snapshot(None))) => break Ok(()),
+            Ok(_) => {}
+            Err(e) => break Err(e),
+        }
+    };
+    assert!(
+        end.is_ok() && got == formats.map(|f| (f, 15 << 20)),
+        "the jar cut its answer to one question short: {got:?}, then {end:?}"
+    );
+    spyc_jar::proto::write_msg(&mut owner, &pair("after")).expect("a pair after the answer");
+    eventually("the pair sent after the answer to be kept", || {
+        described(&jar, "after") == "kept"
+    });
+    assert_eq!(described(&jar, "owner"), "connected", "the owner's lease");
+}
+
+/// #2090, F23's other half: a detach asked for after the owner has closed
+/// leaves its last frames its own. The jar's reader holds the first of them
+/// (`owner-acts`) while the owner closes, the jar's writer stops at a write it
+/// can't make, and the program asks to be detached. The detach must leave the
+/// lease to the reader (`detach-waits-on-reader`), and the pair sent last is
+/// kept.
+#[test]
+fn a_detach_leaves_a_closed_owners_last_frames_its_own() {
+    let files = socket_dir();
+    let (said, _say) = super::release::fifo_in(&files, "say");
+    let (asks, mut ask) = super::release::fifo_in(&files, "asks");
+    // Prints each line the test says, beside the program that detaches.
+    let program = format!(
+        "cat '{}' & exec '{}' program-events < '{}'",
+        said.display(),
+        env!("CARGO_BIN_EXE_spyc-jar"),
+        asks.display()
+    );
+    let pause = Pause::new(&["owner-acts", "writer-stops", "detach-waits-on-reader"]);
+    let jar = Jar::start_env(&pause.env(), &["--deadline-ms", "600000"], &sh(&program));
+    let mut owner = raw_owner(&jar.socket);
+    assert!(
+        output_until(&mut owner, &mut Vec::new(), "program: attached"),
+        "premise: the program saw its owner attach"
+    );
+    for key in ["first", "last"] {
+        let pair = Msg::SetInfo {
+            key: key.into(),
+            value: "kept".into(),
+        };
+        spyc_jar::proto::write_msg(&mut owner, &pair).expect("a last frame");
+    }
+    let reader = pause.reached("owner-acts");
+    drop(owner);
+    drop(said_until_the_writer_stops(&pause, &|line| {
+        std::fs::write(&said, format!("{line}\n")).expect("say a line");
+    }));
+    ask.write_all(b"detach\n")
+        .expect("ask the program to detach its owner");
+    let mut waits = None;
+    eventually("the detach to wait on the reader, or end the lease", || {
+        waits = pause.at_now("detach-waits-on-reader");
+        waits.is_some() || described(&jar, "owner").starts_with("none")
+    });
+    assert!(
+        waits.is_some(),
+        "a detach ended the lease, its reader holding frames the owner sent"
+    );
+    drop(waits);
+    drop(reader);
+    eventually("the lease to go at the end of what the owner sent", || {
+        described(&jar, "owner").starts_with("none")
+    });
+    assert_eq!(described(&jar, "last"), "kept", "the owner's last pair");
 }

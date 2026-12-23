@@ -141,7 +141,7 @@ fn materializing_a_zip_member_yields_the_original_bytes() {
     let indexed = index_seekable(&archive, ArchiveFormat::Zip, 1000).unwrap();
 
     let entry = indexed.index.get("src/main.rs").unwrap();
-    let dest = materialize(&archive, entry, &staging).unwrap();
+    let dest = materialize(&mut Origin::of(&indexed.index), entry, &staging).unwrap();
     assert_eq!(std::fs::read(&dest).unwrap(), b"fn main() {}");
     assert_eq!(dest, staging.join("src/main.rs"));
 
@@ -158,9 +158,9 @@ fn materializing_twice_is_a_no_op() {
     let indexed = index_seekable(&archive, ArchiveFormat::Zip, 1000).unwrap();
     let entry = indexed.index.get("README.md").unwrap();
 
-    let first = materialize(&archive, entry, &staging).unwrap();
+    let first = materialize(&mut Origin::of(&indexed.index), entry, &staging).unwrap();
     std::fs::write(&first, b"edited by the user").unwrap();
-    let second = materialize(&archive, entry, &staging).unwrap();
+    let second = materialize(&mut Origin::of(&indexed.index), entry, &staging).unwrap();
     assert_eq!(
         std::fs::read(&second).unwrap(),
         b"edited by the user",
@@ -179,7 +179,7 @@ fn a_materialized_member_keeps_its_executable_bit() {
     let indexed = index_seekable(&archive, ArchiveFormat::Zip, 1000).unwrap();
 
     let entry = indexed.index.get("src/run.sh").unwrap();
-    let dest = materialize(&archive, entry, &staging).unwrap();
+    let dest = materialize(&mut Origin::of(&indexed.index), entry, &staging).unwrap();
     let mode = std::fs::metadata(&dest).unwrap().permissions().mode();
     assert!(mode & 0o111 != 0, "mode {mode:o} lost the executable bit");
 }
@@ -206,7 +206,7 @@ fn a_member_with_no_permissions_still_reads_back() {
         "the index keeps the archive's mode; without that this proves nothing"
     );
 
-    let dest = materialize(&archive, entry, &staging).unwrap();
+    let dest = materialize(&mut Origin::of(&indexed.index), entry, &staging).unwrap();
     let mode = std::fs::metadata(&dest).unwrap().permissions().mode() & 0o777;
     assert_eq!(
         std::fs::read(&dest).unwrap(),
@@ -230,7 +230,7 @@ fn a_world_writable_member_does_not_stage_world_writable() {
     let indexed = index_seekable(&archive, ArchiveFormat::Zip, 1000).unwrap();
 
     let entry = indexed.index.get("wide.sh").unwrap();
-    let dest = materialize(&archive, entry, &staging).unwrap();
+    let dest = materialize(&mut Origin::of(&indexed.index), entry, &staging).unwrap();
     let mode = std::fs::metadata(&dest).unwrap().permissions().mode() & 0o777;
     assert_eq!(
         mode & 0o077,
@@ -260,7 +260,7 @@ fn a_plain_tar_indexes_by_offset_and_materializes_by_seeking() {
     let entry = indexed.index.get("src/main.rs").unwrap();
     assert!(matches!(entry.locator, Locator::TarData { .. }));
 
-    let dest = materialize(&archive, entry, &staging).unwrap();
+    let dest = materialize(&mut Origin::of(&indexed.index), entry, &staging).unwrap();
     assert_eq!(std::fs::read(dest).unwrap(), b"fn main() {}");
 }
 
@@ -1115,7 +1115,7 @@ fn materialize_refuses_a_member_behind_a_planted_link() {
         .find(|e| e.inner == "d/hop/x.txt")
         .expect("member indexed");
 
-    let err = materialize(&archive, entry, &staging)
+    let err = materialize(&mut Origin::of(&indexed.index), entry, &staging)
         .expect_err("materializing through a symlink must be refused");
     assert!(
         format!("{err:#}").contains("symlink"),
@@ -1209,26 +1209,28 @@ fn an_understated_zip_size_cannot_smuggle_bytes_past_a_read_cap() {
 
     // A 100 KB ceiling, the same one `mcp::readers` applies.
     let cap = 100 * 1024;
-    let err = member_bytes_within(&archive, entry, cap)
+    let err = member_bytes_within(&mut Origin::of(&indexed.index), entry, cap)
         .expect_err("300 KB must not come back under a 100 KB cap");
     assert!(
         format!("{err:#}").contains("declared uncompressed size"),
         "must say why: {err:#}"
     );
-    let err = member_bytes(&archive, entry).expect_err("zip refuses the lie uncapped too");
+    let err = member_bytes(&mut Origin::of(&indexed.index), entry)
+        .expect_err("zip refuses the lie uncapped too");
     assert!(format!("{err:#}").contains("declared uncompressed size"));
 
     // An honest 300 KB member reaches the cap, and the cap is what stops it.
     zip_at(&archive, &[("big.txt", &body, 0o644)]);
     let indexed = index_seekable(&archive, ArchiveFormat::Zip, 1000).unwrap();
     let entry = indexed.index.get("big.txt").expect("indexed");
-    let err = member_bytes_within(&archive, entry, cap)
+    let err = member_bytes_within(&mut Origin::of(&indexed.index), entry, cap)
         .expect_err("300 KB must not come back under a 100 KB cap");
     assert!(
         format!("{err:#}").contains("read limit"),
         "must say why: {err:#}"
     );
-    let all = member_bytes(&archive, entry).expect("uncapped read still works");
+    let all =
+        member_bytes(&mut Origin::of(&indexed.index), entry).expect("uncapped read still works");
     assert_eq!(all.len(), 300_000, "a ceiling, not a new refusal");
 }
 
@@ -1285,7 +1287,7 @@ fn a_declared_size_far_beyond_the_file_does_not_drive_an_allocation() {
     // it — here the tar's own end-of-archive padding — which is garbage in and
     // garbage out; the property under test is that it costs the file's size, not
     // the claim's.)
-    let dest = materialize(&archive, entry, &staging).unwrap();
+    let dest = materialize(&mut Origin::of(&indexed.index), entry, &staging).unwrap();
     let got = std::fs::read(&dest).unwrap().len() as u64;
     let on_disk = std::fs::metadata(&archive).unwrap().len();
     assert!(
@@ -1663,7 +1665,7 @@ fn a_member_cannot_squat_on_the_case_escape_namespace() {
         .index
         .get("a/readme")
         .expect("the ranked member is indexed");
-    let at = materialize(&archive, ranked, &staging).unwrap();
+    let at = materialize(&mut Origin::of(&indexed.index), ranked, &staging).unwrap();
     assert_eq!(
         std::fs::read(&at).unwrap(),
         b"RANK1",
@@ -1715,7 +1717,7 @@ fn a_member_extracted_after_a_root_swap_lands_in_the_checked_root() {
             .iter()
             .find(|e| e.inner == "d/one.txt")
             .expect("member indexed");
-        let one = materialize(&seekable, entry, &staging);
+        let one = materialize(&mut Origin::of(&indexed.index), entry, &staging);
         let two = stream_mount(
             &streamed,
             ArchiveFormat::TarGz,

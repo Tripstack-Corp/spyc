@@ -71,12 +71,20 @@ impl PtyHost {
     }
 
     /// The guard on the jar this start started (`PtySpec::keep_unfinished`),
-    /// for the pane to finish once it is made; disarmed otherwise.
+    /// for that start to finish ([`Self::finish_start`]); disarmed otherwise.
     pub const fn take_unfinished(&mut self) -> crate::pane::jar::start_mark::Unfinished {
         std::mem::replace(
             &mut self.unfinished,
             crate::pane::jar::start_mark::Unfinished::NONE,
         )
+    }
+
+    /// The start that made this host is done, `unfinished` its guard: the jar
+    /// it started is the host's, and a program it took back is ended by a
+    /// later panic as any other.
+    pub(crate) fn finish_start(&mut self, unfinished: crate::pane::jar::start_mark::Unfinished) {
+        unfinished.finished();
+        self.taking_back = false;
     }
 
     /// The program's jar, to ask of it what takes a while (an upgrade) off the
@@ -158,6 +166,15 @@ impl PtyHost {
         if let Some(jar) = &self.jar {
             jar.sever();
         }
+    }
+
+    /// Leave the start this host stands in for where it stands, as a crash
+    /// of spyc does (`jar::Watch::leave`). Whether it stands in for one.
+    pub(crate) fn leave_start(&self) -> bool {
+        self.start
+            .as_ref()
+            .map(crate::pane::jar::Watch::leave)
+            .is_some()
     }
 
     /// The program's connection to its jar, for the restart that replaces

@@ -31,6 +31,7 @@ fn spec_in(place: Place, tab: &str, restoring: Option<&crate::state::sessions::S
         adopt: None,
         adopt_process: None,
         retake: false,
+        only_back: false,
         after_quit: None,
         replay_from: None,
         exit_linger: None,
@@ -40,6 +41,23 @@ fn spec_in(place: Place, tab: &str, restoring: Option<&crate::state::sessions::S
     match restoring {
         Some(saved) => spec.restoring(saved),
         None => spec,
+    }
+}
+
+/// The jar a restored tab takes back: at the socket `saved` names, or else
+/// at `own`, its own name's, and the process it names. A save taken mid-start
+/// names the jar that start replaced, so the start's own, at the tab's name's
+/// socket, is taken back first while it runs (#1869).
+pub fn jar_of(
+    saved: &crate::state::sessions::SavedTab,
+    own: PathBuf,
+) -> (PathBuf, Option<JarProcess>) {
+    if caught_starting(saved, &own) {
+        return (own, None);
+    }
+    match &saved.jar_socket {
+        Some(socket) => (socket.clone(), saved.jar_process),
+        None => (own, None),
     }
 }
 
@@ -58,6 +76,9 @@ pub struct Spec {
     /// A live tab's whose jar ended its lease: its jar is taken back, or the
     /// tab ends, its program never started afresh.
     pub retake: bool,
+    /// A restored tab whose program a restore never starts again: with its jar
+    /// gone, the start fails. It waits for its jar as any restored tab does.
+    pub only_back: bool,
     /// A session's restore: a jar it finds whose program a quit's signal
     /// ended goes, and the tab starts again (#2480), once what the program its
     /// save names, this one, left has ended too. Any other take-back, such as
@@ -89,19 +110,12 @@ pub fn caught_starting(saved: &crate::state::sessions::SavedTab, own: &Path) -> 
 }
 
 impl Spec {
-    /// This spec for a restored tab: its jar is at the socket `saved` names,
-    /// or else at its own name's, and is the process it names. A save taken
-    /// mid-start names the jar that start replaced, so the start's own, at
-    /// the tab's name's socket, is taken back first while it runs (#1869).
+    /// This spec for a restored tab, whose jar is [`jar_of`] `saved`'s.
     #[must_use]
     pub fn restoring(mut self, saved: &crate::state::sessions::SavedTab) -> Self {
-        let own = self.place.socket(&self.name);
-        if caught_starting(saved, &own) {
-            self.adopt = Some(own);
-            return self;
-        }
-        self.adopt_process = saved.jar_process.filter(|_| saved.jar_socket.is_some());
-        self.adopt = Some(saved.jar_socket.clone().unwrap_or(own));
+        let (socket, process) = jar_of(saved, self.place.socket(&self.name));
+        self.adopt = Some(socket);
+        self.adopt_process = process;
         self
     }
 

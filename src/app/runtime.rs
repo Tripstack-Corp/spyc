@@ -124,6 +124,8 @@ pub(super) struct HandoverState {
     pub(super) first_name: Option<String>,
     /// A handover, for `lib.rs` once the loop ends.
     pub(super) handover: Option<super::detach::Handover>,
+    /// `:upgrade`'s look at the installed spyc.
+    pub(super) upgrade_ask: super::detach::UpgradeAsk,
     /// The closed tabs' and captures' programs still ending, which a handover
     /// and a quit wait for (`App::see_closes_out`).
     pub(super) closes: crate::pane::Closes,
@@ -381,8 +383,8 @@ pub(super) struct Runtime {
     /// (`capture_host`); `apply_capture_starts` puts it in its capture or
     /// task.
     pub(super) capture_starts: Landing<super::capture_starts::CaptureStart>,
-    /// The last capture jar start's id.
-    pub(super) capture_start_seq: u64,
+    /// The capture jar starts' ids, and the `^C`s kept for them.
+    pub(super) capture_start_ids: super::capture_starts::StartIds,
     /// The look for jars no spyc owns, and what it found (`app::orphan_jars`).
     pub(super) orphan_jars: super::orphan_jars::OrphanJars,
     /// Where that look's finds land.
@@ -494,6 +496,8 @@ pub(super) struct TabAgent {
     pub(super) agent: Option<std::path::PathBuf>,
     /// The directory the links are in (`pane::ssh_agent::links_dir`).
     pub(super) links: Option<std::path::PathBuf>,
+    /// When the running tabs' links were last made (`app::ssh_links`).
+    pub(super) freshened: Option<super::ssh_links::Freshened>,
 }
 
 impl TabAgent {
@@ -506,6 +510,7 @@ impl TabAgent {
             Self {
                 agent: crate::pane::ssh_agent::from_env().and_then(Result::ok),
                 links: crate::pane::ssh_agent::links_dir(),
+                freshened: None,
             }
         }
     }
@@ -588,7 +593,7 @@ impl Runtime {
             jump_default_results: Landing::default(),
             pane_starts: Landing::default(),
             capture_starts: Landing::default(),
-            capture_start_seq: 0,
+            capture_start_ids: super::capture_starts::StartIds::default(),
             orphan_jars: super::orphan_jars::OrphanJars::default(),
             orphan_results: Landing::default(),
             orphan_discards: Landing::default(),

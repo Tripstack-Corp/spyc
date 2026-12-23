@@ -41,7 +41,8 @@ impl BinaryStamp {
 }
 
 /// `:upgrade`: hand the session to the spyc installed since this one started.
-pub(in crate::app) const fn cmd_upgrade(app: &mut App, _args: &str) -> Vec<super::super::Effect> {
+pub(in crate::app) fn cmd_upgrade(app: &mut App, _args: &str) -> Vec<super::super::Effect> {
+    app.runtime.handover_state.upgrade_ask.agree_to(None);
     app.runtime.upgrade_pending = true;
     Vec::new()
 }
@@ -61,6 +62,7 @@ impl App {
             self.state.flash_error(said.clone());
             return McpResponse::Error { message: said };
         }
+        self.agree_to_installed();
         self.runtime.upgrade_pending = true;
         McpResponse::Ok {
             message: serde_json::json!({ "upgrading": true }).to_string(),
@@ -68,10 +70,10 @@ impl App {
     }
 
     /// Why `:upgrade` can't start now, as [`Self::upgrade`] would find: no
-    /// newer spyc installed, or, outside a session jar of its own, a tab or
-    /// task outside a jar, a tab whose jar is still starting, or a session
-    /// with no name.
-    fn upgrade_refusal(&self) -> Option<String> {
+    /// newer spyc installed, a session with no name, or a tab, capture or task
+    /// outside a jar; outside a session jar of its own, one whose jar is still
+    /// starting too.
+    fn upgrade_refusal(&mut self) -> Option<String> {
         let (newer, now) = self.newer_install();
         if !newer {
             let at = now.map_or_else(String::new, |n| format!(" at {}", n.path.display()));
@@ -80,12 +82,17 @@ impl App {
         if self.state.session_name.is_none() {
             return Some("the session has no name".into());
         }
-        if self.runtime.own_jar.is_none()
-            && let Some(what) = self.unjarred()
-        {
-            return Some(what.said(" and would end with spyc", "; try again in a moment"));
+        if self.runtime.own_jar.is_some() {
+            return self.would_end_in_place();
         }
-        None
+        self.unjarred()
+            .map(|what| what.said(" and would end with spyc", "; try again in a moment"))
+    }
+
+    /// Why an upgrade in place is refused, when it would end something.
+    pub(super) fn would_end_in_place(&mut self) -> Option<String> {
+        self.ends_in_place()
+            .map(|what| what.said(" and would end", ""))
     }
 
     /// Note the binary spyc runs from, at its start, and publish its path and

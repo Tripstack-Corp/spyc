@@ -7,13 +7,13 @@ use super::archives::{EDITED, archives, files_named, shutdown};
 use super::*;
 
 /// What is saved over `b.txt` while the write of `a.txt` runs.
-const LATE: &str = "saved while the archive was written\n";
+pub const LATE: &str = "saved while the archive was written\n";
 
 /// What a question says of the archive being read again.
-const LATER: &str = "may have later changes";
+pub const LATER: &str = "may have later changes";
 
 /// The terminal a spyc is on.
-trait Screen {
+pub trait Screen {
     fn keys(&self, keys: &[u8]);
 }
 
@@ -29,18 +29,21 @@ impl Screen for Terminal {
     }
 }
 
-/// The test's pauses: spyc stops as a write has landed on its worker, and as
-/// the re-read is about to start, what it holds aside already moved.
-fn pauses(dirs: &Dirs) -> PathBuf {
+/// The folder of the test's pauses at `points`.
+pub fn pauses(dirs: &Dirs, points: &str) -> PathBuf {
     let at = dirs.root.path().join("pause");
     std::fs::create_dir(&at).unwrap();
-    for point in ["archive.written", "archive.read-back"] {
-        let made = Command::new("mkfifo").arg(at.join(point)).fork_status();
+    for point in points.split(',') {
+        let made = Command::new(crate::fork_lock::tool("mkfifo"))
+            .arg(at.join(point))
+            .fork_status();
         assert!(made.unwrap().success(), "mkfifo");
     }
     at
 }
 
+/// spyc stops as a write has landed on its worker, and as the re-read is
+/// about to start, what it holds aside already moved.
 const POINTS: &str = "archive.written,archive.read-back";
 
 fn two_members(dirs: &Dirs) {
@@ -85,7 +88,7 @@ fn reading_back(dirs: &Dirs, screen: &impl Screen, pauses: &Path) -> spyc_jar::p
 /// A plain spyc in that state, `program` run for it.
 fn plain_reading_back(dirs: &Dirs, program: &Path) -> (Attached, spyc_jar::pause::Gate) {
     two_members(dirs);
-    let pauses = pauses(dirs);
+    let pauses = pauses(dirs, POINTS);
     let env: &[(&str, &Path)] = &[
         ("SPYC_PAUSE", Path::new(POINTS)),
         ("SPYC_PAUSE_DIR", &pauses),
@@ -97,19 +100,28 @@ fn plain_reading_back(dirs: &Dirs, program: &Path) -> (Attached, spyc_jar::pause
 }
 
 /// Whether `spyc`, told `keys`, asks about the later changes rather than
-/// ends. Its window changes size meanwhile, so that it draws whole lines: a
-/// line drawn over another sends only what differs.
+/// ends.
 fn asks(spyc: &mut Attached, keys: &[u8]) -> bool {
+    says_or_ends(spyc, keys, LATER)
+}
+
+/// Whether `spyc`, told `keys`, says `what` rather than ends. Its window
+/// changes size meanwhile, so that it draws whole lines: a line drawn over
+/// another sends only what differs.
+pub fn says_or_ends(spyc: &mut Attached, keys: &[u8], what: &str) -> bool {
     spyc.keys(keys);
     let mut patience = patience::Patience::new("spyc to ask or end");
     let mut cols = 110;
     loop {
-        if spyc.text().contains(LATER) {
+        if spyc.text().contains(what) {
             return true;
         }
         if spyc.child.try_wait().unwrap().is_some() {
             return false;
         }
+        // Never as a key is on its way: spyc may read a key that comes with a
+        // change of size only once another follows.
+        std::thread::sleep(READ_POLL);
         spyc.resize(30, cols);
         cols = 221 - cols;
         patience.tick(|| format!("the terminal showed:\n{:?}", spyc.text()));
@@ -126,7 +138,7 @@ fn late(dirs: &Dirs) -> usize {
 }
 
 /// The folders of kept changes.
-fn kept_folders(dirs: &Dirs) -> Vec<PathBuf> {
+pub fn kept_folders(dirs: &Dirs) -> Vec<PathBuf> {
     std::fs::read_dir(archives(dirs))
         .into_iter()
         .flatten()
@@ -140,7 +152,7 @@ fn kept_folders(dirs: &Dirs) -> Vec<PathBuf> {
 }
 
 /// Another spyc starts and quits: what its sweep of dead spycs' files leaves.
-fn a_next_start(dirs: &Dirs) -> String {
+pub fn a_next_start(dirs: &Dirs) -> String {
     let mut next = Attached::start(dirs, &[]);
     next.wait_drawn(&dirs.mark());
     if !kept_folders(dirs).is_empty() {
@@ -166,7 +178,7 @@ fn a_yes_drops_it(dirs: &Dirs, mut spyc: Attached, held: spyc_jar::pause::Gate) 
     );
 }
 
-const SPYC: &str = env!("CARGO_BIN_EXE_spyc");
+pub const SPYC: &str = env!("CARGO_BIN_EXE_spyc");
 
 #[test]
 fn a_quit_while_a_written_archive_is_read_back_asks() {
@@ -243,7 +255,7 @@ fn an_upgrade_while_a_written_archive_is_read_back_asks() {
 fn a_shutdown_while_a_written_archive_is_read_back_names_it() {
     let dirs = Dirs::new();
     two_members(&dirs);
-    let pauses = pauses(&dirs);
+    let pauses = pauses(&dirs, POINTS);
     let env: &[(&str, &Path)] = &[
         ("SPYC_PAUSE", Path::new(POINTS)),
         ("SPYC_PAUSE_DIR", &pauses),

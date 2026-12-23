@@ -45,7 +45,7 @@ fn a_gone_owners_input_never_reaches_the_program() {
     let out = tempfile::NamedTempFile::new().expect("a file for the program's input");
     let files = socket_dir();
     let go = files.path().join("go");
-    let made = Command::new("mkfifo")
+    let made = Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(&go)
         .fork_status()
         .expect("mkfifo");
@@ -213,7 +213,7 @@ fn a_detached_owner_is_gone_once_its_connection_ends() {
 fn a_line_taken_before_the_owner_went_never_reaches_the_program() {
     let files = socket_dir();
     let asks = files.path().join("asks");
-    let made = Command::new("mkfifo")
+    let made = Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(&asks)
         .fork_status()
         .expect("mkfifo");
@@ -332,9 +332,9 @@ fn the_next_owners_first_input_never_carries_the_last_owners() {
 
 /// A FIFO `name` in `dir`, open here to read and write, so neither end's
 /// open waits for the other.
-fn fifo_in(dir: &tempfile::TempDir, name: &str) -> (PathBuf, std::fs::File) {
+pub fn fifo_in(dir: &tempfile::TempDir, name: &str) -> (PathBuf, std::fs::File) {
     let at = dir.path().join(name);
-    let made = Command::new("mkfifo")
+    let made = Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(&at)
         .fork_status()
         .expect("mkfifo");
@@ -544,7 +544,7 @@ fn a_gone_owners_ack_opens_no_window_for_the_next_owner() {
 fn an_exit_acknowledged_as_a_detach_lets_the_lease_go_ends_the_jar() {
     let files = socket_dir();
     let asks = files.path().join("asks");
-    let made = Command::new("mkfifo")
+    let made = Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(&asks)
         .fork_status()
         .expect("mkfifo");
@@ -646,7 +646,7 @@ fn an_exit_acknowledged_as_a_detach_lets_the_lease_go_ends_the_jar() {
 fn an_owner_detached_before_the_exit_is_never_sent_one_it_cant_acknowledge() {
     let files = socket_dir();
     let asks = files.path().join("asks");
-    let made = Command::new("mkfifo")
+    let made = Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(&asks)
         .fork_status()
         .expect("mkfifo");
@@ -682,7 +682,7 @@ fn an_owner_detached_before_the_exit_is_never_sent_one_it_cant_acknowledge() {
         .send(&Msg::Replay { from: 0 })
         .expect("the reader's replay");
     let pid = described(&jar, "program_pid");
-    let hung_up = Command::new("kill")
+    let hung_up = Command::new(crate::fork_lock::tool("kill"))
         .args(["-HUP", pid.as_str()])
         .fork_status()
         .expect("kill");
@@ -758,7 +758,7 @@ fn an_owner_detached_before_the_exit_is_never_sent_one_it_cant_acknowledge() {
 fn an_exit_taken_before_a_detach_lets_the_lease_go_has_its_ack_taken() {
     let files = socket_dir();
     let asks = files.path().join("asks");
-    let made = Command::new("mkfifo")
+    let made = Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(&asks)
         .fork_status()
         .expect("mkfifo");
@@ -868,7 +868,7 @@ fn an_exit_taken_before_a_detach_lets_the_lease_go_has_its_ack_taken() {
 fn an_exit_ack_unread_when_a_detach_closes_the_connection_is_taken() {
     let files = socket_dir();
     let asks = files.path().join("asks");
-    let made = Command::new("mkfifo")
+    let made = Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(&asks)
         .fork_status()
         .expect("mkfifo");
@@ -907,7 +907,7 @@ fn an_exit_ack_unread_when_a_detach_closes_the_connection_is_taken() {
     let _ = std::fs::remove_file(pause.dir.path().join("owner-leaving"));
     // Ended from outside, so no frame of the owner's reaches its reader yet.
     let pid = described(&jar, "program_pid");
-    let hung_up = Command::new("kill")
+    let hung_up = Command::new(crate::fork_lock::tool("kill"))
         .args(["-HUP", pid.as_str()])
         .fork_status()
         .expect("kill");
@@ -965,7 +965,7 @@ fn an_exit_ack_unread_when_a_detach_closes_the_connection_is_taken() {
 fn a_detached_owners_connection_is_read_no_more() {
     let files = socket_dir();
     let asks = files.path().join("asks");
-    let made = Command::new("mkfifo")
+    let made = Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(&asks)
         .fork_status()
         .expect("mkfifo");
@@ -1000,5 +1000,42 @@ fn a_detached_owners_connection_is_read_no_more() {
     assert!(
         after.is_err(),
         "the jar still reads the connection of an owner it detached"
+    );
+}
+
+/// #2090, F23: a program that asks to be detached is, though its owner takes
+/// nothing more (it shut its reading side) and so never gets the program's
+/// last words. The jar waited for them to go out for as long as that owner
+/// kept its lease, here until it fell silent. Linux only: macOS isn't known
+/// to fail a write to a client that shut only its reading side.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_detach_doesnt_wait_on_an_owner_that_takes_nothing_more() {
+    use super::last_frames::{output_until, raw_owner};
+    let files = socket_dir();
+    let (asks, mut ask) = fifo_in(&files, "asks");
+    let program = format!(
+        "exec '{}' program-events < '{}'",
+        env!("CARGO_BIN_EXE_spyc-jar"),
+        asks.display()
+    );
+    let jar = Jar::start(&["--deadline-ms", "60000"], &sh(&program));
+    let mut owner = raw_owner(&jar.socket);
+    assert!(
+        output_until(&mut owner, &mut Vec::new(), "program: attached"),
+        "premise: the program saw its owner attach"
+    );
+    owner
+        .shutdown(std::net::Shutdown::Read)
+        .expect("shut the reading side");
+    ask.write_all(b"detach\n")
+        .expect("ask the program to detach its owner");
+    eventually("the owner's lease to go", || {
+        described(&jar, "owner").starts_with("none")
+    });
+    assert_eq!(
+        described(&jar, "owner_left"),
+        "detached",
+        "why the owner's lease went"
     );
 }

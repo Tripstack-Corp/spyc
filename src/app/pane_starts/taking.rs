@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
+use super::still_there::jar_there;
 use crate::pane::earlier::Earlier;
 use crate::pane::jar;
 use crate::state::sessions::SavedTab;
@@ -14,6 +15,9 @@ pub(super) enum Taking {
     /// replaces has ended in its jar at `replacing`.
     Start {
         restoring: Option<Box<SavedTab>>,
+        /// `restoring`'s program is taken back or nothing is started
+        /// (`Record::TakingBack`).
+        back_only: bool,
         /// Set when `restoring` is a session's (`Record::Restoring`), whose
         /// quit may have ended its program: that program, as its save says.
         after_quit: Option<Earlier>,
@@ -100,6 +104,28 @@ impl Taking {
             .or_else(|| self.own().and_then(jar::OwnLink::jar_process))
     }
 
+    /// The program this start looks for: a restored tab's, as its save names
+    /// it, else what the tab named before the start replaced it, read, never
+    /// written (`earlier`, or `replaced`, what it knew of its jar).
+    pub(super) fn program(
+        &self,
+        earlier: Earlier,
+        replaced: Option<jar::JarFacts>,
+    ) -> Option<jar::JarProcess> {
+        match (self, earlier) {
+            (
+                Self::Start {
+                    restoring: Some(saved),
+                    replacing: None,
+                    ..
+                },
+                _,
+            ) => saved.jar_program,
+            (_, Earlier::Ran { program, .. }) => Some(program),
+            _ => replaced.and_then(|f| f.looks_for()),
+        }
+    }
+
     /// Whether this takes a jar back rather than start a program: a retake,
     /// or a restored tab whose saved jar is still there, or whose own is,
     /// `tab`'s in `place` (this user's when `None`), for a save taken as that
@@ -110,14 +136,7 @@ impl Taking {
                 restoring: Some(saved),
                 replacing: None,
                 ..
-            } => {
-                let own = place.map_or_else(
-                    || jar::place::this_users_socket(tab),
-                    |place| place.socket(tab),
-                );
-                jar::held(saved.jar_socket.as_deref(), saved.jar_process).is_some()
-                    || jar::caught_starting(saved, &own)
-            }
+            } => jar_there(saved, tab, place),
             Self::Start { .. } | Self::Native(..) => false,
             Self::Retake(..) => true,
         }

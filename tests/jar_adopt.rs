@@ -67,7 +67,7 @@ fn holding(tty: Option<&Path>) -> String {
             .map(|p| p.file_name().to_string_lossy().into_owned())
             .collect()
     } else {
-        std::process::Command::new("lsof")
+        std::process::Command::new(crate::fork_lock::tool("lsof"))
             .arg("-t")
             .arg(tty)
             .fork_output()
@@ -2981,6 +2981,10 @@ mod held_calls;
 mod knobs;
 #[path = "jar_adopt/moved_held.rs"]
 mod moved_held;
+#[path = "jar_adopt/older_install.rs"]
+mod older_install;
+#[path = "jar_adopt/slow_spyc_jar.rs"]
+mod slow_spyc_jar;
 #[path = "jar_adopt/starting.rs"]
 mod starting;
 #[path = "jar_adopt/window_ahead.rs"]

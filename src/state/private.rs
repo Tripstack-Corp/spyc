@@ -25,15 +25,19 @@ mod held_folder;
 mod linked;
 mod listed_times;
 mod run;
+mod said;
 mod settle;
+mod stored;
 #[cfg(test)]
 mod tests;
 pub use held_folder::{HeldFolder, MAX_READ_BACK, edit_folder, note_beside};
 pub use linked::{link_new, read_linked};
 pub use run::{held_path, jar_path, member_path, run_path};
+use said::{said_closed, say_once};
 pub use settle::settle_root;
 #[cfg(test)]
 pub use settle::{settle_root_at, settle_root_in};
+pub use stored::{open_stored, say_refused, stored_refused};
 
 #[cfg(test)]
 thread_local! {
@@ -347,32 +351,6 @@ fn mode_of(st: &rustix::fs::Stat) -> u32 {
     u32::from(st.st_mode)
 }
 
-fn said_closed(dir: &Path, was: u32) {
-    let _ = say_once(
-        dir,
-        &format!(
-            "spyc: {} was open to other users (mode {:o}); it is 0700 now",
-            dir.display(),
-            was & 0o777
-        ),
-    );
-}
-
-/// Say `line` on stderr, once a run for `path`: whether it said it now.
-fn say_once(path: &Path, line: &str) -> bool {
-    static SAID: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
-    let mut said = SAID
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if said.iter().any(|p| p == path) {
-        return false;
-    }
-    said.push(path.to_path_buf());
-    drop(said);
-    eprintln!("{line}");
-    true
-}
-
 fn not_plain(path: &Path) -> io::Error {
     refused(anyhow::anyhow!(
         "{} isn't a plain file; spyc doesn't use it",
@@ -467,9 +445,10 @@ fn exposed(st: &rustix::fs::Stat) -> Option<String> {
 /// or other could write, or with a second link (`why`, from [`exposed`]),
 /// `st` what an open of it saw: what they wrote isn't trusted, nor a handle
 /// one of them may still hold, and it is never read, nor emptied or
-/// replaced, which would lose what is the user's own in it. It is moved to
-/// `<name>.open-to-others` (`.open-to-others.2` and on when that is taken:
-/// an earlier one is never replaced), said once.
+/// replaced, which would lose what is the user's own in it. It is closed to
+/// group and other, through every name, and moved to `<name>.open-to-others`
+/// (`.open-to-others.2` and on when that is taken: an earlier one is never
+/// replaced), said once.
 ///
 /// Two spycs, or two threads, can find the same file at once: under a lock
 /// on the folder, only the file that open saw is moved, so one that another
@@ -496,6 +475,9 @@ fn set_aside(
         Ok(_) | Err(rustix::io::Errno::NOENT) => return Ok(()),
         Err(e) => return Err(e.into()),
     }
+    // Closed first: a second name made while its folder was open lets no one in.
+    let closed = Mode::from_raw_mode(st.st_mode & 0o700);
+    rustix::fs::chmodat(dir, name, closed, AtFlags::empty())?;
     let mut n = 1;
     let aside = loop {
         let mut aside = name.to_os_string();

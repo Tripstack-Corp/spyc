@@ -102,6 +102,10 @@ const JUDGES: &[(&str, Whose)] = &[
     ("src/pane/jar/shutdown.rs", Whose::Spyc),
     // A jar's owner.
     ("src/pane/jar/take.rs", Whose::Spyc),
+    // A tab's program, whose environment is read.
+    ("src/pane/launch_env.rs", Whose::Other),
+    // The maker of an SSH-agent link's temporary name, left for a later sweep.
+    ("src/pane/ssh_agent.rs", Whose::SpycAsAnyProgram),
     // The spyc that saved a session.
     ("src/state/sessions/manifest.rs", Whose::Spyc),
     // A run's log, left for a later sweep.

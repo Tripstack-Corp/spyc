@@ -19,8 +19,9 @@
 //! jar listed by a running spyc's session.
 
 use super::detach_window::{
-    LOOKED, Stopped, crashed_plain, crashed_plain_in, each_session_takes_back_its_own, hold,
-    jars_kept_unopened_by, listed, made_elsewhere, ownerless, signal, spyc_r_picks, spyc_r_row_in,
+    LOOKED, Stopped, crashed_plain, crashed_plain_in, crashed_with_a_task,
+    each_session_takes_back_its_own, hold, jars_kept_unopened_by, listed, made_elsewhere,
+    ownerless, signal, spyc_r_picks, spyc_r_row_in,
 };
 use super::*;
 
@@ -37,7 +38,7 @@ fn look_fifo(world: &World) -> PathBuf {
     let dir = pauses(world);
     std::fs::create_dir_all(&dir).unwrap();
     let fifo = dir.join(BEFORE_READS);
-    let made = std::process::Command::new("mkfifo")
+    let made = std::process::Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(&fifo)
         .fork_status()
         .unwrap();
@@ -294,7 +295,16 @@ fn newer_installed(exe: &Path) {
 /// on throughout, the one that ran, in the jar that held it.
 fn a_kept_jar_stays_kept_across_spycs_and_a_handover(take_over: bool, by: By) {
     let _turn = Turn::take();
-    let (world, name, jars) = crashed_plain();
+    stays_kept_across_spycs_and_a_handover(crashed_plain(), take_over, by);
+}
+
+/// [`a_kept_jar_stays_kept_across_spycs_and_a_handover`], for the first jar
+/// of the crashed session given.
+fn stays_kept_across_spycs_and_a_handover(
+    (world, name, jars): (World, String, Vec<PathBuf>),
+    take_over: bool,
+    by: By,
+) {
     let program = answered_pid(&jars[0], "program_pid");
     let jar = answered_pid(&jars[0], "pid");
     if take_over {
@@ -420,6 +430,14 @@ fn a_take_overs_kept_jar_stays_kept_across_spycs_and_an_upgrade() {
     a_kept_jar_stays_kept_across_spycs_and_a_handover(true, By::Upgrade);
 }
 
+/// #2339: [`a_kept_jar_stays_kept_across_spycs_and_a_handover`] for a
+/// background task's jar: the spyc that kept it has no tab to save it by.
+#[test]
+fn a_kept_task_jar_is_carried_across_a_handover() {
+    let _turn = Turn::take();
+    stays_kept_across_spycs_and_a_handover(crashed_with_a_task(), false, By::CtrlD);
+}
+
 /// The point a spyc's first autosave stands at before it writes, on its worker:
 /// a start that lands is saved at once (#2539), so held on the loop it could
 /// stop spyc before it drew what its restore says.
@@ -436,7 +454,7 @@ impl Held {
         let dir = pauses(world);
         std::fs::create_dir_all(&dir).unwrap();
         let fifo = dir.join(point);
-        let made = std::process::Command::new("mkfifo")
+        let made = std::process::Command::new(crate::fork_lock::tool("mkfifo"))
             .arg(&fifo)
             .fork_status()
             .unwrap();
@@ -1323,4 +1341,66 @@ fn a_pick_of_a_session_saved_since_names_what_ended_since_its_picker() {
         said.contains(&format!("sessionrestored;sh(inalpha),sh(inalpha){ENDED}")),
         "D's pick doesn't name the two programs whose jars its picker found there: {said}"
     );
+}
+
+/// #2339: a `spyc -r` (K) keeps a crashed session's silent jar, the first of
+/// `jars`, for a later restore, and runs on, its saves naming it. The jar
+/// answers again: a later `spyc -r` of that session (L) is that restore, and
+/// takes the jar back, its program the one that ran. K has no part of it any
+/// more: its quit ends nothing there and leaves L owning it.
+fn a_later_restore_takes_the_jar_its_running_keeper_kept(
+    (world, name, jars): (World, String, Vec<PathBuf>),
+) {
+    let program = answered_pid(&jars[0], "program_pid");
+    let stopped = Stopped::jars(&jars[..1]);
+    let (mut k, _, number) = spyc_r_row_in(&world, &name, "hd");
+    let asked = k.text().len();
+    k.type_keys(&[number]);
+    eventually(
+        "K says it kept the jar for a later restore",
+        || {
+            let said = squeezed(k.text().get(asked..).unwrap_or_default());
+            said.contains("keptsavedforalaterrestore")
+        },
+        || k.tail(),
+    );
+    drop(stopped);
+    eventually(
+        "premise: the jar answers again, with no owner, and K's session names it",
+        || {
+            ownerless(&jars[0])
+                && (world.saved().iter())
+                    .any(|m| m.pid == Some(k.pid()) && m.jars.contains(&jars[0]))
+        },
+        || format!("{:?}; {}", world.saved(), k.tail()),
+    );
+    let (l, _, number) = spyc_r_row_in(&world, &name, "he");
+    l.type_keys(&[number]);
+    eventually(
+        "the later restore takes the kept jar back",
+        || answered_owner(&jars[0]) == Some(l.pid()),
+        || format!("{:?}; {}", world.saved(), l.tail()),
+    );
+    super::panics::quit(&mut k);
+    assert_eq!(
+        (
+            answered_owner(&jars[0]),
+            answered_pid(&jars[0], "program_pid")
+        ),
+        (Some(l.pid()), program),
+        "the jar's owner and program once K has quit"
+    );
+    assert!(alive(program), "K's quit ended the program L took back");
+}
+
+#[test]
+fn a_later_restore_takes_back_a_task_its_running_keeper_kept() {
+    let _turn = Turn::take();
+    a_later_restore_takes_the_jar_its_running_keeper_kept(crashed_with_a_task());
+}
+
+#[test]
+fn a_later_restore_takes_back_a_tab_its_running_keeper_kept() {
+    let _turn = Turn::take();
+    a_later_restore_takes_the_jar_its_running_keeper_kept(crashed_plain());
 }

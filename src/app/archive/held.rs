@@ -11,24 +11,50 @@
 //! member, so that the sweep keeps what the archive doesn't have and no more.
 //! The staging tree's own list goes once every copy is moved, not before.
 //!
+//! Another program can save a member at any moment of the read, over a copy the
+//! read is about to put there. So nothing is put over a file: what is found in
+//! the tree as it is emptied, and as the extracted members take its place, is
+//! held with the rest ([`ReadBack::empty_tree`], [`ReadBack::fill`]), and all
+//! of it is compared with the archive at once. What is saved after that is found
+//! by [`Tree`], and stays there to be pending in the mount. When no mount comes,
+//! the read having failed or spyc ending, it is held too
+//! ([`ReadBack::hold_saved`]).
+//!
 //! The worker that reads and the loop share a [`ReadBack`]: whichever needs
 //! the copies held first moves them, and what the loop takes as spyc ends, the
 //! worker no longer touches.
 
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use anyhow::Context as _;
+
+use super::extracted::{Extracted, Tree, files_under};
 use super::kept::{self, NOTED, beside, file_state, note_of};
-use super::{on_disk_stats, sibling_of};
+use super::{on_disk_stats, set_aside, sibling_of};
 use crate::archive::Change;
-use crate::archive::index::{ArchiveIndex, IndexEntry};
+use crate::archive::index::{ArchiveIndex, IndexEntry, inner_of_staged};
 use crate::archive::journal::{Journal, StagedStat, StagedStats};
+use crate::archive::read::print::Origin;
 use crate::archive::write::{Sums, sum_at};
 use crate::state::private;
 
 /// What the folder of an archive's held copies is called, after its staging
 /// tree's name.
 const HELD: &str = "held";
+
+/// What the folder a re-read extracts to is called, after the staging tree's
+/// name, until it takes that one's place.
+const NEW: &str = "new";
+
+/// How often [`ReadBack::fill`] tries again when another program saves in the
+/// tree's place just before the extracted members take it.
+const FILL_TRIES: u32 = 100;
+
+/// What the name of a held copy is followed by once a later save of the same
+/// file is held too.
+const EARLIER: &str = ".earlier";
 
 /// The note beside that folder ([`Aside`]).
 const NOTE: &str = ".note";
@@ -51,6 +77,9 @@ pub struct HeldCopy {
     added: bool,
     /// The SHA-256 of what the archive has for it, where that is known.
     sum: Option<Vec<u8>>,
+    /// Whether a later save of the same file is held too.
+    #[serde(skip)]
+    pub earlier: bool,
 }
 
 /// The copies held aside, and the folder they are in.
@@ -78,15 +107,23 @@ pub struct LateEdits {
 /// the mount has its late edits back (`Runtime::archive_held`).
 #[derive(Debug)]
 pub struct ReadBack {
-    /// The written mount's staging tree.
+    /// The written mount's staging tree, and the new one's: they are at one
+    /// path.
     staging: PathBuf,
+    archive: PathBuf,
+    /// Locked before `tree` by whoever needs both.
     copies: Mutex<Copies>,
+    /// The new tree, from when it is empty until the mount has it.
+    tree: Mutex<Option<Tree>>,
 }
 
 #[derive(Debug)]
 struct Copies {
-    /// What tells a changed copy, until they are moved aside.
+    /// What tells a changed copy in the old tree, and which member a file saved
+    /// in the new one is of, until the extracted members are there.
     late: Option<Box<LateEdits>>,
+    /// Whether the changed copies were moved aside.
+    moved: bool,
     held: Option<Held>,
 }
 
@@ -94,11 +131,149 @@ impl ReadBack {
     pub fn of_write(staging: PathBuf, late: LateEdits) -> Self {
         Self {
             staging,
+            archive: late.index.archive.clone(),
             copies: Mutex::new(Copies {
                 late: Some(Box::new(late)),
+                moved: false,
                 held: None,
             }),
+            tree: Mutex::new(None),
         }
+    }
+
+    fn tree(&self) -> MutexGuard<'_, Option<Tree>> {
+        self.tree.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Take the old tree away, its changed copies held, and start the new one,
+    /// with the folders the old one had for a save to find. Returns the folder
+    /// beside it to extract the members to, for [`Self::fill`].
+    pub fn empty_tree(&self) -> PathBuf {
+        let mut copies = self.holding();
+        let Copies { late, held, .. } = &mut *copies;
+        let saved = |old: &Path| {
+            let late = late.as_deref();
+            late.map_or_else(Vec::new, |late| changed_copies(late, old))
+        };
+        let gone = self.take_tree(held, &saved);
+        *self.tree() = Some(Tree::start(self.staging.clone(), self.archive.clone()));
+        if let Some(late) = late {
+            make_folders(late, &self.staging);
+        }
+        drop(copies);
+        if let Some(gone) = gone {
+            let _ = private::remove_tree(&gone);
+        }
+        sibling_of(&self.staging, NEW).expect("a staging tree has a name")
+    }
+
+    /// The archive is read as `index`, and its members `extracted` to the folder
+    /// `fresh`: put that in the staging tree's place, what was saved there
+    /// meanwhile held first. They are listed before they are there: a file that
+    /// isn't as its line says is a save.
+    pub fn fill(
+        &self,
+        fresh: &Path,
+        index: &ArchiveIndex,
+        extracted: &Extracted,
+    ) -> anyhow::Result<()> {
+        let mut copies = self.holding();
+        let mut slot = self.tree();
+        let tree = slot.as_mut().context("spyc is ending")?;
+        let Copies { late, held, .. } = &mut *copies;
+        let saved =
+            |tree: &Tree, at: &Path| as_changes(tree.saved_in(at), late.as_deref(), Some(index));
+        let early = saved(tree, &self.staging);
+        anyhow::ensure!(
+            hold_more(held, &self.archive, &self.staging, &self.staging, early),
+            "what was saved in {} can't be moved aside",
+            self.staging.display()
+        );
+        for (rel, stat) in extracted {
+            tree.put(rel, *stat);
+        }
+        private::make_dir(fresh).with_context(|| format!("creating {}", fresh.display()))?;
+        let mut tries = 0;
+        loop {
+            if let Some(gone) = self.take_tree(held, &|at| saved(tree, at)) {
+                move_others(&gone, fresh);
+                let _ = private::remove_tree(&gone);
+            }
+            // Not over a folder that another program made there since.
+            match private::rename(fresh, &self.staging) {
+                Ok(()) => break,
+                Err(e) if tries == FILL_TRIES => {
+                    return Err(e).with_context(|| format!("filling {}", self.staging.display()));
+                }
+                Err(_) => tries += 1,
+            }
+        }
+        *late = None;
+        drop(slot);
+        drop(copies);
+        Ok(())
+    }
+
+    /// Move the staging tree out of its path, and hold the changes `saved` finds
+    /// in it then: those since it was looked at in its place. Returns where it
+    /// went, for the caller to remove.
+    fn take_tree(
+        &self,
+        held: &mut Option<Held>,
+        saved: &dyn Fn(&Path) -> Vec<HeldCopy>,
+    ) -> Option<PathBuf> {
+        let gone = set_aside(self.staging.clone())?;
+        let mut later = saved(&gone);
+        later.retain(|copy| private::look(&gone.join(&copy.rel)).is_ok());
+        if !hold_more(held, &self.archive, &self.staging, &gone, later) {
+            // The next start keeps what is there.
+            if let Some(left) = sibling_of(&self.staging, HELD) {
+                let _ = private::rename(&gone, &left);
+            }
+            return None;
+        }
+        if gone == self.staging {
+            let _ = private::remove_tree(&gone);
+            return None;
+        }
+        Some(gone)
+    }
+
+    /// spyc puts the file `rel` in the new tree, as `stat` has it.
+    pub fn put(&self, rel: &Path, stat: StagedStat) {
+        if let Some(tree) = self.tree().as_mut() {
+            tree.put(rel, stat);
+        }
+    }
+
+    /// The mount has the new tree, and its journal what was saved there.
+    pub fn end_tree(&self) {
+        let tree = self.tree().take();
+        if let Some(tree) = tree {
+            tree.unlist();
+        }
+    }
+
+    /// Hold what was saved in the new tree too, and take the tree away: no mount
+    /// will have it. Whether all of it is held.
+    pub fn hold_saved(&self) -> bool {
+        let Some(tree) = self.tree().take() else {
+            return true;
+        };
+        let mut copies = self.holding();
+        let Copies { late, held, .. } = &mut *copies;
+        let saved = |at: &Path| as_changes(tree.saved_in(at), late.as_deref(), None);
+        let there = saved(&self.staging);
+        if !hold_more(held, &self.archive, &self.staging, &self.staging, there) {
+            return false;
+        }
+        let gone = self.take_tree(held, &saved);
+        drop(copies);
+        if let Some(gone) = gone {
+            let _ = private::remove_tree(&gone);
+        }
+        tree.unlist();
+        true
     }
 
     /// The staging tree the copies were in.
@@ -113,8 +288,11 @@ impl ReadBack {
 
     fn holding(&self) -> MutexGuard<'_, Copies> {
         let mut copies = self.copies.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(late) = copies.late.take() {
-            copies.held = hold_edits(&late, &self.staging);
+        let Copies { late, moved, held } = &mut *copies;
+        if !std::mem::replace(moved, true)
+            && let Some(late) = late
+        {
+            *held = hold_edits(late, &self.staging);
         }
         copies
     }
@@ -134,32 +312,36 @@ impl ReadBack {
         self.holding().held = Some(held);
     }
 
-    /// Each held file as it is now ([`file_state`]).
+    /// Each held file, and each saved in the new tree, as it is now
+    /// ([`file_state`]).
     pub fn copy_states(&self) -> Vec<String> {
-        let copies = self.holding();
-        copies.held.as_ref().map_or_else(Vec::new, Held::states)
+        let saved = self.tree().as_ref().map_or_else(Vec::new, Tree::saved);
+        let mut states: Vec<String> = (saved.iter())
+            .filter_map(|rel| file_state(&self.staging.join(rel)))
+            .collect();
+        states.extend((self.holding().held.iter()).flat_map(Held::states));
+        states
     }
 
-    /// Put each copy whose bytes the archive now has, read again at `read` as
-    /// `index`, back in the staging tree `staging` as spyc's own, leaving the edits
-    /// the write didn't carry held. Returns each one's stat from before its
-    /// bytes were compared: a write to it since then is a change.
+    /// Put each copy whose bytes the archive now has, read again as `index`, back
+    /// in the staging tree `staging` as spyc's own, leaving the edits the write
+    /// didn't carry held. Tells `put` of each before it is there, with its stat
+    /// from before its bytes were compared: a write to it since is a change.
     pub fn put_back_carried(
         &self,
-        read: &Path,
         index: &ArchiveIndex,
         staging: &Path,
-    ) -> Vec<(String, StagedStat)> {
+        put: &mut dyn FnMut(&Path, StagedStat),
+    ) {
         let mut copies = self.holding();
         let Some(held) = copies.held.as_mut() else {
-            return Vec::new();
+            return;
         };
-        let back = return_carried(held, read, index, staging);
+        return_carried(held, index, staging, put);
         if held.copies.is_empty() {
             held.delete_copies();
             copies.held = None;
         }
-        back
     }
 }
 
@@ -229,6 +411,7 @@ fn changed_copies(late: &LateEdits, staging: &Path) -> Vec<HeldCopy> {
                 rel,
                 added: deleted,
                 sum,
+                earlier: false,
             }
         })
     });
@@ -240,6 +423,7 @@ fn changed_copies(late: &LateEdits, staging: &Path) -> Vec<HeldCopy> {
             rel: PathBuf::from(a),
             added: sum.is_none(),
             sum,
+            earlier: false,
         }
     });
     changed.chain(brought).collect()
@@ -247,11 +431,11 @@ fn changed_copies(late: &LateEdits, staging: &Path) -> Vec<HeldCopy> {
 
 fn return_carried(
     held: &mut Held,
-    read: &Path,
     index: &ArchiveIndex,
     staging: &Path,
-) -> Vec<(String, StagedStat)> {
-    let mut back = Vec::new();
+    put: &mut dyn FnMut(&Path, StagedStat),
+) {
+    let mut read = Origin::of(index);
     let root = &held.root;
     held.copies.retain(|HeldCopy { inner, rel, .. }| {
         let from = root.join(rel);
@@ -259,7 +443,7 @@ fn return_carried(
             return true;
         };
         let to = staging.join(entry.staging_rel());
-        if !carried(&from, read, entry, &to) || !move_file(&from, &to) {
+        if !carried(&from, &mut read, entry, &to) {
             return true;
         }
         if seen.is_file() {
@@ -268,11 +452,167 @@ fn return_carried(
                 mtime: seen.modified(),
                 is_dir: false,
             };
-            back.push((inner.clone(), stat));
+            put(&entry.staging_rel(), stat);
         }
-        false
+        !move_file(&from, &to)
     });
-    back
+}
+
+/// The files `saved` in a staging tree, as changes. While the archive is read
+/// another program knows a member by its path in the old tree, which `late` has,
+/// whatever the write named it. Any other file is of the member at its path, and
+/// left out when `index`, the archive read again, has none there.
+fn as_changes(
+    saved: Vec<PathBuf>,
+    late: Option<&LateEdits>,
+    index: Option<&ArchiveIndex>,
+) -> Vec<HeldCopy> {
+    let mut old = late.map_or_else(HashMap::new, |late| old_members(late, &saved));
+    let change = |rel: PathBuf| {
+        let by_place = || inner_of_staged(&rel).display().to_string();
+        let known = old.remove(&rel);
+        let other = known.is_none();
+        let inner = known.unwrap_or_else(by_place);
+        let entry = index.map(|index| index.get(&inner));
+        if other && entry.is_some_and(|e| e.is_none_or(|e| e.staging_rel() != rel)) {
+            return None;
+        }
+        Some(HeldCopy {
+            added: entry.is_some_and(|e| e.is_none()),
+            sum: late.and_then(|late| late.sums.get(&inner).cloned()),
+            inner,
+            rel,
+            earlier: false,
+        })
+    };
+    saved.into_iter().filter_map(change).collect()
+}
+
+/// The member each of `saved` was a copy of in the old tree, by the name it has
+/// now.
+fn old_members(late: &LateEdits, saved: &[PathBuf]) -> HashMap<PathBuf, String> {
+    if saved.is_empty() {
+        return HashMap::new();
+    }
+    let there: HashSet<&PathBuf> = saved.iter().collect();
+    let members = late.index.entries.iter();
+    let members = members.map(|e| (e.staging_rel(), e.inner.as_str()));
+    let brought = late.journal.additions().map(|a| (PathBuf::from(a), a));
+    members
+        .chain(brought)
+        .filter(|(rel, _)| there.contains(rel))
+        .map(|(rel, inner)| (rel, late.journal.effective(inner)))
+        .collect()
+}
+
+/// Make the folders in `staging` that the old tree had its files in.
+fn make_folders(late: &LateEdits, staging: &Path) {
+    let extracted = late.recorded.keys().filter_map(|m| late.index.get(m));
+    let extracted = extracted.map(IndexEntry::staging_rel);
+    let brought = late.journal.additions().map(PathBuf::from);
+    let mut folders: BTreeSet<PathBuf> = (extracted.chain(brought))
+        .filter_map(|rel| rel.parent().map(Path::to_path_buf))
+        .collect();
+    folders.insert(PathBuf::new());
+    for folder in folders {
+        let _ = private::make_dir(&staging.join(folder));
+    }
+}
+
+/// Move the files still in `gone` to the same place in `fresh`, where nothing is
+/// there: they are of no member, as one an editor keeps beside its file is.
+fn move_others(gone: &Path, fresh: &Path) {
+    for rel in files_under(gone) {
+        let to = fresh.join(&rel);
+        if private::look(&to).is_err() {
+            move_file(&gone.join(&rel), &to);
+        }
+    }
+}
+
+/// Hold the copies `later`, in the folder `from`, with those `held` before of
+/// the same `archive`, extracted to `staging`. One held before of the same file
+/// is the earlier save: it gives its name to the later one. Of more than two
+/// the first and the last stay, as of saves over one file. Whether every one
+/// was moved.
+fn hold_more(
+    held: &mut Option<Held>,
+    archive: &Path,
+    staging: &Path,
+    from: &Path,
+    later: Vec<HeldCopy>,
+) -> bool {
+    if later.is_empty() {
+        return true;
+    }
+    let (root, mut copies) = match held.take() {
+        Some(Held { root, copies }) => (root, copies),
+        None => match sibling_of(staging, HELD) {
+            Some(root) => (root, Vec::new()),
+            None => return false,
+        },
+    };
+    let over: HashSet<PathBuf> = later.iter().map(|copy| copy.rel.clone()).collect();
+    let first: HashSet<PathBuf> = (copies.iter().filter(|copy| copy.earlier))
+        .map(|copy| copy.rel.clone())
+        .collect();
+    let mut earlier = Vec::new();
+    copies.retain_mut(|copy| {
+        if !over.contains(&copy.rel) {
+            return true;
+        }
+        let aside = beside(&copy.rel, EARLIER);
+        if first.contains(&aside) {
+            return false;
+        }
+        copy.earlier = true;
+        earlier.push((std::mem::replace(&mut copy.rel, aside.clone()), aside));
+        true
+    });
+    // The later saves first, for [`App::restore_late_edits`].
+    let aside = Aside {
+        archive: archive.to_path_buf(),
+        copies: later.into_iter().chain(copies).collect(),
+    };
+    // Before the copies move, as in [`move_aside`].
+    if let Ok(note) = serde_json::to_vec(&aside) {
+        let _ = private::write(&beside(&root, NOTE), &note);
+    }
+    for (rel, aside) in earlier {
+        move_file(&root.join(rel), &root.join(aside));
+    }
+    let mut all = true;
+    for rel in &over {
+        let at = from.join(rel);
+        // One its program took away again is no save.
+        all &= move_file(&at, &root.join(rel)) || private::look(&at).is_err();
+    }
+    let there = |copy: &HeldCopy| private::look(&root.join(&copy.rel)).is_ok();
+    let copies = aside.copies.into_iter().filter(there).collect();
+    *held = Some(Held { root, copies });
+    all
+}
+
+/// Keep what was saved in the staging tree `root` of a spyc that has gone, as
+/// it read the archive again: its list of the files it had put there is at
+/// `list`. The tree and the list go, unless a save can't be moved: the next
+/// start tries again.
+pub fn keep_saved(root: &Path, list: &Path) {
+    let tree = Tree::left(root.to_path_buf(), list);
+    let at = beside(root, &format!(".{HELD}-saved"));
+    let mut held = Some(Held {
+        root: at.clone(),
+        copies: Vec::new(),
+    });
+    let saved = as_changes(tree.saved(), None, None);
+    let all = hold_more(&mut held, &tree.archive, root, root, saved);
+    // What can't be kept now is held for the next start.
+    let _ = keep_aside(&at);
+    if !all {
+        return;
+    }
+    let _ = private::remove_tree(root);
+    let _ = private::remove(list);
 }
 
 /// Whether `name` is of the held copies of an archive, or of their note.
@@ -348,29 +688,20 @@ fn not_carried(root: &Path, copies: Vec<HeldCopy>) -> Vec<Change> {
 
 /// Every file under `root`, for copies whose note couldn't be written.
 fn all_under(root: &Path) -> Vec<HeldCopy> {
-    let (mut found, mut dirs) = (Vec::new(), vec![root.to_path_buf()]);
-    while let Some(dir) = dirs.pop() {
-        for entry in private::list(&dir).unwrap_or_default() {
-            if entry.is_dir() {
-                dirs.push(entry.path);
-            } else if let Ok(rel) = entry.path.strip_prefix(root) {
-                found.push(HeldCopy {
-                    inner: rel.display().to_string(),
-                    rel: rel.to_path_buf(),
-                    added: false,
-                    sum: None,
-                });
-            }
-        }
-    }
-    found.sort_by(|a, b| a.rel.cmp(&b.rel));
-    found
+    let copy = |rel: PathBuf| HeldCopy {
+        inner: rel.display().to_string(),
+        rel,
+        added: false,
+        sum: None,
+        earlier: false,
+    };
+    files_under(root).into_iter().map(copy).collect()
 }
 
-/// Whether the archive at `read` has the bytes of the copy `from` as
+/// Whether the archive `read` has the bytes of the copy `from` as
 /// `entry`: a compressed tar's were just extracted to `to`, and another
 /// archive's are read from it, no more of them than the copy has.
-fn carried(from: &Path, read: &Path, entry: &IndexEntry, to: &Path) -> bool {
+fn carried(from: &Path, read: &mut Origin, entry: &IndexEntry, to: &Path) -> bool {
     use crate::state::private::{look, open_member, read_link};
     if let Ok(target) = read_link(from) {
         return entry.link_target.as_deref().map(Path::new) == Some(target.as_path());

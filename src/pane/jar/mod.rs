@@ -46,6 +46,7 @@ mod closing;
 mod confirmed;
 mod described;
 mod end_held;
+mod end_left;
 mod ending;
 mod exit_watch;
 mod facts;
@@ -146,14 +147,16 @@ pub use end_held::AS_IT_GOES;
 #[cfg(test)]
 pub use end_held::STOPS_ONCE_TOLD;
 pub use end_held::{GoneFirst, GoneUnseen, OwnLink, ToldToEnd, end_held, wait_to_go};
+pub use end_left::LeftJar;
 pub use exit_watch::ExitWatch;
 pub use facts::JarFacts;
 pub use kitty_owner::{KittyOwnerAnswer, KittyWake};
 pub use link::{EXIT_UNKNOWN, Lost};
 pub use place::Place;
 use session::LINK_WAIT;
+use snapshots::choose;
 pub use snapshots::{SnapshotSink, Snapshotter};
-pub use spec::{Spec, caught_starting, spec_for};
+pub use spec::{Spec, caught_starting, jar_of, spec_for};
 pub use take::{
     ASK_AGAIN_EVERY, ASK_AGAIN_FOR, HANDED_INSTANCE, NoJarToTake, NoToken, OtherSpyc, Owned,
     OwnedElsewhere, held_says, instance_to_hand, may_answer_later, owned, owned_elsewhere_now,
@@ -309,6 +312,8 @@ pub fn warmed(binary: PathBuf) -> PathBuf {
 pub struct Jarred {
     pub master: Box<dyn MasterPty + Send>,
     pub child: Box<dyn Child + Send + Sync>,
+    /// The start a stand-in stands in for, `None` for anything else.
+    pub start: Option<Watch>,
     /// Where the terminal's replies to the program's queries go (R15).
     pub replies: Box<dyn Write + Send>,
     /// `None` for a detached tab, whose jar answers to someone else.
@@ -798,7 +803,7 @@ fn take_back_or_look(
             take::Back::Gone => {}
         }
     }
-    if spec.retake {
+    if spec.retake || spec.only_back {
         return Err(no_jar_to_take(spec));
     }
     find_ended(spec, earlier)?;
@@ -851,23 +856,6 @@ fn reap(mut jar: spyc_jar::spawn::Child, socket: PathBuf) -> Option<JarProcess> 
     process
 }
 
-/// R17b and R12c: the snapshot an adoption starts from. The newest this
-/// build can use, binary before portable at one offset; one older than the
-/// jar's oldest byte too, since past a gap it's still where the program's
-/// modes and history come back from.
-fn choose(fetched: &[Snapshot], head: u64, decodes: impl Fn(&[u8]) -> bool) -> Option<&Snapshot> {
-    use spyc_jar::proto::{SNAPSHOT_BINARY, SNAPSHOT_VT};
-    fetched
-        .iter()
-        .filter(|s| s.offset <= head)
-        .filter(|s| match s.format {
-            SNAPSHOT_BINARY => decodes(&s.blob),
-            SNAPSHOT_VT => true,
-            _ => false,
-        })
-        .max_by_key(|s| (s.offset, s.format == SNAPSHOT_BINARY))
-}
-
 /// Where a connection's stream begins, and what the pane already holds.
 struct Resume {
     pid: u32,
@@ -907,14 +895,18 @@ fn answer(
             }
         }
     };
-    while socket.symlink_metadata().is_err() {
-        if let Some(status) = jar.try_wait().context("wait for spyc-jar")? {
-            return Err(jar_ended(status));
-        }
+    loop {
+        // Before the jar is asked, too: it runs nothing until it is.
         anyhow::ensure!(
             watch.is_none_or(Watch::wanted),
             "the tab closed while its jar started"
         );
+        if socket.symlink_metadata().is_ok() {
+            break;
+        }
+        if let Some(status) = jar.try_wait().context("wait for spyc-jar")? {
+            return Err(jar_ended(status));
+        }
         tell();
         std::thread::sleep(ANSWER_TRY);
     }
@@ -1023,6 +1015,7 @@ fn connect(
             })),
         }),
         child: Box::new(JarChild(Arc::clone(&link))),
+        start: None,
         replies: Box::new(JarReplies(Arc::clone(&link))),
         signals: Some(Signals(Arc::clone(&link))),
         snapshots: Some(SnapshotSink(link)),

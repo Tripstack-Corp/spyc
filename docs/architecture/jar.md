@@ -170,7 +170,9 @@ program's last bytes. One gave up on a PTY that couldn't drain, because the
 pump stops reading while a live owner is a window behind. The other took the
 log's head while the pump had read the last bytes and not yet logged them. A
 reset cut short leaves the user's terminal in spyc's modes, and nothing
-reports it.
+reports it. An owner that takes nothing more, its connection still open, can't
+be sent those words, so it is detached once its writer has stopped (#2090); one
+that has closed is left for its reader to end, at the end of what it sent.
 
 ## A jar's token arrives on its standard input
 
@@ -260,7 +262,9 @@ bytes is over the limit"). The reader thread waited an hour, so this never
 showed until the repaint after a gap waited 100 ms. A socket also takes no
 zero timeout, and macOS refuses a new one on a socket its peer has closed, so
 the longer timeout is best effort: the rest of the frame is already buffered
-or never coming.
+or never coming. Only a client that lets go of the connection when a frame is
+cut short bounds its rest too (`Client::rest_by`): the end of a program still
+being taken back, which a quit waits for (`jar/end_left.rs`).
 
 ## A pane in a jar
 
@@ -426,7 +430,8 @@ or never coming.
   ahead of the close is still taken (#2082). When the lease goes, the
   program is handed what it takes at once of the input that owner sent, and
   what it isn't taking goes with the owner, the chunk the input's writer
-  holds included (`Shared::drop_input`). Both happen under the state's
+  holds included (`Shared::drop_input`), but for the end of a bracketed
+  paste the program is left in, which the jar writes itself (#1843). Both happen under the state's
   lock, in the step the lease goes in, so the next owner finds the queue
   empty (#2458); and each message only an owner may send looks at the lease
   again under the lock it acts under, so one the jar read before the lease
@@ -470,10 +475,29 @@ or never coming.
   other through it. spyc starts a jar itself with `posix_spawn` and
   `POSIX_SPAWN_CLOEXEC_DEFAULT` on macOS (`spyc_jar::spawn`), which hands
   it nothing else of spyc's; on Linux, with std's `Command`, its sockets
-  close-on-exec from the first. Known gaps: an upgrade's first validation
+  close-on-exec from the first, and what isn't close-on-exec the jar closes
+  itself (`jar-clean-slate`). Known gaps: an upgrade's first validation
   runs its validator while the acceptor runs, and the validator, gone once
   it answers, can hold a connection taken in that moment until then.
   `a_program_never_starts_while_its_jar_takes_a_connection` holds it.
+<!-- SPYC-TRAP: jar-clean-slate -->
+- **A jar starts from a clean slate** (issue #1845). A jar outlives its
+  starter by days, so what it inherits lasts as long: a descriptor that
+  isn't close-on-exec (one the terminal or a service manager left spyc, a
+  file a Lua script holds open) kept a file system mounted or a pipe open,
+  in the jar and in its program; an ignored `SIGTERM`, as under `nohup`,
+  left a jar only `SIGKILL` ended; and a umask of 0277 made files the jar
+  couldn't open again. `clean_slate.rs` lets go of all three without
+  `unsafe`. The descriptors are closed by number, with nix's safe `close`,
+  as the first thing a fresh start does: there is one thread, nothing is
+  open but the starter's, and only those the system lists are closed, so a
+  high descriptor limit costs nothing. A new image never does it: it is
+  handed the jar's lock across the `exec`, and by number that is one more
+  descriptor it doesn't know. The umask (077) and the four ending signals
+  are set by every image, so an upgrade mends a jar whose old image didn't.
+  The program gets its starter's umask back, through `pty-child --umask`;
+  an upgrade is refused until the program has started, so the umask never
+  has to cross one.
 <!-- SPYC-TRAP: new-owner-caught-up -->
 - **A client that asks for output from the newest byte says it is caught up**
   (issue #2521). While an owner is connected, a jar reads its program's
@@ -570,9 +594,14 @@ or never coming.
   have no timeout, every change they wait for wakes them (the B9 rule, SPYC-TRAP
   `jar-wake-takes-the-lock`). The waiter blocks in `waitid` without
   reaping, counted as parked meanwhile, and reaps only when no upgrade
-  runs. What keeps a timeout is a deadline it can name: an owner's lease, a
-  lookup's question, the reaper's linger, and the acceptor's look at
-  its socket's path, once a minute (a cleaner of `$TMPDIR` works in days,
+  runs. macOS's `waitid`, asked for an end alone, answers at once for a
+  program that has only stopped, as `^z` stops a tab's: the waiter asked
+  again at once, and the jar used most of a core until the program went on.
+  Every such wait, spyc's own among them, now asks `child_end.rs`, which
+  takes no stop for an end and looks again each 100 ms while the system
+  answers for one. What keeps a timeout is a deadline it can name: an
+  owner's lease, a lookup's question, the reaper's linger, and the
+  acceptor's look at its socket's path, once a minute (a cleaner of `$TMPDIR` works in days,
   and the check keeps the jar's files fresh for it, SPYC-TRAP
   `jar-files-stay-fresh`, and in 2 s while it can't put them back, SPYC-TRAP
   `jar-address-back-soon`; a debug build's `SPYC_JAR_SOCKET_CHECK_MS`
@@ -583,9 +612,12 @@ or never coming.
   `src/pane/jar/store.rs`): `<state>/jar-bin/<version>-<hash>/spyc-jar`,
   `<hash>` the first 12 hex digits of its SHA-256, copied
   whole from the `spyc-jar` beside spyc on a worker at start and run once as
-  `spyc-jar build-info` to check it is this build's, given a minute: macOS
-  scans a new executable's first run behind every other new one, which under
-  load takes seconds, and a slow answer is not a broken install. Never the
+  `spyc-jar build-info` to check it is this build's, with no clock on the
+  answer (#1926): macOS scans a new executable's first run behind every other
+  new one, which under load takes seconds, and a slow answer is not a broken
+  install. The loop says once, after a minute, that starts wait for it, a
+  second `^d` stops a `^d` that waits on it, and a quit or an `:upgrade` in
+  place ends it (`store::give_up`). Never the
   binary beside spyc, which an install may replace while spyc runs, and which
   a jar would otherwise run by name. A store that can't hold a copy that runs (a
   `noexec` state directory) leaves jars to start beside spyc, when that one

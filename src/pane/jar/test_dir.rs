@@ -6,6 +6,8 @@
 
 use std::path::{Path, PathBuf};
 
+pub use spyc_jar::dead_socket::dead_socket;
+
 /// A jar's process that runs no more: its pid is another process's now,
 /// this test's.
 pub fn gone_jar() -> crate::state::sessions::JarProcess {
@@ -14,34 +16,6 @@ pub fn gone_jar() -> crate::state::sessions::JarProcess {
         started: 1,
         exact: crate::proc_group::Exact::NONE,
     }
-}
-
-/// A socket bound at `path` that never listens: what a killed jar leaves,
-/// refusing every connection. A listener bound and closed instead can
-/// still answer for a moment, held by a child another test's thread forked
-/// meanwhile until that child execs.
-pub fn dead_socket(path: &Path) {
-    use rustix::net::{AddressFamily, SocketAddrUnix, SocketType};
-    // Close-on-exec, so a child started meanwhile doesn't keep the socket:
-    // at once on Linux, straight after elsewhere, where rustix has no flag.
-    #[cfg(target_os = "linux")]
-    let socket = rustix::net::socket_with(
-        AddressFamily::UNIX,
-        SocketType::STREAM,
-        rustix::net::SocketFlags::CLOEXEC,
-        None,
-    )
-    .expect("a socket");
-    #[cfg(not(target_os = "linux"))]
-    let socket = {
-        let socket =
-            rustix::net::socket(AddressFamily::UNIX, SocketType::STREAM, None).expect("a socket");
-        rustix::io::fcntl_setfd(&socket, rustix::io::FdFlags::CLOEXEC)
-            .expect("the socket closed on exec");
-        socket
-    };
-    let at = SocketAddrUnix::new(path).expect("a socket's path");
-    rustix::net::bind(&socket, &at).expect("a socket bound at its path");
 }
 
 /// The `spyc-jar` this build made, in the profile's directory, which holds
@@ -264,6 +238,7 @@ mod tests {
                 adopt: None,
                 adopt_process: None,
                 retake: false,
+                only_back: false,
                 after_quit: None,
                 replay_from: None,
                 exit_linger: None,
@@ -309,9 +284,54 @@ pub fn jar_stand_in(path: &Path, env: &str) -> PathBuf {
     path.to_path_buf()
 }
 
+/// This test binary as a program and its arguments, which runs until its input
+/// ends. macOS hides the environment of its own programs (`sh`, `cat`), so a
+/// test of what a program's environment says runs this one.
+pub fn waits_for_its_input() -> Vec<String> {
+    let exe = std::env::current_exe().expect("the test binary's path");
+    let mut words = vec![exe.to_str().expect("a path in UTF-8").to_owned()];
+    words.extend(
+        [
+            "--exact",
+            "pane::jar::test_dir::checks::waits_until_its_input_ends",
+            "--ignored",
+            "--nocapture",
+            "--test-threads=1",
+        ]
+        .map(String::from),
+    );
+    words
+}
+
 #[cfg(test)]
 mod checks {
     use std::os::unix::fs::PermissionsExt;
+
+    /// The tests' dead socket refuses while something holds its descriptor,
+    /// as a child another test forked does, and once nothing does (#1959).
+    #[test]
+    fn a_dead_socket_refuses_whoever_holds_it() {
+        let dir = super::TestDir::new("ds");
+        let path = dir.path().join("d.sock");
+        let connected = || {
+            let answer = std::os::unix::net::UnixStream::connect(&path);
+            answer.map(drop).map_err(|e| e.kind())
+        };
+        let held = spyc_jar::dead_socket::bound(&path);
+        assert_eq!(connected(), Err(std::io::ErrorKind::ConnectionRefused));
+        drop(held);
+        assert_eq!(connected(), Err(std::io::ErrorKind::ConnectionRefused));
+    }
+
+    /// The program of [`super::waits_for_its_input`].
+    #[test]
+    #[ignore = "run in a process of its own, as a program another test starts"]
+    fn waits_until_its_input_ends() {
+        // Not in a run of every ignored test, where the input may be a terminal.
+        if std::env::args().any(|arg| arg == "--exact") {
+            let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+        }
+    }
 
     /// A `spyc-jar` left by another build is refused, saying how to build
     /// this one's: the jar tests would otherwise drive an old jar and fail for

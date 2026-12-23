@@ -22,7 +22,7 @@ fn place_in(dir: &Path) -> Place {
 /// A socket at `path` whose jar is gone: its file left behind, its lock
 /// free.
 fn stale_socket(path: &Path) {
-    drop(std::os::unix::net::UnixListener::bind(path).unwrap());
+    super::super::test_dir::dead_socket(path);
     std::fs::write(spyc_jar::lock::path(path), b"").unwrap();
     assert_eq!(socket_state(path), SocketState::Stale, "premise");
 }
@@ -1271,6 +1271,7 @@ fn jarred(place: &Place, cwd: &Path) -> crate::pane::pty_host::PtyHost {
             adopt: None,
             adopt_process: None,
             retake: false,
+            only_back: false,
             after_quit: None,
             replay_from: None,
             exit_linger: None,
@@ -1345,6 +1346,7 @@ fn a_retake_under_a_directory_open_to_others_is_detached_at_once() {
         adopt: Some(socket.clone()),
         adopt_process: None,
         retake: true,
+        only_back: false,
         after_quit: None,
         replay_from: None,
         exit_linger: None,
@@ -1477,7 +1479,7 @@ fn spycs_sources(root: &Path) -> Vec<String> {
 }
 
 /// SPYC-TRAP `jar-asked-on-disk-first`: an owner's hello starts a held jar's
-/// program, so only `place`'s two owner connections, which first clear the
+/// program, so only `place`'s three owner connections, which first clear the
 /// start's mark, name the owner's role. A new road that asks a jar for its
 /// program is one of these callers. Fails closed on the roads there are.
 #[test]
@@ -1494,14 +1496,15 @@ fn every_owners_hello_clears_the_start_mark_first() {
         }
     }
     assert_eq!(
-        named, [PLACE; 2],
+        named, [PLACE; 3],
         "an owner's hello around the start's mark"
     );
     roads.sort();
     assert_eq!(
         roads,
-        ["end_held", "mod", "orphans", "take"].map(|f| format!("src/pane/jar/{f}.rs")),
-        "the roads to a jar's program: a start, a take-back, a restart's end, a discard"
+        ["end_held", "end_left", "mod", "orphans", "take"].map(|f| format!("src/pane/jar/{f}.rs")),
+        "the roads to a jar's program: a start, a take-back, a restart's end, the end of what a \
+         start gone was to take back, a discard"
     );
 }
 

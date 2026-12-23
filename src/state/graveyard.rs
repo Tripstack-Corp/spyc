@@ -45,6 +45,9 @@ use serde::{Deserialize, Serialize};
 /// a stray `R` on a build dir doesn't hide there for weeks.
 pub const GRAVEYARD_CAP_BYTES: u64 = 500 * 1024 * 1024;
 
+/// The tarball an entry is written into, zstd-compressed.
+type Archive = tar::Builder<zstd::stream::write::AutoFinishEncoder<'static, std::fs::File>>;
+
 /// What the entry held. Files and dirs share the same on-disk
 /// shape (a tarball with one or many entries); the kind drives the
 /// human-facing label (e.g. "file foo.txt" vs "dir src/ (12 files)").
@@ -127,19 +130,14 @@ impl Graveyard {
 
     /// Like `write_entry` but with caller-supplied display name (the
     /// basename inside the tarball) and `orig_path` (the metadata
-    /// field). Used by `inventory::move_to_graveyard` so the
-    /// graveyard's recorded "original path" is the user's source —
-    /// not the inventory cache pair we happen to be reading from
-    /// right now.
+    /// field). Used by `worktree_clean` so the graveyard's recorded
+    /// "original path" is the user's source, not the staging copy it
+    /// happens to read from.
     pub fn write_entry_as(
         src: &Path,
         display_name: &str,
         orig_path: PathBuf,
     ) -> std::io::Result<Entry> {
-        let dir = graveyard_dir()
-            .ok_or_else(|| std::io::Error::other("no $HOME / $XDG_STATE_HOME for graveyard"))?;
-        crate::state::private::make_dir(&dir)?;
-
         let md = std::fs::symlink_metadata(src)?;
         let kind = if md.file_type().is_symlink() {
             EntryKind::Symlink
@@ -148,6 +146,61 @@ impl Graveyard {
         } else {
             EntryKind::File
         };
+        // Single root inside the archive — the display name. On
+        // restore we untar into a destination dir and that name
+        // appears there (file or dir). For dirs we MUST use
+        // `append_dir_all` — `append_path_with_name` only writes
+        // the dir entry itself, not the contents.
+        let append = |builder: &mut Archive| match kind {
+            EntryKind::Dir => builder.append_dir_all(display_name, src),
+            EntryKind::File | EntryKind::Symlink => {
+                builder.append_path_with_name(src, display_name)
+            }
+        };
+        let sizes = || match kind {
+            EntryKind::File | EntryKind::Symlink => (1, md.len()),
+            EntryKind::Dir => walk_size(src),
+        };
+        Self::archive(kind, display_name, orig_path, append, sizes)
+    }
+
+    /// [`Self::write_entry_as`] for the file `file` has open, as it is now:
+    /// an inventory item's stored copy, opened and checked by
+    /// `state::private`, so nothing swapped in at its path since is read.
+    /// It is archived with `mode`, the item's file's: the stored copy is
+    /// closed to its owner, so its own mode isn't the one a restore gives
+    /// back.
+    pub fn write_file_entry_as(
+        file: &mut std::fs::File,
+        display_name: &str,
+        orig_path: PathBuf,
+        mode: u32,
+    ) -> std::io::Result<Entry> {
+        let md = file.metadata()?;
+        let len = md.len();
+        let append = |builder: &mut Archive| {
+            let mut header = tar::Header::new_gnu();
+            header.set_metadata_in_mode(&md, tar::HeaderMode::Complete);
+            header.set_mode(mode & 0o7777);
+            builder.append_data(&mut header, display_name, file)
+        };
+        Self::archive(EntryKind::File, display_name, orig_path, append, || {
+            (1, len)
+        })
+    }
+
+    /// A new entry: `append` puts its one root, named `display_name`, in
+    /// the tarball, and `sizes` counts its files and bytes after.
+    fn archive(
+        kind: EntryKind,
+        display_name: &str,
+        orig_path: PathBuf,
+        append: impl FnOnce(&mut Archive) -> std::io::Result<()>,
+        sizes: impl FnOnce() -> (u64, u64),
+    ) -> std::io::Result<Entry> {
+        let dir = graveyard_dir()
+            .ok_or_else(|| std::io::Error::other("no $HOME / $XDG_STATE_HOME for graveyard"))?;
+        crate::state::private::make_dir(&dir)?;
 
         let id = uuid::Uuid::now_v7().to_string();
         let tar_path = dir.join(format!("{id}.tar.zst"));
@@ -163,18 +216,7 @@ impl Graveyard {
         // restore is best-effort and silently no-ops without root.
         builder.mode(tar::HeaderMode::Complete);
         builder.follow_symlinks(false);
-
-        // Single root inside the archive — the display name. On
-        // restore we untar into a destination dir and that name
-        // appears there (file or dir). For dirs we MUST use
-        // `append_dir_all` — `append_path_with_name` only writes
-        // the dir entry itself, not the contents.
-        match kind {
-            EntryKind::Dir => builder.append_dir_all(display_name, src)?,
-            EntryKind::File | EntryKind::Symlink => {
-                builder.append_path_with_name(src, display_name)?;
-            }
-        }
+        append(&mut builder)?;
         // Drop the builder to flush; the auto-finishing zstd writer
         // closes its frame.
         let zstd_writer = builder.into_inner()?;
@@ -183,10 +225,7 @@ impl Graveyard {
         // Walk to count files + sum uncompressed bytes. Done
         // separately from the tar pass so failures during the walk
         // (permissions, races) don't leave a half-written archive.
-        let (file_count, uncompressed_size) = match kind {
-            EntryKind::File | EntryKind::Symlink => (1, md.len()),
-            EntryKind::Dir => walk_size(src),
-        };
+        let (file_count, uncompressed_size) = sizes();
         let compressed_size = crate::state::private::look(&tar_path).map_or(0, |f| f.len());
 
         let entry = Entry {
@@ -216,7 +255,7 @@ impl Graveyard {
         let dir = graveyard_dir()
             .ok_or_else(|| std::io::Error::other("no $HOME / $XDG_STATE_HOME for graveyard"))?;
         let tar_path = dir.join(format!("{}.tar.zst", entry.id));
-        let tar_file = crate::state::private::open_read(&tar_path)?;
+        let (tar_file, _) = crate::state::private::open_stored(&tar_path)?;
         let zstd_reader = zstd::stream::read::Decoder::new(tar_file)?;
         let mut archive = tar::Archive::new(zstd_reader);
         archive.set_preserve_permissions(true);
@@ -398,6 +437,11 @@ fn read_entries(dir: &Path) -> Vec<Entry> {
         .filter_map(|e| {
             let text = crate::state::private::read_to_string(&e.path).ok()?;
             let entry: Entry = serde_json::from_str(&text).ok()?;
+            // Only an entry whose `id` is its file's stem, one name in this
+            // listing, so every path built from it stays in `dir`.
+            if e.path.file_stem()? != entry.id.as_str() {
+                return None;
+            }
             // Drop entries whose tarball is missing — orphaned by a
             // mid-write crash or a manual rm. The next health check
             // will clean these up; here we just don't surface them.
@@ -578,6 +622,85 @@ mod tests {
             std::fs::rename(&moved, &tar).unwrap();
             Graveyard::restore(&entry, dest.path())
                 .expect("premise: this user's own tarball restores");
+        });
+    }
+
+    /// A tarball 2.4.0 made at umask 002 is `0664`: it restores after the
+    /// upgrade, and is closed to its owner's bits.
+    #[test]
+    fn a_tarball_2_4_0_left_open_restores_and_is_closed() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = fresh_root();
+        crate::state::with_state_root(root.path(), || {
+            let work = tempdir().unwrap();
+            let src = work.path().join("a.txt");
+            crate::fork_lock::write_file(&src, "alpha").unwrap();
+            let entry = Graveyard::write_entry(&src).unwrap();
+            let tar = graveyard_dir()
+                .unwrap()
+                .join(format!("{}.tar.zst", entry.id));
+            std::fs::set_permissions(&tar, std::fs::Permissions::from_mode(0o664)).unwrap();
+            let dest = tempdir().unwrap();
+            Graveyard::restore(&entry, dest.path()).expect("a 0664 tarball restores");
+            assert_eq!(
+                std::fs::read_to_string(dest.path().join("a.txt")).unwrap(),
+                "alpha"
+            );
+            let mode = std::fs::metadata(&tar).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "the tarball wasn't closed");
+        });
+    }
+
+    /// An entry whose `id` isn't its file's name lists nothing and reaches
+    /// nothing outside the graveyard: deleting what loads leaves a pair
+    /// it names elsewhere, and another entry's pair, as they are.
+    #[test]
+    fn an_entry_whose_id_isnt_its_files_name_reaches_nothing_outside() {
+        let root = fresh_root();
+        let outside = tempdir().unwrap();
+        crate::state::with_state_root(root.path(), || {
+            let work = tempdir().unwrap();
+            let src = work.path().join("a.txt");
+            crate::fork_lock::write_file(&src, "alpha").unwrap();
+            let real = Graveyard::write_entry(&src).unwrap();
+            let dir = graveyard_dir().unwrap();
+            let elsewhere = root.path().join("elsewhere");
+            std::fs::create_dir(&elsewhere).unwrap();
+            for (at, stem) in [(outside.path(), "x"), (elsewhere.as_path(), "y")] {
+                crate::fork_lock::write_file(at.join(format!("{stem}.json")), "{}").unwrap();
+                crate::fork_lock::write_file(at.join(format!("{stem}.tar.zst")), "tar").unwrap();
+            }
+            let far = outside.path().join("x");
+            for (stem, id) in [
+                ("far", far.to_str().unwrap()),
+                ("up", "../elsewhere/y"),
+                ("twin", real.id.as_str()),
+            ] {
+                let planted = Entry {
+                    id: id.to_string(),
+                    ..real.clone()
+                };
+                crate::state::private::write(
+                    &dir.join(format!("{stem}.json")),
+                    serde_json::to_string(&planted).unwrap().as_bytes(),
+                )
+                .unwrap();
+                crate::state::private::write(&dir.join(format!("{stem}.tar.zst")), b"tar").unwrap();
+            }
+            let loaded = Graveyard::load();
+            for entry in loaded.entries.iter().filter(|e| e.id != real.id) {
+                Graveyard::delete_entry(entry);
+            }
+            for (at, stem) in [(outside.path(), "x"), (elsewhere.as_path(), "y")] {
+                assert!(at.join(format!("{stem}.json")).exists(), "{stem}.json went");
+                assert!(
+                    at.join(format!("{stem}.tar.zst")).exists(),
+                    "{stem}.tar.zst went"
+                );
+            }
+            let ids: Vec<&str> = loaded.entries.iter().map(|e| e.id.as_str()).collect();
+            assert_eq!(ids, [real.id.as_str()], "a planted entry was listed");
+            assert!(dir.join(format!("{}.tar.zst", real.id)).exists());
         });
     }
 

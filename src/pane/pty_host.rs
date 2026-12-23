@@ -114,7 +114,8 @@ pub struct PtySpec<'a> {
     pub cwd: &'a Path,
     /// Env vars that override / extend the inherited env. Caller-
     /// supplied entries win over the defaults `PtyHost::spawn` sets
-    /// (TERM, COLUMNS, LINES, plus any caller `extra_env`).
+    /// (TERM, plus any caller `extra_env`). No size: the PTY has it, and an
+    /// environment can't follow a resize (#1849).
     pub env: &'a [(&'a str, &'a str)],
     /// The project's `:setenv` variables, under every other entry.
     pub project_env: &'a [(String, String)],
@@ -156,9 +157,10 @@ pub struct PtySpec<'a> {
     pub earlier: super::earlier::Earlier,
     /// What the tab knows of what this start starts.
     pub forget: super::earlier::Forget,
-    /// A tab's start (`Pane::launch`): the guard on a jar this start started
-    /// (`jar::start_mark::Unfinished`) stays armed in the host, for the pane
-    /// to take (`take_unfinished`) and finish once it is made (#2050).
+    /// A tab's start (`Pane::launch`) or a capture's: the guard on a jar this
+    /// start started (`jar::start_mark::Unfinished`) stays armed in the host,
+    /// for the start to take (`take_unfinished`) and finish (`finish_start`)
+    /// once its pane is made (#2050) or its host is ready to land (#2137).
     pub keep_unfinished: bool,
 }
 
@@ -186,11 +188,16 @@ pub struct PtyHost {
     jar_facts: super::jar::JarFacts,
     /// The wait for the end of a jar that runs and couldn't be reached.
     unreached_exit: Option<super::jar::ExitWatch>,
+    /// The start this host stands in for (`leave_start`).
+    start: Option<super::jar::Watch>,
     /// Whether a start in the tab's place ran (`super::earlier::Forget`).
     pub forget: super::earlier::Forget,
     /// A program taken back from its jar, until the pane takes its snapshot.
     adoption: Option<super::jar::Adoption>,
     adopted: bool,
+    /// Taken back from its jar by a start not finished yet (`finish_start`):
+    /// one that panics leaves the program there.
+    taking_back: bool,
     /// The guard on the jar this start started, while its pane is not made
     /// (`PtySpec::keep_unfinished`).
     unfinished: super::jar::start_mark::Unfinished,
@@ -259,11 +266,9 @@ impl PtyHost {
         } else {
             None
         };
-        // First, so spyc's own keys (TERM/COLUMNS/LINES/…) win on collision.
+        // First, so spyc's own keys (TERM/…) win on collision.
         let mut env = spec.project_env.to_vec();
         env.push(("TERM".into(), spec.term.into()));
-        env.push(("COLUMNS".into(), spec.cols.to_string()));
-        env.push(("LINES".into(), spec.rows.to_string()));
         env.extend(
             spec.env
                 .iter()
@@ -322,7 +327,7 @@ impl PtyHost {
         if spec.keep_unfinished {
             host.unfinished = unfinished;
         } else {
-            unfinished.finished();
+            host.finish_start(unfinished);
         }
         Ok(host)
     }
@@ -342,7 +347,9 @@ impl PtyHost {
         self.snapshots = jar.snapshots;
         self.jar_socket = jar.socket;
         self.jar_facts = jar.facts;
+        self.start = jar.start;
         self.adopted = jar.adoption.is_some();
+        self.taking_back = self.adopted;
         self.adoption = jar.adoption;
     }
 
@@ -379,9 +386,11 @@ impl PtyHost {
             jar_socket: None,
             jar_facts: super::jar::JarFacts::NONE,
             unreached_exit: None,
+            start: None,
             forget: super::earlier::Forget::default(),
             adoption: None,
             adopted: false,
+            taking_back: false,
             unfinished: super::jar::start_mark::Unfinished::NONE,
             wake,
             master,
@@ -547,8 +556,9 @@ impl PtyHost {
                 Err(e) => return digest_exit(Err(e)),
             }
         }
-        // Still alive past the grace — EOF did not mean exit. Force it so
-        // the reap (and the main loop) can't block indefinitely.
+        // EXPIRY: a program with no jar that still runs once the grace is up,
+        // its output closed, is killed with its process group: work it does
+        // past that is cut short, and it reads as ended by signal 9 (#1927).
         #[cfg(unix)]
         if let Some(pid) = self.child.process_id() {
             self.signal_group(pid, JarSignal::Kill);
@@ -740,8 +750,14 @@ impl Drop for PtyHost {
         // spyc unwinds is in a crash, not a quit: its jar is told nothing, and
         // keeps the program. The sever keeps it, not a Kill left unsent: one
         // queued before the sever goes with the connection. A panic spyc
-        // outlives, a worker's it caught, ends the program as a quit does.
-        if std::thread::panicking() && crate::terminal::a_panic_here_ends_spyc() && self.jarred() {
+        // outlives, a worker's it caught, ends the program as a quit does,
+        // but one that stopped a take-back: that program isn't the start's to
+        // end (#2134). A stand-in's start is left as it stands (#2556).
+        if std::thread::panicking()
+            && ((self.taking_back && self.jarred())
+                || (crate::terminal::a_panic_here_ends_spyc()
+                    && (self.leave_start() || self.jarred())))
+        {
             self.sever_jar();
             return;
         }
@@ -821,6 +837,7 @@ struct JarFields {
     socket: Option<std::path::PathBuf>,
     adoption: Option<super::jar::Adoption>,
     facts: super::jar::JarFacts,
+    start: Option<super::jar::Watch>,
 }
 
 /// A jarred program's stand-ins, as a host holds them.
@@ -841,6 +858,7 @@ fn jar_parts(j: super::jar::Jarred) -> anyhow::Result<(Option<JarFields>, Spawne
         socket: j.socket,
         adoption: j.adoption,
         facts,
+        start: j.start,
     };
     Ok((Some(fields), (j.master, reader, input, j.child)))
 }
@@ -1115,6 +1133,30 @@ mod tests {
         assert_eq!(host.last_size, (30, 100));
     }
 
+    /// #1849: after a resize, what a tab's program starts reads the new size
+    /// from its terminal, and no starting size from its environment.
+    #[test]
+    fn a_tabs_program_reads_the_size_after_a_resize_not_the_start() {
+        let mut host = PtyHost::spawn(PtySpec {
+            command: "read go; env | grep -E '^(COLUMNS|LINES)='; stty size",
+            ..echo_spec()
+        })
+        .expect("spawn the program");
+        host.resize(27, 160).expect("resize");
+        host.write_all(b"\n").expect("let it go on");
+        let events = host.event_rx.take().expect("the output");
+        let mut out = Vec::new();
+        while let Ok(PtyEvent::Bytes(bytes)) = events.recv() {
+            out.extend_from_slice(&bytes);
+        }
+        let out = String::from_utf8_lossy(&out);
+        assert!(out.contains("27 160"), "premise: the new size: {out:?}");
+        assert!(
+            !out.contains("COLUMNS=") && !out.contains("LINES="),
+            "a size that can't follow a resize: {out:?}"
+        );
+    }
+
     #[test]
     fn process_id_is_some_after_spawn() {
         let host = PtyHost::spawn(echo_spec()).expect("spawn echo");
@@ -1312,6 +1354,39 @@ mod panic_drop_tests {
             )),
             "spyc outlives this panic, but its jar wasn't told to kill the program: {frames:?}"
         );
+    }
+
+    /// #2134: a take-back that panics on its worker, its host made and its
+    /// pane not, leaves the program in its jar, which is told nothing. Once
+    /// the pane is made the program is the tab's, and a later panic spyc
+    /// outlives ends it as any other's.
+    #[test]
+    fn a_host_dropped_in_a_panicking_take_back_tells_its_jar_nothing() {
+        for finished in [false, true] {
+            let bystander = Bystander::start();
+            let (jar, mut host) = host_in_fake_jar(bystander.0.id());
+            host.taking_back = true;
+            if finished {
+                host.finish_start(crate::pane::jar::start_mark::Unfinished::NONE);
+            }
+            let worker = std::thread::spawn(move || {
+                let _host = host;
+                panic!("a bug in a take-back, the host held");
+            });
+            assert!(worker.join().is_err(), "premise: the worker panicked");
+            let frames = jar.rest();
+            let killed = frames.iter().any(|m| {
+                matches!(
+                    m,
+                    Msg::Signal { signal }
+                        if JarSignal::from_wire(*signal) == Some(JarSignal::Kill)
+                )
+            });
+            assert_eq!(
+                killed, finished,
+                "the jar told to kill its program, the take-back finished {finished}: {frames:?}"
+            );
+        }
     }
 
     /// A crash's sever is what keeps the program, not only that no Kill is

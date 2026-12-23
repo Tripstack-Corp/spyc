@@ -13,10 +13,10 @@ use super::panics::ran_on_unowned;
 use super::*;
 
 /// Stopped jars, continued when this drops, so the test's end can end them.
-struct Stopped(i32);
+pub struct Stopped(i32);
 
 impl Stopped {
-    fn stop(pid: i32) -> Self {
+    pub fn stop(pid: i32) -> Self {
         kill_process(Pid::from_raw(pid).unwrap(), Signal::STOP).unwrap();
         Self(pid)
     }
@@ -148,7 +148,7 @@ fn only_the_closed_one_ends(world: &World, before: &Before, closed: &Path, owner
 }
 
 /// What spyc says of a closed tab whose program it saw no end of.
-const NOT_SEEN_TO_END: &str = "closed, wasn't seen to end";
+pub const NOT_SEEN_TO_END: &str = "closed, wasn't seen to end";
 
 /// `:upgrade` in place right after a close, the closed tab's jar stopped:
 /// the kill is there for the jar to read once it runs, the session's log
@@ -204,6 +204,112 @@ fn an_upgrade_right_after_a_close_ends_the_closed_tabs_program_and_names_it() {
     );
     drop(terminal);
     no_check_fired(&world, "an upgrade right after a close");
+}
+
+/// A session whose spyc has two deaf tabs to take back, and a `spyc-jar`
+/// beside it that says nothing of its build until `go` is there (#1926): a
+/// terminal attached to it, a newer spyc installed at its path.
+pub struct Waiting {
+    pub before: Before,
+    /// The tabs' jars, in their order.
+    pub tabs: Vec<PathBuf>,
+    pub go: PathBuf,
+    pub own: i32,
+    pub terminal: Terminal,
+    log: PathBuf,
+    _first: Spyc,
+}
+
+impl Waiting {
+    pub fn on_a_slow_spyc_jar(world: &World) -> Self {
+        Self::after(world, |_| {})
+    }
+
+    /// The same, once `first` has done what it does in the first spyc.
+    pub fn after(world: &World, first: impl FnOnce(&Spyc)) -> Self {
+        let bin = world.root.join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        let installed = bin.join("spyc");
+        let jar = Path::new(env!("CARGO_BIN_EXE_spyc-jar"));
+        copy_program(env!("CARGO_BIN_EXE_spyc"), &installed).unwrap();
+        copy_program(jar, bin.join("spyc-jar")).unwrap();
+        let (mut a, before, tabs) = two_deaf_tabs(world, &installed);
+        first(&a);
+        let (asked, go) = (world.root.join("jar-asked"), world.root.join("jar-go"));
+        let slow = bin.join("spyc-jar.new");
+        write_program(&slow, test_programs::gated_jar(Some(&asked), &go, jar)).unwrap();
+        std::fs::rename(&slow, bin.join("spyc-jar")).unwrap();
+        a.type_keys(b"\x04");
+        assert!(a.exit().success(), "the ^d failed: {}", a.tail());
+        eventually(
+            "the session's spyc asks the slow spyc-jar its build",
+            || world.sessions().len() == 1 && asked.exists(),
+            || format!("{:?}", world.sessions()),
+        );
+        let socket = world.sessions().remove(0);
+        let own = answered_pid(&socket, "program_pid");
+        // A newer install: another file at the path spyc runs from.
+        let file = std::fs::File::open(&installed).unwrap();
+        file.set_modified(std::time::SystemTime::now() + Duration::from_secs(3600))
+            .unwrap();
+        let terminal = Terminal::attach(world, &socket);
+        eventually(
+            "spyc draws on the attached terminal",
+            || terminal.text().contains("alpha-files.txt"),
+            || terminal.text(),
+        );
+        let name = socket.file_stem().unwrap().to_string_lossy().into_owned();
+        Self {
+            before,
+            tabs,
+            go,
+            own,
+            terminal,
+            log: world.state().join(format!("spyc/events/{name}.log")),
+            _first: a,
+        }
+    }
+
+    /// What the session's log says.
+    pub fn noted(&self) -> String {
+        std::fs::read_to_string(&self.log).unwrap_or_default()
+    }
+
+    /// Whether the program of the `n`th tab, from 0, runs.
+    pub fn runs(&self, n: usize) -> bool {
+        alive(self.before.jars[&self.tabs[n]])
+    }
+
+    /// Whether the session's spyc has upgraded.
+    pub fn upgraded(&self) -> bool {
+        let started = format!("started, pid {}", self.own);
+        self.noted().matches(started.as_str()).count() >= 2
+    }
+}
+
+/// `:upgrade` in place, the session's spyc still waiting for a `spyc-jar`
+/// that hasn't said its build (#1926), and a tab closed meanwhile: that tab's
+/// start waits for the binary too, and the upgrade waits for neither. The
+/// upgraded spyc takes the other tab back once the binary answers.
+#[test]
+fn an_upgrade_isnt_held_by_a_closed_tab_that_waits_for_a_slow_spyc_jar() {
+    let _turn = Turn::take();
+    let world = World::new();
+    let w = Waiting::on_a_slow_spyc_jar(&world);
+    asks_to_close(1, |k| w.terminal.type_keys(k), || w.terminal.text());
+    w.terminal.type_keys(b"y\x01k:upgrade\r");
+    eventually(
+        "the upgraded spyc starts, the spyc-jar still silent",
+        || w.upgraded(),
+        || w.noted(),
+    );
+    std::fs::write(&w.go, "").unwrap();
+    let kept = &w.tabs[1];
+    wait_owned(&world, std::slice::from_ref(kept), w.own);
+    assert_eq!(program_held(kept, w.before.jars[kept]), Ok(()));
+    assert_eq!(world.starts().len(), TABS, "a program started again");
+    drop(w);
+    no_check_fired(&world, "an upgrade past a slow spyc-jar");
 }
 
 /// `^d` in a plain spyc right after a close, the closed tab's jar stopped:

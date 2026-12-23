@@ -1463,6 +1463,7 @@ mod tests {
                 adopt: None,
                 adopt_process: None,
                 retake: false,
+                only_back: false,
                 after_quit: None,
                 replay_from: None,
                 exit_linger: Some(Duration::from_secs(3600)),
@@ -1595,7 +1596,7 @@ mod tests {
             .create(&jars)
             .unwrap();
         let socket = jars.join("dead.sock");
-        drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
+        crate::pane::jar::test_dir::dead_socket(&socket);
         assert!(
             crate::pane::jar::place::trusted(&socket).is_ok(),
             "premise: the socket is one spyc would reach, in a private directory"
@@ -1683,6 +1684,7 @@ mod tests {
                 adopt: None,
                 adopt_process: None,
                 retake: false,
+                only_back: false,
                 after_quit: None,
                 replay_from: None,
                 exit_linger: None,
@@ -1996,6 +1998,7 @@ mod tests {
                     adopt: None,
                     adopt_process: None,
                     retake: false,
+                    only_back: false,
                     after_quit: None,
                     replay_from: None,
                     exit_linger: Some(Duration::from_secs(300)),
@@ -2075,7 +2078,7 @@ mod tests {
         use std::os::unix::net::UnixListener;
         let [missing, free, there] =
             ["missing", "free", "there"].map(|n| dir.join(format!("{n}.sock")));
-        drop(UnixListener::bind(&free).unwrap());
+        crate::pane::jar::test_dir::dead_socket(&free);
         std::fs::write(spyc_jar::lock::path(&free), "").unwrap();
         let listening = UnixListener::bind(&there).unwrap();
         let mut m = parse_manifest(v1()).unwrap();
@@ -2185,6 +2188,7 @@ mod tests {
                 adopt: None,
                 adopt_process: None,
                 retake: false,
+                only_back: false,
                 after_quit: None,
                 replay_from: None,
                 exit_linger: None,

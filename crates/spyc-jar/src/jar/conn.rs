@@ -68,6 +68,16 @@ pub(super) fn detach_owner(shared: &Arc<Shared>) -> std::io::Result<()> {
             if shared.lock().owner != Some(owner) {
                 return;
             }
+            // Its writer has stopped, so nothing more goes out: an owner that
+            // only takes nothing more is detached now (#2090). One that has
+            // closed is its reader's to end, at the end of what it sent
+            // (SPYC-TRAP `owner-read-to-its-end`), which ends this wait.
+            if conn.writer_done.load(Ordering::SeqCst) {
+                if !hung_up(&conn.sock) {
+                    break;
+                }
+                crate::pause::at("detach-waits-on-reader");
+            }
             thread::sleep(TICK);
         }
         owner_leaves(&shared, owner, OwnerLeft::Detached);
@@ -75,6 +85,20 @@ pub(super) fn detach_owner(shared: &Arc<Shared>) -> std::io::Result<()> {
         conn.close_once_read(&shared);
     })
     .map(drop)
+}
+
+/// Whether the peer of `sock` has closed it, looked at once: its reader is
+/// near the end of what the peer sent. A look that failed says so too, and the
+/// caller looks again.
+fn hung_up(sock: &std::os::unix::net::UnixStream) -> bool {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    // Asked to read too: macOS looks for a hangup only then.
+    let mut fds = [PollFd::new(sock, PollFlags::IN)];
+    let now = Timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    poll(&mut fds, Some(&now)).is_err() || fds[0].revents().contains(PollFlags::HUP)
 }
 
 /// Say why owner `id` leaves (`OWNER_LEFT`), before its connection closes,
@@ -251,10 +275,13 @@ fn act(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>, msg: Msg) -> Next {
         crate::pause::at("ack-decides");
         // One look under the state's lock (#1602): the owner acks, and so
         // does the connection the exit was sent to once its lease has gone;
-        // never once another owner has taken the lease.
+        // never once another owner has taken the lease. One sent before
+        // there is an exit acknowledges nothing (#2090): the exit is still
+        // sent when it comes. An owner needn't have been sent it: one that
+        // read it in a description may ack it.
         let mut st = shared.lock();
         let taken = st.owner == Some(id) || (st.owner.is_none() && st.exit_sent_to == Some(id));
-        if taken {
+        if taken && st.exit.is_some() {
             st.exit_acked = true;
         }
         drop(st);
@@ -281,7 +308,10 @@ fn act(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>, msg: Msg) -> Next {
             if let Some(to) = gap_to {
                 send(&Msg::Gap { from: asked, to });
             }
-            *conn.cursor.lock().unwrap_or_else(PoisonError::into_inner) = Some((seq, from));
+            let mut cursor = conn.cursor.lock().unwrap_or_else(PoisonError::into_inner);
+            *cursor = Some((seq, from));
+            conn.replays.fetch_add(1, Ordering::SeqCst);
+            drop(cursor);
             // The writer looks at its cursor under the state's lock (review
             // finding B9).
             shared.wake();
@@ -529,16 +559,22 @@ pub(super) fn lookup_deadline() -> Duration {
 /// its outbox, then the exit once everything before it has gone out.
 ///
 /// The cursor moves only after its bytes have gone, so a parked writer's
-/// cursor is exactly what was sent.
+/// cursor is exactly what was sent. A replay asked for meanwhile has set it
+/// anew, and stands, earlier or later (#2090).
 fn stream_log(shared: &Shared, id: u64, conn: &Conn) {
     // Short, so a stalled write sees its connection close.
     let _ = conn.sock.set_write_timeout(Some(TICK));
     loop {
-        let Some((queued, batch)) = next_batch(shared, id, conn) else {
+        let Some(Batch {
+            queued,
+            log,
+            replays,
+        }) = next_batch(shared, id, conn)
+        else {
             return;
         };
         let mut bytes = queued;
-        if let Some((frames, _)) = &batch {
+        if let Some((frames, _)) = &log {
             if frames.iter().any(|f| matches!(f, Msg::Exited { .. })) {
                 // Taken and recorded as sent (`next_batch`), not yet written.
                 crate::pause::at("exit-taken");
@@ -549,14 +585,14 @@ fn stream_log(shared: &Shared, id: u64, conn: &Conn) {
         }
         let wrote = send_all(shared, conn, &bytes);
         if wrote == Wrote::All
-            && let Some((frames, next)) = batch
+            && let Some((frames, next)) = log
         {
             if frames.iter().any(|f| matches!(f, Msg::Exited { .. })) {
                 // Written, recorded as sent before it was (`next_batch`).
                 crate::pause::at("exit-written");
             }
             let mut c = conn.cursor.lock().unwrap_or_else(PoisonError::into_inner);
-            if c.is_some_and(|(seq, _)| seq <= next.0) {
+            if conn.replays.load(Ordering::SeqCst) == replays {
                 *c = Some(next);
             }
         }
@@ -628,19 +664,19 @@ fn send_all(shared: &Shared, conn: &Conn, bytes: &[u8]) -> Wrote {
     Wrote::All
 }
 
-/// Frames for the connection's next write, and where its cursor stands after
-/// them: what waits in its outbox, then the log from its cursor. Waits until
-/// there is something, parking for an upgrade; `None` once the connection has
-/// closed.
-#[expect(
-    clippy::type_complexity,
-    reason = "the outbox's bytes, then the log's frames and the cursor after them"
-)]
-fn next_batch(
-    shared: &Shared,
-    id: u64,
-    conn: &Conn,
-) -> Option<(Vec<u8>, Option<(Vec<Msg>, (u64, u64))>)> {
+/// A connection's next write.
+struct Batch {
+    /// What waited in its outbox.
+    queued: Vec<u8>,
+    /// Then the log from its cursor, and where the cursor stands after it.
+    log: Option<(Vec<Msg>, (u64, u64))>,
+    /// `Conn::replays` as the cursor was read.
+    replays: u64,
+}
+
+/// The connection's next write. Waits until there is something, parking for
+/// an upgrade; `None` once the connection has closed.
+fn next_batch(shared: &Shared, id: u64, conn: &Conn) -> Option<Batch> {
     let mut st = shared.lock();
     loop {
         if conn.closed.load(Ordering::SeqCst) {
@@ -657,8 +693,11 @@ fn next_batch(
             continue;
         }
         let queued = conn.take_outbox();
-        let pos = *conn.cursor.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut batch = None;
+        let (pos, replays) = {
+            let cursor = conn.cursor.lock().unwrap_or_else(PoisonError::into_inner);
+            (*cursor, conn.replays.load(Ordering::SeqCst))
+        };
+        let mut log = None;
         if let Some((seq, from)) = pos {
             // A reader that fell behind the ring is told what it missed (R12a),
             // as a replay from before the ring is, and goes on from the oldest
@@ -698,11 +737,15 @@ fn next_batch(
                         st.exit_sent_to = Some(id);
                     }
                 }
-                batch = Some((frames, next));
+                log = Some((frames, next));
             }
         }
-        if !queued.is_empty() || batch.is_some() {
-            return Some((queued, batch));
+        if !queued.is_empty() || log.is_some() {
+            return Some(Batch {
+                queued,
+                log,
+                replays,
+            });
         }
         st = shared.cv.wait(st).unwrap_or_else(PoisonError::into_inner);
     }

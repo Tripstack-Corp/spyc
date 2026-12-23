@@ -24,8 +24,10 @@ pub struct Outbox {
 }
 
 /// The most a connection's outbox holds when a frame is added: past it the
-/// jar stops writing to the client, which has left this much unread.
-const OUTBOX_CAP: usize = proto::MAX_FRAME;
+/// jar stops writing to the client, which has left this much unread. Room
+/// for the largest answer to one question, every snapshot a jar keeps, and a
+/// frame's worth beside it (#1838).
+const OUTBOX_CAP: usize = crate::state::MAX_SNAPSHOT_BYTES + proto::MAX_FRAME;
 
 impl Conn {
     /// Send `msg` on this connection. A client that has let its outbox fill
@@ -116,6 +118,9 @@ impl Conn {
     /// client sees the end of what the jar sends. A connection holding the
     /// lease is read on: only its reader ends it, at the end of what the
     /// owner sent (R21). Any other is shut both ways, so its reader ends too.
+    /// An owner let go that writes on is told by its read, not its write: on
+    /// macOS a write to a connection shut both ways succeeds, its bytes
+    /// dropped, until the jar's threads have let the descriptor go (#2205).
     pub(crate) fn close(&self) {
         self.stop_writing();
         // SPYC-TRAP(owner-read-to-its-end): the jar never shuts the reading
