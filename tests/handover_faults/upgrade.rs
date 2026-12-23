@@ -226,17 +226,20 @@ fn newer_install(installed: &Path) {
 }
 
 /// Wait for the spyc `own`, upgraded in the session's jar at `socket`, to
-/// note that it started there again: whether that jar's socket and lock file
+/// note that it started again, in whichever session's log: one that gave its
+/// jar up runs as another session. Whether that jar's socket and lock file
 /// were there as it had.
 fn upgraded_there(world: &World, socket: &Path, own: i32, terminal: &Terminal) -> bool {
-    let name = socket.file_stem().unwrap().to_string_lossy().into_owned();
-    let log = world.state().join(format!("spyc/events/{name}.log"));
+    let logs = world.state().join("spyc/events");
     let started = format!("started, pid {own}");
     eventually(
-        "the upgraded spyc starts in the session's jar",
+        "the upgraded spyc starts",
         || {
-            std::fs::read_to_string(&log)
-                .is_ok_and(|text| text.matches(started.as_str()).count() >= 2)
+            let noted = std::fs::read_dir(&logs)
+                .unwrap()
+                .filter_map(|log| std::fs::read_to_string(log.ok()?.path()).ok())
+                .map(|text| text.matches(started.as_str()).count());
+            noted.sum::<usize>() >= 2
         },
         || terminal.text(),
     );
