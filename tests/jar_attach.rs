@@ -945,6 +945,64 @@ fn a_client_dropped_again_after_dropping_blind_keys_attaches_with_nothing_typed(
     }
 }
 
+/// A client dropped for silence attaches again, its window at `started` as it
+/// sends the size, and at `resized` before the relay takes the new connection
+/// into use: the jar hears `resized` (#2525). The client looks at its window
+/// once in between, with no connection to send on.
+fn a_resize_as_the_client_attaches_again_reaches_the_jar(started: (u16, u16), resized: (u16, u16)) {
+    use rustix::process::{Pid, Signal, kill_process};
+    let pauses = Pauses::new(&[]);
+    let jar = Jar::start_with(&["--deadline-ms", "3000"]);
+    let points = "attach-starting,attach-linking,attach-size-look,attach-size-looked";
+    let term = Attached::start_env(&jar, &pauses.env(points));
+    let pid = Pid::from_raw(i32::try_from(term.pid()).unwrap()).unwrap();
+    kill_process(pid, Signal::STOP).unwrap();
+    let mut patience = patience::Patience::new("the jar to drop the stopped client");
+    while jar.described("owner_left").as_deref() != Some("silent") {
+        patience.tick(String::new);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    pauses.make("attach-starting");
+    pauses.make("attach-linking");
+    kill_process(pid, Signal::CONT).unwrap();
+    let starting = pauses.reached("attach-starting");
+    term.resize(started.0, started.1);
+    drop(starting);
+    let linking = pauses.reached("attach-linking");
+    term.resize(resized.0, resized.1);
+    // A whole look at the window, begun after the resize.
+    pauses.make("attach-size-look");
+    let look = pauses.reached("attach-size-look");
+    pauses.make("attach-size-looked");
+    drop(look);
+    drop(pauses.reached("attach-size-looked"));
+    drop(linking);
+    let want = format!("{}x{}", resized.0, resized.1);
+    let mut patience = patience::Patience::new(format!("the jar to hear the window's {want}"));
+    while jar.described("size").as_deref() != Some(want.as_str()) {
+        patience.tick(|| {
+            format!(
+                "the jar still has {:?}; the terminal showed: {}",
+                jar.described("size"),
+                term.shown()
+            )
+        });
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_window_resized_as_the_client_attaches_again_reaches_the_jar() {
+    a_resize_as_the_client_attaches_again_reaches_the_jar((24, 80), (30, 90));
+}
+
+/// Back at the size the client had before it was dropped, which the jar has
+/// been told it left.
+#[test]
+fn a_window_resized_back_as_the_client_attaches_again_reaches_the_jar() {
+    a_resize_as_the_client_attaches_again_reaches_the_jar((30, 90), (24, 80));
+}
+
 /// What a PTY showed, the shell on it (to wait on) and its keys.
 type Panicking = (
     Arc<Mutex<Vec<u8>>>,

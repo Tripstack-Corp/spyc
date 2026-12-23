@@ -168,6 +168,7 @@ fn relay(socket: &Path, token: &[u8]) -> anyhow::Result<Cow<'static, str>> {
             Ok(tx) => tx,
             Err(e) => return met_in(&e).map(|met| met.to_string().into()).ok_or(e),
         };
+        crate::pause::at("attach-linking");
         {
             let mut current = lock(&link);
             // What waits in the terminal's input was typed while this client
@@ -458,6 +459,7 @@ fn relay_size(link: &Link) -> anyhow::Result<()> {
         let mut last = size();
         loop {
             std::thread::sleep(SIZE_POLL);
+            crate::pause::at("attach-size-look");
             let now = size();
             if now != last {
                 last = now;
@@ -465,6 +467,7 @@ fn relay_size(link: &Link) -> anyhow::Result<()> {
                     let _ = tx.send(&resize(now));
                 }
             }
+            crate::pause::at("attach-size-looked");
         }
     })
     .context("a thread for the terminal's size")?;
