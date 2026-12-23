@@ -15,7 +15,7 @@ WORKFLOWS = ROOT / ".github/workflows"
 
 # What a job that publishes runs.
 PUBLISHING = ("gh release create", "cargo publish")
-# release.yml's jobs that publish, each apart from the other.
+# release.yml's jobs that publish.
 PUBLISHERS = {"publish", "crates"}
 # ci.yml's job that stands for every Linux test, and what the jobs it needs run.
 TESTS = "Tests (cargo test --all-targets)"
@@ -143,21 +143,24 @@ class ReleaseWaitsForTests(unittest.TestCase):
     def test_each_job_that_publishes_needs_the_linux_tests(self):
         self.assertEqual(faults(workflow("release.yml")), [])
 
-    def test_crates_and_publish_wait_for_nothing_of_each_others(self):
-        """A crates.io fault never holds the binaries, nor a build's fault the crates."""
+    def test_the_crates_wait_for_the_release_and_never_hold_it(self):
+        """A version on crates.io can't be taken back, so the crates go last (#2514)."""
         all_jobs = jobs(workflow("release.yml"))
-        self.assertEqual(needs(all_jobs["crates"]), ["tests"])
+        self.assertEqual(needs(all_jobs["crates"]), ["publish"])
         self.assertNotIn("crates", reached(all_jobs, "publish"))
 
     def test_each_way_past_the_tests_is_a_fault(self):
         release, ci = workflow("release.yml"), workflow("ci.yml")
         self.assertEqual(faults(release), [], "premise: the workflows as they stand pass")
         crates = "  crates:\n    name: Publish to crates.io\n"
+        publish = "    name: Sign + publish release\n"
         calls = "    uses: ./.github/workflows/ci.yml\n"
         for old, new in (
             ("    needs: [tests, macos, ", "    needs: [macos, "),
-            ("    needs: tests\n", ""),
+            (crates + "    needs: publish\n", crates),
+            (crates + "    needs: publish\n", crates + "    needs: [macos, linux]\n"),
             (crates, crates + "    if: always()\n"),
+            (publish, publish + "    if: ${{ !cancelled() }}\n"),
             (crates, "  cargo:\n    name: Publish to crates.io\n"),
             ("cargo publish --locked", "cargo package --locked"),
             (calls, calls + "    if: github.ref_type == 'branch'\n"),
@@ -166,11 +169,12 @@ class ReleaseWaitsForTests(unittest.TestCase):
         ):
             with self.subTest(release=old, becomes=new):
                 self.assertNotEqual(faults(self.edited(release, old, new)), [])
-        part = "    name: Tests, ${{ matrix.part }}\n    runs-on: "
+        part = "    name: Tests, ${{ matrix.part }}\n    needs: changes\n    runs-on: "
+        every = "    needs: [changes, test-part, test-scripts]\n"
         for old, new in (
             ("  workflow_call:\n", ""),
-            ("    needs: [test-part, test-scripts]\n", "    needs: [test-scripts]\n"),
-            ("    needs: [test-part, test-scripts]\n", "    needs: [test-part]\n"),
+            (every, "    needs: [changes, test-scripts]\n"),
+            (every, "    needs: [changes, test-part]\n"),
             (f"    name: {TESTS}\n", "    name: Tests\n"),
             (part + "ubuntu-latest\n", part + "macos-latest\n"),
             (part, "    continue-on-error: true\n" + part),
