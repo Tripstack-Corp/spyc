@@ -2953,5 +2953,7 @@ mod rebuilt;
 mod shut_down;
 #[path = "session_jar/stalled.rs"]
 mod stalled;
+#[path = "session_jar/tied.rs"]
+mod tied;
 #[path = "session_jar/unattached.rs"]
 mod unattached;
