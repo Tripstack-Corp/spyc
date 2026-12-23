@@ -1354,6 +1354,19 @@ mod claude_resume_tests {
         stripped_to(&lines.map(|line| (line, line)));
     }
 
+    /// `-cd api` gives `-d` a value and is a resume too: spyc says it can't
+    /// tell, so the tab is held.
+    #[test]
+    fn a_resume_typed_in_one_word_with_an_option_is_unclear() {
+        for (line, unclear) in [("claude -cd api", true), ("claude -c -d api", false)] {
+            let tab: crate::state::sessions::SavedTab = serde_json::from_value(serde_json::json!({
+                "command": line, "label": "claude", "cwd": "/tmp", "agent_kind": "claude"
+            }))
+            .unwrap();
+            assert_eq!(super::resume_is_unclear(&tab), unclear, "{line}");
+        }
+    }
+
     /// `--name -r` names the session `-r`: the word after it is the prompt.
     #[test]
     fn a_value_that_looks_like_an_option_is_still_a_value() {

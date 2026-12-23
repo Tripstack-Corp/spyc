@@ -635,3 +635,104 @@ fn a_tab_whose_prompt_spyc_cant_leave_out_is_held() {
         assert_eq!(agent_argv(&dir, "claude"), ["-p", "hi"]);
     });
 }
+
+/// A command with options and no prompt starts at every restore, whichever
+/// they are, and says nothing of a prompt.
+#[test]
+fn a_command_with_options_and_no_prompt_starts_at_every_restore() {
+    for (agent, args) in [
+        (
+            "zot",
+            &["--provider", "anthropic", "--reasoning", "high"][..],
+        ),
+        ("agy", &["--add-dir", "../lib"]),
+        ("claude", &["--advisor", "opus"]),
+        ("claude", &["mcp", "serve"]),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let dir = std::fs::canonicalize(tmp.path()).unwrap();
+            let program = fake_agent(&dir, agent).display().to_string();
+            let mut saved = agent_tab(&dir, agent, &format!("{program} {}", args.join(" ")));
+            for day in ["the first", "the next"] {
+                let mut app = App::test_app(dir.clone());
+                app.restore_session(&session_of(&[saved.clone()]));
+                assert!(!unstarted(&mut app, 0), "{agent} {args:?}: held on {day}");
+                let argv = agent_argv(&dir, agent);
+                assert!(
+                    argv.starts_with(&args.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>())
+                );
+                std::fs::remove_file(dir.join(format!("{agent}.argv"))).unwrap();
+                assert_eq!(app.flash_text(), Some("session restored"));
+                saved = saved_at(&mut app, 0);
+            }
+        });
+    }
+}
+
+/// A tab held for a word after an option spyc doesn't know says that spyc
+/// can't tell, one held for its prompt that it has one, and the restore's
+/// message fits both.
+#[test]
+fn a_held_tab_says_whether_it_has_a_prompt_or_spyc_cant_tell() {
+    for (args, says, never) in [
+        (
+            "--unknown word",
+            "whether it gives the agent a prompt",
+            "gives the agent a prompt, or runs",
+        ),
+        (
+            "\"fix the tests\"",
+            "gives the agent a prompt, or runs",
+            "whether it gives",
+        ),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let dir = std::fs::canonicalize(tmp.path()).unwrap();
+            let program = fake_agent(&dir, "claude").display().to_string();
+            let mut app = App::test_app(dir.clone());
+            app.restore_session(&session_of(&[agent_tab(
+                &dir,
+                "claude",
+                &format!("{program} {args}"),
+            )]));
+            assert!(unstarted(&mut app, 0), "premise: {args} is held");
+            super::jar_start::shows(&mut app, says);
+            let screen = tabs(&mut app)
+                .active()
+                .with_screen(crate::pane::engine::TerminalScreen::contents);
+            assert!(!screen.contains(never), "{args}: {screen}");
+            let flash = app.flash_text().unwrap_or_default();
+            assert!(
+                flash.contains("1 tab(s) not started: ^a R starts one, sending any prompt again"),
+                "{args}: {flash}"
+            );
+        });
+    }
+}
+
+/// A copy's tab that spyc can't rebuild leaves the original's jar alone: it
+/// stays unopened, and the original's restore still takes it back.
+#[test]
+fn a_copys_unrebuildable_tab_leaves_the_originals_jar_alone() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let (saved, pid, _) = codex_left_unresolved(dir.path());
+        let copys = SavedTab {
+            copy_of: Some("the original".into()),
+            ..saved.clone()
+        };
+        let mut copy = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        copy.restore_session(&session_of(&[copys, agent_tab(dir.path(), "other", "cat")]));
+        land(&mut copy);
+        assert_eq!(tabs(&mut copy).tabs().len(), 1, "only the other tab opens");
+        assert_eq!(copy.state.active_project().deferred_tabs.len(), 1);
+        end(&mut copy);
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        app.restore_session(&session_of(&[saved]));
+        land(&mut app);
+        assert_eq!(tabs(&mut app).active().process_id(), Some(pid));
+        end(&mut app);
+    });
+}

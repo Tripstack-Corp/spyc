@@ -31,6 +31,8 @@ pub mod codex_records;
 pub mod codex_recovery;
 pub mod detect_rules;
 pub mod metrics;
+#[cfg(test)]
+mod options_tests;
 pub mod resume;
 pub mod status_hook;
 pub mod tail;
