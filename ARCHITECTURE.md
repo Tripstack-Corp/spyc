@@ -408,24 +408,42 @@ APC answer that reaches the input reader comes through crossterm as keys
 whole. To drop one split anywhere it must hold a lone `Esc` and a string's
 start until the rest comes, which a user would feel on every `Esc`: `Esc`
 then `j` leaving spyc in one write that a program reads as Alt+j, `Esc` then
-vi's `P` waiting 250 ms. So it holds them only while a reply is due: the
-probe stopped at its backstop, before DA1, and is owed DA1's answer with
-each of its string questions' (`Probed::owed`), until the reader has dropped
-that many, or DA1's, which comes last, or `LATE_WAIT` has passed. DA1's
-counts though every string came: the keyboard's answer or DA1's own, its
-`Esc` apart, typed `?0u` or `?62;22c` with nothing due (#1863). The rest of the time it holds nothing a hand types,
+vi's `P` waiting 250 ms. So it holds them only while a string is due: the
+probe stopped at its backstop, before DA1, and is owed answers to its string
+questions (`Probed::owed`), until the reader has dropped that many, or DA1's
+answer, which comes last, or `LATE_WAIT` has passed. The rest of the time it
+holds nothing a hand types (but see the next trap),
 and drops a string only when its start came in the same read as a reply's
 opening (`1$r`, `0$r`, `1+r`, `0+r`, `>|` after `ESC P`; `G` after
 `ESC _`). `image_probe::strings_asked` must count every string question
 `query` sends, or a late split answer to the one left out is typed as keys
 with no error.
 
+<!-- SPYC-TRAP: esc-not-held-for-da1 -->
+**A lone `Esc` isn't held for DA1's answer alone (#1863).** The keyboard's
+answer, the cell size's and DA1's are CSI sequences: read whole, crossterm
+keeps them to itself, and only one whose `Esc` was read apart types anything
+(`?0u`, `?62;22c`). So with every string in, nothing tells spyc that DA1's
+answer has come, and some terminals never give it. Held for it as for a
+string, each `Esc` a user typed waited until `LATE_WAIT`, 10 s after the
+probe, on any terminal that answered over 2 s late: it neither stopped an
+agent nor left insert mode. So the `Esc` goes at once, and only the rest of a
+split answer, which comes in one read, is dropped: what is left of it is an
+`Esc`. The exception is a probe that got every string it asked for and not
+DA1's answer (`Da1::Next`). Nothing else can come first there, so an `Esc`
+is held for the rest, for `DA1_WAIT` (1 s) at most, and once one has been
+held in vain no other is. A tmux with `allow-passthrough` off, its default,
+drops every question asked through it, so a string unanswered there isn't
+waited for either (`image_probe::still_owed`): each attach from it would hold
+`Esc` for the 10 s. Hold it for longer, or in the other cases, and `Esc`
+goes dead after an attach with no error.
+
 <!-- SPYC-TRAP: late-reply-held-by-grammar -->
-**While a reply is due, no clock decides a held byte is a key (#2310).** A
+**While a string is due, no clock decides a held byte is a key (#2310).** A
 busy Mac read a late reply's parts ~450 ms apart, past the 50 ms a lone
 `Esc` was held and the 250 ms a string's body was, and typed the rest into
 spyc as `P`, `1`, `+`, `r`: bindings. A clock can't tell a reply's late part
-from no reply, so while one is due `ReplyStrings::hold_for` is `None` and
+from no reply, so while a string is due `ReplyStrings::hold_for` is `None` and
 what is held waits for what comes next: the string's end (or a CSI answer's,
 `t`, or `u` or `c` after a `?`, when its `Esc` came alone) drops it, and a key that can't
 continue it lets it go. `LATE_WAIT` bounds the wait; it decides nothing,

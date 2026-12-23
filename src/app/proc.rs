@@ -272,7 +272,7 @@ impl Reader {
                 strings.owe_replies(owed);
                 owed_until = Some(std::time::Instant::now() + reply_strings::LATE_WAIT);
             } else if owed_until.is_some_and(|t| std::time::Instant::now() >= t) {
-                strings.owe_replies(0);
+                strings.owe_replies(reply_strings::Owed::default());
                 owed_until = None;
             }
             let wait = strings.hold_for().map_or(READER_POLL, |w| {

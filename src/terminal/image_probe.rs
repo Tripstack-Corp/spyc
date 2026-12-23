@@ -19,6 +19,8 @@ use ratatui_image::FontSize;
 use ratatui_image::picker::cap_parser::{Parser, Response};
 use ratatui_image::picker::{Picker, ProtocolType};
 
+use super::reply_strings::Owed;
+
 /// How long the probe waits on a terminal that answers nothing, DA1 included.
 pub const BACKSTOP: Duration = Duration::from_secs(2);
 
@@ -45,10 +47,10 @@ pub struct Probed {
     pub keyboard: bool,
     /// It has `RGB` or `Tc`, or kept the 24-bit colour it was asked about.
     pub truecolor: bool,
-    /// The answers that may still come once the probe stopped reading: each
-    /// DCS or APC question's, and DA1's, whose own comes last of all (#1863).
+    /// The answers that may still come once the probe stopped reading: the
+    /// DCS and APC questions', and DA1's, which comes last of all (#1863).
     /// None once DA1 was answered, since a terminal answers in order (#2208).
-    pub owed: usize,
+    pub owed: Owed,
 }
 
 /// The colour the truecolor query sets, as a terminal that keeps it reports it.
@@ -116,11 +118,20 @@ pub fn probe(
         keyboard: replies.keyboard,
         truecolor: replies.truecolor,
         owed: if answered {
-            0
+            Owed::default()
         } else {
-            strings_asked(steer).saturating_sub(replies.strings) + 1
+            still_owed(steer, replies.strings)
         },
     })
+}
+
+/// What is owed by a terminal that gave `got` strings and not DA1's answer.
+/// A tmux that passes nothing on, as is its default, drops every question
+/// asked through it: one that gave no string isn't waited for, or `Esc`
+/// would be held on each attach from it.
+fn still_owed(steer: Steer, got: usize) -> Owed {
+    let asked = if steer.tmux { got } else { strings_asked(steer) };
+    Owed::before_da1(asked, got)
 }
 
 /// How many of the queries are answered with a string (DCS or APC): the
@@ -443,6 +454,18 @@ mod tests {
             }),
             0
         );
+    }
+
+    /// Through tmux, a string that didn't come isn't owed; elsewhere it is.
+    #[test]
+    fn a_string_asked_through_tmux_isnt_owed() {
+        let tmux = Steer {
+            tmux: true,
+            ..Steer::default()
+        };
+        assert_eq!(still_owed(tmux, 0), Owed::before_da1(0, 0));
+        assert_eq!(still_owed(tmux, 1), Owed::before_da1(1, 1));
+        assert_eq!(still_owed(Steer::default(), 0).strings, 1);
     }
 
     /// A signal that interrupts the wait (`EINTR`), as the `SIGWINCH` of a

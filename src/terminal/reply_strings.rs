@@ -18,20 +18,26 @@
 //!
 //! How long a key may be held depends on whether a reply is due:
 //!
-//! - **Due**: the probe stopped before its last answer (DA1), which it is
-//!   owed with each string it asked for and didn't get ([`post_owed`]). Until
-//!   the reader has dropped that many, or ended the wait after
-//!   [`LATE_WAIT`], a lone `Esc`, a
+//! - **A string is due**: the probe stopped before its last answer (DA1),
+//!   owed strings it asked for ([`post_owed`]). Until the reader has dropped
+//!   that many, or ended the wait after [`LATE_WAIT`], a lone `Esc`, a
 //!   string's start and body, and an `Esc` read alone then `[` and a CSI
 //!   answer's parameters are held for what comes next, however long it
 //!   takes: a busy machine's reads can split a reply's parts hundreds of
 //!   milliseconds apart (#2310), so no clock can tell its late part from no
 //!   reply. What comes next settles it by the reply's grammar: the string's
 //!   end (or the CSI answer's `t`, `u` or `c`) drops it whole, and a key that
-//!   can't continue it lets it go. DA1's answer comes last, so once it is
-//!   dropped nothing is due; one that came in a single read crossterm keeps
-//!   to itself, and the wait for it then ends at [`LATE_WAIT`]. A user's
-//!   `Esc` typed meanwhile waits for the next key, or for the wait to end.
+//!   can't continue it lets it go. A user's `Esc` typed meanwhile waits for
+//!   the next key, or for the wait to end.
+//! - **Only CSI answers are due** ([`Da1`]): every string has come, or none
+//!   was asked for. crossterm keeps a CSI answer read whole to itself, so
+//!   nothing says that DA1's has come, and some terminals never give it:
+//!   holding each `Esc` until [`LATE_WAIT`] took a user's own for seconds.
+//!   So a lone `Esc` goes at once, and when it was an answer's, the rest of
+//!   that answer, which comes in one read, is dropped after it. Only where
+//!   the probe itself got every string, so DA1's answer is the next thing
+//!   the terminal says, is an `Esc` held, for [`DA1_WAIT`]; one that nothing
+//!   follows in that time is a user's, and no other is held.
 //! - **Not due**: nothing is held for a key still to come, so a typed `Esc`,
 //!   Alt+Shift+P or Alt+_ goes at once, in its own write, as it would with no
 //!   filter. Only a string that has already come with its start (in the same
@@ -48,7 +54,8 @@
 //! instead: a reply that never ends types nothing, and the characters typed
 //! into its body while it was held go with it.
 
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -67,6 +74,10 @@ pub const STRING_WAIT: Duration = Duration::from_millis(250);
 /// them, never decides what a string was.
 pub const LATE_WAIT: Duration = Duration::from_secs(10);
 
+/// How long a lone `Esc` is held for the rest of DA1's answer where that is
+/// [`Da1::Next`]: past the ~450 ms a busy Mac put between a reply's parts.
+pub const DA1_WAIT: Duration = Duration::from_secs(1);
+
 /// The most events one string holds; past it, it isn't a reply.
 const MAX_HELD: usize = 4096;
 
@@ -77,28 +88,66 @@ const DCS_OPENINGS: [&str; 5] = ["1$r", "0$r", "1+r", "0+r", ">|"];
 /// What a kitty graphics reply opens with after `ESC _`.
 const APC_OPENINGS: [&str; 1] = ["G"];
 
-/// The answers the latest probe asked for and didn't get: strings, and DA1's.
-static OWED: AtomicUsize = AtomicUsize::new(0);
+/// Where DA1's answer stands, the last a terminal gives.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Da1 {
+    /// It came, or the wait for it ended.
+    #[default]
+    Done,
+    /// It may still come, after the strings owed if any are.
+    Late,
+    /// It may still come, and nothing before it: the probe got every string
+    /// it asked for.
+    Next,
+}
+
+/// The answers a probe asked for and didn't get.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Owed {
+    /// The DCS and APC strings.
+    pub strings: usize,
+    /// DA1's, and with it those of the CSI questions before it.
+    pub da1: Da1,
+}
+
+impl Owed {
+    /// What a probe that stopped before DA1's answer is owed, of the strings
+    /// it `asked` for and `got`.
+    pub const fn before_da1(asked: usize, got: usize) -> Self {
+        let strings = asked.saturating_sub(got);
+        let da1 = if asked > 0 && strings == 0 {
+            Da1::Next
+        } else {
+            Da1::Late
+        };
+        Self { strings, da1 }
+    }
+}
+
+/// What the latest probe is owed.
+static OWED: Mutex<Owed> = Mutex::new(Owed {
+    strings: 0,
+    da1: Da1::Done,
+});
 
 /// How many times [`OWED`] was set: the reader takes each setting once.
 static POSTED: AtomicU64 = AtomicU64::new(0);
 
-/// The probe stopped reading with DA1 unanswered, so its reply may still come
-/// to the input reader, and those of the questions before it: `answers`
-/// counts DA1's and each DCS or APC string's. Zero: nothing is due.
-pub fn post_owed(answers: usize) {
-    OWED.store(answers, Ordering::Release);
+/// The probe stopped reading: what it is `owed` may still come to the input
+/// reader. The default: nothing is due.
+pub fn post_owed(owed: Owed) {
+    *OWED.lock().unwrap_or_else(PoisonError::into_inner) = owed;
     POSTED.fetch_add(1, Ordering::AcqRel);
 }
 
 /// What the probe posted since `seen` (the reader's count of posts), once.
-pub fn newly_owed(seen: &mut u64) -> Option<usize> {
+pub fn newly_owed(seen: &mut u64) -> Option<Owed> {
     let posted = POSTED.load(Ordering::Acquire);
     if posted == *seen {
         return None;
     }
     *seen = posted;
-    Some(OWED.load(Ordering::Acquire))
+    Some(*OWED.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -119,6 +168,7 @@ enum State {
     /// While a reply is due, an `Esc` read alone, then `[` and parameters:
     /// a CSI answer (the cell size's, the keyboard flags', DA1's) whose
     /// `ESC [` crossterm got apart, so it reads the rest as typed characters.
+    /// The `Esc` is held with the rest, or went before it.
     Csi,
 }
 
@@ -189,29 +239,31 @@ pub struct ReplyStrings {
     held: Vec<Event>,
     /// In [`State::Opening`], the characters after the string's start.
     after: String,
-    /// The answers still owed, DA1's and each string's: while any are, a
-    /// reply is due.
-    owed: usize,
+    /// The answers still owed: while any are, a reply is due.
+    owed: Owed,
+    /// The last event passed on was a lone `Esc`.
+    esc_went: bool,
 }
 
 impl ReplyStrings {
-    /// `answers` are owed ([`post_owed`]); none ends the wait for them, as
-    /// the reader does after [`LATE_WAIT`].
-    pub const fn owe_replies(&mut self, answers: usize) {
-        self.owed = answers;
+    /// `owed` is owed ([`post_owed`]); the default ends the wait, as the
+    /// reader does after [`LATE_WAIT`].
+    pub const fn owe_replies(&mut self, owed: Owed) {
+        self.owed = owed;
     }
 
     /// How long to wait for the next event before what is held goes
-    /// ([`Self::quiet`]); `None` with nothing held, or while a reply is due:
+    /// ([`Self::quiet`]); `None` with nothing held, or while a string is due:
     /// then only what comes next, or the wait for replies ending, lets it go.
     // SPYC-TRAP(late-reply-held-by-grammar): no clock lets go of what is held
-    // while a reply is due; a busy Mac reads a reply's parts ~450 ms apart.
+    // while a string is due; a busy Mac reads a reply's parts ~450 ms apart.
     pub const fn hold_for(&self) -> Option<Duration> {
-        if self.owed > 0 {
+        if self.owed.strings > 0 {
             return None;
         }
         match self.state {
             State::Plain => None,
+            State::Esc | State::Csi if matches!(self.owed.da1, Da1::Next) => Some(DA1_WAIT),
             State::Esc | State::Opening(_) => Some(ESC_WAIT),
             State::Body | State::BodyEsc | State::Csi => Some(STRING_WAIT),
         }
@@ -220,14 +272,19 @@ impl ReplyStrings {
     /// Take one event, `more` when another has come already: the events to
     /// pass on now, in the order they came.
     pub fn sift(&mut self, ev: Event, more: bool) -> Vec<Event> {
-        let due = self.owed > 0;
+        let due = self.owed.strings > 0;
         let mut out = Vec::new();
         self.step(ev, more, due, &mut out);
         out
     }
 
     /// Nothing came within [`Self::hold_for`]: what is held goes out as keys.
+    /// A lone `Esc` that was held for DA1's answer was a user's, so the next
+    /// isn't held.
     pub fn quiet(&mut self) -> Vec<Event> {
+        if self.state == State::Esc && self.owed.da1 == Da1::Next {
+            self.owed.da1 = Da1::Late;
+        }
         let mut out = Vec::new();
         self.release(&mut out);
         out
@@ -238,11 +295,25 @@ impl ReplyStrings {
     pub fn forget_held(&mut self) {
         self.held = Vec::new();
         self.state = State::Plain;
+        self.esc_went = false;
     }
 
+    /// `due`: a string is.
     fn step(&mut self, ev: Event, more: bool, due: bool, out: &mut Vec<Event>) {
+        let da1 = self.owed.da1;
         let next = match (self.state, class(&ev)) {
-            (State::Plain, Class::Esc) if due || more => Some(State::Esc),
+            // SPYC-TRAP(esc-not-held-for-da1): with no string due, no lone
+            // Esc waits for DA1's answer unless it is the next to come: one
+            // read whole is never seen, so the wait outlasts the answer.
+            (State::Plain, Class::Esc) if due || more || da1 == Da1::Next => Some(State::Esc),
+            // The rest of an answer whose `Esc` went before it.
+            (State::Plain, Class::Char('[')) if self.esc_went && more && da1 != Da1::Done => {
+                Some(State::Csi)
+            }
+            (State::Plain, Class::Intro(intro)) if self.esc_went && more && da1 != Da1::Done => {
+                self.after = String::new();
+                Some(State::Opening(intro))
+            }
             (State::Plain, Class::AltIntro(_)) | (State::Esc, Class::Intro(_)) if due => {
                 Some(State::Body)
             }
@@ -270,7 +341,7 @@ impl ReplyStrings {
                 self.paid_one();
                 return;
             }
-            (State::Esc, Class::Char('[')) if due => Some(State::Csi),
+            (State::Esc, Class::Char('[')) if due || da1 != Da1::Done => Some(State::Csi),
             (State::Csi, Class::Char('0'..='?')) => Some(State::Csi),
             (State::Csi, Class::Char('t')) => {
                 // The cell size's end: it goes whole, no string paid.
@@ -281,11 +352,12 @@ impl ReplyStrings {
                 // The keyboard flags' end, or DA1's, the last answer of all.
                 self.forget_held();
                 if end == 'c' {
-                    self.owed = 0;
+                    self.owed = Owed::default();
                 }
                 return;
             }
-            (State::Plain, _) => {
+            (State::Plain, class) => {
+                self.esc_went = matches!(class, Class::Esc);
                 out.push(ev);
                 return;
             }
@@ -294,23 +366,24 @@ impl ReplyStrings {
         if let Some(state) = next {
             self.held.push(ev);
             self.state = state;
+            self.esc_went = false;
         } else {
             self.release(out);
             self.step(ev, more, due, out);
         }
     }
 
-    /// What is held is `Esc`, `[`, `?` and what followed: an answer of the
-    /// keyboard flags' or DA1's shape.
+    /// What is held is `Esc`, unless it went before, then `[`, `?` and what
+    /// followed: an answer of the keyboard flags' or DA1's shape.
     fn private_csi(&self) -> bool {
-        self.held
-            .get(2)
-            .is_some_and(|ev| matches!(class(ev), Class::Char('?')))
+        let mut held = self.held.iter().map(class).peekable();
+        held.next_if(|c| matches!(c, Class::Esc));
+        matches!(held.nth(1), Some(Class::Char('?')))
     }
 
     /// A string was dropped: one fewer is owed.
     const fn paid_one(&mut self) {
-        self.owed = self.owed.saturating_sub(1);
+        self.owed.strings = self.owed.strings.saturating_sub(1);
     }
 
     /// Let go of what is held: as the keys it was, or dropped when it is a
@@ -320,6 +393,7 @@ impl ReplyStrings {
             self.forget_held();
             return;
         }
+        self.esc_went = self.state == State::Esc;
         out.append(&mut self.held);
         self.state = State::Plain;
     }
@@ -329,7 +403,7 @@ impl ReplyStrings {
     fn opened_as_reply(&self) -> bool {
         let mut classes = self.held.iter().map(class);
         let intro = match classes.next() {
-            Some(Class::AltIntro(intro)) => intro,
+            Some(Class::AltIntro(intro) | Class::Intro(intro)) => intro,
             Some(Class::Esc) => match classes.next() {
                 Some(Class::Intro(intro)) => intro,
                 _ => return false,
@@ -393,11 +467,19 @@ mod tests {
         out
     }
 
-    /// A filter, with replies due when `due`.
+    /// That many strings owed, DA1's answer after them.
+    const fn strings_due(strings: usize) -> Owed {
+        Owed {
+            strings,
+            da1: Da1::Late,
+        }
+    }
+
+    /// A filter, with a string due when `due`.
     fn filter(due: bool) -> ReplyStrings {
         let mut f = ReplyStrings::default();
         if due {
-            f.owe_replies(usize::MAX);
+            f.owe_replies(strings_due(usize::MAX));
         }
         f
     }
@@ -509,7 +591,7 @@ mod tests {
         let mut f = filter(true);
         assert_eq!(f.sift(esc(), false), Vec::<Event>::new());
         assert_eq!(f.hold_for(), None);
-        f.owe_replies(0);
+        f.owe_replies(Owed::default());
         assert_eq!(f.hold_for(), Some(ESC_WAIT));
         assert_eq!(f.quiet(), vec![esc()]);
         assert_eq!(f.hold_for(), None);
@@ -543,7 +625,7 @@ mod tests {
             );
             let mut f = filter(true);
             assert_eq!(sift_read(&mut f, start), Vec::<Event>::new(), "{start:?}");
-            f.owe_replies(0);
+            f.owe_replies(Owed::default());
             assert_eq!(f.hold_for(), Some(STRING_WAIT), "{start:?}");
             assert_eq!(f.quiet(), Vec::<Event>::new(), "{start:?}");
             let mut f = filter(true);
@@ -704,11 +786,12 @@ mod tests {
         assert_eq!(f.quiet(), Vec::<Event>::new());
     }
 
-    /// Replies are due until as many strings as were owed have come.
+    /// Strings are due until as many as were owed have come. A lone `Esc` then
+    /// goes at once, though nothing says DA1's answer has come.
     #[test]
     fn replies_stop_being_due_once_each_owed_string_came() {
         let mut f = ReplyStrings::default();
-        f.owe_replies(2);
+        f.owe_replies(strings_due(2));
         assert_eq!(f.sift(esc(), false), Vec::<Event>::new());
         assert_eq!(f.quiet(), vec![esc()]);
         assert_eq!(sift_read(&mut f, KITTY), Vec::<Event>::new());
@@ -725,12 +808,72 @@ mod tests {
     #[test]
     fn das_answer_ends_the_wait_and_the_keyboards_doesnt() {
         let mut f = ReplyStrings::default();
-        f.owe_replies(3);
+        f.owe_replies(strings_due(2));
         assert_eq!(f.sift(esc(), false), Vec::<Event>::new());
         assert_eq!(sift_read(&mut f, "[?0u"), Vec::<Event>::new());
         assert_eq!(f.sift(esc(), false), Vec::<Event>::new(), "still due");
         assert_eq!(sift_read(&mut f, "[?62;22c"), Vec::<Event>::new());
         assert_eq!(f.sift(esc(), false), vec![esc()], "nothing is due");
+        assert_eq!(f.owed, Owed::default());
+    }
+
+    /// Owed only CSI answers, with no string asked for or each one dropped, a
+    /// lone `Esc` goes at once. When it was an answer's, the rest of it, read
+    /// in one go, is dropped after it; `[` typed on its own goes too.
+    #[test]
+    fn with_no_string_due_an_esc_goes_at_once_and_the_rest_of_an_answer_is_dropped() {
+        for rest in ["[?62;22c", "[?0u", "[6;16;8t", "_Gi=31;OK\x1b\\"] {
+            let mut f = ReplyStrings::default();
+            f.owe_replies(Owed::before_da1(0, 0));
+            assert_eq!(f.sift(esc(), false), vec![esc()], "{rest:?}");
+            assert_eq!(f.hold_for(), None, "{rest:?}");
+            assert_eq!(sift_read(&mut f, rest), Vec::<Event>::new(), "{rest:?}");
+            assert_eq!(sift_read(&mut f, "j"), read("j"), "{rest:?}");
+        }
+        let mut f = ReplyStrings::default();
+        f.owe_replies(strings_due(1));
+        assert_eq!(sift_read(&mut f, KITTY), Vec::<Event>::new());
+        assert_eq!(f.sift(esc(), false), vec![esc()], "each string came");
+        assert_eq!(sift_read(&mut f, "[?62;22c"), Vec::<Event>::new());
+        // No answer: as typed, and so is one with no `Esc` before it.
+        f.owe_replies(Owed::before_da1(0, 0));
+        assert_eq!(f.sift(esc(), false), vec![esc()]);
+        assert_eq!(f.sift(read("[")[0].clone(), false), read("["));
+        assert_eq!(sift_read(&mut f, "[?62;22c"), read("[?62;22c"));
+        assert_eq!(f.sift(esc(), false), vec![esc()]);
+        assert_eq!(sift_read(&mut f, "[1j"), read("[1j"));
+    }
+
+    /// DA1's answer the next to come, a lone `Esc` is held for it, and no
+    /// longer than [`DA1_WAIT`].
+    #[test]
+    fn with_das_answer_next_an_esc_is_held_for_a_bounded_time() {
+        let mut f = ReplyStrings::default();
+        f.owe_replies(Owed::before_da1(4, 4));
+        assert_eq!(f.sift(esc(), false), Vec::<Event>::new());
+        assert_eq!(f.hold_for(), Some(DA1_WAIT));
+        assert_eq!(f.quiet(), vec![esc()]);
+        // It was a user's: the next isn't held. Its rest later still is
+        // dropped.
+        assert_eq!(f.sift(esc(), false), vec![esc()], "held twice");
+        assert_eq!(sift_read(&mut f, "[?0u"), Vec::<Event>::new());
+        // The keyboard's answer held whole leaves DA1's the next to come.
+        f.owe_replies(Owed::before_da1(4, 4));
+        for answer in ["[?0u", "[?62;22c"] {
+            assert_eq!(f.sift(esc(), false), Vec::<Event>::new());
+            assert_eq!(sift_read(&mut f, answer), Vec::<Event>::new());
+        }
+        assert_eq!(f.sift(esc(), false), vec![esc()], "nothing is due");
+    }
+
+    /// DA1's answer is the next to come only once the probe got every string
+    /// it asked for, and asked for some.
+    #[test]
+    fn das_answer_is_next_only_after_strings_that_came() {
+        assert_eq!(Owed::before_da1(4, 4).da1, Da1::Next);
+        assert_eq!(Owed::before_da1(1, 2).da1, Da1::Next);
+        assert_eq!(Owed::before_da1(0, 0), strings_due(0));
+        assert_eq!(Owed::before_da1(4, 1), strings_due(3));
     }
 
     /// Owing none, as the reader does once [`LATE_WAIT`] has passed, ends
@@ -738,10 +881,10 @@ mod tests {
     #[test]
     fn owing_none_ends_the_wait() {
         let mut f = ReplyStrings::default();
-        f.owe_replies(3);
+        f.owe_replies(strings_due(3));
         assert_eq!(f.sift(esc(), false), Vec::<Event>::new());
         assert_eq!(f.quiet(), vec![esc()]);
-        f.owe_replies(0);
+        f.owe_replies(Owed::default());
         assert_eq!(f.sift(esc(), false), vec![esc()]);
     }
 }
