@@ -10,6 +10,29 @@ fn now_secs() -> u64 {
     crate::sysinfo::epoch_secs()
 }
 
+/// #2101: every session save, the autosave's and the quit's as well as a
+/// handover's, has the file on disk before it takes the last one's place, so
+/// a power cut leaves the old session or the new one, never an empty file.
+#[test]
+fn a_session_save_is_synced_before_it_replaces_the_last() {
+    use crate::fs::atomic::{Step, steps_of};
+    let tmp = tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let whole = [Step::FileSynced, Step::Renamed, Step::DirSynced];
+        let session = Manifest::one_project(1, now_secs(), "SAGE", "/tmp", Vec::new());
+        assert_eq!(
+            steps_of(|| save_session_durably(&session).unwrap()),
+            whole,
+            "a handover's save"
+        );
+        assert_eq!(
+            steps_of(|| save_session(&session).unwrap()),
+            whole,
+            "an ordinary save"
+        );
+    });
+}
+
 #[test]
 fn slug_replaces_path_separators() {
     assert_eq!(

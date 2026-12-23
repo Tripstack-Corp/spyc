@@ -1911,7 +1911,13 @@ setting alike: nothing decides what a build does by its version
   that jar runs, the session is taken on one of two facts. A `:detach` holds
   the moved session's handover lock (`state::handover_lock::hold`, a
   `flock` beside its file) from before it saves it until it lets its jars
-  go, since its own file names those jars meanwhile. And a live process
+  go, since its own file names those jars meanwhile. The spyc that asks for
+  an `:attach` holds the lock of the session it asks for, from before it asks
+  until it has taken the jars, saved them as its own and removed that
+  session's file (`handover_lock::Taking`, #2102): the giver runs until it
+  has answered, and once it has let its jars go and quit nothing else tells
+  that session from a crash's. A second `:attach` of the session meanwhile
+  is refused. And a live process
   other than this spyc owns a jar it names (`pane::jar::owned`) that no
   running spyc's saved session names: the giver of `^d` or `:attach`,
   until it lets go. A jar a running spyc's session names is that spyc's, as
@@ -2952,6 +2958,11 @@ All persistent state lives under XDG paths (`$XDG_STATE_HOME` or
   its text, with U+FFFD for a byte that isn't UTF-8, and a path that isn't
   UTF-8 also as its exact bytes in `<field>_bytes` beside it, which a reader
   takes over the text and a 3.0 spyc ignores (#1720): no path fails a save.
+  Every save syncs the new file before it is renamed over the last and the
+  directory after (`private::write_synced`, #2101), so a power cut leaves the
+  last save or this one, never an empty file. The autosave does so on a worker
+  ("Session saves reach the disk in order"). The other files here are renamed
+  into place unsynced.
 - `mcp-<pid>.sock` — PID-scoped MCP socket.
 - `.spyc-context-<pid>-<project>.json` — the MCP context, one per open
   project (#99): that project's focused column's state and its root,
@@ -3899,6 +3910,25 @@ shell and holds nothing. A file is only as fresh as its last autosave, a
 couple of seconds behind, so two restores at the same moment can still miss
 each other.
 
+
+<!-- SPYC-TRAP: session-saves-in-order -->
+### Session saves reach the disk in order
+
+A save syncs, and a sync takes as long as the disk does: a few milliseconds
+on a server's disk, more on macOS, where it is `F_FULLFSYNC`. So the debounced
+autosave writes on a worker (`src/app/session/autosave_worker.rs`) and the loop
+goes on reading keys (#2101). A quit's save, a `^d`'s, a handover's and any
+other a step needs before it goes on still write in place.
+
+The worker and the loop then write one file. An autosave landing over a later
+save would put back what that save dropped: a session given to another spyc
+would name this one again, or a quit would keep a tab closed before it. No
+error shows. So one autosave is in flight at a time, and `build_manifest`, which
+every save of this session is made from, first waits for it to land
+(`App::finish_autosave`). No clock ends that wait: it is the disk's, as the save
+in place that follows is. A quit waits before it looks for the session's file,
+since the autosave may be making it. A save of another session's file (a moved
+project's) needs no wait: no autosave writes it.
 
 <!-- SPYC-TRAP: session-prune-by-last-save -->
 ### Session pruning ranks by last save, not by id

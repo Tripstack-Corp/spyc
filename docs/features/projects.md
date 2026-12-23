@@ -188,7 +188,7 @@ spyc auto-saves your workspace on quit and can restore it on startup.
 - **Crash-sufficient autosave** — beyond the quit-time save, spyc
   re-saves the session ~2s after any change (new tab, `cd`, split
   resize, …), so a hard
-  kill (`SIGKILL`, crash, laptop sleep) loses at most that couple of
+  kill (`SIGKILL`, crash, power cut, laptop sleep) loses at most that couple of
   seconds rather than everything since launch. It only writes when
   something actually changed, so an idle spyc does no disk work.
 - **Auto-save** — on quit, spyc saves column `a`'s directory, all pane
@@ -466,7 +466,8 @@ ends: a terminal attached to it is let go. It's refused while one of its project
 too, or while it has a tab outside a jar, a tab still starting or an editor open. When that
 session's spyc can't confirm that its answer reached yours, it keeps its session, every tab
 still running in it, and says the handover wasn't confirmed; yours takes nothing and says why,
-and `:attach project NAME` can ask again.
+and `:attach project NAME` can ask again. Until yours has taken the session, `spyc -r` marks it
+`running` and restores only a copy, and another spyc's `:attach` of it is refused.
 
 `:detach tab` does the same for one tab: the active one, or `:detach tab N` for tab N, counted
 as `^a 1` counts. The tab's program keeps running in a new session of its own, with its

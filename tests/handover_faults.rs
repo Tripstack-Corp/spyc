@@ -43,6 +43,9 @@ mod own_start;
 #[path = "handover_faults/detach_window.rs"]
 mod detach_window;
 
+#[path = "handover_faults/attach_window.rs"]
+mod attach_window;
+
 #[path = "handover_faults/subshell.rs"]
 mod subshell;
 
