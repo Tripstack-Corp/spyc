@@ -254,6 +254,18 @@ fn described(socket: &Path, key: &str) -> Option<String> {
         .map(|(_, v)| v)
 }
 
+/// The pid of the program in the jar at `socket`, once it answers.
+fn program_of(socket: &Path) -> String {
+    let mut patience = patience::Patience::new("a jar to say its program's pid");
+    loop {
+        if let Some(pid) = described(socket, "program_pid") {
+            return pid;
+        }
+        patience.tick(|| format!("{} doesn't answer", socket.display()));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// Ends each jar it names, with its program, however the test ended: a
 /// pane's jar waits for an owner for ever.
 struct Jars(Vec<PathBuf>);
@@ -304,13 +316,16 @@ fn a_short_stop_and_continue_leaves_every_jarred_tab_its_link() {
     std::fs::create_dir_all(&project).unwrap();
     std::fs::write(project.join("marker-file.txt"), "x").unwrap();
     let pids = home.join("pids");
-    let tab = format!("\"sh -c 'echo $$ >> {}; exec cat'\"", pids.display());
+    // One program is slow to say it started, as on a loaded machine.
+    let tab = |first: &str| {
+        let pids = pids.display();
+        format!("\"sh -c '{first}echo $$ >> {pids}; exec cat'\"")
+    };
+    let mut tabs = vec![tab(""); TABS];
+    tabs[0] = tab("sleep 5; ");
     std::fs::write(
         home.join(".spycrc.toml"),
-        format!(
-            "[pane]\njars = true\ntabs = [{}]\n",
-            vec![tab; TABS].join(", ")
-        ),
+        format!("[pane]\njars = true\ntabs = [{}]\n", tabs.join(", ")),
     )
     .unwrap();
     let runtime = tempfile::Builder::new()
@@ -348,6 +363,23 @@ fn a_short_stop_and_continue_leaves_every_jarred_tab_its_link() {
         });
         std::thread::sleep(Duration::from_millis(50));
     }
+    // Every program has said it started before the stop, so that one more
+    // after it is a second start (#2523).
+    let started = || std::fs::read_to_string(&pids).unwrap_or_default();
+    patience::until_seen(
+        "every tab's program says it started",
+        Duration::from_millis(50),
+        || started().lines().count() >= TABS,
+        || format!("fewer than {TABS} programs have started: {:?}", started()),
+    );
+    let before = started();
+    assert_eq!(
+        before.lines().count(),
+        TABS,
+        "more than {TABS} programs started before the stop: {before:?}"
+    );
+    let programs = || -> Vec<String> { jars.0.iter().map(|s| program_of(s)).collect() };
+    let ran = programs();
 
     let at = shell.printed();
     signal(&job, "-STOP");
@@ -383,11 +415,12 @@ fn a_short_stop_and_continue_leaves_every_jarred_tab_its_link() {
         !shell.since(at).contains("[detached]"),
         "a stop of spyc left a tab detached"
     );
-    let started = std::fs::read_to_string(&pids).unwrap();
+    // A second start may be slow to say so: its jar names its program at once.
+    assert_eq!(programs(), ran, "a jar runs another program than before");
     assert_eq!(
-        started.lines().count(),
-        TABS,
-        "a program started twice: {started}"
+        started(),
+        before,
+        "a program started again after the stop: the pids now, and before it"
     );
     signal(&job, "-KILL");
 }
