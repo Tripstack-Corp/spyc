@@ -471,6 +471,8 @@ pub(super) struct TabAgent {
     pub(super) agent: Option<std::path::PathBuf>,
     /// The directory the links are in (`pane::ssh_agent::links_dir`).
     pub(super) links: Option<std::path::PathBuf>,
+    /// When the running tabs' links were last made (`app::ssh_links`).
+    pub(super) freshened: Option<super::ssh_links::Freshened>,
 }
 
 impl TabAgent {
@@ -483,6 +485,7 @@ impl TabAgent {
             Self {
                 agent: crate::pane::ssh_agent::from_env().and_then(Result::ok),
                 links: crate::pane::ssh_agent::links_dir(),
+                freshened: None,
             }
         }
     }

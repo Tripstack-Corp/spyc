@@ -304,6 +304,10 @@ impl App {
         // (after the activity settle above).
         self.settle_jar_upgrades(now_pre, ctx);
 
+        // The running tabs' SSH-agent links, made again twice a day. Nothing
+        // to draw.
+        self.settle_ssh_links(now_pre, std::time::SystemTime::now(), ctx);
+
         // P3-1 visual bell: advance/decay the spice-heat border-pulse flash
         // (armed only after a Blocked/Done transition when `[notify].visual`
         // is set; a no-op otherwise, so idle stays 0 dps).

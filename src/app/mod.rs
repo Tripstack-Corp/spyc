@@ -201,6 +201,7 @@ mod session_restore;
 mod shell_agents;
 mod skill;
 mod sources;
+mod ssh_links;
 mod startup_commands;
 mod startup_tabs;
 pub mod state;
