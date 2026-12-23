@@ -12,7 +12,7 @@
 # SPYC_RUST_TARGET names the target when it isn't rustc's host.
 #
 # The musl targets link statically, so every function is defined inside the
-# binary and its name says nothing about where it came from: ARCHITECTURE.md
+# binary and its name says nothing about where it came from: docs/architecture/build.md
 # (vendored-libc-symbols) records how those were checked.
 #
 # usage: check-linux-libc-binding.sh BINARY
