@@ -307,7 +307,10 @@ fn act(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>, msg: Msg) -> Next {
             if let Some(to) = gap_to {
                 send(&Msg::Gap { from: asked, to });
             }
-            *conn.cursor.lock().unwrap_or_else(PoisonError::into_inner) = Some((seq, from));
+            let mut cursor = conn.cursor.lock().unwrap_or_else(PoisonError::into_inner);
+            *cursor = Some((seq, from));
+            conn.replays.fetch_add(1, Ordering::SeqCst);
+            drop(cursor);
             // The writer looks at its cursor under the state's lock (review
             // finding B9).
             shared.wake();
@@ -555,16 +558,22 @@ pub(super) fn lookup_deadline() -> Duration {
 /// its outbox, then the exit once everything before it has gone out.
 ///
 /// The cursor moves only after its bytes have gone, so a parked writer's
-/// cursor is exactly what was sent.
+/// cursor is exactly what was sent. A replay asked for meanwhile has set it
+/// anew, and stands, earlier or later (#2090).
 fn stream_log(shared: &Shared, id: u64, conn: &Conn) {
     // Short, so a stalled write sees its connection close.
     let _ = conn.sock.set_write_timeout(Some(TICK));
     loop {
-        let Some((queued, batch)) = next_batch(shared, id, conn) else {
+        let Some(Batch {
+            queued,
+            log,
+            replays,
+        }) = next_batch(shared, id, conn)
+        else {
             return;
         };
         let mut bytes = queued;
-        if let Some((frames, _)) = &batch {
+        if let Some((frames, _)) = &log {
             if frames.iter().any(|f| matches!(f, Msg::Exited { .. })) {
                 // Taken and recorded as sent (`next_batch`), not yet written.
                 crate::pause::at("exit-taken");
@@ -575,14 +584,14 @@ fn stream_log(shared: &Shared, id: u64, conn: &Conn) {
         }
         let wrote = send_all(shared, conn, &bytes);
         if wrote == Wrote::All
-            && let Some((frames, next)) = batch
+            && let Some((frames, next)) = log
         {
             if frames.iter().any(|f| matches!(f, Msg::Exited { .. })) {
                 // Written, recorded as sent before it was (`next_batch`).
                 crate::pause::at("exit-written");
             }
             let mut c = conn.cursor.lock().unwrap_or_else(PoisonError::into_inner);
-            if c.is_some_and(|(seq, _)| seq <= next.0) {
+            if conn.replays.load(Ordering::SeqCst) == replays {
                 *c = Some(next);
             }
         }
@@ -654,19 +663,19 @@ fn send_all(shared: &Shared, conn: &Conn, bytes: &[u8]) -> Wrote {
     Wrote::All
 }
 
-/// Frames for the connection's next write, and where its cursor stands after
-/// them: what waits in its outbox, then the log from its cursor. Waits until
-/// there is something, parking for an upgrade; `None` once the connection has
-/// closed.
-#[expect(
-    clippy::type_complexity,
-    reason = "the outbox's bytes, then the log's frames and the cursor after them"
-)]
-fn next_batch(
-    shared: &Shared,
-    id: u64,
-    conn: &Conn,
-) -> Option<(Vec<u8>, Option<(Vec<Msg>, (u64, u64))>)> {
+/// A connection's next write.
+struct Batch {
+    /// What waited in its outbox.
+    queued: Vec<u8>,
+    /// Then the log from its cursor, and where the cursor stands after it.
+    log: Option<(Vec<Msg>, (u64, u64))>,
+    /// `Conn::replays` as the cursor was read.
+    replays: u64,
+}
+
+/// The connection's next write. Waits until there is something, parking for
+/// an upgrade; `None` once the connection has closed.
+fn next_batch(shared: &Shared, id: u64, conn: &Conn) -> Option<Batch> {
     let mut st = shared.lock();
     loop {
         if conn.closed.load(Ordering::SeqCst) {
@@ -683,8 +692,11 @@ fn next_batch(
             continue;
         }
         let queued = conn.take_outbox();
-        let pos = *conn.cursor.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut batch = None;
+        let (pos, replays) = {
+            let cursor = conn.cursor.lock().unwrap_or_else(PoisonError::into_inner);
+            (*cursor, conn.replays.load(Ordering::SeqCst))
+        };
+        let mut log = None;
         if let Some((seq, from)) = pos {
             // A reader that fell behind the ring is told what it missed (R12a),
             // as a replay from before the ring is, and goes on from the oldest
@@ -724,11 +736,15 @@ fn next_batch(
                         st.exit_sent_to = Some(id);
                     }
                 }
-                batch = Some((frames, next));
+                log = Some((frames, next));
             }
         }
-        if !queued.is_empty() || batch.is_some() {
-            return Some((queued, batch));
+        if !queued.is_empty() || log.is_some() {
+            return Some(Batch {
+                queued,
+                log,
+                replays,
+            });
         }
         st = shared.cv.wait(st).unwrap_or_else(PoisonError::into_inner);
     }
