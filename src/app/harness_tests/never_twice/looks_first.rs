@@ -6,7 +6,7 @@
 //! started there meanwhile (#2025).
 
 use super::saved::{restored, saved_now};
-use super::survivors::{refuses_beside, restart_shows, saved_and_crashed};
+use super::survivors::{gives_its_kill, refuses_beside, restart_shows, saved_and_crashed};
 use super::*;
 use crate::state::sessions::{SavedProgramState, SavedTab};
 
@@ -62,6 +62,10 @@ fn a_start_refused_for_its_long_directory_never_runs_a_second_copy() {
         );
         assert!(runs(first), "premise: the program runs on");
         assert_eq!(again.program_state, SavedProgramState::Running, "{shown}");
+        assert!(
+            gives_its_kill(&shown, first),
+            "the tab doesn't name what runs: {shown}"
+        );
         refuses_beside(&mut app, dir.path(), first);
     });
 }
