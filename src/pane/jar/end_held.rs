@@ -34,9 +34,10 @@ use portable_pty::ExitStatus;
 use spyc_jar::client::{Client, Refusal};
 use spyc_jar::proto::{JarSignal, Msg, Role, reason};
 
-use super::link::{Link, Lost, RESTART_PING, Watch};
+use super::link::{Link, Lost, RESTART_PING};
 use super::place::{SocketState, socket_state};
 use super::take::{Holder, LET_GO_POLL, NoToken, OwnedElsewhere, holder};
+use super::watch::Watch;
 use super::{END_HELD_WAIT, ENDING_POLL, JarProcess, PING_EVERY, Place, REBIND_WAIT, held, tokens};
 
 /// A restart's kill went to the program, but its exit didn't come: the

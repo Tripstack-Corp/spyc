@@ -443,8 +443,8 @@ fn install_panic_hook() {
 /// its own jar may start with no terminal attached, and then nothing answers
 /// its probes: `false` with it, and they wait for the first attach.
 fn take_terminal() -> Result<(Tui, Option<pane::jar::session::OwnJar>, bool)> {
-    // A wait for its own jar that the person stopped: the jar is left as it
-    // was, and spyc goes having started nothing (#1923).
+    // A wait for its own jar that the person stopped (#1923), or a jar of its
+    // own that won't take it: spyc goes having started nothing.
     let own_jar = pane::jar::session::link_own().unwrap_or_else(|stopped| {
         eprintln!("{}", stopped.line());
         std::process::exit(stopped.status())
@@ -452,7 +452,10 @@ fn take_terminal() -> Result<(Tui, Option<pane::jar::session::OwnJar>, bool)> {
     let probe = own_jar
         .as_ref()
         .is_none_or(pane::jar::session::OwnJar::attached);
-    Ok((terminal_or_why(setup_terminal(probe))?, own_jar, probe))
+    if let Some(jar) = own_jar.as_ref().filter(|_| probe) {
+        jar.follow_terminal();
+    }
+    Ok((terminal_or_why(setup_terminal())?, own_jar, probe))
 }
 
 /// The terminal `setup` took, or why spyc couldn't take one: with none
@@ -622,7 +625,7 @@ pub fn run() -> Result<()> {
     app.queue_startup_commands(cli.cmd);
     app.set_picker(picker);
     app.set_shift_esc(crate::terminal::keyboard_enhancement_supported());
-    app.set_own_jar(own_jar);
+    app.set_own_jar(own_jar, color_mode);
     app.set_handed_save(cli.handed_over_session);
     let result = app.run(&mut terminal);
     finish(&mut app, &mut terminal, result)

@@ -723,6 +723,76 @@ fn the_protocols_reason_table_is_the_jars_reasons() {
     );
 }
 
+/// #2091: the protocol's text gives each role, signal and snapshot format the
+/// number the jar gives it, in the sentence a client's author reads.
+/// `crates/spyc-jar/tests/v1_numbers.rs` holds the numbers themselves.
+#[test]
+fn the_protocols_roles_signals_and_formats_are_the_jars_numbers() {
+    use spyc_jar::proto::{JarSignal, Role, SNAPSHOT_BINARY, SNAPSHOT_VT};
+    let doc = protocol_doc();
+    let hello = passage(&doc, "- **The `hello`,**");
+    let roles = format!(
+        "owner {}, reader {}, lookup {}, program {}",
+        Role::Owner as u8,
+        Role::Reader as u8,
+        Role::Lookup as u8,
+        Role::Program as u8,
+    );
+    assert!(hello.contains(&roles), "no {roles:?} in {hello:?}");
+    let payloads: BTreeMap<&str, &str> = table_after(&doc, "### The rest of version 1")
+        .into_iter()
+        .map(|cells| (cells[1], cells[2]))
+        .collect();
+    let signals = format!(
+        "{} interrupt, {} terminate, {} kill, {} stop, {} continue, {} hang up",
+        JarSignal::Interrupt as i32,
+        JarSignal::Terminate as i32,
+        JarSignal::Kill as i32,
+        JarSignal::Stop as i32,
+        JarSignal::Continue as i32,
+        JarSignal::Hangup as i32,
+    );
+    let formats = format!("u16: {SNAPSHOT_BINARY} binary, {SNAPSHOT_VT} VT");
+    for (kind, numbers) in [("`signal`", signals), ("`store_snapshot`", formats)] {
+        let row = payloads[kind];
+        assert!(row.contains(&numbers), "{kind}: no {numbers:?} in {row:?}");
+    }
+}
+
+/// #2094: `spyc-jar program-events` stands in for a jar's program in tests,
+/// so each piece of it in `cli.rs` (its arm, its function, its tick) is built
+/// in debug builds only.
+#[test]
+fn the_program_events_stand_in_is_in_no_release_build() {
+    const ONLY_IN_DEBUG: &str = "#[cfg(debug_assertions)]";
+    let src = jar_source("cli.rs");
+    let code: Vec<&str> = src
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with("//"))
+        .collect();
+    let mut in_release = Vec::new();
+    for opening in [
+        "Some(\"program-events\") =>",
+        "fn program_events(",
+        "const PROGRAM_EVENTS_TICK:",
+    ] {
+        let at: Vec<usize> = (0..code.len())
+            .filter(|&i| code[i].starts_with(opening))
+            .collect();
+        let [at] = at[..] else {
+            panic!("premise: cli.rs has {opening:?} once: {at:?}");
+        };
+        if at == 0 || code[at - 1] != ONLY_IN_DEBUG {
+            in_release.push(opening);
+        }
+    }
+    assert!(
+        in_release.is_empty(),
+        "a release build of spyc-jar has a test's stand-in: {in_release:?}"
+    );
+}
+
 /// Every time constant in the `spyc-jar` crate, by what running out costs: a
 /// new timer fails this until it is classified. A running jar keeps its
 /// compiled-in timers for its whole life, so each is sized for its kind

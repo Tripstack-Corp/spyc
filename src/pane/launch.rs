@@ -194,6 +194,24 @@ impl Pane {
             .and_then(jar::Watch::told_to_end_at)
     }
 
+    /// The program this stand-in's restart was to end first and never saw
+    /// end, so started nothing in its place (#2025).
+    pub fn restart_left(&self) -> Option<jar::JarProcess> {
+        self.start
+            .as_ref()
+            .filter(|_| self.starting)
+            .and_then(jar::Watch::unended)
+    }
+
+    /// Whether this stand-in's start found the program its tab had ended, or
+    /// that it had none (#1851).
+    pub fn start_found_ended(&self) -> bool {
+        self.start
+            .as_ref()
+            .filter(|_| self.starting)
+            .is_some_and(jar::Watch::has_found_ended)
+    }
+
     /// A tab's stand-in pane, around `jar`'s stand-ins (`jar::starting_watched`,
     /// `jar::unstarted`): `starting` while the tab's jar starts or is taken
     /// back.

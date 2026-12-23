@@ -714,6 +714,7 @@ fn spawn_named(place: &Place, name: &str, command: &str, cwd: &Path) -> anyhow::
             adopt_process: None,
             retake: false,
             only_back: false,
+            after_quit: None,
             replay_from: None,
             exit_linger: None,
             watch: None,
@@ -1180,10 +1181,11 @@ fn a_lost_connection_says_whether_the_jar_still_runs() {
     let status = recorded_exit(&mut host);
     assert_eq!(status.signal(), Some(Lost::Held.label()));
 
+    // Its lock file there and held by no one: the fake jar is this process,
+    // which runs on, so one without its files is no jar gone (#2060).
     let (mut jar, mut host) = host_in_fake_jar(std::process::id());
-    let socket = jar.socket.clone();
     drop(jar.listener.take());
-    std::fs::remove_file(&socket).unwrap();
+    std::fs::write(spyc_jar::lock::path(&jar.socket), "").unwrap();
     jar.to_owner.shutdown(std::net::Shutdown::Both).unwrap();
     let status = recorded_exit(&mut host);
     assert_eq!(status.signal(), Some(Lost::Gone.label()));
@@ -1213,6 +1215,7 @@ fn a_quiet_pane_leaves_both_snapshots_in_its_jar() {
                 adopt_process: None,
                 retake: false,
                 only_back: false,
+                after_quit: None,
                 replay_from: None,
                 exit_linger: None,
                 watch: None,
@@ -1354,6 +1357,7 @@ fn pane_in(place: &Place, command: &str, cwd: &Path, adopt: Option<PathBuf>) -> 
                 adopt_process: None,
                 retake: false,
                 only_back: false,
+                after_quit: None,
                 replay_from: None,
                 exit_linger: None,
                 watch: None,

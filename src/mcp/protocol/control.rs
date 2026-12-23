@@ -1,5 +1,6 @@
 //! The control requests on spyc's MCP socket (the 3.0 review, E1):
-//! `spyc/shutdown`, `spyc/release` and `spyc/upgrade`. Every process of the
+//! `spyc/shutdown`, the `spyc/unwritten` it asks first, `spyc/release` and
+//! `spyc/upgrade`. Every process of the
 //! user reaches that socket, a hosted agent's shell included, so each request
 //! must carry the token of the session jar spyc runs in, which the loop checks
 //! (`McpCommand::Authorize`) before the request is acted on; a spyc in no
@@ -16,7 +17,7 @@ use serde_json::{Value, json};
 
 use super::super::framing::{send_error, send_result};
 use super::tell;
-use crate::mcp_cmd::{McpCommand, McpRequest, McpResponse, ReleaseAnswer};
+use crate::mcp_cmd::{McpCommand, McpRequest, McpResponse, ReleaseAnswer, UnwrittenArchive};
 
 /// The request `spyc attach` sends a spyc older than the one installed, once
 /// the user says yes, to have it `:upgrade`: answered `{"upgrading": true}`
@@ -27,8 +28,17 @@ pub(in crate::mcp) const UPGRADE_METHOD: &str = "spyc/upgrade";
 /// The request `spyc shutdown` sends a session's spyc, once the user says yes,
 /// to have it save the session and quit. A request, not a notification: a spyc
 /// that predates it answers "Method not found" rather than nothing. Its
-/// `params.token` is the session's (`control`).
+/// `params.token` is the session's (`control`), and `params.drop` names the
+/// archives whose unwritten changes the user let go, as [`UNWRITTEN_METHOD`]
+/// gave them: any other's, one's changed since, or every one's when an older
+/// `spyc shutdown` sends none, are kept.
 pub(in crate::mcp) const SHUTDOWN_METHOD: &str = "spyc/shutdown";
+
+/// The request `spyc shutdown` sends before it asks its user: which archives
+/// have unwritten changes, `{"archives": [{"path": …, "state": …}, …]}`
+/// ([`UnwrittenArchive`]). Its `params.token` is
+/// the session's (`control`).
+pub(in crate::mcp) const UNWRITTEN_METHOD: &str = "spyc/unwritten";
 
 /// The request `:attach project` sends another session's spyc to have it let
 /// its session go for the asking spyc to take: `{"session": <id>}`, the file
@@ -95,8 +105,8 @@ fn ask_within(
 /// How long the socket thread waits for the loop's word on a token.
 const AUTHORIZE_WAIT: Duration = Duration::from_secs(5);
 
-/// How long it waits for the loop to say whether it will upgrade: a look at
-/// what spyc runs from and at its tabs, nothing started.
+/// How long it waits for the loop to say whether it will upgrade, or which
+/// archives have unwritten changes: a look, nothing started.
 const UPGRADE_ANSWER_WAIT: Duration = Duration::from_secs(5);
 
 /// Whether `method` may be acted on, carrying `params`' token; why not,
@@ -137,8 +147,8 @@ fn authorized(tx: &Sender<McpRequest>, method: &str, params: &Value) -> Result<(
     }
 }
 
-/// `spyc/shutdown`, `spyc/release` or `spyc/upgrade`, answered on `w`:
-/// refused, with why, unless authorized; an upgrade is answered
+/// `spyc/shutdown`, `spyc/unwritten`, `spyc/release` or `spyc/upgrade`,
+/// answered on `w`: refused, with why, unless authorized; an upgrade is answered
 /// `{"upgrading": true}` once the loop has checked what it needs, else why
 /// not. `conn` is the asking connection, which a release hands the loop.
 pub(super) fn request(
@@ -169,11 +179,26 @@ pub(super) fn request(
             ),
             Err(why) => send_error(w, id.clone(), -32000, &why.to_string()),
         },
+        UNWRITTEN_METHOD => {
+            match ask_within(tx, McpCommand::UnwrittenArchives, UPGRADE_ANSWER_WAIT) {
+                Ok(answer) => send_result(w, id, answer),
+                Err(why) => send_error(w, id.clone(), -32000, &why.to_string()),
+            }
+        }
         _ => {
-            tell(tx, McpCommand::Shutdown);
+            let drop = archives(&params["drop"]);
+            tell(tx, McpCommand::Shutdown { drop });
             send_result(w, id, json!({}))
         }
     }
+}
+
+/// The archives of the list `value`; none when it isn't one.
+pub(in crate::mcp) fn archives(value: &Value) -> Vec<UnwrittenArchive> {
+    let list = value.as_array().map_or(&[][..], Vec::as_slice);
+    list.iter()
+        .filter_map(|v| serde::Deserialize::deserialize(v).ok())
+        .collect()
 }
 
 /// How long the socket thread waits for the loop to take up `spyc/release`:

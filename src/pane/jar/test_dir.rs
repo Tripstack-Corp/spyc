@@ -6,6 +6,16 @@
 
 use std::path::{Path, PathBuf};
 
+/// A jar's process that runs no more: its pid is another process's now,
+/// this test's.
+pub fn gone_jar() -> crate::state::sessions::JarProcess {
+    crate::state::sessions::JarProcess {
+        pid: std::process::id(),
+        started: 1,
+        exact: crate::proc_group::Exact::NONE,
+    }
+}
+
 /// A socket bound at `path` that never listens: what a killed jar leaves,
 /// refusing every connection. A listener bound and closed instead can
 /// still answer for a moment, held by a child another test's thread forked
@@ -255,6 +265,7 @@ mod tests {
                 adopt_process: None,
                 retake: false,
                 only_back: false,
+                after_quit: None,
                 replay_from: None,
                 exit_linger: None,
                 watch: None,

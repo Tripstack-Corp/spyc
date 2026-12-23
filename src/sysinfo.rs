@@ -27,8 +27,8 @@ pub fn pid_alive(pid: u32) -> bool {
     no_pid || crate::running::signalable(pid) != crate::running::Signalable::NoSuchProcess
 }
 
-/// Nanoseconds since the Unix epoch. Same shape as `epoch_secs` but
-/// for hot-path id generators that want sub-second resolution.
+/// Nanoseconds since the Unix epoch, for a name that sorts by when it was
+/// made. Not an id of its own: two spycs can read the same one.
 pub fn epoch_nanos() -> u128 {
     let ts = jiff::Timestamp::now();
     let secs = ts.as_second().max(0) as u128;

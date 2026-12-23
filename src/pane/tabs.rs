@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
-use super::Pane;
+use super::{Closes, Pane};
 
 mod agent;
 mod given;
@@ -826,8 +826,8 @@ impl PaneTabs {
 
     /// Remove the active tab. Returns `true` if tabs remain, `false` if
     /// the last tab was removed (caller should tear down the pane area).
-    pub fn close_active(&mut self) -> bool {
-        self.remove_at(self.active)
+    pub fn close_active(&mut self, closes: &Closes) -> bool {
+        self.remove_at(self.active, closes)
     }
 
     /// The frame's look at *every* tab (`Pane::catch_up`), which leaves the
@@ -886,7 +886,7 @@ impl PaneTabs {
     ///
     /// Tears down the replaced tab's child tree the same way [`Self::remove_at`]
     /// does — dropping the `TabEntry` alone would orphan its grandchildren.
-    pub fn replace_at(&mut self, idx: usize, mut entry: TabEntry) {
+    pub fn replace_at(&mut self, idx: usize, mut entry: TabEntry, closes: &Closes) {
         if idx < self.tabs.len() {
             // A restart's stand-in keeps a kill gone to the program in the
             // jar it ends first (#1792); it names no program.
@@ -898,8 +898,7 @@ impl PaneTabs {
                     .set_told_to_end(was.host.jar_facts().told_to_end);
             }
             let old = std::mem::replace(&mut self.tabs[idx], entry);
-            old.pane
-                .shutdown_detached(std::time::Duration::from_millis(250));
+            old.end_off_loop(closes);
         }
     }
 
@@ -914,20 +913,16 @@ impl PaneTabs {
     /// with subprocesses) would orphan the whole tree because
     /// `portable_pty::Child`'s default Drop is a no-op.
     ///
-    /// The shutdown runs on a **detached thread** (`shutdown_detached`) so the
+    /// The shutdown runs on a **thread of `closes`** (`shutdown_detached`) so the
     /// input thread doesn't freeze 20-250 ms while a child winds down — the
     /// tab disappears from the UI immediately and the reap finishes in the
-    /// background. `PtyHost::Drop`'s hard SIGKILL remains the backstop. (App
-    /// *exit* keeps a synchronous shutdown — see `run_teardown` — to avoid
-    /// orphaning children when the process is about to die.)
-    pub fn remove_at(&mut self, idx: usize) -> bool {
+    /// background. `PtyHost::Drop`'s hard SIGKILL remains the backstop. A quit
+    /// and a handover wait for what `closes` still ends.
+    pub fn remove_at(&mut self, idx: usize, closes: &Closes) -> bool {
         if idx >= self.tabs.len() {
             return !self.tabs.is_empty();
         }
-        let entry = self.tabs.remove(idx);
-        entry
-            .pane
-            .shutdown_detached(std::time::Duration::from_millis(250));
+        self.tabs.remove(idx).end_off_loop(closes);
         self.fixup_last_active_after_remove(idx);
         if self.tabs.is_empty() {
             return false;
@@ -976,7 +971,7 @@ impl PaneTabs {
 #[cfg(test)]
 mod tests {
     use super::{PaneTabs, TabEntry, TabInfo, strip_exit_suffix};
-    use crate::pane::Pane;
+    use crate::pane::{Closes, Pane};
 
     /// A shell tab's agent is the one detected in its foreground, timed from
     /// that agent's start: the codex pin matches rollouts against it, so a
@@ -1110,7 +1105,7 @@ mod tests {
         tabs.switch_to(1); // on 1, last = 0
         // Remove tab 0 (the last-active). active 1 slides to 0; the
         // jump target is gone, so switch_to_last is a no-op.
-        tabs.remove_at(0);
+        tabs.remove_at(0, &Closes::default());
         assert_eq!(tabs.active_index(), 0);
         assert!(!tabs.switch_to_last());
     }
@@ -1122,7 +1117,7 @@ mod tests {
         tabs.switch_to(0); // on 0, last = 2
         // Remove tab 1 (below both active=0? no, above active). It sits
         // below last_active(2), so last_active should slide to 1.
-        tabs.remove_at(1);
+        tabs.remove_at(1, &Closes::default());
         assert!(tabs.switch_to_last());
         assert_eq!(tabs.active_index(), 1); // formerly tab 2
     }

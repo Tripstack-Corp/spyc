@@ -123,7 +123,7 @@ struct Report {
 /// the fake terminal types next through crossterm, as spyc's input thread does.
 fn child_side(sock: &Path) {
     crossterm::terminal::enable_raw_mode().expect("raw mode on the pty");
-    let picker = super::detect_image_picker();
+    let picker = super::ask_at_start(true, crate::config::ColorMode::Ansi256).0;
     let mut conn = UnixStream::connect(sock).expect("the test's socket");
     let probed = picker.map_or_else(
         || "probed none".to_string(),

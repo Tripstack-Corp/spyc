@@ -37,8 +37,13 @@ pub enum Earlier {
         jarred: bool,
     },
     /// It ran, as a process nothing names, its end unseen; `saved` when a
-    /// restored tab's save named none.
-    Unknown { told: bool, saved: bool },
+    /// restored tab's save named none, `jarred` when it ran in a jar, so a
+    /// refusal never tells of a jar the tab never had (#2080).
+    Unknown {
+        told: bool,
+        saved: bool,
+        jarred: bool,
+    },
     /// A start in its place is in flight: the program that start may have
     /// started has nothing naming it yet.
     Starting { told: bool },
@@ -81,12 +86,16 @@ impl Earlier {
                     })
                 }
             }
-            Self::Unknown { told, saved } => Err(Refused {
+            Self::Unknown {
+                told,
+                saved,
+                jarred,
+            } => Err(Refused {
                 program: None,
                 left: Vec::new(),
                 untied: false,
                 told,
-                jarred: true,
+                jarred,
                 saved,
                 starting: false,
             }),
@@ -115,7 +124,11 @@ impl Earlier {
             (State::Ended, ..) => Self::Ended,
             (State::Fresh, ..) | (State::WrittenBefore, None, None) => Self::None,
             (State::Starting | State::StartingTold, ..)
-            | (State::Running | State::ToldToEnd, None, _) => Self::Unknown { told, saved: true },
+            | (State::Running | State::ToldToEnd, None, _) => Self::Unknown {
+                told,
+                saved: true,
+                jarred: saved.jar_socket.is_some(),
+            },
             (_, Some(program), socket) => Self::Ran {
                 program,
                 told,
@@ -124,6 +137,7 @@ impl Earlier {
             (State::WrittenBefore, None, Some(_)) => Self::Unknown {
                 told: false,
                 saved: false,
+                jarred: true,
             },
         }
     }
@@ -210,7 +224,23 @@ pub enum Started {
 /// the OS refused ran nothing (the owner's (B)). The tab and the start share
 /// it, so a save taken meanwhile says it too.
 #[derive(Clone, Debug, Default)]
-pub struct Forget(std::sync::Arc<(std::sync::atomic::AtomicU8, std::sync::OnceLock<PathBuf>)>);
+pub struct Forget(
+    std::sync::Arc<(
+        std::sync::atomic::AtomicU8,
+        std::sync::OnceLock<PathBuf>,
+        Named,
+    )>,
+);
+
+/// The tab a [`Forget`] is of, for the mark its start leaves
+/// (`jar::start_mark`, #2541).
+#[derive(Debug, Default)]
+struct Named {
+    /// The tab's id.
+    tab: std::sync::OnceLock<String>,
+    /// The ids it had before its restarts, since a save last listed it.
+    before: std::sync::Mutex<Vec<String>>,
+}
 
 /// A [`Forget`] once the tab has forgotten its program.
 const FORGOT: u8 = 1;
@@ -266,6 +296,37 @@ impl Forget {
     #[must_use]
     pub fn ran_nothing(&self) -> bool {
         self.0.0.load(std::sync::atomic::Ordering::Acquire) == NOTHING_RAN
+    }
+
+    /// The start is the tab `tab`'s.
+    pub fn of_tab(&self, tab: &str) {
+        let _ = self.0.2.tab.set(tab.to_string());
+    }
+
+    /// The tab's id, for a tab's start.
+    #[must_use]
+    pub fn tab(&self) -> Option<&str> {
+        self.0.2.tab.get().map(String::as_str)
+    }
+
+    /// The tab had each of `ids` before: a session on disk may name it so.
+    pub fn replacing(&self, ids: impl IntoIterator<Item = String>) {
+        super::jar::start_mark::also(&mut self.before(), ids);
+    }
+
+    /// The ids the tab had before, those a session on disk may name it by.
+    #[must_use]
+    pub fn replaced(&self) -> Vec<String> {
+        self.before().clone()
+    }
+
+    /// A save lists the tab by its own id: none before matters.
+    pub fn listed(&self) {
+        self.before().clear();
+    }
+
+    fn before(&self) -> std::sync::MutexGuard<'_, Vec<String>> {
+        (self.0.2.before.lock()).unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// The start asks for the jar at `jar`, which the tab keeps once it
@@ -382,6 +443,11 @@ impl super::Pane {
             return Earlier::Ended;
         }
         let jarred = self.host.jarred() || self.jar_socket().is_some() || lost.is_some();
+        let unknown = Earlier::Unknown {
+            told,
+            saved: false,
+            jarred,
+        };
         if let Some(program) = facts.program() {
             return Earlier::Ran {
                 program,
@@ -391,7 +457,7 @@ impl super::Pane {
         }
         // A start ran in the tab's place and nothing named what it started.
         if self.host.forget.forgot() {
-            return Earlier::Unknown { told, saved: false };
+            return unknown;
         }
         // A start whose spawn the OS refused ran nothing in the tab's place,
         // its earlier program shown ended first.
@@ -410,26 +476,33 @@ impl super::Pane {
         }
         // A start that failed before it looked, nothing naming the program it
         // had to look for (#2494).
-        if let Some(unnamed) = facts.unnamed() {
+        if let Some(unnamed) = facts.unnamed(self.jar_socket().is_some()) {
             return unnamed;
         }
         match lost {
             // A stand-in for a start that ran nothing.
             Some(super::jar::Lost::Unstarted) if self.jar_socket().is_none() => Earlier::None,
-            _ if jarred => Earlier::Unknown { told, saved: false },
+            _ if jarred => unknown,
             // A program on a PTY of spyc's, never reaped, is its child still:
             // its pid names no other process. A pane with no pid and no exit
             // seen (a stand-in not yet ended) names nothing.
-            _ => match self.host.process_id() {
-                None => Earlier::Unknown { told, saved: false },
-                Some(pid) => {
-                    super::jar::process_of(pid).map_or(Earlier::Ended, |program| Earlier::Ran {
-                        program,
+            _ => self.host.process_id().map_or(unknown, |pid| {
+                let read = crate::proc_group::read_of(pid);
+                match read.start {
+                    crate::proc_group::Start::Gone => Earlier::Ended,
+                    // Still there, as nothing reaped it (#2080).
+                    crate::proc_group::Start::Unreadable => unknown,
+                    crate::proc_group::Start::At(started) => Earlier::Ran {
+                        program: JarProcess {
+                            pid,
+                            started,
+                            exact: read.exact,
+                        },
                         told,
                         jarred: false,
-                    })
+                    },
                 }
-            },
+            }),
         }
     }
 }
@@ -490,6 +563,7 @@ mod tests {
             Earlier::Unknown {
                 told: false,
                 saved: true,
+                jarred: true,
             },
             Earlier::Starting { told: false },
         ] {
@@ -517,7 +591,11 @@ mod tests {
     /// save taken mid-start names nothing that start began.
     #[test]
     fn a_restore_looks_for_what_its_save_names() {
-        let unknown = |told| Earlier::Unknown { told, saved: true };
+        let unknown = |told, jarred| Earlier::Unknown {
+            told,
+            saved: true,
+            jarred,
+        };
         let ran = |told, jarred| Earlier::Ran {
             program: PROGRAM,
             told,
@@ -526,19 +604,25 @@ mod tests {
         let before = Earlier::Unknown {
             told: false,
             saved: false,
+            jarred: true,
         };
         for (state, program, socket, earlier) in [
             (State::WrittenBefore, None, false, Earlier::None),
             (State::WrittenBefore, None, true, before),
             (State::WrittenBefore, Some(PROGRAM), true, ran(false, true)),
-            (State::Running, None, false, unknown(false)),
-            (State::Running, None, true, unknown(false)),
+            (State::Running, None, false, unknown(false, false)),
+            (State::Running, None, true, unknown(false, true)),
             (State::Running, Some(PROGRAM), false, ran(false, false)),
             (State::ToldToEnd, Some(PROGRAM), true, ran(true, true)),
-            (State::ToldToEnd, None, true, unknown(true)),
+            (State::ToldToEnd, None, true, unknown(true, true)),
             (State::Ended, Some(PROGRAM), true, Earlier::Ended),
-            (State::Starting, Some(PROGRAM), true, unknown(false)),
-            (State::StartingTold, Some(PROGRAM), true, unknown(true)),
+            (State::Starting, Some(PROGRAM), true, unknown(false, true)),
+            (
+                State::StartingTold,
+                Some(PROGRAM),
+                true,
+                unknown(true, true),
+            ),
             (State::Fresh, None, false, Earlier::None),
         ] {
             let tab = saved(state, program, socket);
@@ -548,5 +632,47 @@ mod tests {
                 "{state:?} {program:?} {socket}"
             );
         }
+    }
+
+    /// #2080: a program on a PTY of spyc's, its exit not seen and its start
+    /// unreadable, is its child still: it hasn't ended, whatever the tab
+    /// remembers of its start, so nothing starts in its place and a save
+    /// says it runs. Once its exit is seen, it has.
+    #[test]
+    fn a_program_whose_start_cant_be_read_hasnt_ended_until_its_exit_is_seen() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::proc_group::READ_FAILS.set(Some(rustix::io::Errno::AGAIN.raw_os_error()));
+        let mut pane = crate::pane::Pane::spawn_with_env(
+            "cat",
+            24,
+            80,
+            dir.path(),
+            &dir.path().join("context"),
+            &[],
+            std::sync::Arc::new(|| {}),
+        )
+        .unwrap();
+        let mut seen = Vec::new();
+        for forgot in [true, false] {
+            if !forgot {
+                pane.host.forget = Forget::default();
+            }
+            assert_eq!(pane.host.forget.forgot(), forgot, "premise");
+            let refused = pane.earlier().shown_ended();
+            seen.push((forgot, refused.map_err(|r| r.jarred), pane.program_state()));
+        }
+        pane.end_for_restart();
+        let ended = pane.earlier();
+        crate::proc_group::READ_FAILS.set(None);
+        assert_eq!(
+            seen,
+            [
+                (true, Err(false), State::Running),
+                (false, Err(false), State::Running)
+            ],
+            "(the start remembered, whether a start in its place may go ahead or is refused \
+             beside a jar, what a save says)"
+        );
+        assert_eq!(ended, Earlier::Ended, "its exit was seen");
     }
 }

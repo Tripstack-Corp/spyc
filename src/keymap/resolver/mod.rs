@@ -399,11 +399,8 @@ impl Resolver {
                 }
                 // `^X` (chmod +x) demoted to `:chmod` to free the key.
                 KeyCode::Char('r' | 'R') => ResolverOutcome::Action(Action::ReloadConfig),
-                // Ctrl-backslash toggles the split pane. Some terminals
-                // deliver this as `Char('\\')` with CONTROL (handled
-                // here); others as the raw 0x1c / FS byte (handled at
-                // the top-level match below).
-                KeyCode::Char('\\') => ResolverOutcome::Action(Action::TogglePane),
+                // Ctrl-backslash toggles the split pane.
+                _ if super::is_ctrl_backslash(ev) => ResolverOutcome::Action(Action::TogglePane),
                 _ => ResolverOutcome::Ignored,
             };
             self.reset();
@@ -545,11 +542,10 @@ impl Resolver {
             return out;
         }
 
-        // Pane toggle alternate paths. Ctrl-\ on some terminals comes
-        // through as the raw FS byte 0x1c rather than `Char('\\')` with
-        // CONTROL, so we match both. F10 is an unambiguous fallback for
-        // terminals that swallow Ctrl-\ entirely.
-        if matches!(ev.code, KeyCode::Char('\x1c') | KeyCode::F(10)) {
+        // Pane toggle alternate paths: Ctrl-\ as a raw byte with no
+        // CONTROL, and F10, an unambiguous fallback for terminals that
+        // swallow Ctrl-\ entirely.
+        if super::is_ctrl_backslash(ev) || matches!(ev.code, KeyCode::F(10)) {
             self.reset();
             return ResolverOutcome::Action(Action::TogglePane);
         }

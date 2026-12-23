@@ -1,0 +1,163 @@
+//! Programs that end beside the loop: a closed or restarted tab's, a killed
+//! capture's, one whose tab closed while it started. Each is ended on a
+//! thread of its own (SIGTERM, a grace, SIGKILL), so no close holds the
+//! loop, and counted here until that thread is done.
+//!
+//! A thread ends with its process, so a quit and a handover wait for every one
+//! (`App::see_closes_out`): else the kill is never sent, and the program runs
+//! on with no tab (#2468, #2492). That wait has no clock of its own. Each
+//! thread's waits have theirs, a tab's at a quit: the grace, the wait for a
+//! killed program's exit, and for the jar to take what was queued for it.
+
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use super::Pane;
+use super::pty_host::PtyHost;
+
+/// How long a closed tab's program has to end once asked.
+const CLOSE_GRACE: Duration = Duration::from_millis(250);
+
+/// The programs still ending, shared with the thread that ends each.
+#[derive(Clone, Default)]
+pub struct Closes(Arc<Shared>);
+
+#[derive(Default)]
+struct Shared {
+    state: Mutex<State>,
+    ended: Condvar,
+}
+
+#[derive(Default)]
+struct State {
+    next: u64,
+    going: Vec<(u64, String)>,
+    unseen: Vec<Unseen>,
+}
+
+/// A program whose end wasn't seen: it may run on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unseen {
+    /// Its tab or capture, and its pid.
+    pub what: String,
+    /// What its jar never took of what spyc sent it, by kind; empty when it
+    /// took everything, the kill too.
+    pub unsent: String,
+}
+
+impl Shared {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// One close under way: counted until this drops, a panic of its thread's
+/// included.
+struct Going {
+    closes: Closes,
+    id: u64,
+}
+
+impl Drop for Going {
+    fn drop(&mut self) {
+        self.closes.0.lock().going.retain(|(id, _)| *id != self.id);
+        self.closes.0.ended.notify_all();
+    }
+}
+
+/// What a close ends.
+pub enum Closed {
+    Host(Box<PtyHost>),
+    /// A tab's: its parser is stopped on the close's thread, as that can take
+    /// a moment too.
+    Pane(Box<Pane>),
+}
+
+impl From<PtyHost> for Closed {
+    fn from(host: PtyHost) -> Self {
+        Self::Host(Box::new(host))
+    }
+}
+
+impl Closed {
+    fn into_host(self) -> PtyHost {
+        match self {
+            Self::Host(host) => *host,
+            Self::Pane(pane) => pane.take_host(),
+        }
+    }
+}
+
+impl Closes {
+    /// Count the close of `what` until what this returns drops.
+    fn begin(&self, what: String) -> Going {
+        let mut state = self.0.lock();
+        state.next += 1;
+        let id = state.next;
+        state.going.push((id, what));
+        drop(state);
+        Going {
+            closes: self.clone(),
+            id,
+        }
+    }
+
+    /// End the program of `closed`, which `what` names, on a thread of its
+    /// own, given `grace` to end once asked.
+    pub fn end_off_loop(&self, grace: Duration, what: String, closed: Closed) {
+        let going = self.begin(what.clone());
+        std::thread::spawn(move || {
+            let mut host = closed.into_host();
+            if let Some(unseen) = end_program(what, &mut host, grace) {
+                going.closes.0.lock().unseen.push(unseen);
+            }
+            // Its drop signals what still runs, so before the count goes.
+            drop(host);
+            drop(going);
+        });
+    }
+
+    /// What is still ending, by name.
+    pub fn going(&self) -> Vec<String> {
+        let state = self.0.lock();
+        state.going.iter().map(|(_, what)| what.clone()).collect()
+    }
+
+    /// Wait for every close to be done: each program whose end was never
+    /// seen, once.
+    pub fn wait(&self) -> Vec<Unseen> {
+        let mut state = self
+            .0
+            .ended
+            .wait_while(self.0.lock(), |state| !state.going.is_empty())
+            .unwrap_or_else(PoisonError::into_inner);
+        std::mem::take(&mut state.unseen)
+    }
+}
+
+impl super::tabs::TabEntry {
+    /// End the closed tab's program off the loop, named by its label.
+    pub(super) fn end_off_loop(self, closes: &Closes) {
+        let what = format!("tab {}", self.info.shown_label());
+        self.pane.shutdown_detached(CLOSE_GRACE, what, closes);
+    }
+}
+
+/// End `host`'s program, and once its jar has what spyc queued for it, the
+/// word of an exit read or the kill, end that connection. The program, when
+/// it ran and no end of it was seen.
+fn end_program(what: String, host: &mut PtyHost, grace: Duration) -> Option<Unseen> {
+    let pid = host.process_id();
+    let unseen = host.end_unless_restarted(grace)?;
+    let unsent = host.close_jar_and_wait(Instant::now() + super::jar::WRITE_STALL);
+    unseen.then(|| Unseen {
+        what: pid.map_or_else(|| what.clone(), |pid| format!("{what} (pid {pid})")),
+        unsent: unsent
+            .filter(|unsent| !unsent.is_empty())
+            .map_or_else(String::new, |unsent| unsent.to_string()),
+    })
+}
+
+#[cfg(test)]
+#[path = "closes_tests.rs"]
+mod tests;

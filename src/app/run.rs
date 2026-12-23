@@ -542,7 +542,8 @@ impl App {
     /// Stays **synchronous** (unlike the interactive `^a x` close, which
     /// off-threads via `Pane::shutdown_detached`): the process is about to
     /// exit, and a detached reaper would die with it before killing children
-    /// in their own `setsid` process groups — orphaning the tree.
+    /// in their own `setsid` process groups — orphaning the tree. For the
+    /// same reason it waits for the closes still going (`see_closes_out`).
     ///
     /// Called from `main` *after* `restore_terminal`, so it runs on the normal
     /// screen: a child that doesn't exit promptly gets a `spyc: waiting for …`
@@ -584,6 +585,11 @@ impl App {
         // Released jars no quit let go: a loop that ended another way. With
         // no word that the answer was written, they stay this session's.
         let _ = self.let_released_jars_go();
+        if !ends_jars {
+            self.end_closed_starts("quit");
+        }
+        // Last: each tab's own end above ran beside these.
+        self.see_closes_out("quit");
         self.close_event_log();
     }
 
@@ -653,6 +659,7 @@ impl App {
             Ending::ReaderPanicked => "the input reader panicked",
             Ending::TerminalLost => "the terminal closed",
         };
+        self.leave_unwritten_noted();
         for (_, host) in self.jar_hosts() {
             host.sever_jar();
         }
@@ -688,6 +695,7 @@ impl App {
         self.wire_at_startup();
         self.start_own_jar(terminal, foreground_exec);
         self.watch_continues();
+        self.say_kept_archives();
     }
 
     pub fn run(&mut self, terminal: &mut Tui) -> Result<()> {

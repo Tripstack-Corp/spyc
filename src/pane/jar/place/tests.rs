@@ -52,6 +52,34 @@ fn a_gone_sessions_socket_and_token_are_swept() {
     );
 }
 
+/// What a gone session's last terminal was is swept, and a live one's kept.
+#[test]
+fn a_gone_sessions_terminal_is_swept() {
+    let dir = super::super::test_dir::TestDir::new("pt");
+    crate::state::with_state_root(dir.path(), || {
+        let place = place_in(dir.path());
+        let sessions = place.prepare_sessions().unwrap();
+        let [gone, live] = ["CUMIN_TEST", "SUMAC_TEST"].map(|n| sessions.join(format!("{n}.sock")));
+        stale_socket(&gone);
+        let _live = std::os::unix::net::UnixListener::bind(&live).unwrap();
+        for socket in [&gone, &live] {
+            super::super::session::name_terminal(socket, &crate::terminal::named::Named::default())
+                .unwrap();
+        }
+        let kept = |name: &str| {
+            let root = crate::state::state_root().unwrap();
+            root.join("session-terminals").join(name).exists()
+        };
+        assert!(kept("CUMIN_TEST") && kept("SUMAC_TEST"), "premise");
+
+        // Too young for its socket to be swept: its free lock tells.
+        sweep(&place, Duration::from_secs(3600));
+
+        assert!(!kept("CUMIN_TEST"), "the gone session's terminal is left");
+        assert!(kept("SUMAC_TEST"), "the live session's terminal is gone");
+    });
+}
+
 /// A place finds the saved sessions where spyc saves them, from the tokens'
 /// directory, whichever thread asks: a sweep on a start's worker thread
 /// reads the same sessions as the loop.
@@ -1244,6 +1272,7 @@ fn jarred(place: &Place, cwd: &Path) -> crate::pane::pty_host::PtyHost {
             adopt_process: None,
             retake: false,
             only_back: false,
+            after_quit: None,
             replay_from: None,
             exit_linger: None,
             watch: None,
@@ -1318,6 +1347,7 @@ fn a_retake_under_a_directory_open_to_others_is_detached_at_once() {
         adopt_process: None,
         retake: true,
         only_back: false,
+        after_quit: None,
         replay_from: None,
         exit_linger: None,
         watch: None,
@@ -1327,7 +1357,8 @@ fn a_retake_under_a_directory_open_to_others_is_detached_at_once() {
     let (tx, rx) = std::sync::mpsc::channel();
     let asked = socket.clone();
     std::thread::spawn(move || {
-        let back = super::super::take::back(&spec, &asked, (24, 80));
+        let back =
+            super::super::take::back(&spec, &asked, (24, 80)).map(super::super::take::Back::jarred);
         let _ = tx.send(back.map_err(|e| format!("{e:#}")));
     });
     // The bound only stops the test: a retake that came back has decided.

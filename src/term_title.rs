@@ -7,7 +7,7 @@
 //! count of the tabs blocked in the others when there are any:
 //! `🌶️: spyc (■2) · SAFFRON_CUMIN`.
 //!
-//! When `$TMUX` is set, every emitted sequence is wrapped in tmux's
+//! When the terminal is tmux (`terminal::named`), every emitted sequence is wrapped in tmux's
 //! DCS passthrough so it reaches the outer terminal (e.g. iTerm2).
 //! For the wrapped sequences to actually take effect on the outer
 //! title, the user needs `set -g set-titles on` in tmux. Absent that,
@@ -16,9 +16,7 @@
 use std::io::{self, Write};
 use std::path::Path;
 
-fn in_tmux() -> bool {
-    std::env::var_os("TMUX").is_some()
-}
+use crate::terminal::named::in_tmux;
 
 /// Wrap a raw escape sequence in tmux's DCS passthrough when
 /// `in_tmux` is true. Inner ESCs must be doubled in the wrapped form.
@@ -49,7 +47,7 @@ pub fn push() -> io::Result<()> {
 /// `terminal::terminal_restore_seq` to write with every other restore.
 ///
 /// The signal teardown bakes this into its precomputed restore string: a
-/// handler can't call `in_tmux` (an env read is not async-signal-safe), so the
+/// handler can't call `in_tmux` (it takes a lock and reads the environment), so the
 /// tmux wrapping has to be resolved before the signal arrives.
 pub fn pop_sequence() -> String {
     wrap("\x1b[23;0t", in_tmux())

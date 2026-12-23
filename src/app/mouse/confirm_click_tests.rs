@@ -4,7 +4,10 @@
 //! stays up. Each case raises the prompt as the app does, goes through
 //! `handle_mouse`, and aims at what the frame draws.
 
-use super::menu_tests::{app_over_entries, app_with_tab, ctrl_a, cursor_on, flash};
+use super::menu_tests::{
+    app_over_entries, app_with_tab, ctrl_a, cursor_on, drawn_at, flash, right_click,
+};
+use super::pager_menu_tests::row_at;
 use super::tests::{FRAME, centre, click, drawn, press};
 use crate::app::archive_ops::{ArchiveOp, ArchiveOutcome};
 use crate::app::{App, Effect, Mode, Prompt, PromptKind};
@@ -158,6 +161,45 @@ fn a_click_on_n_keeps_the_tab() {
         assert!(prompting(&app).is_none(), "the prompt is answered");
         assert_eq!(tab_count(&app), 1, "the tab stays");
         assert_eq!(pane_id(&app), before, "the same tab");
+    });
+}
+
+/// The close row of the tab's menu, clicked, on a tab whose program let go of
+/// its terminal and may run on (`[exited ?]`): it asks as `^a x` does, and a
+/// click on `y`, once the question is on the screen, closes the tab.
+#[test]
+fn a_click_on_the_menus_close_row_asks_about_a_program_that_may_still_run() {
+    with_mouse(|tmp| {
+        let command = crate::test_programs::drops_its_terminal(tmp, false);
+        let shell = crate::test_programs::LETS_GO_SHELL;
+        let mut app = crate::shell::with_test_shell(shell, || app_with_tab(tmp, &command));
+        let tabs = app.runtime.project_mut().pane_tabs.as_mut().expect("a tab");
+        tabs.active_info_mut().relabel("vite");
+        let mut patience = crate::patience::Patience::new("the tab's terminal to close");
+        while !app.active_tab_label().ends_with("[exited ?]") {
+            patience.tick(|| app.active_tab_label());
+            app.drain_pane_output();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let label = drawn_at(&mut app, "vite [exited ?]");
+        right_click(&mut app, label);
+        let row = row_at(&mut app, "close pane tab");
+        click(&mut app, row);
+
+        let Mode::Prompting(asked) = &app.state.mode else {
+            panic!("the click asked nothing: {:?}", flash(&app));
+        };
+        assert!(
+            asked.prefix.contains("'vite'") && asked.prefix.contains("may still run"),
+            "{}",
+            asked.prefix
+        );
+        assert_eq!(tab_count(&app), 1, "the tab closed unasked");
+        let at = choice(&mut app, 'y');
+        app.note_frame_drawn(0);
+        app.runtime.inputs_handled = 1;
+        click(&mut app, at);
+        assert_eq!(tab_count(&app), 0, "`y` closes it");
     });
 }
 

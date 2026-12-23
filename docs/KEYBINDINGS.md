@@ -135,7 +135,7 @@ file view.
 | `^a C` | New tab: asks for the command, then the directory |
 | `^a n` / `^a ]` | Next tab |
 | `^a p` / `^a [` | Prev tab |
-| `^a K` / `^a x` | Close tab (confirms first while its child is still running; an `[exited ?]` tab closes with no question, though its program may still run) |
+| `^a K` / `^a x` | Close tab (ends its program; confirms first while that still runs, or may, as an `[exited ?]` tab's may) |
 | `^a 1`..`9` | Switch to tab N |
 | `^a ^a` | Jump to last-active tab |
 | `^a r` | Rename tab |
@@ -335,7 +335,7 @@ appear on the top bar and persist across `spyc -r`.
 | `Space p` | Jump to `PROJECT_HOME` (leader; `^a Space p` from the pane) |
 | `gP` / `Space P` | Set `PROJECT_HOME` to current directory |
 | `Space n` | Open a directory as a project, and go to it |
-| `Space x` | Close the project in view (asks first while anything in it runs) |
+| `Space x` | Close the project in view (asks first while anything in it runs, or an `[exited ?]` tab's program may) |
 | `Space j` | List the open projects, to go to one, and those closed lately, to reopen one (`j`/`k` + Enter, or `1`-`9`; `K`/`J` move the highlighted project up or down) |
 | `Space Space` | Go to the project you were in last |
 | `Space 1`..`Space 9` | Go to open project N |
@@ -351,14 +351,14 @@ appear on the top bar and persist across `spyc -r`.
 | `?` / `F1` / `Space ?` | This help overlay |
 | `Space a` / `:about` | The about page |
 | `Space w l` / `Space w n` / `Space w d` | Worktree list / new / delete (`W l` / `W n` / `W d` in the file list) |
-| `Q` / `ZZ` / `:q` | Quit, saving the session and ending its tabs, background tasks and running `!` command. `Q` and `ZZ` want a second press within two seconds; `:q` quits at once, or asks `[y/N]` while a tab or task is still running or an archive has unwritten changes. Where `^d` would keep them running, the warning says so |
-| `^d` / `Space d` / `:detach` | Detach: spyc runs on with its tabs, and `spyc attach` brings it back. From the agent pane, where `^d` is the program's, it's `^a Space d`. The first `^d` after `spyc` or `spyc -r` drops unwritten archive changes without asking |
+| `Q` / `ZZ` / `:q` | Quit, saving the session and ending its tabs, background tasks and running `!` command. `Q` and `ZZ` want a second press within two seconds; `:q` quits at once, or asks `[y/N]` while a tab or task is still running, an `[exited ?]` tab's program may be, or an archive has unwritten changes. Where `^d` would keep them running, the warning says so |
+| `^d` / `Space d` / `:detach` | Detach: spyc runs on with its tabs, and `spyc attach` brings it back. From the agent pane, where `^d` is the program's, it's `^a Space d`. The first `^d` after `spyc` or `spyc -r` asks before it drops unwritten archive changes |
 | `:attach` | List the other sessions running, with their projects |
 | `:attach project NAME` | Bring session NAME's projects into this spyc, their tabs running on; that session ends |
 | `:detach project [NAME]` | Move the project in view, or the open one named, into a session of its own, its tabs running on; `spyc attach` reaches it by the name spyc shows |
 | `:attach tab NAME` | Bring session NAME's tabs into the project in view, their programs running on; that session ends |
 | `:detach tab [N]` | Move the active tab, or tab N, into a session of its own, its program running on; its project stays here |
-| `:upgrade` | Move the session to the spyc installed since this one started, its tabs running on. It drops unwritten archive changes without asking, and so does the first `^d` after `spyc` or `spyc -r` |
+| `:upgrade` | Move the session to the spyc installed since this one started, its tabs running on. It asks before it drops unwritten archive changes |
 | `q` | Doesn't quit: flashes a hint instead, keeping the key for macro recording |
 | `gV` / `:version` | Show the spyc version |
 

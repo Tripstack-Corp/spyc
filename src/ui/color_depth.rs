@@ -17,7 +17,8 @@ use ratatui::style::Color;
 
 use crate::config::ColorMode;
 
-/// The concrete colour depth spyc renders at — resolved once at startup from the
+/// The concrete colour depth spyc renders at — resolved at startup, and for each
+/// terminal that attaches to its own jar, from the
 /// [`ColorMode`] preference (CLI > config > auto: `$COLORTERM`, else the
 /// terminal's own answer).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,8 +69,8 @@ fn claims_24bit(colorterm: Option<&str>) -> bool {
     colorterm.is_some_and(|c| c.contains("truecolor") || c.contains("24bit"))
 }
 
-/// What spyc knows of its terminal's colours before its first frame: what the
-/// environment says, read at startup, and what the terminal answered.
+/// What spyc knows of its terminal's colours: what the variables that name it
+/// say (`terminal::named`), and what it answered.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Hints {
     /// `$COLORTERM`.
@@ -109,9 +110,10 @@ impl Hints {
 
 /// What the spyc a `^d` or `:detach project` starts in a session's own jar is
 /// told of the depth this one draws in. It starts with no terminal to ask,
-/// and `spyc attach` asks nothing (#2185), so a session drawn in truecolor
-/// hands on `COLORTERM=truecolor`, which [`resolve`] reads as the user's
-/// own claim: a config or `--color` there still wins.
+/// so a session drawn in truecolor hands on `COLORTERM=truecolor` (#2185),
+/// which [`resolve`] reads as the user's own claim: a config or `--color`
+/// there still wins. It stands until a terminal attaches and says what it is
+/// (`terminal::named`).
 pub fn handed_on_env(depth: ColorDepth) -> Vec<(&'static str, &'static str)> {
     match depth {
         ColorDepth::TrueColor => vec![("COLORTERM", "truecolor")],

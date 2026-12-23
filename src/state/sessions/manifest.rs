@@ -66,8 +66,8 @@ fn taken_on(running: bool, pid: Option<u32>, handed_over: impl FnOnce() -> bool)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Manifest {
     pub version: u32,
-    /// The file's name, `<id>.json`: when the session was created, in epoch
-    /// millis. A restore that adopts the file keeps it.
+    /// The file's name, `<id>.json`: random ([`super::new_id`]), so it says
+    /// nothing of when. A restore that adopts the file keeps it.
     pub id: u64,
     pub epoch_secs: u64,
     #[serde(default)]
@@ -1464,6 +1464,7 @@ mod tests {
                 adopt_process: None,
                 retake: false,
                 only_back: false,
+                after_quit: None,
                 replay_from: None,
                 exit_linger: Some(Duration::from_secs(3600)),
                 watch: None,
@@ -1684,6 +1685,7 @@ mod tests {
                 adopt_process: None,
                 retake: false,
                 only_back: false,
+                after_quit: None,
                 replay_from: None,
                 exit_linger: None,
                 watch: None,
@@ -1997,6 +1999,7 @@ mod tests {
                     adopt_process: None,
                     retake: false,
                     only_back: false,
+                    after_quit: None,
                     replay_from: None,
                     exit_linger: Some(Duration::from_secs(300)),
                     watch: None,
@@ -2186,6 +2189,7 @@ mod tests {
                 adopt_process: None,
                 retake: false,
                 only_back: false,
+                after_quit: None,
                 replay_from: None,
                 exit_linger: None,
                 watch: None,

@@ -155,12 +155,20 @@ impl AppState {
         )]
     }
 
+    /// Where in the inventory the item under the focused column's cursor is,
+    /// by the row's id: it may have changed since, from another project, so a
+    /// row number may name another item.
+    pub fn inventory_cursor_index(&self) -> Option<usize> {
+        let col = self.cur();
+        let id = col.rows.get(col.cursor.index)?.entry_id.as_ref()?;
+        self.inventory.items().position(|i| &i.id == id)
+    }
+
     /// Remove the cursor item from inventory (move to graveyard).
     pub fn drop_cursor(&self) -> Vec<crate::app::Effect> {
         if let Some(id) = self
-            .inventory
-            .items()
-            .nth(self.cur().cursor.index)
+            .inventory_cursor_index()
+            .and_then(|at| self.inventory.items().nth(at))
             .map(|i| i.id.clone())
         {
             vec![crate::app::Effect::Inventory(

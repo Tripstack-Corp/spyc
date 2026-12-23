@@ -357,6 +357,7 @@ impl IndexBuilder {
                 truncated: self.truncated,
                 total_uncompressed,
                 compressed_size,
+                print: Vec::new(),
             },
             self.facts,
         )
@@ -433,6 +434,9 @@ pub struct ArchiveIndex {
     pub total_uncompressed: u64,
     /// Size of the archive file itself.
     pub compressed_size: u64,
+    /// What tells the file this was read from ([`super::read::print`]). Empty
+    /// for an index made any other way, which no write is made by.
+    pub print: Vec<u8>,
 }
 
 impl ArchiveIndex {
@@ -446,6 +450,7 @@ impl ArchiveIndex {
             truncated: false,
             total_uncompressed: 0,
             compressed_size: 0,
+            print: Vec::new(),
         }
     }
 

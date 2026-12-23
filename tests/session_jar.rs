@@ -66,6 +66,15 @@ const KITTY: &[(&[u8], &[u8])] = &[
     (b"\x1b[c", b"\x1b[?62;22c"),
     (b"\x1b[5n", b"\x1b[0n"),
     (b"\x1b[6n", b"\x1b[1;1R"),
+    (
+        b"\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\",
+        b"\x1b_Gi=31;OK\x1b\\",
+    ),
+    // The same, passed on by tmux.
+    (
+        b"\x1b\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\x1b\\",
+        b"\x1b_Gi=31;OK\x1b\\",
+    ),
 ];
 const PLAIN: &[(&[u8], &[u8])] = &[
     (b"\x1b[16t", b"\x1b[6;16;8t"),
@@ -198,8 +207,37 @@ impl Jar {
         flags: &[&str],
         extra: &[(&str, &Path)],
     ) -> Self {
-        let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
-        let binary = spyc.with_file_name("spyc-jar");
+        Self::start_spyc(dirs, socket, flags, extra, &[])
+    }
+
+    /// [`Self::start_with_env`], spyc in it given `args`.
+    fn start_spyc(
+        dirs: &Dirs,
+        socket: PathBuf,
+        flags: &[&str],
+        extra: &[(&str, &Path)],
+        args: &[&str],
+    ) -> Self {
+        // The jar passes none of its environment's knobs on to its program.
+        let spyc_pauses = (extra.iter())
+            .filter(|(k, _)| k.starts_with("SPYC_PAUSE"))
+            .map(|(k, v)| format!("--spyc-debug-knob={k}={}", v.display()));
+        let argv = std::iter::once(env!("CARGO_BIN_EXE_spyc").to_string())
+            .chain(spyc_pauses)
+            .chain(args.iter().map(ToString::to_string))
+            .collect();
+        Self::start_argv(dirs, socket, flags, extra, argv)
+    }
+
+    /// [`Self::start_env`], its program `argv`, with the jar's `flags`.
+    fn start_argv(
+        dirs: &Dirs,
+        socket: PathBuf,
+        flags: &[&str],
+        extra: &[(&str, &Path)],
+        argv: Vec<String>,
+    ) -> Self {
+        let binary = Path::new(env!("CARGO_BIN_EXE_spyc")).with_file_name("spyc-jar");
         let mut process = Command::new(&binary)
             .args(["--wire", &spyc_jar::proto::VERSION.to_string()])
             .args(flags)
@@ -220,7 +258,7 @@ impl Jar {
             cols: 80,
             hold: None,
             exit_linger: None,
-            argv: vec![spyc.display().to_string()],
+            argv,
         };
         let mut stdin = process.stdin.take().unwrap();
         stdin.write_all(&start.encode()).unwrap();
@@ -622,6 +660,18 @@ impl Attached {
     /// `program ARGS` on a PTY of the test's own, as [`Self::start_env`]
     /// starts spyc.
     fn start_program(dirs: &Dirs, program: &Path, args: &[&str], extra: &[(&str, &Path)]) -> Self {
+        Self::start_answering(dirs, program, args, extra, KITTY)
+    }
+
+    /// [`Self::start_program`], its terminal giving `answers` to spyc's
+    /// queries.
+    fn start_answering(
+        dirs: &Dirs,
+        program: &Path,
+        args: &[&str],
+        extra: &[(&str, &Path)],
+        answers: &'static [(&'static [u8], &'static [u8])],
+    ) -> Self {
         use portable_pty::{PtySize, native_pty_system};
         use std::io::Read;
         let pair = native_pty_system()
@@ -661,6 +711,7 @@ impl Attached {
                 let _master = held;
                 let _reading = reading;
                 let mut buf = [0u8; 8192];
+                let mut carry = Vec::new();
                 loop {
                     drop(
                         gate.lock()
@@ -673,11 +724,8 @@ impl Attached {
                         break;
                     }
                     let chunk = &buf[..n];
-                    for (query, answer) in KITTY {
-                        let asked = chunk.windows(query.len()).filter(|w| w == query).count();
-                        for _ in 0..asked {
-                            let _ = keys.lock().unwrap().write_all(answer);
-                        }
+                    for (_, answer) in asked_in(&mut carry, chunk, answers) {
+                        let _ = keys.lock().unwrap().write_all(answer);
                     }
                     seen.lock().unwrap().extend_from_slice(chunk);
                 }
@@ -1497,7 +1545,7 @@ fn each_terminal_that_attaches_to_spycs_own_jar_is_set_up_probed_and_drawn_on() 
         second.text()
     );
 
-    // Keys reach spyc after both probes: none were taken by them.
+    // Keys reach spyc after the probe: none were taken by it.
     quit_with_q(
         "spyc quits when told to",
         |typed| second.type_keys(typed),
@@ -2340,6 +2388,15 @@ fn ctrl_c_from_an_attached_terminal_ends_a_spyc_waiting_on_its_wedged_session_ja
 /// first description, which the spyc in it asks as it links: the tab's jar,
 /// the hold, that record, and the session jar's socket.
 fn detached_and_held(dirs: &Dirs) -> (EndTabJar, spyc_jar::pause::Gate, PathBuf, PathBuf) {
+    detached_and_held_at(dirs, "describe-reads")
+}
+
+/// [`detached_and_held`], the session jar held at `point`, which the tab's
+/// jar passed before.
+fn detached_and_held_at(
+    dirs: &Dirs,
+    point: &str,
+) -> (EndTabJar, spyc_jar::pause::Gate, PathBuf, PathBuf) {
     let starts = dirs.root.path().join("starts");
     std::fs::write(
         dirs.home.join(".spycrc.toml"),
@@ -2355,7 +2412,7 @@ fn detached_and_held(dirs: &Dirs) -> (EndTabJar, spyc_jar::pause::Gate, PathBuf,
         dirs,
         &[],
         &[
-            ("SPYC_JAR_PAUSE", Path::new("describe-reads")),
+            ("SPYC_JAR_PAUSE", Path::new(point)),
             ("SPYC_JAR_PAUSE_DIR", &pause),
         ],
     );
@@ -2373,7 +2430,7 @@ fn detached_and_held(dirs: &Dirs) -> (EndTabJar, spyc_jar::pause::Gate, PathBuf,
     eventually("the tab's program has started", || {
         started_times(&starts) == 1
     });
-    let fifo = pause.join("describe-reads");
+    let fifo = pause.join(point);
     let made = Command::new("mkfifo").arg(&fifo).fork_status().unwrap();
     assert!(made.success(), "mkfifo");
     plain.type_keys(b"\x04");
@@ -2644,5 +2701,63 @@ fn a_session_jar_killed_while_its_spyc_waits_starts_nothing_twice() {
     drop(held);
 }
 
+/// #2488: spycs started at one moment, as by a terminal that restores its
+/// windows, each save their session in a file of its own. Each is held just
+/// before it builds its state, and all are let go together.
+#[test]
+fn spycs_started_together_each_save_a_session_of_their_own() {
+    const TOGETHER: usize = 8;
+    let dirs = Dirs::new();
+    std::fs::write(
+        dirs.home.join(".spycrc.toml"),
+        "[pane]\njars = false\ntabs = [\"cat\"]\n",
+    )
+    .unwrap();
+    let (mut spycs, gates): (Vec<_>, Vec<_>) = (0..TOGETHER)
+        .map(|n| {
+            let pause = dirs.root.path().join(format!("pause-{n}"));
+            std::fs::create_dir(&pause).unwrap();
+            let fifo = pause.join("app.new");
+            let made = Command::new("mkfifo").arg(&fifo).fork_status().unwrap();
+            assert!(made.success(), "mkfifo");
+            let spyc = Attached::start_env(
+                &dirs,
+                &[],
+                &[
+                    ("SPYC_PAUSE", Path::new("app.new")),
+                    ("SPYC_PAUSE_DIR", &pause),
+                ],
+            );
+            (spyc, held_at(fifo))
+        })
+        .unzip();
+    let mut pids: Vec<_> = (spycs.iter())
+        .map(|s| s.child.process_id().map(i64::from))
+        .collect();
+    drop(gates);
+    for spyc in &mut spycs {
+        spyc.wait_drawn(&dirs.mark());
+        spyc.quit_spyc();
+    }
+    let mut saved = saved_sessions::saved_pids(&dirs.state);
+    saved.sort_unstable();
+    pids.sort_unstable();
+    assert_eq!(saved, pids, "a spyc's session is in no saved file");
+}
+
+#[path = "session_jar/archives.rs"]
+mod archives;
+#[path = "session_jar/late_reply.rs"]
+mod late_reply;
+#[path = "session_jar/other_terminal.rs"]
+mod other_terminal;
+#[path = "session_jar/own_jar.rs"]
+mod own_jar;
+#[path = "session_jar/own_refused.rs"]
+mod own_refused;
+#[path = "session_jar/read_back.rs"]
+mod read_back;
+#[path = "session_jar/shut_down.rs"]
+mod shut_down;
 #[path = "session_jar/stalled.rs"]
 mod stalled;

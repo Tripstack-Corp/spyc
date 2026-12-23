@@ -84,6 +84,7 @@ mod checks {
                 adopt_process: None,
                 retake: false,
                 only_back: false,
+                after_quit: None,
                 replay_from: None,
                 exit_linger: Some(Duration::from_secs(3600)),
                 watch: None,

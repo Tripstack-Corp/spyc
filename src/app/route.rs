@@ -475,6 +475,20 @@ mod tests {
         }
     }
 
+    /// `^\` reaches spyc from the focused pane as the byte 0x1c too, which
+    /// crossterm reads as Ctrl+4 (#2466).
+    #[test]
+    fn ctrl_backslash_leaves_the_focused_pane_however_it_is_sent() {
+        let snap = RouteSnapshot {
+            has_pane_tabs: true,
+            focus: Focus::Pane,
+            ..idle()
+        };
+        for sent in ['\\', '4'] {
+            assert_eq!(route_key(snap, ctrl(sent)), InputSink::Resolver, "{sent}");
+        }
+    }
+
     // ── pager: overlay mount eats everything ──────────────────────
 
     #[test]

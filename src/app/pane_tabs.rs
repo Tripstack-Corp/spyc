@@ -364,6 +364,7 @@ impl App {
         let context_path = self.view.project().context_path.clone();
         let ssh_agent = self.tab_ssh_agent(&pane_id);
         let (project_env, wrapper) = self.start_env_of(&info.start_env);
+        let (forget, replaced) = self.forget_in(slot, &pane_id);
         let launch = crate::pane::Launch {
             command: &command,
             rows,
@@ -377,17 +378,12 @@ impl App {
             jar: None,
             record: None,
             record_process: None,
-            earlier: match slot {
-                TabSlot::Replace(idx) => self.earlier_of(idx),
-                TabSlot::Append => record.restoring().map_or(
-                    crate::pane::earlier::Earlier::None,
-                    crate::pane::earlier::Earlier::of_saved,
-                ),
-            },
-            forget: crate::pane::earlier::Forget::default(),
+            earlier: self.earlier_in(slot, record),
+            forget,
         };
         match self.launch_tab_pane(launch, jars, &pane_id, record, wake) {
             Ok(p) => {
+                self.runtime.started(&p, replaced);
                 if kind == crate::state::sessions::AgentKind::Codex {
                     info.codex_home = home.map(std::path::Path::to_path_buf).or_else(|| {
                         p.host
@@ -400,12 +396,7 @@ impl App {
                     "pane: {} (^W k for list)",
                     spyc_jar::clean::shown_name(cmd)
                 ));
-                let entry = TabEntry::new(p, info);
-                match (self.runtime.project_mut().pane_tabs.as_mut(), slot) {
-                    (Some(tabs), TabSlot::Replace(idx)) => tabs.replace_at(idx, entry),
-                    (Some(tabs), TabSlot::Append) => tabs.push(entry),
-                    (None, _) => self.runtime.project_mut().pane_tabs = Some(PaneTabs::new(entry)),
-                }
+                self.put_in_slot(TabEntry::new(p, info), slot);
                 self.note_tab_start(&pane_id, cmd, restoring);
                 // The first launch of an agent asks whether to wire it. After
                 // the tab exists, so the prompt doesn't cover a missing pane.
@@ -416,6 +407,16 @@ impl App {
                 self.state.flash_error(format!("pane spawn failed: {e:#}"));
                 false
             }
+        }
+    }
+
+    /// Give the active project the tab `entry`, in `slot`.
+    fn put_in_slot(&mut self, entry: TabEntry, slot: TabSlot) {
+        let closes = self.closes().clone();
+        match (self.runtime.project_mut().pane_tabs.as_mut(), slot) {
+            (Some(tabs), TabSlot::Replace(idx)) => tabs.replace_at(idx, entry, &closes),
+            (Some(tabs), TabSlot::Append) => tabs.push(entry),
+            (None, _) => self.runtime.project_mut().pane_tabs = Some(PaneTabs::new(entry)),
         }
     }
 
@@ -532,7 +533,8 @@ impl App {
 
     /// ^W x — close the active pane tab. If its child is still running (a live
     /// claude, a shell mid-task), confirm first — closing it loses that
-    /// session. An already-exited tab closes silently.
+    /// session. An already-exited tab closes silently, unless its program's end
+    /// wasn't seen and it may run (`unseen_ends`).
     pub fn close_active_tab(&mut self) {
         if self.needs_active_tab_confirm() {
             let label = self.active_tab_label();
@@ -540,6 +542,9 @@ impl App {
                 PromptKind::ClosePane,
                 format!("close running tab '{label}'? [y/N] "),
             ));
+            return;
+        }
+        if self.asked_to_end_unseen() {
             return;
         }
         self.close_active_tab_now();
@@ -582,8 +587,9 @@ impl App {
             .pane_tabs
             .as_ref()
             .and_then(|t| t.active().restart_told_to_end());
+        let closes = self.closes().clone();
         if let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut()
-            && !tabs.close_active()
+            && !tabs.close_active(&closes)
         {
             // Last tab removed.
             self.runtime.project_mut().pane_tabs = None;

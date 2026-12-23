@@ -60,10 +60,13 @@ impl AppState {
     /// keeps the cursor's row number, so rows listed above it, or a column
     /// that lists nothing until its git walk lands (`=git`), would leave it on
     /// another file, and the next `dd` act on that one. It lets go once the
-    /// user moves the cursor or the column its directory, and once the
-    /// column's first git walk has landed (`App::apply_git_worker_result`).
+    /// user moves the cursor or the column its directory or its view, and once
+    /// the column's first git walk has landed (`App::apply_git_worker_result`).
     pub(super) fn keep_restored_cursor(&mut self, side: Side, was_at: usize) {
         let col = self.col_mut(side);
+        if col.view != View::Dir {
+            col.restored_cursor = None;
+        }
         let Some(restored) = col.restored_cursor.as_mut() else {
             return;
         };

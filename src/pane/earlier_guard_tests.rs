@@ -10,8 +10,9 @@
 //! welcome's or the spawn's; a write of `None` names nothing and isn't
 //! counted. The program a refused start keeps looking for (#1910) is set only
 //! where a look has just found it, or what it left, running, or where a start
-//! failed before it looked (#2494). Read with `syn` from `guard_support::production_half`'s copy
-//! of each file.
+//! failed before it looked (#2494); one whose end a restart never saw (#2025)
+//! is kept apart, to name and never to start by. Read with `syn` from
+//! `guard_support::production_half`'s copy of each file.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -231,6 +232,8 @@ fn only_a_welcome_or_a_spawns_pid_names_a_tabs_program() {
         ("pane/jar/facts.rs", "spawned"),
         ("pane/jar/facts.rs", "welcomed"),
         ("pane/jar/mod.rs", "connect"),
+        // A start's mark (#2541), told by the same welcomes and spawn.
+        ("pane/jar/start_mark.rs", "runs"),
         ("pane/jar/take.rs", "take"),
         ("pane/pty_host.rs", "set_jar"),
         ("pane/pty_host.rs", "spawn"),

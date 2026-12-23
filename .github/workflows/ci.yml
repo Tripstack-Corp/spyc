@@ -7,6 +7,8 @@
 #                           docs (the `docs` part) and the scripts': the
 #                           `changes` job says which, with scripts/docs_only.py
 #   - push to main (merge)→ lint ∥ test ∥ package ∥ coverage
+#   - version tag         → lint ∥ test ∥ package, called by release.yml, which
+#                           publishes nothing until they pass
 #   - macOS lint and links → macos.yml, when they can change
 #   - macOS tests          → macos-test.yml, when Rust or a Cargo file changes
 #   - feature push, no PR → no CI: start it by hand on the branch
@@ -21,6 +23,7 @@
 name: CI
 
 on:
+  workflow_call:
   push:
     branches: [main]
   pull_request:
@@ -291,3 +294,13 @@ jobs:
           tool: cargo-zigbuild@${{ steps.pins.outputs.zigbuild }}
       - name: Build as the release does, and check the sizes
         run: make size-check
+      # `program-events` stands in for a jar's program in tests, so only a debug
+      # build has it (#2094): this one answers it with 75, as it does any
+      # subcommand it doesn't know.
+      - name: Check spyc-jar has no test stand-in
+        run: |
+          jar=$(make -s target-dir)/x86_64-unknown-linux-musl/release/spyc-jar
+          status=0
+          said=$("$jar" program-events 2>&1 </dev/null) || status=$?
+          echo "exit $status: $said"
+          [ "$status" -eq 75 ]

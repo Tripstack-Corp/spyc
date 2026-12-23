@@ -61,7 +61,7 @@ pub(super) fn starts_one_copy(app: &mut App, dir: &Path, first: i32) {
 }
 
 /// `^a R` on the active tab starts nothing while `first` runs.
-fn refuses_beside(app: &mut App, dir: &Path, first: i32) -> String {
+pub(super) fn refuses_beside(app: &mut App, dir: &Path, first: i32) -> String {
     let shown = restart_shows(app, dir, 1);
     assert_eq!(
         starts(dir),
@@ -94,7 +94,11 @@ fn refused_mid_restart(app: &mut App, dir: &Path) -> i32 {
 
 /// A live tab running `program`, saved, its spyc crashed and then its jar
 /// killed, the program running on: its pid and the save.
-fn outlived_its_spyc_and_jar(app: &mut App, dir: &Path, program: &str) -> (i32, SavedTab) {
+pub(super) fn outlived_its_spyc_and_jar(
+    app: &mut App,
+    dir: &Path,
+    program: &str,
+) -> (i32, SavedTab) {
     assert!(app.open_pane_tab_in(program, dir));
     land(app);
     eventually("its program started", || !starts(dir).is_empty());
@@ -352,15 +356,7 @@ fn a_tab_whose_programs_pid_a_later_process_took_starts() {
 /// pid: `^a R` refuses before and after the program it names has gone.
 fn names_nobody(app: &mut App, dir: &Path, first: i32) {
     refuses_beside(app, dir, first);
-    end_it(first);
-    let shown = restart_shows(app, dir, 1);
-    let all = starts(dir);
-    let _started = Ends(all.clone());
-    assert_eq!(all, vec![first], "a start nothing vouched for: {shown}");
-    assert!(
-        shown.contains("can't be restarted") && shown.contains("^a x"),
-        "{shown}"
-    );
+    never_starts_again(app, dir, first);
 }
 
 /// A save taken mid-start names the program that start replaced, never one
@@ -402,5 +398,87 @@ fn a_tab_left_to_its_running_jar_never_restarts_by_its_saves_program() {
                 && !runs(jar.as_raw_nonzero().get())
         });
         names_nobody(&mut app, dir.path(), first);
+    });
+}
+
+/// Whether `shown` gives the `kill` that ends `pid`, however it wraps.
+pub(super) fn gives_its_kill(shown: &str, pid: i32) -> bool {
+    let bare: String = shown.split_whitespace().collect();
+    bare.match_indices(&format!("kill{pid}"))
+        .any(|(at, found)| !bare[at + found.len()..].starts_with(|c: char| c.is_ascii_digit()))
+}
+
+/// Whether `shown` says `^a R` starts the tab, however it wraps.
+fn promises_a_start(shown: &str) -> bool {
+    let bare: String = shown.split_whitespace().collect();
+    bare.contains("^aRstarts")
+}
+
+/// Once `first` has gone, `^a R` on the active tab still starts nothing,
+/// saying the tab can't be restarted and how to close it.
+fn never_starts_again(app: &mut App, dir: &Path, first: i32) {
+    end_it(first);
+    let shown = restart_shows(app, dir, 1);
+    let all = starts(dir);
+    let _started = Ends(all.clone());
+    assert_eq!(all, vec![first], "a start nothing vouched for: {shown}");
+    assert!(
+        shown.contains("can't be restarted") && shown.contains("^a x"),
+        "{shown}"
+    );
+}
+
+/// #2025: a restart's kill its jar never acted on, the jar then dead, and
+/// the program, which ignores the hangup, running on: the tab and the next
+/// `^a R` give the `kill` that ends it, promising no restart after it, and
+/// once it has gone `^a R` still refuses, as another spyc may have started
+/// the program again.
+#[test]
+fn an_unacted_restart_kill_then_a_dead_jar_names_the_program_that_runs() {
+    let dir = short_dir();
+    let jar = pausing_at(dir.path(), "signal-looked");
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), jar, crate::pane::jar::place::HOLD);
+        let (first, _socket) = told_and_outlived(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        let tab = held_text(&mut app);
+        let restart = refuses_beside(&mut app, dir.path(), first);
+        for (what, said) in [("tab", tab), ("^a R", restart)] {
+            assert!(
+                gives_its_kill(&said, first),
+                "the {what} doesn't name {first}, which runs on: {said}"
+            );
+            assert!(!promises_a_start(&said), "the {what}: {said}");
+        }
+        never_starts_again(&mut app, dir.path(), first);
+    });
+}
+
+/// #2025, by another way: a restart refused as its stopped jar didn't
+/// answer, nothing sent, and the jar then killed under it. The program runs
+/// on, and `^a R` gives its `kill`, then refuses once it has gone.
+#[test]
+fn a_refused_tab_whose_jar_then_dies_names_the_program_that_outlived_it() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (first, socket, jar) = hup_tab(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        app.restart_active_tab();
+        assert!(restart_asked(&app), "premise: ^a R asks");
+        stop(jar);
+        app.handle_key(key('y')).unwrap();
+        eventually("the restart to refuse, its jar silent", || {
+            app.apply_pane_starts();
+            !tabs(&mut app).active().starting()
+        });
+        killed(&socket, jar);
+        let said = refuses_beside(&mut app, dir.path(), first);
+        assert!(
+            gives_its_kill(&said, first),
+            "^a R doesn't name {first}, which outlived the jar: {said}"
+        );
+        assert!(!promises_a_start(&said), "{said}");
+        never_starts_again(&mut app, dir.path(), first);
     });
 }

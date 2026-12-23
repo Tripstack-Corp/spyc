@@ -28,7 +28,7 @@ mod run;
 mod settle;
 #[cfg(test)]
 mod tests;
-pub use held_folder::{HeldFolder, MAX_READ_BACK, edit_folder};
+pub use held_folder::{HeldFolder, MAX_READ_BACK, edit_folder, note_beside};
 pub use linked::{link_new, read_linked};
 pub use run::{held_path, jar_path, member_path, run_path};
 pub use settle::settle_root;
