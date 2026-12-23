@@ -205,6 +205,17 @@ impl Jar {
         flags: &[&str],
         extra: &[(&str, &Path)],
     ) -> Self {
+        Self::start_spyc(dirs, socket, flags, extra, &[])
+    }
+
+    /// [`Self::start_with_env`], spyc in it given `args`.
+    fn start_spyc(
+        dirs: &Dirs,
+        socket: PathBuf,
+        flags: &[&str],
+        extra: &[(&str, &Path)],
+        args: &[&str],
+    ) -> Self {
         let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
         let binary = spyc.with_file_name("spyc-jar");
         let mut process = Command::new(&binary)
@@ -227,7 +238,9 @@ impl Jar {
             cols: 80,
             hold: None,
             exit_linger: None,
-            argv: vec![spyc.display().to_string()],
+            argv: std::iter::once(spyc.display().to_string())
+                .chain(args.iter().map(ToString::to_string))
+                .collect(),
         };
         let mut stdin = process.stdin.take().unwrap();
         stdin.write_all(&start.encode()).unwrap();
@@ -599,6 +612,18 @@ impl Attached {
     /// `program ARGS` on a PTY of the test's own, as [`Self::start_env`]
     /// starts spyc.
     fn start_program(dirs: &Dirs, program: &Path, args: &[&str], extra: &[(&str, &Path)]) -> Self {
+        Self::start_answering(dirs, program, args, extra, KITTY)
+    }
+
+    /// [`Self::start_program`], its terminal giving `answers` to spyc's
+    /// queries.
+    fn start_answering(
+        dirs: &Dirs,
+        program: &Path,
+        args: &[&str],
+        extra: &[(&str, &Path)],
+        answers: &'static [(&'static [u8], &'static [u8])],
+    ) -> Self {
         use portable_pty::{CommandBuilder, PtySize, native_pty_system};
         use std::io::Read;
         let pair = native_pty_system()
@@ -651,7 +676,7 @@ impl Attached {
                         break;
                     }
                     let chunk = &buf[..n];
-                    for (_, answer) in asked_in(&mut carry, chunk, KITTY) {
+                    for (_, answer) in asked_in(&mut carry, chunk, answers) {
                         let _ = keys.lock().unwrap().write_all(answer);
                     }
                     seen.lock().unwrap().extend_from_slice(chunk);

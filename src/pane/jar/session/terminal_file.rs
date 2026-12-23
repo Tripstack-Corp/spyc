@@ -84,4 +84,17 @@ mod tests {
             assert_eq!(terminal_named(socket, me), None);
         });
     }
+
+    /// What a session's terminal was goes with its token, as it ends.
+    #[test]
+    fn a_session_that_ends_forgets_its_terminal() {
+        let state = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(state.path(), || {
+            let socket = Path::new("/nowhere/SAGE_TERMINAL.sock");
+            name_terminal(socket, &Named::default()).unwrap();
+            assert!(path(socket).unwrap().exists(), "premise");
+            super::super::forget_token(socket);
+            assert!(!path(socket).unwrap().exists());
+        });
+    }
 }

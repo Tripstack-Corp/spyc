@@ -19,12 +19,17 @@ fn draws_24bit(text: &str) -> bool {
 /// spyc in its own jar in a session started from a terminal `vars` tell of,
 /// with nothing but an image in its project.
 fn session_from(dirs: &Dirs, vars: &[(&str, &str)]) -> Jar {
+    session_given(dirs, vars, &[])
+}
+
+/// [`session_from`], its spyc started with `args`.
+fn session_given(dirs: &Dirs, vars: &[(&str, &str)], args: &[&str]) -> Jar {
     image::RgbImage::from_pixel(16, 16, image::Rgb([200, 30, 30]))
         .save(dirs.project.join(PICTURE))
         .unwrap();
     let vars: Vec<(&str, &Path)> = vars.iter().map(|(k, v)| (*k, Path::new(*v))).collect();
     keep_token(dirs, NAME);
-    let jar = Jar::start_env(dirs, session_socket(dirs, NAME), &vars);
+    let jar = Jar::start_spyc(dirs, session_socket(dirs, NAME), &[], &vars, args);
     jar.wait_for_spyc();
     eventually("spyc to have its picture under the cursor", || {
         dirs.context_shows(PICTURE)
@@ -177,4 +182,112 @@ fn a_second_terminal_isnt_drawn_on_as_the_first_that_attached() {
     let text = since_set_up(&second);
     assert!(!text.contains(TMUX_WRAP), "{text:?}");
     assert!(!draws_24bit(&text), "{text:?}");
+}
+
+/// A truecolor terminal inside tmux.
+const IN_TMUX: &[(&str, &str)] = &[
+    ("TERM", "tmux-256color"),
+    ("TERM_PROGRAM", "tmux"),
+    ("TMUX", "/tmp/tmux-0/default,1,0"),
+    ("COLORTERM", "truecolor"),
+];
+
+/// A copy and a notification reach the terminal outside the tmux attached
+/// from, though the session started outside one, and a signal that ends
+/// `spyc attach` puts that terminal's title back.
+#[test]
+fn a_copy_a_notification_and_the_way_out_go_through_the_attached_tmux() {
+    let dirs = Dirs::new();
+    std::fs::write(
+        dirs.home.join(".spycrc.toml"),
+        "[clipboard]\nvia = \"osc52\"\n",
+    )
+    .unwrap();
+    let _jar = session_from(&dirs, &[]);
+    let mut terminal = attach_from(&dirs, IN_TMUX);
+    terminal.type_keys(b"yf");
+    terminal.wait_for("the copy", "]52;");
+    let wrapped = |osc: &str| format!("\x1bPtmux;\x1b\x1b{osc}");
+    assert!(terminal.text().contains(&wrapped("]52;")), "the copy");
+    // On macOS it would show a real notification too.
+    if cfg!(not(target_os = "macos")) {
+        terminal.type_keys(b":notify test\r");
+        terminal.wait_for("the notification", "]9;");
+        let text = terminal.text();
+        assert!(text.contains(&wrapped("]9;")), "the notification");
+    }
+    send_signal(
+        terminal.child.process_id().unwrap(),
+        rustix::process::Signal::TERM,
+    );
+    terminal.exit();
+    let text = terminal.text();
+    assert!(text.contains(&wrapped("[23;0t")), "the way out: {text:?}");
+}
+
+/// `--color` holds for each terminal that attaches, whatever it claims.
+#[test]
+fn a_session_told_its_colours_keeps_them_on_a_terminal_that_claims_more() {
+    let dirs = Dirs::new();
+    let _jar = session_given(&dirs, &[], &["--color", "256"]);
+    let terminal = attach_from(&dirs, &[("COLORTERM", "truecolor")]);
+    let text = since_set_up(&terminal);
+    assert!(!draws_24bit(&text), "{text:?}");
+}
+
+/// A terminal that names no `COLORTERM` and says it keeps a 24-bit colour,
+/// as one attached over SSH.
+const KEEPS_24BIT: &[(&[u8], &[u8])] = &[
+    (b"\x1b[?u", b"\x1b[?0u"),
+    (b"\x1b[16t", b"\x1b[6;16;8t"),
+    (b"\x1bP$qm\x1b\\", b"\x1bP1$r0;38:2::1:2:3m\x1b\\"),
+    (b"\x1b[c", b"\x1b[?62;22c"),
+    (b"\x1b[5n", b"\x1b[0n"),
+    (b"\x1b[6n", b"\x1b[1;1R"),
+];
+
+/// A program that takes a terminal known for truecolor by its answer alone is
+/// told so.
+#[test]
+fn a_program_is_told_of_the_truecolor_its_terminal_answered() {
+    let dirs = Dirs::new();
+    let _jar = session_from(&dirs, &[]);
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let terminal = Attached::start_answering(&dirs, spyc, &["attach"], &[], KEEPS_24BIT);
+    terminal.wait_drawn(PICTURE);
+    let text = since_set_up(&terminal);
+    assert!(draws_24bit(&text), "premise: {text:?}");
+    assert_eq!(colorterm_of_a_program(&terminal), "truecolor");
+}
+
+/// `:upgrade` in a session attached to from tmux goes on drawing in tmux.
+#[test]
+fn an_upgrade_in_place_still_draws_on_the_terminal_attached() {
+    let dirs = Dirs::new();
+    let _sessions = EndSessions(&dirs);
+    let built = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let bin = dirs.root.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let spyc = bin.join("spyc");
+    fork_lock::copy_program(built, &spyc).unwrap();
+    fork_lock::copy_program(built.with_file_name("spyc-jar"), bin.join("spyc-jar")).unwrap();
+    let mut plain = Attached::start_program(&dirs, &spyc, &[], &[]);
+    plain.wait_drawn(&dirs.mark());
+    plain.type_keys(b"\x04");
+    plain.exit();
+
+    let vars: Vec<(&str, &Path)> = IN_TMUX.iter().map(|(k, v)| (*k, Path::new(*v))).collect();
+    let terminal = Attached::start_program(&dirs, &spyc, &["attach"], &vars);
+    terminal.wait_drawn(&dirs.mark());
+    let set_up = || terminal.text().matches(ALT_SCREEN).count();
+    let before = set_up();
+    fork_lock::copy_program(built, bin.join("new")).unwrap();
+    std::fs::rename(bin.join("new"), &spyc).unwrap();
+    terminal.type_keys(b":upgrade\r");
+    eventually("the new spyc to set the terminal up", || set_up() > before);
+    terminal.wait_drawn(&dirs.mark());
+    eventually("a title", || since_set_up(&terminal).contains("]2;"));
+    let text = since_set_up(&terminal);
+    assert!(text.contains("\x1bPtmux;\x1b\x1b]2;"), "{text:?}");
+    assert!(draws_24bit(&text), "{text:?}");
 }
