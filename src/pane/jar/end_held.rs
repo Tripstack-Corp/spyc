@@ -32,7 +32,7 @@ use std::time::{Duration, Instant};
 
 use portable_pty::ExitStatus;
 use spyc_jar::client::{Client, Refusal};
-use spyc_jar::proto::{JarSignal, Msg, Role, reason};
+use spyc_jar::proto::{JarSignal, Msg, reason};
 
 use super::link::{Link, Lost, RESTART_PING};
 use super::place::{SocketState, socket_state};
@@ -318,7 +318,7 @@ fn end_in(place: &Place, own: Option<&OwnLink>, ending: &mut Ending<'_>) -> anyh
             }
             continue;
         };
-        if end_as_owner(&token, ending, &mut unanswered)? {
+        if end_as_owner(place, &token, ending, &mut unanswered)? {
             return Ok(());
         }
     }
@@ -328,12 +328,13 @@ fn end_in(place: &Place, own: Option<&OwnLink>, ending: &mut Ending<'_>) -> anyh
 /// `token`: whether it ended and the jar went. False to look again,
 /// `unanswered` set when the jar closed the connection before answering.
 fn end_as_owner(
+    place: &Place,
     token: &[u8],
     ending: &mut Ending<'_>,
     unanswered: &mut bool,
 ) -> anyhow::Result<bool> {
     let (socket, process) = (ending.socket, ending.process);
-    match super::place::connect(socket, Role::Owner, ending.left(), token) {
+    match super::place::connect_owner(place, socket, ending.left(), token) {
         Ok((client, _)) => {
             if end_through(client, ending)? {
                 return Ok(true);
