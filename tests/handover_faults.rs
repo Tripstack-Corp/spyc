@@ -436,8 +436,30 @@ impl World {
     }
 }
 
+impl World {
+    /// Let every jar at the pause point go, and any on its way there pass: one
+    /// whose socket has gone is found by nothing else. A byte for each, and
+    /// this end left open until the test process ends, so that a jar slow to
+    /// wake from its open misses neither.
+    fn let_paused_jars_go(&self) {
+        let Some(point) = self.pausing else { return };
+        let fifo = self.root.join("p").join(point);
+        let Ok(mut go) = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&fifo)
+        else {
+            return;
+        };
+        let _ = std::fs::remove_file(&fifo);
+        let _ = go.write_all(&[0; 64]);
+        std::mem::forget(go);
+    }
+}
+
 impl Drop for World {
     fn drop(&mut self) {
+        self.let_paused_jars_go();
         for socket in self.jars().iter().chain(&self.sessions()) {
             // Best effort: ending what a test left waits on no jar.
             let pid = |key| described(socket, key).and_then(|p| p.parse().ok());
