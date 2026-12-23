@@ -472,10 +472,29 @@ being taken back, which a quit waits for (`jar/end_left.rs`).
   other through it. spyc starts a jar itself with `posix_spawn` and
   `POSIX_SPAWN_CLOEXEC_DEFAULT` on macOS (`spyc_jar::spawn`), which hands
   it nothing else of spyc's; on Linux, with std's `Command`, its sockets
-  close-on-exec from the first. Known gaps: an upgrade's first validation
+  close-on-exec from the first, and what isn't close-on-exec the jar closes
+  itself (`jar-clean-slate`). Known gaps: an upgrade's first validation
   runs its validator while the acceptor runs, and the validator, gone once
   it answers, can hold a connection taken in that moment until then.
   `a_program_never_starts_while_its_jar_takes_a_connection` holds it.
+<!-- SPYC-TRAP: jar-clean-slate -->
+- **A jar starts from a clean slate** (issue #1845). A jar outlives its
+  starter by days, so what it inherits lasts as long: a descriptor that
+  isn't close-on-exec (one the terminal or a service manager left spyc, a
+  file a Lua script holds open) kept a file system mounted or a pipe open,
+  in the jar and in its program; an ignored `SIGTERM`, as under `nohup`,
+  left a jar only `SIGKILL` ended; and a umask of 0277 made files the jar
+  couldn't open again. `clean_slate.rs` lets go of all three without
+  `unsafe`. The descriptors are closed by number, with nix's safe `close`,
+  as the first thing a fresh start does: there is one thread, nothing is
+  open but the starter's, and only those the system lists are closed, so a
+  high descriptor limit costs nothing. A new image never does it: it is
+  handed the jar's lock across the `exec`, and by number that is one more
+  descriptor it doesn't know. The umask (077) and the four ending signals
+  are set by every image, so an upgrade mends a jar whose old image didn't.
+  The program gets its starter's umask back, through `pty-child --umask`;
+  an upgrade is refused until the program has started, so the umask never
+  has to cross one.
 <!-- SPYC-TRAP: new-owner-caught-up -->
 - **A client that asks for output from the newest byte says it is caught up**
   (issue #2521). While an owner is connected, a jar reads its program's

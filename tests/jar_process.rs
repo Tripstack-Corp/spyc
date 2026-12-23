@@ -2153,6 +2153,8 @@ mod describe;
 #[path = "jar_process/leftover.rs"]
 mod leftover;
 
+#[path = "jar_process/clean_slate.rs"]
+mod clean_slate;
 #[path = "jar_process/cleaner.rs"]
 mod cleaner;
 #[path = "jar_process/end_gap.rs"]

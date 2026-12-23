@@ -114,7 +114,8 @@ pub struct PtySpec<'a> {
     pub cwd: &'a Path,
     /// Env vars that override / extend the inherited env. Caller-
     /// supplied entries win over the defaults `PtyHost::spawn` sets
-    /// (TERM, COLUMNS, LINES, plus any caller `extra_env`).
+    /// (TERM, plus any caller `extra_env`). No size: the PTY has it, and an
+    /// environment can't follow a resize (#1849).
     pub env: &'a [(&'a str, &'a str)],
     /// The project's `:setenv` variables, under every other entry.
     pub project_env: &'a [(String, String)],
@@ -261,11 +262,9 @@ impl PtyHost {
         } else {
             None
         };
-        // First, so spyc's own keys (TERM/COLUMNS/LINES/…) win on collision.
+        // First, so spyc's own keys (TERM/…) win on collision.
         let mut env = spec.project_env.to_vec();
         env.push(("TERM".into(), spec.term.into()));
-        env.push(("COLUMNS".into(), spec.cols.to_string()));
-        env.push(("LINES".into(), spec.rows.to_string()));
         env.extend(
             spec.env
                 .iter()
@@ -1124,6 +1123,30 @@ mod tests {
         // confirming last_size is unchanged).
         host.resize(30, 100).unwrap();
         assert_eq!(host.last_size, (30, 100));
+    }
+
+    /// #1849: after a resize, what a tab's program starts reads the new size
+    /// from its terminal, and no starting size from its environment.
+    #[test]
+    fn a_tabs_program_reads_the_size_after_a_resize_not_the_start() {
+        let mut host = PtyHost::spawn(PtySpec {
+            command: "read go; env | grep -E '^(COLUMNS|LINES)='; stty size",
+            ..echo_spec()
+        })
+        .expect("spawn the program");
+        host.resize(27, 160).expect("resize");
+        host.write_all(b"\n").expect("let it go on");
+        let events = host.event_rx.take().expect("the output");
+        let mut out = Vec::new();
+        while let Ok(PtyEvent::Bytes(bytes)) = events.recv() {
+            out.extend_from_slice(&bytes);
+        }
+        let out = String::from_utf8_lossy(&out);
+        assert!(out.contains("27 160"), "premise: the new size: {out:?}");
+        assert!(
+            !out.contains("COLUMNS=") && !out.contains("LINES="),
+            "a size that can't follow a resize: {out:?}"
+        );
     }
 
     #[test]
