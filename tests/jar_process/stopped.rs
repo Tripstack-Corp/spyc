@@ -18,7 +18,7 @@ fn stat(pid: u32) -> String {
 /// owner may be silent for as long as a test looks on. The program is known
 /// to run first: macOS can lose a stop sent as a program starts.
 fn stopped() -> (Jar, Client) {
-    let program = sh("echo ready; until read -r line; do :; done");
+    let program = sh("echo ready; read -r line");
     let mut jar = Jar::start(&["--deadline-ms", "600000"], &program);
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
