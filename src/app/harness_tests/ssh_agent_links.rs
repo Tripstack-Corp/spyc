@@ -61,6 +61,47 @@ fn a_closed_tabs_link_is_removed() {
     });
 }
 
+/// #1865: a cleaner of the temporary directory the links are in, as macOS's
+/// is, takes a link nothing has used for days, its tab's program running on.
+/// An attach makes it again, whether the terminal names the agent spyc has
+/// already or none.
+#[test]
+fn a_removed_link_is_made_again_on_an_attach() {
+    let dir = short_dir();
+    let agents = private_tmp();
+    let (agent, _l) = agent_in(&agents);
+    crate::state::with_state_root(dir.path(), || {
+        let (mut app, links) = linking_app(dir.path(), &agent);
+        live_tab(&mut app, dir.path());
+        app.runtime.own_jar = Some(crate::pane::jar::session::OwnJar::named(
+            "ANISE",
+            dir.path().join("ANISE.sock"),
+        ));
+        let real = ssh_agent::checked(&agent).unwrap();
+        let link = ssh_agent::tab_link(&links, &active_id(&mut app));
+        // As `spyc attach` does before it attaches.
+        let session = ssh_agent::session_link(&links, "ANISE");
+        ssh_agent::point(&session, &real).unwrap();
+        std::fs::remove_file(&link).unwrap();
+        app.follow_attached_agent();
+        assert_eq!(
+            ssh_agent::pointed_at(&link).as_ref(),
+            Some(&real),
+            "a running tab's link stays gone after an attach with the same agent"
+        );
+        // From a terminal with no agent, and the session's link cleaned too.
+        std::fs::remove_file(&session).unwrap();
+        std::fs::remove_file(&link).unwrap();
+        app.follow_attached_agent();
+        assert_eq!(
+            ssh_agent::pointed_at(&link).as_ref(),
+            Some(&real),
+            "a running tab's link stays gone after an attach with no agent"
+        );
+        app.close_active_tab_now();
+    });
+}
+
 /// A link whose tab's jar is gone, left by a spyc that crashed or quit, is
 /// removed once a spyc's start settles; a live tab's link and a session's
 /// link (`spyc attach`'s) are kept.
