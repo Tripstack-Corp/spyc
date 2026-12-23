@@ -279,6 +279,22 @@ fn a_tab_held_for_its_prompt_is_not_forked() {
     });
 }
 
+/// A codex, as codex itself is, whose environment macOS shows, which it doesn't
+/// for a [`fake_agent`], a script the system's `sh` runs. `codex.argv` says it
+/// has started.
+fn codex_that_shows_its_home(dir: &Path) -> String {
+    let program: Vec<String> = crate::pane::jar::test_dir::waits_for_its_input()
+        .iter()
+        .map(|word| crate::shell::shell_quote(word))
+        .collect();
+    let body = format!(
+        "echo started > {} || exit 1\nexec {} > /dev/null\n",
+        crate::shell::shell_quote(&dir.join("codex.argv").display().to_string()),
+        program.join(" ")
+    );
+    script(dir, "codex", &body).display().to_string()
+}
+
 /// A codex tab in a jar whose save was taken before its home was known, its
 /// spyc crashed: its record, its program's pid and the home it runs with.
 fn codex_left_unresolved(dir: &Path) -> (SavedTab, u32, std::path::PathBuf) {
@@ -286,7 +302,7 @@ fn codex_left_unresolved(dir: &Path) -> (SavedTab, u32, std::path::PathBuf) {
     std::fs::create_dir_all(&home).unwrap();
     let home = home.canonicalize().unwrap();
     let mut first = jar_app(dir, built_jar(), crate::pane::jar::place::HOLD);
-    let command = fake_agent(dir, "codex").display().to_string();
+    let command = codex_that_shows_its_home(dir);
     assert!(first.open_pane_tab_in_home(&command, dir, Some(&home)));
     land(&mut first);
     agent_argv(dir, "codex");

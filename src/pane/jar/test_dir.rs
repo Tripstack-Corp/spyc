@@ -310,9 +310,38 @@ pub fn jar_stand_in(path: &Path, env: &str) -> PathBuf {
     path.to_path_buf()
 }
 
+/// This test binary as a program and its arguments, which runs until its input
+/// ends. macOS hides the environment of its own programs (`sh`, `cat`), so a
+/// test of what a program's environment says runs this one.
+pub fn waits_for_its_input() -> Vec<String> {
+    let exe = std::env::current_exe().expect("the test binary's path");
+    let mut words = vec![exe.to_str().expect("a path in UTF-8").to_owned()];
+    words.extend(
+        [
+            "--exact",
+            "pane::jar::test_dir::checks::waits_until_its_input_ends",
+            "--ignored",
+            "--nocapture",
+            "--test-threads=1",
+        ]
+        .map(String::from),
+    );
+    words
+}
+
 #[cfg(test)]
 mod checks {
     use std::os::unix::fs::PermissionsExt;
+
+    /// The program of [`super::waits_for_its_input`].
+    #[test]
+    #[ignore = "run in a process of its own, as a program another test starts"]
+    fn waits_until_its_input_ends() {
+        // Not in a run of every ignored test, where the input may be a terminal.
+        if std::env::args().any(|arg| arg == "--exact") {
+            let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+        }
+    }
 
     /// A `spyc-jar` left by another build is refused, saying how to build
     /// this one's: the jar tests would otherwise drive an old jar and fail for

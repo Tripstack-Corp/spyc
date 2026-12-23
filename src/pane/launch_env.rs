@@ -47,8 +47,9 @@ impl LaunchEnvironment {
     /// The same variables of the pane program `program`, read from the process
     /// itself: for one another spyc started, whose record went with that spyc
     /// (#2479). `None` when that process has gone, when the system doesn't show
-    /// its environment, and while the pane's shell still runs its rc, before
-    /// the program itself has them.
+    /// its environment (macOS hides that of its own programs, such as `sh`),
+    /// and while the pane's shell still runs its rc, before the program itself
+    /// has them.
     pub fn of_program(program: super::jar::JarProcess) -> Option<Self> {
         use crate::proc_group::{Saved, saved_exactly};
         use sysinfo_crate::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
@@ -169,42 +170,54 @@ mod tests {
             Some(std::ffi::OsStr::new("/custom"))
         );
     }
+    /// A program with `env`, and `arg` among its arguments, that runs until its
+    /// input ends. It isn't the system's, whose environment macOS hides.
+    fn runs_with(env: &[(&str, &str)], arg: Option<&str>) -> std::process::Child {
+        use std::io::BufRead as _;
+        let words = crate::pane::jar::test_dir::waits_for_its_input();
+        let mut child = std::process::Command::new(&words[0])
+            .args(&words[1..])
+            .args(arg)
+            .envs(env.iter().copied())
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .fork_spawn()
+            .expect("a program starts");
+        // It runs once it says so.
+        let out = child.stdout.as_mut().expect("its output");
+        let mut said = String::new();
+        std::io::BufReader::new(out)
+            .read_line(&mut said)
+            .expect("it says something");
+        child
+    }
+
+    fn ended(mut child: std::process::Child) {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
     /// A running program's home is read from the program, and only once the
     /// pane's shell has become it: an rc may still set another.
     #[test]
     fn a_running_programs_homes_are_its_own_never_its_shells() {
         use crate::pane::jar::process_of;
-        let home = |mut child: std::process::Child| {
+        let homes = [("CODEX_HOME", "/custom"), ("HOME", "/home")];
+        let read_of = |arg: Option<&str>| {
+            let child = runs_with(&homes, arg);
             let program = process_of(child.id()).expect("the program runs");
             let read = LaunchEnvironment::of_program(program);
-            let _ = child.kill();
-            let _ = child.wait();
+            ended(child);
             (read, program)
         };
-        // Held on its input, which it reads before it would go on.
-        let spawn = |script: &str| {
-            std::process::Command::new("/bin/sh")
-                .args(["-c", script])
-                .env("CODEX_HOME", "/before-rc")
-                .stdin(std::process::Stdio::piped())
-                .fork_spawn()
-                .expect("a shell starts")
-        };
-        let in_its_rc = format!("read line; command printf %s {CODEX_HOME_IN_SHELL}");
-        let (read, _) = home(spawn(&in_its_rc));
+        // The pane's shell is told by its arguments, the prefix among them.
+        let (read, _) = read_of(Some(CODEX_HOME_IN_SHELL));
         assert!(
             read.is_none(),
             "the shell's own, before the program: {read:?}"
         );
 
-        let program = std::process::Command::new("cat")
-            .env("CODEX_HOME", "/custom")
-            .env("HOME", "/home")
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::null())
-            .fork_spawn()
-            .expect("a program starts");
-        let (read, program) = home(program);
+        let (read, program) = read_of(None);
         let read = read.expect("this user's program shows its environment");
         assert_eq!(read.codex_home, Some("/custom".into()));
         assert_eq!(read.home, Some("/home".into()));
@@ -218,22 +231,20 @@ mod tests {
     #[test]
     fn another_process_with_the_programs_pid_shows_no_homes() {
         use crate::pane::jar::{JarProcess, process_of};
-        let mut child = std::process::Command::new("cat")
-            .env("CODEX_HOME", "/anothers")
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::null())
-            .fork_spawn()
-            .expect("a program starts");
+        let child = runs_with(&[("CODEX_HOME", "/anothers")], None);
         let runs = process_of(child.id()).expect("it runs");
         let earlier = JarProcess {
             started: runs.started - 1000,
             exact: crate::proc_group::Exact::default(),
             ..runs
         };
-        let read = LaunchEnvironment::of_program(earlier);
-        let _ = child.kill();
-        let _ = child.wait();
-        assert!(read.is_none(), "a later process's: {read:?}");
+        let (its, earliers) = (
+            LaunchEnvironment::of_program(runs),
+            LaunchEnvironment::of_program(earlier),
+        );
+        ended(child);
+        assert!(its.is_some(), "premise: the process shows its homes");
+        assert!(earliers.is_none(), "a later process's: {earliers:?}");
     }
 
     #[test]
