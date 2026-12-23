@@ -1181,7 +1181,7 @@ impl MidBlob {
             jar.dir.path(),
             "jar-telling-holder",
             &format!(
-                "hold-handover) echo $$ > {};;\nresume-handover) : > {};;",
+                "hold-handover) echo $$ > {};;\nresume-handover) : > {}; sleep 1;;",
                 pid_at.display(),
                 resumed.display()
             ),
@@ -1290,10 +1290,14 @@ fn a_holder_stopped_mid_blob_is_continued_by_the_new_image() {
 /// upgrade failed (reason 7) and why; its pings are answered and anything
 /// else is refused the same way. A lookup is answered and says the jar is
 /// held, and a new reader is refused. The program lives while a connection
-/// that crossed is open, and ends once none is.
+/// that crossed is open, and ends once none is. The new image comes a second
+/// late to its descriptors while unix sockets close elsewhere, so on macOS a
+/// holder killed before it has them loses the requester's connection
+/// (SPYC-TRAP `jar-upgrade-holder`).
 #[test]
 fn a_holder_that_dies_mid_blob_leaves_the_program_held() {
     use spyc_jar::proto::reason::UPGRADE_FAILED;
+    let churn = Churn::start();
     let mid = MidBlob::start();
     mid.signal_holder(rustix::process::Signal::KILL);
     let MidBlob {
@@ -1306,6 +1310,7 @@ fn a_holder_that_dies_mid_blob_leaves_the_program_held() {
         _pause,
     } = mid;
     let answer = received(&answer, "the upgrade's answer");
+    drop(churn);
     // The new image reaped it as it took the program into its hold.
     holder.0 = None;
     drop(held);
