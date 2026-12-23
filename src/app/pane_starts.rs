@@ -47,9 +47,11 @@ use super::{App, Pane, Wake};
 mod codex;
 mod held;
 mod in_flight;
+mod taking;
 mod unseen;
 
 pub(super) use codex::note_codex_launch;
+use taking::Taking;
 use unseen::{
     LastJar, failed_start, left_behind, refused_at, refused_beside, restored_beside_survivors,
     said, unended_refusal, unseen_refusal,
@@ -141,125 +143,6 @@ impl<'a> Record<'a> {
             }
             Self::Lost(_, facts) => facts.told_to_end,
             Self::None | Self::Replacing(..) => false,
-        }
-    }
-}
-
-/// What a worker does for a tab's jar.
-enum Taking {
-    /// Start one, or take a restored tab's back, once the program a restart
-    /// replaces has ended in its jar at `replacing`.
-    Start {
-        restoring: Option<Box<SavedTab>>,
-        replacing: Option<PathBuf>,
-        /// The process of the jar at `replacing`, when known.
-        replacing_process: Option<jar::JarProcess>,
-        /// The replaced tab's own connection to the jar at `replacing`.
-        own: Option<jar::OwnLink>,
-        /// The jar of the tab a restart replaces, gone, and what the tab
-        /// knew of its program (`Record::Lost`).
-        lost: Option<Box<(PathBuf, jar::JarFacts)>>,
-    },
-    /// End the program in the jar at this socket, then start the tab's on a
-    /// PTY of spyc's: a restart with jars off.
-    Native(PathBuf, Option<jar::JarProcess>, Option<jar::OwnLink>),
-    /// Take back the jar at this socket, which ended the tab's lease or
-    /// couldn't be reached.
-    Retake(PathBuf, Option<jar::JarProcess>),
-}
-
-impl Taking {
-    /// The jar this start asks first.
-    fn socket(&self) -> Option<&Path> {
-        match self {
-            Self::Start {
-                restoring,
-                replacing,
-                ..
-            } => replacing
-                .as_deref()
-                .or_else(|| restoring.as_ref()?.jar_socket.as_deref()),
-            Self::Native(socket, ..) | Self::Retake(socket, _) => Some(socket),
-        }
-    }
-
-    /// The replaced tab's own connection to the jar this start ends first.
-    const fn own(&self) -> Option<&jar::OwnLink> {
-        match self {
-            Self::Start { own, .. } | Self::Native(_, _, own) => own.as_ref(),
-            Self::Retake(..) => None,
-        }
-    }
-
-    /// Hand that connection to this start (`jar::OwnLink::hand_over`).
-    fn hand_over(&mut self) {
-        if let Self::Start { own: Some(own), .. } | Self::Native(_, _, Some(own)) = self {
-            own.hand_over();
-        }
-    }
-
-    /// That jar as a process, when known (R4-1).
-    fn process(&self) -> Option<jar::JarProcess> {
-        match self {
-            Self::Start {
-                restoring,
-                replacing,
-                replacing_process,
-                ..
-            } => match replacing {
-                Some(_) => *replacing_process,
-                None => restoring.as_ref()?.jar_process,
-            },
-            Self::Native(_, process, _) | Self::Retake(_, process) => *process,
-        }
-    }
-
-    /// The jar a refusal tells of, as a process: [`Self::process`], or the
-    /// one a restart replaces that has gone, since a process that runs no
-    /// more is the fact that its jar ended (#2061). For what a tab says only:
-    /// a start that goes ahead has a jar of its own, which that never names.
-    fn last_process(&self) -> Option<jar::JarProcess> {
-        let gone = match self {
-            Self::Start {
-                restoring: None,
-                replacing: None,
-                replacing_process,
-                lost,
-                ..
-            } => replacing_process.or_else(|| lost.as_ref().and_then(|l| l.1.process)),
-            _ => None,
-        };
-        self.process()
-            .or(gone)
-            .or_else(|| self.own().and_then(jar::OwnLink::jar_process))
-    }
-
-    /// Whether this takes a jar back rather than start a program: a retake,
-    /// or a restored tab whose saved jar is still there.
-    fn takes_back(&self) -> bool {
-        match self {
-            Self::Start {
-                restoring: Some(saved),
-                replacing: None,
-                ..
-            } => jar::held(saved.jar_socket.as_deref(), saved.jar_process).is_some(),
-            Self::Start { .. } | Self::Native(..) => false,
-            Self::Retake(..) => true,
-        }
-    }
-
-    /// What the tab's stand-in says meanwhile.
-    const fn note(&self) -> &'static str {
-        match self {
-            Self::Start {
-                replacing: Some(_), ..
-            }
-            | Self::Native(..) => "Ending this tab's program in its jar, then starting it again…",
-            Self::Start {
-                restoring: Some(_), ..
-            }
-            | Self::Retake(..) => "Taking this tab's program back from its jar…",
-            Self::Start { .. } => "Starting this tab's jar…",
         }
     }
 }
