@@ -2725,12 +2725,12 @@ fn spycs_started_together_each_save_a_session_of_their_own() {
     assert_eq!(saved, pids, "a spyc's session is in no saved file");
 }
 
+#[path = "session_jar/archives.rs"]
+mod archives;
 #[path = "session_jar/late_reply.rs"]
 mod late_reply;
 #[path = "session_jar/other_terminal.rs"]
 mod other_terminal;
-#[path = "session_jar/archives.rs"]
-mod archives;
 #[path = "session_jar/read_back.rs"]
 mod read_back;
 #[path = "session_jar/stalled.rs"]
