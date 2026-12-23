@@ -18,7 +18,7 @@ use super::stray_tests::spec;
 
 /// What `pid`, a child of this process, is now.
 #[derive(Debug, PartialEq, Eq)]
-enum Seen {
+pub(super) enum Seen {
     Running,
     /// Ended and not yet waited for.
     Zombie,
@@ -29,7 +29,7 @@ enum Seen {
 
 /// A look that waits for nothing and reaps nothing (`NOWAIT`), so the
 /// zombie stays for whatever reaps it.
-fn look(pid: Pid) -> Seen {
+pub(super) fn look(pid: Pid) -> Seen {
     let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
     match waitid(WaitId::Pid(pid), options) {
         Ok(None) => Seen::Running,
@@ -123,6 +123,39 @@ fn host_whose_exit_is_held(steps: mpsc::Sender<Step>) -> (PtyHost, mpsc::Sender<
     };
     let cat = std::mem::replace(&mut host.child, Box::new(held));
     (host, release, cat)
+}
+
+/// A quit ends a tab whose terminal has closed so: its program's exit, held
+/// (as macOS holds it on output nobody reads), doesn't hold the quit.
+#[test]
+fn a_closed_hosts_program_the_kill_doesnt_end_holds_no_shutdown() {
+    let (steps_tx, steps) = mpsc::channel();
+    let (mut host, release, mut cat) = host_whose_exit_is_held(steps_tx.clone());
+    host.closed = true;
+    let quits = thread::spawn(move || {
+        host.shutdown(Duration::ZERO);
+        assert!(host.exit_status.is_none(), "an exit was made up");
+        drop(host);
+        let _ = steps_tx.send(Step::Dropped);
+        thread::current().id()
+    });
+    let mut seen = Vec::new();
+    crate::patience::until(
+        "the host to be ended and dropped, and its program waited for",
+        Duration::from_millis(10),
+        || {
+            seen.extend(steps.try_iter());
+            seen.contains(&Step::Dropped) && seen.iter().any(|s| matches!(s, Step::WaitEntered(_)))
+        },
+    );
+    let quit = quits.join().expect("the thread that ends the host");
+    assert!(
+        !seen.contains(&Step::WaitEntered(quit)),
+        "ending the host waits for its program for ever: {seen:?}"
+    );
+    release.send(()).expect("release the program's wait");
+    let _ = cat.kill();
+    cat.wait().expect("reap cat");
 }
 
 /// A quit ends a task so: a program the kill doesn't end, as one in an

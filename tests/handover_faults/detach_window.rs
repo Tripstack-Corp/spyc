@@ -620,7 +620,7 @@ pub fn picker_status(text: &str, name: &str) -> String {
 /// jar, held before that spyc takes anything: the picker marks it
 /// `running`, and picked, it is restored as a copy, whose own saved session
 /// names none of `jars`. The `-r` spyc.
-fn spyc_r_restores_a_copy(world: &World, name: &str, jars: &[PathBuf]) -> Spyc {
+pub fn spyc_r_restores_a_copy(world: &World, name: &str, jars: &[PathBuf]) -> Spyc {
     let home = world.home("hd", 0);
     let d = Spyc::start_with(
         world,
@@ -658,7 +658,7 @@ fn spyc_r_restores_a_copy(world: &World, name: &str, jars: &[PathBuf]) -> Spyc {
 
 /// Every jar in `before` holds the program it held, and `owner` owns
 /// `jars`.
-fn kept_for(world: &World, before: &Before, jars: &[PathBuf], owner: i32) {
+pub fn kept_for(world: &World, before: &Before, jars: &[PathBuf], owner: i32) {
     wait_owned(world, jars, owner);
     for (socket, program) in &before.jars {
         if let Err(why) = program_held(socket, *program) {
@@ -1665,7 +1665,7 @@ fn a_detach_saves_its_session_without_the_moved_jars_as_it_lets_them_go() {
 pub struct Stopped(Vec<i32>);
 
 impl Stopped {
-    fn pids(pids: Vec<i32>) -> Self {
+    pub fn pids(pids: Vec<i32>) -> Self {
         for &p in &pids {
             signal(p, rustix::process::Signal::STOP);
         }
@@ -2106,13 +2106,21 @@ fn a_killed_session_jar_holds_no_session() {
 /// then killed, so its session file names its pid and every jar has no
 /// owner. The world, that session's name and its jars.
 pub fn crashed_plain() -> (World, String, Vec<PathBuf>) {
-    let world = World::new();
+    crashed_plain_in(World::new(), |_, _| ())
+}
+
+/// [`crashed_plain`] in `world`, `started` run once its spyc has drawn.
+pub fn crashed_plain_in(
+    world: World,
+    started: impl FnOnce(&World, &Spyc),
+) -> (World, String, Vec<PathBuf>) {
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
     let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
     let _ = std::process::Command::new(spyc)
         .arg("--version")
         .fork_output();
     let (mut a, n) = plain(&world, spyc, ("ha", "alpha"), Runs::Tabs, None);
+    started(&world, &a);
     let _before = running(&world, &[(a.pid(), n)]);
     let saved = world
         .saved()
@@ -2128,6 +2136,31 @@ pub fn crashed_plain() -> (World, String, Vec<PathBuf>) {
         String::new,
     );
     (world, saved.name, jars)
+}
+
+/// #2523: a tab whose start outlasts the autosave's wait is saved with its
+/// jar and no program, until the next autosave names it. A crash that
+/// [`crashed_plain`] makes leaves a save that names every tab's program,
+/// however late a tab lands, as every test that reads that save takes for
+/// granted.
+#[test]
+fn a_crashed_spycs_save_names_every_program_however_late_a_tab_lands() {
+    let _turn = Turn::take();
+    let (world, landing) = World::pausing_spyc_at("tab.jar-started");
+    let (world, name, _) = crashed_plain_in(world, |world, a| {
+        let gate = hold(&landing, "a tab's start stands on its worker");
+        eventually(
+            "premise: a save names every jar, one tab still starting",
+            || (world.saved().iter()).any(|m| m.jars.len() == TABS && !m.unnamed.is_empty()),
+            || format!("{:?}; {}", world.saved(), a.tail()),
+        );
+        drop(gate);
+    });
+    let left = (world.saved().into_iter()).find(|m| m.name == name);
+    assert!(
+        left.as_ref().is_some_and(|m| m.unnamed.is_empty()),
+        "the crash left a save that names no program for a tab: {left:?}"
+    );
 }
 
 /// #2037, the refuter's B: a crashed spyc's session, the jar of its first

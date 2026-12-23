@@ -94,8 +94,8 @@ pub(in crate::pane) fn spawn(
         .collect();
     vars.extend(env.iter().map(|(k, v)| (k.into(), v.into())));
     if !vars.iter().any(|(k, _)| k == "SHELL") {
-        let shell = portable_pty::CommandBuilder::new_default_prog().get_shell();
-        vars.push(("SHELL".into(), shell.into()));
+        let uid = rustix::process::getuid().as_raw();
+        vars.push(("SHELL".into(), login_shell(uid)));
     }
     let dir = if cwd.is_dir() {
         cwd.to_path_buf()
@@ -152,6 +152,23 @@ pub(in crate::pane) fn spawn(
         });
     }
     crate::fork_lock::forking(|| cmd.spawn()).with_context(|| format!("start {program} on a PTY"))
+}
+
+/// The shell the password database has for user `uid`, else `/bin/sh` when it
+/// has none that can run: what portable-pty's `get_shell` answers. That one
+/// calls `getpwuid`, whose answer lies in a buffer every caller shares: on
+/// musl, starts on two threads at once crashed spyc (#1325). `uzers` calls
+/// `getpwuid_r`, with a buffer of its own for each call.
+fn login_shell(uid: u32) -> OsString {
+    use uzers::os::unix::UserExt;
+    runnable_or_sh(uzers::get_user_by_uid(uid).map(|user| user.shell().into()))
+}
+
+/// `shell` when it can run, else `/bin/sh`.
+fn runnable_or_sh(shell: Option<OsString>) -> OsString {
+    shell
+        .filter(|shell| rustix::fs::access(Path::new(shell), Access::EXEC_OK).is_ok())
+        .unwrap_or_else(|| "/bin/sh".into())
 }
 
 /// One past the highest descriptor this process may hold: the bound of the
@@ -342,6 +359,42 @@ mod tests {
         let path = dir.as_os_str().to_os_string();
         let found = resolve("run".as_ref(), Path::new("/"), Some(&path)).expect("run is on PATH");
         assert_eq!(found, dir.join("run"));
+    }
+
+    /// Each user in `/etc/passwd` gets the shell listed there. macOS keeps its
+    /// users in Directory Services, not in the file.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn each_listed_user_gets_the_shell_listed() {
+        let passwd = std::fs::read_to_string("/etc/passwd").expect("read /etc/passwd");
+        let mut listed = std::collections::BTreeMap::new();
+        for user in passwd.lines().map(|l| l.split(':').collect::<Vec<_>>()) {
+            if let [_, _, uid, _, _, _, shell] = user[..] {
+                let uid: u32 = uid.parse().expect("a uid");
+                // The first entry of a uid is the one a lookup finds.
+                listed
+                    .entry(uid)
+                    .or_insert_with(|| runnable_or_sh(Some(shell.into())));
+            }
+        }
+        assert!(
+            listed.values().any(|shell| shell != "/bin/sh"),
+            "premise: a user has another shell than the fallback: {listed:?}"
+        );
+        for (uid, shell) in &listed {
+            assert_eq!(login_shell(*uid), *shell, "user {uid}");
+        }
+    }
+
+    /// A listed shell that can't run, or none, gives `/bin/sh`.
+    #[test]
+    fn a_listed_shell_that_cannot_run_gives_sh() {
+        let tmp = programs();
+        let shell = |name: &str| Some(tmp.path().join(name).into_os_string());
+        assert_eq!(runnable_or_sh(shell("run")), shell("run").expect("run"));
+        for unrunnable in [shell("plain"), shell("gone"), Some("".into()), None] {
+            assert_eq!(runnable_or_sh(unrunnable), "/bin/sh");
+        }
     }
 
     /// A program not on PATH is named, and the entries it isn't in aren't.

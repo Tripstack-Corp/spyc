@@ -304,6 +304,12 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "hears SIGCONT for the terminal",
     ),
     (
+        "src/terminal/close_watch.rs",
+        "watch_fd",
+        false,
+        "waits on the terminal for its close: it reads nothing, and writes nothing",
+    ),
+    (
         "src/app/recently_closed.rs",
         "spawn_closed_rows",
         false,
@@ -521,6 +527,12 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
     ),
     (
         "src/pane/pty_host/reap.rs",
+        "end_beside",
+        false,
+        "ends a closed tab's program of spyc's own that outlived its terminal, and reaps it: no jar's, and it writes nothing",
+    ),
+    (
+        "src/pane/pty_host/reap.rs",
         "reap_beside",
         false,
         "waits for a killed program of spyc's own, to reap it: it writes nothing",
@@ -673,6 +685,13 @@ pub(super) const HANDED_WORK: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "src/pane/pty_host/reap.rs",
+        "end_beside",
+        "program",
+        "a dropped host's program of spyc's own (a `Child`): the thread looks \
+         for its exit, kills its group once the grace has passed, and reaps it",
+    ),
+    (
+        "src/pane/pty_host/reap.rs",
         "reap_beside",
         "program",
         "a dropped host's program of spyc's own (a `Child`): the thread only \
@@ -683,6 +702,13 @@ pub(super) const HANDED_WORK: &[(&str, &str, &str, &str)] = &[
         "spawn",
         "earlier",
         "sends a session's earlier event lines to the loop, waking it",
+    ),
+    (
+        "src/terminal/close_watch.rs",
+        "watch_fd",
+        "closed",
+        "tells the loop the terminal closed, as a failed read does: the error, \
+         the reader's flag and a wake (`app::proc::watch_for_close`)",
     ),
 ];
 
@@ -737,6 +763,11 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "makes the handover lock's file, of which a reader takes only the `flock` as a fact \
          (`handover_held`); the kernel lets the lock go when this spyc dies, so a file a \
          crash leaves says nothing",
+    ),
+    (
+        "src/state/handover_lock.rs",
+        "drop",
+        "removes the handover lock's file as an `:attach` lets the lock go, as `let_go` does",
     ),
     (
         "src/state/handover_lock.rs",
@@ -1017,6 +1048,11 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/fs/atomic.rs",
+        "write_atomic_unsynced",
+        "the write helper itself: a call to it counts as a write wherever it is",
+    ),
+    (
+        "src/fs/atomic.rs",
         "write_atomic_with_permissions",
         "the write helper itself: a call to it counts as a write wherever it is",
     ),
@@ -1292,6 +1328,11 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "src/state/graveyard.rs",
         "delete_entry",
         "one of spyc's own state files (history, marks, picks, graveyard…), which say where no program runs",
+    ),
+    (
+        "src/state/harpoon.rs",
+        "lock_lists",
+        "makes the harpoon lists' lock file, which is empty and says nothing",
     ),
     (
         "src/state/harpoon.rs",

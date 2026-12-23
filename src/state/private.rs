@@ -16,6 +16,7 @@ use std::io;
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 
+use crate::fs::atomic::{Step, did, sync_dir, sync_file};
 use rustix::fs::{FileType, Mode, OFlags};
 use spyc_jar::store::Untrusted;
 
@@ -647,7 +648,9 @@ pub fn read_to_string(path: &Path) -> io::Result<String> {
 
 /// Replace `path` with `contents` whole: a new `0600` file in its
 /// directory, renamed into place, both through the directory's handle
-/// ([`dir_fd`]).
+/// ([`dir_fd`]). Nothing is synced: after a power cut the file may be empty
+/// or the one before it. What a user would miss, a saved session, goes
+/// through [`write_synced`].
 pub fn write(path: &Path, contents: &[u8]) -> io::Result<()> {
     use std::io::Write as _;
     put_whole(path, Put::Replace, |file| file.write_all(contents)).map(drop)
@@ -719,12 +722,13 @@ fn put_whole(
     let tmp = tmp_name.as_os_str();
     let put = fill(&mut file).and_then(|()| {
         if how == Put::Durable {
-            file.sync_all()?;
+            sync_file(&file)?;
         }
         match how {
-            Put::Replace | Put::Durable => {
-                rustix::fs::renameat(&dir, tmp, &dir, name).map(|()| true)
-            }
+            Put::Replace | Put::Durable => rustix::fs::renameat(&dir, tmp, &dir, name).map(|()| {
+                did(Step::Renamed);
+                true
+            }),
             #[cfg(any(target_os = "linux", test))]
             Put::New => {
                 let linked =
@@ -742,7 +746,7 @@ fn put_whole(
     match put {
         Ok(placed) => {
             if how == Put::Durable {
-                rustix::fs::fsync(&dir)?;
+                sync_dir(&dir)?;
             }
             Ok(placed)
         }

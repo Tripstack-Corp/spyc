@@ -288,29 +288,33 @@ pub fn sessions_dir() -> Option<PathBuf> {
     crate::state::state_root().map(|r| r.join("sessions"))
 }
 
+/// Save `manifest` in its file, on disk before it returns, so neither a
+/// `SIGKILL` mid-write nor a power cut after it leaves an empty or short
+/// `<id>.json` (#2101): the crash-sufficiency the debounced autosave relies
+/// on, which saves on a worker so spyc's loop waits for no sync.
 #[track_caller]
 pub fn save_session(manifest: &Manifest) -> std::io::Result<()> {
     let Some(dir) = sessions_dir() else {
         return Ok(());
     };
-    // Atomic write (temp + rename) so a SIGKILL mid-write can't leave a
-    // truncated/corrupt `<id>.json` — the crash-sufficiency contract the P3-2
-    // debounced autosave relies on (and a free win for the quit-time save).
-    save_in(&dir, manifest, crate::state::private::write)?;
+    save_session_in(&dir, manifest)
+}
+
+/// [`save_session`] in `dir`, a [`sessions_dir`] a worker was handed.
+#[track_caller]
+pub fn save_session_in(dir: &std::path::Path, manifest: &Manifest) -> std::io::Result<()> {
+    save_in(dir, manifest, crate::state::private::write_synced)?;
     crate::handover_fault::wrote(crate::handover_fault::Wrote::Session);
     Ok(())
 }
 
-/// [`save_session`], on disk before it returns, and an error with nowhere to
-/// save it: a moved project's tabs are found by this file once spyc lets
-/// their jars go (finding 6).
+/// [`save_session`], and an error with nowhere to save it: a moved project's
+/// tabs are found by this file once spyc lets their jars go (finding 6).
 #[track_caller]
 pub fn save_session_durably(manifest: &Manifest) -> std::io::Result<()> {
     let dir = sessions_dir()
         .ok_or_else(|| std::io::Error::other("no state directory to save the session in"))?;
-    save_in(&dir, manifest, crate::state::private::write_synced)?;
-    crate::handover_fault::wrote(crate::handover_fault::Wrote::Session);
-    Ok(())
+    save_session_in(&dir, manifest)
 }
 
 fn save_in(

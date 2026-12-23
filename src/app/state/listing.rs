@@ -35,17 +35,50 @@ impl AppState {
     /// changed under the user (a refresh, a sort), and a row number alone
     /// would land the cursor, and the next `dd`, on another file (#62).
     pub fn rebuild_rows_keeping_cursor(&mut self) {
-        let col = self.cur();
-        let at = col.rows.get(col.cursor.index).map(|row| row.path.clone());
-        self.rebuild_rows();
-        if let Some(at) = at {
-            self.focus_on_path(&at);
+        self.rebuild_rows_keeping_cursor_for(self.focused_side());
+    }
+
+    /// [`Self::rebuild_rows_keeping_cursor`] for one specific column. A row
+    /// with an id is left to [`Self::rebuild_rows_for`], which follows the id:
+    /// its path may be another row's too.
+    pub fn rebuild_rows_keeping_cursor_for(&mut self, side: Side) {
+        let col = self.col(side);
+        let at = col.rows.get(col.cursor.index);
+        let at = at.filter(|row| row.entry_id.is_none());
+        let at = at.map(|row| row.path.clone());
+        self.rebuild_rows_for(side);
+        let col = self.col_mut(side);
+        if let Some(i) = at.and_then(|at| col.rows.iter().position(|r| r.path == at)) {
+            col.cursor.index = i;
         }
     }
 
-    /// Rebuild one specific column's rows and bump its `list_generation`.
+    /// Show in every open column what the mounts hold now: one inside an
+    /// archive is re-listed from its index, and any other has its rows rebuilt,
+    /// as the row of an archive with unwritten changes is marked. Nothing on
+    /// disk is read, so it runs beside [`Self::refresh_listing`], which reads
+    /// the focused column's directory and leaves the other column alone.
+    pub fn show_mounts(&mut self) {
+        for side in self.active_sides() {
+            let dir = &self.col(side).listing.dir;
+            let inside = self
+                .mounts
+                .resolve(dir)
+                .map(|(mount, inner)| mount.listing_for(&inner));
+            if let Some(listing) = inside {
+                self.install_listing(side, listing);
+            }
+            self.rebuild_rows_keeping_cursor_for(side);
+        }
+    }
+
+    /// Rebuild one specific column's rows and bump its `list_generation`. In
+    /// the graveyard and the inventory the cursor stays on its entry, by id;
+    /// in a directory, or once that entry is gone, on its row number.
     pub fn rebuild_rows_for(&mut self, side: Side) {
         let was_at = self.col(side).cursor.index;
+        let was_on = self.col(side).rows.get(was_at);
+        let was_on = was_on.and_then(|row| row.entry_id.clone());
         self.col_mut(side).list_generation = self.col(side).list_generation.wrapping_add(1);
         self.col_mut(side).rows = match self.col(side).view {
             View::Dir => self.build_dir_rows(side),
@@ -61,6 +94,7 @@ impl AppState {
                     ),
                     kind: crate::fs::EntryKind::File,
                     deleted: false,
+                    entry_id: Some(item.id.clone()),
                 })
                 .collect(),
             View::Graveyard => self
@@ -93,12 +127,19 @@ impl AppState {
                         display: format!("{glyph} {}{count_tag} ({age})  ← {parent}", e.filename),
                         kind,
                         deleted: false,
+                        entry_id: Some(e.id.clone()),
                     }
                 })
                 .collect(),
         };
-        let row_count = self.col(side).rows.len();
-        self.col_mut(side).cursor.clamp(row_count);
+        let col = self.col_mut(side);
+        if was_on.is_some()
+            && let Some(i) = col.rows.iter().position(|r| r.entry_id == was_on)
+        {
+            col.cursor.index = i;
+        }
+        let row_count = col.rows.len();
+        col.cursor.clamp(row_count);
         self.keep_restored_cursor(side, was_at);
     }
 
@@ -247,7 +288,7 @@ impl AppState {
             let listing = mount.listing_for(&inner);
             let side = self.focused_side();
             self.install_listing(side, listing);
-            self.rebuild_rows();
+            self.rebuild_rows_for(side);
             return;
         }
         match Listing::read(&self.cur().listing.dir) {
@@ -466,7 +507,7 @@ impl AppState {
         self.col_mut(side).pending_ghosts.clear();
         self.col_mut(side).cursor = Cursor::new();
         self.col_mut(side).view = View::Dir;
-        self.rebuild_rows();
+        self.rebuild_rows_for(side);
         if users {
             self.frecency.record(&canonical);
         }
@@ -503,7 +544,7 @@ impl AppState {
         self.col_mut(side).pending_ghosts.clear();
         self.col_mut(side).cursor = Cursor::new();
         self.col_mut(side).view = View::Dir;
-        self.rebuild_rows();
+        self.rebuild_rows_for(side);
         if truncated {
             self.flash_info(format!(
                 "archive index capped at {} members — it has more",

@@ -380,6 +380,9 @@ pub struct RowData {
     /// `path` is the would-be location; opening it is guarded, and a future
     /// restore (`gr`) brings it back. `false` for every real on-disk row.
     pub deleted: bool,
+    /// The graveyard entry or inventory item the row shows, by its id, since
+    /// several can have one path. `None` in a directory.
+    pub entry_id: Option<String>,
 }
 
 impl RowData {
@@ -491,5 +494,6 @@ pub fn row_from_entry(e: &Entry) -> RowData {
         display: e.display_name(),
         kind: e.kind,
         deleted: false,
+        entry_id: None,
     }
 }

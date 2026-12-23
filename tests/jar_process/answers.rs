@@ -133,19 +133,6 @@ fn a_refused_upgrade_leaves_no_copy_behind() {
     eventually("the refused copy to go", || copies(&jar).is_empty());
 }
 
-/// Whether process `pid` runs: there, and not a zombie waiting to be reaped.
-fn alive(pid: u32) -> bool {
-    if !running(pid) {
-        return false;
-    }
-    let out = Command::new("ps")
-        .args(["-o", "stat=", "-p", &pid.to_string()])
-        .fork_output()
-        .expect("ps");
-    let stat = String::from_utf8_lossy(&out.stdout);
-    !stat.trim().is_empty() && !stat.trim().starts_with('Z')
-}
-
 /// A9: a child a validator leaves behind is ended with the validator's
 /// process group once the validation is over, however it ended: only a
 /// validator that ran out of time had its group ended.
@@ -168,7 +155,7 @@ fn a_validators_children_end_with_the_validation() {
         .collect();
     assert_eq!(children.len(), 2, "one child for each validation");
     let mut patience = Patience::new("the validators' children to go");
-    while children.iter().any(|c| alive(*c)) {
+    while children.iter().any(|c| running(*c)) {
         if patience.over() {
             for c in &children {
                 let _ = Command::new("kill").arg(c.to_string()).fork_status();

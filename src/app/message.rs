@@ -131,8 +131,9 @@ pub enum Wake {
     /// Collapsed in the coalesce pre-step; never surfaced as `Input`.
     PagerStream,
     /// MVU Phase 3d: the input reader thread exited (fatal read/poll error or
-    /// clean stop). Payloadless death-wake, sent AFTER `reader_done.store`
-    /// (store-then-send → the loop-top Acquire-load sees the error). With the
+    /// clean stop), or on macOS and Linux the terminal closed while the
+    /// reader is held in crossterm's reads (#2242). Payloadless death-wake,
+    /// sent AFTER `reader_done.store` (store-then-send → the loop-top Acquire-load sees the error). With the
     /// poll floor gone, this is what kicks a blocking `recv()`; the loop-top
     /// `reader_done` check then exits. Collapses to a Timeout like the other
     /// wakes; never surfaced as `Input`.
@@ -202,6 +203,11 @@ pub enum Wake {
     /// `apply_pane_starts` and `apply_capture_starts` drain it in the
     /// pre-recv scan.
     PaneStart,
+    /// The debounced autosave reached the disk, or failed to
+    /// (`App::start_autosave`), and landed on `runtime.autosaves`.
+    /// Payloadless, same shape as `JumpDefault`; `apply_autosaves` drains it
+    /// in the pre-recv scan.
+    Autosave,
     /// A `-r` picker session's jars answered (`App::judge_sessions`), and
     /// what they said landed on `runtime.sessions_judged`. Payloadless, same
     /// shape as `JumpDefault`; `apply_sessions_judged` drains it in the

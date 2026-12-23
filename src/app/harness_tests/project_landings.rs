@@ -1365,6 +1365,45 @@ fn a_delete_finished_after_its_project_closed_still_says_so() {
     });
 }
 
+/// Y lists the folder holding an archive X is writing. The mount table is
+/// everyone's, so Y's row loses its mark when the write lands, with no key
+/// pressed there.
+#[test]
+fn a_write_from_x_clears_the_archives_mark_in_ys_column() {
+    let marked = |app: &mut App| {
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 14)).unwrap();
+        terminal.draw(|f| app.render(f)).unwrap();
+        let buf = terminal.backend().buffer().clone();
+        // The first line is the top bar, which names directories.
+        let row = (1..buf.area.height)
+            .map(|y| (0..60).map(|x| buf[(x, y)].symbol()).collect::<String>())
+            .find(|line| line.contains("pkg.zip"));
+        row.expect("Y draws the archive").contains('~')
+    };
+    with_two(|t| {
+        let app = &mut t.app;
+        let zip = t.x_home.join("pkg.zip");
+        build_zip(&zip);
+        kick_mount(app, &zip);
+        settle_archive(app);
+        let mount = app.state.mounts.get_mut(&zip).expect("mounted");
+        mount.journal.delete("README.md".to_string());
+        let write = app.cmd_archive("write");
+        assert_eq!(write.len(), 1, "the write starts: {:?}", app.flash_text());
+        run_archive_ops(app, write);
+
+        app.make_active(t.y);
+        app.state.cur_mut().listing = crate::fs::listing::Listing::read(&t.x_home).unwrap();
+        app.state.rebuild_rows();
+        assert!(marked(app), "premise: the write hasn't landed");
+
+        settle_archive(app);
+        assert!(!app.mount_is_dirty(&zip), "premise: written");
+        assert!(!marked(app), "Y still marks the archive");
+    });
+}
+
 /// A put into X from the inventory finishes while the user is in Y: X's
 /// column re-lists with the file, and the flash says which project it was.
 #[test]

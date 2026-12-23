@@ -19,8 +19,8 @@
 //! jar listed by a running spyc's session.
 
 use super::detach_window::{
-    LOOKED, Stopped, crashed_plain, hold, jars_kept_unopened_by, listed, made_elsewhere, ownerless,
-    signal, spyc_r_picks, spyc_r_row_in,
+    LOOKED, Stopped, crashed_plain, crashed_plain_in, hold, jars_kept_unopened_by, listed,
+    made_elsewhere, ownerless, signal, spyc_r_picks, spyc_r_row_in,
 };
 use super::*;
 
@@ -875,9 +875,106 @@ fn a_pick_names_an_ended_program_before_the_copys_name() {
     drop(stopped);
 }
 
+/// #2523: a jar that ends takes its socket away, then lets its lock go.
+/// [`ends_every_program`] returns once both have gone, however long the jar
+/// stands between them: a pick made before then finds a jar that may run.
+#[test]
+fn a_program_ended_has_let_its_jars_lock_go() {
+    let _turn = Turn::take();
+    let (world, _, jars) = crashed_plain_in(World::pausing_at("socket-gone"), |_, _| ());
+    let programs: Vec<i32> = jars
+        .iter()
+        .map(|j| answered_pid(j, "program_pid"))
+        .collect();
+    let between = world.pause_fifo();
+    let c = another_spyc(&world, "hc", "gamma");
+    ends_every_program_while(&world, &c, &jars, &programs, |point| {
+        if point == "socket-gone" {
+            drop(opened_to_write(&between));
+        }
+    });
+    assert!(
+        jars.iter().all(|j| !lock_held(j)),
+        "a jar C ended still holds its lock: {jars:?}"
+    );
+}
+
+/// #2523: a jar that ends lets its lock go, then its process ends.
+/// [`ends_every_program`] returns once that has gone too, however long the
+/// jar stands before it, so a pick made then starts every tab again. One made
+/// sooner doesn't: it leaves the tab `[detached]`, a fault of spyc's own
+/// (#2553), which this wait keeps out of the tests of what a pick says.
+#[test]
+fn a_program_ended_has_seen_its_jars_process_go() {
+    let _turn = Turn::take();
+    let (world, name, jars) = crashed_plain_in(World::pausing_at("files-gone"), |_, _| ());
+    let pids = |key: &str| -> Vec<i32> { jars.iter().map(|j| answered_pid(j, key)).collect() };
+    let (programs, processes) = (pids("program_pid"), pids("pid"));
+    let (d, _, number) = spyc_r_row_in(&world, &name, "hd");
+    let between = world.pause_fifo();
+    let c = another_spyc(&world, "hc", "gamma");
+    ends_every_program_while(&world, &c, &jars, &programs, |point| {
+        if point == "files-gone" {
+            drop(opened_to_write(&between));
+        }
+    });
+    let _ = pick(&world, &d, number, &jars);
+    assert!(
+        processes.iter().all(|p| !alive(*p)),
+        "a jar C ended still ran as D picked: {processes:?}"
+    );
+}
+
+/// A test's jar that stands at its pause as the test ends, as one does when
+/// the test fails there, goes on and ends: at `files-gone` its socket has
+/// gone, so nothing else finds it to end it.
+#[test]
+fn a_world_that_ends_lets_its_paused_jars_go() {
+    let _turn = Turn::take();
+    let world = World::pausing_at("files-gone");
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let (a, n) = plain(&world, spyc, ("ha", "alpha"), Runs::Tabs, None);
+    let before = running(&world, &[(a.pid(), n)]);
+    let (socket, program) = before.jars.first_key_value().expect("a tab's jar");
+    let jar = answered_pid(socket, "pid");
+    let _between = world.pause_fifo();
+    signal(*program, rustix::process::Signal::KILL);
+    eventually(
+        "premise: the ended program's jar has let its files go",
+        || !socket.exists() && !lock_held(socket),
+        || a.tail(),
+    );
+    assert!(alive(jar), "premise: the jar stands at its pause");
+    drop(a);
+    drop(world);
+    eventually(
+        "the paused jar ends with the test's world",
+        || !alive(jar),
+        String::new,
+    );
+}
+
+/// Whether the jar at `socket` holds its lock: it may run.
+fn lock_held(socket: &Path) -> bool {
+    spyc_jar::lock::state(socket) == spyc_jar::lock::LockState::Held
+}
+
 /// In `c`, `d` then `Y` until every one of `programs`, of `jars`, has
-/// ended and the jars have gone.
+/// ended and the jars have gone, their locks free and their processes ended.
 fn ends_every_program(world: &World, c: &Spyc, jars: &[PathBuf], programs: &[i32]) {
+    ends_every_program_while(world, c, jars, programs, |_| ());
+}
+
+/// [`ends_every_program`], `waiting` run at each look at what the ended jars
+/// have still to do, given the jars' pause point just before it.
+fn ends_every_program_while(
+    world: &World,
+    c: &Spyc,
+    jars: &[PathBuf],
+    programs: &[i32],
+    mut waiting: impl FnMut(&str),
+) {
+    let processes: Vec<i32> = jars.iter().map(|j| answered_pid(j, "pid")).collect();
     eventually(
         "C offers the jars as no spyc's",
         || squeezed(&c.text()).contains("nospycowns"),
@@ -893,6 +990,25 @@ fn ends_every_program(world: &World, c: &Spyc, jars: &[PathBuf], programs: &[i32
     eventually(
         "premise: the ended jars' sockets have gone",
         || jars.iter().all(|j| !j.exists()),
+        || c.tail(),
+    );
+    // A jar lets its lock go after its socket (#2523).
+    eventually(
+        "premise: the ended jars have let their locks go",
+        || {
+            waiting("socket-gone");
+            jars.iter().all(|j| !lock_held(j))
+        },
+        || c.tail(),
+    );
+    // Its process ends last. A pick made before then leaves the tab
+    // `[detached]` for good (#2553).
+    eventually(
+        "premise: the ended jars' processes have gone",
+        || {
+            waiting("files-gone");
+            processes.iter().all(|p| !alive(*p))
+        },
         || c.tail(),
     );
 }
@@ -1061,10 +1177,11 @@ fn a_pick_of_a_running_row_whose_program_ended_before(another_since: bool) {
         .iter()
         .map(|j| answered_pid(j, "program_pid"))
         .collect();
+    let jar = answered_pid(&jars[0], "pid");
     signal(programs[0], rustix::process::Signal::KILL);
     eventually(
         "premise: the ended program's jar has gone",
-        || !jars[0].exists() && spyc_jar::lock::state(&jars[0]) != spyc_jar::lock::LockState::Held,
+        || !alive(jar) && !jars[0].exists() && !lock_held(&jars[0]),
         || a.tail(),
     );
     let (d, status, number) = spyc_r_row_in(&world, &saved.name, "hd");
@@ -1165,10 +1282,14 @@ fn a_pick_of_a_session_saved_since_names_what_ended_since_its_picker() {
     a.type_keys(b"cat\r");
     let mut jars = Vec::new();
     eventually(
-        "premise: A saves its session again with its new tab",
+        "premise: A saves its session again with its new tab and that tab's program",
         || {
-            jars = saved_by_a().map_or_default(|m| m.jars);
-            jars.len() == TABS + 1 && jars.iter().all(|j| pid_of(j, "program_pid").is_some())
+            let saved = saved_by_a();
+            let named = saved.as_ref().is_some_and(|m| m.unnamed.is_empty());
+            jars = saved.map_or_default(|m| m.jars);
+            named
+                && jars.len() == TABS + 1
+                && jars.iter().all(|j| pid_of(j, "program_pid").is_some())
         },
         || a.tail(),
     );

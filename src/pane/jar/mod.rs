@@ -44,6 +44,7 @@ mod confirmed;
 mod end_held;
 mod ending;
 mod facts;
+pub mod image;
 mod kitty_owner;
 mod link;
 pub mod listing;
@@ -419,13 +420,18 @@ impl Signals {
             }
         };
         *link.upgrade.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        // The reader keeps an exit before it answers with one, so an end this
+        // doesn't see is answered after the line above.
+        if link.has_ended() {
+            return UpgradeAnswer::Ended;
+        }
         link.upgrades_unanswered
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         let ask = Msg::Upgrade {
             binary: binary.display().to_string(),
         };
         if link.out.send(&ask).is_err() {
-            return UpgradeAnswer::Lost;
+            return UpgradeAnswer::Ended;
         }
         let until = Instant::now() + wait;
         let mut answer = link.upgrade.lock().unwrap_or_else(PoisonError::into_inner);
@@ -443,6 +449,28 @@ impl Signals {
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
         }
+    }
+
+    /// The answer to an upgrade [`Self::upgrade`] gave up waiting for, however
+    /// late: no clock ends the wait, the connection's end does.
+    pub fn late_upgrade_answer(&self) -> UpgradeAnswer {
+        let link = &self.0;
+        let mut answer = link.upgrade.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            if let Some(a) = answer.take() {
+                return a;
+            }
+            answer = link
+                .upgrade_answered
+                .wait(answer)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    /// End [`Self::upgrade`]'s wait as its clock would, now.
+    #[cfg(test)]
+    pub fn time_out_upgrade(&self) {
+        self.0.answer_upgrade(UpgradeAnswer::NoAnswer);
     }
 
     pub fn send(&self, signal: JarSignal) -> std::io::Result<()> {
@@ -699,8 +727,7 @@ pub fn spawn(
     };
     // A test holds the start here, its jar running and unowned.
     crate::pause::at("jar-spawned");
-    let (client, welcome) = match answer(&mut jar, &socket, &token, place.hold, spec.watch.as_ref())
-    {
+    let (client, welcome) = match answer(&mut jar, &socket, &token, spec.watch.as_ref()) {
         Ok(answered) => answered,
         Err(e) => {
             let _ = jar.kill();
@@ -786,18 +813,19 @@ struct Resume {
 
 /// Reach the jar just started as `jar` at `socket` and take its welcome.
 ///
-/// Its socket is waited for, and then its welcome on the one connection
-/// spyc makes, for as long as the jar runs and the tab wants it, however slow
-/// its program is to start: never failed on time alone (#1473). Only reaching
-/// the socket, once it is there, is tried again, within `wait` (its hold):
-/// once a hello is sent, the jar may take that connection as its owner, and
-/// another would be refused for it. After [`START_NOTICE`], `watch`'s tab
-/// says the program hasn't started; the jar's exit ends the wait at once.
+/// Its socket is waited for, then a connection to it is tried until one is
+/// made, and then its welcome is waited for on that one connection, each for
+/// as long as the jar runs and the tab wants it, however slow its program is
+/// to start: never failed on time alone (#1473, #1924). A jar no connection
+/// reaches within its hold ends itself, having started nothing. Only the
+/// connection is tried again: once a hello is sent, the jar may take it as
+/// its owner, and another would be refused for it. After [`START_NOTICE`],
+/// `watch`'s tab says the program hasn't started; the jar's exit ends the
+/// wait at once.
 fn answer(
     jar: &mut spyc_jar::spawn::Child,
     socket: &Path,
     token: &[u8],
-    wait: Duration,
     watch: Option<&Watch>,
 ) -> anyhow::Result<(Client, Msg)> {
     let started = Instant::now();
@@ -824,7 +852,7 @@ fn answer(
         tell();
         std::thread::sleep(ANSWER_TRY);
     }
-    let got = place::connect_while(socket, Role::Owner, wait, token, || {
+    let got = place::connect_asking(socket, Role::Owner, token, || {
         tell();
         // A tab closed meanwhile wants it no longer.
         matches!(jar.try_wait(), Ok(None)) && watch.is_none_or(Watch::wanted)

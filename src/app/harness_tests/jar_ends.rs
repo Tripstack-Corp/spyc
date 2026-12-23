@@ -111,8 +111,7 @@ fn noted(dir: &Path) -> Option<i32> {
 }
 
 fn alive(pid: i32) -> bool {
-    rustix::process::Pid::from_raw(pid)
-        .is_some_and(|p| rustix::process::test_kill_process(p).is_ok())
+    crate::running::runs(pid)
 }
 
 /// The test's program, killed if the test fails while it still runs. Never

@@ -50,6 +50,7 @@ mod pause;
 mod proc_cwd;
 mod proc_group;
 mod project_id;
+mod running;
 mod shell;
 mod skill;
 mod state;
@@ -827,6 +828,12 @@ mod module_doc_guard;
 
 #[cfg(test)]
 mod pid_guard;
+
+#[cfg(test)]
+mod running_guard;
+
+#[cfg(test)]
+mod running_tests;
 
 #[cfg(test)]
 mod test_program_guard;

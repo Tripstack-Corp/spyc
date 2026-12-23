@@ -25,6 +25,11 @@ All persistent state lives under XDG paths (`$XDG_STATE_HOME` or
   its text, with U+FFFD for a byte that isn't UTF-8, and a path that isn't
   UTF-8 also as its exact bytes in `<field>_bytes` beside it, which a reader
   takes over the text and a 3.0 spyc ignores (#1720): no path fails a save.
+  Every save syncs the new file before it is renamed over the last and the
+  directory after (`private::write_synced`, #2101), so a power cut leaves the
+  last save or this one, never an empty file. The autosave does so on a worker
+  ("Session saves reach the disk in order" in [Sessions](sessions.md)). The
+  other files here are renamed into place unsynced.
 - `mcp-<pid>.sock` — PID-scoped MCP socket.
 - `.spyc-context-<pid>-<project>.json` — the MCP context, one per open
   project (#99): that project's focused column's state and its root,

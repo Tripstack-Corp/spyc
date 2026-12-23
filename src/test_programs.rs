@@ -44,13 +44,24 @@ pub const CAP_VAR: &str = "SPYC_TEST_PROGRAM_CAP";
 
 /// The job that caps a program, the first command of its script. Each
 /// second it looks whether the shell (`$$`) is still there; once the cap
-/// has passed with it there, it kills the shell's process group, or the
+/// has passed with it there, it kills the group the shell leads, or the
 /// shell alone when it leads none. It holds no terminal and outlasts the
 /// hangup, so a program that ignores it keeps its cap, and it ends itself
 /// within a second of the shell. It holds no quote, so it goes into an
 /// `sh -c '…'` and a TOML string alike: `trap : HUP` keeps the job through
 /// a hangup that ends its `sleep`.
-pub const CAP_JOB: &str = "(trap : HUP; n=0; while [ $n -lt ${SPYC_TEST_PROGRAM_CAP:-300} ] && kill -0 $$ 2>/dev/null; do n=$((n+1)); sleep 1; done; [ $n -lt ${SPYC_TEST_PROGRAM_CAP:-300} ] || kill -KILL -$$ 2>/dev/null || kill -KILL $$ 2>/dev/null) </dev/null >/dev/null 2>&1 &";
+///
+/// On macOS a group's kill sent from inside it ends the sender and can miss
+/// older members, the shell among them (#1895). So the job first kills each
+/// member by pid, passing over itself: the one whose `USR1` it gets
+/// (`me`). It lists them before the first kill, since the shell's end hangs
+/// up the terminal, which would end a `ps` started after it. A line of
+/// `ps` counts only when its group is the shell's and its pid a number over
+/// 1: a `case`, as a `[` that can't read its words is an error, and an
+/// error must not name a member. Each pattern opens with `(`, which bash
+/// 3.2 needs inside `$( )`. The group's kill then takes the job, and
+/// whatever was started since the list.
+pub const CAP_JOB: &str = "(trap : HUP; n=0; while [ $n -lt ${SPYC_TEST_PROGRAM_CAP:-300} ] && kill -0 $$ 2>/dev/null; do n=$((n+1)); sleep 1; done; [ $n -lt ${SPYC_TEST_PROGRAM_CAP:-300} ] || { trap me=1 USR1; for p in $(ps -A -o pid=,pgid= | while read p g; do case $g in ($$) ;; (*) continue;; esac; case $p in (0*|1|*[!0-9]*) continue;; esac; echo $p || exit 1; done); do me=; kill -USR1 $p; [ $me ] || kill -KILL $p; done; kill -KILL -$$ || kill -KILL $$; }) </dev/null >/dev/null 2>&1 &";
 
 /// `body`, capped: [`CAP_JOB`] first.
 fn capped(body: &str) -> String {
@@ -277,6 +288,23 @@ pub fn outlives_its_terminal(dir: &Path) -> String {
     ))
 }
 
+/// A pane's command that starts a child in its process group, lets go of its
+/// terminal, adds its pid and the child's to `dir/let-go` (a line each
+/// start), and runs on until `dir` goes. At the hangup it adds its pid to
+/// `dir/asked` and ends with 0; a `deaf` one ignores it, as its child does.
+pub fn drops_its_terminal(dir: &Path, deaf: bool) -> String {
+    let (d, gone) = (dir.display(), until_gone(dir));
+    let at_hangup = if deaf {
+        String::new()
+    } else {
+        format!("echo $$ >> {d}/asked || exit 1; exit 0")
+    };
+    sh_c(&capped(&format!(
+        "trap \"{at_hangup}\" HUP; ({gone}) </dev/null >/dev/null 2>&1 & c=$!; \
+         exec </dev/null >/dev/null 2>&1; echo $$ $c >> {d}/let-go || exit 1; {gone}"
+    )))
+}
+
 /// A pane's command that ignores the hangup, notes its pid in `pid` (a
 /// line each start), and runs on past its terminal's end as
 /// `tail -f /dev/null`, the name a test sees it by, until a job it leaves
@@ -294,13 +322,16 @@ pub fn outlives_its_terminal_noting_pid(pid: &Path, dir: &Path) -> String {
 /// child's pid in `dir/child` and the grandchild's in `dir/grandchild`,
 /// then its own in `dir/pid` (a line each start), and runs on past its
 /// terminal's end as `tail -f /dev/null` until a job it leaves behind sees
-/// `dir` gone and ends the whole group.
+/// `dir` gone and ends it. The child sees `dir` gone too, and ends its
+/// grandchild and itself, so each goes by pid, whether or not `dir` lasted
+/// until the notes were made.
 pub fn outlives_its_terminal_with_a_family(dir: &Path) -> String {
     let d = dir.display();
     sh_c(&capped(&format!(
-        "trap \"\" HUP; sh -c \"echo \\$\\$ > {d}/child || exit 1; sleep 600 & echo \\$! > {d}/grandchild || exit 1; wait\" & n=0; while [ ! -s {d}/grandchild ] && [ $n -lt {looks} ]; do n=$((n+1)); sleep 0.05; done; echo $$ >> {d}/pid || exit 1; ({gone}; kill 0) & exec tail -f /dev/null",
+        "trap \"\" HUP; sh -c \"echo \\$\\$ > {d}/child || exit 1; sleep 600 & g=\\$!; (echo \\$g > {d}/grandchild || exit 1); {gone_in_child}; kill \\$g\" & n=0; while [ ! -s {d}/grandchild ] && [ -d {d} ] && [ $n -lt {looks} ]; do n=$((n+1)); sleep 0.05; done; echo $$ >> {d}/pid || exit 1; ({gone}; kill $$) & exec tail -f /dev/null",
         looks = looks(20),
-        gone = until_gone(dir)
+        gone = until_gone(dir),
+        gone_in_child = until_gone(dir).replace('$', "\\$")
     )))
 }
 
@@ -389,13 +420,15 @@ pub fn answers_pokes_at(pokes: &Path, starts: &Path) -> String {
 /// the foreground until `^C`. It draws a dot a second, as an agent's screen
 /// draws: a tab looks at its foreground only after output. Bash runs the
 /// loop itself rather than replacing itself with `sleep`, which would rename
-/// the process. It traps `^C`: untrapped, bash takes a `sleep` that ended
-/// normally as the `^C` came to have handled it and runs on.
+/// the process. It traps `^C` and waits for its `sleep` with `wait`, which a
+/// trapped signal ends at once; a `sleep` in the foreground holds the trap
+/// back until it ends. Three macOS CI runs lost a `^C` with a foreground
+/// `sleep`; why isn't shown (#1995).
 pub fn dots_until_interrupted(agent: &Path) -> String {
     format!(
         "{} -c '{}'\r",
         agent.display(),
-        capped("trap \"exit 130\" INT; while :; do printf . || exit 1; sleep 1; done")
+        capped("trap \"exit 130\" INT; while :; do printf . || exit 1; sleep 1 & wait $!; done")
     )
 }
 
@@ -597,6 +630,7 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
         p("floods_marked_lines", floods_marked_lines(), Term),
         p("ignores_hangup", ignores_hangup(), Term),
         p("outlives_its_terminal", outlives_its_terminal(dir), Dir),
+        p("drops_its_terminal", drops_its_terminal(dir, true), Dir),
         p(
             "outlives_its_terminal_noting_pid",
             outlives_its_terminal_noting_pid(&file, dir),

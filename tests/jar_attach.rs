@@ -12,11 +12,13 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+use portable_pty::{PtySize, native_pty_system};
 use spyc_jar::pause::Gate;
 
 #[path = "../src/patience.rs"]
 mod patience;
+#[path = "../src/running.rs"]
+mod running;
 #[path = "../src/test_jars.rs"]
 mod test_jars;
 #[path = "../src/test_programs.rs"]
@@ -24,7 +26,7 @@ mod test_programs;
 
 #[path = "../src/fork_lock.rs"]
 mod fork_lock;
-use fork_lock::{Fork, spawn_on};
+use fork_lock::{Fork, pty_command, spawn_on};
 
 const TOKEN: &[u8] = b"attach-test-token-0123456789";
 
@@ -158,7 +160,7 @@ fn keys_typed_before_the_client_attaches_are_dropped() {
     // In the terminal's input before the client starts.
     keys.write_all(b"early\r").unwrap();
     keys.flush().unwrap();
-    let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_spyc-jar"));
+    let mut cmd = pty_command(env!("CARGO_BIN_EXE_spyc-jar"));
     cmd.args(["attach"]);
     cmd.arg(&jar.socket);
     cmd.arg(&token_file);
@@ -212,12 +214,25 @@ fn keys_typed_before_the_client_attaches_are_dropped() {
 #[test]
 fn a_jar_says_why_its_owner_left() {
     use spyc_jar::proto::Role;
-    let jar = Jar::start_with(&["--deadline-ms", "1000"]);
+    // The jar says why, then frees the owner's place: it stands between the
+    // two until the wait below has seen it there.
+    let pauses = Pauses::new(&["owner-read-ended"]);
+    let jar = Jar::start_env(
+        &["--deadline-ms", "1000"],
+        &test_programs::echoes_lines(),
+        &pauses.env("owner-read-ended"),
+    );
+    let place = pauses.dir.path().join("owner-read-ended");
+    // Why, once the jar has freed the owner's place too: until then it
+    // refuses another owner (#2523).
     let owner_gone = |what: &str| {
         let mut patience = patience::Patience::new("the wait in a_jar_says_why_its_owner_left");
         loop {
             if let Some(why) = jar.described("owner_left") {
-                return why;
+                if jar.described("owner").as_deref() != Some("connected") {
+                    return why;
+                }
+                drop(Gate::open_now(&place));
             }
             patience.tick(|| format!("{what}: the owner never left"));
             std::thread::sleep(Duration::from_millis(20));
@@ -274,7 +289,7 @@ impl Attached {
             })
             .unwrap();
         let keys = pair.master.take_writer().unwrap();
-        let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_spyc-jar"));
+        let mut cmd = pty_command(env!("CARGO_BIN_EXE_spyc-jar"));
         cmd.args(["attach"]);
         cmd.arg(&jar.socket);
         cmd.arg(&token_file);
@@ -967,7 +982,7 @@ fn attached_through(
         })
         .unwrap();
     let keys = pair.master.take_writer().unwrap();
-    let mut cmd = CommandBuilder::new("/bin/sh");
+    let mut cmd = pty_command("/bin/sh");
     cmd.args(["-c", script, env!("CARGO_BIN_EXE_spyc-jar")]);
     cmd.arg(socket);
     cmd.arg(&token_file);

@@ -317,6 +317,12 @@ impl App {
             } else {
                 self.apply_archive_outcome_elsewhere(origin, outcome);
             }
+            // A re-read after a write is where the changes stop being pending,
+            // and the mount table is everyone's: whichever project's it was,
+            // the columns in view may list the archive or be inside it.
+            if mounted.is_some() {
+                self.state.show_mounts();
+            }
             if let Some(joined) = joined {
                 effects.extend(self.serve_joined(joined, mounted.as_deref()));
             }

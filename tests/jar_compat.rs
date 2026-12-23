@@ -32,6 +32,8 @@ use spyc_jar::proto::{self, JarSignal, Msg, Role, SNAPSHOT_VT, Snapshot};
 
 #[path = "../src/patience.rs"]
 mod patience;
+#[path = "../src/running.rs"]
+mod running;
 #[path = "../src/test_jars.rs"]
 mod test_jars;
 #[path = "../src/test_programs.rs"]

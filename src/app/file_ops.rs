@@ -457,6 +457,7 @@ impl App {
                 // gets its size — before the listing is rebuilt, not after.
                 self.record_staged_additions();
                 self.state.refresh_listing();
+                self.state.show_mounts();
             }
             FileOutcome::Moved {
                 count,

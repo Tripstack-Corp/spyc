@@ -812,7 +812,7 @@ fn every_timer_in_the_jar_is_classified_by_what_running_out_costs() {
         ("WELCOME_WAIT", Peer),
         ("REST_OF_FRAME", Peer),
         ("WAIT", Peer),
-        ("READER_GRACE", Start),
+        ("ENDING_GRACE", Start),
         ("START_NOTICE_AFTER", Start),
         ("HANGUP_GRACE", Ending),
         ("HOLDER_POLL", Poll),

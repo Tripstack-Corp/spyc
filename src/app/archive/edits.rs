@@ -669,8 +669,11 @@ impl App {
             // The rows are cached against `list_generation`, and an edit doesn't
             // change which rows exist — only what one of them should now say. The
             // rebuild is what makes the marker appear rather than waiting for the
-            // next unrelated listing change.
-            self.state.rebuild_rows();
+            // next unrelated listing change. Either column may show the archive,
+            // or the directory it lives in.
+            for side in self.state.active_sides() {
+                self.state.rebuild_rows_for(side);
+            }
         }
         any
     }

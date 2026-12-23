@@ -3,8 +3,8 @@
 //! impl-extraction sweep), same child-module `impl App` pattern. The
 //! append/remove/jump/open-menu entry points + the menu key handler are
 //! `pub` (called from `actions` / `key_dispatch`); `harpoon_cursor_path` is
-//! an internal helper. `sync_harpoon_filter_set` lives in `actions` (pub) and
-//! resolves crate-wide.
+//! an internal helper. Every change goes through `change_harpoon`, which hands
+//! the list to the other columns that show it.
 //!
 //! The menu's key handling splits the `route.rs` / `focus.rs` way: the pure
 //! [`decide_harpoon_menu_key`] maps a `Copy` snapshot + key to a
@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use crossterm::event::{KeyCode, KeyEvent};
 
 use super::{App, Effect, HarpoonMenu};
+use crate::state::Harpoon;
 
 /// The menu state [`decide_harpoon_menu_key`] reads. `Copy` so tests construct
 /// one inline.
@@ -122,23 +123,11 @@ impl App {
             || path.display().to_string(),
             |n| n.to_string_lossy().into_owned(),
         );
-        let h = self
-            .state
-            .cur_mut()
-            .harpoon
-            .as_mut()
-            .expect("guarded by is_none check above");
-        match h.append(path) {
+        let Some(result) = self.change_harpoon(|h| h.append(path)) else {
+            return;
+        };
+        match result {
             crate::state::harpoon::AppendResult::Added(slot) => {
-                if let Err(e) = h.save() {
-                    self.state
-                        .flash_error(format!("harpoon save failed: {e:#}"));
-                    return;
-                }
-                self.sync_harpoon_filter_set();
-                if matches!(self.state.cur().temp_filter.as_deref(), Some("h")) {
-                    self.state.rebuild_rows();
-                }
                 self.state.flash_info(format!("harpoon[{slot}] {label}"));
             }
             crate::state::harpoon::AppendResult::AlreadyPresent => {
@@ -170,23 +159,11 @@ impl App {
             || path.display().to_string(),
             |n| n.to_string_lossy().into_owned(),
         );
-        let h = self
-            .state
-            .cur_mut()
-            .harpoon
-            .as_mut()
-            .expect("guarded by is_none check above");
-        match h.remove(&path) {
+        let Some(result) = self.change_harpoon(|h| h.remove(&path)) else {
+            return;
+        };
+        match result {
             Some(slot) => {
-                if let Err(e) = h.save() {
-                    self.state
-                        .flash_error(format!("harpoon save failed: {e:#}"));
-                    return;
-                }
-                self.sync_harpoon_filter_set();
-                if matches!(self.state.cur().temp_filter.as_deref(), Some("h")) {
-                    self.state.rebuild_rows();
-                }
                 self.state
                     .flash_info(format!("harpoon: removed [{slot}] {label}"));
             }
@@ -277,6 +254,7 @@ impl App {
                 .flash_error("harpoon: open a repo or set PROJECT_HOME (gP)");
             return;
         }
+        self.refresh_harpoon();
         self.view.harpoon_menu = Some(HarpoonMenu {
             cursor: 0,
             delete_armed: false,
@@ -324,15 +302,7 @@ impl App {
                 self.close_harpoon_menu();
                 self.harpoon_jump(slot);
             }
-            HarpoonMenuAction::Swap { from, to } => {
-                if let Some(h) = self.state.cur_mut().harpoon.as_mut() {
-                    h.swap(from, to);
-                }
-                if let Some(m) = self.view.harpoon_menu.as_mut() {
-                    m.cursor = to;
-                }
-                self.save_harpoon_after_menu_edit();
-            }
+            HarpoonMenuAction::Swap { from, to } => self.harpoon_menu_swap(from, to),
             HarpoonMenuAction::ArmDelete => {
                 if let Some(m) = self.view.harpoon_menu.as_mut() {
                     m.delete_armed = true;
@@ -349,45 +319,103 @@ impl App {
         self.view.needs_full_repaint = true;
     }
 
-    /// Persist a menu-driven mutation and refresh the `=h` filter set. A write
-    /// failure flashes rather than unwinds: the in-memory list already changed,
-    /// so the menu must keep rendering what it now holds.
-    fn save_harpoon_after_menu_edit(&mut self) {
-        let err = self
-            .state
-            .cur()
-            .harpoon
-            .as_ref()
-            .and_then(|h| h.save().err());
-        if let Some(e) = err {
-            self.state
-                .flash_error(format!("harpoon save failed: {e:#}"));
-        }
-        self.sync_harpoon_filter_set();
+    /// `K` / `J` — trade the places of the slots at `from` and `to`, its
+    /// neighbour. The cursor follows the moved slot.
+    fn harpoon_menu_swap(&mut self, from: usize, to: usize) {
+        let (Some(moved), Some(past)) = (self.harpoon_slot_at(from), self.harpoon_slot_at(to))
+        else {
+            return;
+        };
+        self.change_harpoon(|h| {
+            if to < from {
+                h.put_ahead(&moved, &past);
+            } else {
+                h.put_ahead(&past, &moved);
+            }
+        });
+        self.settle_harpoon_menu_cursor(Some(&moved), to);
     }
 
-    /// `dd` — remove the slot at `idx`, then re-clamp the menu cursor against
-    /// the shortened list so it can't dangle past the end.
+    /// `dd` — remove the slot shown at `idx`, then re-clamp the menu cursor
+    /// against the shortened list so it can't dangle past the end.
     fn harpoon_menu_delete(&mut self, idx: usize) {
-        if let Some(h) = self.state.cur_mut().harpoon.as_mut() {
-            h.remove_at(idx);
-        }
-        self.save_harpoon_after_menu_edit();
-        if matches!(self.state.cur().temp_filter.as_deref(), Some("h")) {
-            self.state.rebuild_rows();
-        }
-        let new_len = self
-            .state
-            .cur()
-            .harpoon
-            .as_ref()
-            .map_or(0, |h| h.slots.len());
+        let Some(path) = self.harpoon_slot_at(idx) else {
+            return;
+        };
+        self.change_harpoon(|h| h.remove(&path));
+        self.settle_harpoon_menu_cursor(None, idx);
+    }
+
+    /// The path the menu shows at 0-based `idx`. A menu change names its slots
+    /// by path: a second spyc may have moved them since they were drawn.
+    fn harpoon_slot_at(&self, idx: usize) -> Option<PathBuf> {
+        self.state.cur().harpoon.as_ref()?.slots.get(idx).cloned()
+    }
+
+    /// Put the menu's cursor on `path` where that is still listed, else on row
+    /// `idx`, clamped to the list.
+    fn settle_harpoon_menu_cursor(&mut self, path: Option<&Path>, idx: usize) {
+        let (at, len) = self.state.cur().harpoon.as_ref().map_or((None, 0), |h| {
+            (path.and_then(|p| h.position(p)), h.slots.len())
+        });
         if let Some(m) = self.view.harpoon_menu.as_mut() {
-            m.cursor = if new_len == 0 {
-                0
-            } else {
-                idx.min(new_len - 1)
-            };
+            m.cursor = at.unwrap_or_else(|| idx.min(len.saturating_sub(1)));
+        }
+    }
+
+    /// `H<digit>` — [`Self::harpoon_jump`] on the list as it is saved now. The
+    /// menu's own pick goes by the slots it shows.
+    pub fn harpoon_jump_key(&mut self, slot: u8) -> Vec<Effect> {
+        self.refresh_harpoon();
+        self.harpoon_jump(slot)
+    }
+
+    /// Take up the focused column's list as it is saved now, for every column
+    /// that shows it.
+    fn refresh_harpoon(&mut self) {
+        if let Some(h) = self.state.cur_mut().harpoon.as_mut() {
+            let before = h.slots.clone();
+            h.refresh();
+            if h.slots != before {
+                let list = h.clone();
+                self.share_harpoon(&list);
+            }
+        }
+    }
+
+    /// Make `edit` to the focused column's list as it is saved
+    /// ([`Harpoon::change`]), and hand it on ([`Self::share_harpoon`]).
+    /// `None` when it couldn't be saved, which is flashed.
+    fn change_harpoon<R>(&mut self, edit: impl FnOnce(&mut Harpoon) -> R) -> Option<R> {
+        let h = self.state.cur_mut().harpoon.as_mut()?;
+        let result = h.change(edit);
+        let list = h.clone();
+        self.share_harpoon(&list);
+        result
+            .inspect_err(|e| {
+                self.state
+                    .flash_error(format!("harpoon save failed: {e:#}"));
+            })
+            .ok()
+    }
+
+    /// Hand `list` to every column that shows its worktree's, in any open
+    /// project, and rebuild their `=h` rows.
+    fn share_harpoon(&mut self, list: &Harpoon) {
+        for col in self.state.every_column_mut() {
+            if col.harpoon.as_ref().map(|h| &h.project) == Some(&list.project) {
+                col.harpoon_filter_set.clone_from(list.ancestor_set());
+                col.harpoon = Some(list.clone());
+            }
+        }
+        // A project out of view draws its rows anew when it is switched to.
+        for side in self.state.active_sides() {
+            let col = self.state.col(side);
+            if col.temp_filter.as_deref() == Some("h")
+                && col.harpoon.as_ref().map(|h| &h.project) == Some(&list.project)
+            {
+                self.state.rebuild_rows_keeping_cursor_for(side);
+            }
         }
     }
 }

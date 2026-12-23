@@ -16,7 +16,8 @@
 //! - std's `spawn()`, `status()` and `output()` with no arguments are
 //!   refused: `Fork`'s `fork_spawn`, `fork_status` and `fork_output` take
 //!   the lock;
-//! - portable-pty's `spawn_command` is refused: `spawn_on`;
+//! - portable-pty's `spawn_command` is refused: `spawn_on`; and its
+//!   `CommandBuilder::new`: `pty_command` (#1325);
 //! - `fork_lock::writing` and `fork_lock::forking`, called or imported, are
 //!   refused: a test hands its path, bytes or command to the lock's helpers,
 //!   never a closure, so what it computes runs before the lock is taken;
@@ -352,6 +353,12 @@ impl<'ast> Visit<'ast> for Checker<'_> {
                 return;
             }
             Some("spawn_on") => self.count(),
+            Some("new" | "from_argv" | "new_default_prog") if parent("CommandBuilder") => {
+                self.refuse_in_test(
+                    at,
+                    "`CommandBuilder` looks the user up in a buffer every thread shares: `pty_command`",
+                );
+            }
             Some("copy") if parent("fs") && self.reading.strict => {
                 self.refuse_in_test(
                     at,
@@ -486,6 +493,7 @@ fn the_reading_refuses_each_shape_and_passes_the_lock() {
         r"fn f() { let c = cmd.spawn(); }",
         r"fn f() { let o = cmd.arg(1).output(); }",
         r"fn f() { pair.slave.spawn_command(cmd); }",
+        r"fn f() { let c = portable_pty::CommandBuilder::new(p); }",
         r"fn f() { std::fs::copy(a, b).unwrap(); }",
         r##"fn f() { std::fs::write(p, format!("#!/bin/sh\n{x}")).unwrap(); }"##,
         r"fn f() { fork_lock::forking(|| cmd.fork_status()); }",
@@ -501,6 +509,7 @@ fn the_reading_refuses_each_shape_and_passes_the_lock() {
     let good = [
         r"fn f() { cmd.fork_status().unwrap(); }",
         r"fn f() { spawn_on(&*pair.slave, cmd).unwrap(); }",
+        r"fn f() { let c = pty_command(p); }",
         r"fn f() { copy_program(a, b).unwrap(); }",
         r##"fn f() { write_program(p, format!("#!/bin/sh\n{}", jar().display())).unwrap(); }"##,
         r##"fn f() { write_file(p, "#!/bin/sh\n").unwrap(); append_file(p, "x").unwrap(); }"##,

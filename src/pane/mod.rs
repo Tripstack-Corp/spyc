@@ -479,7 +479,11 @@ impl Pane {
         }
         std::thread::spawn(move || {
             let mut host = self.take_host();
-            host.shutdown(grace);
+            // A program that outlived its terminal is ended by the host's
+            // drop, which gives it a jar's grace.
+            if !host.closed {
+                host.shutdown(grace);
+            }
         });
     }
 

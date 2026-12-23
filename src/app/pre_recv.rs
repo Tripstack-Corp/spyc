@@ -132,13 +132,12 @@ impl App {
         {
             ctx.draw.mark(3);
         }
-        // `J`'s default path landed (woke via `Message::Wake(Wake::JumpDefault)`).
-        if self.apply_jump_defaults() {
-            ctx.draw.mark(3);
-        }
-        // A picker's rows landed: the switcher's closed ones (woke via
-        // `Wake::ClosedRows`) or `W l`'s worktrees (`Wake::WorktreeRows`).
-        if self.apply_closed_rows() | self.apply_worktree_rows() {
+        // An autosave landed (woke via `Wake::Autosave`): nothing to draw.
+        self.apply_autosaves();
+        // `J`'s default path landed (woke via `Message::Wake(Wake::JumpDefault)`),
+        // or a picker's rows: the switcher's closed ones (`Wake::ClosedRows`) or
+        // `W l`'s worktrees (`Wake::WorktreeRows`).
+        if self.apply_jump_defaults() | self.apply_closed_rows() | self.apply_worktree_rows() {
             ctx.draw.mark(3);
         }
         // A make menu's Makefile was read (woke via `Wake::Makefile`).

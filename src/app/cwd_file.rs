@@ -4,7 +4,8 @@
 //! The write runs where [`App::request_quit`] confirms a quit, beside the
 //! session save, so every normal quit writes it and nothing else does. The
 //! file holds the path alone, with no newline, and is replaced by a rename, so
-//! a wrapper never reads half a path.
+//! a wrapper never reads half a path. The wrapper reads it at once, so it
+//! isn't synced to disk.
 
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::PathBuf;
@@ -26,7 +27,7 @@ impl App {
             return;
         };
         let dir = self.state.cur_real_dir();
-        let Err(e) = crate::fs::atomic::write_atomic(target, dir.as_os_str().as_bytes()) else {
+        let Err(e) = crate::fs::write_atomic_unsynced(target, dir.as_os_str().as_bytes()) else {
             return;
         };
         let note = format!(

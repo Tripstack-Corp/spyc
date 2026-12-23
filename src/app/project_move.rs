@@ -58,6 +58,7 @@ use super::state::ProjectId;
 use super::{App, Effect};
 use crate::handover_fault::{self, Point};
 use crate::pane::{AgentActivity, ReportedStatus, TabInfo};
+use crate::state::handover_lock;
 use crate::state::scope_registry::ScopeClaim;
 use crate::state::sessions::{Held, MANIFEST_VERSION, Manifest, SavedLive};
 pub(super) use moved_start::{MovedStart, MovedWait, Moving};
@@ -306,11 +307,12 @@ impl Taking {
     }
 }
 
-/// Another session's spyc, asked to let its session go: the file it saved.
+/// Another session's spyc, asked to let its session go: the file it saved,
+/// and that session's handover lock.
 pub(super) struct Released {
     name: String,
     taking: Taking,
-    session: Result<u64, String>,
+    session: Result<(u64, Option<handover_lock::Taking>), String>,
 }
 
 impl App {
@@ -457,12 +459,13 @@ impl App {
             .attach_releases
             .sender_waking(self.loop_waker(Wake::PaneStart));
         let (for_work, named) = (name.to_string(), name.to_string());
+        let saved = crate::state::sessions::sessions_dir();
         spawn_worker(
             results,
             move || Released {
                 name: for_work,
                 taking,
-                session: release(&socket),
+                session: release(&socket, saved.as_deref()),
             },
             move |why| Released {
                 name: named,
@@ -501,12 +504,17 @@ impl App {
             session,
         } in landed
         {
-            let manifest = session.and_then(|id| {
-                crate::state::sessions::load_manifests()
-                    .into_iter()
-                    .find(|m| m.id == id)
-                    .ok_or_else(|| format!("the session it saved ({id}) isn't there"))
-            });
+            // Held until its jars are taken and its file is gone (#2102).
+            let (manifest, _held) = match session {
+                Ok((id, held)) => {
+                    let saved = crate::state::sessions::load_manifests()
+                        .into_iter()
+                        .find(|m| m.id == id)
+                        .ok_or_else(|| format!("the session it saved ({id}) isn't there"));
+                    (saved, held)
+                }
+                Err(why) => (Err(why), None),
+            };
             match (manifest, taking) {
                 (Ok(manifest), Taking::Projects) => self.take_session(&name, &manifest),
                 (Ok(manifest), Taking::Tabs) => self.take_tabs(&name, &manifest),
@@ -697,17 +705,56 @@ impl App {
 }
 
 /// Ask the spyc session jar `socket` runs to let its session go: the file it
-/// saved.
-fn release(socket: &std::path::Path) -> Result<u64, String> {
+/// saved, in `saved`, and that session's handover lock.
+///
+/// The lock is held from before the ask (#2102): once it has answered, that
+/// spyc lets its jars go and quits, and only the lock then says to a
+/// `spyc -r` that the session is this spyc's to take. A session it hadn't
+/// saved yet is locked as soon as its answer names it.
+fn release(
+    socket: &std::path::Path,
+    saved: Option<&std::path::Path>,
+) -> Result<(u64, Option<handover_lock::Taking>), String> {
     let pid = crate::pane::jar::shutdown::program_pid(socket)
         .and_then(|p| u32::try_from(p).ok())
         .ok_or("its jar names no spyc")?;
     let token =
         crate::pane::jar::session::token_of(socket).ok_or("no token is kept for it here")?;
+    let its_own = saved.and_then(|dir| {
+        crate::state::sessions::load_manifests_in(dir)
+            .into_iter()
+            .find(|m| m.pid == Some(pid))
+    });
+    let held = its_own.map_or(Ok(None), |m| hold_handover_of(saved, m.id))?;
     // Its jars may still name it a moment after it answers: they are waited
     // for, not taken for another spyc's (#1549).
     crate::pane::jar::took_over_from(pid);
-    crate::mcp::ask_release(pid, &token).map_err(|e| format!("{e:#}"))
+    let id = crate::mcp::ask_release(pid, &token).map_err(|e| format!("{e:#}"))?;
+    let held = match held.filter(|held| held.id() == id) {
+        None => hold_handover_of(saved, id)?,
+        held => held,
+    };
+    Ok((id, held))
+}
+
+/// The handover lock of the session saved under `id` in `saved`, or why
+/// not: another spyc is taking it. A lock that can't be made leaves the
+/// session taken without one, as `:detach`'s `hold_handover` does.
+fn hold_handover_of(
+    saved: Option<&std::path::Path>,
+    id: u64,
+) -> Result<Option<handover_lock::Taking>, String> {
+    let Some(dir) = saved else {
+        return Ok(None);
+    };
+    match handover_lock::Taking::hold(dir, id) {
+        Ok(None) => Err("another spyc is taking it".into()),
+        Ok(held) => Ok(held),
+        Err(e) => {
+            crate::spyc_debug!("attach: no handover lock for {id}: {e:#}");
+            Ok(None)
+        }
+    }
 }
 
 /// A session name no running session in `sessions` and no saved one has,

@@ -254,7 +254,7 @@ fn the_scan_tells_a_shell_loop_from_prose() {
         "#!/bin/sh\nfor a in \"$@\"; do\n case $a in -r) ;; esac\ndone\n",
         "until grep -q x f; do\n sleep 0.1\n done",
         "sh -c 'printf ready; while :; do sleep 1; done'",
-        "{} -c 'trap \"exit 130\" INT; while :; do printf .; sleep 1; done'\r",
+        "{} -c 'trap \"exit 130\" INT; while :; do printf .; sleep 1 & wait $!; done'\r",
     ] {
         assert!(is_shell_loop(script), "{script}");
     }
