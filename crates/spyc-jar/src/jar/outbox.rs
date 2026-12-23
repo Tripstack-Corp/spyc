@@ -116,6 +116,9 @@ impl Conn {
     /// client sees the end of what the jar sends. A connection holding the
     /// lease is read on: only its reader ends it, at the end of what the
     /// owner sent (R21). Any other is shut both ways, so its reader ends too.
+    /// An owner let go that writes on is told by its read, not its write: on
+    /// macOS a write to a connection shut both ways succeeds, its bytes
+    /// dropped, until the jar's threads have let the descriptor go (#2205).
     pub(crate) fn close(&self) {
         self.stop_writing();
         // SPYC-TRAP(owner-read-to-its-end): the jar never shuts the reading

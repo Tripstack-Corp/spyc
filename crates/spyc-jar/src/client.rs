@@ -484,7 +484,9 @@ impl Drop for WriterEnded<'_> {
     }
 }
 
-/// The frames an outbox closed without writing, by kind, oldest first.
+/// The frames an outbox closed without writing, by kind, oldest first. At
+/// least these: on macOS a write just after the jar shut the connection can
+/// succeed, its bytes dropped (#2205).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Unsent(pub Vec<u8>);
 
