@@ -587,8 +587,8 @@ or never coming.
   answer (#1926): macOS scans a new executable's first run behind every other
   new one, which under load takes seconds, and a slow answer is not a broken
   install. The loop says once, after a minute, that starts wait for it, a
-  second `^d` stops a `^d` that waits on it, and a quit ends it
-  (`store::give_up`). Never the
+  second `^d` stops a `^d` that waits on it, and a quit or an `:upgrade` in
+  place ends it (`store::give_up`). Never the
   binary beside spyc, which an install may replace while spyc runs, and which
   a jar would otherwise run by name. A store that can't hold a copy that runs (a
   `noexec` state directory) leaves jars to start beside spyc, when that one

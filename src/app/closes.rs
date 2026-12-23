@@ -39,8 +39,10 @@ impl App {
 
     /// At a handover, end what a tab or capture closed while it started has
     /// started, once each such start lands: its worker ends with this process.
-    /// A quit ends every start itself (`end_starts_in_flight`).
+    /// A quit ends every start itself (`end_starts_in_flight`). One that waits
+    /// for a slow `spyc-jar` lands at once here too (#1926).
     pub(super) fn end_closed_starts(&mut self, leaving: &str) {
+        crate::pane::jar::store::give_up();
         self.end_closed_tabs_starts(leaving);
         self.end_closed_captures_starts(leaving);
     }

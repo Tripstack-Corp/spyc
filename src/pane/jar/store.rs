@@ -483,7 +483,7 @@ pub fn waited_on_since() -> Option<Instant> {
     ready().is_none().then(|| SINCE.get().copied()).flatten()
 }
 
-/// Wait for no binary any more, as a quit does: a `spyc-jar` still slow to
+/// Wait for no binary any more, as spyc goes, by a quit or a handover: a `spyc-jar` still slow to
 /// say its build is ended, no jar is usable, and every start that waits on
 /// the store lands. Changes nothing once the worker is done.
 pub fn give_up() {
