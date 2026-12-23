@@ -141,7 +141,7 @@ fn spawn_exec(program: &str, words: &[&str]) -> nix::Result<nix::unistd::Pid> {
         .map(|w| c_string(w.as_bytes()))
         .collect::<nix::Result<Vec<_>>>()?;
     let envp = std::env::vars_os()
-        .filter(|(k, _)| crate::knobs::passed_on(k))
+        .filter(|(k, _)| crate::program_env::passed_on(k))
         .map(|(k, v)| c_string(&[k.as_bytes(), b"=", v.as_bytes()].concat()))
         .collect::<nix::Result<Vec<_>>>()?;
     let actions = PosixSpawnFileActions::init()?;
@@ -180,7 +180,7 @@ fn exec_at_defaults(program: &str, args: &[String]) -> std::io::Error {
     crate::pause::at("program-exec");
     let mut cmd = Command::new(program);
     cmd.args(args);
-    crate::knobs::scrub(&mut cmd);
+    crate::program_env::scrub(&mut cmd);
     cmd.exec()
 }
 

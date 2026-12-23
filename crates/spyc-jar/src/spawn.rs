@@ -35,8 +35,8 @@ pub struct Spawn {
 }
 
 impl Spawn {
-    /// `program`, a jar, with this process's environment but for the debug
-    /// knobs (`knobs::passed_on`), and the jar's own knobs this process has
+    /// `program`, a jar, with this process's environment but for what
+    /// no program is given (`program_env::passed_on`), and the jar's own knobs this process has
     /// (`knobs::for_jar`), which a test asks a jar for through its spyc.
     pub fn new(program: impl AsRef<Path>) -> Self {
         Self {
@@ -213,7 +213,7 @@ mod imp {
         }
         let mut env: Vec<(OsString, OsString)> = std::env::vars_os()
             .filter(|(k, _)| !spawn.env.iter().any(|(set, _)| set == k))
-            .filter(|(k, _)| crate::knobs::passed_on(k))
+            .filter(|(k, _)| crate::program_env::passed_on(k))
             .collect();
         env.append(&mut spawn.env);
         let envp = env
@@ -295,7 +295,7 @@ mod imp {
         if let Some(arg0) = &spawn.arg0 {
             cmd.arg0(arg0);
         }
-        crate::knobs::scrub(&mut cmd);
+        crate::program_env::scrub(&mut cmd);
         cmd.args(&spawn.args)
             .envs(spawn.env.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::from(stdin))

@@ -114,7 +114,8 @@ pub struct PtySpec<'a> {
     pub cwd: &'a Path,
     /// Env vars that override / extend the inherited env. Caller-
     /// supplied entries win over the defaults `PtyHost::spawn` sets
-    /// (TERM, COLUMNS, LINES, plus any caller `extra_env`).
+    /// (TERM, plus any caller `extra_env`). No size: the PTY has it, and an
+    /// environment can't follow a resize (#1849).
     pub env: &'a [(&'a str, &'a str)],
     /// The project's `:setenv` variables, under every other entry.
     pub project_env: &'a [(String, String)],
@@ -259,11 +260,9 @@ impl PtyHost {
         } else {
             None
         };
-        // First, so spyc's own keys (TERM/COLUMNS/LINES/…) win on collision.
+        // First, so spyc's own keys (TERM/…) win on collision.
         let mut env = spec.project_env.to_vec();
         env.push(("TERM".into(), spec.term.into()));
-        env.push(("COLUMNS".into(), spec.cols.to_string()));
-        env.push(("LINES".into(), spec.rows.to_string()));
         env.extend(
             spec.env
                 .iter()

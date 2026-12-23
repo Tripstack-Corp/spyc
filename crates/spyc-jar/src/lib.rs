@@ -32,6 +32,7 @@
 //! - [`panic_at`]: a debug build's panic at a named point, for the tests.
 //! - [`knobs`]: a debug build's knobs, every one read there; a spyc started
 //!   with one `exec`s itself without it, so nothing it starts gets one.
+//! - [`program_env`]: the variables a tab's program is never given.
 //! - `patience`: a test's wait for a state, under a hang guard, for this
 //!   crate's tests and, behind the `test-support` feature, spyc's.
 //! - [`record`]: a jar's log of how it failed, beside its socket.
@@ -66,6 +67,7 @@ pub mod panic_at;
 pub mod patience;
 pub mod pause;
 pub mod process;
+pub mod program_env;
 pub mod proto;
 pub mod pty;
 pub mod record;
