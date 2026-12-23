@@ -189,7 +189,10 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   re-saves the session ~2s after any change (new tab, `cd`, split
   resize, …), so a hard
   kill (`SIGKILL`, crash, power cut, laptop sleep) loses at most that couple of
-  seconds rather than everything since launch. It only writes when
+  seconds rather than everything since launch. A tab that starts or that
+  `^a R` restarts is saved as soon as its program runs, and if spyc crashes
+  before that, `spyc -r` still brings the restarted program back. It only
+  writes when
   something actually changed, so an idle spyc does no disk work.
 - **Auto-save** — on quit, spyc saves column `a`'s directory, all pane
   tabs (command, label, directory: a shell tab's where its shell is, an

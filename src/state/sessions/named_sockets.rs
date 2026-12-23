@@ -10,14 +10,16 @@
 //! back. None is opened, so a FIFO is never waited on. Each file is parsed
 //! as the restore parses it (`parse_manifest`), and names what a restore
 //! takes back from it (`Manifest::jar_sockets`): nothing else in the file,
-//! a project's saved variables among it, names a socket. A file the parse
-//! refuses, a newer format's among them, keeps every gone jar.
+//! a project's saved variables among it, names a socket. A tab started again
+//! since its save (`started_since`) names the jar of that start too. A file
+//! the parse refuses, a newer format's among them, keeps every gone jar.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use crate::pane::jar::start_mark::Start;
 use crate::state::private::Listed;
 
 /// How many times the directory is listed before a read whose listing never
@@ -44,11 +46,12 @@ pub fn jar_sockets_named_in(dir: &Path) -> Option<BTreeSet<PathBuf>> {
         #[cfg(test)]
         super::mid_read::after_listing();
         let mut whole = true;
+        let starts = crate::pane::jar::start_mark::left_beside(dir);
         for (name, _) in listed.iter().filter(|(_, seen)| seen.read) {
             let path = dir.join(name);
             #[cfg(test)]
             super::mid_read::before_read(&path);
-            match sockets_of(&path) {
+            match sockets_of(&path, &starts) {
                 Read::Named(sockets) => named.extend(sockets),
                 Read::Gone => whole = false,
                 Read::Bad => return None,
@@ -120,8 +123,9 @@ enum Read {
 }
 
 /// The jar sockets the session file at `path` names: those a restore takes
-/// back from it, read through the restore's own parse.
-fn sockets_of(path: &Path) -> Read {
+/// back from it, read through the restore's own parse, and those `starts`
+/// say its tabs were started in since.
+fn sockets_of(path: &Path, starts: &[Start]) -> Read {
     let text = match crate::state::private::read_to_string(path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Read::Gone,
@@ -131,7 +135,12 @@ fn sockets_of(path: &Path) -> Read {
         .ok()
         .and_then(super::parse_manifest);
     match session {
-        Some(session) => Read::Named(session.jar_sockets().map(Path::to_path_buf).collect()),
+        Some(mut session) => {
+            let mut sockets: Vec<PathBuf> = session.jar_sockets().map(Path::to_path_buf).collect();
+            super::started_since::follow(&mut session, starts);
+            sockets.extend(session.jar_sockets().map(Path::to_path_buf));
+            Read::Named(sockets)
+        }
         None => Read::Bad,
     }
 }

@@ -624,8 +624,9 @@ impl App {
     /// P3-2 crash-sufficient autosave (PRE-recv settle). Debounce: on a
     /// session-relevant change arm `Deadline::Autosave` `AUTOSAVE_DEBOUNCE` out
     /// (re-armed while changes keep landing); when the quiet window elapses,
-    /// persist, on a worker (`autosave_worker`). Only armed while dirty ⇒ a clean/idle session wakes nothing
-    /// (0 dps). Never needs a redraw.
+    /// persist, on a worker (`autosave_worker`). A start that landed is saved
+    /// without the wait, once no other is under way (#2539). Only armed while
+    /// dirty ⇒ a clean/idle session wakes nothing (0 dps). Never needs a redraw.
     pub(crate) fn settle_autosave(&mut self, now: Instant, ctx: &mut RunCtx) {
         // A bare launch (no tabs, split or scope claims) never writes an empty
         // session, which would take a picker slot. Once this spyc has saved
@@ -635,9 +636,14 @@ impl App {
             self.has_restorable_state() || self.runtime.autosave_last_saved_fp.is_some();
         let dirty =
             worth_saving && Some(self.session_fingerprint()) != self.runtime.autosave_last_saved_fp;
+        // Once the last start under way has landed, a burst of them is one save.
+        if self.runtime.save_starts && dirty && !self.jar_start_pending() {
+            self.runtime.autosave_due = Some(now);
+        }
         match autosave_action(dirty, self.runtime.autosave_due, now) {
             AutosaveAction::Idle => {
                 self.runtime.autosave_due = None;
+                self.runtime.save_starts = false;
                 ctx.scheduler.disarm(Deadline::Autosave);
             }
             AutosaveAction::Arm(when) => {

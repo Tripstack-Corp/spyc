@@ -570,6 +570,10 @@ impl App {
             // Its connection is over; ending the pane signals nothing.
             // What it held for its jar's answer goes on to the stand-in, and
             // from it to the pane taken back.
+            stand_in
+                .host
+                .forget
+                .replacing(entry.pane.host.forget.replaced());
             let mut lapsed = std::mem::replace(&mut entry.pane, stand_in);
             entry.pane.carry_held_input(lapsed.take_held_input());
             lapsed.shutdown_detached(END_WAIT);
@@ -725,6 +729,7 @@ impl App {
         for note in crate::pane::jar::take_token_notes() {
             self.state.flash_info(note);
         }
+        self.runtime.save_starts = true;
         true
     }
 
@@ -813,6 +818,9 @@ impl App {
         super::project_move::land_carried_status(&mut entry.info, adopted);
         let mut pane = pane;
         pane.carry_held_input(entry.pane.take_held_input());
+        pane.host
+            .forget
+            .replacing(entry.pane.host.forget.replaced());
         let stand_in = std::mem::replace(&mut entry.pane, pane);
         stand_in.shutdown_detached(END_WAIT);
         self.runtime.jar_takes += u64::from(adopted);

@@ -26,6 +26,8 @@
 //! owned and its program running, its host not yet landed on the loop
 //! (#2230); `tab.jar-started`, a tab's start (not a take-back) with its
 //! jar owned and its program running, its pane not yet landed on the loop;
+//! `jar-marked`, a start marked and its jar not yet started, and
+//! `jar-spawned`, its jar started and not yet answered (#2541);
 //! and `restore.asking`, the `-r` picker with its sessions read, before it
 //! asks their jars, `restore.read`, a restore with its session read, before
 //! it acts on it, and `restore.saved`, one that left some of its session

@@ -74,6 +74,18 @@ impl App {
             })
     }
 
+    /// The ids a session on disk may name the active project's tab at `idx`
+    /// by: its own, and those it had before its restarts (#2541).
+    pub(in crate::app) fn ids_of(&self, idx: usize) -> Vec<String> {
+        let tabs = self.runtime.project().pane_tabs.as_ref();
+        tabs.and_then(|tabs| tabs.tabs().get(idx))
+            .map_or_else(Vec::new, |entry| {
+                let mut ids = entry.pane.host.forget.replaced();
+                ids.push(entry.info.id.clone());
+                ids
+            })
+    }
+
     /// What the active project's tab whose jar is at `socket` knows of it.
     pub(super) fn facts_of(&self, socket: &Path) -> Option<jar::JarFacts> {
         self.runtime

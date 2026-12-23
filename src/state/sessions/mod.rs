@@ -20,6 +20,7 @@ mod program_state;
 mod resume_token;
 mod saved_path;
 mod spared;
+mod started_since;
 pub use judged::{Around, Judged, Taken};
 pub use manifest::{
     ClosedProject, Held, MANIFEST_VERSION, Manifest, ProcessExact, SavedLive, SavedProject,
@@ -397,11 +398,14 @@ pub fn names_saved(except: Option<u64>) -> std::collections::BTreeSet<String> {
         .collect()
 }
 
-/// [`load_manifests`] from `dir`, a [`sessions_dir`].
+/// [`load_manifests`] from `dir`, a [`sessions_dir`], each tab a spyc started
+/// again since its save named as that start left it ([`started_since`]).
 pub fn load_manifests_in(dir: &std::path::Path) -> Vec<Manifest> {
     let Ok(entries) = crate::state::private::list(dir) else {
         return Vec::new();
     };
+    // Before the sessions: a mark goes only once a save says what it did.
+    let starts = crate::pane::jar::start_mark::left_beside(dir);
     let mut sessions: Vec<Manifest> = entries
         .into_iter()
         .filter(|e| e.path.extension().is_some_and(|ext| ext == "json"))
@@ -410,6 +414,9 @@ pub fn load_manifests_in(dir: &std::path::Path) -> Vec<Manifest> {
             parse_manifest(serde_json::from_str(&text).ok()?)
         })
         .collect();
+    for session in &mut sessions {
+        started_since::follow(session, &starts);
+    }
     sessions.sort_by_key(|s| std::cmp::Reverse(s.epoch_secs));
     // No dedup: every saved session is a distinct restore point (its own
     // `<id>.json` with its own agent transcripts / vsplit), so collapsing by

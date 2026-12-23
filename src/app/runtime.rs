@@ -184,6 +184,10 @@ pub(super) struct Runtime {
     /// only while a change awaits its save; cleared on save / when clean. An
     /// OS-ish clock value, correctly in `Runtime` (never the pure Model).
     pub(super) autosave_due: Option<std::time::Instant>,
+    /// A tab's, capture's or task's start has landed since the last save, so
+    /// what changed is saved as soon as no start is under way, not at the
+    /// debounce (#2539).
+    pub(super) save_starts: bool,
     /// The autosave in flight, on its worker (`session::autosave_worker`).
     pub(super) autosaves: Landing<super::session::Autosaved>,
     /// A deferred terminal scrollback snapshot: when to take it, and which tab
@@ -525,6 +529,7 @@ impl Runtime {
             autosave_last_saved_fp: None,
             jar_takes: 0,
             autosave_due: None,
+            save_starts: false,
             autosaves: Landing::default(),
             pane_scroll_settle: None,
             scope_waiters: Vec::new(),

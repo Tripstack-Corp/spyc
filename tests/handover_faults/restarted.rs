@@ -32,18 +32,17 @@ fn fifo(world: &World, point: &str) -> PathBuf {
 
 /// A plain spyc with one tab, its program started.
 fn one_tab(world: &World) -> Spyc {
+    one_tab_in(world, &world.home("ha", 1))
+}
+
+/// [`one_tab`], its spyc's configuration in `home`.
+fn one_tab_in(world: &World, home: &Path) -> Spyc {
     let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
     // macOS scans a new executable on its first run: not inside the waits.
     let _ = std::process::Command::new(spyc)
         .arg("--version")
         .fork_output();
-    let a = Spyc::start(
-        world,
-        spyc,
-        (&world.home("ha", 1), &world.project("alpha")),
-        &[],
-        None,
-    );
+    let a = Spyc::start(world, spyc, (home, &world.project("alpha")), &[], None);
     a.wait_drawn("alpha-files.txt");
     started(world, 1, &a);
     a
@@ -125,24 +124,30 @@ fn restored(world: &World) -> Spyc {
 /// spyc standing at `point`: `spyc -r` takes back the restarted tab's
 /// program, and starts none.
 fn a_restarted_tab_comes_back_once(point: &str) {
-    let _turn = Turn::take();
     let world = world_pausing_at(point);
-    let mut a = one_tab(&world);
-    saved_as(&world, "running", &a);
-    let before = saved_tabs(&world);
-    let go = fifo(&world, point);
+    let home = world.home("ha", 1);
+    comes_back_once(&world, &home, point);
+}
+
+/// [`a_restarted_tab_comes_back_once`], in `world`, the tab `home`'s.
+fn comes_back_once(world: &World, home: &Path, point: &str) {
+    let _turn = Turn::take();
+    let mut a = one_tab_in(world, home);
+    saved_as(world, "running", &a);
+    let before = saved_tabs(world);
+    let go = fifo(world, point);
     restart(&a);
     let held = hold(&go, "the spyc stands after its restart");
-    started(&world, 2, &a);
+    started(world, 2, &a);
     assert_eq!(
-        saved_tabs(&world),
+        saved_tabs(world),
         before,
         "premise: no save since the restart"
     );
     let second = world.starts()[1].0;
     crash(&mut a);
     drop(held);
-    let r = restored(&world);
+    let r = restored(world);
     let owned = || {
         world.jars().iter().any(|s| {
             pid_of(s, "program_pid") == Some(second) && pid_of(s, "owner_pid") == Some(r.pid())
@@ -154,12 +159,12 @@ fn a_restarted_tab_comes_back_once(point: &str) {
         || format!("starts {:?}\n{}", world.starts(), r.tail()),
     );
     assert_eq!(
-        (world.starts().len(), running_programs(&world)),
+        (world.starts().len(), running_programs(world)),
         (2, vec![second]),
         "a program was started beside the one ^a R started: {}",
         r.tail()
     );
-    no_check_fired(&world, "after the -r");
+    no_check_fired(world, "after the -r");
 }
 
 /// #2541, the start's pane not yet landed on the loop.
@@ -212,4 +217,117 @@ fn a_tab_a_save_caught_starting_starts_again_once_its_program_has_ended() {
         r.tail()
     );
     no_check_fired(&world, "after the -r");
+}
+
+/// A home whose one tab runs `program` once it has noted its start, in a jar
+/// if `jars` says.
+fn home_running(world: &World, program: &str, jars: bool) -> PathBuf {
+    let home = world.root.join("hs");
+    std::fs::create_dir(&home).unwrap();
+    std::fs::write(
+        home.join(".spycrc.toml"),
+        format!(
+            "[pane]\njars = {jars}\ntabs = [\"sh -c '{program}'\"]\n",
+            program = program.replace(
+                "NOTE",
+                &format!("echo $$ $(pwd -P) >> {}", world.starts_file().display())
+            ),
+        ),
+    )
+    .unwrap();
+    home
+}
+
+/// A program that notes its start and ignores the end `^a R` asks for.
+const STUBBORN: &str = "trap \\\"\\\" HUP TERM; NOTE; while :; do sleep 1; done";
+
+/// The old program ignores its end, so the restart kills it.
+#[test]
+fn a_crash_after_a_restart_of_a_program_that_ignores_its_end_brings_back_one() {
+    let world = world_pausing_at("autosave");
+    let home = home_running(&world, STUBBORN, true);
+    comes_back_once(&world, &home, "autosave");
+}
+
+/// `^a R`, the spyc killed as it stands at `point`, before the new jar's
+/// program is known: `spyc -r` has the tab running, one copy of it.
+fn a_restart_crashed_early_runs_once(point: &str) {
+    let _turn = Turn::take();
+    let world = world_pausing_at(point);
+    let mut a = one_tab(&world);
+    saved_as(&world, "running", &a);
+    let go = fifo(&world, point);
+    restart(&a);
+    let held = hold(&go, "the spyc stands in its restart");
+    crash(&mut a);
+    drop(held);
+    let r = restored(&world);
+    let refused = || squeezed(&r.text()).contains("can'tberestarted");
+    let runs = || {
+        world.jars().iter().any(|s| {
+            pid_of(s, "owner_pid") == Some(r.pid())
+                && pid_of(s, "program_pid").is_some_and(|p| running_programs(&world).contains(&p))
+        })
+    };
+    eventually(
+        "the -r spyc has the tab's program, or refuses to start it",
+        || runs() || refused(),
+        || format!("starts {:?}\n{}", world.starts(), r.tail()),
+    );
+    assert_eq!(
+        (
+            refused(),
+            world.starts().len(),
+            running_programs(&world).len()
+        ),
+        (false, 2, 1),
+        "(refused, started, running): {}",
+        r.tail()
+    );
+    no_check_fired(&world, "after the -r");
+}
+
+/// The start marked, its jar not started: nothing of it runs, so the tab
+/// starts again.
+#[test]
+fn a_crash_before_a_restarts_jar_starts_the_tab_again() {
+    a_restart_crashed_early_runs_once("jar-marked");
+}
+
+/// The jar started, and its program not yet known to the spyc.
+#[test]
+fn a_crash_before_a_restarts_jar_answers_runs_the_tab_once() {
+    a_restart_crashed_early_runs_once("jar-spawned");
+}
+
+/// With jars off the program dies with its spyc, unless it ignores the
+/// hangup: `spyc -r` finds the restarted one running, and starts none beside
+/// it.
+#[test]
+fn a_crash_after_a_restart_with_jars_off_starts_no_second_program() {
+    let _turn = Turn::take();
+    let world = world_pausing_at("autosave");
+    let home = home_running(&world, STUBBORN, false);
+    let mut a = one_tab_in(&world, &home);
+    saved_as(&world, "running", &a);
+    let go = fifo(&world, "autosave");
+    restart(&a);
+    let held = hold(&go, "the spyc stands before its save");
+    started(&world, 2, &a);
+    let second = world.starts()[1].0;
+    crash(&mut a);
+    drop(held);
+    let r = restored(&world);
+    let refused = || squeezed(&r.text()).contains(&format!("kill{second}"));
+    eventually(
+        "the -r spyc names the program that runs, or starts another",
+        || refused() || world.starts().len() > 2,
+        || format!("starts {:?}\n{}", world.starts(), r.tail()),
+    );
+    let seen = (world.starts().len(), running_programs(&world));
+    for pid in running_programs(&world) {
+        let pid = rustix::process::Pid::from_raw(pid).unwrap();
+        let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+    }
+    assert_eq!(seen, (2, vec![second]), "(started, running): {}", r.tail());
 }

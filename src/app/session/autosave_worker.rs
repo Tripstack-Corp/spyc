@@ -35,6 +35,7 @@ impl App {
         }
         self.runtime.autosave_last_saved_fp = Some(self.session_fingerprint());
         self.runtime.autosave_due = None;
+        self.runtime.save_starts = false;
     }
 
     pub(super) const fn autosave_in_flight(&self) -> bool {
