@@ -2,15 +2,18 @@
 //! for a set of paths its reader changes as it learns what to follow
 //! ([`SetWatch`]). Descriptor watches register synchronously and do not depend
 //! on the FSEvents service.
+//!
+//! A follower is stopped by an event of its own queue's ([`ring`]), not by a
+//! socket: macOS makes a socket close-on-exec only a moment after making it,
+//! so a program another thread starts in that moment would keep it (#2397).
+//! No child inherits a kqueue.
 
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io;
-use std::net::Shutdown;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::fs::OpenOptionsExt;
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::{
     Arc,
@@ -19,14 +22,13 @@ use std::sync::{
 };
 
 pub(super) struct NativeWatch {
-    stop: UnixStream,
+    queue: Arc<OwnedFd>,
     failed: Arc<AtomicBool>,
 }
 
 impl NativeWatch {
     pub(super) fn start(parent: &Path, path: PathBuf, signal: SyncSender<()>) -> io::Result<Self> {
-        let queue = new_queue()?;
-        let (stop, stopped) = UnixStream::pair()?;
+        let queue = Arc::new(new_queue()?);
         let parent = event_file(parent)?;
         register(
             &queue,
@@ -34,12 +36,12 @@ impl NativeWatch {
             libc::EVFILT_VNODE,
             vnode_flags(),
         )?;
-        register(&queue, stopped.as_raw_fd(), libc::EVFILT_READ, 0)?;
         let file = arm_file(&queue, &path)?;
         let failed = Arc::new(AtomicBool::new(false));
+        let worker_queue = queue.clone();
         let worker_failed = failed.clone();
-        std::thread::spawn(move || run(queue, parent, file, stopped, path, signal, worker_failed));
-        Ok(Self { stop, failed })
+        std::thread::spawn(move || run(&worker_queue, parent, file, path, signal, worker_failed));
+        Ok(Self { queue, failed })
     }
 
     pub(super) fn failed(&self) -> bool {
@@ -49,8 +51,8 @@ impl NativeWatch {
 
 impl Drop for NativeWatch {
     fn drop(&mut self) {
-        // EOF wakes EVFILT_READ; teardown never joins a filesystem thread on the UI loop.
-        let _ = self.stop.shutdown(Shutdown::Both);
+        // Teardown never joins a filesystem thread on the UI loop.
+        ring(&self.queue);
     }
 }
 
@@ -61,7 +63,6 @@ impl Drop for NativeWatch {
 /// itself.
 pub(super) struct SetWatch {
     queue: Arc<OwnedFd>,
-    stop: UnixStream,
     failed: Arc<AtomicBool>,
     armed: HashMap<PathBuf, File>,
 }
@@ -69,15 +70,12 @@ pub(super) struct SetWatch {
 impl SetWatch {
     pub(super) fn start(signal: SyncSender<()>) -> io::Result<Self> {
         let queue = Arc::new(new_queue()?);
-        let (stop, stopped) = UnixStream::pair()?;
-        register(&queue, stopped.as_raw_fd(), libc::EVFILT_READ, 0)?;
         let failed = Arc::new(AtomicBool::new(false));
         let worker_queue = queue.clone();
         let worker_failed = failed.clone();
-        std::thread::spawn(move || run_set(&worker_queue, &stopped, &signal, &worker_failed));
+        std::thread::spawn(move || run_set(&worker_queue, &signal, &worker_failed));
         Ok(Self {
             queue,
-            stop,
             failed,
             armed: HashMap::new(),
         })
@@ -120,8 +118,8 @@ impl SetWatch {
 
 impl Drop for SetWatch {
     fn drop(&mut self) {
-        // EOF wakes EVFILT_READ; teardown never joins a filesystem thread.
-        let _ = self.stop.shutdown(Shutdown::Both);
+        // Teardown never joins a filesystem thread.
+        ring(&self.queue);
     }
 }
 
@@ -133,6 +131,7 @@ fn same_inode(path: &Path, file: &File) -> bool {
     }
 }
 
+/// A queue, with the event [`ring`] stops its thread by armed on it.
 fn new_queue() -> io::Result<OwnedFd> {
     // SAFETY: kqueue returns a new descriptor owned solely by its caller.
     let raw = unsafe { libc::kqueue() };
@@ -145,11 +144,25 @@ fn new_queue() -> io::Result<OwnedFd> {
     if unsafe { libc::fcntl(raw, libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
         return Err(io::Error::last_os_error());
     }
+    register(&queue, STOP, libc::EVFILT_USER, 0)?;
     Ok(queue)
 }
 
-/// Wake the reader on any change to anything armed, until `stopped` closes.
-fn run_set(queue: &OwnedFd, stopped: &UnixStream, signal: &SyncSender<()>, failed: &AtomicBool) {
+/// The one user event of a queue. Its filter tells it from a descriptor of
+/// the same number.
+const STOP: RawFd = 0;
+
+/// Have the thread waiting on `queue` return, now or when it next waits.
+fn ring(queue: &OwnedFd) {
+    let _ = change(queue, STOP, libc::EVFILT_USER, 0, libc::NOTE_TRIGGER);
+}
+
+const fn rung(event: &libc::kevent) -> bool {
+    event.filter == libc::EVFILT_USER
+}
+
+/// Wake the reader on any change to anything armed, until [`ring`].
+fn run_set(queue: &OwnedFd, signal: &SyncSender<()>, failed: &AtomicBool) {
     loop {
         // SAFETY: zero is valid for every scalar/pointer field. kevent initializes
         // exactly the returned number of entries before they are inspected.
@@ -175,10 +188,7 @@ fn run_set(queue: &OwnedFd, stopped: &UnixStream, signal: &SyncSender<()>, faile
             return;
         }
         let events = &events[..count as usize];
-        if events
-            .iter()
-            .any(|event| event.ident == stopped.as_raw_fd() as libc::uintptr_t)
-        {
+        if events.iter().any(rung) {
             return;
         }
         if !events.is_empty() {
@@ -204,15 +214,20 @@ const fn vnode_flags() -> u32 {
 }
 
 fn register(queue: &OwnedFd, fd: RawFd, filter: i16, flags: u32) -> io::Result<()> {
+    change(queue, fd, filter, libc::EV_ADD | libc::EV_CLEAR, flags)
+}
+
+/// Make one change to what `queue` reports: the event `ident` of `filter`.
+fn change(queue: &OwnedFd, ident: RawFd, filter: i16, flags: u16, fflags: u32) -> io::Result<()> {
     let event = libc::kevent {
-        ident: fd as libc::uintptr_t,
+        ident: ident as libc::uintptr_t,
         filter,
-        flags: libc::EV_ADD | libc::EV_CLEAR,
-        fflags: flags,
+        flags,
+        fflags,
         data: 0,
         udata: std::ptr::null_mut(),
     };
-    // SAFETY: the queue and watched descriptors are live. One initialized change
+    // SAFETY: the queue and any watched descriptor are live. One initialized change
     // is supplied; no output events or timeout pointers are dereferenced.
     if unsafe {
         libc::kevent(
@@ -245,10 +260,9 @@ fn arm_file(queue: &OwnedFd, path: &Path) -> io::Result<Option<File>> {
 }
 
 fn run(
-    queue: OwnedFd,
+    queue: &OwnedFd,
     parent: File,
     mut file: Option<File>,
-    stopped: UnixStream,
     path: PathBuf,
     signal: SyncSender<()>,
     failed: Arc<AtomicBool>,
@@ -278,7 +292,7 @@ fn run(
             return;
         }
         for event in &events[..count as usize] {
-            if event.ident == stopped.as_raw_fd() as libc::uintptr_t {
+            if rung(event) {
                 return;
             }
             if event.flags & libc::EV_ERROR != 0
@@ -299,7 +313,7 @@ fn run(
                 // Arm the new inode before waking the reader. Writes racing the
                 // replacement are covered either by this watch or its first read.
                 file = None;
-                match arm_file(&queue, &path) {
+                match arm_file(queue, &path) {
                     Ok(rebound) => file = rebound,
                     Err(_) => {
                         failed.store(true, Ordering::Release);
