@@ -236,6 +236,7 @@ mod pane;
 mod pending;
 mod read_only;
 mod reading;
+mod rebuilt;
 mod replaced;
 mod shell;
 mod writing;

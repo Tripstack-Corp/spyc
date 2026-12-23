@@ -6,9 +6,9 @@ use super::*;
 use crate::app::archive_ops::MaterializeThen;
 use crate::app::file_ops::PagerDest;
 
-type Members<'a> = &'a [(&'a str, &'a str)];
+pub(super) type Members<'a> = &'a [(&'a str, &'a str)];
 
-const OPENED: Members = &[
+pub(super) const OPENED: Members = &[
     ("a.txt", "original a\n"),
     ("b.txt", "original b\n"),
     ("c.txt", "original c\n"),
@@ -51,10 +51,10 @@ const REPLACED: &[(&str, Members)] = &[
     ),
 ];
 
-const NAMES: &[&str] = &["pkg.zip", "pkg.tar", "pkg.tar.gz"];
+pub(super) const NAMES: &[&str] = &["pkg.zip", "pkg.tar", "pkg.tar.gz", "pkg.tar.zst"];
 
 /// The bytes of an archive of `members`, in the format `name` says.
-fn packed(name: &str, members: Members) -> Vec<u8> {
+pub(super) fn packed(name: &str, members: Members) -> Vec<u8> {
     if name == "pkg.zip" {
         let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
         for (member, body) in members {
@@ -76,6 +76,9 @@ fn packed(name: &str, members: Members) -> Vec<u8> {
     if name == "pkg.tar" {
         return tar;
     }
+    if name == "pkg.tar.zst" {
+        return zstd::stream::encode_all(&tar[..], 0).unwrap();
+    }
     // Stored, so that as many bytes in it are as many on disk.
     let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::none());
     gz.write_all(&tar).unwrap();
@@ -84,7 +87,7 @@ fn packed(name: &str, members: Members) -> Vec<u8> {
 
 /// Put `bytes` at `path` as another program does: a new file moved over the
 /// old one, with the old one's modification time when `same_time`.
-fn replace(path: &Path, bytes: &[u8], same_time: bool) {
+pub(super) fn replace(path: &Path, bytes: &[u8], same_time: bool) {
     let was = std::fs::metadata(path).unwrap().modified().unwrap();
     let new = path.with_file_name("new.tmp");
     std::fs::write(&new, bytes).unwrap();
@@ -95,10 +98,9 @@ fn replace(path: &Path, bytes: &[u8], same_time: bool) {
     std::fs::rename(&new, path).unwrap();
 }
 
-/// `name` mounted as the user enters it, its `a.txt` changed by an agent:
-/// `check` gets the archive's address and where its bytes are. `nested`: it
-/// is a member of `outer.zip`.
-fn with_an_edit(name: &str, nested: bool, check: impl FnOnce(&mut App, &Path, &Path)) {
+/// `name` mounted as the user enters it: `check` gets the archive's address
+/// and where its bytes are. `nested`: it is a member of `outer.zip`.
+pub(super) fn entered(name: &str, nested: bool, check: impl FnOnce(&mut App, &Path, &Path)) {
     let tmp = tempfile::tempdir().unwrap();
     let dir = std::fs::canonicalize(tmp.path()).unwrap();
     crate::state::with_state_root(&dir.join("state"), || {
@@ -128,22 +130,30 @@ fn with_an_edit(name: &str, nested: bool, check: impl FnOnce(&mut App, &Path, &P
             settle(&mut app, fx);
             archive
         };
-        let at = archive.join("a.txt");
-        let then = MaterializeThen::OpenPager(PagerDest::Overlay { scroll: None });
-        let fx = app.open_member(&at, then);
-        settle(&mut app, fx);
         let mount = app.state.mounts.get(&archive).expect("mounted");
-        let copy = mount.bytes_at(&at).expect("a member");
+        let source = mount.source().to_path_buf();
+        check(&mut app, &archive, &source);
+    });
+}
+
+/// Open `member` in the pager, and return where its extracted copy is, or
+/// would be.
+pub(super) fn opened(app: &mut App, archive: &Path, member: &str) -> PathBuf {
+    let at = archive.join(member);
+    let then = MaterializeThen::OpenPager(PagerDest::Overlay { scroll: None });
+    let fx = app.open_member(&at, then);
+    settle(app, fx);
+    let mount = app.state.mounts.get(archive).expect("mounted");
+    mount.bytes_at(&at).expect("a member")
+}
+
+/// [`entered`], the archive's `a.txt` changed by an agent.
+fn with_an_edit(name: &str, nested: bool, check: impl FnOnce(&mut App, &Path, &Path)) {
+    entered(name, nested, |app, archive, source| {
+        let copy = opened(app, archive, "a.txt");
         assert!(copy.exists(), "premise: {name}'s a.txt was extracted");
         std::fs::write(copy, "changed by an agent\n").unwrap();
-        let source = app
-            .state
-            .mounts
-            .get(&archive)
-            .unwrap()
-            .source()
-            .to_path_buf();
-        check(&mut app, &archive, &source);
+        check(app, archive, source);
     });
 }
 
