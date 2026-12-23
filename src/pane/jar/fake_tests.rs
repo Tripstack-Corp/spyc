@@ -42,3 +42,29 @@ fn a_vanished_fake_jar_takes_no_frame_sent_after() {
         "a frame sent after the jar went was taken"
     );
 }
+
+/// #2207: nor does one that hung up. It fails on macOS alone, as #2187 did.
+#[test]
+fn a_hung_up_fake_jar_takes_no_frame_sent_after() {
+    let (jar, (_rx, out)) = fake_jar_with(std::process::id(), 0, |socket| {
+        let (client, _welcome) =
+            Client::connect(socket, Role::Owner, WAIT, b"token").expect("the fake jar answers");
+        let (rx, out) = client
+            .split_queued(NO_PING, STALL)
+            .expect("the connection's outbox");
+        out.send(&Msg::Replay { from: 0 })
+            .expect("the replay asked for");
+        (rx, out)
+    });
+    jar.hang_up();
+    out.send(&Msg::SetInfo {
+        key: "spyc-test-after".into(),
+        value: "sent after the jar went".into(),
+    })
+    .expect("queued: nothing was written since the jar went");
+    let unsent = out.close_and_wait(STALL);
+    assert!(
+        !unsent.is_empty(),
+        "a frame sent after the jar went was taken"
+    );
+}
