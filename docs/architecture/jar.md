@@ -426,7 +426,8 @@ or never coming.
   ahead of the close is still taken (#2082). When the lease goes, the
   program is handed what it takes at once of the input that owner sent, and
   what it isn't taking goes with the owner, the chunk the input's writer
-  holds included (`Shared::drop_input`). Both happen under the state's
+  holds included (`Shared::drop_input`), but for the end of a bracketed
+  paste the program is left in, which the jar writes itself (#1843). Both happen under the state's
   lock, in the step the lease goes in, so the next owner finds the queue
   empty (#2458); and each message only an owner may send looks at the lease
   again under the lock it acts under, so one the jar read before the lease
