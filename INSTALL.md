@@ -28,7 +28,7 @@ brew install Tripstack-Corp/tap/spyc
 
 Installs the latest signed release for your platform (macOS arm64,
 Linux x86_64 / aarch64) and upgrades with `brew upgrade spyc`. From 3.0, spyc ships no Intel macOS
-build, and Homebrew won't install or upgrade spyc on an Intel Mac.
+build: on an Intel Mac, Homebrew installs the last 2.x release and stays on it.
 Homebrew works on Linux too (Linuxbrew), if
 you'd rather not use `apt`. To build
 the tip of `main` from source through the tap instead:

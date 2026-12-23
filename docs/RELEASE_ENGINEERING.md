@@ -551,7 +551,9 @@ are the source of truth — Actions *call them* so local and CI never drift.
 - `Tripstack-Corp/homebrew-tap` is live with `Formula/spyc.rb` (pins the release
   version, its per-platform tarball URLs + SHA256s, and a `--HEAD` source build).
   On a stable publish this workflow recomputes the SHAs and pushes the formula
-  bump. The tap carries stable releases only: a published prerelease skips
+  bump. An Intel Mac's block names the last 2.x release, and a bump leaves it
+  alone (the workflow's header says how it got there, and what a later 2.x
+  needs). The tap carries stable releases only: a published prerelease skips
   it, and a dispatch for an rc tag fails unless it is a dry run. Auth is an
   org-owned GitHub App (contents:write on the tap repo, no personal PAT): the
   `homebrew-tap` environment's `HOMEBREW_APP_CLIENT_ID` variable (the App's
