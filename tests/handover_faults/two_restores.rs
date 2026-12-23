@@ -6,8 +6,11 @@
 //! the first restores a copy, which starts no tab's own program (#1997), and
 //! says which spyc took the session.
 
-use super::detach_window::{hold, picker_status, signal, spyc_r_picks, spyc_r_row_in};
-use super::saved_since::tabs_saved_by;
+use super::dead_owner::restore_noted;
+use super::detach_window::{
+    crash, hold, ownerless, picker_status, signal, spyc_r_picks, spyc_r_row_in,
+};
+use super::saved_since::{self, codex_home_saved, starts_of, tabs_saved_by};
 use super::*;
 
 /// The point a restore stands at with its session read, before it acts.
@@ -188,4 +191,67 @@ fn of_two_restores_of_one_session_at_once_one_takes_it() {
         },
         || x.tail(),
     );
+}
+
+/// A session's spyc is killed while a copy of the session runs, the copy's
+/// Codex started fresh in the same directory. The session's own Codex runs
+/// on in its jar, its conversation never saved. `spyc -r` of the session
+/// takes that Codex back, still running, as it does the session's program,
+/// and starts no Codex beside it (#2482).
+#[test]
+fn a_codex_tab_saved_without_its_conversation_is_taken_back_not_started_afresh() {
+    let _turn = Turn::take();
+    let world = World::new();
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let (mut owner, name, file) = saved_since::running(&world, true);
+    let (copy, _, number) = spyc_r_row_in(&world, &name, "hc");
+    spyc_r_picks(&world, &copy, number);
+    let of_copy = |m: &Saved| m.pid == Some(copy.pid());
+    eventually(
+        "premise: the copy's fresh Codex runs, its session saying in which home",
+        || {
+            let saved = world.saved();
+            let saved = saved.iter().find(|m| of_copy(m));
+            starts_of(&world, "codex", false) == 2
+                && saved.is_some_and(|m| codex_home_saved(&session_file(&world, &m.name)))
+        },
+        || format!("{:?}; {}", world.saved(), copy.tail()),
+    );
+    let record: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    let tabs = record["projects"][0]["tabs"].as_array().unwrap().clone();
+    assert!(
+        (tabs.iter()).any(|t| t["agent_kind"] == "codex" && t["agent_session_id"].is_null()),
+        "premise: the session doesn't name its Codex's conversation: {tabs:#?}"
+    );
+    let jars: Vec<PathBuf> = (tabs.iter())
+        .map(|t| t["jar_socket"].as_str().unwrap().into())
+        .collect();
+    let programs: Vec<i32> = (jars.iter())
+        .map(|j| answered_pid(j, "program_pid"))
+        .collect();
+    crash(&mut owner);
+    eventually(
+        "the session's jars say their owner has gone",
+        || jars.iter().all(|j| ownerless(j)),
+        String::new,
+    );
+    let before = world.starts();
+    let (y, _, number) = spyc_r_row_in(&world, &name, "hy");
+    y.type_keys(&[number]);
+    let restored = restore_noted(&world, &y);
+    let opened: Vec<PathBuf> = (tabs_saved_by(&world, &y).iter())
+        .map(|t| t["jar_socket"].as_str().unwrap_or("no jar").into())
+        .collect();
+    assert_eq!(
+        opened, jars,
+        "the restore left a program of the session running in a jar no spyc owns: {restored}"
+    );
+    wait_owned(&world, &jars, y.pid());
+    for (socket, program) in jars.iter().zip(programs) {
+        if let Err(why) = program_held(socket, program) {
+            panic!("after the restore: {why}");
+        }
+    }
+    assert_eq!(world.starts(), before, "the restore started a program");
+    no_check_fired(&world, "after the restore");
 }

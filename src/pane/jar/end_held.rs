@@ -351,7 +351,9 @@ fn end_as_owner(
         }
         Err(e) => match e.downcast_ref::<Refusal>() {
             Some(r) if r.reason == reason::OWNER_PRESENT => match holder(socket) {
-                Some(Holder::Other(pid)) => return Err(OwnedElsewhere(pid).into()),
+                Some(Holder::Other(pid) | Holder::NoWord(pid)) => {
+                    return Err(OwnedElsewhere(pid).into());
+                }
                 Some(Holder::Met(met)) => return Err(end_met(met.into())),
                 _ => std::thread::sleep(LET_GO_POLL),
             },
