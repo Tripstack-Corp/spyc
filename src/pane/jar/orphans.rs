@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use spyc_jar::proto::{JarSignal, Msg, Role};
+use spyc_jar::proto::{JarSignal, Msg};
 
 use super::Place;
 use super::place::{SocketState, socket_state};
@@ -294,7 +294,7 @@ pub fn discard(place: Option<Place>, socket: &Path) -> anyhow::Result<()> {
     };
     let token = super::tokens::load(&place, socket)
         .with_context(|| format!("no token here for the jar at {}", socket.display()))?;
-    let (mut jar, welcome) = super::place::connect(socket, Role::Owner, DISCARD_WAIT, &token)?;
+    let (mut jar, welcome) = super::place::connect_owner(&place, socket, DISCARD_WAIT, &token)?;
     // The program's exit comes in the stream an owner asks for; nothing it
     // printed before is wanted.
     let head = match welcome {

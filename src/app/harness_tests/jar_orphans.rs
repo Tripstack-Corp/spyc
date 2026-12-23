@@ -199,6 +199,63 @@ fn a_jar_no_spyc_owns_is_offered_and_restored_as_its_tab() {
     });
 }
 
+/// A spyc whose one tab has the id that a crashed spyc's jar was told, as a
+/// tab refused at a restore has beside its own jar, once `r` has taken the
+/// offer of that jar: the spyc, its tab's program and the jar's.
+fn offer_taken_beside_a_tab_of_its_id(dir: &Path) -> (App, [Option<u32>; 2]) {
+    let (program, socket) = left_by_a_crash(dir);
+    let id = jar_says(&socket, "pane_id").filter(|id| !id.is_empty());
+    let mut app = jar_app(dir, built_jar(), crate::pane::jar::place::HOLD);
+    let elsewhere = dir.join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    let other = live_tab(&mut app, &elsewhere);
+    tabs(&mut app).tabs_mut()[0].info.id = id.expect("premise: the jar names its pane");
+    look(&mut app);
+    assert!(offering(&app), "spyc offers the jar back");
+    drawn(&mut app);
+    typed(&mut app, 'r');
+    (app, [other, program].map(|p| u32::try_from(p).ok()))
+}
+
+/// The programs of `app`'s tabs.
+fn programs(app: &mut App) -> Vec<Option<u32>> {
+    let tabs = tabs(app).tabs().iter();
+    tabs.map(|e| e.pane.process_id()).collect()
+}
+
+/// An offered jar comes back as a tab with an id of its own where a tab here
+/// has the one it was told.
+#[test]
+fn an_offered_jar_takes_no_id_a_tab_here_has() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let (mut app, before) = offer_taken_beside_a_tab_of_its_id(dir.path());
+        land(&mut app);
+        let ids: Vec<String> = (tabs(&mut app).tabs().iter())
+            .map(|e| e.info.id.clone())
+            .collect();
+        assert_eq!(ids.len(), 2, "{ids:?}");
+        assert_ne!(ids[0], ids[1], "two tabs have one id");
+        assert_eq!(programs(&mut app), before, "each tab has its program");
+        end(&mut app);
+    });
+}
+
+/// A start lands in its own tab, whatever tab before it has its id: the
+/// program it brings is never ended as a closed tab's.
+#[test]
+fn a_start_lands_in_its_own_tab_beside_another_of_its_id() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let (mut app, before) = offer_taken_beside_a_tab_of_its_id(dir.path());
+        let id = tabs(&mut app).tabs()[1].info.id.clone();
+        tabs(&mut app).tabs_mut()[0].info.id = id;
+        land(&mut app);
+        assert_eq!(programs(&mut app), before, "each tab has its program");
+        end(&mut app);
+    });
+}
+
 /// How the program of a jar no spyc owns ends.
 #[derive(Clone, Copy)]
 enum Ends {

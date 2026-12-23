@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use spyc_jar::client::{Client, Refusal, met_in};
-use spyc_jar::proto::{JarSignal, Msg, Role, reason};
+use spyc_jar::proto::{JarSignal, Msg, reason};
 
 use super::link::EXIT_WAIT;
 use super::take::{Holder, LET_GO_POLL, OwnedElsewhere, holder_at_most};
@@ -63,7 +63,7 @@ impl LeftJar {
             let token = tokens::load_in(&self.tokens, &self.socket)
                 .context("this spyc has no token for it")?;
             let wait = left.min(EXIT_WAIT);
-            match place::connect_at_most(&self.socket, Role::Owner, wait, &token) {
+            match place::connect_owner_at_most(&self.tokens, &self.socket, wait, &token) {
                 Ok((client, _)) if !self.is_its(&client) => return Ok(false),
                 Ok((client, _)) => match end_through(client, grace) {
                     Ok(()) => return Ok(true),
@@ -163,7 +163,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
     use std::sync::mpsc;
 
-    use spyc_jar::proto;
+    use spyc_jar::proto::{self, Role};
 
     use super::super::test_dir::TestDir;
     use super::super::tests::place_in;

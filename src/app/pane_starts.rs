@@ -256,7 +256,7 @@ impl JarredLaunch {
             }
             Taking::Start { .. } | Taking::Retake(..) => {}
         }
-        if !taking.takes_back() {
+        if !taking.takes_back(tab, place.as_ref()) {
             earlier
                 .shown_ended()
                 .map_err(|e| said(e.into(), LastJar::at(asked.as_deref(), jar_process)))?;
@@ -729,8 +729,7 @@ impl App {
             .project_mut()
             .pane_tabs
             .as_mut()
-            .and_then(|tabs| tabs.tabs_mut().iter_mut().find(|e| e.info.id == tab))
-            .filter(|e| e.pane.stands_in_for(&start))
+            .and_then(|tabs| stand_in_of(tabs, &tab, &start))
         else {
             self.end_unwanted_start(pane, left);
             return;
@@ -873,6 +872,17 @@ const END_WAIT: std::time::Duration = std::time::Duration::from_millis(250);
 const A_CLOSED_TAB: &str = "a tab closed as it started";
 /// A tab whose jar ended spyc's lease, its old connection put away.
 const A_LAPSED_TAB: &str = "a tab taken back";
+
+/// The tab in `tabs` that the start `start` of tab `tab` lands in: its
+/// stand-in, never just the first of that id, or a start another tab of its id
+/// comes before would be ended as a closed tab's.
+fn stand_in_of<'a>(
+    tabs: &'a mut crate::pane::PaneTabs,
+    tab: &str,
+    start: &jar::Watch,
+) -> Option<&'a mut crate::pane::TabEntry> {
+    (tabs.tabs_mut().iter_mut()).find(|e| e.info.id == tab && e.pane.stands_in_for(start))
+}
 
 /// The tab's state, for the pane that took its stand-in's place: a program
 /// taken back, or left to another spyc, is in its conversation already and

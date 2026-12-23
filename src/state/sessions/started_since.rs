@@ -50,6 +50,8 @@ fn name(tab: &mut SavedTab, start: &Start) {
     tab.jar_program = start.program;
     tab.program_state = match start.program {
         Some(_) => SavedProgramState::Running,
+        // It began once the program before it was found ended.
+        None if start.ran_nothing() => SavedProgramState::Ended,
         None => SavedProgramState::Starting,
     };
     tab.unopened = false;
@@ -89,6 +91,7 @@ mod tests {
             socket: Some(format!("/j/{tab}.sock").into()),
             jar: program.map(|pid| process(pid + 1)),
             program: program.map(process),
+            unasked: false,
         }
     }
 
@@ -144,6 +147,35 @@ mod tests {
                 None,
                 SavedProgramState::Starting,
             )
+        );
+    }
+
+    /// One whose jar went before any spyc asked it for its program ran
+    /// nothing, and its tab can start again. While that jar runs, or once a
+    /// spyc has asked it, nothing says so.
+    #[test]
+    fn a_restart_whose_jar_was_never_asked_reads_as_ended() {
+        let here = crate::pane::jar::process_of(std::process::id());
+        let gone = Some(crate::pane::jar::test_dir::gone_jar());
+        let state = |jar, unasked| {
+            let restarted = Start {
+                jar,
+                unasked,
+                ..start("b", &["a"], None)
+            };
+            let (tab, _, program, state) = read(ran("a"), &[restarted]);
+            assert_eq!((tab.as_str(), program), ("b", None));
+            state
+        };
+        assert!(here.is_some(), "premise: this test's own start is read");
+        assert_eq!(
+            [state(gone, true), state(here, true), state(gone, false)],
+            [
+                SavedProgramState::Ended,
+                SavedProgramState::Starting,
+                SavedProgramState::Starting,
+            ],
+            "(never asked and gone, still running, asked and gone)"
         );
     }
 

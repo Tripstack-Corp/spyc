@@ -34,7 +34,7 @@ use std::time::{Duration, Instant};
 
 use portable_pty::PtySize;
 use spyc_jar::client::{Client, Refusal, UnknownKind};
-use spyc_jar::proto::{Msg, Role, reason};
+use spyc_jar::proto::{Msg, reason};
 
 use super::confirmed::confirmed;
 use super::described::Described;
@@ -528,7 +528,7 @@ fn try_once(spec: &Spec, socket: &Path, size: (u16, u16), known: &mut Option<Jar
     let Some(token) = tokens::load(place, socket) else {
         return Try::NoToken;
     };
-    let (mut client, welcome) = match super::place::connect(socket, Role::Owner, ADOPT_WAIT, &token)
+    let (mut client, welcome) = match super::place::connect_owner(place, socket, ADOPT_WAIT, &token)
     {
         Ok(answered) => answered,
         Err(e) => {

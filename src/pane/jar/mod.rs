@@ -137,7 +137,7 @@ use std::time::{Duration, Instant};
 use anyhow::Context;
 use portable_pty::{Child, MasterPty, PtySize};
 use spyc_jar::client::Client;
-use spyc_jar::proto::{JarSignal, Msg, Role, Snapshot};
+use spyc_jar::proto::{JarSignal, Msg, Snapshot};
 use std::path::PathBuf;
 
 pub use crate::state::sessions::JarProcess;
@@ -154,7 +154,7 @@ pub use place::Place;
 use session::LINK_WAIT;
 use snapshots::choose;
 pub use snapshots::{SnapshotSink, Snapshotter};
-pub use spec::{Spec, jar_of, spec_for};
+pub use spec::{Spec, caught_starting, jar_of, spec_for};
 pub use take::{
     ASK_AGAIN_EVERY, ASK_AGAIN_FOR, HANDED_INSTANCE, NoJarToTake, NoToken, OtherSpyc, Owned,
     OwnedElsewhere, held_says, instance_to_hand, may_answer_later, owned, owned_elsewhere_now,
@@ -756,7 +756,7 @@ pub fn spawn(
     marked.jar_started(process_of(jar.id()));
     // A test holds the start here, its jar running and unowned.
     crate::pause::at("jar-spawned");
-    let (client, welcome) = match answer(&mut jar, &socket, &token, spec.watch.as_ref()) {
+    let (client, welcome) = match answer(&mut jar, place, &socket, &token, spec.watch.as_ref()) {
         Ok(answered) => answered,
         Err(e) => {
             let _ = jar.kill();
@@ -875,6 +875,7 @@ struct Resume {
 /// wait at once.
 fn answer(
     jar: &mut spyc_jar::spawn::Child,
+    place: &Place,
     socket: &Path,
     token: &[u8],
     watch: Option<&Watch>,
@@ -907,7 +908,7 @@ fn answer(
         tell();
         std::thread::sleep(ANSWER_TRY);
     }
-    let got = place::connect_asking(socket, Role::Owner, token, || {
+    let got = place::connect_owner_asking(place, socket, token, || {
         tell();
         // A tab closed meanwhile wants it no longer.
         matches!(jar.try_wait(), Ok(None)) && watch.is_none_or(Watch::wanted)
@@ -920,6 +921,7 @@ fn answer(
         // connection closing then is its end, whether or not its exit has
         // been collected yet.
         Some(status) => Err(Unwelcomed(Some(status)).into()),
+        None if e.is::<start_mark::NotAsked>() => Err(e),
         None if closed_after_hello(&e) => Err(Unwelcomed(None).into()),
         None => Err(unwelcomed_after(&e, socket)),
     })

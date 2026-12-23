@@ -1,7 +1,7 @@
 //! A pane's jar, asked for: [`Spec`], which a start's worker builds with
 //! [`spec_for`].
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::{JarProcess, Place, Watch, held};
@@ -51,10 +51,7 @@ pub fn jar_of(
     saved: &crate::state::sessions::SavedTab,
     own: PathBuf,
 ) -> (PathBuf, Option<JarProcess>) {
-    use crate::state::sessions::SavedProgramState as State;
-    if matches!(saved.program_state, State::Starting | State::StartingTold)
-        && held(Some(&own), None).is_some()
-    {
+    if caught_starting(saved, &own) {
         return (own, None);
     }
     match &saved.jar_socket {
@@ -97,6 +94,15 @@ pub struct Spec {
     /// tell it, said in its start: the jar knows it before its program can
     /// run, so a spyc that ends before telling it leaves it named (#2230).
     pub info: spyc_jar::cli::Info,
+}
+
+/// Whether `saved` was taken as its tab's jar started, and the jar at `own`,
+/// the socket of the tab's own name, may still hold the program: such a save
+/// names the jar that start replaced, or none (#1869).
+pub fn caught_starting(saved: &crate::state::sessions::SavedTab, own: &Path) -> bool {
+    use crate::state::sessions::SavedProgramState as State;
+    matches!(saved.program_state, State::Starting | State::StartingTold)
+        && held(Some(own), None).is_some()
 }
 
 impl Spec {

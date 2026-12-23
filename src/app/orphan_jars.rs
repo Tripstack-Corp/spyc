@@ -563,7 +563,12 @@ impl App {
                 .open_projects()
                 .find(|p| p.anchor().display().to_string() == orphan.project_home)
                 .map_or(self.state.active, |p| p.id);
-            let saved = saved_tab(orphan);
+            let mut saved = saved_tab(orphan);
+            // As a session's restore does (`open_restored_pane_tab`): a tab
+            // here can have its id, one refused beside this very jar.
+            if self.runtime.project_of_pane(&saved.pane_id).is_some() {
+                saved.pane_id = uuid::Uuid::now_v7().to_string();
+            }
             self.land_in(project, |app| {
                 app.spawn_tab_for(
                     &saved.command,
