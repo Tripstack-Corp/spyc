@@ -32,6 +32,7 @@ use spyc_jar::proto::{Msg, Role, reason};
 
 use super::confirmed::confirmed;
 use super::link::{self, Watch};
+use super::no_token::no_token_asks_again;
 use super::owner_word::{self, Read, Spyc};
 use super::place::{SocketState, socket_state};
 use super::{
@@ -502,7 +503,8 @@ enum Try {
     /// Another connection holds the jar's lease.
     Owned,
     Refused(String),
-    NoToken,
+    /// The jar's token is gone, with its lock in the given state.
+    NoToken(spyc_jar::lock::LockState),
     /// The ownership check refused the jar's socket (the 3.0 review, E2):
     /// evidence about the socket, so it isn't asked again.
     Untrusted(String),
@@ -530,7 +532,7 @@ fn try_once(
         return Try::Untrusted(format!("{e:#}"));
     }
     let Some(token) = tokens::load(place, socket) else {
-        return Try::NoToken;
+        return Try::NoToken(spyc_jar::lock::state(socket));
     };
     let (client, welcome) = match super::place::connect(socket, Role::Owner, ADOPT_WAIT, &token) {
         Ok(answered) => answered,
@@ -600,6 +602,9 @@ fn back_or_left(spec: &Spec, socket: &Path, size: (u16, u16)) -> anyhow::Result<
     // The jar as a process: the saved one while it runs, else asked of it.
     let mut known = spec.adopt_process.and_then(confirmed);
     let mut gone = None;
+    // When the jar was first found with no token, for as long as each try
+    // keeps finding none.
+    let mut no_token_since: Option<Instant> = None;
     loop {
         if let Some(at) = asked {
             std::thread::sleep(LET_GO_POLL.saturating_sub(at.elapsed()));
@@ -621,9 +626,24 @@ fn back_or_left(spec: &Spec, socket: &Path, size: (u16, u16)) -> anyhow::Result<
             }
             SocketState::Live => {}
         }
-        match try_once(&spec.place, socket, size, spec.replay_from, &mut known) {
+        let outcome = try_once(&spec.place, socket, size, spec.replay_from, &mut known);
+        if !matches!(outcome, Try::NoToken(_)) {
+            no_token_since = None;
+        }
+        match outcome {
             Try::Taken(jarred) => return Ok(Some(*jarred)),
-            Try::NoToken => return Ok(Some(no_token(socket, spec, size))),
+            Try::NoToken(lock) => {
+                let since = *no_token_since.get_or_insert_with(Instant::now);
+                if !no_token_asks_again(lock, since.elapsed()) {
+                    return Ok(Some(no_token(socket, spec, size)));
+                }
+                say(
+                    "Its jar's token is gone while its lock is still held; its program is \
+                     ending, and this tab is taken back once the lock is let go."
+                        .into(),
+                );
+                this_since = this_since_after(this_since, Heard::Nothing, Instant::now());
+            }
             Try::Untrusted(why) => return Ok(Some(untrusted_tab(socket, &why, size))),
             Try::Refused(why) => return Ok(Some(refused_tab(socket, &why, size))),
             // One try, then no more on spyc's own: `^a R` is the person asking.
