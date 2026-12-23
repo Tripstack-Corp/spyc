@@ -1149,10 +1149,11 @@ fn all_shown(app: &mut App) -> String {
     format!("{label}\n{}\n{shown}", app.flash_text().unwrap_or_default())
 }
 
-/// Whether `shown` says the tab's program still runs, or may: what a tab
-/// whose program was told to end never says.
+/// Whether `shown` says the tab's program still runs, or may, however its
+/// lines wrap: what a tab whose program was told to end never says.
 fn says_it_may_still_run(shown: &str) -> bool {
-    shown.contains("still runs") || shown.contains("may still run")
+    let bare: String = shown.split_whitespace().collect();
+    bare.contains("stillruns") || bare.contains("maystillrun")
 }
 
 /// How many jars [`pausing_at`] has started: a launch waits for its jar,

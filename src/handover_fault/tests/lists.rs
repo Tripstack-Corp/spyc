@@ -247,8 +247,10 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
     (
         "src/app/bootstrap.rs",
         "new",
-        false,
-        "spyc's start, before any handover: the git worker",
+        true,
+        "spyc's start, before any handover. The thread it starts itself, the git worker, reads \
+         and writes no file; the write is a startup tab's, its start marked as asking its jar \
+         (`start_mark::asking`) on a worker of `spawn_worker`'s",
     ),
     (
         "src/app/clipboard.rs",

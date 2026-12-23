@@ -108,7 +108,8 @@ const UNSEEN_LOST: &str = "restart: nothing was started; this tab's jar has gone
                            closes the tab";
 
 /// What a restored tab says when its save named no program spyc can look
-/// for, written while one ran or while a start was in flight (#1869).
+/// for, written while one ran or while a start was in flight (#1869), and no
+/// kill had gone to it.
 const UNSEEN_SAVED: &str = "restart: nothing was started; this tab's save names no program spyc \
                             can look for, so this tab can't be restarted. Ending anything of it \
                             you know still runs doesn't make it startable; ^a x closes the tab";
@@ -250,7 +251,7 @@ pub(super) fn said(e: anyhow::Error, jar: LastJar) -> anyhow::Error {
     };
     let why = if refused.starting {
         naming(UNSEEN_STARTING, jar)
-    } else if refused.saved {
+    } else if refused.saved && !refused.told {
         naming(UNSEEN_SAVED, jar)
     } else if refused.untied {
         naming(&untied(), jar)
@@ -1115,6 +1116,32 @@ mod tests {
             "{why}"
         );
         assert!(why.contains("^a x closes the tab"), "{why}");
+    }
+
+    /// The same once a kill went to that program: the refusal says so, and
+    /// never that anything of it may still run.
+    #[test]
+    fn a_save_naming_no_program_told_to_end_never_says_it_may_run() {
+        let socket = std::path::Path::new("/nonexistent/j.sock");
+        for (jarred, jar) in [
+            (true, super::LastJar::Unreached(Some(socket))),
+            (true, super::LastJar::Ended(socket, None)),
+            (false, super::LastJar::Unnamed),
+        ] {
+            let refused = crate::pane::earlier::Refused {
+                program: None,
+                left: Vec::new(),
+                untied: false,
+                told: true,
+                jarred,
+                saved: true,
+                starting: false,
+            };
+            let why = super::said(refused.into(), jar).to_string();
+            assert!(why.contains("told to end"), "{why}");
+            assert!(!why.contains("still run"), "{why}");
+            assert!(why.contains("^a x closes the tab"), "{why}");
+        }
     }
 
     /// Every refusal a start says, and the refusal it carries, opens the
