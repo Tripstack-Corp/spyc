@@ -75,8 +75,13 @@ fn reading_back(dirs: &Dirs, screen: &impl Screen, pauses: &Path) -> spyc_jar::p
     let copy = |name: &str| files_named(&archives(dirs), name).pop();
     for name in ["a.txt", "b.txt"] {
         eventually("the cursor is on the member", || dirs.context_shows(name));
+        let from = screen.shown().len();
         screen.keys(b"\r");
-        eventually("the member is extracted", || copy(name).is_some());
+        // Its viewer, not its copy alone: a `q` typed before that opens goes
+        // to the list, and the viewer then takes what is typed next.
+        eventually("the member's viewer opens", || {
+            screen.shown()[from..].contains("as archived")
+        });
         screen.keys(b"qj");
     }
     std::fs::write(copy("a.txt").unwrap(), EDITED).unwrap();
