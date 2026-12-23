@@ -422,3 +422,45 @@ fn an_editor_left_open_across_a_discard_saves_a_pending_edit() {
         assert_eq!(badge(app, archive), "~1");
     });
 }
+
+/// #2526: `e` on a member whose edit was discarded opens the member as the
+/// archive has it, not the copy with the discarded text in it.
+#[test]
+fn an_edit_after_a_discard_starts_from_the_archives_text() {
+    watched_zip(|app, archive| {
+        edit_the_readme(app, archive, "# discarded\n");
+        let _ = app.cmd_archive("discard");
+        let copy = to_editor(app, &archive.join("README.md"));
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), "# pkg\n");
+        std::fs::write(&copy, "# edited anew\n").unwrap();
+        noticed(app);
+        write_back(app);
+        assert_eq!(held(archive, "README.md"), "# edited anew\n");
+        assert_clean(app, archive);
+    });
+}
+
+/// The same after an agent changed the extracted copy since the last `e`: the
+/// editor gets the agent's text, not the copy from before it.
+#[test]
+fn an_edit_after_an_agents_starts_from_the_agents_text() {
+    watched_zip(|app, archive| {
+        edit_the_readme(app, archive, "# the user's\n");
+        let extracted = staged_copy(app, archive, "README.md");
+        std::fs::write(&extracted, "# the agent's\n").unwrap();
+        let copy = to_editor(app, &archive.join("README.md"));
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), "# the agent's\n");
+    });
+}
+
+/// A member still open in an editor that opens again, as with `V` and then
+/// `e`, is the one file in both, with what the first saved a moment ago.
+#[test]
+fn a_member_open_in_an_editor_opens_again_as_the_same_file() {
+    watched_zip(|app, archive| {
+        let first = to_editor(app, &archive.join("README.md"));
+        std::fs::write(&first, "# saved a moment ago\n").unwrap();
+        let second = to_editor(app, &archive.join("README.md"));
+        assert_eq!(first, second);
+    });
+}
