@@ -92,6 +92,8 @@ const JUDGES: &[(&str, Whose)] = &[
     ("src/pane/jar/confirmed.rs", Whose::Other),
     // A tab's jar.
     ("src/pane/jar/mod.rs", Whose::Other),
+    // A tab's program, ended by a quit's signal.
+    ("src/pane/jar/quit_ended.rs", Whose::Other),
     // A session's jar, by its lock's holder, or as this spyc started it.
     ("src/pane/jar/session.rs", Whose::Other),
     // The spyc a session's jar runs.
