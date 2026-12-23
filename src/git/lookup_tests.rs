@@ -174,7 +174,9 @@ fn gix_looks_users_up_from_several_threads_at_once() {
 fn the_build_looks_users_up_with_getpwnam_r() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let lock = std::fs::read_to_string(root.join("Cargo.lock")).expect("read Cargo.lock");
-    let entries: Vec<&str> = lock
+    // Once gix has moved on, Cargo.lock lists the copy again, as unused.
+    let (used, _) = lock.split_once("[[patch.unused]]").unwrap_or((&lock, ""));
+    let entries: Vec<&str> = used
         .split("[[package]]")
         .filter(|p| p.contains("\nname = \"gix-config-value\"\n"))
         .collect();
