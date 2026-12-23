@@ -699,8 +699,7 @@ fn a_harpoon_filtered_column_follows_its_list_without_the_keyboard() {
         for (project, name) in [(&home, "one.txt"), (&other, "two.txt")] {
             std::fs::write(dir.join(name), "").unwrap();
             let mut list = Harpoon::load(project);
-            let _ = list.append(dir.join(name));
-            list.save().unwrap();
+            let _ = list.change(|l| l.append(dir.join(name))).unwrap();
         }
         let mut app = App::test_app(dir.clone());
         app.state.refresh_listing();
