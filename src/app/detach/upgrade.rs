@@ -52,7 +52,9 @@ impl App {
     /// won't be, which `spyc attach` says and attaches at once.
     pub(in crate::app) fn accept_upgrade(&mut self) -> crate::mcp_cmd::McpResponse {
         use crate::mcp_cmd::McpResponse;
-        if let Some(why) = self.upgrade_refusal() {
+        // A question would go unanswered: no terminal need be attached.
+        let refused = self.upgrade_refusal().or_else(|| self.unwritten_archives());
+        if let Some(why) = refused {
             let said = format!("upgrade: {why}");
             self.state
                 .note_event(&format!("refused spyc/upgrade: {why}"));

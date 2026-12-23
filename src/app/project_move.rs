@@ -699,7 +699,8 @@ impl App {
                 return Some(what);
             }
         }
-        None
+        // No one need be at this spyc's terminal to answer a question.
+        self.unwritten_archives()
     }
 }
 

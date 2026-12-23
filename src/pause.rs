@@ -33,6 +33,9 @@
 //! it acts on it, and `restore.saved`, one that left some of its session
 //! with its copy saved, before it takes what it has out of that session's
 //! record (#2481) and gives its claim up (#1882);
+//! `archive.written`, an archive's write run and its outcome not yet landed,
+//! and `archive.read-back`, that archive about to be read again, the changed
+//! copies held aside, both on their worker (#2545);
 //! `autosave.writing`, the first autosave's worker about to write once the
 //! test has made the point's FIFO ([`at_once_made`]), and `session.writing`,
 //! any other save of a session about to write, on the thread that syncs it,

@@ -313,10 +313,10 @@ impl App {
                 }
             }
             McpCommand::ClearPicks => self.mcp_clear_picks(),
-            c @ (McpCommand::HoldsJars { .. } | McpCommand::Authorize { .. }) => {
-                self.answer_attach(c)
-            }
-            McpCommand::Upgrade => self.accept_upgrade(),
+            c @ (McpCommand::HoldsJars { .. }
+            | McpCommand::Authorize { .. }
+            | McpCommand::UnwrittenArchives
+            | McpCommand::Upgrade) => self.answer_attach(c),
             McpCommand::Release { answer } => self.release_session(answer),
             McpCommand::CreateWorktree { .. }
             | McpCommand::RemoveWorktree { .. }
@@ -442,7 +442,7 @@ impl App {
             // Notices, which `execute_notice` took before this match.
             McpCommand::Statusline { .. }
             | McpCommand::Disconnected { .. }
-            | McpCommand::Shutdown
+            | McpCommand::Shutdown { .. }
             | McpCommand::ConnectionInitialized { .. }
             | McpCommand::ConnectionBound { .. }
             | McpCommand::ConnectionClosed { .. }
@@ -499,9 +499,10 @@ impl App {
                     message: "acknowledged".into(),
                 }
             }
-            McpCommand::Shutdown => {
+            McpCommand::Shutdown { drop } => {
                 self.state
                     .note_event("`spyc shutdown` asked: saving the session and quitting");
+                self.let_go_of(drop);
                 self.end_session();
                 McpResponse::Ok {
                     message: "shutting down".into(),

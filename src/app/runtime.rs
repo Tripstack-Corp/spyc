@@ -90,13 +90,20 @@ pub(super) struct PendingScopeWait {
 
 /// One `^d`'s handover, from its ask to the handover once its session jar
 /// is bound: what it carries across the names it tries and the starts it
-/// waits on; whether a `:detach`'s session jar starts; and the closes spyc
-/// waits for before it goes.
+/// waits on; whether a `:detach`'s session jar starts; which archives'
+/// unwritten changes may go with this spyc, however it ends; and the closes
+/// spyc waits for before it goes.
 #[derive(Default)]
 pub(super) struct HandoverState {
     /// `^d` in a plain spyc, for the loop to save the session and start its
     /// jar before it hands over (`App::prepare_handover`).
     pub(super) asked: bool,
+    /// The user let the `:upgrade` now pending drop an archive's unwritten
+    /// changes (`detach::Leaving`).
+    pub(super) drop_unwritten: bool,
+    /// The archives whose unwritten changes the person was asked about and
+    /// let go, by a quit or `spyc shutdown` too.
+    pub(super) unwritten: super::archive::Unwritten,
     /// `^d`'s session jar is starting on a worker (`App::prepare_handover`).
     pub(super) starting: bool,
     /// A `:detach project` or `:detach tab`'s session jar is starting on a
@@ -341,10 +348,11 @@ pub(super) struct Runtime {
     /// archive.
     pub(super) archive_writes:
         std::collections::HashMap<std::path::PathBuf, crate::archive::journal::StagedStats>,
-    /// Edits saved to an archive's extracted copies while it was written,
-    /// held aside from its re-read until it is mounted again
-    /// (`App::restore_late_edits`).
-    pub(super) archive_held: std::collections::HashMap<std::path::PathBuf, super::archive::Held>,
+    /// The archives being read again after their write, with the edits it didn't
+    /// carry held aside until each is mounted again
+    /// (`App::restore_late_edits`). One whose re-read failed stays.
+    pub(super) archive_held:
+        std::collections::HashMap<std::path::PathBuf, std::sync::Arc<super::archive::ReadBack>>,
     /// Each mount's watch on its staging folder, by archive
     /// (`App::note_staging_edits`). A mount without one is checked for
     /// edits by statting every member it recorded.

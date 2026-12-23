@@ -18,8 +18,13 @@ use rustix::fs::{AtFlags, Mode, OFlags};
 /// far smaller.
 pub const MAX_READ_BACK: u64 = 256 << 20;
 
+/// What a held folder's name is followed by in the note beside it
+/// ([`HeldFolder::note`]).
+const NOTE: &str = ".note";
+
 /// A new folder under the state root, `0700` and checked from the held
-/// root down, held open; removed, with what is in it, when this drops.
+/// root down, held open; removed, with what is in it and the note beside it,
+/// when this drops.
 #[derive(Debug)]
 pub struct HeldFolder {
     fd: OwnedFd,
@@ -48,7 +53,20 @@ pub fn edit_folder() -> io::Result<HeldFolder> {
     Ok(HeldFolder { fd, path })
 }
 
+/// Where the note beside the held folder `path` is.
+pub fn note_beside(path: &Path) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(NOTE);
+    path.with_file_name(name)
+}
+
 impl HeldFolder {
+    /// Write `text` beside the folder, for the spyc that starts after this
+    /// one was killed, when nothing removes either.
+    pub fn note(&self, text: &str) -> io::Result<()> {
+        super::write(&note_beside(&self.path), text.as_bytes())
+    }
+
     /// The folder's path, as a program spyc starts names a file in it.
     pub fn path(&self) -> &Path {
         &self.path
@@ -106,6 +124,7 @@ impl HeldFolder {
 impl Drop for HeldFolder {
     fn drop(&mut self) {
         let _ = super::remove_tree(&self.path);
+        let _ = super::remove(&note_beside(&self.path));
     }
 }
 

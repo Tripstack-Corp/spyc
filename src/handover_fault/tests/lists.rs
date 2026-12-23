@@ -103,6 +103,12 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
          returns, not a `PtyHost`",
     ),
     (
+        "src/archive/read/print.rs",
+        "digest_more",
+        "update",
+        "`sum` is a SHA-256 taken on: `Digest::update`, not `App::update`",
+    ),
+    (
         "src/fs/disk_tree.rs",
         "walk",
         "run",
@@ -853,13 +859,38 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "a graveyard entry restored into a temporary directory and handed to the trash",
     ),
     (
-        "src/app/archive.rs",
+        "src/app/archive/kept.rs",
         "clean_all_staging",
         "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
     (
+        "src/app/archive/kept.rs",
+        "keep",
+        "an archive's unwritten changes moved out of its staging, which no handover reads",
+    ),
+    (
+        "src/app/archive/kept.rs",
+        "keep_left",
+        "an archive's unwritten changes moved out of its staging, which no handover reads",
+    ),
+    (
+        "src/app/archive/kept.rs",
+        "keep_left_saves",
+        "an editor's save its dead spyc never took back, which no handover reads",
+    ),
+    (
+        "src/app/archive/kept.rs",
+        "keep_save",
+        "an editor's save its dead spyc never took back, which no handover reads",
+    ),
+    (
+        "src/app/archive/kept.rs",
+        "settle_unwritten_notes",
+        "the list of an archive's unwritten changes, beside its staging, which no handover reads",
+    ),
+    (
         "src/app/archive.rs",
-        "sweep_orphan_staging",
+        "sweep_trees",
         "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
     (
@@ -898,14 +929,39 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
     (
-        "src/app/archive/writes.rs",
-        "restore_late_edits",
+        "src/app/archive/held.rs",
+        "move_file",
         "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
     (
-        "src/app/archive/writes.rs",
-        "move_file",
+        "src/app/archive/held.rs",
+        "delete_copies",
         "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/app/archive/held.rs",
+        "hold_edits",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/app/archive/held.rs",
+        "move_aside",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/app/archive/held.rs",
+        "keep_aside",
+        "an archive's unwritten changes moved out of its staging, which no handover reads",
+    ),
+    (
+        "src/app/archive/held.rs",
+        "not_carried",
+        "an archive's unwritten changes moved out of its staging, which no handover reads",
+    ),
+    (
+        "src/app/archive/kept.rs",
+        "list_beside",
+        "the list of an archive's unwritten changes, beside its staging, which no handover reads",
     ),
     (
         "src/app/archive_ops.rs",

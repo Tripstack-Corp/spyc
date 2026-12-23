@@ -226,6 +226,8 @@ fn build_tar_gz_with(path: &Path, count: usize) {
 mod canonical;
 mod columns;
 mod copying;
+mod kept;
+mod leaving;
 mod menu;
 mod mounting;
 mod navigation;
@@ -234,5 +236,7 @@ mod pane;
 mod pending;
 mod read_only;
 mod reading;
+mod replaced;
 mod shell;
 mod writing;
+mod written;

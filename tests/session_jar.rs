@@ -220,6 +220,10 @@ impl Jar {
     ) -> Self {
         let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
         let binary = spyc.with_file_name("spyc-jar");
+        // The jar passes none of its environment's knobs on to its program.
+        let spyc_pauses = (extra.iter())
+            .filter(|(k, _)| k.starts_with("SPYC_PAUSE"))
+            .map(|(k, v)| format!("--spyc-debug-knob={k}={}", v.display()));
         let mut process = Command::new(&binary)
             .args(["--wire", &spyc_jar::proto::VERSION.to_string()])
             .args(flags)
@@ -241,6 +245,7 @@ impl Jar {
             hold: None,
             exit_linger: None,
             argv: std::iter::once(spyc.display().to_string())
+                .chain(spyc_pauses)
                 .chain(args.iter().map(ToString::to_string))
                 .collect(),
         };
@@ -2724,5 +2729,9 @@ fn spycs_started_together_each_save_a_session_of_their_own() {
 mod late_reply;
 #[path = "session_jar/other_terminal.rs"]
 mod other_terminal;
+#[path = "session_jar/archives.rs"]
+mod archives;
+#[path = "session_jar/read_back.rs"]
+mod read_back;
 #[path = "session_jar/stalled.rs"]
 mod stalled;

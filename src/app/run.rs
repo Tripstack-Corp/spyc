@@ -659,6 +659,7 @@ impl App {
             Ending::ReaderPanicked => "the input reader panicked",
             Ending::TerminalLost => "the terminal closed",
         };
+        self.leave_unwritten_noted();
         for (_, host) in self.jar_hosts() {
             host.sever_jar();
         }
@@ -694,6 +695,7 @@ impl App {
         self.wire_at_startup();
         self.start_own_jar(terminal, foreground_exec);
         self.watch_continues();
+        self.say_kept_archives();
     }
 
     pub fn run(&mut self, terminal: &mut Tui) -> Result<()> {
