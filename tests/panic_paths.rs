@@ -259,7 +259,7 @@ fn pause_at_app_new(root: &Path) -> (PathBuf, String) {
     std::fs::create_dir_all(&dir).unwrap();
     let fifo = dir.join(APP_NEW);
     assert!(
-        std::process::Command::new("mkfifo")
+        std::process::Command::new(crate::fork_lock::tool("mkfifo"))
             .arg(&fifo)
             .fork_status()
             .unwrap()

@@ -939,7 +939,7 @@ fn processes_of(state: &Path, known: &[i32]) -> Vec<i32> {
             })
             .collect()
     } else {
-        let listed = std::process::Command::new("ps")
+        let listed = std::process::Command::new(crate::fork_lock::tool("ps"))
             .args(["-E", "-ww", "-o", "pid=,command="])
             .fork_output()
             .expect("ps lists every process");

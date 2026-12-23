@@ -2211,7 +2211,7 @@ fn answered_at(
 
 /// What `ps` shows as the command line of process `pid`.
 fn command_line(pid: u32) -> String {
-    let out = Command::new("ps")
+    let out = Command::new(crate::fork_lock::tool("ps"))
         .args(["-o", "command=", "-p", &pid.to_string()])
         .fork_output()
         .expect("ps");
@@ -2437,7 +2437,7 @@ fn running(pid: u32) -> bool {
 /// The CPU time process `pid` has used, as `ps` reports it on macOS
 /// (`M:SS.ss`) and Linux (`[DD-]HH:MM:SS`).
 fn cpu_seconds(pid: u32) -> f64 {
-    let out = Command::new("ps")
+    let out = Command::new(crate::fork_lock::tool("ps"))
         .args(["-o", "time=", "-p", &pid.to_string()])
         .fork_output()
         .expect("ps");

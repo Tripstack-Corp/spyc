@@ -152,7 +152,7 @@ fn job_of(shell: &Shell) -> String {
     let pid = shell.child.process_id().unwrap().to_string();
     let mut patience = patience::Patience::new("the shell to start spyc");
     loop {
-        let out = std::process::Command::new("pgrep")
+        let out = std::process::Command::new(crate::fork_lock::tool("pgrep"))
             .args(["-P", &pid])
             .fork_output()
             .unwrap();
@@ -166,7 +166,7 @@ fn job_of(shell: &Shell) -> String {
 }
 
 fn signal(pid: &str, sig: &str) {
-    let status = std::process::Command::new("kill")
+    let status = std::process::Command::new(crate::fork_lock::tool("kill"))
         .args([sig, pid])
         .fork_status()
         .unwrap();

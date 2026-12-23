@@ -95,7 +95,7 @@ fn ps_says(args: &[&str]) -> String {
     let Ok(to) = out.try_clone() else {
         return String::new();
     };
-    let ran = Command::new("ps")
+    let ran = Command::new(crate::fork_lock::tool("ps"))
         .args(args)
         .stdin(std::process::Stdio::null())
         .stdout(to)
@@ -275,7 +275,7 @@ pub fn lifeline() -> &'static Path {
             remove_gone_lifelines(&dir);
             let path = dir.join(format!("{LIFELINE_PREFIX}{}", std::process::id()));
             let _ = std::fs::remove_file(&path);
-            let made = Command::new("mkfifo")
+            let made = Command::new(crate::fork_lock::tool("mkfifo"))
                 .arg(&path)
                 .fork_status()
                 .is_ok_and(|s| s.success());

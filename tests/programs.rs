@@ -51,7 +51,9 @@ fn a_reader_a_test_closes_is_gone_while_other_tests_start_programs() {
             let stop = Arc::clone(&stop);
             std::thread::spawn(move || {
                 while !stop.load(Ordering::Relaxed) {
-                    Command::new("true").fork_status().unwrap();
+                    Command::new(crate::fork_lock::tool("true"))
+                        .fork_status()
+                        .unwrap();
                 }
             })
         })

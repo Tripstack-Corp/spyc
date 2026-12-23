@@ -11,6 +11,10 @@
 //! one its tests make, so no fork holds a program open for writing. Outside
 //! tests nothing is held.
 //!
+//! A start returns with its processes gone or running their program, except
+//! one by a bare name on macOS, so an integration test finds a program's full
+//! path with [`tool`] (#2561).
+//!
 //! The write side also covers a test's accept of a connection, so no process
 //! started meanwhile keeps the new end open ([`accept_unforked`], #2187).
 //!
@@ -148,6 +152,21 @@ pub fn write_program(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> io::
         std::fs::write(&path, contents)?;
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
     })
+}
+
+/// The full path of the program `name`, for a test to start: the first on
+/// `PATH`. Started by its bare name on macOS, std's `posix_spawnp` makes a
+/// process for each directory it tries. One that finds nothing there ends a
+/// moment after the start has returned, the lock let go, and until then keeps
+/// a copy of every descriptor (#2561). A name `PATH` doesn't have is given
+/// back as it is, for the start to refuse.
+#[cfg(test)]
+pub fn tool(name: &str) -> std::path::PathBuf {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .map(|dir| dir.join(name))
+        .find(|at| at.is_file())
+        .unwrap_or_else(|| name.into())
 }
 
 /// Close `held`, a descriptor a process forked meanwhile would keep open

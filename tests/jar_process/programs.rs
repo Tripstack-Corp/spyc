@@ -31,7 +31,7 @@ struct Started {
 /// process group's, and on Linux its session's, which holds a job it moved
 /// to a group of its own.
 fn left_by(leader: u32) -> Vec<u32> {
-    let out = Command::new("ps")
+    let out = Command::new(crate::fork_lock::tool("ps"))
         .args(["-A", "-o", "pid=,pgid="])
         .fork_output()
         .expect("ps");
@@ -224,7 +224,7 @@ fn a_cap_ends_no_group_its_shell_does_not_lead() {
 fn a_cap_signals_only_its_group_whatever_ps_prints() {
     use std::os::unix::process::CommandExt as _;
     let root = tempfile::tempdir().expect("tempdir");
-    let mut stranger = Command::new("cat")
+    let mut stranger = Command::new(crate::fork_lock::tool("cat"))
         .stdin(Stdio::piped())
         .process_group(0)
         .fork_spawn()
@@ -357,7 +357,7 @@ fn a_stand_in_takes_an_interrupt_its_sleep_outlives() {
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     let pid = jar.program.expect("the stand-in's pid");
     let state = || {
-        let out = Command::new("ps")
+        let out = Command::new(crate::fork_lock::tool("ps"))
             .args(["-o", "stat=", "-p", &pid.to_string()])
             .fork_output()
             .expect("ps");

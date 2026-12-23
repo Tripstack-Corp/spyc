@@ -572,7 +572,7 @@ impl Pauses {
 
     /// Make the FIFO a process stops at `name` for.
     fn make(&self, name: &str) {
-        let made = Command::new("mkfifo")
+        let made = Command::new(crate::fork_lock::tool("mkfifo"))
             .arg(self.dir.path().join(name))
             .fork_status()
             .unwrap();
@@ -667,7 +667,10 @@ fn the_exit_acknowledged_as_the_attach_client_ends_reaches_the_jar() {
     // From here the writer stops before its next write, and the
     // acknowledgement queues behind it.
     let held = pauses.dir.path().join("outbox-write");
-    let made = Command::new("mkfifo").arg(&held).fork_status().unwrap();
+    let made = Command::new(crate::fork_lock::tool("mkfifo"))
+        .arg(&held)
+        .fork_status()
+        .unwrap();
     assert!(made.success(), "mkfifo outbox-write");
     let mut program = std::fs::OpenOptions::new().write(true).open(&ends).unwrap();
     program.write_all(b"end\n").unwrap();

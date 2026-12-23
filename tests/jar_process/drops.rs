@@ -182,7 +182,7 @@ fn a_jar_ends_once_the_test_that_started_it_is_killed() {
 fn a_jar_whose_lifeline_nothing_holds_ends() {
     let marks = tempfile::tempdir().expect("tempdir");
     let fifo = marks.path().join("lifeline");
-    let made = Command::new("mkfifo")
+    let made = Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(&fifo)
         .fork_status()
         .expect("run mkfifo");
@@ -237,7 +237,7 @@ fn jars_started_at_once_each_hold_their_lifeline_and_end_once_it_goes() {
     const N: usize = 16;
     let marks = tempfile::tempdir().expect("tempdir");
     let fifo = marks.path().join("lifeline");
-    let made = Command::new("mkfifo")
+    let made = Command::new(crate::fork_lock::tool("mkfifo"))
         .arg(&fifo)
         .fork_status()
         .expect("run mkfifo");

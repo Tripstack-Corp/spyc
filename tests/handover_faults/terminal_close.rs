@@ -155,7 +155,7 @@ fn an_idle_spyc_whose_terminal_closes_leaves_every_jar_running() {
 /// The CPU time `pid` has used, as `ps` gives it.
 #[cfg(not(target_os = "linux"))]
 fn cpu_time(pid: i32) -> String {
-    let out = std::process::Command::new("ps")
+    let out = std::process::Command::new(crate::fork_lock::tool("ps"))
         .args(["-o", "time=", "-p", &pid.to_string()])
         .fork_output()
         .unwrap();
@@ -242,7 +242,7 @@ impl Spyc {
             || {
                 // By name: a shell that ran spyc in its own process has no
                 // spyc child, only spyc's own children.
-                let out = std::process::Command::new("pgrep")
+                let out = std::process::Command::new(crate::fork_lock::tool("pgrep"))
                     .args(["-x", "-P", &leader.to_string(), "spyc"])
                     .fork_output()
                     .unwrap();

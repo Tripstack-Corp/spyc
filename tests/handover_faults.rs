@@ -287,7 +287,7 @@ impl World {
         let dir = world.root.join("sp");
         std::fs::create_dir(&dir).unwrap();
         let fifo = dir.join(point);
-        let made = std::process::Command::new("mkfifo")
+        let made = std::process::Command::new(crate::fork_lock::tool("mkfifo"))
             .arg(&fifo)
             .fork_status()
             .unwrap();
@@ -316,7 +316,7 @@ impl World {
             .root
             .join("p")
             .join(self.pausing.expect("a pausing world"));
-        let made = std::process::Command::new("mkfifo")
+        let made = std::process::Command::new(crate::fork_lock::tool("mkfifo"))
             .arg(&fifo)
             .fork_status()
             .unwrap();
@@ -623,7 +623,7 @@ fn holding(tty: Option<&Path>) -> String {
             .map(|p| p.file_name().to_string_lossy().into_owned())
             .collect()
     } else {
-        std::process::Command::new("lsof")
+        std::process::Command::new(crate::fork_lock::tool("lsof"))
             .arg("-t")
             .arg(tty)
             .fork_output()

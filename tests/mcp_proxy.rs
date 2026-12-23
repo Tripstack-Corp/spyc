@@ -27,7 +27,7 @@ const SHARED_DAEMON: &[&str] = &["codex", "app-server", "--managed-daemon"];
 fn spawn_mcp(parent_args: &[&str], cwd: &Path, state_home: &Path) -> Command {
     let mut script = vec!["-c", "\"$0\" --mcp; :", env!("CARGO_BIN_EXE_spyc")];
     script.extend_from_slice(parent_args);
-    let mut command = Command::new("sh");
+    let mut command = Command::new(crate::fork_lock::tool("sh"));
     command
         .args(&script)
         .current_dir(cwd)
