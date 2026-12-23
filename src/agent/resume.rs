@@ -542,7 +542,7 @@ impl<'a> Line<'a> {
         let mut from = options.start;
         let flags = self.found.iter().map(|flag| flag.span.clone());
         let flags = flags.filter(|flag| options.contains(&flag.start));
-        for flag in flags.chain([options.end..options.end]) {
+        for flag in flags.chain(std::iter::once(options.end..options.end)) {
             moved.push_str(&self.cmd[from..flag.start]);
             self.edits.push((from..flag.start, String::new()));
             from = flag.end;

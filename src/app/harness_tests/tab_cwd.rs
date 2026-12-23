@@ -13,7 +13,8 @@ use std::time::Duration;
 fn wanderer_script() -> PathBuf {
     use std::hash::{Hash, Hasher};
     use std::os::unix::fs::PermissionsExt;
-    const TEXT: &str = "#!/bin/sh\n[ \"$1\" = --add-dir ] && shift\ncd \"$1\" && exec tail -f /dev/null\n";
+    const TEXT: &str =
+        "#!/bin/sh\n[ \"$1\" = --add-dir ] && shift\ncd \"$1\" && exec tail -f /dev/null\n";
     static SCRIPT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     SCRIPT
         .get_or_init(|| {

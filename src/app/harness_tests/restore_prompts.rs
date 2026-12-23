@@ -530,7 +530,9 @@ fn a_codex_tab_started_here_learns_its_home_though_its_codex_ended() {
         std::fs::create_dir_all(&home).unwrap();
         let home = home.canonicalize().unwrap();
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
-        let codex = script(dir.path(), "codex", "read line").display().to_string();
+        let codex = script(dir.path(), "codex", "read line")
+            .display()
+            .to_string();
         assert!(app.open_pane_tab_in_home(&codex, dir.path(), Some(&home)));
         land(&mut app);
         let program = tabs(&mut app).active().host.jar_facts().program();
