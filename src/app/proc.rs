@@ -243,7 +243,8 @@ impl Reader {
         // counts the probes' posts of the replies still owed, and `owed` is
         // the wait for those.
         let mut strings = reply_strings::ReplyStrings::default();
-        let mut last = std::time::Instant::now();
+        let began = std::time::Instant::now();
+        let mut last = began;
         let mut posted = 0;
         let mut owed = reply_strings::Wait::default();
         loop {
@@ -269,7 +270,7 @@ impl Reader {
                 continue;
             }
             let newly = reply_strings::newly_owed(&mut posted);
-            owed.settle(&mut strings, newly, std::time::Instant::now());
+            owed.settle(&mut strings, newly, began.elapsed());
             let wait = strings.hold_for().map_or(READER_POLL, |w| {
                 w.saturating_sub(last.elapsed()).min(READER_POLL)
             });

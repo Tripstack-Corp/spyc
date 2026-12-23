@@ -63,7 +63,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
@@ -183,13 +183,13 @@ pub fn newly_owed(seen: &mut u64) -> Option<Owed> {
 /// for [`LATE_WAIT`].
 #[derive(Debug, Default)]
 pub struct Wait {
-    until: Option<Instant>,
+    until: Option<Duration>,
 }
 
 impl Wait {
     /// Tell `strings` what is `newly` owed ([`newly_owed`]), or, once the
-    /// wait is over, that nothing is.
-    pub fn settle(&mut self, strings: &mut ReplyStrings, newly: Option<Owed>, now: Instant) {
+    /// wait is over, that nothing is. `now` counts from when the reader began.
+    pub fn settle(&mut self, strings: &mut ReplyStrings, newly: Option<Owed>, now: Duration) {
         if let Some(owed) = newly {
             strings.owe_replies(owed);
             self.until = Some(now + LATE_WAIT);
@@ -993,7 +993,7 @@ mod tests {
     #[test]
     fn the_wait_for_replies_ends() {
         let (mut wait, mut f) = (Wait::default(), ReplyStrings::default());
-        let mut heard = Instant::now();
+        let mut heard = Duration::ZERO;
         for _ in 0..2 {
             wait.settle(&mut f, Some(strings_due(1)), heard);
             assert_eq!(f.sift(esc(), false), Vec::<Event>::new());
