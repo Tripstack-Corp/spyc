@@ -60,8 +60,10 @@ mod worker_tests {
         });
         let mut worker = ParserWorker {
             stop: Arc::clone(&stop),
+            bell: super::super::Bell::default(),
             handle: Some(handle),
             rx_home_rx: home_rx,
+            waits: super::super::Waits::default(),
         };
         assert!(worker.stop_and_reclaim_rx().is_some());
         assert!(stop.load(Ordering::Acquire), "stop flag must be set");
@@ -87,8 +89,10 @@ mod worker_tests {
         });
         let worker = ParserWorker {
             stop: Arc::clone(&stop),
+            bell: super::super::Bell::default(),
             handle: Some(handle),
             rx_home_rx: home_rx,
+            waits: super::super::Waits::default(),
         };
         drop(worker);
         assert!(stop.load(Ordering::Acquire), "Drop must set the stop flag");
@@ -104,6 +108,7 @@ fn quiet(sync_timeout: std::time::Duration) -> super::WorkerOpts {
         replies: None,
         snapshots: None,
         program: None,
+        waits: super::Waits::default(),
     }
 }
 
@@ -936,6 +941,51 @@ mod kitty_answer_tests {
             !pane.kitty_answer_pending(),
             "the moot answer kept after the woken look"
         );
+    }
+
+    /// A program's tab moved to a task and back: the snapshots its second pane
+    /// takes count what the first and the task read, so each is stored at the
+    /// jar's offset of the last byte it reflects.
+    #[test]
+    fn a_pane_made_of_a_task_stores_its_snapshots_at_the_jars_offset() {
+        const READ: [&[u8]; 3] = [b"one", b"second", b"third"];
+        let (mut jar, host) = host_in_fake_jar_at(std::process::id(), 0);
+        let mut offset = 0;
+        let mut prints = |jar: &mut FakeJar, bytes: &[u8]| {
+            jar.send(&Msg::Output {
+                offset,
+                bytes: bytes.to_vec(),
+            });
+            offset += bytes.len() as u64;
+        };
+        let adopted = |host| {
+            let wake: PaneWake = std::sync::Arc::new(|| {});
+            Pane::adopt(host, <PaneEngine as Engine>::new(24, 80, 100), wake)
+        };
+        let mut first = adopted(host);
+        prints(&mut jar, READ[0]);
+        shown(&mut first, "one");
+        let mut task = first.take_host();
+        prints(&mut jar, READ[1]);
+        let mut read = Vec::new();
+        crate::patience::until("the task to read", Duration::from_millis(10), || {
+            task.drain(|bytes| read.extend_from_slice(bytes));
+            read == READ[1]
+        });
+        let mut second = adopted(task);
+        prints(&mut jar, READ[2]);
+        shown(&mut second, "third");
+        loop {
+            match jar.heard_for("the second pane's snapshot") {
+                Heard::Frame(Msg::StoreSnapshot(kept)) if kept.offset == 3 => {}
+                Heard::Frame(Msg::StoreSnapshot(kept)) => {
+                    assert_eq!(kept.offset, 14, "not where the jar is");
+                    break;
+                }
+                Heard::Frame(_) => {}
+                Heard::Closed => panic!("the connection closed before a snapshot"),
+            }
+        }
     }
 
     /// This process's group: one alive for as long as the test runs.

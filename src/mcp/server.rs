@@ -2,6 +2,7 @@
 //! proxy, and connection handling. Split out of mcp.rs verbatim.
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::io::{self, BufRead, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -14,15 +15,20 @@ use crate::mcp_cmd::{McpCommand, McpRequest};
 
 use super::framing::read_lsp_message;
 use super::protocol::{CWD_META, Caller, PANE_ID_META, dispatch, dispatch_for};
+#[cfg(test)]
 pub(super) use super::proxy::proxy_following;
+use super::proxy::{Start, proxy_from};
 use super::{
     PROXY_IO_TIMEOUT, mcp_log, root_marker_path_in, socket_path, socket_path_for, state_dir,
 };
 
 /// Project-scoped discovery: the running spycs whose root contains
 /// `caller_cwd`, read from their `mcp-<pid>.root` sidecars, nearest root
-/// first. Only the nearest root's pids become candidates; we never aggregate
-/// across levels, so a parent-dir spyc doesn't shadow a child-dir one.
+/// first. Only the nearest root with a live pid gives candidates; we never
+/// aggregate across levels, so a parent-dir spyc doesn't shadow a child-dir
+/// one, though that one refuses. A level whose every spyc has gone is passed
+/// over, its sockets and sidecars removed (#2066). For an agent with no pane,
+/// whose directory is what counts; a pane's proxy uses [`discover_spyc`].
 ///
 /// Why this shape: prior to this fix, discovery scanned every socket
 /// in `~/.local/state/spyc/` and returned the first connectable one,
@@ -32,32 +38,62 @@ use super::{
 /// the "claude launched outside the pane just works" ergonomic — as
 /// long as it's launched somewhere inside the spyc instance's tree.
 pub(super) fn discover_live_socket(caller_cwd: &Path) -> Option<UnixStream> {
-    let candidates = collect_project_pids(caller_cwd);
-    if candidates.is_empty() {
+    discover_spyc(caller_cwd, &|_| true)
+}
+
+/// [`discover_live_socket`], passing over each spyc whose socket `takes`
+/// refuses.
+pub(super) fn discover_spyc(
+    caller_cwd: &Path,
+    takes: &dyn Fn(&Path) -> bool,
+) -> Option<UnixStream> {
+    let dir = state_dir()?;
+    for level in project_levels_in(caller_cwd, &dir) {
         mcp_log(&format!(
-            "stdio: discover: no spyc rooted at {} or above",
+            "stdio: discover: {} project-scoped candidate(s) for {}",
+            level.len(),
             caller_cwd.display(),
         ));
-        return None;
+        match discover_among(&level, &dir, takes) {
+            Found::Spyc(stream) => return Some(stream),
+            Found::Busy => return None,
+            Found::Gone => {}
+        }
     }
     mcp_log(&format!(
-        "stdio: discover: {} project-scoped candidate(s) for {}",
-        candidates.len(),
+        "stdio: discover: no spyc rooted at {} or above",
         caller_cwd.display(),
     ));
-    for pid in candidates {
+    None
+}
+
+/// What [`discover_among`] found of the spycs rooted at one directory.
+enum Found {
+    Spyc(UnixStream),
+    /// None that answers, one of them live.
+    Busy,
+    /// None that runs, but for any passed over.
+    Gone,
+}
+
+/// Connect to one of `pids`, the spycs recorded at one directory, whose socket
+/// `takes` accepts, removing what each that has gone left in `state_dir`.
+fn discover_among(pids: &[u32], state_dir: &Path, takes: &dyn Fn(&Path) -> bool) -> Found {
+    let mut found = Found::Gone;
+    for &pid in pids {
         let Some(sock) = socket_path_for(pid) else {
             continue;
         };
         mcp_log(&format!("stdio: discover trying {}", sock.display()));
         match super::reach(&sock) {
+            Ok(_) if !takes(&sock) => {}
             Ok(stream) => {
                 mcp_log(&format!(
                     "stdio: discovered live socket {} (pid {})",
                     sock.display(),
                     pid,
                 ));
-                return Some(stream);
+                return Found::Spyc(stream);
             }
             Err(e) => {
                 // SPYC-TRAP(mcp-socket-gone-on-evidence): a refused connect
@@ -66,6 +102,9 @@ pub(super) fn discover_live_socket(caller_cwd: &Path) -> Option<UnixStream> {
                 let gone = !crate::sysinfo::pid_alive(pid);
                 if gone {
                     let _ = crate::state::private::remove(&sock);
+                    let _ = crate::state::private::remove(&root_marker_path_in(state_dir, pid));
+                } else {
+                    found = Found::Busy;
                 }
                 mcp_log(&format!(
                     "stdio: discover skip {}: {} (its spyc gone={gone})",
@@ -75,31 +114,25 @@ pub(super) fn discover_live_socket(caller_cwd: &Path) -> Option<UnixStream> {
             }
         }
     }
-    None
+    found
 }
 
-/// The pids of the running spycs rooted nearest above `start`, or none.
-pub(super) fn collect_project_pids(start: &Path) -> Vec<u32> {
-    let Some(dir) = state_dir() else {
-        return Vec::new();
-    };
-    collect_project_pids_in(start, &dir)
-}
-
-/// As [`collect_project_pids`], with the state dir injected for tests.
+/// The pids of the spycs recorded in `state_dir` as rooted at `start` or
+/// above, a list for each directory, nearest first.
 ///
 /// Only the sidecars count. They live in the owner-private state dir, so
 /// nothing a repository ships can name a spyc: a marker planted in a cloned
 /// tree, the attack an in-tree marker invited, is never read. Roots and `start`
 /// compare canonically, so a symlinked path finds the same spyc. A sidecar
-/// lists one root per line, one per open project (#99), and the nearest root
-/// wins across every line of every sidecar.
-pub(super) fn collect_project_pids_in(start: &Path, state_dir: &Path) -> Vec<u32> {
+/// lists one root per line, one per open project (#99), and the levels are
+/// ranked across every line of every sidecar.
+pub(super) fn project_levels_in(start: &Path, state_dir: &Path) -> Vec<Vec<u32>> {
     let start = std::fs::canonicalize(start).unwrap_or_else(|_| start.to_path_buf());
     let Ok(entries) = crate::state::private::list(state_dir) else {
         return Vec::new();
     };
-    let mut rooted: Vec<(PathBuf, u32)> = Vec::new();
+    // By a root's depth, which names it: each is `start` or above it.
+    let mut rooted: BTreeMap<usize, Vec<u32>> = BTreeMap::new();
     for entry in entries {
         let Some(pid) = entry
             .name
@@ -117,18 +150,12 @@ pub(super) fn collect_project_pids_in(start: &Path, state_dir: &Path) -> Vec<u32
             let root = Path::new(line);
             let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
             if start.starts_with(&root) {
-                rooted.push((root, pid));
+                let depth = root.components().count();
+                rooted.entry(depth).or_default().push(pid);
             }
         }
     }
-    let Some(nearest) = rooted.iter().map(|(r, _)| r.components().count()).max() else {
-        return Vec::new();
-    };
-    rooted
-        .into_iter()
-        .filter(|(r, _)| r.components().count() == nearest)
-        .map(|(_, pid)| pid)
-        .collect()
+    rooted.into_values().rev().collect()
 }
 
 /// Record `roots` as this process's in its sidecar, one per line and one per
@@ -223,25 +250,27 @@ pub(super) fn run_direct(context_path: PathBuf) -> anyhow::Result<()> {
         if msg.is_empty() {
             continue;
         }
-        mcp_log(&format!("direct: recv ({} bytes)", msg.len()));
-
-        // Dispatch writes Content-Length framed output. We need to
-        // capture it and re-emit as JSONL.
-        let mut buf = Vec::new();
-        dispatch(&mut buf, msg, &context_path, None)?;
-
-        // Extract the JSON body from Content-Length framing.
-        let framed = String::from_utf8_lossy(&buf);
-        if let Some(pos) = framed.find("\r\n\r\n") {
-            let json_body = &framed[pos + 4..];
-            if !json_body.is_empty() {
-                mcp_log(&format!("direct: send ({} bytes)", json_body.len()));
-                writeln!(writer, "{json_body}")?;
-                writer.flush()?;
-            }
+        if let Some(answer) = answer_in_place(msg, &context_path)? {
+            writeln!(writer, "{answer}")?;
+            writer.flush()?;
         }
     }
     Ok(())
+}
+
+/// The read-only answer to `msg` from the context file at `context_path`, with
+/// no spyc; `None` for a message that gets none.
+pub(super) fn answer_in_place(msg: &str, context_path: &Path) -> io::Result<Option<String>> {
+    mcp_log(&format!("direct: recv ({} bytes)", msg.len()));
+    // Dispatch writes Content-Length framed output, and an agent reads lines.
+    let mut buf = Vec::new();
+    dispatch(&mut buf, msg, context_path, None)?;
+    let framed = String::from_utf8_lossy(&buf);
+    let body = framed.split_once("\r\n\r\n").map(|(_, body)| body);
+    Ok(body.filter(|b| !b.is_empty()).map(|body| {
+        mcp_log(&format!("direct: send ({} bytes)", body.len()));
+        body.to_owned()
+    }))
 }
 
 /// Serve an agent spyc didn't launch: a well-formed server with nothing in it,
@@ -320,18 +349,19 @@ pub(super) fn annotate_initialize<'a>(
     Cow::Owned(request.to_string())
 }
 
-/// Proxy stdin/stdout ↔ Unix socket, naming `pane_id` and `cwd` in the
-/// `initialize` it forwards. Messages use Content-Length framing on both sides.
+/// Proxy stdin/stdout ↔ the Unix socket `start` gives, naming `pane_id` and
+/// `cwd` in the `initialize` it forwards. Messages use Content-Length framing
+/// on the socket's side.
 pub(super) fn run_proxy(
-    stream: UnixStream,
+    start: Start<'_>,
     pane_id: Option<&str>,
     cwd: Option<&Path>,
     jar: Option<&Path>,
 ) -> anyhow::Result<()> {
-    proxy_following(
+    proxy_from(
         io::BufReader::new(io::stdin()),
         io::stdout().lock(),
-        stream,
+        start,
         (pane_id, cwd, jar),
         PROXY_IO_TIMEOUT,
     )
@@ -558,7 +588,8 @@ fn serve_connection(
         }
         dispatch_for(writer, &msg, ctx_path, Some(cmd_tx), caller)?;
         if caller.refused() {
-            // Its pane left as the loop bound its `initialize`.
+            // Its pane left as the loop bound its `initialize`, or as this
+            // message was read.
             break;
         }
     }

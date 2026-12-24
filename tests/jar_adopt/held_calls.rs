@@ -6,12 +6,12 @@
 use super::*;
 
 /// The agent's `initialize` and its notice that it is done.
-const INIT: &str = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}";
-const INITIALIZED: &str = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}";
+pub const INIT: &str = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}";
+pub const INITIALIZED: &str = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}";
 
 /// A spyc with one jarred agent tab, its wiring question answered, its tab's
 /// jar, and the environment its agent sees.
-fn spyc_with_an_agent() -> (
+pub fn spyc_with_an_agent() -> (
     tempfile::NamedTempFile,
     Dirs,
     Leftovers,
@@ -52,7 +52,7 @@ fn spyc_with_an_agent() -> (
     (probe, dirs, left, first, tab_socket, agent_env)
 }
 
-fn signal(pid: i32, sig: rustix::process::Signal) {
+pub fn signal(pid: i32, sig: rustix::process::Signal) {
     let pid = rustix::process::Pid::from_raw(pid).unwrap();
     rustix::process::kill_process(pid, sig).unwrap();
 }
@@ -73,7 +73,7 @@ fn stop(pid: i32) {
 }
 
 /// `get_spyc_context` as request `id`: its reply, which must answer `id`.
-fn asked(proxy: &mut Proxy, id: u32) -> serde_json::Value {
+pub fn asked(proxy: &mut Proxy, id: u32) -> serde_json::Value {
     proxy.send(&format!(
         "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"tools/call\",\"params\":{{\"name\":\"get_spyc_context\",\"arguments\":{{}}}}}}"
     ));
@@ -87,7 +87,7 @@ fn asked(proxy: &mut Proxy, id: u32) -> serde_json::Value {
     reply
 }
 
-fn context_of(reply: &serde_json::Value) -> Option<serde_json::Value> {
+pub fn context_of(reply: &serde_json::Value) -> Option<serde_json::Value> {
     reply["result"]["content"][0]["text"]
         .as_str()
         .and_then(|t| serde_json::from_str(t).ok())
@@ -95,7 +95,7 @@ fn context_of(reply: &serde_json::Value) -> Option<serde_json::Value> {
 
 /// `:detach tab 1` in `first`: the pid of the session's spyc, once it owns
 /// the tab's jar.
-fn detach_tab(first: &Spyc, dirs: &Dirs, tab_socket: &Path, left: &mut Leftovers) -> i64 {
+pub fn detach_tab(first: &Spyc, dirs: &Dirs, tab_socket: &Path, left: &mut Leftovers) -> i64 {
     first.type_keys(b":detach tab 1\r");
     let mut session = None;
     first.eventually("a session jar", || {
@@ -117,6 +117,25 @@ fn detach_tab(first: &Spyc, dirs: &Dirs, tab_socket: &Path, left: &mut Leftovers
         described(tab_socket, "owner_pid").as_deref() == Some(moved.as_str())
     });
     moved.parse().unwrap()
+}
+
+/// `spyc -r`, once it has the tab's jar at `socket` back.
+pub fn take_back(dirs: &Dirs, socket: &Path, left: &mut Leftovers) -> Spyc {
+    let next = Spyc::start(dirs, &["-r"]);
+    left.0.push(next.pid());
+    eventually("the restore picker", || next.shows("Enter restore"));
+    // Enter restores the newest session. A startup probe still waiting on its
+    // answer may take a key typed meanwhile, so Enter goes again every 40th
+    // look until the new spyc owns the jar.
+    let mut looks = 0_u32;
+    eventually("the new spyc owns the jar", || {
+        if looks.is_multiple_of(40) {
+            next.type_keys(b"\r");
+        }
+        looks += 1;
+        described(socket, "owner_pid") == Some(next.pid().to_string())
+    });
+    next
 }
 
 /// #2076: a call held past the proxy's 20 s wait by a stopped spyc
@@ -238,20 +257,7 @@ fn a_null_id_answer_a_killed_spyc_owed_is_not_owed_by_the_spyc_that_takes_its_ja
         "premise: the proxy gave up on the held line: {held}"
     );
     first.crash();
-    let second = Spyc::start(&dirs, &["-r"]);
-    left.0.push(second.pid());
-    eventually("the restore picker", || second.shows("Enter restore"));
-    // Enter restores the newest session. A startup probe still waiting on its
-    // answer may take a key typed meanwhile, so Enter goes again every 40th
-    // look until the new spyc owns the jar.
-    let mut looks = 0_u32;
-    eventually("the new spyc owns the jar", || {
-        if looks.is_multiple_of(40) {
-            second.type_keys(b"\r");
-        }
-        looks += 1;
-        described(&socket, "owner_pid") == Some(second.pid().to_string())
-    });
+    let second = take_back(&dirs, &socket, &mut left);
     assert_ne!(first_pid, second.pid());
 
     proxy.send("another line that is not JSON");

@@ -17,6 +17,7 @@ use super::subshell_banner;
 use super::{Message, Wake};
 
 mod endings;
+mod typed;
 
 use endings::ReaderPanicked;
 pub(super) use endings::{Ending, ending, lost_on_write, reader_error};
@@ -215,16 +216,8 @@ impl Reader {
             if self.park.load(Acquire) {
                 // Reached only at loop top, i.e. AFTER any poll/read
                 // returned: we hold no crossterm lock and issue no tty read.
-                // Drain buffered events to empty (dropped), what is held
-                // with them, so none is stranded across the child's tty
-                // ownership, then ack and park. Spurious unparks are safe —
-                // the loop top re-checks `park`.
-                strings.forget_held();
-                while matches!(event::poll(Duration::ZERO), Ok(true)) {
-                    if event::read().is_err() {
-                        break;
-                    }
-                }
+                // Spurious unparks are safe — the loop top re-checks `park`.
+                self.drain_to_park(&mut strings);
                 self.acked.store(true, Release);
                 std::thread::park();
                 continue;
@@ -313,6 +306,7 @@ impl ForegroundExec {
         use std::sync::atomic::Ordering::{Acquire, Release};
         self.acked.store(false, Release);
         self.park.store(true, Release);
+        crate::pause::at_once_made("input.parks");
         let deadline = std::time::Instant::now() + Duration::from_millis(200);
         while !self.acked.load(Acquire) {
             if self.reader_done.load(Acquire) {
@@ -335,8 +329,10 @@ impl ForegroundExec {
         self.reader.unpark();
     }
 
-    /// Run `f` with the reader parked, so only `f` reads the tty.
+    /// Run `f` with the reader parked, so only `f` reads the tty. What was
+    /// typed before goes to the loop.
     fn with_reader_parked<R>(&self, f: impl FnOnce() -> R) -> R {
+        let _kept = typed::Kept::new();
         self.park_and_wait();
         let r = f();
         self.unpark_reader();
@@ -352,6 +348,7 @@ impl ForegroundExec {
         subshell: bool,
         place: ChildPlace,
     ) -> Result<()> {
+        crate::pause::at_once_made("foreground.parks");
         self.park_and_wait();
         let cmd = foreground_command(program, args, subshell, place);
         let r = run_child_in_foreground(terminal, cmd, pause_after, subshell);
@@ -608,21 +605,22 @@ fn run_child_in_foreground(
 /// The kernel tells spyc of its own child's stops alone. Once the child has
 /// stopped, a program it runs may still stop itself a moment later, its screen
 /// put away first, as GNU `less` does behind `git` or a pipeline (#2173): so
-/// from then on spyc looks at the group too, often at first.
+/// for a while spyc looks at the group too, then waits on the child alone
+/// again (#2609): a terminal's stop reaches the whole group, the child in it.
 #[cfg(unix)]
 fn wait_continuing_terminal_stops(pid: rustix::process::Pid) {
     use rustix::process::{Signal, WaitOptions};
-    /// How often spyc looks, once the child has stopped, whether it ended.
+    /// How often spyc looks once the child has stopped.
     const LOOK: Duration = Duration::from_millis(50);
-    /// How many looks also look at the group each time; after them, one in as
-    /// many does.
+    /// How many looks also look at the group each time. The last ends them all
+    /// if nothing is stopped; else one in as many looks again.
     const OFTEN: u32 = 100;
     let from_terminal = [Signal::TSTP, Signal::TTIN, Signal::TTOU].map(Signal::as_raw);
     let run_on = || {
         give_terminal_to(pid);
         let _ = rustix::process::kill_process_group(pid, Signal::CONT);
     };
-    // How many looks since the child last stopped; none before it has.
+    // How many looks since the child last stopped; none in a wait on it alone.
     let mut looks: Option<u32> = None;
     loop {
         let mut how = WaitOptions::UNTRACED;
@@ -646,6 +644,8 @@ fn wait_continuing_terminal_stops(pid: rustix::process::Pid) {
                     && crate::proc_group::any_stopped(pid.as_raw_nonzero().get().unsigned_abs())
                 {
                     run_on();
+                } else if n.is_multiple_of(OFTEN) {
+                    looks = None;
                 }
             }
             Err(rustix::io::Errno::INTR) => {}
@@ -778,7 +778,12 @@ impl super::App {
             jar.follow_terminal();
         }
         let cli = self.view.cli_color;
-        match foreground_exec.with_reader_parked(|| crate::terminal::reattach(terminal, cli)) {
+        let set_up = foreground_exec.with_reader_parked(|| {
+            let (picker, colour, typed) = crate::terminal::reattach(terminal, cli)?;
+            self.take_typed(typed);
+            anyhow::Ok((picker, colour))
+        });
+        match set_up {
             Ok((picker, colour)) => {
                 self.set_picker(picker);
                 let config = self.state.active_project().config.layout.color_depth;

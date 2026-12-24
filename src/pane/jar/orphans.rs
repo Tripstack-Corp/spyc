@@ -1,7 +1,8 @@
 //! Jars no spyc owns (S2c): live jars whose owner went without a successor,
 //! whose token this spyc keeps, each as it describes itself (R31) and by
 //! what it holds (R18). A jar a running spyc is still starting has no owner
-//! yet either, and is left to that spyc (#1781, `start_mark`). One a
+//! yet either, and is left to that spyc (#1781, `start_mark`). One whose start
+//! failed was told to end, and is offered to nobody (#2050). One a
 //! running spyc's saved session lists is that spyc's (#1793), unless that
 //! spyc, asked (`spyc/holds`), answers that it doesn't hold it (#2037).
 //! Kept, it is found held by that spyc ([`Orphan::held_by`]), to be shown
@@ -200,8 +201,9 @@ fn answer_for(asked: Option<&Asked>, socket: &Path) -> Option<bool> {
     a.answer.as_ref().ok()?.get(at).copied()
 }
 
-/// The jar at `socket`, when it runs, has no owner, its token is here, and
-/// no running spyc's mark says it is starting it. The jar is asked before
+/// The jar at `socket`, when it runs, has no owner, its token is here, no
+/// mark says a failed start told it to end, and no running spyc's says it is
+/// starting it. The jar is asked before
 /// its mark is read, for [`find`]'s order.
 fn orphan(place: &Place, socket: PathBuf) -> Option<Orphan> {
     if socket_state(&socket) != SocketState::Live {
@@ -216,6 +218,13 @@ fn orphan(place: &Place, socket: PathBuf) -> Option<Orphan> {
             .map_or_else(String::new, |(_, v)| v.clone())
     };
     if !unowned(&fields) {
+        return None;
+    }
+    if super::start_mark::told_to_end(Some(place), &socket) {
+        crate::spyc_debug!(
+            "orphans: {} was told to end by a start that failed",
+            socket.display()
+        );
         return None;
     }
     if let Some(pid) = super::start_mark::starter_running(place, &socket) {

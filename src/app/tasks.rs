@@ -405,6 +405,14 @@ impl App {
             self.state.flash_error("no background tasks");
             return;
         };
+        // Its start lands on the task, so it moves once that has (#2595).
+        let tasks = &self.runtime.background_tasks.tasks;
+        if (tasks.iter()).any(|t| t.id == id && t.jar_start.is_some()) {
+            self.state.flash_error(format!(
+                "task #{id} is still starting; :task-to-pane once it runs"
+            ));
+            return;
+        }
         let Some(mut task) = self.runtime.background_tasks.take(id) else {
             self.state.flash_error(format!("no task #{id}"));
             return;
@@ -539,6 +547,12 @@ impl App {
             self.state.flash_error("no pane to demote");
             return;
         };
+        // Its start lands on the tab, so it moves once that has (#2595).
+        if tabs.active().starting() {
+            self.state
+                .flash_error("this tab is still starting; :pane-to-task once it runs");
+            return;
+        }
         let Some(entry) = tabs.take_active() else {
             self.state.flash_error("no pane to demote");
             return;
@@ -566,6 +580,13 @@ impl App {
             }
             return;
         }
+        // The buffer starts empty but for this: a program asks for marked
+        // pastes once, and a tab made of the task starts from its buffer.
+        let buffer = if pane.bracketed_paste_enabled() {
+            crate::pane::paste::mode(true).to_vec()
+        } else {
+            Vec::new()
+        };
         // Stop the parser worker and reclaim the byte receiver so
         // the background task's drain still sees raw bytes.
         let host = pane.take_host();
@@ -596,7 +617,7 @@ impl App {
             title: label.clone(),
             cmd_display: info.command,
             host,
-            buffer: Vec::new(),
+            buffer,
             status: TaskStatus::Running,
             started: info.spawn_at,
             finished_at: None,

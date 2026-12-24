@@ -7,7 +7,7 @@ use super::super::App;
 use super::{HANDED_OVER_BY, HANDED_OVER_SESSION};
 
 /// The binary spyc runs from, as it was when spyc started: an install puts a
-/// new file at the path, with another inode or a later modification time.
+/// new file at the path, with another inode or another modification time.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BinaryStamp {
     pub(super) path: std::path::PathBuf,
@@ -27,7 +27,29 @@ impl BinaryStamp {
         })
     }
 
-    /// The binary spyc runs from, now.
+    /// The file this process runs, at the path it was started by.
+    ///
+    /// Linux gives that file whatever is at the path since. Elsewhere it is
+    /// the one at the path at the first call, which `run` makes first of all,
+    /// so an install as spyc starts isn't taken for its own (#2615). Not told
+    /// by when the file changed against when the process started: an upgrade
+    /// in place keeps the process, and would be offered itself for ever.
+    pub fn running() -> Option<Self> {
+        static RUNNING: std::sync::OnceLock<Option<BinaryStamp>> = std::sync::OnceLock::new();
+        RUNNING
+            .get_or_init(|| {
+                let at = Self::installed();
+                let path = crate::paths::installed_spyc().ok()?;
+                cfg!(target_os = "linux")
+                    .then(|| Self::of(std::path::Path::new("/proc/self/exe")))
+                    .flatten()
+                    .map(|own| Self { path, ..own })
+                    .or(at)
+            })
+            .clone()
+    }
+
+    /// The binary at the path spyc runs from, now.
     pub fn installed() -> Option<Self> {
         crate::paths::installed_spyc()
             .ok()
@@ -112,7 +134,7 @@ impl App {
     /// since: it answers `spyc/behind` itself, so a loop that waits on a
     /// foreground child still answers it (#1991, B5).
     pub(in crate::app) fn note_started_from(&mut self) {
-        let started = BinaryStamp::installed();
+        let started = BinaryStamp::running();
         let published = started.clone();
         let runs_from = started.as_ref().map(|s| s.path.clone());
         crate::mcp::publish_behind(runs_from, move || newer_than(published.as_ref()).0);

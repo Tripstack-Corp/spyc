@@ -115,7 +115,7 @@ fn all_but_its_first(pid: i32, _: &Path) -> Vec<i32> {
 
 /// The thread of `pid` that stands at a pause point, its read of `fifo`
 /// under way: the call's first argument is the descriptor.
-fn the_one_at(pid: i32, fifo: &Path) -> Vec<i32> {
+pub fn the_one_at(pid: i32, fifo: &Path) -> Vec<i32> {
     let reads = |tid: i32| {
         let call = std::fs::read_to_string(format!("/proc/{pid}/task/{tid}/syscall")).ok()?;
         let fd = call.split_whitespace().nth(1)?.strip_prefix("0x")?;

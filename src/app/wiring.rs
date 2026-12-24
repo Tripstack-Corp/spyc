@@ -530,6 +530,25 @@ mod tests {
         });
     }
 
+    /// An entry a 3.0.0 spyc wrote is brought up to date with no new question
+    /// (#2611).
+    #[test]
+    fn the_startup_pass_gives_an_older_codex_entry_the_jars_name() {
+        with_app(|app, root| {
+            wiring_consent::set(AgentKind::Codex, Some(true));
+            let config = root.join("home/.codex/config.toml");
+            std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+            let older = "[mcp_servers.spyc]\ncommand = \"spyc\"\nargs = [\"--mcp\"]\n\
+                         env_vars = [\"SPYC_MCP_SOCK\", \"SPYC_PANE_ID\"]\n";
+            std::fs::write(&config, older).unwrap();
+            startup_pass(&[AgentKind::Codex], &env(root));
+            let now = std::fs::read_to_string(&config).unwrap();
+            assert!(now.contains("SPYC_JAR_SOCKET"), "{now}");
+            app.offer_wiring(AgentKind::Codex);
+            assert_eq!(asking_for(app), None);
+        });
+    }
+
     /// A codex tab whose `CODEX_HOME` isn't spyc's reads its hooks from that home,
     /// so a wired codex gets them there too.
     #[test]

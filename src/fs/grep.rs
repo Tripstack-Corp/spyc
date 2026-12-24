@@ -42,9 +42,9 @@ const STREAM_BATCH: usize = 64;
 
 /// One match. `path` is repo-relative for display; `line` and
 /// `col` are 1-indexed (matches the path:line:col convention).
-/// `text` is the matching line with trailing newline stripped, as
-/// `sanitize_line` previews it; `cut` says it ran past
-/// `MAX_LINE_DISPLAY` and `text` stops there, at its `…`.
+/// `text` is the matching line with trailing newline stripped, as the
+/// search's [`Lines`] has it; `cut` says it ran past `MAX_LINE_DISPLAY`
+/// and `text` stops there, at its `…`.
 #[derive(Debug, Clone)]
 pub struct GrepMatch {
     pub path: PathBuf,
@@ -52,6 +52,26 @@ pub struct GrepMatch {
     pub col: u64,
     pub text: String,
     pub cut: bool,
+}
+
+/// What a match's `text` is of its line, by who reads it.
+#[derive(Debug, Clone, Copy)]
+pub enum Lines {
+    /// For a screen: its tabs widened and its control characters drawn
+    /// ([`sanitize_line`]).
+    Drawn,
+    /// For an agent: as the file has it, tabs included (#2003). Whoever
+    /// answers with it escapes its control characters (`mcp::answer`).
+    AsFiled,
+}
+
+impl Lines {
+    fn text(self, line: &[u8]) -> String {
+        match self {
+            Self::Drawn => sanitize_line(line),
+            Self::AsFiled => line_as_filed(line),
+        }
+    }
 }
 
 impl GrepMatch {
@@ -73,6 +93,7 @@ impl GrepMatch {
 pub fn search_streaming(
     root: &Path,
     pattern: &str,
+    lines: Lines,
     tx: WakingSender<Vec<GrepMatch>>,
 ) -> Result<(), String> {
     let matcher = RegexMatcherBuilder::new()
@@ -82,7 +103,7 @@ pub fn search_streaming(
 
     let mut count = 0usize;
 
-    if !search_one(root, root, &matcher, &tx, &mut count) {
+    if !search_one(root, root, &matcher, lines, &tx, &mut count) {
         return Ok(());
     }
 
@@ -91,7 +112,7 @@ pub fn search_streaming(
     // pass-2 nested-clone scan should run. Mirrors finder.rs.
     if root.join(".git").exists() {
         for extra in crate::fs::finder::find_nested_git_repos(root) {
-            if !search_one(&extra, root, &matcher, &tx, &mut count) {
+            if !search_one(&extra, root, &matcher, lines, &tx, &mut count) {
                 return Ok(());
             }
         }
@@ -106,6 +127,7 @@ fn search_one(
     walk_root: &Path,
     display_root: &Path,
     matcher: &grep_regex::RegexMatcher,
+    lines: Lines,
     tx: &WakingSender<Vec<GrepMatch>>,
     count: &mut usize,
 ) -> bool {
@@ -134,6 +156,7 @@ fn search_one(
         let mut sink = BatchSink {
             path: &rel,
             matcher,
+            lines,
             batch: &mut batch,
             tx,
             count,
@@ -166,6 +189,7 @@ fn search_one(
 struct BatchSink<'a> {
     path: &'a Path,
     matcher: &'a grep_regex::RegexMatcher,
+    lines: Lines,
     batch: &'a mut Vec<GrepMatch>,
     tx: &'a WakingSender<Vec<GrepMatch>>,
     count: &'a mut usize,
@@ -192,9 +216,9 @@ impl Sink for BatchSink<'_> {
             Ok(Some(m)) => m.start() as u64 + 1,
             _ => 1,
         };
-        let text = sanitize_line(bytes);
-        // `sanitize_line` writes at most `MAX_LINE_DISPLAY` chars, and one
-        // more, its `…`, only when it cut the line.
+        let text = self.lines.text(bytes);
+        // At most `MAX_LINE_DISPLAY` chars, and one more, its `…`, only when
+        // the line was cut.
         let cut = text.chars().count() > MAX_LINE_DISPLAY;
 
         self.batch.push(GrepMatch {
@@ -252,12 +276,7 @@ const MAX_LINE_DISPLAY: usize = 400;
 /// tab-separated content like TSV postcode tables), and truncates
 /// absurdly long lines with an ellipsis.
 fn sanitize_line(bytes: &[u8]) -> String {
-    // Strip any trailing CR/LF (handles \n, \r, \r\n alike).
-    let mut end = bytes.len();
-    while end > 0 && matches!(bytes[end - 1], b'\n' | b'\r') {
-        end -= 1;
-    }
-    let trimmed = &bytes[..end];
+    let trimmed = without_line_end(bytes);
     let mut out = String::with_capacity(trimmed.len().min(MAX_LINE_DISPLAY));
     let mut written = 0usize;
     for ch in String::from_utf8_lossy(trimmed).chars() {
@@ -293,19 +312,43 @@ fn sanitize_line(bytes: &[u8]) -> String {
     out
 }
 
+/// `bytes` without any trailing CR/LF (`\n`, `\r`, `\r\n` alike).
+fn without_line_end(bytes: &[u8]) -> &[u8] {
+    let end = bytes
+        .iter()
+        .rposition(|b| !matches!(b, b'\n' | b'\r'))
+        .map_or(0, |last| last + 1);
+    &bytes[..end]
+}
+
+/// A matched line as the file has it, its trailing CR/LF dropped, cut at
+/// `MAX_LINE_DISPLAY` characters and an `…`.
+fn line_as_filed(bytes: &[u8]) -> String {
+    let line = String::from_utf8_lossy(without_line_end(bytes));
+    match line.char_indices().nth(MAX_LINE_DISPLAY) {
+        Some((cut, _)) => format!("{}…", &line[..cut]),
+        None => line.into_owned(),
+    }
+}
+
 /// Synchronous search across `root`. Same gitignore-aware walk +
 /// binary-skipping searcher as `search_streaming`, but collects all
 /// matches into a vec (capped at `limit`) and returns them. Used by
-/// the MCP `search_content` tool which has a single-shot
+/// the MCP `search_content` tool and Lua's, which have a single-shot
 /// request/response shape.
-pub fn search_to_vec(root: &Path, pattern: &str, limit: usize) -> Result<Vec<GrepMatch>, String> {
+pub fn search_to_vec(
+    root: &Path,
+    pattern: &str,
+    lines: Lines,
+    limit: usize,
+) -> Result<Vec<GrepMatch>, String> {
     let (tx, rx) = std::sync::mpsc::channel();
     let r = root.to_path_buf();
     let p = pattern.to_string();
     // Synchronous collector — no event loop to wake (rx is drained right
     // here), so a no-op wake.
     let tx = WakingSender::new(tx, Arc::new(|| {}));
-    let handle = std::thread::spawn(move || search_streaming(&r, &p, tx));
+    let handle = std::thread::spawn(move || search_streaming(&r, &p, lines, tx));
     let mut out = Vec::new();
     while let Ok(batch) = rx.recv() {
         for m in batch {
@@ -337,7 +380,8 @@ pub fn search_to_vec(root: &Path, pattern: &str, limit: usize) -> Result<Vec<Gre
 /// Synchronous search across an explicit list of files (no walker,
 /// no gitignore -- the caller already chose the set). Used by the
 /// MCP `search_picks` and `search_inventory` tools which run grep
-/// over a known finite set of paths instead of a tree.
+/// over a known finite set of paths instead of a tree, so its lines are
+/// as the files have them.
 pub fn search_files(
     files: &[PathBuf],
     pattern: &str,
@@ -365,7 +409,7 @@ pub fn search_files(
             .unwrap_or(path)
             .to_path_buf();
         // Drain matches via a one-shot channel to reuse BatchSink's
-        // formatting (column lookup, sanitize_line). Bounded buffer
+        // formatting (column lookup, the line's text). Bounded buffer
         // keeps memory predictable per-file.
         let (tx, rx) = std::sync::mpsc::channel();
         let tx = WakingSender::new(tx, Arc::new(|| {}));
@@ -374,6 +418,7 @@ pub fn search_files(
         let mut sink = BatchSink {
             path: &rel,
             matcher: &matcher,
+            lines: Lines::AsFiled,
             batch: &mut batch,
             tx: &tx,
             count: &mut count,
@@ -409,7 +454,7 @@ fn search(root: &Path, pattern: &str) -> Vec<GrepMatch> {
     let r = root.to_path_buf();
     let p = pattern.to_string();
     std::thread::spawn(move || {
-        let _ = search_streaming(&r, &p, tx);
+        let _ = search_streaming(&r, &p, Lines::Drawn, tx);
     });
     let mut out = Vec::new();
     while let Ok(batch) = rx.recv() {
@@ -603,7 +648,7 @@ mod tests {
         for _ in 0..50 {
             writeln!(f, "needle").unwrap();
         }
-        let hits = search_to_vec(root, "needle", 10).unwrap();
+        let hits = search_to_vec(root, "needle", Lines::Drawn, 10).unwrap();
         assert_eq!(hits.len(), 10);
     }
 
@@ -620,7 +665,7 @@ mod tests {
             let mut f = File::create(root.join(format!("f{i:03}.txt"))).unwrap();
             writeln!(f, "needle in file {i}").unwrap();
         }
-        let hits = search_to_vec(root, "needle", 5).unwrap();
+        let hits = search_to_vec(root, "needle", Lines::Drawn, 5).unwrap();
         assert_eq!(hits.len(), 5, "cap is honored across a multi-file walk");
         assert!(
             hits.iter().all(|m| m.text.contains("needle")),
@@ -658,7 +703,7 @@ mod tests {
         let tmp = tempdir().unwrap();
         let (tx, _rx) = std::sync::mpsc::channel();
         let tx = WakingSender::new(tx, Arc::new(|| {}));
-        let result = search_streaming(tmp.path(), "[unterminated", tx);
+        let result = search_streaming(tmp.path(), "[unterminated", Lines::Drawn, tx);
         assert!(result.is_err());
     }
 
@@ -678,7 +723,7 @@ mod tests {
         let tx = WakingSender::new(tx, Arc::new(|| {}));
         let (done_tx, done_rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let _ = search_streaming(&root, "needle", tx);
+            let _ = search_streaming(&root, "needle", Lines::Drawn, tx);
             let _ = done_tx.send(());
         });
         drop(rx);

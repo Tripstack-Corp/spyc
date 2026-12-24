@@ -14,6 +14,9 @@ pub struct Offsets {
     runs: Vec<Run>,
     handed: u64,
     expected: u64,
+    /// How many of the bytes handed over have been read, by the pane or by a
+    /// task that held the program before it.
+    read: u64,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -32,7 +35,18 @@ impl Offsets {
             }],
             handed: 0,
             expected: from,
+            read: 0,
         }
+    }
+
+    /// `n` more of the bytes handed over were read.
+    pub const fn count_read(&mut self, n: u64) {
+        self.read += n;
+    }
+
+    /// How many of the bytes handed over have been read.
+    pub const fn read(&self) -> u64 {
+        self.read
     }
 
     /// The pane's first byte will be the jar's byte `from`, which follows a

@@ -466,6 +466,148 @@ mod checks {
         }
     }
 
+    /// What never went to the fake jar, now gone, for the pane that takes its
+    /// tab back to send.
+    fn kept_once_it_went(host: &PtyHost) -> Vec<Vec<u8>> {
+        crate::patience::until(
+            "the tab to hear that its jar went",
+            Duration::from_millis(10),
+            || host.own_link().is_none(),
+        );
+        host.take_unsent_input()
+    }
+
+    /// #2608: the jar takes a key, and its connection ends before it says so,
+    /// as when spyc is stopped past its lease just as it sends one. The
+    /// program has read the key, or may have: it never goes again, and the
+    /// tab says that it was held back.
+    #[test]
+    fn a_key_the_jar_took_unsaid_never_goes_again_and_the_tab_says_so() {
+        use super::super::fake::{Heard, host_in_fake_jar};
+        use spyc_jar::proto::Msg;
+        let (jar, mut host) = host_in_fake_jar(std::process::id());
+        jar.hold_answers();
+        host.write_all(b"K").expect("queued");
+        loop {
+            match jar.heard_for("the key") {
+                Heard::Frame(Msg::Input { bytes }) if bytes == b"K" => break,
+                Heard::Frame(_) => {}
+                Heard::Closed => panic!("the connection closed before the key"),
+            }
+        }
+        jar.vanish();
+        let again = kept_once_it_went(&host);
+        assert!(again.is_empty(), "the key would go twice: {again:?}");
+        let note = first_note(&host);
+        assert!(
+            note.contains("may not have reached the program") && note.contains("1 byte"),
+            "the tab said: {note:?}"
+        );
+    }
+
+    /// A paste the jar took the first frame of never goes again from its start,
+    /// though its second surely never went: the tab says where it was cut.
+    #[test]
+    fn a_paste_cut_as_its_jar_goes_never_goes_again_from_its_start() {
+        use super::super::fake::{Heard, host_in_fake_jar};
+        use spyc_jar::proto::Msg;
+        let (jar, mut host) = host_in_fake_jar(std::process::id());
+        // The second frame, more than the socket holds, never goes whole.
+        jar.hold_after_answering(1);
+        let paste = bracketed(&lines(2 << 20, b'f'));
+        host.write_confirmed_pipe(paste.clone())
+            .expect("the paste is taken");
+        loop {
+            match jar.heard_for("the paste's first frame") {
+                Heard::Frame(Msg::Input { bytes }) if bytes == paste[..1 << 20] => break,
+                Heard::Frame(_) => {}
+                Heard::Closed => panic!("the connection closed before the paste"),
+            }
+        }
+        let taken = || host.jar_signals().expect("a jar").0.input.pairs_answered();
+        crate::patience::until(
+            "the tab to hear that the first frame was taken",
+            Duration::from_millis(10),
+            || taken() == 1,
+        );
+        jar.vanish();
+        let again = kept_once_it_went(&host);
+        assert!(
+            again.is_empty(),
+            "{} bytes would go again",
+            again.concat().len()
+        );
+        assert_eq!(
+            first_note(&host),
+            format!(
+                "input cut: {} of {} bytes went, then its jar's connection ended",
+                1 << 20,
+                paste.len()
+            )
+        );
+    }
+
+    /// A paste of one frame that never went whole goes again, all of it: the
+    /// jar acts on whole frames alone. So does one the jar refused.
+    #[test]
+    fn a_paste_the_jar_surely_never_took_goes_again_whole() {
+        use super::super::fake::host_in_fake_jar;
+        for refused in [false, true] {
+            let (jar, mut host) = host_in_fake_jar(std::process::id());
+            let paste = bracketed(&lines(900 << 10, b'g'));
+            if refused {
+                jar.refuse_inputs(1, proto::reason::INVALID);
+                jar.hold_after_answering(1);
+            } else {
+                jar.hold();
+            }
+            host.write_confirmed_pipe(paste.clone())
+                .expect("the paste is taken");
+            if refused {
+                assert!(first_note(&host).starts_with("input waits: "));
+            }
+            jar.vanish();
+            assert!(
+                kept_once_it_went(&host).concat() == paste,
+                "the paste was dropped, refused by the jar: {refused}"
+            );
+        }
+    }
+
+    /// #2608: the jar refuses a key, and its connection ends before the pong
+    /// behind the refusal. The refusal alone says that the program never read
+    /// the key: it goes again, and the tab says nothing of a lost one.
+    #[test]
+    fn a_key_refused_as_its_jar_goes_goes_again() {
+        let (jar, mut host) = super::super::fake::host_in_fake_jar(std::process::id());
+        jar.hold_answers();
+        jar.refuse_inputs(1, proto::reason::INVALID);
+        host.write_all(b"K").expect("queued");
+        jar.until_an_answer_is_held();
+        jar.vanish();
+        assert_eq!(kept_once_it_went(&host), [b"K".to_vec()]);
+        assert_eq!(host.take_jar_notes(), Vec::<String>::new());
+    }
+
+    /// #2608: a program that ends with a key unanswered will never read it, and
+    /// its tab isn't taken back. Its writer leaves the connection open: closed
+    /// under a jar that reads slowly, it could drop the word that its exit was
+    /// heard, which the jar waits for.
+    #[test]
+    fn a_key_unanswered_as_its_program_ends_closes_nothing() {
+        let (mut jar, host) = a_key_unanswered();
+        jar.send(&proto::Msg::Exited {
+            code: 0,
+            signaled: false,
+        });
+        assert_eq!(kept_once_it_went(&host), Vec::<Vec<u8>>::new());
+        assert_eq!(host.take_jar_notes(), Vec::<String>::new());
+        assert!(
+            !host.jar_signals().expect("a jar").closing(),
+            "the writer closed the connection as the program ended"
+        );
+    }
+
     /// The next `count` bytes the jar takes, as the `Input` and `Reply` frames
     /// they came in, empty ones aside.
     fn frames_of(jar: &super::super::fake::FakeJar, count: usize) -> Vec<proto::Msg> {

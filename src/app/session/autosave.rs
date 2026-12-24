@@ -49,6 +49,9 @@ pub(in crate::app) struct Autosave {
     /// The fingerprint the autosave in flight writes.
     pub(super) writing: Option<u64>,
     failing: Option<Failing>,
+    /// What a quit saved, for its teardown to say more in
+    /// (`App::save_what_a_quit_ended`).
+    pub(in crate::app) at_quit: Option<Box<crate::state::sessions::Manifest>>,
 }
 
 /// The saves of this session that have failed since one last worked.

@@ -63,3 +63,35 @@ fn spyc_attach_says_a_session_without_a_token_may_be_quitting() {
         "{said}"
     );
 }
+
+/// #2617: of two `spyc attach`es at once, the one whose session another
+/// terminal took as it connected says so, and what takes it over.
+#[test]
+fn the_loser_of_an_attach_race_says_who_won_and_how_to_take_it_over() {
+    let dirs = Dirs::new();
+    let _jar = session(&dirs, NAME);
+    let pause = dirs.root.path().join("pause");
+    std::fs::create_dir(&pause).unwrap();
+    own_jar::fifo(&pause, "attach.connects");
+    let mut loser = Attached::start_env(
+        &dirs,
+        &["attach", NAME],
+        &[
+            ("SPYC_PAUSE", Path::new("attach.connects")),
+            ("SPYC_PAUSE_DIR", &pause),
+        ],
+    );
+    let held = held_at(pause.join("attach.connects"));
+    let mut winner = Attached::start(&dirs, &["attach", NAME]);
+    winner.wait_drawn(NAME);
+    drop(held);
+    let ended = loser.exit();
+    let said = loser.text();
+    assert!(!ended.success(), "{said}");
+    assert!(
+        said.contains("another terminal attached")
+            && said.contains(&format!("`spyc attach {NAME}` takes it over")),
+        "{said}"
+    );
+    winner.quit_spyc();
+}

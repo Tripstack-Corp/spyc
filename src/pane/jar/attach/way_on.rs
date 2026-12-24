@@ -8,14 +8,70 @@ use super::super::place::{SocketState, describe, socket_state};
 use super::runs_on;
 use crate::state::sessions::Manifest;
 
-/// What `spyc attach` says of the running session `name` with no token kept
-/// for its jar. A spyc deletes its token as it quits, before it ends, so a
-/// session seen in between is one that quits, which nothing here tells from
-/// one whose token was deleted otherwise.
-pub(super) fn no_token(name: &str) -> String {
+/// What `spyc attach` or `spyc shutdown` (`subcommand`) says of the running
+/// session `name` with no token kept for its jar. A spyc deletes its token as
+/// it quits, before it ends, so a session seen in between is one that quits,
+/// which nothing here tells from one whose token was deleted otherwise: that
+/// one's spyc, `pid`, answers neither command, and ended by a signal leaves
+/// its tabs to `spyc -r` (#2542).
+pub fn no_token(subcommand: &str, name: &str, pid: Option<i32>) -> String {
+    let deleted = pid.map_or_else(String::new, |pid| {
+        format!(
+            "; if its token was deleted, `kill {pid}` ends its spyc, and `spyc -r` then brings \
+             the session back"
+        )
+    });
     format!(
-        "{name} is quitting, or its token was deleted, so this terminal can't attach to it: if \
-         it was quitting, `spyc attach` again in a moment says what to do"
+        "{name} is quitting, or its token was deleted, so `spyc {subcommand}` can't reach it: if \
+         it was quitting, `spyc {subcommand} {name}` again in a moment says what became of \
+         it{deleted}"
+    )
+}
+
+/// The way on for the saved session `asked` for by name, when there is one
+/// here: `spyc -r`, or, while a spyc has it open, that terminal. None for one
+/// whose own jar may still hold its name, which nothing here can judge.
+/// `restorable` is the `attach` module's, of one session.
+pub(super) fn of_asked(
+    manifests: &[Manifest],
+    asked: &str,
+    restorable: impl Fn(&[Manifest]) -> Vec<String>,
+) -> Option<String> {
+    let mine: Vec<Manifest> = (manifests.iter())
+        .filter(|m| named(m, asked) && !m.saved_elsewhere())
+        .cloned()
+        .collect();
+    let name = spyc_jar::clean::shown_name(&mine.first()?.name);
+    if let Some(hint) = super::restore_hint(&restorable(&mine)) {
+        return Some(hint);
+    }
+    if let Some(ended) = to_restore(&mine, None) {
+        return Some(said(Some(&ended)));
+    }
+    let bound = super::named_elsewhere(&super::this_users_sessions(), &mine[0].name, None);
+    (mine[0].running() && !bound).then(|| {
+        format!(
+            "{name} is open in another terminal: `^d` there leaves it running for `spyc attach`"
+        )
+    })
+}
+
+/// Whether `manifest` is the session `asked` for, as typed or as `:name`
+/// spells it.
+fn named(manifest: &Manifest, asked: &str) -> bool {
+    manifest.name == asked
+        || crate::state::session_names::normalize(asked).is_some_and(|s| s == manifest.name)
+}
+
+/// Why the attach to the session `name` ended, `e`: its jar refused a second
+/// owner when another terminal attached as this one connected (#2617).
+pub(super) fn or_lost(name: &str, e: anyhow::Error) -> anyhow::Error {
+    use spyc_jar::{client::Refusal, proto::reason};
+    if (e.downcast_ref::<Refusal>()).is_none_or(|r| r.reason != reason::OWNER_PRESENT) {
+        return e;
+    }
+    anyhow::anyhow!(
+        "another terminal attached to {name} meanwhile; `spyc attach {name}` takes it over"
     )
 }
 
@@ -56,8 +112,6 @@ fn to_restore_by(
     running: impl Fn(&Manifest) -> bool,
     may_run: impl Fn(&Path) -> bool,
 ) -> Option<String> {
-    let spelled = asked.and_then(crate::state::session_names::normalize);
-    let named = |m: &&Manifest| Some(m.name.as_str()) == asked || Some(&m.name) == spelled.as_ref();
     let restored = |m: &&Manifest| {
         let tabs =
             (m.projects.iter().flat_map(|p| &p.tabs)).filter_map(|t| t.jar_socket.as_deref());
@@ -66,7 +120,7 @@ fn to_restore_by(
     };
     manifests
         .iter()
-        .filter(named)
+        .filter(|m| asked.is_some_and(|asked| named(m, asked)))
         .find(restored)
         .or_else(|| manifests.iter().find(restored))
         .map(|m| m.name.clone())
@@ -75,7 +129,7 @@ fn to_restore_by(
 /// Whether the jar at `socket` may still run its program: no evidence says
 /// that it has gone (`place::socket_state`), or that it holds its program's
 /// exit.
-fn may_run(socket: &Path) -> bool {
+pub(super) fn may_run(socket: &Path) -> bool {
     match socket_state(socket) {
         SocketState::Stale | SocketState::Missing => false,
         SocketState::Live | SocketState::Unknown => {
@@ -130,6 +184,23 @@ mod tests {
             "none by that name"
         );
         assert_eq!(to_restore_by(&[], None, |_| false, |_| false), None);
+    }
+
+    /// #2542: a session saved on another machine isn't this one's to restore,
+    /// nor said to be open here.
+    #[test]
+    fn a_session_saved_on_another_machine_isnt_named_to_restore() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            crate::state::sessions::elsewhere::save(1, "ELSEWHERE_TEST", tmp.path());
+            let saved = crate::state::sessions::load_manifests();
+            assert_eq!(saved.len(), 1, "premise: it is read");
+            for asked in [None, Some("ELSEWHERE_TEST")] {
+                assert_eq!(to_restore(&saved, asked), None, "{asked:?}");
+            }
+            let way_on = of_asked(&saved, "ELSEWHERE_TEST", |_| Vec::new());
+            assert_eq!(way_on, None);
+        });
     }
 
     /// A jar that can't be told from a gone one, and doesn't answer, may still

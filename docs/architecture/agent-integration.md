@@ -280,10 +280,21 @@ couldn't see a directory that had no config yet.
 
 The pane's env already names the right socket, so the entry only has to let it
 through. Claude and agy pass their environment to an MCP server as it is;
-codex clears it to a fixed allow-list, so its entry lists both names in
-`env_vars`. An org-deployed `managed-mcp.json` has always had this shape
-(`command` + `--mcp`, no `env`), which is why the bug never appeared under
-one. `two_spycs_in_one_directory_each_keep_their_own_agents`
+codex clears it to a fixed allow-list, so its entry lists in `env_vars` the names
+a proxy needs (`mcp::PANE_ENV`): the spyc's socket, the pane's id and
+`SPYC_JAR_SOCKET`. Without the last, codex's proxy can't follow its tab to another
+spyc and, in a script's tab of a spyc run in another's pane, acts in the outer
+spyc's project (#2611). The startup pass, which reaches codex only for a user
+who said yes to it, adds a missing name to spyc's entry, asking nothing, and puts
+`command` and `args` back when they differ from what spyc writes. It changes
+nothing else in the file but in two cases: a `SPYC_JAR_SOCKET` set by hand in the entry's `env` table is taken out, as it would
+name one tab's jar to every session; and `toml_edit`, as in any edit spyc makes
+there, writes CRLF as LF, drops a byte order mark, adds a missing last newline and
+gathers one table's dotted keys where others stood between them. A codex already
+running keeps the environment it gave its proxy until it is restarted. An
+org-deployed `managed-mcp.json` has always had this shape (`command` + `--mcp`, no
+`env`), which is why the bug never appeared under one.
+`two_spycs_in_one_directory_each_keep_their_own_agents`
 (`src/mcp/tests/coexistence.rs`) holds it, against a model of each agent's env
 handling as probed on 2026-09-30.
 

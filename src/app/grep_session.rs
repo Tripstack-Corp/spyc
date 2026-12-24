@@ -110,7 +110,8 @@ impl App {
                 line_count_hint: Some(crate::fs::grep::MAX_MATCHES),
             },
             move |tx| {
-                let _ = crate::fs::grep::search_streaming(&walk_root, &pat_for_thread, tx);
+                let drawn = crate::fs::grep::Lines::Drawn;
+                let _ = crate::fs::grep::search_streaming(&walk_root, &pat_for_thread, drawn, tx);
             },
             move |id, rx| {
                 Box::new(GrepStream {

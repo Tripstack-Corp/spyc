@@ -11,7 +11,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
 use super::*;
-use crate::mcp::protocol::{CWD_META, PANE_ID_META};
+use crate::mcp::protocol::{CWD_META, Caller, PANE_ID_META, dispatch_for};
 use crate::mcp_cmd::{McpRequest, McpResponse};
 
 /// A "not run" answer's code and the key its `data` marks it with. A proxy
@@ -167,6 +167,67 @@ fn a_moved_panes_next_call_is_answered_not_run_and_never_runs() {
         !heard.iter().any(|c| c == "ListScopes"),
         "the moved pane's call ran: {heard:?}"
     );
+}
+
+/// #2165: a request read just before its pane was marked moved, and reached
+/// only once the move had removed the project's context file, is answered "not
+/// run", never "has closed", and its connection closes: the proxy sends it on.
+/// The same with the pane still here is told that its project has closed.
+#[test]
+fn a_call_whose_pane_moved_after_it_was_read_is_answered_not_run_not_closed() {
+    let read = json!({"jsonrpc": "2.0", "id": 2, "method": "resources/read",
+                      "params": {"uri": CONTEXT_URI}});
+    for (pane, call, moves) in [
+        ("moved-2165-call", list_scopes(2), true),
+        ("moved-2165-read", read.clone(), true),
+        ("closed-2165-call", list_scopes(2), false),
+        ("closed-2165-read", read, false),
+    ] {
+        let _back = ComesBack(pane);
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let context = dir.path().join("context.json");
+        std::fs::write(&context, "{}").expect("the context file");
+        let on_bind = {
+            let context = context.clone();
+            move || json!({"pane": true, "project": PROJECT, "context_file": context})
+        };
+        let (tx, seen) = a_loop_binding(on_bind, || {});
+        let mut caller = Caller::default();
+        let mut ask = |msg: &Value| {
+            let mut out = Vec::new();
+            dispatch_for(
+                &mut out,
+                &msg.to_string(),
+                Path::new("/tmp"),
+                Some(&tx),
+                &mut caller,
+            )
+            .expect("the answer is written");
+            (parse_response(&out), caller.refused())
+        };
+        let (bound, _) = ask(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                              "params": {"_meta": {PANE_ID_META: pane}}}));
+        assert!(bound["result"].is_object(), "{bound}");
+        if moves {
+            crate::mcp::panes_moved([pane.to_string()]);
+        }
+        std::fs::remove_file(&context).expect("the context file goes");
+        let (answer, closes) = ask(&call);
+        assert_eq!(answer["id"], 2, "{answer}");
+        assert_eq!(
+            answer.to_string().contains("has closed"),
+            !moves,
+            "{pane}: {answer}"
+        );
+        assert_eq!(
+            answer["error"]["code"] == NOT_RUN && answer["error"]["data"][NOT_RUN_MARK] == true,
+            moves,
+            "{pane}: {answer}"
+        );
+        assert_eq!(closes, moves, "{pane}: whether its connection closes");
+        let heard: Vec<String> = seen.try_iter().collect();
+        assert!(!heard_any(&heard, "ListScopes"), "it ran: {heard:?}");
+    }
 }
 
 /// #2107: a call the spyc ran is answered by its run alone, never "not run",

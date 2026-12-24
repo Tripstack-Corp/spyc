@@ -579,7 +579,7 @@ fn a_projects_directory_made_by_project_config_is_watched() {
         crate::state::with_config_root(&config, || {
             let (tx, rx) = std::sync::mpsc::channel();
             let mut ctx = RunCtx::for_test();
-            ctx.watch_tx = Some(tx);
+            ctx.watch_tx = Some(tx.into());
             t.app.sync_watch(&mut ctx);
             let sent = |rx: &std::sync::mpsc::Receiver<_>| {
                 rx.try_iter()

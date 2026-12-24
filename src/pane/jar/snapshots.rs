@@ -15,8 +15,8 @@ use std::time::{Duration, Instant};
 use spyc_jar::proto::{Msg, SNAPSHOT_BINARY, SNAPSHOT_VT, Snapshot};
 
 use super::link::Link;
-use crate::pane::PaneEngine;
 use crate::pane::engine::{Engine, TerminalScreen};
+use crate::pane::{LOOK_AGAIN, PaneEngine};
 
 const QUIET: Duration = Duration::from_secs(1);
 const WHILE_FLOWING: Duration = Duration::from_secs(5);
@@ -63,6 +63,25 @@ impl SnapshotSink {
                 }));
             }
         }
+    }
+
+    /// Count `n` more bytes of the jar's output as read, by whatever holds the
+    /// program: a pane, or a task that a tab may be made of later.
+    pub fn count_read(&self, n: usize) {
+        self.0
+            .offsets
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .count_read(n as u64);
+    }
+
+    /// How many bytes [`Self::count_read`] has counted.
+    fn read(&self) -> u64 {
+        self.0
+            .offsets
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .read()
     }
 
     /// Note, once the first `parsed` bytes reach the jar's head at take-back,
@@ -127,12 +146,15 @@ pub struct Snapshotter {
 }
 
 impl Snapshotter {
+    /// The schedule of a pane whose engine holds what was read of the jar's
+    /// output so far: a task's, for a tab made of one.
     pub fn new(sink: SnapshotSink) -> Self {
         let now = Instant::now();
+        let read = sink.read();
         Self {
             sink,
-            parsed: 0,
-            taken: 0,
+            parsed: read,
+            taken: read,
             last_taken: now,
             last_bytes: now,
             replay_noted: false,
@@ -155,6 +177,7 @@ impl Snapshotter {
     /// `n` more bytes were parsed.
     pub fn parsed(&mut self, n: usize) {
         self.parsed += n as u64;
+        self.sink.count_read(n);
         self.last_bytes = Instant::now();
     }
 
@@ -168,6 +191,23 @@ impl Snapshotter {
         }
         self.replay_noted = self.sink.note_replay_end(self.parsed, parser);
         self.replay_noted
+    }
+
+    /// When this has something to do that no byte brings, looked at after a
+    /// [`Self::tick`]: the replay's end unnoted, or a snapshot. `None` while
+    /// all that was parsed is stored, or the program holds an update open.
+    pub fn next_due(&self, settled: bool) -> Option<Instant> {
+        let again = Instant::now() + LOOK_AGAIN;
+        if !self.replay_noted {
+            return Some(again);
+        }
+        if self.parsed == self.taken || !settled {
+            return None;
+        }
+        let quiet = self.last_bytes.max(self.last_taken) + QUIET;
+        let due = quiet.min(self.last_taken + WHILE_FLOWING);
+        // One due already had no turn, or its jar is behind.
+        Some(if due <= Instant::now() { again } else { due })
     }
 
     /// Take a snapshot if one is due. `settled` is false while the program

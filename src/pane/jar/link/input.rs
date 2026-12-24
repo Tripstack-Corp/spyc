@@ -14,6 +14,13 @@
 //! (`Link::heard_refusal`). A frame refused while the inbox is full goes
 //! again once the jar takes an empty one, and nothing behind it goes first.
 //! The jar's answers decide; a clock only spaces the looks for room.
+//!
+//! A connection can end with a frame unanswered, as when spyc is stopped past
+//! its lease. A frame that never went whole, or that the jar refused, was
+//! surely never taken: it can go again to the jar once the tab is taken back
+//! (#2535). One that went whole and unanswered may have been taken, and no jar
+//! says how much input it took: it never goes again, or the program could read
+//! a key or a paste twice, and the tab says that it was held back (#2608).
 
 use std::io::{self, Write};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -58,6 +65,9 @@ struct Answered {
     refused: Option<(u16, String)>,
     /// The last pair answered: its second ping, and the refusal between.
     last: Option<(u64, Option<(u16, String)>)>,
+    /// How many pairs have been answered.
+    #[cfg(test)]
+    done: u64,
     /// No answer will come: the connection, or the program, has ended.
     ended: bool,
 }
@@ -88,6 +98,10 @@ impl Answers {
                 answered.open = false;
                 let refused = answered.refused.take();
                 answered.last = Some((n, refused));
+                #[cfg(test)]
+                {
+                    answered.done += 1;
+                }
             } else {
                 answered.open = true;
                 answered.refused = None;
@@ -108,6 +122,12 @@ impl Answers {
         answered.open
     }
 
+    /// How many pairs the jar has answered.
+    #[cfg(test)]
+    pub(in crate::pane::jar) fn pairs_answered(&self) -> u64 {
+        self.lock().done
+    }
+
     /// No more answers will come.
     pub(in crate::pane::jar) fn end(&self) {
         self.lock().ended = true;
@@ -115,11 +135,17 @@ impl Answers {
     }
 }
 
+/// How long a frame whose connection has ended waits for a write of it still
+/// in hand: the write fails as the connection is found ended.
+const WRITE_OVER: Duration = Duration::from_millis(250);
+
 /// Why no more of a write goes.
 #[derive(Clone, Copy)]
 enum Stop {
-    /// The connection, or the program, has ended.
+    /// The connection has ended, the frame never taken.
     Ended,
+    /// It has ended, or the program has, and the frame may have been taken.
+    Unsaid,
     /// The jar refused a frame otherwise than for a full inbox.
     NotTaken,
 }
@@ -127,7 +153,7 @@ enum Stop {
 impl Stop {
     const fn why(self) -> &'static str {
         match self {
-            Self::Ended => "its jar's connection ended",
+            Self::Ended | Self::Unsaid => "its jar's connection ended",
             Self::NotTaken => "its jar no longer takes this tab's input",
         }
     }
@@ -191,19 +217,24 @@ impl JarWriter {
         if self.0.out.send_all(&frames).is_err() {
             return Took::No(Stop::Ended);
         }
-        let last = answers
-            .changed
-            .wait_while(answers.lock(), |a| a.waits_for(second))
-            .unwrap_or_else(PoisonError::into_inner)
-            .last
-            .take();
-        let Some((n, refused)) = last else {
-            return Took::No(Stop::Ended);
+        let (last, refused) = {
+            let mut answered = answers
+                .changed
+                .wait_while(answers.lock(), |a| a.waits_for(second))
+                .unwrap_or_else(PoisonError::into_inner);
+            (answered.last.take(), answered.refused.take())
         };
-        if n != second {
-            return Took::No(Stop::Ended);
-        }
-        match refused {
+        let answer = match last {
+            Some((n, answer)) if n == second => answer,
+            // The connection ended first.
+            _ if refused.is_some()
+                || (self.jar_runs_on() && self.0.out.input_never_went(WRITE_OVER)) =>
+            {
+                return Took::No(Stop::Ended);
+            }
+            _ => return Took::No(Stop::Unsaid),
+        };
+        match answer {
             None => Took::Yes,
             Some((reason::INVALID, shown)) => Took::Full(shown),
             Some(_) => Took::No(Stop::NotTaken),
@@ -218,17 +249,34 @@ impl JarWriter {
             match self.offer(&[]) {
                 Took::Yes => return Ok(()),
                 Took::Full(_) => {}
+                // What waits for room was refused.
+                Took::No(Stop::Unsaid) => return Err(Stop::Ended),
                 Took::No(stop) => return Err(stop),
             }
         }
     }
 
+    /// Whether the connection ended with the jar running on, its program with
+    /// it: the tab is taken back, and what may have been lost matters.
+    fn jar_runs_on(&self) -> bool {
+        let exit = self.0.exit.lock().unwrap_or_else(PoisonError::into_inner);
+        exit.as_ref()
+            .is_some_and(|status| status.signal() == Some(super::Lost::Held.label()))
+    }
+
     /// No more of a write of `len` bytes goes, `taken` of it gone: the tab
-    /// says so when some went, or the jar refused it, and the input's
-    /// worker gets the error.
+    /// says so when some went, or may have, or the jar refused it, and the
+    /// input's worker gets the error.
     fn cut(&self, taken: usize, len: usize, stop: Stop) -> io::Error {
         let why = stop.why();
-        if taken > 0 {
+        if matches!(stop, Stop::Unsaid) && self.jar_runs_on() {
+            let bytes = if len == 1 { "byte" } else { "bytes" };
+            self.0.say(format!(
+                "{} of {len} {bytes} of input may not have reached the program: \
+                 {why} as they went, and they aren't sent again",
+                len - taken
+            ));
+        } else if taken > 0 {
             self.0.say(format!(
                 "input cut: {taken} of {len} bytes went, then {why}"
             ));

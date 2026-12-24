@@ -97,7 +97,8 @@ unchanged token between two changed ones is never swept in. `[diff]
 intraline` picks the granularity: `"char"` (default) marks just the
 characters that differ, `"word"` marks the whole changed token the way
 `git --word-diff` does. A submodule shows as the commit it was at and the
-one it's at now, never the uncommitted changes inside it.
+one it's at now, never the uncommitted changes inside it; one a merge left in
+conflict names each side's commit.
 
 - **gd** — diff vs HEAD for the selection (cursor file or picks):
   staged + unstaged + new files, everything different from HEAD

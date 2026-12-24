@@ -240,6 +240,18 @@ fn moved_from(world: &World, installed: &Path) -> (PathBuf, Vec<PathBuf>) {
     (socket, jars)
 }
 
+/// How many spycs have started as pid `own`, in whichever session's log: a
+/// second is an upgrade's image.
+pub fn images(world: &World, own: i32) -> usize {
+    let started = format!("started, pid {own}");
+    (std::fs::read_dir(world.state().join("spyc/events")).into_iter())
+        .flatten()
+        .flatten()
+        .filter_map(|log| std::fs::read_to_string(log.path()).ok())
+        .map(|log| log.matches(started.as_str()).count())
+        .sum()
+}
+
 /// A newer install: another file at the path spyc runs from.
 pub fn newer_install(installed: &Path) {
     let file = std::fs::File::open(installed).unwrap();
@@ -252,20 +264,72 @@ pub fn newer_install(installed: &Path) {
 /// jar up runs as another session. Whether that jar's socket and lock file
 /// were there as it had.
 pub fn upgraded_there(world: &World, socket: &Path, own: i32, terminal: &Terminal) -> bool {
-    let logs = world.state().join("spyc/events");
-    let started = format!("started, pid {own}");
     eventually(
         "the upgraded spyc starts",
-        || {
-            let noted = std::fs::read_dir(&logs)
-                .unwrap()
-                .filter_map(|log| std::fs::read_to_string(log.ok()?.path()).ok())
-                .map(|text| text.matches(started.as_str()).count());
-            noted.sum::<usize>() >= 2
-        },
+        || images(world, own) >= 2,
         || terminal.text(),
     );
     socket.exists() && spyc_jar::lock::path(socket).exists()
+}
+
+/// #2615: a spyc installed while the session's spyc starts, before it has
+/// read anything of its own, is one `:upgrade` goes to, and the spyc it goes
+/// to is offered no other: it runs the one installed.
+#[test]
+fn an_install_as_the_sessions_spyc_starts_is_found_once() {
+    let _turn = Turn::take();
+    let (world, starting) = World::pausing_spyc_later("app.new");
+    let bin = world.root.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let installed = bin.join("spyc");
+    copy_program(env!("CARGO_BIN_EXE_spyc"), &installed).unwrap();
+    copy_program(env!("CARGO_BIN_EXE_spyc-jar"), bin.join("spyc-jar")).unwrap();
+    let (mut a, jars) = plain(&world, &installed, ("ha", "alpha"), Runs::Tabs, None);
+    let before = running(&world, &[(a.pid(), jars)]);
+    make_fifo(&starting);
+    a.type_keys(b"\x04");
+    let held = detach_window::hold(&starting, "the session's spyc starts");
+    let new = bin.join("spyc.new");
+    copy_program(env!("CARGO_BIN_EXE_spyc"), &new).unwrap();
+    std::fs::rename(&new, &installed).unwrap();
+    // The upgrade's image comes by there too.
+    std::fs::remove_file(&starting).unwrap();
+    drop(held);
+    assert!(a.exit().success(), "the ^d failed: {}", a.tail());
+    let socket = world.sessions().remove(0);
+    let own = answered_pid(&socket, "program_pid");
+    let jars: Vec<PathBuf> = before.jars.keys().cloned().collect();
+    wait_owned(&world, &jars, own);
+    let starts = world.starts();
+
+    let terminal = Terminal::attach(&world, &socket);
+    eventually(
+        "spyc draws on the attached terminal",
+        || terminal.text().contains("alpha-files.txt"),
+        || terminal.text(),
+    );
+    let none = "no newer spyc is installed";
+    terminal.type_keys(b":upgrade\r");
+    eventually(
+        "an answer to :upgrade",
+        || images(&world, own) > 1 || terminal.text().contains(none),
+        || terminal.text(),
+    );
+    assert_eq!(
+        images(&world, own),
+        2,
+        "the spyc installed as this one started wasn't found: {}",
+        terminal.text()
+    );
+    wait_owned(&world, &jars, own);
+    terminal.type_keys(b":upgrade\r");
+    eventually(
+        "an answer to the second :upgrade",
+        || images(&world, own) > 2 || terminal.text().contains(none),
+        || terminal.text(),
+    );
+    assert_eq!(images(&world, own), 2, "the same spyc was offered again");
+    assert_eq!(world.starts(), starts, "a tab's program started again");
 }
 
 /// Owner ruling 77 (B6): a spyc names itself to its jars as

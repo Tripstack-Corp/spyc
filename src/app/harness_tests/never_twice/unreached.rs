@@ -6,6 +6,7 @@
 //! without a jar whose program outlasts a restart's kill, its start
 //! unreadable, is started no second time (#2080).
 
+use super::super::jar_paste::paste;
 use super::files_gone::files_gone;
 use super::*;
 use crate::state::sessions::{Manifest, SavedProgramState as State};
@@ -399,4 +400,65 @@ fn a_jarless_restart_whose_programs_start_cant_be_read_starts_no_second_copy() {
             assert!(!again.contains("jar"), "{again}");
         });
     }
+}
+
+/// #2607: `^a R` takes back a tab that `spyc -r` left `[detached]`, its jar
+/// not to be reached then. Its program asked for pastes to be marked, which
+/// the detached tab, with only a note on its screen, never knew: one pasted
+/// while the tab is taken back is marked, and so is the next.
+#[test]
+fn a_paste_keeps_its_marks_in_a_detached_tab_that_a_restart_took_back() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let checking = checking_every(dir.path(), 100);
+        let mut app = jar_app(dir.path(), checking, crate::pane::jar::place::HOLD);
+        let got = dir.path().join("got");
+        let program = format!(
+            "sh -c 'stty raw -echo; printf \"\\033[?2004hready\" || exit 1; \
+             echo $$ >> {}; exec cat > {}'",
+            dir.path().join("pid").display(),
+            got.display()
+        );
+        let tab = tab_noting_its_pid(&mut app, dir.path(), &program);
+        eventually("the jar to hold a snapshot, past the asking", || {
+            app.drain_pane_output();
+            jar_says(&tab.1, "snapshots").is_some_and(|kept| kept.contains('@'))
+        });
+        let scene = relogin_of(&mut app, tab, true);
+        app.restore_session(&saved_session());
+        landed(&mut app, dir.path());
+        assert!(
+            tabs(&mut app).active().detached(),
+            "premise: the tab is [detached]"
+        );
+        rustix::process::kill_process(scene.jar_pid(), rustix::process::Signal::CONT).unwrap();
+        eventually("the jar's socket is back", || {
+            crate::pane::jar::place::socket_state(&scene.socket)
+                == crate::pane::jar::place::SocketState::Live
+        });
+        app.restart_active_tab();
+        assert!(
+            tabs(&mut app).active().starting(),
+            "premise: ^a R takes the tab back: {:?}",
+            app.flash_text()
+        );
+        let pasted = |app: &mut App, end: u8| {
+            paste(app, "one\ntwo\n");
+            tabs(app).active_mut().send_bytes(&[end]).unwrap();
+            eventually("the program reads the paste and the key", || {
+                app.apply_pane_starts();
+                app.drain_pane_output();
+                std::fs::read(&got).is_ok_and(|read| read.ends_with(&[end]))
+            });
+        };
+        pasted(&mut app, b'k');
+        pasted(&mut app, b'l');
+        assert_eq!(
+            String::from_utf8_lossy(&std::fs::read(&got).unwrap()),
+            "\x1b[200~one\ntwo\n\x1b[201~k\x1b[200~one\ntwo\n\x1b[201~l",
+            "the program read a paste without its marks"
+        );
+        assert_eq!(starts(dir.path()), vec![scene.first], "started once");
+        end(&mut app);
+    });
 }

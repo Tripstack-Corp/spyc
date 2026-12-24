@@ -100,6 +100,8 @@ const JUDGES: &[(&str, Whose)] = &[
     ("src/pane/jar/session/named.rs", Whose::Spyc),
     // The session's spyc, which `spyc shutdown` asked to end.
     ("src/pane/jar/shutdown.rs", Whose::Spyc),
+    // The program a failed start's jar ran.
+    ("src/pane/jar/start_mark.rs", Whose::Other),
     // A jar's owner.
     ("src/pane/jar/take.rs", Whose::Spyc),
     // A tab's program, whose environment is read.

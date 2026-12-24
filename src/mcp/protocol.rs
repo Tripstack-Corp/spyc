@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+use crate::fs::grep::Lines;
 use crate::mcp_cmd::{McpCommand, McpRequest, McpResponse};
 
 mod commands;
@@ -19,7 +20,9 @@ pub(super) use control::{
 };
 
 use super::deadline::{READ_TOOL_TIMEOUT, REPLY_BUDGETS_META, published_budgets, reply_budget};
-use super::framing::{send_error, send_file_bytes, send_result, send_tool_error, send_tool_result};
+use super::framing::{
+    send_as_is, send_error, send_file_bytes, send_result, send_tool_error, send_tool_result,
+};
 use super::readers::{
     claim_worktree_result, effective_root, git_diff_reply, git_log_json, git_status_json,
     grep_matches_to_json, is_in_mount, list_worktrees_json, read_context_or_empty,
@@ -65,6 +68,13 @@ where
         .map_err(|_| "timed out".to_string())
 }
 
+/// Why a call that would change something isn't run where only the context
+/// file answers, and what gives the agent its spyc back.
+const NO_SPYC_HERE: &str = "not run: no spyc that answers has this agent's tab, so spyc's tools only \
+     read for now. Its spyc has ended, is stopped, or hasn't taken the tab back yet. Ask the user to \
+     let a stopped one go on, or to take the tab back, with `spyc -r` or from the list of tabs a \
+     newly started spyc shows, then try again";
+
 /// The `initialize` `_meta` key the `spyc --mcp` proxy puts its
 /// `$SPYC_PANE_ID` under.
 pub(super) const PANE_ID_META: &str = "spyc/paneId";
@@ -105,7 +115,8 @@ pub(super) struct Caller {
     /// a socket.
     socket: Option<std::os::unix::net::UnixStream>,
     /// Its `initialize` was answered "not run", its pane having left this
-    /// spyc as the loop bound it (#2107): the connection closes.
+    /// spyc as the loop bound it (#2107), or a request read just before its
+    /// pane left was (#2165): the connection closes.
     refused: bool,
 }
 
@@ -121,7 +132,7 @@ impl Caller {
         self.pane_id.as_deref().or(self.named.as_deref())
     }
 
-    /// Whether its `initialize` was answered "not run", which closes it.
+    /// Whether [`dispatch_for`] answered it "not run", which closes it.
     pub(super) const fn refused(&self) -> bool {
         self.refused
     }
@@ -334,6 +345,13 @@ pub(super) fn dispatch_for(
         bind_to(tx, None, cwd, caller, why);
     }
     let closed = gone(caller);
+    if closed && caller.moved() {
+        // Read just before its pane was marked moved, and here only once the
+        // move had removed the file (#2165). The mark comes first, so whoever
+        // finds the file gone sees it.
+        caller.refused = true;
+        return super::moved::send_not_run(w, &id);
+    }
     let bound = caller.context.clone();
     let ctx_path = bound.as_deref().unwrap_or(ctx_path);
 
@@ -350,7 +368,7 @@ pub(super) fn dispatch_for(
         // Never asked of the loop, which may be waiting on a foreground child
         // (#1991, B5).
         BEHIND_METHOD => match super::behind::answer() {
-            Ok(answer) => send_result(w, &id, answer),
+            Ok(answer) => send_as_is(w, &id, &answer),
             Err(why) => send_error(w, id, -32000, why),
         },
         HOLDS_METHOD => match super::asked_jars(&parsed["params"])
@@ -490,7 +508,7 @@ fn handle_tools_call(
     caller: &Caller,
 ) -> io::Result<()> {
     let name = params["name"].as_str().unwrap_or("");
-    let args = &params["arguments"];
+    let args = &super::answer::handed_back(&params["arguments"]);
 
     // Telemetry: tell the live spyc which tool was called so the `A` overlay
     // can tally per-tool usage. Fire-and-forget (dummy reply) and only when a
@@ -617,7 +635,7 @@ fn handle_tools_call(
                 return send_tool_error(w, id, &e);
             }
             match call_with_timeout(READ_TOOL_TIMEOUT, move || {
-                crate::fs::grep::search_to_vec(&root, &pattern, limit)
+                crate::fs::grep::search_to_vec(&root, &pattern, Lines::AsFiled, limit)
             }) {
                 Ok(Ok(hits)) => send_tool_result(w, id, &grep_matches_to_json(&hits).to_string()),
                 Ok(Err(e)) => send_tool_error(w, id, &e),
@@ -727,7 +745,7 @@ fn handle_tools_call(
         | "release_scope"
         | "wait_for_scope_clear" => {
             let Some(tx) = cmd_tx else {
-                return send_tool_error(w, id, "writable actions not available in stdio mode");
+                return send_tool_error(w, id, NO_SPYC_HERE);
             };
             let command = match name {
                 "report_status" => match report_status_command(args, caller, tx) {
