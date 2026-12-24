@@ -1048,6 +1048,120 @@ fn an_attach_from_a_terminal_with_no_size_gets_a_usable_one() {
     }
 }
 
+/// Text of `len` bytes in numbered lines, no two alike.
+fn numbered(len: usize) -> Vec<u8> {
+    (0u32..)
+        .flat_map(|n| format!("{n:09}\n").into_bytes())
+        .take(len)
+        .collect()
+}
+
+/// A client that relays keys to a program that reads none until `go` exists,
+/// prints `n` bytes then, and copies what it reads to the file returned.
+fn typing_at_a_program_that_waits(go: &std::path::Path, n: u64) -> (Jar, Attached, PathBuf) {
+    let out = go.with_file_name("read");
+    let jar = Jar::start_running(
+        &[],
+        &test_programs::waits_then_prints_and_copies_to(go, n, &out),
+    );
+    let term = Attached::owning(&jar, &[]);
+    // A size goes only once keys do.
+    term.resize(30, 90);
+    term.wait_size_heard(&jar, (30, 90));
+    (jar, term, out)
+}
+
+/// Type more than the jar holds for its program, all of it sent on: the size
+/// goes after what was typed before it, but for what the terminal still held.
+fn paste_past_the_inbox(jar: &Jar, term: &mut Attached) -> Vec<u8> {
+    let typed = numbered(spyc_jar::limits::INBOX_CAP + (1 << 20));
+    term.type_keys(&typed);
+    term.resize(31, 91);
+    term.wait_size_heard(jar, (31, 91));
+    typed
+}
+
+/// #2118: a paste past what the jar holds, typed while the program reads
+/// nothing, reaches it whole once it reads, and what is typed after it comes
+/// after it: never a paste with a hole in it.
+#[test]
+fn a_paste_past_the_jars_inbox_reaches_the_program_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let go = dir.path().join("go");
+    let (jar, mut term, out) = typing_at_a_program_that_waits(&go, 0);
+    let mut typed = paste_past_the_inbox(&jar, &mut term);
+    std::fs::write(&go, "").unwrap();
+    let read = |what: &str, until: &dyn Fn(&[u8]) -> bool| {
+        let mut patience = patience::Patience::new(format!("the program to read {what}"));
+        loop {
+            let read = std::fs::read(&out).unwrap_or_default();
+            if until(&read) {
+                return read;
+            }
+            patience.tick(|| format!("{} bytes read", read.len()));
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    // Once it has read this much the jar takes input again.
+    read("some of the paste", &|read| read.len() > 1 << 20);
+    term.type_keys(b"after\n");
+    typed.extend(b"after\n");
+    let read = read("what came after", &|read| read.ends_with(b"after\n"));
+    let same = read.iter().zip(&typed).take_while(|(r, t)| r == t).count();
+    assert!(
+        read == typed,
+        "{} bytes typed, {} read, the first {same} of them as typed",
+        typed.len(),
+        read.len()
+    );
+}
+
+/// #2118: `^\` detaches from a program that reads nothing, however much waits
+/// for it, and the client says that what waited may not have been read.
+#[test]
+fn a_detach_with_a_paste_waiting_says_it_may_not_have_been_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let (jar, mut term, _) = typing_at_a_program_that_waits(&dir.path().join("go"), 0);
+    paste_past_the_inbox(&jar, &mut term);
+    let mut patience = patience::Patience::new("the client to detach");
+    while term.running() {
+        patience.tick(|| "the client never detached".to_string());
+        term.type_keys(b"\x1c");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    term.wait_shown("[detached");
+    term.wait_shown("]\r\n");
+    assert!(
+        term.shown()
+            .contains(" bytes typed may not have been read]"),
+        "the client didn't say what it left: {:?}",
+        term.shown()
+    );
+}
+
+/// Keys go to the program at once though the terminal has stopped reading what
+/// it prints: none waits for the jar's answer to the one before, which comes
+/// behind that output.
+#[test]
+fn keys_typed_at_a_flood_the_terminal_doesnt_read_reach_the_program() {
+    let dir = tempfile::tempdir().unwrap();
+    let go = dir.path().join("go");
+    let (_jar, mut term, out) = typing_at_a_program_that_waits(&go, 1_000_000);
+    term.pause(true);
+    std::fs::write(&go, "").unwrap();
+    let mut typed = String::new();
+    for line in ["one\n", "two\n", "three\n"] {
+        term.type_keys(line.as_bytes());
+        typed.push_str(line);
+        let mut patience = patience::Patience::new(format!("the program to read {line:?}"));
+        while std::fs::read_to_string(&out).unwrap_or_default() != typed {
+            patience.tick(|| format!("read: {:?}", std::fs::read_to_string(&out)));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    term.pause(false);
+}
+
 /// What a PTY showed, the shell on it (to wait on) and its keys.
 type Panicking = (
     Arc<Mutex<Vec<u8>>>,

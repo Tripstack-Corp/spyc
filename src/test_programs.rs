@@ -201,6 +201,16 @@ pub fn says_ready_and_lines_then_copies_to(n: u32, out: &Path) -> String {
     ))
 }
 
+/// Prints `READY`, reads nothing until `go` exists, prints `n` bytes of lines
+/// of `a`, and copies what it reads to `out`, the terminal raw and silent.
+pub fn waits_then_prints_and_copies_to(go: &Path, n: u64, out: &Path) -> String {
+    capped(&format!(
+        "stty raw -echo; echo READY || exit 1; {}; yes aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa | head -c {n}; exec cat > '{}'",
+        held_until(go),
+        out.display()
+    ))
+}
+
 /// Names the terminals it inherited (each descriptor from 3 to 255 that
 /// `test -t` finds one) on a `held` line, then ends: #1844's stray, its
 /// standard streams no terminal.
@@ -688,7 +698,6 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
             calls_itself("\u{202e}kill -9 -1", &file, dir),
             Dir,
         ),
-        p("marks_then_waits_for", marks_then_waits_for(&go), Term),
         p("ticks_until_told", ticks_until_told(), Term),
         p("answers_pokes_at", answers_pokes_at(dir, &file), Term),
         // Typed into a shell, its line ends in the `\r` that enters it.
@@ -706,6 +715,7 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
         ),
     ];
     all.push(p("held_until", held_until(&go), Dir));
+    all.extend(waiting_for_go(dir));
     all.extend(asked_to_end(dir));
     all.extend(letting_go(dir));
     all.extend(leaving_a_job(dir));
@@ -716,6 +726,17 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
         Term,
     ));
     all
+}
+
+/// The [`catalog`]'s programs that hold off until `go` exists.
+fn waiting_for_go(dir: &Path) -> Vec<Program> {
+    use Ends::WithItsTerminal as Term;
+    let go = dir.join("go");
+    let copies = waits_then_prints_and_copies_to(&go, 1000, &dir.join("file"));
+    vec![
+        p("marks_then_waits_for", marks_then_waits_for(&go), Term),
+        p("waits_then_prints_and_copies_to", copies, Term),
+    ]
 }
 
 /// The [`catalog`]'s programs that a test asks to end.
