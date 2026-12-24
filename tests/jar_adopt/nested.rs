@@ -665,6 +665,22 @@ fn a_script_in_a_jar_that_hasnt_seen_its_spyc_end_acts_nowhere() {
     nested.acts_nowhere(&nested.script, "late");
 }
 
+/// Its own spyc runs, the jar told nothing yet, and the outer spyc has left by
+/// `^d`. The jar names the inner spyc, which codex isn't told launched it, so
+/// the outer session's spyc is judged too: not taken, by the jar's name.
+#[test]
+fn a_script_in_a_jar_told_nothing_whose_outer_spyc_left_never_acts_there() {
+    let mut nested = nested(Starts::HeldScript, true);
+    let jar = given(&nested.script, "SPYC_JAR_SOCKET").expect("a jarred tab");
+    let codex = codex_entry::passed_by_codex(&nested.dirs, &nested.script);
+    nested.outer_leaves();
+    let inner = nested.inner_pid().to_string();
+    assert_eq!(described(&jar, "owner_pid"), Some(inner), "premise: owned");
+    assert_eq!(described(&jar, "pane_id"), None, "premise: told nothing");
+    nested.acts_nowhere(&codex, "later");
+    nested.acts_in_its_own_project(&nested.script);
+}
+
 /// Its own spyc runs, but its socket is gone: the outer spyc, whose socket the
 /// environment names, isn't taken in its place.
 #[test]
