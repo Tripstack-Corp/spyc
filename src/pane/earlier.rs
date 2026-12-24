@@ -684,6 +684,23 @@ mod tests {
         assert!(going.ran_nothing(), "{e:#}");
     }
 
+    /// A failed start's jar is the restored tab's only where it has the socket
+    /// the tab asked first (#2050): the jar at another is no answer to that ask.
+    #[test]
+    fn a_failed_starts_jar_is_named_only_at_the_socket_asked_first() {
+        let start = Forget::default();
+        let left = LeftToEnd {
+            jar: Some(PROGRAM),
+            program: None,
+        };
+        start.leaves(left, "/tmp/j.sock".into());
+        start.forget();
+        let at = |socket| start.left_jar_at(socket);
+        assert_eq!(at(Some(Path::new("/tmp/j.sock"))), Some(PROGRAM));
+        assert_eq!(at(Some(Path::new("/tmp/other.sock"))), None);
+        assert_eq!(at(None), None);
+    }
+
     /// What a restore looks for, as its save says (#1869): only a file written
     /// before saves said it, naming nothing, has nothing to look for, and a
     /// save taken mid-start names a program only while that start had begun
