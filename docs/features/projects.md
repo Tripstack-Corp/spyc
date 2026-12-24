@@ -427,8 +427,9 @@ With none running, it says so and what to do. It names `spyc -r` when a saved se
 still run in their jars, as they do after you quit the terminal a spyc not in a jar of its own ran
 in, and when a saved session can start its programs again, as after a reboot; with
 nothing saved, it says to start `spyc`.
-If an attached session's spyc crashes, `spyc attach` gives your terminal back and says
-`spyc -r`, which brings the session back with its tabs' programs still running.
+If an attached session's spyc crashes, or its jar is killed, `spyc attach` gives your terminal
+back, says the session ended and names `spyc -r`, which brings it back with its tabs' programs still
+running.
 For a session that last ran on another machine sharing your home, it says which.
 A session attached somewhere else moves to the terminal you attach from, and the terminal it
 left says so. `spyc attach` needs a terminal: `ssh HOST spyc attach` gives it none, so use

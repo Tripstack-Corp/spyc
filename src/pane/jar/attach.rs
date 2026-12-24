@@ -190,9 +190,7 @@ pub fn run(name: Option<&str>, force: bool) -> anyhow::Result<()> {
     // the jar's lock, or the spyc it ran gone by its start time.
     if session_ended(&chosen.socket) || spyc.is_some_and(gone) {
         super::session::forget_this_token(&chosen.socket, &token);
-        if let Some(hint) = ended_hint(&chosen.name) {
-            eprintln!("spyc: {hint}");
-        }
+        eprintln!("spyc: {}", session_over(&chosen.name));
     }
     attached
 }
@@ -205,6 +203,12 @@ fn displaced(name: &str) -> String {
         "spyc: {name} was detached here by SIGTERM, as when another terminal attaches to it; \
          `spyc attach {name}` takes it back"
     )
+}
+
+/// That the session `name` ended, and what its tabs still run (`ended_hint`).
+fn session_over(name: &str) -> String {
+    let hint = ended_hint(name).map_or_else(String::new, |hint| format!("; {hint}"));
+    format!("the session {name} ended{hint}")
 }
 
 /// `e`, why `spyc attach` of the session `name` ends before it attaches,
@@ -582,6 +586,21 @@ fn address_of(socket: &Path) -> Option<String> {
     socket.file_stem()?.to_str().map(String::from)
 }
 
+/// An error saying so once `session`'s jar has gone, or holds only its spyc's
+/// exit.
+fn unless_over(session: &Running) -> anyhow::Result<()> {
+    let gone = matches!(
+        socket_state(&session.socket),
+        SocketState::Stale | SocketState::Missing
+    );
+    anyhow::ensure!(
+        !gone && !ended(&session.socket),
+        "{} ended while `spyc attach` asked; nothing to attach to",
+        session.name
+    );
+    Ok(())
+}
+
 /// The client attached to `session` now, read from its jar after any
 /// question, and when it started: `None` with none attached. A pid is the
 /// jar's client only while the jar names it, so the jar is asked on each
@@ -590,15 +609,7 @@ fn address_of(socket: &Path) -> Option<String> {
 fn attached_now(session: &Running) -> anyhow::Result<Option<(i32, Identity)>> {
     let until = Instant::now() + TAKEOVER_WAIT;
     loop {
-        let gone = matches!(
-            socket_state(&session.socket),
-            SocketState::Stale | SocketState::Missing
-        );
-        anyhow::ensure!(
-            !gone && !ended(&session.socket),
-            "{} ended while `spyc attach` asked; nothing to attach to",
-            session.name
-        );
+        unless_over(session)?;
         if let Some(first) = unless_met(client_of(&session.socket))? {
             let Some(pid) = first else {
                 return Ok(None);
@@ -884,6 +895,7 @@ fn take_over(session: &Running) -> anyhow::Result<()> {
     let until = Instant::now() + TAKEOVER_WAIT;
     let mut kill_at = Some(Instant::now() + TERM_GRACE);
     loop {
+        unless_over(session)?;
         match client_of(&session.socket) {
             Ok(Some(still)) if still == pid => {
                 if kill_at.is_some_and(|at| Instant::now() >= at) {
