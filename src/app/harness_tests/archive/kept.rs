@@ -102,7 +102,7 @@ fn yes(app: &mut App) {
 
 /// This spyc has gone: what it left under the state root is a dead process's.
 /// Its editors' folders are found there, as extracted files are.
-fn it_has_gone(archives: &Path) {
+pub(super) fn it_has_gone(archives: &Path) {
     let own = std::process::id().to_string();
     for dir in [archives.to_path_buf(), archives.with_file_name("edits")] {
         for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {

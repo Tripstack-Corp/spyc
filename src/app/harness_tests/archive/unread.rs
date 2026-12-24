@@ -3,6 +3,7 @@
 //! the archived text at the same path, so the save must be out of its way
 //! first, and pending once the archive is open.
 
+use super::kept::it_has_gone;
 use super::replaced::{NAMES, OPENED, entered, opened};
 use super::*;
 use crate::app::archive_ops::moments::once_at;
@@ -205,6 +206,76 @@ fn a_save_made_during_a_read_that_fails_is_pending_once_the_archive_opens() {
             assert_eq!(text(app, archive, "b.txt"), SAVED, "{name}");
             let mount = app.state.mounts.get(archive).expect("mounted");
             assert!(mount.journal.is_replaced("b.txt"), "{name}: not pending");
+        });
+    }
+}
+
+/// spyc is killed at `kill_at` of the re-read, an agent having saved `b.txt` in
+/// its staging tree just before: the next start keeps the save, and only that.
+fn a_save_just_before_a_kill_is_kept(name: &str, how: &str, kill_at: fn(PathBuf)) {
+    entered(name, false, |app, archive, _| {
+        let copy = opened(app, archive, "a.txt");
+        std::fs::write(copy, "changed by an agent\n").unwrap();
+        kill_at(tree_of(app, archive));
+        let write = app.cmd_archive("write");
+        let killed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| settle(app, write)));
+        assert!(killed.is_err(), "premise: {name}, {how}: it was killed");
+        let archives = archive.with_file_name("state").join("archives");
+        it_has_gone(&archives);
+        crate::app::archive::sweep_orphan_staging();
+        let left: Vec<PathBuf> = (std::fs::read_dir(&archives).unwrap())
+            .map(|e| e.unwrap().path())
+            .collect();
+        let [kept] = &left[..] else {
+            panic!("{name}, {how}: not one folder of kept changes: {left:?}");
+        };
+        let files = kept.join("files");
+        let save = std::fs::read_to_string(files.join("b.txt")).unwrap_or_default();
+        assert_eq!(save, SAVED, "{name}, {how}: the save is gone");
+        assert_eq!(
+            std::fs::read_dir(files).unwrap().count(),
+            1,
+            "{name}, {how}"
+        );
+    });
+}
+
+/// The folder a staging tree is in once it is moved out of its place.
+fn set_aside_tree(tree: &Path) -> PathBuf {
+    let own = tree.file_name().unwrap().to_string_lossy().into_owned() + ".gone-";
+    let mut all = std::fs::read_dir(tree.parent().unwrap()).unwrap().flatten();
+    let aside =
+        all.find(|e| e.path().is_dir() && e.file_name().to_string_lossy().starts_with(&own));
+    aside.expect("a tree set aside").path()
+}
+
+/// #2590: the old tree, or the one the archive was read into, is out of its
+/// place, and spyc hasn't looked in it again yet.
+#[test]
+fn a_save_as_a_tree_is_set_aside_outlives_a_kill_just_then() {
+    fn as_it_goes(tree: PathBuf) {
+        once_at("archive.aside", move || {
+            save_b(&set_aside_tree(&tree));
+            panic!("killed");
+        });
+    }
+    for name in NAMES {
+        a_save_just_before_a_kill_is_kept(name, "the old tree", as_it_goes);
+        a_save_just_before_a_kill_is_kept(name, "the new tree", |tree| {
+            once_at("archive.read-back", move || as_it_goes(tree));
+        });
+    }
+}
+
+/// The changed copies are held, and the old tree is still in its place.
+#[test]
+fn a_save_before_the_old_tree_is_set_aside_outlives_a_kill_just_then() {
+    for name in NAMES {
+        a_save_just_before_a_kill_is_kept(name, "before it goes", |tree| {
+            once_at("archive.held", move || {
+                save_b(&tree);
+                panic!("killed");
+            });
         });
     }
 }

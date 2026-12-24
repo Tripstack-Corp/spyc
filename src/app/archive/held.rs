@@ -226,6 +226,8 @@ impl ReadBack {
         saved: &dyn Fn(&Path) -> Vec<HeldCopy>,
     ) -> Option<PathBuf> {
         let gone = set_aside(self.staging.clone())?;
+        #[cfg(test)]
+        crate::app::archive_ops::moments::reach("archive.aside");
         let mut later = saved(&gone);
         later.retain(|copy| private::look(&gone.join(&copy.rel)).is_ok());
         if !hold_more(held, &self.archive, &self.staging, &gone, later) {
