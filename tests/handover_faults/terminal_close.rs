@@ -154,7 +154,7 @@ fn an_idle_spyc_whose_terminal_closes_leaves_every_jar_running() {
 
 /// The CPU time `pid` has used, as `ps` gives it.
 #[cfg(not(target_os = "linux"))]
-fn cpu_time(pid: i32) -> String {
+pub fn cpu_time(pid: i32) -> String {
     let out = std::process::Command::new(crate::fork_lock::tool("ps"))
         .args(["-o", "time=", "-p", &pid.to_string()])
         .fork_output()
@@ -164,7 +164,7 @@ fn cpu_time(pid: i32) -> String {
 
 /// The CPU time `pid` has used, in clock ticks, as `/proc` gives it.
 #[cfg(target_os = "linux")]
-fn cpu_time(pid: i32) -> String {
+pub fn cpu_time(pid: i32) -> String {
     let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
         return "unknown, as it has ended".to_string();
     };
@@ -209,7 +209,7 @@ impl Spyc {
     /// its window: its session's leader is a shell that holds back the
     /// `SIGHUP` a closed terminal sends it, as a login shell does until it
     /// passes it on, so spyc learns of the close only from its terminal.
-    fn start_closable(world: &World, exe: &Path, (home, cwd): (&Path, &Path)) -> Self {
+    pub fn start_closable(world: &World, exe: &Path, (home, cwd): (&Path, &Path)) -> Self {
         Self::spawn(world, exe, (home, cwd), &[], &[], true)
     }
 
