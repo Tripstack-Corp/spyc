@@ -25,7 +25,7 @@ mod saved_path;
 mod spared;
 mod started_since;
 mod words;
-pub use forget::forget_tasks;
+pub use forget::{forget_if_only_tasks, forget_tasks};
 pub use judged::{Around, Judged, Taken};
 pub use manifest::{
     ClosedProject, Held, MANIFEST_VERSION, Manifest, ProcessExact, SavedLive, SavedProject,

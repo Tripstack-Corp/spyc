@@ -781,4 +781,7 @@ The quit save skips a session with nothing to restore — no tabs, split or scop
 claims — unless a file already exists under its id. Each file holds one of the
 `MAX_SESSIONS` slots, so an empty quit would push out a real session. An
 existing file is still overwritten, so tabs closed before quitting don't come
-back on `-r`.
+back on `-r`. One this spyc made for a task and never had more in
+(`AppState::keeps_session`, and the file itself says so) is removed once its
+tasks are over, whether the quit ended them (#2501) or they had ended before it
+(#2619).

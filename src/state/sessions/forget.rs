@@ -1,5 +1,6 @@
 //! What a quit takes out of its saved session (#2045): the tasks it ended,
-//! and the session itself where they are all it ever had to restore (#2501).
+//! and the session itself where they (#2501), or ones that ended before it
+//! (#2619), are all it ever had to restore.
 
 use std::path::PathBuf;
 
@@ -30,6 +31,16 @@ pub fn forget_tasks(id: u64, gone: &[PathBuf], keep: bool) -> std::io::Result<bo
         return remove_session(id).map(|()| true);
     }
     save_session(&manifest).map(|()| false)
+}
+
+/// Remove the session saved under `id` where its file, as last saved, holds
+/// nothing or only tasks. Whether it did: one it couldn't remove stays, for
+/// the save to go over.
+pub fn forget_if_only_tasks(id: u64) -> bool {
+    super::sessions_dir()
+        .map(|dir| dir.join(session_file_name(id)))
+        .is_some_and(|path| super::prune::only_tasks(&path))
+        && remove_session(id).is_ok()
 }
 
 impl Manifest {

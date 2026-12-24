@@ -102,6 +102,11 @@ fn prune_sparing(
     gone
 }
 
+/// Whether the session file at `path` holds tasks alone, or nothing.
+pub(super) fn only_tasks(path: &Path) -> bool {
+    holds(path) != Holds::More
+}
+
 /// What the session file at `path` holds. One this build doesn't read whole,
 /// down to a field a later spyc added, may hold what it can't see.
 fn holds(path: &Path) -> Holds {

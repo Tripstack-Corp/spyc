@@ -286,3 +286,26 @@ fn a_quit_after_its_only_task_ended_by_itself_leaves_no_session() {
         assert!(said.starts_with("session saved"), "{what}: {said:?}");
     }
 }
+
+/// A quit saves before it ends its tasks, so its save still lists one that
+/// runs: a program that isn't seen to end is then found by a restore.
+#[test]
+fn a_quits_save_keeps_a_task_that_still_runs() {
+    let dir = short_dir();
+    let _program = EndIfOutlived(dir.path());
+    crate::state::with_state_root(&dir.path().join("state"), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        app.state.session_id = Some(ID);
+        app.state.session_name = Some(crate::state::session_names::generate());
+        // As `App::new` starts one, so the task is all the session has.
+        app.state.active_project_mut().home = Some(app.state.active_project().start_dir.clone());
+        start(&mut app, dir.path(), End::Lost);
+        assert!(app.autosave_now(), "premise: saved while the task ran");
+        assert!(!app.state.keeps_session, "premise: nothing else in it");
+        app.save_session();
+        let left = load_manifests().into_iter().find(|m| m.id == ID);
+        assert_eq!(left.map(|m| m.tasks.len()), Some(1), "the task isn't saved");
+        app.end_tasks_at_quit();
+        assert!(!session_exists(ID), "the ended task was all it had");
+    });
+}

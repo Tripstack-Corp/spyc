@@ -172,7 +172,7 @@ impl App {
         match crate::state::sessions::forget_tasks(id, gone, self.state.keeps_session) {
             Ok(false) => {}
             Ok(true) => {
-                const NONE: &str = "no session saved — what it had to restore has ended";
+                const NONE: &str = crate::app::session::NOTHING_LEFT;
                 let said = self.exit_summary.take().unwrap_or_default();
                 let cwd = said.find(super::super::cwd_file::NOT_WRITTEN);
                 let cwd = cwd.map(|at| format!(" · {}", &said[at..]));
