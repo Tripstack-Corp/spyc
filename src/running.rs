@@ -48,12 +48,24 @@ pub fn signalable(pid: impl TryInto<i32>) -> Signalable {
     else {
         return Signalable::NoSuchProcess;
     };
-    let said = match rustix::process::test_kill_process(pid) {
-        Ok(()) => Signalable::Yes,
-        Err(rustix::io::Errno::PERM) => Signalable::NotPermitted,
-        Err(_) => Signalable::NoSuchProcess,
-    };
-    if said != Signalable::NoSuchProcess && is_zombie(pid) {
+    signalable_by(
+        || match rustix::process::test_kill_process(pid) {
+            Ok(()) => Signalable::Yes,
+            Err(rustix::io::Errno::PERM) => Signalable::NotPermitted,
+            Err(_) => Signalable::NoSuchProcess,
+        },
+        || is_zombie(pid),
+    )
+}
+
+/// [`signalable`], by what `kill` says of the process and whether its state
+/// is seen to be a zombie's.
+pub fn signalable_by(
+    kill_says: impl Fn() -> Signalable,
+    is_zombie: impl FnOnce() -> bool,
+) -> Signalable {
+    let said = kill_says();
+    if said != Signalable::NoSuchProcess && is_zombie() {
         return Signalable::NoSuchProcess;
     }
     said
