@@ -74,6 +74,23 @@ fn a_terminal_closed_just_as_spyc_quits_doesnt_hold_it() {
     ended_without_a_crash(&world, &mut a);
 }
 
+/// #2529: the terminal closes once `^d` has let the session go and restored
+/// it: what spyc says last has nowhere to go, and that is no crash.
+#[test]
+fn a_terminal_closed_just_after_a_detach_is_no_crash() {
+    let _turn = Turn::take();
+    let (world, mut a, _) = closed_at("detach.says", TABS, b"\x04", |_| {});
+    ended_without_a_crash(&world, &mut a);
+}
+
+/// The same just after `:q`.
+#[test]
+fn a_terminal_closed_just_after_a_quit_is_no_crash() {
+    let _turn = Turn::take();
+    let (world, mut a, _) = closed_at("upgrade.left-loop", TABS, b":q\ry", |_| {});
+    ended_without_a_crash(&world, &mut a);
+}
+
 /// #2530: spyc started with its standard input elsewhere reads its keys from
 /// `/dev/tty`, and ends when that terminal closes with nothing to draw. Linux:
 /// macOS can't watch `/dev/tty`.
