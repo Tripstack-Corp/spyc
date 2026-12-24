@@ -611,6 +611,13 @@ impl App {
                 // The fs-driven refresh may have shifted cursor_file /
                 // git_branch — mirror the old inline `context_dirty`.
                 self.view.project_mut().context_dirty = true;
+            } else if self.state.focused_side() == side
+                && self.state.col(side).listing.dir == listing.dir
+            {
+                // Its rows were rebuilt meanwhile, by a git result as much as
+                // by a newer read. Which is not known, and the change this
+                // read was for must be shown: read it again.
+                self.runtime.listing_refresh_dirty = true;
             }
         }
         // A refresh requested while this read was in flight → re-spawn
@@ -977,9 +984,10 @@ mod tests {
             },
         ));
         app.apply_file_outcomes();
-        assert!(!app.runtime.listing_refresh_inflight, "in-flight cleared");
-        // Discarded → apply_refreshed_listing never ran, so no generation bump.
+        // Discarded → apply_refreshed_listing never ran, so no generation bump;
+        // and the directory, still shown, is read again.
         assert_eq!(app.state.col(side).list_generation, generation);
+        assert!(app.runtime.listing_refresh_inflight, "read again");
     }
 
     #[test]
