@@ -6,7 +6,7 @@ use super::replaced::{NAMES, OPENED, entered, opened, packed};
 use super::resaved::{SAVED, badge, noticed, save, text, write_back};
 use super::*;
 use crate::app::archive_ops::MaterializeThen;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{MetadataExt, PermissionsExt, chown, symlink};
 
 const AGAIN: &str = "and saved again\n";
 
@@ -311,5 +311,79 @@ fn an_archive_copied_in_as_a_link_is_written_there_and_not_where_it_leads() {
                 assert_eq!(text(app, &at, "a.txt"), SAVED, "{how}: {said}");
             });
         }
+    }
+}
+
+/// Whoever could read or change the archive before a write still can.
+#[test]
+fn a_write_keeps_the_archives_mode() {
+    for name in NAMES {
+        for linked in [false, true] {
+            for mode in [0o644, 0o664, 0o600, 0o640, 0o444, 0o755] {
+                entered(name, false, |app, archive, _| {
+                    let mut real = archive.to_path_buf();
+                    if linked {
+                        real = archive.with_file_name("the-archive");
+                        std::fs::rename(archive, &real).unwrap();
+                        symlink("the-archive", archive).unwrap();
+                    }
+                    let given = std::fs::Permissions::from_mode(mode);
+                    std::fs::set_permissions(&real, given).unwrap();
+                    changed(app, archive, "a.txt", name);
+                    write_back(app);
+                    let now = real.metadata().unwrap().mode() & 0o7777;
+                    let said = app.flash_text().unwrap_or_default().to_string();
+                    assert_eq!(badge(app, archive), "", "{name}: {said}");
+                    assert_eq!(now, mode, "{name}, linked {linked}: {now:o} for {mode:o}");
+                });
+            }
+        }
+    }
+}
+
+/// The same for the group it is of, and for the owner where that is allowed: an
+/// administrator may give a file to anyone, and others one of their groups.
+#[test]
+fn a_write_keeps_the_archives_owner_and_group() {
+    entered("pkg.zip", false, |app, archive, _| {
+        let own = archive.metadata().unwrap().gid();
+        let groups = rustix::process::getgroups().unwrap_or_default();
+        let given = chown(archive, Some(4242), Some(4243)).is_ok()
+            || (groups.iter().map(|group| group.as_raw()))
+                .any(|group| group != own && chown(archive, None, Some(group)).is_ok());
+        if !given {
+            return;
+        }
+        let was = archive.metadata().unwrap();
+        changed(app, archive, "a.txt", "pkg.zip");
+        write_back(app);
+        let now = archive.metadata().unwrap();
+        assert_ne!(now.ino(), was.ino(), "premise: another file");
+        assert_eq!((now.uid(), now.gid()), (was.uid(), was.gid()));
+    });
+}
+
+/// An archive in another one is a member with a mode too.
+#[test]
+fn a_write_of_an_archive_inside_another_keeps_the_mode_it_has_there() {
+    for name in NAMES {
+        entered(name, false, |app, archive, _| {
+            let new = archive.with_file_name("new.zip");
+            std::fs::write(&new, packed("pkg.zip", OPENED)).unwrap();
+            std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o644)).unwrap();
+            copy_in(app, new, archive.to_path_buf());
+            let at = archive.join("new.zip");
+            enter(app, &at);
+            let a = opened(app, &at, "a.txt");
+            save(&a, SAVED, false);
+            app.scan_archive_edits();
+            write_back(app);
+            app.state.change_dir(archive, None, None, "");
+            let _ = app.state.mounts.remove(&at);
+            write_back(app);
+            let mount = app.state.mounts.get(archive).expect("mounted");
+            let mode = mount.index.get("new.zip").expect("a member").mode;
+            assert_eq!(mode.map(|mode| mode & 0o777), Some(0o644), "{name}");
+        });
     }
 }
