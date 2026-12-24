@@ -84,7 +84,9 @@ impl App {
             }
             if !said {
                 said = true;
-                eprintln!("spyc: waiting for {left} task(s) still starting, to end them…");
+                crate::stderr_capture::say(format_args!(
+                    "spyc: waiting for {left} task(s) still starting, to end them…"
+                ));
                 self.state.note_event(&format!(
                     "quit: waiting for {left} task(s) still starting, to end them"
                 ));
@@ -164,7 +166,9 @@ impl App {
             return;
         }
         if let Err(e) = crate::state::sessions::forget_tasks(id, gone) {
-            eprintln!("spyc: the saved session still lists the tasks this quit ended: {e:#}");
+            crate::stderr_capture::say(format_args!(
+                "spyc: the saved session still lists the tasks this quit ended: {e:#}"
+            ));
         }
     }
 }
@@ -186,7 +190,7 @@ impl EndedAtQuit {
     /// quit ended tasks, none could hold it.
     fn by(what: String, host: &mut PtyHost) -> Self {
         let ran = !host.closed;
-        let waits = super::super::run::says_it_waits(&what, host);
+        let waits = super::super::closes::says_it_waits(&what, host);
         host.shutdown_or_leave(END_WAIT, waits);
         let may_run = host.may_run_on();
         let end = host.exit_status.as_ref().map(ProgramEnd::of);

@@ -551,6 +551,7 @@ impl App {
     /// so the jar, and restores the session. Says what runs on when the `exec`
     /// fails.
     pub fn hand_over(&mut self, handover: &Handover) -> anyhow::Result<()> {
+        use std::io::Write as _;
         use std::os::unix::process::CommandExt;
         let Handover {
             name,
@@ -588,7 +589,11 @@ impl App {
             });
         }
         crate::pause::at("detach.says");
-        println!("[detached from {name}: `spyc attach {name}` brings it back]");
+        // A terminal closed since has nowhere to show it: `println!` panics.
+        let _ = writeln!(
+            std::io::stdout(),
+            "[detached from {name}: `spyc attach {name}` brings it back]"
+        );
         Ok(())
     }
 

@@ -138,6 +138,14 @@ pub fn finish() -> Option<PathBuf> {
     kept(&redirect.path, &redirect.log)
 }
 
+/// Say `line` on standard error as spyc leaves. It is dropped once the
+/// terminal has gone: `eprintln!` panics then, and a quit or a `^d` would end
+/// as a crash (#2529).
+pub fn say(line: impl std::fmt::Display) {
+    use io::Write as _;
+    let _ = writeln!(io::stderr(), "{line}");
+}
+
 /// Once the terminal is lost (#2243), for the rest of the run: fd 2 to this
 /// run's log for good and fd 1 to `/dev/null`, fd 2 too with no log. A
 /// closed terminal fails every write, and a print that fails panics, so
