@@ -22,6 +22,15 @@
 //! as the name on disk. A run of three or more, or one at the text's start or
 //! end, is escaped as `seen` escapes it ([`cleaned_text`]).
 //!
+//! An escape reads back (#1994): a `\u{` the text holds itself is written
+//! `\u{5c}u{`, so each `\u{…}` in an answer stands for one character, and a
+//! tool reads it so in each argument that names a file, a directory or a
+//! branch ([`handed_back`]). A line break, a carriage return and a tab are
+//! `\n`, `\r` and `\t`, which don't. A `\u{` in a sentence or in
+//! `get_pane_info`'s view stays as it is, as what they quote may be escaped
+//! already. A search hit's [`LINE`] is a preview of a file's line, no name:
+//! its own `\u{` stays as the file has it.
+//!
 //! The paths and headers spyc writes around a file's bytes are cleaned:
 //! `git_diff`'s `diff --git`, `---`/`+++`, rename, copy, binary and
 //! submodule lines name each file through [`cleaned_text`].
@@ -34,25 +43,34 @@
 
 use serde_json::Value;
 
+/// The field a content search hit has its line in (`grep_matches_to_json`).
+const LINE: &str = "text";
+
 /// `answer` as it may leave: every string in it cleaned, keys included,
-/// when it is a JSON object or array, else the whole text. Cleaned again, it
-/// is unchanged.
+/// when it is a JSON object or array, else the whole text: a sentence, whose
+/// `\u{` stays as it is, since what it quotes may be escaped already.
+/// Cleaned once: an escape in JSON is itself escaped the next time.
 pub(super) fn cleaned(answer: &str) -> String {
     match serde_json::from_str::<Value>(answer) {
         Ok(mut data @ (Value::Object(_) | Value::Array(_))) => {
             clean_strings(&mut data);
             data.to_string()
         }
-        _ => cleaned_text(answer),
+        _ => escaped(answer),
     }
 }
 
 /// `text` as an answer carries it, read as text whatever it holds: each
 /// control and format character escaped as `spyc_jar::clean::seen` escapes
 /// it, but a zero-width joiner or non-joiner, one or two between characters
-/// that are seen, kept. Nothing is cut or respaced. Cleaned again, it is
-/// unchanged.
+/// that are seen, kept; and the `\u{` of its own so that no reader takes it
+/// for an escape. Nothing is cut or respaced.
 pub(super) fn cleaned_text(text: &str) -> String {
+    escaped(&text.replace(r"\u{", r"\u{5c}u{"))
+}
+
+/// [`cleaned_text`], but for a `\u{` in `text`, left as it is.
+fn escaped(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
     let mut escaped = String::new();
@@ -97,16 +115,80 @@ fn clean(text: &str) -> String {
     cleaned_text(text)
 }
 
+/// The arguments of a tool call that name files, directories or branches.
+const NAMES: [&str; 6] = ["base", "branch", "path", "paths", "patterns", "root"];
+
+/// `args`, a tool call's, with each `\u{…}` in its [`NAMES`] read as the
+/// character [`cleaned_text`] wrote it for, so a name an answer carried names
+/// the same thing handed back.
+pub(super) fn handed_back(args: &Value) -> Value {
+    fn read(data: &mut Value) {
+        match data {
+            Value::String(text) => *text = unescaped(text),
+            Value::Array(items) => items.iter_mut().for_each(read),
+            _ => {}
+        }
+    }
+    let mut args = args.clone();
+    for name in NAMES {
+        if let Some(named) = args.get_mut(name) {
+            read(named);
+        }
+    }
+    args
+}
+
+/// `text` with each `\u{…}` that spells a character read as it.
+fn unescaped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once(r"\u{") {
+        out.push_str(before);
+        let spelled = after.split_once('}').and_then(|(hex, then)| {
+            let hex = Some(hex).filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit()))?;
+            let c = u32::from_str_radix(hex, 16).ok().and_then(char::from_u32)?;
+            Some((c, then))
+        });
+        if let Some((c, then)) = spelled {
+            out.push(c);
+            rest = then;
+        } else {
+            out.push_str(r"\u{");
+            rest = after;
+        }
+    }
+    out + rest
+}
+
+/// Clean a list's item inside a list: a line of `get_pane_info`'s view, whose
+/// names the screen's cleaner has already escaped.
+fn clean_line_of_view(line: &mut Value) {
+    match line {
+        Value::String(line) => *line = escaped(line),
+        line => clean_strings(line),
+    }
+}
+
 /// Clean every string in `data`, each key of an object's too.
 fn clean_strings(data: &mut Value) {
     match data {
         Value::String(text) => *text = clean(text),
-        Value::Array(items) => items.iter_mut().for_each(clean_strings),
+        Value::Array(items) => {
+            for item in items {
+                match item {
+                    Value::Array(lines) => lines.iter_mut().for_each(clean_line_of_view),
+                    item => clean_strings(item),
+                }
+            }
+        }
         Value::Object(fields) => {
             *fields = std::mem::take(fields)
                 .into_iter()
                 .map(|(key, mut value)| {
-                    clean_strings(&mut value);
+                    match &mut value {
+                        Value::String(line) if key == LINE => *line = escaped(line),
+                        value => clean_strings(value),
+                    }
                     (clean(&key), value)
                 })
                 .collect();
@@ -119,7 +201,7 @@ fn clean_strings(data: &mut Value) {
 mod tests {
     use serde_json::{Value, json};
 
-    use super::{cleaned, cleaned_text};
+    use super::{cleaned, cleaned_text, handed_back, unescaped};
 
     const HOSTILE: &str = "a\u{9b}\u{202e}\u{200b}\u{1b}[2J\nb";
 
@@ -147,7 +229,6 @@ mod tests {
             (json!(3), json!(true))
         );
         assert!(back["none"].is_null());
-        assert_eq!(cleaned(&out), out, "cleaned again, unchanged");
     }
 
     #[test]
@@ -156,7 +237,6 @@ mod tests {
         let out = cleaned(&long);
         assert!(!out.chars().any(raw), "{out}");
         assert!(out.ends_with(&"x".repeat(500)), "never cut: {out}");
-        assert_eq!(cleaned(&out), out);
         assert_eq!(cleaned("42"), "42", "a bare number is text");
     }
     #[test]
@@ -177,6 +257,37 @@ mod tests {
             json!([r"  two  spaces\t "]).to_string()
         );
         assert_eq!(cleaned(name), r"  two  spaces\t ");
+    }
+
+    /// #1994: every text without a line break or a tab reads back as it was,
+    /// an escape it holds itself among them, and a hit's line keeps its own.
+    #[test]
+    fn a_cleaned_text_reads_back_as_it_was() {
+        for text in [
+            "a\u{202e}b",
+            r"a\u{202e}b",
+            r"a\u{5c}u{202e}b",
+            "a\\\u{202e}b",
+            r"\u{",
+            r"\u{}\u{110000}\u{+41}\u{zz}\u{41",
+            r"C:\users\u",
+            "\u{0}\u{7f}\u{9b}\u{feff}",
+            "plain",
+        ] {
+            let out = cleaned_text(text);
+            assert!(!out.chars().any(raw), "{out}");
+            assert_eq!(unescaped(&out), text, "through {out:?}");
+        }
+        let none = r"\u{}\u{+41}\u{zz}\u{41";
+        assert_eq!(unescaped(none), none);
+        let hit = json!([{"path": r"\u{41}", "text": "\\u{41} \u{202e}"}]).to_string();
+        let back: Value = serde_json::from_str(&cleaned(&hit)).expect("still JSON");
+        assert_eq!(back[0]["path"], r"\u{5c}u{41}");
+        assert_eq!(back[0]["text"], r"\u{41} \u{202e}");
+        for view in [r#"[["tab a\\u{202e}b"]]"#, r"no file a\u{202e}b"] {
+            assert_eq!(cleaned(view), view, "escaped twice");
+        }
+        assert_eq!(handed_back(&json!({"path": 3})), json!({"path": 3}));
     }
 
     /// Ruling 7: one or two joiners between seen characters are kept; three
@@ -204,7 +315,7 @@ mod tests {
             ("\u{200D}", r"\u{200d}"),
         ] {
             assert_eq!(cleaned_text(raw), out, "{raw:?}");
-            assert_eq!(cleaned_text(out), out, "cleaned again, unchanged");
+            assert_eq!(unescaped(out), raw, "read back");
         }
     }
 }

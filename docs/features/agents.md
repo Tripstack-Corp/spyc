@@ -69,11 +69,13 @@ What a tool answers that spyc didn't write, such as a tab's label, a file,
 branch or worktree name, a commit's subject or another agent's scope claim,
 reaches the agent with its control and format characters escaped
 (`\u{202e}`), and each description says so; spyc keeps the text as given
-everywhere else. Nothing is cut, so a path or a name handed back still
-works, and one or two zero-width joiners between letters stay as they are,
-so an emoji sequence or a Persian word comes back as it is on disk. A
-file's own text, from `get_file_content` or the lines of a `git_diff`
-patch, comes as it is; the file names in the patch's headers are escaped.
+everywhere else. Nothing is cut, and a path or a branch handed back with its
+escapes still names the same one, even beside one whose name holds those
+very characters: its backslash comes as `\u{5c}`. One or two zero-width
+joiners between letters stay as they are, so an emoji sequence or a Persian
+word comes back as it is on disk. A file's own text, from
+`get_file_content` or the lines of a `git_diff` patch, comes as it is; the
+file names in the patch's headers are escaped.
 A content search hit's `text` is a preview of the line, not the line: at
 most 400 characters (`cut` says when it was cut), tabs widened and control
 characters drawn as `·`. `get_file_content` gives the line as it is.

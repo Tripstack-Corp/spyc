@@ -498,7 +498,7 @@ fn handle_tools_call(
     caller: &Caller,
 ) -> io::Result<()> {
     let name = params["name"].as_str().unwrap_or("");
-    let args = &params["arguments"];
+    let args = &super::answer::handed_back(&params["arguments"]);
 
     // Telemetry: tell the live spyc which tool was called so the `A` overlay
     // can tally per-tool usage. Fire-and-forget (dummy reply) and only when a
