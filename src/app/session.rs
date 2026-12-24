@@ -242,6 +242,9 @@ impl App {
         if save_result.is_ok() {
             self.note_session_saved();
             self.listed_in_a_save(&manifest);
+        } else {
+            // The file there is an older save, all there is to restore.
+            self.state.keeps_session = true;
         }
         self.build_exit_summary(&manifest, &save_result);
     }
