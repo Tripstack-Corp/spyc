@@ -320,7 +320,14 @@ pub fn install_in(dir: &Path) -> std::io::Result<()> {
 /// host the user never installed into. `false` installs everywhere, which is what
 /// `--install-skill` and `:skill update` mean.
 pub fn install_all(only_installed: bool) -> anyhow::Result<Vec<(Host, PathBuf)>> {
-    let targets = hosts();
+    install_to(hosts(), only_installed)
+}
+
+/// [`install_all`], for `targets`.
+pub fn install_to(
+    targets: Vec<(Host, PathBuf)>,
+    only_installed: bool,
+) -> anyhow::Result<Vec<(Host, PathBuf)>> {
     if targets.is_empty() {
         anyhow::bail!("cannot resolve $HOME — no place to install the skill");
     }
@@ -335,10 +342,11 @@ pub fn install_all(only_installed: bool) -> anyhow::Result<Vec<(Host, PathBuf)>>
     Ok(done)
 }
 
-/// Remove the skill from every host. Returns the hosts it was removed from.
-pub fn remove_all() -> anyhow::Result<Vec<Host>> {
+/// Remove the skill from each of `targets`. Returns the hosts it was removed
+/// from.
+pub fn remove_from(targets: Vec<(Host, PathBuf)>) -> anyhow::Result<Vec<Host>> {
     let mut gone = Vec::new();
-    for (host, dir) in hosts() {
+    for (host, dir) in targets {
         if dir.exists() {
             std::fs::remove_dir_all(&dir)?;
             gone.push(host);

@@ -575,6 +575,7 @@ mod tests {
             Message::Wake(Wake::ClipboardPaste),
             Message::Wake(Wake::ClipboardCopy),
             Message::Wake(Wake::Wiring),
+            Message::Wake(Wake::Skill),
             Message::Wake(Wake::JumpDefault),
             Message::Wake(Wake::PaneStart),
             Message::Wake(Wake::Autosave),

@@ -127,7 +127,7 @@ fn a_listing_refresh_from_x_never_replaces_ys() {
             "X's listing replaced Y's column"
         );
         assert!(
-            !app.runtime.listing_refresh_inflight,
+            !app.runtime.listing_refresh.inflight,
             "the read is no longer in flight"
         );
     });

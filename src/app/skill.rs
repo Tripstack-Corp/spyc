@@ -1,8 +1,23 @@
 //! App-layer glue for the installable agent skill (`crate::skill`): the startup
 //! update offer and the `:skill` command.
 
-use crate::app::{App, Effect, Mode, Prompt, PromptKind};
+use crate::app::landing::spawn_worker;
+use crate::app::{App, Effect, Mode, Prompt, PromptKind, Wake};
 use crate::skill;
+
+/// What the skill's worker is asked to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SkillOp {
+    /// Install it for every host.
+    Install,
+    /// Update it for the hosts that have it: accepting the startup offer
+    /// never adopts a host the user never installed to.
+    Refresh,
+    Remove,
+}
+
+/// What it did: the hosts it was done for.
+pub(super) type SkillOutcome = (SkillOp, anyhow::Result<Vec<&'static str>>);
 
 /// The update offer's question for `who` (e.g. `claude + codex skill`).
 /// Staleness is a content hash, and a `-CURRENT` build keeps one version for
@@ -102,46 +117,8 @@ impl App {
                     parts.join(", ")
                 ));
             }
-            "update" | "install" => match skill::install_all(false) {
-                Ok(done) if done.is_empty() => {
-                    self.state.flash_error("nowhere to install the skill");
-                }
-                Ok(done) => {
-                    // A manual update is an explicit decision, so clear any
-                    // remembered decline — otherwise a later edit to the skill
-                    // would stay silenced by a stale "no".
-                    crate::state::skill_prompt::clear();
-                    let where_ = done
-                        .iter()
-                        .map(|(h, _)| h.label())
-                        .collect::<Vec<_>>()
-                        .join(" + ");
-                    self.state.flash_info(format!(
-                        "spyc skill v{} installed for {where_}",
-                        skill::embedded_version(),
-                    ));
-                }
-                Err(e) => self
-                    .state
-                    .flash_error(format!("skill install failed: {e:#}")),
-            },
-            "remove" | "uninstall" => match skill::remove_all() {
-                Ok(gone) if gone.is_empty() => {
-                    self.state.flash_info("spyc skill was not installed");
-                }
-                Ok(gone) => {
-                    let where_ = gone
-                        .iter()
-                        .map(|h| h.label())
-                        .collect::<Vec<_>>()
-                        .join(" + ");
-                    self.state
-                        .flash_info(format!("spyc skill removed from {where_}"));
-                }
-                Err(e) => self
-                    .state
-                    .flash_error(format!("skill remove failed: {e:#}")),
-            },
+            "update" | "install" => self.start_skill_work(SkillOp::Install),
+            "remove" | "uninstall" => self.start_skill_work(SkillOp::Remove),
             "ask" => {
                 crate::state::skill_prompt::clear();
                 self.state
@@ -152,6 +129,101 @@ impl App {
             )),
         }
         Vec::new()
+    }
+
+    /// Write or remove the skill's files on a worker: each is synced, which a
+    /// slow disk makes long. One at a time, as both change the same files.
+    pub(super) fn start_skill_work(&mut self, op: SkillOp) {
+        if self.runtime.skill_work.awaited() > 0 {
+            self.state.flash_error(
+                "the spyc skill's files are still being written; try again in a moment",
+            );
+            return;
+        }
+        let targets = skill::hosts();
+        let cooking = self.start_cooking();
+        let landed = self
+            .runtime
+            .skill_work
+            .sender_awaited(self.loop_waker(Wake::Skill));
+        let labels = |done: Vec<skill::Host>| done.into_iter().map(skill::Host::label).collect();
+        spawn_worker(
+            landed,
+            move || {
+                let _cooking = cooking;
+                let installed = |only_installed| {
+                    skill::install_to(targets.clone(), only_installed)
+                        .map(|done| done.into_iter().map(|(host, _)| host).collect())
+                };
+                let done = match op {
+                    SkillOp::Install => installed(false),
+                    SkillOp::Refresh => installed(true),
+                    SkillOp::Remove => skill::remove_from(targets.clone()),
+                };
+                (op, done.map(labels))
+            },
+            move |why| (op, Err(anyhow::anyhow!(why))),
+        );
+    }
+
+    /// Say what the skill's worker did. Whether anything landed.
+    pub(super) fn apply_skill_outcomes(&mut self) -> bool {
+        let landed = self.runtime.skill_work.drain();
+        let any = !landed.is_empty();
+        for (op, done) in landed {
+            self.apply_skill_outcome(op, done);
+        }
+        any
+    }
+
+    fn apply_skill_outcome(&mut self, op: SkillOp, done: anyhow::Result<Vec<&'static str>>) {
+        let hosts = match done {
+            Ok(hosts) => hosts,
+            Err(e) => {
+                let what = if op == SkillOp::Remove {
+                    "remove"
+                } else {
+                    "install"
+                };
+                self.state
+                    .flash_error(format!("skill {what} failed: {e:#}"));
+                return;
+            }
+        };
+        let where_ = hosts.join(" + ");
+        match op {
+            SkillOp::Install if hosts.is_empty() => {
+                self.state.flash_error("nowhere to install the skill");
+            }
+            SkillOp::Install => {
+                // A manual update is an explicit decision, so clear any
+                // remembered decline — otherwise a later edit to the skill
+                // would stay silenced by a stale "no".
+                crate::state::skill_prompt::clear();
+                self.state.flash_info(format!(
+                    "spyc skill v{} installed for {where_}",
+                    skill::embedded_version(),
+                ));
+            }
+            SkillOp::Refresh => self.state.flash_info(format!(
+                "spyc skill updated for {where_} (`:skill` to manage)"
+            )),
+            SkillOp::Remove if hosts.is_empty() => {
+                self.state.flash_info("spyc skill was not installed");
+            }
+            SkillOp::Remove => self
+                .state
+                .flash_info(format!("spyc skill removed from {where_}")),
+        }
+    }
+
+    /// Wait for the skill's worker, if one runs: half its files written would
+    /// read as the user's edits at the next start.
+    pub(super) fn finish_skill_work(&mut self) {
+        while self.runtime.skill_work.awaited() > 0 {
+            self.runtime.skill_work.wait_for_one();
+            self.apply_skill_outcomes();
+        }
     }
 }
 
@@ -186,6 +258,7 @@ mod tests {
                 });
                 assert!(steps.is_empty(), ":skill update: {steps:?}");
                 written("the skill's files");
+                app.finish_skill_work();
 
                 let edited = tmp.path().join("skills/claude/SKILL.md");
                 std::fs::write(edited, "an older copy").unwrap();
@@ -201,7 +274,12 @@ mod tests {
                     let _ = app.handle_key(y).unwrap();
                 });
                 assert!(steps.is_empty(), "y: {steps:?}");
+                app.finish_skill_work();
                 written("the edited file, written again");
+                assert_eq!(
+                    app.flash_text(),
+                    Some("spyc skill updated for claude + agy (`:skill` to manage)")
+                );
             });
         });
     }

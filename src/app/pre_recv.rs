@@ -89,7 +89,7 @@ impl App {
         if self.apply_graveyard_outcomes() {
             ctx.draw.mark(3);
         }
-        if self.apply_wiring_outcomes() {
+        if self.apply_wiring_outcomes() | self.apply_skill_outcomes() {
             ctx.draw.mark(3);
         }
 

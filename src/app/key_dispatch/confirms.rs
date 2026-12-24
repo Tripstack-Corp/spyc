@@ -399,23 +399,9 @@ impl App {
             return Vec::new();
         };
         match key.code {
-            // `true` = refresh only the hosts that already have it. Accepting an
-            // update must not silently adopt a host the user never installed to.
-            KeyCode::Char('y' | 'Y') => match crate::skill::install_all(true) {
-                Ok(done) => {
-                    let hosts = done
-                        .iter()
-                        .map(|(h, _)| h.label())
-                        .collect::<Vec<_>>()
-                        .join(" + ");
-                    self.state.flash_info(format!(
-                        "spyc skill updated for {hosts} (`:skill` to manage)"
-                    ));
-                }
-                Err(e) => self
-                    .state
-                    .flash_error(format!("skill install failed: {e:#}")),
-            },
+            KeyCode::Char('y' | 'Y') => {
+                self.start_skill_work(crate::app::skill::SkillOp::Refresh);
+            }
             KeyCode::Char('n' | 'N') => {
                 crate::state::skill_prompt::decline(&fingerprint);
                 self.state
