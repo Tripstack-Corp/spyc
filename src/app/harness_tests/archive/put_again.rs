@@ -7,6 +7,7 @@ use super::resaved::{SAVED, badge, noticed, save, text, write_back};
 use super::*;
 use crate::app::file_ops::FileOp;
 use crate::app::graveyard_ops::GraveyardOp;
+use crate::archive::index::ArchiveEntryKind;
 
 pub(super) const NEW: &str = "a new file\n";
 
@@ -78,11 +79,12 @@ fn pending_with_a(app: &mut App, archive: &Path, how: &str) -> String {
     badge(app, archive)
 }
 
-/// Each member and its text.
+/// Each file in the archive and its text.
 pub(super) fn members(app: &mut App, archive: &Path) -> Vec<(String, String)> {
     let mount = app.state.mounts.get(archive).expect("mounted");
     let index = mount.index.clone();
     let mut all: Vec<(String, String)> = (index.entries.iter())
+        .filter(|entry| entry.kind != ArchiveEntryKind::Dir)
         .map(|entry| {
             let _ = opened(app, archive, &entry.inner);
             (entry.inner.clone(), text(app, archive, &entry.inner))

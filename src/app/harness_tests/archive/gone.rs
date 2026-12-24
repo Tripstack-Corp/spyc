@@ -296,6 +296,44 @@ fn a_file_a_late_save_adds_is_known_by_its_own_path_too() {
     });
 }
 
+/// `a.txt` as `notes`, written and read.
+fn notes(app: &mut App, archive: &Path) -> PathBuf {
+    rename(app, archive, "a.txt", "notes");
+    write_back(app);
+    opened(app, archive, "notes")
+}
+
+/// A folder has the name the member had, whose program still saves there.
+#[test]
+fn a_late_save_where_a_folder_is_now_is_the_members() {
+    let into_it: fn(&mut App, &Path) -> PathBuf = |app, archive| {
+        let at = notes(app, archive);
+        rename(app, archive, "notes", "tmp");
+        rename(app, archive, "tmp", "notes/old.txt");
+        write_back(app);
+        at
+    };
+    is_added(into_it, &[("b.txt", B), ("c.txt", C)], "notes/old.txt");
+    let anothers: fn(&mut App, &Path) -> PathBuf = |app, archive| {
+        let at = notes(app, archive);
+        rename(app, archive, "notes", "n.txt");
+        write_back(app);
+        rename(app, archive, "b.txt", "notes/b.txt");
+        write_back(app);
+        at
+    };
+    is_added(anothers, &[("c.txt", C), ("notes/b.txt", B)], "n.txt");
+    let gone: fn(&mut App, &Path) -> PathBuf = |app, archive| {
+        let at = notes(app, archive);
+        remove(app, archive, "notes");
+        write_back(app);
+        rename(app, archive, "b.txt", "notes/b.txt");
+        write_back(app);
+        at
+    };
+    is_added(gone, &[("c.txt", C), ("notes/b.txt", B)], "notes-2");
+}
+
 /// A member whose name and path were another's is changed like any other: read,
 /// saved and copied over.
 #[test]
