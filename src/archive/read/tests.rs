@@ -1839,6 +1839,8 @@ fn a_streamed_member_is_read_again_once_its_copy_is_gone() {
     assert_eq!(member_bytes_within(&mut from, entry, 3).unwrap(), b"two");
     let over = member_bytes_within(&mut from, entry, 2).expect_err("over the limit");
     assert!(over.to_string().contains("larger"), "{over:#}");
+    let read = read_streamed_member(&mut from, entry, 2).unwrap();
+    assert_eq!(read, b"tw", "no more is read than the limit");
     let at = materialize(&mut from, entry, &staging).unwrap();
     assert_eq!(std::fs::read(at).unwrap(), b"two");
 }

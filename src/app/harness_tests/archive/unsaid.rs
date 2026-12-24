@@ -3,7 +3,7 @@
 
 use super::put_again::{copy_in, members, outside, remove, rename};
 use super::replaced::{NAMES, OPENED, entered, opened, packed};
-use super::resaved::{SAVED, badge, noticed, save, text, write_back};
+use super::resaved::{SAVED, badge, noticed, save, save_in_a_new_folder, text, write_back};
 use super::*;
 use crate::app::archive_ops::MaterializeThen;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, chown, symlink};
@@ -267,6 +267,39 @@ fn an_archive_opened_by_a_link_is_written_where_it_is() {
     }
 }
 
+/// The link leads to another, by way of a second folder: each stays one.
+#[test]
+fn an_archive_opened_by_a_link_to_a_link_is_written_where_it_is() {
+    for name in NAMES {
+        entered(name, false, |app, archive, _| {
+            let [one, two] = ["one", "two"].map(|folder| archive.with_file_name(folder));
+            std::fs::create_dir(&one).unwrap();
+            std::fs::create_dir(&two).unwrap();
+            let real = two.join("the-archive");
+            std::fs::rename(archive, &real).unwrap();
+            symlink("../two/the-archive", one.join("a-link")).unwrap();
+            symlink("one/a-link", archive).unwrap();
+            changed(app, archive, "a.txt", name);
+            write_back(app);
+            let said = app.flash_text().unwrap_or_default().to_string();
+            for link in [archive, &one.join("a-link")] {
+                let found = std::fs::symlink_metadata(link).unwrap();
+                assert!(
+                    found.is_symlink(),
+                    "{name}: {} is gone: {said}",
+                    link.display()
+                );
+            }
+            assert!(
+                std::fs::read(&real).unwrap() != packed(name, OPENED),
+                "{name}: the archive is as it was: {said}"
+            );
+            let _ = opened(app, archive, "a.txt");
+            assert_eq!(text(app, archive, "a.txt"), SAVED, "{name}: {said}");
+        });
+    }
+}
+
 /// Enter `at`, an archive in the one `app` has open.
 fn enter(app: &mut App, at: &Path) {
     let then = MaterializeThen::Mount {
@@ -420,4 +453,22 @@ fn names_shown(app: &App, archive: &Path) -> Vec<String> {
     let mut names: Vec<String> = all.map(|inner| mount.journal.effective(inner)).collect();
     names.sort();
     names
+}
+
+/// A change to a member goes with the folder it is in: nobody saved it since.
+#[test]
+fn a_changed_member_goes_with_its_folder_when_that_is_removed() {
+    each_way(|app, archive, how| {
+        rename(app, archive, "a.txt", "d/a.txt");
+        write_back(app);
+        let at = opened(app, archive, "d/a.txt");
+        save_in_a_new_folder(app, archive, &at, how);
+        remove(app, archive, "d");
+        app.scan_archive_edits();
+        write_back(app);
+        let said = app.flash_text().unwrap_or_default().to_string();
+        assert_eq!(names(app, archive), ["b.txt", "c.txt"], "{how}: {said}");
+        app.scan_archive_edits();
+        assert_eq!(badge(app, archive), "", "{how}: {said}");
+    });
 }
