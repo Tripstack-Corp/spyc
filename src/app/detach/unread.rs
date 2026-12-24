@@ -58,7 +58,7 @@ impl App {
     /// sent it, saying so on the terminal. Each stall has its limit: a jar's
     /// in taking input a write's, and a program's in reading it
     /// [`READ_WAIT`]. What a program hadn't read by then is said on `say`.
-    pub(super) fn wait_for_reads(&self, say: &mut dyn std::io::Write) {
+    pub(in crate::app) fn wait_for_reads(&self, say: &mut dyn std::io::Write) {
         let start = Instant::now();
         let (sent_by, at_most) = (start + WRITE_STALL, start + WRITE_STALL * 2);
         let mut read_by = start + READ_WAIT;

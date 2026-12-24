@@ -1,7 +1,8 @@
 //! Input a program hasn't read as spyc leaves it in its jar (#2613). A jar
 //! holds what its program's terminal doesn't take, and drops it as spyc goes:
 //! `^d` and `:upgrade` ask first, another spyc is refused, and what a
-//! program is still reading is waited for.
+//! program is still reading is waited for. A terminal that drains for a
+//! moment says nothing: a jar fills it again just after.
 
 use super::jar_start::{built_jar, end, eventually, jar_app, land, short_dir, shows, type_into};
 use super::*;
@@ -17,7 +18,7 @@ fn long_paste() -> Vec<u8> {
 
 /// A tab whose program reads nothing, sent a long paste and a terminal full
 /// of it unread.
-fn unreading_tab(app: &mut App, dir: &std::path::Path) {
+pub(super) fn unreading_tab(app: &mut App, dir: &std::path::Path) {
     app.state.session_name = Some("ANISE".into());
     let tty = dir.join("tty");
     let program = format!(
@@ -195,5 +196,90 @@ fn a_jar_is_let_go_once_its_program_has_read_the_paste_on_its_way() {
             },
         );
         assert!(std::fs::read(&got).unwrap() == paste, "not as it was typed");
+    });
+}
+
+/// A tab whose program reads 500 bytes at a time, as a shell does its
+/// commands, and adds them to `got`.
+fn slow_tab(app: &mut App, dir: &std::path::Path) -> std::path::PathBuf {
+    app.state.session_name = Some("ANISE".into());
+    let got = dir.join("got");
+    let program = crate::test_programs::reads_slowly_to(&got);
+    assert!(app.open_pane_tab_in(&crate::test_programs::sh_c(&program), dir));
+    land(app);
+    shows(app, "READY");
+    got
+}
+
+fn read_so_far(got: &std::path::Path) -> usize {
+    std::fs::metadata(got).map_or(0, |m| usize::try_from(m.len()).unwrap())
+}
+
+/// A program that reads in small steps drains its terminal again and again,
+/// its jar holding the rest of the paste meanwhile: at every one of many
+/// moments the answer is that it hasn't read it all.
+#[test]
+fn a_detach_asks_at_any_moment_while_a_program_reads_a_paste() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let got = slow_tab(&mut app, dir.path());
+        let paste = &long_paste()[..80_000];
+        type_into(&mut app, paste);
+        eventually("it reads", || read_so_far(&got) > 0);
+        let (mut looks, mut missed) = (0, 0);
+        // What is left past here may all be in its terminal.
+        while read_so_far(&got) < paste.len() - 20_000 {
+            looks += 1;
+            missed += u32::from(app.unread_input().is_none());
+            std::thread::sleep(std::time::Duration::from_millis(7));
+        }
+        end(&mut app);
+        assert!(looks > 20, "premise: {looks} looks");
+        assert_eq!(missed, 0, "of {looks} looks, that many saw nothing unread");
+    });
+}
+
+/// The jars are let go only once such a program has read it all, though that
+/// takes longer than one that reads nothing is given.
+#[test]
+fn a_slow_reader_is_waited_for_until_it_has_read_it_all() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let got = slow_tab(&mut app, dir.path());
+        let paste = &long_paste()[..120_000];
+        type_into(&mut app, paste);
+        eventually("it reads", || read_so_far(&got) > 0);
+        let mut said = Vec::new();
+        app.wait_for_reads(&mut said);
+        let read = read_so_far(&got);
+        end(&mut app);
+        let said = String::from_utf8(said).unwrap();
+        assert!(
+            paste.len() - read <= 500,
+            "left with {read} of {} bytes read: {said:?}",
+            paste.len()
+        );
+        assert!(!said.contains("hadn't read"), "{said:?}");
+    });
+}
+
+/// One that reads nothing is left, and named.
+#[test]
+fn a_program_left_with_input_unread_is_named() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        unreading_tab(&mut app, dir.path());
+        let tab = super::jar_start::tabs(&mut app).active_info().shown_label();
+        let mut said = Vec::new();
+        app.wait_for_reads(&mut said);
+        end(&mut app);
+        let said = String::from_utf8(said).unwrap();
+        assert!(
+            said.contains(&format!("spyc: {tab} hadn't read all its input")),
+            "{said:?}"
+        );
     });
 }
