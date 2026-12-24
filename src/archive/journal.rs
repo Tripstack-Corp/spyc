@@ -178,6 +178,15 @@ impl Journal {
         })
     }
 
+    /// Whether `inner` changed after it was removed: another program still had
+    /// it open, and saved it.
+    pub fn saved_since_removed(&self, inner: &str) -> bool {
+        let covers = |c: &Change| matches!(c, Change::Deleted { inner: victim } if strip_path_prefix(inner, victim).is_some());
+        let removed = self.changes.iter().position(covers);
+        let saved = |c: &Change| matches!(c, Change::Replaced { inner: r } if r == inner);
+        removed.is_some_and(|at| self.changes[at..].iter().any(saved))
+    }
+
     /// What is pending for one member, for a per-row marker in the listing.
     ///
     /// `None` for a member nobody has touched. Deletion isn't a state here —

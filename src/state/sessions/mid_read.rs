@@ -94,3 +94,18 @@ pub(super) fn before_read(path: &Path) {
         });
     }
 }
+
+thread_local! {
+    /// How often this thread has read every saved session.
+    static LOADS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How often this thread has read every saved session.
+pub fn loads_here() -> usize {
+    LOADS.get()
+}
+
+/// Every saved session is being read on this thread.
+pub(super) fn loading() {
+    LOADS.set(LOADS.get() + 1);
+}

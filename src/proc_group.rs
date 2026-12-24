@@ -41,6 +41,8 @@ pub use crate::running::{Signalable, runs as alive};
 pub use exact::{Exact, same as exact_same};
 #[cfg(test)]
 pub mod exact_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod unseen_tests;
 #[cfg(test)]
 pub mod zombie_tests;
 
@@ -359,10 +361,15 @@ fn errno_in(why: &str) -> i32 {
 fn read_start(pid: u32) -> Result<Raw, i32> {
     let srch = rustix::io::Errno::SRCH.raw_os_error();
     let stat = read_stat(pid).map_err(|e| {
-        if e.kind() == std::io::ErrorKind::NotFound {
+        // `/proc` may not show a process that runs: not mounted, or hiding
+        // what spyc may not look at (`hidepid`). One a signal finds hasn't
+        // gone (#2533).
+        if e.kind() != std::io::ErrorKind::NotFound {
+            e.raw_os_error().unwrap_or(0)
+        } else if signalable(pid) == Signalable::NoSuchProcess {
             srch
         } else {
-            e.raw_os_error().unwrap_or(0)
+            0
         }
     })?;
     // `comm` is parenthesized and may hold anything: count from the last `)`.
@@ -395,6 +402,14 @@ fn read_start(pid: u32) -> Result<Raw, i32> {
 #[cfg(target_os = "linux")]
 fn read_stat(pid: u32) -> std::io::Result<String> {
     #[cfg(test)]
+    if PROC_HIDDEN.get() {
+        return Err(std::io::ErrorKind::NotFound.into());
+    }
+    #[cfg(test)]
+    if let Some(shown) = SHOWN_ONCE.take() {
+        return Ok(shown);
+    }
+    #[cfg(test)]
     if let Some(shown) = SHOWN_STAT.with_borrow(|s| shown_to(s.as_ref(), pid)) {
         return Ok(shown);
     }
@@ -411,6 +426,9 @@ fn shown_to(shown: Option<&(u32, String)>, pid: u32) -> Option<String> {
 /// it is shown as, its pid still there for a signal.
 #[cfg(all(test, target_os = "linux"))]
 fn signalable(pid: u32) -> Signalable {
+    if NOT_PERMITTED.get() == Some(pid) {
+        return Signalable::NotPermitted;
+    }
     match SHOWN_STAT.with_borrow(|s| shown_to(s.as_ref(), pid)) {
         Some(stat) if crate::running::stat_has_ended(&stat) => Signalable::NoSuchProcess,
         Some(_) => Signalable::Yes,
@@ -477,6 +495,18 @@ thread_local! {
     /// kernel is reaping, a moment no test can hold.
     #[cfg(target_os = "linux")]
     pub static SHOWN_STAT: std::cell::RefCell<Option<(u32, String)>> =
+        const { std::cell::RefCell::new(None) };
+    /// Whether `/proc` shows this thread no process, as where it isn't
+    /// mounted, or hides those spyc may not look at (`hidepid`, #2533).
+    #[cfg(target_os = "linux")]
+    pub static PROC_HIDDEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// A pid this thread may not signal, as another user's is.
+    #[cfg(target_os = "linux")]
+    pub static NOT_PERMITTED: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+    /// What the next read on this thread finds in a `/proc/<pid>/stat`: a
+    /// program's that ends right after that read (#2533).
+    #[cfg(target_os = "linux")]
+    pub static SHOWN_ONCE: std::cell::RefCell<Option<String>> =
         const { std::cell::RefCell::new(None) };
     /// A test's failure to keep the boot's start, on this thread (#1697).
     pub static KEEP_FAILS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -755,8 +785,11 @@ pub fn left_of_exactly(pid: u32, started: u64, exact: Exact) -> Left {
     if exact::other_boot(exact, read.exact) == Some(true) {
         return Left::default();
     }
-    let gone = matches!(read.start, Start::Gone);
-    let judged = (!gone).then(|| saved_exactly(pid, started, exact));
+    // One read, and a look after it: a program that ends between them has
+    // gone, and what it left is looked for (#2533).
+    let runs = signalable(pid);
+    let gone = matches!(read.start, Start::Gone) || runs == Signalable::NoSuchProcess;
+    let judged = (!gone).then(|| judge_exactly(runs, read, started, exact));
     if judged.is_some_and(|j| !matches!(j, Saved::Ours | Saved::Unconfirmed)) {
         return Left::default();
     }

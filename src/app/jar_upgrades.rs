@@ -14,7 +14,7 @@
 //! (no safe point in time) is asked again after a growing pause, a bounded
 //! number of times, then left for the next start, the user told what each try
 //! was answered. A rejected or failed upgrade stops upgrades for the session:
-//! the rest run on their build, as before.
+//! each jar runs on the build it has.
 //!
 //! A clock bounds the wait for an answer and concludes nothing (#1962). What a
 //! jar that gave none runs by then, as the kernel says ([`image`]), decides
@@ -316,10 +316,11 @@ impl App {
                     return false;
                 }
                 ups.settled.insert(id);
+                // The reason first: a status line may show no more (#2564).
                 self.state.flash_info(format!(
-                    "{shown}: its jar stays on its build, busy {} times when asked to upgrade: {}; the next spyc asks it again",
-                    tries.len(),
-                    counted(&tries)
+                    "{shown}'s jar not upgraded: {}; busy {} times when asked, it stays on its build; the next spyc asks it again",
+                    counted(&tries),
+                    tries.len()
                 ));
                 true
             }
@@ -369,7 +370,7 @@ impl App {
     fn stop_jar_upgrades(&mut self, shown: &str, why: &str) {
         self.runtime.jar_upgrades.stopped = Some(why.to_string());
         self.state.flash_error(format!(
-            "jar upgrade stopped: {shown}'s jar: {why}; the other jars run on their build"
+            "jar upgrade stopped: {shown}'s jar: {why}; no other jar is asked, and each runs on the build it has"
         ));
     }
 }
@@ -987,6 +988,29 @@ mod tests {
         assert_eq!(said.matches(ended).count(), 1, "said once: {said}");
         let ups = &app.runtime.jar_upgrades;
         assert!(ups.stopped.is_none() && ups.settled.contains("a"));
+        // #2564: what an 80-column status line shows of it tells the reason.
+        let shown: String = said.chars().take(80).collect();
+        assert!(
+            shown.contains("tab-a") && shown.contains("ended by signal 9"),
+            "{shown}"
+        );
+    }
+
+    /// #2564: a refusal, late or not, says nothing of a build the other jars
+    /// run on: some may have upgraded meanwhile.
+    #[test]
+    fn a_refusal_after_another_jar_upgraded_says_only_that_no_other_is_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::test_app(dir.path().to_path_buf());
+        landed(&mut app, "a", Looked::Silent(Runs::Old));
+        landed(&mut app, "b", Looked::Upgraded("next".into()));
+        let refused = Looked::Short(UpgradeAnswer::Refused("not this one".into()));
+        let said = landed(&mut app, "a", refused);
+        assert!(said.contains("not this one"), "{said}");
+        assert!(
+            !said.contains("run on their build") && said.contains("no other jar is asked"),
+            "{said}"
+        );
     }
 
     /// #1780: a jar whose check of the new binary ran past its limit

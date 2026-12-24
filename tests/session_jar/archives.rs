@@ -235,3 +235,30 @@ fn a_killed_spycs_unwritten_changes_are_kept_and_named_at_the_next_start() {
 fn a_terminated_spycs_unwritten_changes_are_kept_and_named_at_the_next_start() {
     the_next_spyc_says_where_the_changes_are(rustix::process::Signal::TERM);
 }
+
+/// Agents read where the user is from the context file. An archive that takes a
+/// while to open is entered with no key typed since.
+#[test]
+fn the_context_names_the_member_of_an_archive_that_opened_slowly() {
+    let dirs = Dirs::new();
+    let mut tar = tar::Builder::new(std::fs::File::create(dirs.project.join("big.tar")).unwrap());
+    for n in 0..40_000 {
+        let mut h = tar::Header::new_gnu();
+        h.set_size(0);
+        h.set_mode(0o644);
+        h.set_cksum();
+        tar.append_data(&mut h, format!("m{n:05}.txt"), std::io::empty())
+            .unwrap();
+    }
+    tar.finish().unwrap();
+    let spyc = Attached::start(&dirs, &[]);
+    spyc.wait_drawn(&dirs.mark());
+    eventually("the cursor is on the archive", || {
+        dirs.context_shows("big.tar")
+    });
+    spyc.type_keys(b"\r");
+    spyc.wait_for("the archive is entered", "m00001.txt");
+    eventually("the context names the member", || {
+        dirs.context_shows("m00000.txt")
+    });
+}

@@ -330,6 +330,13 @@ impl Link {
         exit.is_some()
     }
 
+    /// Whether the program's own exit is in: a connection's end is none.
+    pub(super) fn program_ended(&self) -> bool {
+        let exit = self.exit.lock().unwrap_or_else(PoisonError::into_inner);
+        exit.as_ref()
+            .is_some_and(|s| Lost::ALL.iter().all(|l| s.signal() != Some(l.label())))
+    }
+
     fn set_exit(&self, status: ExitStatus) {
         self.exit
             .lock()

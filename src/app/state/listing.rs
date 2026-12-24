@@ -72,6 +72,27 @@ impl AppState {
         }
     }
 
+    /// `archive` was written and read again: each open column in it stays in its
+    /// folder, or, where the write removed that, goes to the nearest above.
+    pub fn keep_columns_in(&mut self, archive: &Path) {
+        for side in self.active_sides() {
+            let Some(index) = self.mounts.get(archive).map(|mount| &mount.index) else {
+                return;
+            };
+            let Some(was) = index.inner_of(&self.col(side).listing.dir) else {
+                continue;
+            };
+            let mut there = was.as_str();
+            while !index.is_dir(there) {
+                there = there.rsplit_once('/').map_or("", |(above, _)| above);
+            }
+            if there != was {
+                let to = index.mount_path(there);
+                self.chdir_into_mount(side, &to);
+            }
+        }
+    }
+
     /// Rebuild one specific column's rows and bump its `list_generation`. In
     /// the graveyard and the inventory the cursor stays on its entry, by id;
     /// in a directory, or once that entry is gone, on its row number.
@@ -575,8 +596,9 @@ impl AppState {
             }
             // A path inside a mounted archive is *supposed* to look like a
             // non-directory: the mount root is a file. Healing it would eject the
-            // column from the archive on the next refresh.
-            if self.mounts.contains(&orphaned) {
+            // column from the archive on the next refresh, and so would healing one
+            // whose archive is only being read again (#2596).
+            if self.mounts.contains(&orphaned) || self.mounts.is_reading_again(&orphaned) {
                 continue;
             }
             // Prefer PROJECT_HOME; else the nearest existing ancestor of the

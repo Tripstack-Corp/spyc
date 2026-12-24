@@ -7,7 +7,7 @@ use super::{AsGiven, shown_label};
 /// restore, a comparison and the MCP calls that read it back; shown only
 /// through [`TabLabel::shown`], which cleans and cuts it. It has no
 /// `Display`, so no format string can show it raw.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct TabLabel(String);
 
 impl TabLabel {

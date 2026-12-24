@@ -72,7 +72,7 @@ impl App {
     /// Why `:upgrade` can't start now, as [`Self::upgrade`] would find: no
     /// newer spyc installed, a session with no name, or a tab, capture or task
     /// outside a jar; outside a session jar of its own, one whose jar is still
-    /// starting too.
+    /// starting too, and in one, [`Self::upgrade_too_soon`].
     fn upgrade_refusal(&mut self) -> Option<String> {
         let (newer, now) = self.newer_install();
         if !newer {
@@ -83,7 +83,7 @@ impl App {
             return Some("the session has no name".into());
         }
         if self.runtime.own_jar.is_some() {
-            return self.would_end_in_place();
+            return (self.would_end_in_place()).or_else(|| self.upgrade_too_soon());
         }
         self.unjarred()
             .map(|what| what.said(" and would end with spyc", "; try again in a moment"))
@@ -93,6 +93,18 @@ impl App {
     pub(super) fn would_end_in_place(&mut self) -> Option<String> {
         self.ends_in_place()
             .map(|what| what.said(" and would end", ""))
+    }
+
+    /// Why an upgrade in place, in spyc's own jar, must wait: the new image
+    /// isn't told which spyc this one took the session from
+    /// ([`upgrade_args`]), so it would take a jar that spyc still holds for
+    /// another spyc's and leave its tab detached (#2153).
+    pub(super) fn upgrade_too_soon(&self) -> Option<String> {
+        self.runtime.own_jar.as_ref()?;
+        let what = self.still_taken_back()?;
+        Some(format!(
+            "{what} is still being taken back from its jar; try again once it is"
+        ))
     }
 
     /// Note the binary spyc runs from, at its start, and publish its path and
@@ -126,6 +138,17 @@ fn newer_than(started: Option<&BinaryStamp>) -> (bool, Option<BinaryStamp>) {
     (newer, now)
 }
 
+/// Say on the terminal, which the full screen has left, that the session goes
+/// to `exe`: a new binary's first run can take seconds before it draws
+/// (#2502). Written so that a terminal gone since stops nothing.
+pub(super) fn say_it_upgrades(exe: &std::path::Path) {
+    use std::io::Write as _;
+    let exe = spyc_jar::clean::seen(&exe.display().to_string());
+    let mut out = std::io::stdout();
+    let _ = writeln!(out, "[upgrading to the spyc at {exe}…]");
+    let _ = out.flush();
+}
+
 /// `exe` as an `:upgrade` in place `exec`s it: with this spyc's arguments
 /// ([`upgrade_args`]), and told it is the upgrade's image and this spyc's
 /// instance, which it keeps even where it can't link to its jar (#2390).
@@ -145,9 +168,10 @@ pub(super) fn next_image(exe: &std::path::Path) -> std::process::Command {
 }
 
 /// The arguments an `:upgrade` in place runs the new binary with: this
-/// spyc's, less the pid of the spyc it took the session from, which is no
-/// longer holding anything (and whose number may be another's by now), and
-/// the id of the save it restored: the upgrade restores the one it makes.
+/// spyc's, less the pid of the spyc it took the session from, which no
+/// longer holds anything ([`App::upgrade_too_soon`]) and whose number may be
+/// another's by now, and the id of the save it restored: the upgrade restores
+/// the one it makes.
 pub(super) fn upgrade_args(
     mut args: impl Iterator<Item = std::ffi::OsString>,
 ) -> Vec<std::ffi::OsString> {

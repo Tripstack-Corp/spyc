@@ -848,6 +848,7 @@ mod tests {
                 last_used: 0,
                 depth: 0,
                 editing: Vec::new(),
+                given: crate::archive::mount::GivenOut::new(),
             },
             &[],
         );

@@ -106,6 +106,10 @@ pub(super) struct HandoverState {
     /// Whether the start said its jar hasn't answered, so `^d` again stops
     /// waiting.
     pub(super) slow: bool,
+    /// A wait said to be slow, which `^d` stops, has landed, and no input has
+    /// come since: the next `^d` was pressed for that wait, and detaches
+    /// nothing (#2176).
+    pub(super) spent_ctrl_d: bool,
     /// The name the session went by before this `^d` took another, which
     /// it goes by again when the `^d` stays.
     pub(super) first_name: Option<String>,
@@ -127,6 +131,14 @@ impl HandoverState {
     pub(super) const fn held(&self) -> bool {
         self.starting || self.moving
     }
+}
+
+/// The watcher-driven listing read: whether one runs, and whether another was
+/// asked for meanwhile ([`Runtime::listing_refresh`]).
+#[derive(Default)]
+pub(super) struct ListingRefresh {
+    pub(super) inflight: bool,
+    pub(super) dirty: bool,
 }
 
 /// MVU Phase 5: the **Runtime** cluster — IO handles (channels, worker
@@ -155,8 +167,8 @@ pub(super) struct Runtime {
     /// Where sessions' own jars are, for `:name` to refuse a name another
     /// session goes by. `None` in the test harness.
     pub(super) sessions_dir: Option<std::path::PathBuf>,
-    /// The own jar's attaches the loop has set the terminal up for.
-    pub(super) attaches_seen: u64,
+    /// The own jar's attach the loop has set the terminal up for.
+    pub(super) attach: super::own_screen::Attach,
     /// How many times spyc has been continued (`SIGCONT`), counted by its
     /// signal thread, and how many the loop has taken the terminal back for.
     pub(super) continues: std::sync::Arc<std::sync::atomic::AtomicU64>,
@@ -177,7 +189,7 @@ pub(super) struct Runtime {
     pub(super) handover_state: HandoverState,
     /// Where that worker's start lands.
     pub(super) handover_starts: Landing<super::landing::Progress<super::detach::HandoverStart>>,
-    /// The id of the save the `^d` that started this spyc made.
+    /// The id of the save the `^d` or `:detach` that started this spyc made.
     pub(super) handed_save: Option<u64>,
     /// `:upgrade`, for the loop to look for the new binary.
     pub(super) upgrade_pending: bool,
@@ -300,6 +312,10 @@ pub(super) struct Runtime {
     /// before waking the loop with `Wake::Wiring`; `apply_wiring_outcomes`
     /// drains it every pre-recv scan.
     pub(super) wiring_results: Landing<super::wiring::WiringOutcome>,
+    /// Where the agent skill's worker (`App::start_skill_work`) lands what it
+    /// did, before waking the loop with `Wake::Skill`; `apply_skill_outcomes`
+    /// drains it every pre-recv scan.
+    pub(super) skill_work: Landing<super::skill::SkillOutcome>,
     /// Where every off-thread image render lands — a mermaid diagram
     /// (`Effect::RenderMermaid`) and an image file (`Effect::OpenImage`) share
     /// it. The worker lands an `ImageOutcome` here and wakes with
@@ -317,15 +333,13 @@ pub(super) struct Runtime {
     /// Each outcome is tagged with the project that started it
     /// (`App::spawn_archive_op`).
     pub(super) archive_results: Landing<(super::state::ProjectId, archive_ops::ArchiveOutcome)>,
-    /// Cancel flag handed to the in-flight streamed mount, so a long tarball can
-    /// be abandoned with `:archive cancel`. Replaced per mount the user starts,
-    /// so cancelling one can never cancel the next; a mount started in the
-    /// background keeps its own (`App::mount_cancel`).
-    pub(super) archive_cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// What each archive worker has of the loop's: the flag that cancels a read,
+    /// and where a worker notes what it extracts.
+    pub(super) archive_shared: super::archive::Shared,
     /// An effect parked across the mount-size prompt, with the archive it's
     /// waiting for: a `ChangeDir` into a not-yet-mounted archive whose size asked
     /// a question first. A `PromptKind` is plain data and an `Effect` is not, so
-    /// the in-flight half waits here — beside `archive_cancel`, the other piece of
+    /// the in-flight half waits here — beside `archive_shared`, the other piece of
     /// in-flight mount state.
     pub(super) archive_mount_then: Option<(std::path::PathBuf, Box<Effect>)>,
     /// Archive reads in flight, by the path each reads, with the requests that
@@ -386,7 +400,7 @@ pub(super) struct Runtime {
     /// Those starts still waited for, each with its stop.
     pub(super) moved_waits: Vec<super::project_move::MovedWait>,
     /// Another session's spyc, asked to let its session go (`:attach project`).
-    pub(super) attach_releases: Landing<super::project_move::Released>,
+    pub(super) attach_releases: super::project_move::Releases,
     /// This spyc let its session go to another (`spyc/release`): it saves
     /// nothing more and signals no tab on its way out.
     pub(super) released: bool,
@@ -430,8 +444,7 @@ pub(super) struct Runtime {
     /// dir off-thread; `inflight` keeps a single read in flight at a time, and
     /// `dirty` records a refresh requested while one was running so the result
     /// handler can re-spawn for the latest state. See `App::spawn_listing_refresh`.
-    pub(super) listing_refresh_inflight: bool,
-    pub(super) listing_refresh_dirty: bool,
+    pub(super) listing_refresh: ListingRefresh,
     /// Where off-thread inventory operations land, tagged with the project
     /// that started them.
     pub(super) inventory_results:
@@ -521,7 +534,7 @@ impl Runtime {
             pane_wake_tx: None,
             own_jar: None,
             sessions_dir: None,
-            attaches_seen: 0,
+            attach: super::own_screen::Attach::default(),
             continues: std::sync::Arc::default(),
             continues_seen: 0,
             ssh: TabAgent::here(),
@@ -561,12 +574,13 @@ impl Runtime {
             codex_scan_in_flight: false,
             graveyard_results: Landing::default(),
             wiring_results: Landing::default(),
+            skill_work: Landing::default(),
             sessions_judged: super::session_picker::Judging::default(),
             handover_lock: None,
             image_results: Landing::default(),
             away_recaps: super::away_recap::AwayRecaps::default(),
             archive_results: Landing::default(),
-            archive_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            archive_shared: super::archive::Shared::default(),
             archive_mount_then: None,
             archive_reads: std::collections::HashMap::new(),
             archive_writes: std::collections::HashMap::new(),
@@ -586,7 +600,7 @@ impl Runtime {
             jar_upgrade_results: Landing::default(),
             moved_starts: Landing::default(),
             moved_waits: Vec::new(),
-            attach_releases: Landing::default(),
+            attach_releases: super::project_move::Releases::default(),
             released: false,
             release_on_quit: None,
             jar_place: None,
@@ -599,8 +613,7 @@ impl Runtime {
             worktree_rows_results: Landing::default(),
             worktree_rows_seq: 0,
             clipboard_copy_results: Landing::default(),
-            listing_refresh_inflight: false,
-            listing_refresh_dirty: false,
+            listing_refresh: ListingRefresh::default(),
             inventory_results: Landing::default(),
             worktree_results: Landing::default(),
             preview_results: Landing::default(),

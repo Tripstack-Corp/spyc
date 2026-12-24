@@ -94,8 +94,7 @@ pub(in crate::pane) fn spawn(
         .collect();
     vars.extend(env.iter().map(|(k, v)| (k.into(), v.into())));
     if !vars.iter().any(|(k, _)| k == "SHELL") {
-        let uid = rustix::process::getuid().as_raw();
-        vars.push(("SHELL".into(), login_shell(uid)));
+        vars.push(("SHELL".into(), users_shell()));
     }
     let dir = if cwd.is_dir() {
         cwd.to_path_buf()
@@ -158,6 +157,11 @@ pub(in crate::pane) fn spawn(
         });
     }
     crate::fork_lock::forking(|| cmd.spawn()).with_context(|| format!("start {program} on a PTY"))
+}
+
+/// The `SHELL` a program is given when spyc has none to pass on.
+pub(in crate::pane) fn users_shell() -> OsString {
+    login_shell(rustix::process::getuid().as_raw())
 }
 
 /// The shell the password database has for user `uid`, else `/bin/sh` when it

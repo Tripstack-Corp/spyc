@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 use crate::clean;
 use crate::proto::{self, Msg, Role};
 
+pub mod rest;
 mod rule;
 pub use rule::{UnknownKind, met_in};
 
@@ -302,7 +303,8 @@ impl Client {
     /// The next frame, or `None` when `wait` passes before one begins. Once
     /// a frame's first byte is in, the rest is read under [`REST_OF_FRAME`]:
     /// a wait that ran out partway through would lose what was read of it
-    /// (but [`Self::rest_by`], for a client done with the connection). A
+    /// (but [`Self::rest_by`], for a client done with the connection, and
+    /// [`rest::while_wanted`], for a thread whose work nobody wants). A
     /// critical kind this client doesn't know closes the connection, every
     /// half of it, and is an [`UnknownKind`] (the client rule).
     pub fn recv(&mut self, wait: Duration) -> anyhow::Result<Option<Msg>> {
@@ -355,8 +357,12 @@ impl Client {
                         .max(crate::limits::SHORTEST_WAIT)
                 },
             );
-            let _ = self.read_timeout(rest);
-            match proto::read_msg(&mut self.read) {
+            let _ = self.read_timeout(rest::slice(rest));
+            let mut frame = rest::Rest {
+                read: &mut self.read,
+                until: Instant::now() + rest,
+            };
+            match proto::read_msg(&mut frame) {
                 Ok(Some(m)) => return Ok(Some(m)),
                 Ok(None) => left = wait,
                 // SPYC-TRAP(jar-client-rule): every client meets a critical kind
@@ -528,6 +534,15 @@ pub struct Unsent(pub Vec<u8>);
 impl Unsent {
     pub const fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    /// Those whose loss loses anything: not an acknowledgement of output, a
+    /// ping or an upgrade asked for, which a jar that never took them does
+    /// without (#2498).
+    #[must_use]
+    pub fn lost(mut self) -> Self {
+        self.0.retain(|kind| !proto::spared(*kind));
+        self
     }
 }
 

@@ -156,13 +156,15 @@ impl PtyHost {
     }
 
     /// End the jar's connection once what spyc queued for it is written, or
-    /// at `until`: the program and its jar run on. What wasn't written, by
-    /// kind; `None` without a jar.
+    /// at `until`: the program and its jar run on. What was lost with it, by
+    /// kind (`Unsent::lost`); `None` without a jar.
     pub(crate) fn close_jar_and_wait(
         &self,
         until: std::time::Instant,
     ) -> Option<spyc_jar::client::Unsent> {
-        self.jar.as_ref().map(|jar| jar.close_and_wait(until))
+        self.jar
+            .as_ref()
+            .map(|jar| jar.close_and_wait(until).lost())
     }
 
     /// End the jar's connection as a crash of spyc would: the program and

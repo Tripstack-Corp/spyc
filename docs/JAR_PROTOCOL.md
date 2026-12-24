@@ -1186,7 +1186,10 @@ Version 1's start flags from #2182, for a jar started on another host through
 - `--detach`: the jar starts in a session of its own and the command exits
   once the jar holds its lock and listens, having printed one line,
   `ready PID INSTANCE` (the jar's pid, and its instance as `describe` gives
-  it) or `failed WHY`. It exits 0 when ready, else 1.
+  it) or `failed WHY`. It exits 0 when ready, else 1. It prints nothing
+  while the jar waits for its lock, which a reader stopped in its look at it
+  holds for as long as it is stopped: how long to wait is the starter's to
+  say.
 
 After the arguments, or the environment with `--env`, a start may say what
 the jar holds (#2230): a count, NUL-ended, then that many keys and values,

@@ -148,6 +148,33 @@ fn a_change_made_as_an_autosave_is_in_flight_is_saved_after_it() {
     });
 }
 
+/// #2539: a tab whose start lands while an autosave is in flight is saved as
+/// soon as that one has landed, with no debounce after it: a crash in those two
+/// seconds would lose the tab.
+#[test]
+fn a_start_that_lands_as_an_autosave_is_in_flight_is_saved_right_after_it() {
+    with_something_to_save(|app| {
+        let mut ctx = RunCtx::for_test();
+        settle(app, &mut ctx);
+        assert_eq!(app.runtime.autosaves.awaited(), 1, "premise: in flight");
+        app.open_pane_tab("cat");
+        assert!(app.runtime.autosave.start_landed, "premise: a start landed");
+        let at = app.view.started_at + Duration::from_secs(4);
+        app.settle_autosave(at, &mut ctx);
+        app.finish_autosave();
+        app.settle_autosave(at, &mut ctx);
+        assert_eq!(
+            app.runtime.autosaves.awaited(),
+            1,
+            "the tab waits unsaved for a debounce"
+        );
+        app.finish_autosave();
+        let manifests = crate::state::sessions::load_manifests();
+        let session = manifests.iter().find(|m| m.id == ID).expect("a save");
+        assert_eq!(session.projects[0].tabs.len(), 1, "the tab isn't saved");
+    });
+}
+
 /// How many tabs the burst below starts at once.
 const BURST: usize = 20;
 

@@ -588,6 +588,7 @@ mod prompt_templates;
 mod quick_select;
 mod restart_resume;
 mod restore_prompts;
+mod saved_in_time;
 mod second_commander;
 mod send_selection;
 mod sessions_elsewhere;

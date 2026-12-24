@@ -394,10 +394,34 @@ fn stat_of(md: &std::fs::Metadata) -> StagedStat {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static UNPACKED: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
+}
+
+/// Have this thread's next [`materialize`] run `then` once it has the member's
+/// bytes, just before it puts them in the staging tree.
+#[cfg(test)]
+pub fn once_unpacked(then: impl FnOnce() + 'static) {
+    UNPACKED.set(Some(Box::new(then)));
+}
+
 /// Extract one member's bytes from the archive `from` into the staging tree and
 /// return where they landed. Idempotent: an already-materialized member is left
 /// alone, whatever became of the archive since.
 pub fn materialize(from: &mut Origin, entry: &IndexEntry, staging_root: &Path) -> Result<PathBuf> {
+    materialize_telling(from, entry, staging_root, &mut |_, _| {})
+}
+
+/// [`materialize`], telling `put` of the file just before it is there: its path
+/// and its stat. A file another program puts there first stays, and is what
+/// the member is.
+pub fn materialize_telling(
+    from: &mut Origin,
+    entry: &IndexEntry,
+    staging_root: &Path,
+    put: &mut dyn FnMut(&Path, StagedStat),
+) -> Result<PathBuf> {
     // Same containment rule as the streamed path: a destination reachable only
     // through a symlink is refused. Here it *is* an error rather than a silent
     // skip — materialize is called for one member the user asked for, so the
@@ -438,13 +462,17 @@ pub fn materialize(from: &mut Origin, entry: &IndexEntry, staging_root: &Path) -
         link_member(&target, &dest)?;
         return Ok(dest);
     }
+    #[cfg(test)]
+    UNPACKED.with(|run| run.take().map(|run| run()));
     // Put in place whole, through a temp file in the destination directory:
     // a failed or interrupted extraction must not leave a short file that
     // later reads as materialized.
-    private::write(&dest, &bytes).with_context(|| format!("staging {}", dest.display()))?;
-    if let Ok(file) = private::open_read(&dest) {
-        apply_mode(&file, entry.mode);
-    }
+    let new = private::write_new_telling(&dest, &bytes, &mut |file| {
+        apply_mode(file, entry.mode);
+        put(&dest, stat_of(&file.metadata()?));
+        Ok(())
+    });
+    new.with_context(|| format!("staging {}", dest.display()))?;
     Ok(dest)
 }
 

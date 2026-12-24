@@ -2485,6 +2485,11 @@ fn printed_by(socket: &Path, token: &[u8]) -> String {
 /// opened to write, which returns once the jar has opened it to read.
 /// Dropping the file lets the jar go on.
 fn held_at(fifo: PathBuf) -> spyc_jar::pause::Gate {
+    held_at_showing(fifo, String::new)
+}
+
+/// [`held_at`], a wait that goes on too long saying what `shown` does.
+fn held_at_showing(fifo: PathBuf, shown: impl Fn() -> String) -> spyc_jar::pause::Gate {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let _ = tx.send(spyc_jar::pause::Gate::open(&fifo));
@@ -2494,7 +2499,7 @@ fn held_at(fifo: PathBuf) -> spyc_jar::pause::Gate {
         if let Ok(opened) = rx.recv_timeout(READ_POLL) {
             break opened.unwrap();
         }
-        patience.tick(String::new);
+        patience.tick(&shown);
     }
 }
 
@@ -2951,6 +2956,8 @@ mod other_terminal;
 mod own_jar;
 #[path = "session_jar/own_refused.rs"]
 mod own_refused;
+#[path = "session_jar/own_screen.rs"]
+mod own_screen;
 #[path = "session_jar/read_back.rs"]
 mod read_back;
 #[path = "session_jar/read_back_saves.rs"]
@@ -2959,6 +2966,8 @@ mod read_back_saves;
 mod read_back_unread;
 #[path = "session_jar/rebuilt.rs"]
 mod rebuilt;
+#[path = "session_jar/session_over.rs"]
+mod session_over;
 #[path = "session_jar/shut_down.rs"]
 mod shut_down;
 #[path = "session_jar/stalled.rs"]

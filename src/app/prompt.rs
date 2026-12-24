@@ -190,9 +190,11 @@ pub enum PromptKind {
     /// Unmounting an archive that has unwritten changes. `y`/`Y`/Enter writes it
     /// back (and the write's own completion drops the mount); anything else drops
     /// the mount and the changes with it. Defaults to yes — the changes are the
-    /// user's work, so the safe answer is to keep them.
+    /// user's work, so the safe answer is to keep them. `named` is the changes
+    /// there were as it asked: a drop is of no others.
     ArchiveWriteConfirm {
         archive: std::path::PathBuf,
+        named: Box<crate::mcp_cmd::UnwrittenArchive>,
     },
     /// A Lua script has run past the soft threshold — "keep waiting? [y/N]".
     /// `y`/`Y` re-arms the watchdog and keeps waiting; `n`/`N`/Esc (or any
@@ -314,6 +316,7 @@ impl App {
         // `clear_tab_preview` — a user-set `=`/`:limit` filter is preserved).
         self.clear_tab_preview();
 
+        self.refresh_harpoon_for_prompt(&prompt);
         // Try the pure-domain handler first, normalized to the unified
         // `Update` (MVU Stage 3C).
         match Update::from(self.state.dispatch_prompt(&prompt.kind, &prompt.buffer)) {

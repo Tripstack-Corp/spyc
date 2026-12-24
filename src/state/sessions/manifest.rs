@@ -292,7 +292,8 @@ fn asking_again(
         let judged = judge();
         let took = elapsed().saturating_sub(began);
         let again = judged.taken.is_none()
-            && judged.unanswered.iter().any(|s| may_answer_later(s))
+            && (!judged.on_its_way.is_empty()
+                || judged.unanswered.iter().any(|s| may_answer_later(s)))
             && elapsed() + ASK_AGAIN_EVERY + took <= ASK_AGAIN_FOR;
         if !again {
             return judged;
@@ -515,11 +516,22 @@ impl Manifest {
     /// the whole asking and concludes nothing: what still hasn't answered is
     /// left unanswered. A session another spyc has isn't asked again, nor
     /// one whose silent jars all refuse at once with no lock held
-    /// (`pane::jar::may_answer_later`, #2245). Off spyc's loop only.
+    /// (`pane::jar::may_answer_later`, #2245). A jar another spyc owns and no
+    /// saved session says it does is asked again too (#2226): that spyc is
+    /// letting it go, or saves the session it took it for within a moment, so
+    /// the saved sessions are read again each time. Off spyc's loop only.
     pub fn judge_asking_again(&self, around: Around<'_>) -> Judged {
         let began = std::time::Instant::now();
+        let mut asked = false;
         asking_again(
-            || self.judge_in(around),
+            || {
+                let since = (around.saved.filter(|_| asked)).map(super::load_manifests_in);
+                asked = true;
+                self.judge_in(Around {
+                    all: since.as_deref().unwrap_or(around.all),
+                    ..around
+                })
+            },
             || began.elapsed(),
             std::thread::sleep,
         )
@@ -1576,6 +1588,41 @@ mod tests {
             judged.unanswered.contains(&socket),
             "a jar that never answered was concluded of: {judged:?}"
         );
+    }
+
+    /// #2226: a jar another spyc owns, and no saved session says it does, is
+    /// asked again while that spyc may be letting it go or about to save it,
+    /// and for no longer than `ASK_AGAIN_FOR`.
+    #[test]
+    fn a_pick_asks_again_while_another_spyc_is_letting_a_jar_go() {
+        use crate::pane::jar::ASK_AGAIN_FOR;
+        use std::cell::Cell;
+        use std::time::Duration;
+        let socket = PathBuf::from("/j/theirs.sock");
+        for (owned_for, asked) in [(2, Some(3)), (u32::MAX, None)] {
+            let (checks, waited) = (Cell::new(0), Cell::new(Duration::ZERO));
+            let judged = asking_again(
+                || {
+                    checks.set(checks.get() + 1);
+                    let mut judged = Judged::default();
+                    if checks.get() > owned_for {
+                        judged.answered.insert(socket.clone());
+                    } else {
+                        judged.on_its_way.insert(socket.clone());
+                    }
+                    judged
+                },
+                || waited.get(),
+                |pause| waited.set(waited.get() + pause),
+            );
+            assert!(waited.get() <= ASK_AGAIN_FOR, "waited {:?}", waited.get());
+            assert_eq!(judged.on_its_way.is_empty(), asked.is_some());
+            if let Some(asked) = asked {
+                assert_eq!(checks.get(), asked, "times asked");
+            } else {
+                assert!(checks.get() > 2, "given up on after {}", checks.get());
+            }
+        }
     }
 
     /// #2245: a tab's jar socket that nobody listens on, its lock file gone

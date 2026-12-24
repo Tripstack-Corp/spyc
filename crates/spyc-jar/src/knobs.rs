@@ -212,7 +212,7 @@ pub fn take(argv: Vec<OsString>) -> std::io::Result<Vec<OsString>> {
     }
     taken.retain(|(k, _)| !in_env.iter().any(|(e, _)| e == k));
     taken.extend(in_env);
-    let mut cmd = std::process::Command::new(std::env::current_exe()?);
+    let mut cmd = std::process::Command::new(crate::started_by::path()?);
     cmd.arg0(&program);
     for (k, v) in &taken {
         let mut handed = OsString::from(format!("{ARG}{k}="));

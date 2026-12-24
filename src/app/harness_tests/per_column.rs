@@ -455,6 +455,7 @@ fn why_git_dumps_per_column_refresh_state() {
             "gitdir:",
             "git.files:",
             "→ next poll:",
+            "git check-ignore -v FILE",
         ] {
             assert!(
                 text.contains(needle),

@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 use crossterm::event::{KeyCode, KeyEvent};
 
-use super::{App, Effect, HarpoonMenu};
+use super::{App, Effect, HarpoonMenu, Prompt, PromptKind};
 use crate::state::Harpoon;
 
 /// The menu state [`decide_harpoon_menu_key`] reads. `Copy` so tests construct
@@ -368,6 +368,21 @@ impl App {
     pub fn harpoon_jump_key(&mut self, slot: u8) -> Vec<Effect> {
         self.refresh_harpoon();
         self.harpoon_jump(slot)
+    }
+
+    /// [`Self::refresh_harpoon_for_limit`] for a prompt about to be answered.
+    pub fn refresh_harpoon_for_prompt(&mut self, prompt: &Prompt) {
+        if matches!(prompt.kind, PromptKind::Limit) {
+            self.refresh_harpoon_for_limit(&prompt.buffer);
+        }
+    }
+
+    /// `=h` and `:limit h` filter by the list as it is saved now: called with
+    /// the token of a limit about to be applied.
+    pub fn refresh_harpoon_for_limit(&mut self, token: &str) {
+        if matches!(token.trim(), "h" | "harpoon") {
+            self.refresh_harpoon();
+        }
     }
 
     /// Take up the focused column's list as it is saved now, for every column

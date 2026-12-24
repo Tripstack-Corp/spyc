@@ -294,9 +294,12 @@ fn carried(held: &Held, sock: &UnixStream) {
         why: held.why.clone(),
     };
     let mut s = sock;
+    // Its end is all that ends the program once spyc has gone, and a read
+    // that waits can miss it (#2582).
+    let mut from = crate::awaited::Awaited(sock);
     if proto::write_msg(&mut s, &refused()).is_ok() {
         loop {
-            let reply = match proto::read_msg(&mut s) {
+            let reply = match proto::read_msg(&mut from) {
                 Ok(Some(Msg::Ping { n })) => Msg::Pong { n },
                 Ok(Some(Msg::Describe)) => Msg::Description {
                     fields: describe(held),
@@ -680,6 +683,47 @@ mod tests {
         assert!(
             closed,
             "one the jar's user didn't make is closed unheard: {other:?}"
+        );
+    }
+
+    /// #2582: on macOS a read that waits as spyc closes its side can miss the
+    /// end and wait for good, the program left running once spyc has gone. So
+    /// a connection that crossed is looked at before each read. Here its
+    /// reads never wait: one made with nothing there fails, and the
+    /// connection would be closed on it.
+    #[test]
+    fn a_connection_that_crossed_waits_in_no_read() {
+        let (mut client, jar) = UnixStream::pair().expect("socketpair");
+        // The same socket: a copy that stops waiting stops the jar's too.
+        let same = jar.try_clone().expect("a copy");
+        // One more is open, or this one's end would end the test's process.
+        let held = Held {
+            open: Mutex::new(2),
+            ..held_by(rustix::process::geteuid().as_raw())
+        };
+        let answering = std::thread::spawn(move || carried(&held, &jar));
+        let told = proto::read_msg(&mut client);
+        assert!(matches!(told, Ok(Some(Msg::Refused { .. }))), "{told:?}");
+        same.set_nonblocking(true).expect("a read never waits");
+        let ping = proto::encode(&Msg::Ping { n: 7 });
+        // A byte at a time, each once the last was read: a read made straight
+        // after one finds nothing.
+        for byte in &ping {
+            let _ = client.write_all(std::slice::from_ref(byte));
+            let mut patience = crate::patience::Patience::new("a byte to be read");
+            while rustix::io::ioctl_fionread(&same).expect("what is unread") > 0
+                && !answering.is_finished()
+            {
+                patience.tick(String::new);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        let answer = proto::read_msg(&mut client);
+        drop(client);
+        answering.join().expect("the connection's thread");
+        assert!(
+            matches!(answer, Ok(Some(Msg::Pong { n: 7 }))),
+            "a connection still open was given up on: {answer:?}"
         );
     }
 

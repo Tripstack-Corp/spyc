@@ -226,14 +226,28 @@ pub(crate) const fn start_notice_after() -> std::time::Duration {
 /// executable before its first run, so only there does the line say so.
 #[must_use]
 pub fn start_notice(secs: u64, helper: &str) -> String {
-    let why = if cfg!(target_os = "macos") {
+    not_started(
+        secs,
+        &format!("spyc's helper, which starts it ({helper} …), hasn't run yet"),
+    )
+}
+
+/// [`start_notice`] for a program whose jar doesn't listen yet: it may be
+/// waiting for its lock, and has asked no helper to run.
+#[must_use]
+pub fn jar_notice(secs: u64) -> String {
+    not_started(secs, "its jar isn't ready yet")
+}
+
+fn not_started(secs: u64, why: &str) -> String {
+    let check = if cfg!(target_os = "macos") {
         " macOS may still be checking spyc's binary before its first run."
     } else {
         ""
     };
     format!(
-        "\r\n[spyc] This program hasn't started after {secs} s: spyc's helper, which \
-         starts it ({helper} …), hasn't run yet.{why} spyc keeps waiting for it.\r\n"
+        "\r\n[spyc] This program hasn't started after {secs} s: {why}.{check} spyc keeps \
+         waiting for it.\r\n"
     )
 }
 

@@ -187,19 +187,26 @@ impl AppState {
             View::Dir | View::Graveyard => View::Inventory,
             View::Inventory => View::Dir,
         };
-        // Leaving graveyard view drops the snapshot so a stale set
-        // of entries can't bleed into a later open.
-        self.graveyard.clear();
+        self.drop_unshown_graveyard();
         self.cur_mut().cursor = Cursor::new();
         self.rebuild_rows();
+    }
+
+    /// Drop the graveyard's entries once no column shows them, so a stale set
+    /// can't bleed into a later open. The columns share one set.
+    fn drop_unshown_graveyard(&mut self) {
+        let shown = |side| self.col(side).view == View::Graveyard;
+        if !self.active_sides().any(shown) {
+            self.graveyard.clear();
+        }
     }
 
     /// Open the graveyard view: load a fresh snapshot from disk
     /// and switch the visible list. Toggle on second call.
     pub fn open_graveyard_view(&mut self) {
         if matches!(self.cur().view, View::Graveyard) {
-            self.graveyard.clear();
             self.cur_mut().view = View::Dir;
+            self.drop_unshown_graveyard();
         } else {
             self.graveyard = crate::state::graveyard::Graveyard::load().entries;
             self.cur_mut().view = View::Graveyard;
