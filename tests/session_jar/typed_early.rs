@@ -132,6 +132,52 @@ fn keys_typed_before_a_terminals_last_answer_are_kept() {
     assert_eq!(keys, wanted, "keys typed as the terminal attached are lost");
 }
 
+/// `KITTY`, with `$` and then more typed before the last answer.
+const TYPES_SHELL_AND_MORE: &[(&[u8], &[u8])] = &[
+    KITTY[0],
+    KITTY[1],
+    (KITTY[2].0, b"$:q\r\x1b[200~G G\x1b[201~\x1b[?62;22c"),
+    KITTY[5],
+];
+
+/// What is typed straight on behind `$`, as the terminal attaches, waits in
+/// the loop's channel as the shell starts, and is dropped with the rest.
+#[test]
+fn what_was_typed_behind_a_shell_as_a_terminal_attaches_is_dropped() {
+    let dirs = Dirs::new();
+    let (jar, _) = session_that_stops(&dirs);
+    let terminal = Terminal::attach(&jar, (30, 100), TYPES_SHELL_AND_MORE);
+    dropped_behind_a_shell(&dirs, &jar, &terminal);
+}
+
+/// The same typed in one go at a terminal long attached.
+#[test]
+fn what_was_typed_behind_a_shell_in_one_go_is_dropped() {
+    let dirs = Dirs::new();
+    let (jar, _) = session_that_stops(&dirs);
+    let terminal = Terminal::attach(&jar, (30, 100), KITTY);
+    drawn(&terminal);
+    terminal.type_keys(b"$:q\r\x1b[200~G G\x1b[201~");
+    dropped_behind_a_shell(&dirs, &jar, &terminal);
+}
+
+fn dropped_behind_a_shell(dirs: &Dirs, jar: &Jar, terminal: &Terminal) {
+    let spyc = spyc_of(jar);
+    terminal.wait_for("the `$` shell", "spyc subshell");
+    terminal.type_keys(b"exit\r");
+    terminal.type_keys(b"G");
+    eventually("spyc to take `G` in, or to end", || {
+        let keys = late_reply::traced_keys(dirs);
+        !runs(spyc) || keys.iter().any(|k| k.contains("Char('G')"))
+    });
+    assert!(runs(spyc), "what was typed behind `$` quit spyc");
+    assert_eq!(
+        taken_until(dirs, "Char('G')"),
+        ["Char('$')", "Char('G')"],
+        "what was typed behind `$` came back as spyc's"
+    );
+}
+
 /// What was typed before a program takes the terminal goes to neither: the
 /// `$` shell doesn't run it, and once it ends spyc doesn't take it as its own
 /// commands.
