@@ -158,3 +158,25 @@ impl Taking {
         }
     }
 }
+
+/// What the start `watch` watches takes over from the tab it replaces, which
+/// knew `replaced` of its jar at `socket` and `earlier` of its program: a
+/// kill an earlier restart sent, its end unseen, which is this start's to say
+/// (#1792, D6), the program that restart never saw end (#2025), and that the
+/// tab had none that may run.
+pub(super) fn carry_over(
+    watch: &jar::Watch,
+    replaced: Option<jar::JarFacts>,
+    socket: Option<&Path>,
+    earlier: Earlier,
+) {
+    if let Some(socket) = socket.filter(|_| replaced.is_some_and(|f| f.told_to_end)) {
+        watch.told_to_end(socket);
+    }
+    if let Some(program) = replaced.and_then(|f| f.unended()) {
+        watch.end_unseen(program);
+    }
+    if matches!(earlier, Earlier::None | Earlier::Ended) {
+        watch.found_ended();
+    }
+}

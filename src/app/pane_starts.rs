@@ -55,7 +55,7 @@ mod unseen;
 
 pub(super) use codex::note_codex_launch;
 use held::held_by_its_saves_jar;
-use taking::Taking;
+use taking::{Taking, carry_over};
 use unseen::{
     LastJar, failed_start, left_behind, refused_at, refused_beside, restored_beside_survivors,
     said, unended_refusal, unseen_refusal,
@@ -860,28 +860,6 @@ impl App {
         {
             self.tab_has_no_usable_jar(project, tab, (socket, process), &why);
         }
-    }
-}
-
-/// What the start `watch` watches takes over from the tab it replaces, which
-/// knew `replaced` of its jar at `socket` and `earlier` of its program: a
-/// kill an earlier restart sent, its end unseen, which is this start's to say
-/// (#1792, D6), the program that restart never saw end (#2025), and that the
-/// tab had none that may run.
-fn carry_over(
-    watch: &jar::Watch,
-    replaced: Option<jar::JarFacts>,
-    socket: Option<&Path>,
-    earlier: Earlier,
-) {
-    if let Some(socket) = socket.filter(|_| replaced.is_some_and(|f| f.told_to_end)) {
-        watch.told_to_end(socket);
-    }
-    if let Some(program) = replaced.and_then(|f| f.unended()) {
-        watch.end_unseen(program);
-    }
-    if matches!(earlier, Earlier::None | Earlier::Ended) {
-        watch.found_ended();
     }
 }
 
