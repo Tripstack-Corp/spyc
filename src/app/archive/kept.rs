@@ -284,6 +284,16 @@ impl App {
         self.scan_archive_edits();
     }
 
+    /// `archive`'s unwritten changes as they are now, for the question before it
+    /// is unmounted; `None` when there are none. Looks at every extracted copy,
+    /// as [`Self::look_once_more`] does.
+    pub(super) fn unwritten_in(&mut self, archive: &Path) -> Option<UnwrittenArchive> {
+        self.runtime.staging_watches.remove(archive);
+        self.scan_archive_edits();
+        let mount = self.state.mounts.get(archive).filter(|m| m.is_dirty())?;
+        Some(unwritten(archive, &unwritten_now(mount)))
+    }
+
     /// Say which archives' unwritten changes are kept from a spyc that ended,
     /// at every start until their folders are deleted: the flash that they
     /// are, the event log where.
@@ -465,10 +475,14 @@ const MOST_STATES: usize = 1000;
 /// fewer than were named; one more, or another save, is none that was.
 fn were_let_go(agreed: &[UnwrittenArchive], archive: &Path, state: &[String]) -> bool {
     let now = unwritten(archive, state);
-    (agreed.iter().filter(|named| named.path == now.path)).any(|named| {
-        let named: HashSet<&str> = named.state.split(',').collect();
-        now.state.split(',').all(|one| named.contains(one))
-    })
+    (agreed.iter().filter(|named| named.path == now.path)).any(|named| all_named(named, &now))
+}
+
+/// Whether the question that `named` an archive's changes named each there is
+/// `now`.
+pub(super) fn all_named(named: &UnwrittenArchive, now: &UnwrittenArchive) -> bool {
+    let named: HashSet<&str> = named.state.split(',').collect();
+    now.state.split(',').all(|one| named.contains(one))
 }
 
 /// A path, for a line of text.

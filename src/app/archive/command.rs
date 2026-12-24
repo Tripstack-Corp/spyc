@@ -3,10 +3,12 @@
 
 use std::path::{Path, PathBuf};
 
+use super::kept::all_named;
 use super::{clean_effects, differs, display_name};
 use crate::app::archive_ops::ArchiveOp;
 use crate::app::{App, Effect, Mode, Prompt, PromptKind};
 use crate::archive::mount::Given;
+use crate::mcp_cmd::UnwrittenArchive;
 
 impl App {
     /// Drop a mount and its staged bytes. Refuses while a column is inside it,
@@ -210,21 +212,10 @@ impl App {
                     }
                     // Unwritten changes would go with the mount, so ask before
                     // dropping them rather than after.
-                    if self.mount_is_dirty(&archive)
-                        && self.state.active_project().config.archive.write_back
-                            == crate::config::WriteBack::Ask
-                    {
-                        let counts = self
-                            .state
-                            .mounts
-                            .get(&archive)
-                            .map_or_else(String::new, |m| m.journal.counts().badge());
-                        self.state.mode = Mode::Prompting(Prompt::simple(
-                            PromptKind::ArchiveWriteConfirm {
-                                archive: archive.clone(),
-                            },
-                            format!("write {counts} back to {}? [Y/n] ", display_name(&archive)),
-                        ));
+                    let ask = self.state.active_project().config.archive.write_back
+                        == crate::config::WriteBack::Ask;
+                    if ask && let Some(named) = self.unwritten_in(&archive) {
+                        self.ask_to_write_first(&archive, named, "");
                         return Vec::new();
                     }
                     // Step out *now*, not via a deferred `ChangeDir`: the unmount
@@ -343,18 +334,39 @@ impl App {
         self.set_pager(view);
     }
 
+    /// Ask whether to write `archive`'s changes, `named`, back before it is
+    /// unmounted, `why` first.
+    fn ask_to_write_first(&mut self, archive: &Path, named: UnwrittenArchive, why: &str) {
+        let mount = self.state.mounts.get(archive);
+        let counts = mount.map_or_else(String::new, |m| m.journal.counts().badge());
+        let kind = PromptKind::ArchiveWriteConfirm {
+            archive: archive.to_path_buf(),
+            named: Box::new(named),
+        };
+        let name = display_name(archive);
+        let question = format!("{why}write {counts} back to {name}? [Y/n] ");
+        self.state.mode = Mode::Prompting(Prompt::simple(kind, question));
+    }
+
     /// Answer to "write these changes back?" — `yes` writes and then unmounts,
     /// `no` unmounts and leaves the changes pending in nothing (the mount is
-    /// gone), which is why the prompt defaults to yes.
+    /// gone), which is why the prompt defaults to yes. A `no` is to the changes
+    /// the question `named`: with one more, or another save, it asks again.
     pub(in crate::app) fn finish_archive_write_confirm(
         &mut self,
         archive: &Path,
+        named: &UnwrittenArchive,
         yes: bool,
     ) -> Vec<Effect> {
         if yes {
             // Unmount after the write lands, not before: the drain re-mounts the
             // archive so the index matches what is now on disk.
             return self.write_effect(archive).into_iter().collect();
+        }
+        let now = self.unwritten_in(archive);
+        if let Some(now) = now.filter(|now| !all_named(named, now)) {
+            self.ask_to_write_first(archive, now, "changed again: ");
+            return Vec::new();
         }
         if let Some(parent) = archive.parent().map(Path::to_path_buf) {
             self.state.change_dir(&parent, Some(archive), None, "chdir");

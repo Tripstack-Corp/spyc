@@ -133,7 +133,16 @@ fn declining_the_write_unmounts_and_discards() {
         }
         let before = std::fs::read(&archive).unwrap();
 
-        let fx = app.finish_archive_write_confirm(&archive, false);
+        app.cmd_archive("unmount");
+        let asked = std::mem::replace(&mut app.state.mode, Mode::Normal);
+        let Mode::Prompting(crate::app::Prompt {
+            kind: crate::app::PromptKind::ArchiveWriteConfirm { named, .. },
+            ..
+        }) = asked
+        else {
+            panic!("premise: it asks");
+        };
+        let fx = app.finish_archive_write_confirm(&archive, &named, false);
         settle(&mut app, fx);
 
         assert!(!app.state.mounts.contains(&archive), "the mount is gone");

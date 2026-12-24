@@ -278,13 +278,13 @@ impl App {
         let prev = std::mem::replace(&mut self.state.mode, Mode::Normal);
         self.view.needs_full_repaint = true;
         let Mode::Prompting(Prompt {
-            kind: PromptKind::ArchiveWriteConfirm { archive },
+            kind: PromptKind::ArchiveWriteConfirm { archive, named },
             ..
         }) = prev
         else {
             return Vec::new();
         };
-        self.finish_archive_write_confirm(&archive, yes)
+        self.finish_archive_write_confirm(&archive, &named, yes)
     }
 
     /// Single-key confirmation for a mount that would extract a lot, or whose
