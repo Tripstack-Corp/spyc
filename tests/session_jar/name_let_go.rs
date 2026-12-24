@@ -69,7 +69,10 @@ fn a_shutdown_whose_jar_hasnt_ended_says_it_holds_the_name() {
     let pause = dirs.root.path().join("pause");
     std::fs::create_dir(&pause).unwrap();
     let fifo = pause.join("exit-ack-heard");
-    let made = Command::new("mkfifo").arg(&fifo).fork_status().unwrap();
+    let made = Command::new(crate::fork_lock::tool("mkfifo"))
+        .arg(&fifo)
+        .fork_status()
+        .unwrap();
     assert!(made.success(), "mkfifo");
     let jar = session_kept_until_collected(
         &dirs,

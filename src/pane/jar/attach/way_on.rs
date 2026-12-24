@@ -139,7 +139,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("j.sock");
         assert!(!may_run(&socket), "nothing is there");
-        drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
+        spyc_jar::dead_socket::dead_socket(&socket);
         assert_eq!(socket_state(&socket), SocketState::Unknown, "premise");
         assert!(may_run(&socket), "no answer was taken for a jar gone");
         std::fs::write(spyc_jar::lock::path(&socket), b"").unwrap();
