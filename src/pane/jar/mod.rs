@@ -784,9 +784,9 @@ pub fn spawn(
         offsets: offsets::Offsets::new(base),
         gate: ReplayGate::open(),
     };
-    let jarred = connect(client, from, &socket, (rows, cols), place.repaint_hold)?;
-    marked.runs(jarred.program);
-    marked.keep();
+    let left = (process, process_of(child_pid));
+    let connects = || connect(client, from, &socket, (rows, cols), place.repaint_hold);
+    let jarred = marked.connects((place, &socket), left, forget, connects)?;
     Ok(jarred.or_process(process))
 }
 

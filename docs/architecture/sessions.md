@@ -219,9 +219,12 @@ another spyc looks.
 A mark a crashed spyc leaves goes with the jar's token (`tokens::forget`: a
 discard, an ending, the sweep of its stale socket once the program the mark
 names has ended), or when a spyc takes the jar back, whose mark takes its place.
-A start that fails or panics between starting its jar and making its pane
-tells that jar to end (`jar::start_mark::Unfinished`, #2050). A program told to
-end may still run: the kill waits in a jar that stands still, and goes unread
+A start that fails or panics once its jar has welcomed it, before its pane is
+made, tells that jar to end (`jar::start_mark::Unfinished`, #2050): over its own
+connection, or over another, made with the jar's token, where its own is what
+failed. That one is tried for as long as a jar may be silent (`jar::LeftJar`).
+One that fails before the welcome kills its jar itself. A program told to end
+may still run: the kill waits in a jar that stands still, and goes unread
 if that jar lets its silent owner go first. So the mark says that the start
 failed and the jar was told (`told`), on disk before the kill is queued, and
 stays with the jar's token. Both go with the first save made once the jar is

@@ -302,6 +302,31 @@ impl Marked {
         }
     }
 
+    /// The jar of this start, at `socket` in `place`, has welcomed it as the
+    /// process `jar`, its program running as `program`, and `connect` takes that
+    /// jar. The mark names the program first: a spyc that crashes now leaves it
+    /// running. Where `connect` fails, the jar is told to end ([`Unfinished`]).
+    pub(super) fn connects(
+        mut self,
+        (place, socket): (&Place, &Path),
+        (jar, program): (Option<JarProcess>, Option<JarProcess>),
+        forget: &Forget,
+        connect: impl FnOnce() -> anyhow::Result<super::Jarred>,
+    ) -> anyhow::Result<super::Jarred> {
+        self.runs(program);
+        let unfinished = Unfinished(Some(Started {
+            place: place.clone(),
+            socket: socket.to_path_buf(),
+            signals: None,
+            left: LeftToEnd { jar, program },
+            forget: forget.clone(),
+        }));
+        let jarred = connect()?;
+        unfinished.finished();
+        self.keep();
+        Ok(jarred)
+    }
+
     /// The start succeeded: the mark stays until a save of this spyc's
     /// session lists the tab ([`taken_by_a_save`]), so no look finds the jar neither
     /// marked nor listed while this spyc runs, though it stops before it
@@ -549,10 +574,11 @@ pub const fn mid_start(tab: &SavedTab) -> bool {
     )
 }
 
-/// A start from when it has started its jar until its pane is made, or a
+/// A start from when its jar has welcomed it until its pane is made, or a
 /// capture's host is ready to land (#2050, the owner's ruling 45; #2137).
 /// Dropped before then, because the start failed or panicked on its worker, it
-/// tells the jar to end its program. The jar's token and the start's mark stay
+/// tells the jar to end its program, over another connection where its own is
+/// what failed. The jar's token and the start's mark stay
 /// until the jar is known gone, the mark saying that it was told, so no look
 /// offers it; where the jar and its program have gone by now, both go at once.
 /// A capture's follow the same rule. A jar the start took back is not its own:
@@ -565,7 +591,8 @@ pub struct Unfinished(Option<Started>);
 struct Started {
     place: Place,
     socket: PathBuf,
-    signals: super::Signals,
+    /// The start's own connection to it; none where that is what failed.
+    signals: Option<super::Signals>,
     left: LeftToEnd,
     /// The tab's, or the capture's, which says what this start left.
     forget: Forget,
@@ -601,7 +628,7 @@ impl Unfinished {
             (Some(place), Some(socket), Some(signals)) if !took_back => Self(Some(Started {
                 place: place.clone(),
                 socket: socket.to_path_buf(),
-                signals,
+                signals: Some(signals),
                 left,
                 forget: forget.clone(),
             })),
@@ -641,13 +668,31 @@ impl Drop for Unfinished {
             say_told(&place.tokens, &socket);
             // A test holds the start here, its jar's kill not yet queued.
             crate::pause::at("jar-told-marked");
-            let _ = signals.send(spyc_jar::proto::JarSignal::Kill);
+            match signals {
+                Some(signals) => _ = signals.send(spyc_jar::proto::JarSignal::Kill),
+                None => end_over_another(&place, socket.clone(), left),
+            }
         }
         crate::spyc_debug!(
             "jar start: {} told to end: the start failed once the jar ran",
             socket.display()
         );
         crate::handover_fault::kept();
+    }
+}
+
+/// The start's connection to the jar at `socket` has failed: end what it `left`
+/// there over another, asked for as long as a jar may be silent. A jar still
+/// untold then has its mark and its token, by which a `spyc -r` tells it.
+fn end_over_another(place: &Place, socket: PathBuf, left: LeftToEnd) {
+    let jar = super::LeftJar {
+        socket,
+        process: left.jar,
+        program: left.program,
+        tokens: place.tokens.clone(),
+    };
+    if let Err(e) = jar.end_its_program(std::time::Duration::ZERO, || None) {
+        crate::spyc_debug!("jar start: {} not seen to end: {e:#}", jar.socket.display());
     }
 }
 
