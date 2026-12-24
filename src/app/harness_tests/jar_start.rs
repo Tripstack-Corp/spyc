@@ -592,6 +592,31 @@ fn a_tab_whose_jar_is_gone_when_taken_back_ends_jar_lost() {
     });
 }
 
+/// #2434: a detach refused for a tab still starting says to try again, not
+/// which key to press: `:upgrade` in a plain spyc is refused by it too.
+#[test]
+fn a_refused_detach_names_no_key_the_user_may_not_have_pressed() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(
+            dir.path(),
+            gated_jar(dir.path()),
+            crate::pane::jar::place::HOLD,
+        );
+        assert!(app.open_pane_tab_in("cat", dir.path()));
+        assert!(tabs(&mut app).active().starting(), "the tab is starting");
+        let _ = app.dispatch_command("detach");
+        let flash = app.flash_text().unwrap_or_default().to_owned();
+        std::fs::write(dir.path().join("go"), "").unwrap();
+        land(&mut app);
+        end(&mut app);
+        assert!(
+            flash.ends_with("jar is still starting; try again in a moment"),
+            "{flash:?}"
+        );
+    });
+}
+
 /// Mark the tab once it ends, and assert that it reads `[jar lost]`. A mark
 /// stays as first made, so another label is a failure, never waited out.
 fn ends_jar_lost(app: &mut App) {
