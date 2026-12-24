@@ -39,7 +39,8 @@
 //! (`framing::send_file_bytes`): `get_file_content`'s text and `git_diff`'s
 //! patch, whose line breaks would otherwise read `\n` and which `git apply`
 //! must take back. `mcp_answer_guard` pins those sites, and that every other
-//! answer leaves through [`cleaned`].
+//! answer leaves through [`cleaned`]; a test or a debug build stops on one
+//! that didn't (`uncleaned`, #2005).
 
 use serde_json::Value;
 
@@ -174,6 +175,36 @@ fn clean_line_of_view(line: &mut Value) {
         Value::String(line) => *line = escaped(line),
         line => clean_strings(line),
     }
+}
+
+/// The first string in `answer`, a result or an error about to be sent, that
+/// holds a control or format character [`cleaned`] escapes, keys included; a
+/// tool's or a resource's text is read as the JSON it may be. A tab, which a
+/// hit's line keeps, and a line break, which spyc's instructions have, aren't
+/// looked at.
+#[cfg(any(test, debug_assertions))]
+pub(super) fn uncleaned(answer: &Value) -> Option<String> {
+    fn raw(text: &str) -> Option<String> {
+        let clean = text.split(['\t', '\n']).all(|part| escaped(part) == part);
+        (!clean).then(|| text.to_owned())
+    }
+    fn look(data: &Value, texts: bool) -> Option<String> {
+        match data {
+            Value::String(text) => raw(text),
+            Value::Array(items) => items.iter().find_map(|item| look(item, texts)),
+            Value::Object(fields) => fields.iter().find_map(|(key, value)| {
+                let json = value
+                    .as_str()
+                    .filter(|_| texts && key == "text")
+                    .and_then(|text| serde_json::from_str::<Value>(text).ok())
+                    .filter(|json| json.is_object() || json.is_array());
+                let inside = json.and_then(|json| look(&json, false));
+                inside.or_else(|| raw(key)).or_else(|| look(value, texts))
+            }),
+            Value::Null | Value::Bool(_) | Value::Number(_) => None,
+        }
+    }
+    look(answer, true)
 }
 
 /// Clean every string in `data`, each key of an object's too.

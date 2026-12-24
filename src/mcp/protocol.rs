@@ -20,7 +20,9 @@ pub(super) use control::{
 };
 
 use super::deadline::{READ_TOOL_TIMEOUT, REPLY_BUDGETS_META, published_budgets, reply_budget};
-use super::framing::{send_error, send_file_bytes, send_result, send_tool_error, send_tool_result};
+use super::framing::{
+    send_as_is, send_error, send_file_bytes, send_result, send_tool_error, send_tool_result,
+};
 use super::readers::{
     claim_worktree_result, effective_root, git_diff_reply, git_log_json, git_status_json,
     grep_matches_to_json, is_in_mount, list_worktrees_json, read_context_or_empty,
@@ -359,7 +361,7 @@ pub(super) fn dispatch_for(
         // Never asked of the loop, which may be waiting on a foreground child
         // (#1991, B5).
         BEHIND_METHOD => match super::behind::answer() {
-            Ok(answer) => send_result(w, &id, answer),
+            Ok(answer) => send_as_is(w, &id, &answer),
             Err(why) => send_error(w, id, -32000, why),
         },
         HOLDS_METHOD => match super::asked_jars(&parsed["params"])
