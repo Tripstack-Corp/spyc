@@ -44,6 +44,8 @@ pub struct FakeJar {
     /// The refusal of another request the jar sends among an `Input`
     /// frame's answers, if any.
     stray: Stray,
+    /// Whether its answers to `Input` frames wait for the test.
+    answering: Answering,
     /// What the owner named itself as (`owner_spyc`), kept apart from
     /// `frames` (#2182).
     named: mpsc::Receiver<String>,
@@ -122,6 +124,42 @@ impl FakeJar {
         self.stray.reason.store(usize::from(reason), SeqCst);
         self.stray.skip.store(skip, SeqCst);
         self.stray.armed.store(true, SeqCst);
+    }
+
+    /// Hold back the jar's answer to each `Input` frame from here on, the
+    /// pong of the ping behind it, as a jar a long way off does, until
+    /// [`Self::answer_one`] or [`Self::answer_all`]. Other pings are answered
+    /// at once.
+    pub fn hold_answers(&self) {
+        self.answering.lock().held = true;
+    }
+
+    /// Send one answer [`Self::hold_answers`] holds back, or the next one,
+    /// when the jar hasn't read its ping yet.
+    pub fn answer_one(&mut self) {
+        let owed = {
+            let mut answers = self.answering.lock();
+            let owed = answers.owed.take();
+            if owed.is_none() {
+                answers.let_go += 1;
+            }
+            owed
+        };
+        if let Some(n) = owed {
+            self.send(&Msg::Pong { n });
+        }
+    }
+
+    /// Hold no more answers back, the one held sent.
+    pub fn answer_all(&mut self) {
+        let owed = {
+            let mut answers = self.answering.lock();
+            answers.held = false;
+            answers.owed.take()
+        };
+        if let Some(n) = owed {
+            self.send(&Msg::Pong { n });
+        }
     }
 
     /// The next frame that isn't a ping, or that the owner's connection has
@@ -245,6 +283,47 @@ impl Stray {
     }
 }
 
+/// The answers to `Input` frames a [`FakeJar`] holds back.
+#[derive(Clone, Default)]
+struct Answering(Arc<Mutex<HeldAnswers>>);
+
+#[derive(Default)]
+struct HeldAnswers {
+    held: bool,
+    /// The frame read last was an `Input`: a ping read next asks for its
+    /// answer, since the writer queues the two with nothing between them.
+    after_input: bool,
+    /// The ping whose pong is held back: one at most, as the writer waits for
+    /// it before its next frame.
+    owed: Option<u64>,
+    /// How many answers the test let go before their ping was read.
+    let_go: usize,
+}
+
+impl Answering {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HeldAnswers> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether `m`, the frame just read, is a ping whose pong is held back.
+    fn holds(&self, m: &Msg) -> bool {
+        let mut answers = self.lock();
+        let was_input = std::mem::replace(&mut answers.after_input, matches!(m, Msg::Input { .. }));
+        let Msg::Ping { n } = m else {
+            return false;
+        };
+        if !answers.held || !was_input {
+            return false;
+        }
+        if answers.let_go > 0 {
+            answers.let_go -= 1;
+            return false;
+        }
+        answers.owed = Some(*n);
+        true
+    }
+}
+
 /// Whether a [`FakeJar`] reads: held, it reads nothing more; gone, its
 /// reading thread lets go of the connection.
 #[derive(Clone, Default)]
@@ -339,6 +418,8 @@ pub fn fake_jar_with<T>(pid: u32, head: u64, owner: impl FnOnce(&Path) -> T) -> 
     let refuses = refusing.clone();
     let stray = Stray::default();
     let strays = stray.clone();
+    let answering = Answering::default();
+    let answers = answering.clone();
     let reader = std::thread::spawn(move || {
         let _kept = kept;
         let Ok(mut conn) = crate::fork_lock::accept_unforked(&accepting) else {
@@ -378,6 +459,9 @@ pub fn fake_jar_with<T>(pid: u32, head: u64, owner: impl FnOnce(&Path) -> T) -> 
             if held.gone() {
                 break;
             }
+            if answers.holds(&m) {
+                continue;
+            }
             if !answered(&m, &mut answer, &refuses, &strays) {
                 continue;
             }
@@ -404,6 +488,7 @@ pub fn fake_jar_with<T>(pid: u32, head: u64, owner: impl FnOnce(&Path) -> T) -> 
         reading,
         refusing,
         stray,
+        answering,
         named,
         reader,
         wake,
