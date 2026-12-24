@@ -37,6 +37,13 @@ impl Manifest {
     /// tasks. Where the cursor was isn't counted, since it is always on some
     /// file, nor the pane's height, which only an open tab lets anyone change.
     pub fn holds_more_than_tasks(&self) -> bool {
+        self.holds_more_than_tasks_and_a_directory()
+            || (self.projects.iter()).any(|p| p.left_cwd.as_ref() != Some(&p.start_dir))
+    }
+
+    /// [`Self::holds_more_than_tasks`], where the user went aside: spyc makes
+    /// no session's file for that alone.
+    pub fn holds_more_than_tasks_and_a_directory(&self) -> bool {
         let [project] = self.projects.as_slice() else {
             return true;
         };
@@ -47,7 +54,6 @@ impl Manifest {
             || project.vsplit.is_some()
             || !project.env.is_empty()
             || project.agent_hud.is_some()
-            || project.left_cwd.as_ref() != Some(&project.start_dir)
             || column.is_some_and(|c| !c.picks.is_empty() || c.filter.is_some())
     }
 }

@@ -121,11 +121,10 @@ session a spyc saved before #1821 names a socket whose path isn't UTF-8 by
 its text alone, U+FFFD for each byte that isn't, so a gone jar whose socket
 path reads as a named text is kept too.
 
-That is bounded by the prune (`prune_old`), which ranks every session file
-by its write time alone, never by what it holds
-(`session-prune-by-last-save`): a save prunes on the loop thread, which
-reads no file to rank it. A file the parse refuses goes after
-`MAX_SESSIONS` later saves, as any file does, and one dated well ahead of the
+That is bounded by the prune (`prune_old`), which ranks a file the parse
+refuses by its write time alone, as any session that holds something
+(`session-prune-by-last-save`): it goes after `MAX_SESSIONS` later saves of
+such sessions, and one dated well ahead of the
 clock before them (#2116); every sweep meanwhile keeps every gone jar: that
 fails safe, only gone jars' files pile up. With no save at all, nothing prunes a bad
 file, and every sweep keeps every gone jar until a spyc saves again. A save
@@ -750,7 +749,22 @@ Nothing reported it, and the quit summary still said "session saved".
 current save just wrote, whatever its timestamp says. A file dated more than an
 hour ahead of the clock, from a machine whose clock ran ahead or a copy, goes
 before the others: ranked by its date it would hold a place for good, ahead of
-real saves (#2116). A restore that brings back part of a session marks its file
+real saves (#2116).
+
+Only a session that holds something counts towards `MAX_SESSIONS` (#2619,
+`state/sessions/prune.rs`). A background task gives a session its file, and
+once it has ended by itself the quit saves that file with nothing in it: twenty
+of those pushed out twenty the user wanted. So the empty ones go first, however
+new, and cost no other its place. Empty means no more than a launch leaves: no
+tab, task, split, claim, pick, filter, variable or second project, a home and a
+project name as they started, and a session name spyc drew. Which directory a
+column was in doesn't count, as spyc makes no file for it either. A session with
+nothing but tasks doesn't count while its spyc runs, since they may end and
+leave it empty; left by a crash, it ranks with the others. A file this build
+doesn't read whole, down to a field a later spyc added, is never taken for
+empty: what it holds can't be seen.
+
+A restore that brings back part of a session marks its file
 as just written before it saves the copy, so that save can't take the rest
 (#2540).
 

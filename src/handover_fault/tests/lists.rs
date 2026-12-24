@@ -1562,7 +1562,7 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "the body of a session save: save_session_in and save_waited_for tell once it returns",
     ),
     (
-        "src/state/sessions/mod.rs",
+        "src/state/sessions/prune.rs",
         "prune_old",
         "part of a save, which tells the check once it has written",
     ),

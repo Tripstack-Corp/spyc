@@ -64,6 +64,14 @@ pub fn generate() -> String {
     format!("{}_{}", SPICES[a], SPICES[b])
 }
 
+/// Whether [`generate`] could have drawn `name`. A user who gives a session
+/// such a pair names it as spyc would.
+#[must_use]
+pub fn is_drawn(name: &str) -> bool {
+    name.split_once('_')
+        .is_some_and(|(a, b)| a != b && SPICES.contains(&a) && SPICES.contains(&b))
+}
+
 /// A debug build's next name for [`generate`] to give, of those the knob
 /// `SPYC_DRAWN_NAMES` lists, comma-separated: how a test has two spycs draw
 /// one name (#2158). Past the last, or with none that is a session's name,
@@ -128,6 +136,15 @@ mod tests {
         assert_ne!(parts[0], "");
         assert_ne!(parts[1], "");
         assert_ne!(parts[0], parts[1], "spices should differ");
+    }
+
+    #[test]
+    fn a_drawn_name_is_told_from_one_the_user_gave() {
+        assert!((0..64).all(|_| is_drawn(&generate())));
+        for given in ["", "SAFFRON", "SAFFRON_SAFFRON", "SAFFRON_RICE", "MY_SAGE"] {
+            assert!(!is_drawn(given), "{given:?}");
+        }
+        assert!(!is_drawn("SAGE_MACE_CLOVE"));
     }
 
     /// #1732: each draw is its own: 64 in a row, as a launch's redraws come,

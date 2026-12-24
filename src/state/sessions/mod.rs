@@ -19,6 +19,7 @@ mod manifest;
 pub mod mid_read;
 mod named_sockets;
 mod program_state;
+mod prune;
 mod resume_token;
 mod saved_path;
 mod spared;
@@ -32,6 +33,9 @@ pub use manifest::{
 };
 pub use named_sockets::jar_sockets_named_in;
 pub use program_state::SavedProgramState;
+use prune::prune_old;
+#[cfg(test)]
+use prune::prune_victims;
 pub use resume_token::{
     extract_agy_resume_token, extract_claude_resume_token, extract_codex_resume_token, is_uuid,
 };
@@ -467,69 +471,6 @@ pub fn load_manifests_in(dir: &std::path::Path) -> Vec<Manifest> {
     // happen to share a directory and tab layout. `prune_old` (MAX_SESSIONS)
     // already bounds how many accumulate.
     sessions
-}
-
-fn prune_old(dir: &std::path::Path, just_saved: &std::path::Path) {
-    // Listed and removed through the folder's handle, walked down from the
-    // root spyc's start checked: a link swapped in for the root since prunes
-    // nothing of anyone's.
-    let Ok(entries) = crate::state::private::list(dir) else {
-        return;
-    };
-    let files: Vec<(PathBuf, std::time::SystemTime)> = entries
-        .into_iter()
-        .filter(|e| e.path.extension().is_some_and(|ext| ext == "json"))
-        .map(|e| {
-            let saved = e.modified();
-            (e.path, saved)
-        })
-        .collect();
-    let now = std::time::SystemTime::now();
-    for path in prune_sparing(files, just_saved, (MAX_SESSIONS, now), kept_from_the_prune) {
-        let _ = crate::state::private::remove(&path);
-    }
-}
-
-/// [`prune_sparing`], sparing none.
-#[cfg(test)]
-fn prune_victims(
-    files: Vec<(PathBuf, std::time::SystemTime)>,
-    keep: &std::path::Path,
-    max: usize,
-) -> Vec<PathBuf> {
-    let now = std::time::SystemTime::now();
-    prune_sparing(files, keep, (max, now), |_| false)
-}
-
-/// How far ahead of the clock a session file may be dated and still rank by
-/// its date: two machines that share a home differ by less.
-const AHEAD_AT_MOST: std::time::Duration = std::time::Duration::from_hours(1);
-
-/// The session files to delete to get back down to `max`: those dated more
-/// than [`AHEAD_AT_MOST`] ahead of `now`, whose dates say nothing of when
-/// they were written (#2116), then the least recently written, never `keep`,
-/// the file the current save just wrote, and none `spared` says so of: a
-/// session whose spyc runs keeps its file however long it has sat idle (H8 of
-/// the 3.0 review). The directory holds more than `max` only while more than
-/// that many are spared. `spared` is asked only of a file that would go.
-///
-/// SPYC-TRAP(session-prune-by-last-save): rank by write time, never by name.
-fn prune_sparing(
-    mut files: Vec<(PathBuf, std::time::SystemTime)>,
-    keep: &std::path::Path,
-    (max, now): (usize, std::time::SystemTime),
-    spared: impl Fn(&std::path::Path) -> bool,
-) -> Vec<PathBuf> {
-    let excess = files.len().saturating_sub(max);
-    files.retain(|(path, _)| path != keep);
-    let ahead = |written: std::time::SystemTime| written > now + AHEAD_AT_MOST;
-    files.sort_by_cached_key(|(path, written)| (!ahead(*written), *written, path.clone()));
-    files
-        .into_iter()
-        .map(|(path, _)| path)
-        .filter(|path| !spared(path))
-        .take(excess)
-        .collect()
 }
 
 /// Claude session info returned by `find_claude_sessions`.
