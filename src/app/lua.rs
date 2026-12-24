@@ -703,6 +703,12 @@ pub(super) fn cmd_lua(app: &mut App, args: &str) -> Vec<Effect> {
             app.state.flash_info("lua: disabled");
         }
         "on" => {
+            if crate::lua::enabled() {
+                // A second load would register each map and handler again.
+                app.state
+                    .flash_info("lua: already on (`:lua reload` runs init.lua again)");
+                return Vec::new();
+            }
             crate::lua::set_enabled(true);
             app.state.flash_info("lua: enabled");
             // Re-load init.lua so `spyc.map`/`spyc.command` re-register after a
