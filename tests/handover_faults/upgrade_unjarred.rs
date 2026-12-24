@@ -5,7 +5,7 @@
 //! the session as it is. A `^d` there only frees the terminal.
 
 use super::closed_pane::{Family, families, gone, notes};
-use super::upgrade::newer_install;
+use super::upgrade::{images, newer_install};
 use super::*;
 
 /// What the tab outside a jar runs.
@@ -114,17 +114,6 @@ fn session_with(world: &World, tab: Tab) -> Session {
         terminal,
         program,
     }
-}
-
-/// How many spycs have started as pid `own`: a second is the upgrade's image.
-fn images(world: &World, own: i32) -> usize {
-    let started = format!("started, pid {own}");
-    (std::fs::read_dir(world.state().join("spyc/events")).into_iter())
-        .flatten()
-        .flatten()
-        .filter_map(|log| std::fs::read_to_string(log.path()).ok())
-        .map(|log| log.matches(started.as_str()).count())
-        .sum()
 }
 
 /// Wait for `terminal` to say, past `from`, what follows `refused`: that the

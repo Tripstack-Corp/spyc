@@ -7,7 +7,8 @@
 //! so the DA1 reply ends the probe holding every answer it will get, and
 //! [`BACKSTOP`] ends it for a terminal that answers nothing or late. It reads a
 //! byte at a time, so a key typed after the DA1 reply stays for spyc's input
-//! reader, and it reads only while it runs. `ratatui-image`'s own probe reads
+//! reader, and it reads only while it runs. What was typed before that reply
+//! it gives back (`typed_early`). `ratatui-image`'s own probe reads
 //! on a thread that outlives its timer, which took a later terminal's first
 //! keys; its parser and `Picker` are kept.
 
@@ -20,6 +21,7 @@ use ratatui_image::picker::cap_parser::{Parser, Response};
 use ratatui_image::picker::{Picker, ProtocolType};
 
 use super::reply_strings::Owed;
+use super::typed_early::Typed;
 
 /// How long the probe waits on a terminal that answers nothing, DA1 included.
 pub const BACKSTOP: Duration = Duration::from_secs(2);
@@ -51,6 +53,8 @@ pub struct Probed {
     /// DCS and APC questions', and DA1's, which comes last of all (#1863).
     /// None once DA1 was answered, since a terminal answers in order (#2208).
     pub owed: Owed,
+    /// What was typed before the last answer read (#2617).
+    pub typed: Vec<crossterm::event::Event>,
 }
 
 /// The colour the truecolor query sets, as a terminal that keeps it reports it.
@@ -122,6 +126,7 @@ pub fn probe(
         } else {
             still_owed(steer, replies.strings)
         },
+        typed: replies.typed.into_events(),
     })
 }
 
@@ -223,6 +228,8 @@ struct Replies {
     open: Open,
     /// How many strings (DCS, APC, OSC, PM, SOS) have ended.
     strings: usize,
+    /// What isn't an answer: keys, and pastes.
+    typed: Typed,
 }
 
 /// Where a terminal's reply stands, a byte at a time: none begun, or in an
@@ -260,6 +267,8 @@ impl Replies {
     fn push(&mut self, byte: u8) -> bool {
         let before = self.open;
         self.open = before.after(byte);
+        let string = matches!(self.open, Open::Str | Open::StrEsc);
+        self.typed.push(byte, self.open.begun(), string);
         if matches!((before, byte), (Open::StrEsc, b'\\') | (Open::Str, 0x07)) {
             self.strings += 1;
         }
@@ -495,6 +504,41 @@ mod tests {
             let probed = probe(input, &mut spyc, Steer::default(), BACKSTOP).unwrap();
             assert_eq!(probed.owed, owed, "{da1:?}");
         }
+    }
+
+    /// #2617: what is typed before, between and after the answers comes back
+    /// in order, as crossterm reads it, and no answer among it.
+    #[test]
+    fn what_is_typed_among_the_answers_is_given_back() {
+        use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers as M};
+        let mut replies = Replies::default();
+        let read = "jG\u{e9}\x1b[?0u\r\x03\x1b\x1b_Gi=31;OK\x1b\\\x1bx\x1b\u{e9}\x1b[A\x1bOB\x1b[1;5C\
+                    \x1b[6;16;8t\x1b[6~\x1b[200~two\r\x1b[C words\x1b[201~\x1b[1;5R\x1bP1$r0;1m\x1b\\\
+                    \t\x7f\x1b[Z\x1b[?62;22c";
+        let end = read_all(&mut replies, read.as_bytes());
+        assert_eq!(end, Some(read.len() - 1), "DA1 ends it");
+        let key = |code, held| Event::Key(KeyEvent::new(code, held));
+        assert_eq!(
+            replies.typed.into_events(),
+            [
+                key(KeyCode::Char('j'), M::NONE),
+                key(KeyCode::Char('G'), M::SHIFT),
+                key(KeyCode::Char('\u{e9}'), M::NONE),
+                key(KeyCode::Enter, M::NONE),
+                key(KeyCode::Char('c'), M::CONTROL),
+                key(KeyCode::Esc, M::NONE),
+                key(KeyCode::Char('x'), M::ALT),
+                key(KeyCode::Char('\u{e9}'), M::ALT),
+                key(KeyCode::Up, M::NONE),
+                key(KeyCode::Down, M::NONE),
+                key(KeyCode::Right, M::CONTROL),
+                key(KeyCode::PageDown, M::NONE),
+                Event::Paste("two\r\x1b[C words".into()),
+                key(KeyCode::Tab, M::NONE),
+                key(KeyCode::Backspace, M::NONE),
+                key(KeyCode::BackTab, M::SHIFT),
+            ]
+        );
     }
 
     /// A signal that interrupts the wait (`EINTR`), as the `SIGWINCH` of a

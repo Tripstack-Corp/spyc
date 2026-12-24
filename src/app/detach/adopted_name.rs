@@ -9,9 +9,15 @@ use crate::state::name_hold::NameHold;
 impl App {
     /// Go by `saved`, the name of the session a restore adopts, unless a
     /// running session goes by it: then take another, rather than share it
-    /// (#1743).
+    /// (#1743). A jar left at that name with its spyc's exit alone, as a crash
+    /// leaves it, runs no session, and lets the name go first (#2542).
     pub(in crate::app) fn adopt_name(&mut self, saved: &str) {
         self.state.session_name = Some(saved.to_string());
+        if self.name_bound_elsewhere(saved)
+            && let Some(sessions) = &self.runtime.sessions_dir
+        {
+            crate::pane::jar::shutdown::free_ended(sessions, saved);
+        }
         if self.name_bound_elsewhere(saved) {
             self.take_unbound_name(saved);
         }

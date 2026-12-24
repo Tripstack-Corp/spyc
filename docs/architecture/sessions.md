@@ -174,7 +174,10 @@ only that token reaches it.
 A session jar whose spyc has ended keeps the exit for an owner, and with it the
 session's name (`attach::named_elsewhere` counts it). A quit from an attached
 terminal has that owner; `spyc shutdown` of a detached session collects the
-exit itself, so the jar ends and the name is free (#2195).
+exit itself, so the jar ends and the name is free (#2195). So does a restore
+of the session saved under that name (`shutdown::free_ended`): straight after a
+crash it came back under another name, told that its own was another
+session's (#2542).
 
 ## A jar's start is marked before the jar runs
 

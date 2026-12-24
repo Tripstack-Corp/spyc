@@ -644,8 +644,8 @@ after 20 s. Keys typed meanwhile are dropped. A session that stops answering a t
 dropped leaves the screen still, with no word of it, until it goes on. `^\` ends either wait.
 `^d`, `^\`, and the session ending still end the attach.
 
-`^\` ends `spyc attach` only when it arrives alone, as a key press does: a paste that holds
-the byte reaches the program whole. If you leave while a very large paste (tens of MB) is
+`^\` ends `spyc attach` only when it arrives alone, as a key press does, or last of what you typed
+as it connected: a paste that holds the byte reaches the program whole. If you leave while a very large paste (tens of MB) is
 still waiting to be sent, because the program isn't reading, the last line says how much was
 left. It says nothing of what was sent and not yet read. A terminal with the kitty keyboard
 protocol (Ghostty, kitty) sends spyc its own `^\`, which toggles the pane as it does anywhere.
