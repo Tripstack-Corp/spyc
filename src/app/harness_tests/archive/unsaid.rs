@@ -1,7 +1,7 @@
 //! Ordinary steps in an archive that went wrong without a word: a removal
 //! undone, a save dropped, a member read or written as another (#2612, #2546).
 
-use super::put_again::{copy_in, outside, remove, rename};
+use super::put_again::{copy_in, members, outside, remove, rename};
 use super::replaced::{NAMES, OPENED, entered, opened, packed};
 use super::resaved::{SAVED, badge, noticed, save, text, write_back};
 use super::*;
@@ -386,4 +386,38 @@ fn a_write_of_an_archive_inside_another_keeps_the_mode_it_has_there() {
             assert_eq!(mode.map(|mode| mode & 0o777), Some(0o644), "{name}");
         });
     }
+}
+
+// ── a file brought in and taken out ──────────────────────────────────────────
+
+/// A member is renamed through the name the file came in under, once that was
+/// renamed on.
+#[test]
+fn a_file_taken_out_again_takes_no_members_rename_with_it() {
+    each_way(|app, archive, how| {
+        copy_in(app, outside(archive, "k.txt"), archive.to_path_buf());
+        rename(app, archive, "k.txt", "m.txt");
+        rename(app, archive, "a.txt", "k.txt");
+        rename(app, archive, "k.txt", "y.txt");
+        remove(app, archive, "m.txt");
+        assert_eq!(
+            names_shown(app, archive),
+            ["b.txt", "c.txt", "y.txt"],
+            "{how}"
+        );
+        write_back(app);
+        let all = [("b.txt", "b"), ("c.txt", "c"), ("y.txt", "a")];
+        let all = all.map(|(name, own)| (name.to_string(), format!("original {own}\n")));
+        assert_eq!(members(app, archive), all, "{how}");
+    });
+}
+
+/// Each member of `archive` by the name it is to have.
+fn names_shown(app: &App, archive: &Path) -> Vec<String> {
+    let mount = app.state.mounts.get(archive).expect("mounted");
+    let all = mount.index.entries.iter().map(|entry| entry.inner.as_str());
+    let all = all.chain(mount.journal.additions());
+    let mut names: Vec<String> = all.map(|inner| mount.journal.effective(inner)).collect();
+    names.sort();
+    names
 }
