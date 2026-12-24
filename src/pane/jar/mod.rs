@@ -597,7 +597,7 @@ impl Signals {
 
 /// How often a restart looks for its tab's last jar to have ended.
 const ENDING_POLL: Duration = Duration::from_millis(20);
-/// How often a tab's start looks for its jar's socket, within its hold.
+/// How often a tab's start looks for its jar's socket, while the jar runs.
 const ANSWER_TRY: Duration = Duration::from_millis(50);
 /// How long a tab's start waits for its program before its screen says it
 /// hasn't started yet; it waits on (#1473). A bound on when it is said,
@@ -890,14 +890,16 @@ fn answer(
 ) -> anyhow::Result<(Client, Msg)> {
     let started = Instant::now();
     let mut told = false;
-    let mut tell = || {
+    let mut tell = |listens: bool| {
         if !told && started.elapsed() >= START_NOTICE {
             told = true;
             if let Some(w) = watch {
-                w.say(&spyc_jar::pty::start_notice(
-                    START_NOTICE.as_secs(),
-                    "spyc-jar pty-child",
-                ));
+                let secs = START_NOTICE.as_secs();
+                w.say(&if listens {
+                    spyc_jar::pty::start_notice(secs, "spyc-jar pty-child")
+                } else {
+                    spyc_jar::pty::jar_notice(secs)
+                });
             }
         }
     };
@@ -913,11 +915,11 @@ fn answer(
         if let Some(status) = jar.try_wait().context("wait for spyc-jar")? {
             return Err(jar_ended(status));
         }
-        tell();
+        tell(false);
         std::thread::sleep(ANSWER_TRY);
     }
     let got = place::connect_owner_asking(place, socket, token, || {
-        tell();
+        tell(true);
         // A tab closed meanwhile wants it no longer.
         matches!(jar.try_wait(), Ok(None)) && watch.is_none_or(Watch::wanted)
     });
