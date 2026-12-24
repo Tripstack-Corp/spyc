@@ -19,6 +19,7 @@ use super::follow::{Outgoing, Upstream};
 use super::protocol::PANE_ID_META;
 use super::server::discover_spyc;
 use super::{PaneEnv, mcp_log, reach};
+use crate::pane::jar::{Whose, place};
 
 /// How long a spyc asked whether it holds a pane has for each answer: past
 /// the 5 s its loop has to give one.
@@ -31,11 +32,11 @@ pub(super) fn spyc_of(env: &PaneEnv, cwd: &Path) -> Option<UnixStream> {
     let holds = |sock: &Path| pane.is_some_and(|pane| holds_pane(sock, pane));
     let jar = env.jar.as_deref();
     let whose = jar.map(crate::pane::jar::whose);
-    // A jar that says it isn't the pane's is another pane's, passed on, where
-    // the spyc that has the pane named runs in it; or it is the program's own,
-    // and the pane the one its spyc runs in, whose spyc would act in its own
-    // project.
-    let another = matches!((&whose, pane), (Some(Ok(whose)), Some(pane)) if whose.isnt_of(pane));
+    // A jar that isn't the pane's is another pane's, passed on, where the spyc
+    // that has the pane named runs in it; or it is the program's own, and the
+    // pane the one its spyc runs in, whose spyc would act in its own project.
+    let another = matches!((&whose, jar, pane), (Some(Ok(whose)), Some(jar), Some(pane))
+        if isnt_the_panes(whose, jar, pane));
     let takes = |sock: &Path| holds(sock) && (!another || runs_in(sock, jar));
     // A jar that answers and names no owner may have left the launching spyc,
     // and that spyc's pid may be another's now: it is asked. So it is when the
@@ -58,6 +59,18 @@ pub(super) fn spyc_of(env: &PaneEnv, cwd: &Path) -> Option<UnixStream> {
         }
     }
     pane.and_then(|_| discover_spyc(cwd, &takes))
+}
+
+/// Whether `whose`, the jar at `jar`, isn't `pane`'s: it says so, or it hasn't
+/// been told its tab, as when its spyc ended just after the start, and its name
+/// isn't that pane's.
+fn isnt_the_panes(whose: &Whose, jar: &Path, pane: &str) -> bool {
+    whose.isnt_of(pane) || (whose.tab_untold() && !named_for(jar, pane))
+}
+
+/// Whether the jar at `jar` is `pane`'s by its name, which a tab's id gives it.
+fn named_for(jar: &Path, pane: &str) -> bool {
+    jar.file_stem().and_then(|name| name.to_str()) == Some(&*place::short_name(pane))
 }
 
 /// Whether `owner`, the spyc that owns the jar `env` names, has the pane
@@ -137,4 +150,30 @@ fn asked_pane(sock: &Path, pane: &str) -> Option<String> {
     let context = context["result"]["content"][0]["text"].as_str()?;
     let context: Value = serde_json::from_str(context).ok()?;
     context["pane"]["id"].as_str().map(str::to_owned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Its spyc tells a jar one thing at a time, and may end between two.
+    #[test]
+    fn a_jar_not_told_its_tab_is_the_panes_by_its_name() {
+        let own = format!("/j/{}.sock", place::short_name("named"));
+        let other = "/j/0123456789abcdef.sock";
+        let pane = ("is", "pane");
+        for (jar, told, isnt) in [
+            (&*own, &[][..], false),
+            (&own, &[pane], false),
+            (&own, &[pane, ("pane_id", "other")], true),
+            (other, &[], true),
+            (other, &[pane], true),
+            (other, &[pane, ("pane_id", "named")], false),
+        ] {
+            let fields = told.iter().map(|(k, v)| ((*k).into(), (*v).into()));
+            let whose = Whose::from(fields.collect());
+            let found = isnt_the_panes(&whose, Path::new(jar), "named");
+            assert_eq!(found, isnt, "{jar} {told:?}");
+        }
+    }
 }

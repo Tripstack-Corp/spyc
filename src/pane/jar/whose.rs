@@ -17,7 +17,7 @@ pub struct Whose {
 }
 
 impl Whose {
-    fn from(fields: Vec<(String, String)>) -> Self {
+    pub fn from(fields: Vec<(String, String)>) -> Self {
         let mut whose = Self {
             owner: None,
             pane: None,
@@ -32,6 +32,11 @@ impl Whose {
             }
         }
         whose
+    }
+
+    /// Whether it hasn't been told which tab it holds.
+    pub const fn tab_untold(&self) -> bool {
+        self.pane.is_none()
     }
 
     /// Whether it says it isn't the jar of `pane`: it holds another tab, or
