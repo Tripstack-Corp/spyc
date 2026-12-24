@@ -142,14 +142,14 @@ pub fn run(name: Option<&str>, force: bool) -> anyhow::Result<()> {
         )?
         .clone(),
     };
+    let token = super::tokens::load_in(&tokens_dir()?, &chosen.socket)
+        .ok_or_else(|| anyhow::Error::msg(way_on::no_token(&chosen.name)))?;
     // Before the takeover, which would end another terminal's client for one
     // that can't attach (#2194).
     anyhow::ensure!(
         std::io::stdin().is_terminal(),
         "`spyc attach` needs a terminal to attach: over SSH, `ssh -t HOST spyc attach` gives it one"
     );
-    let token = super::tokens::load_in(&tokens_dir()?, &chosen.socket)
-        .ok_or_else(|| anyhow::Error::msg(way_on::no_token(&chosen.name)))?;
     follow_this_agent(&chosen.address);
     // Before the takeover: an attach that ends here leaves the attached
     // client be, and a client attached during the wait is taken over.
