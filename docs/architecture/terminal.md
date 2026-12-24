@@ -300,9 +300,11 @@ close-on-exec before its program runs (`src/pane/pty_host/own_fds.rs`). It marks
 and doesn't close them, since one is the pipe on which std reports a program
 that isn't there. It lists the ones it has (`proc_pidinfo`): going through
 every number took 20 ms with a limit of 92,160 open files, and that limit can
-be a million. spyc's other long-lived children were safe already: a jar starts
-with `POSIX_SPAWN_CLOEXEC_DEFAULT` (`jar-program-fds`), and a program on a PTY
-of spyc's closes everything above 2. A lock around every start would hold each
+be a million. A jar and a program on a PTY of spyc's were safe already: a jar
+starts with `POSIX_SPAWN_CLOEXEC_DEFAULT` (`jar-program-fds`), and the other
+closes everything above 2. A clipboard command that stays running is not: it
+keeps what it was forked with (`src/clipboard.rs`). `pbcopy` ends once it has
+the text, so this takes a command of the user's own (`SPYC_CLIPBOARD`). A lock around every start would hold each
 one up behind the slowest (macOS checks a new program for seconds before its
 first run) and wouldn't cover a connection being accepted. The tests do take
 one (`src/fork_lock.rs`), since they start jars with std's `Command`.

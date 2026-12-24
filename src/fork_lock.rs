@@ -20,9 +20,9 @@
 //! later, and a program started in between holds them for its life. A test's
 //! jar held the pipe on which std waits for another start's `exec`, and that
 //! start, and every test behind it, waited until the jar ended. spyc itself
-//! holds nothing there: what it starts that lives long keeps no descriptor it
-//! wasn't handed (`spyc_jar::spawn`, `pty_host::native`, and
-//! `pty_host::own_fds` for the editor and `$`).
+//! holds nothing there: a jar, a tab's program, the editor and `$` keep no
+//! descriptor they weren't handed (`spyc_jar::spawn`, `pty_host::native`,
+//! `pty_host::own_fds`). A clipboard command that stays running can.
 //!
 //! The write side also covers a test's accept of a connection, so no process
 //! started meanwhile keeps the new end open ([`accept_unforked`], #2187).
