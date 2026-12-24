@@ -89,6 +89,9 @@ fn keys_read_as_a_terminal_attaches_are_all_kept() {
     let looks = hold_the_reader(&jar, &pause);
     own_jar::fifo(&pause, PARKS);
     first.close();
+    eventually("the first terminal to have let go", || {
+        jar.described("owner").is_some_and(|o| o != "connected")
+    });
     let second = Terminal::attach(&jar, (30, 100), KITTY);
     let parks = held_at(pause.join(PARKS));
     typed(&second, b"jkjkj");
@@ -134,6 +137,17 @@ fn keys_typed_before_a_terminals_last_answer_are_kept() {
 /// commands.
 #[test]
 fn what_was_typed_before_a_program_takes_the_terminal_is_dropped() {
+    typed_before_a_program(false);
+}
+
+/// The same with the window's change told of as the keys are, which leaves
+/// them unread in the terminal (#2574), where the shell found them.
+#[test]
+fn what_was_typed_as_the_window_changed_before_a_program_is_dropped() {
+    typed_before_a_program(true);
+}
+
+fn typed_before_a_program(window_changes: bool) {
     let dirs = Dirs::new();
     let (jar, pause) = session_that_stops(&dirs);
     let terminal = Terminal::attach(&jar, (30, 100), KITTY);
@@ -143,6 +157,9 @@ fn what_was_typed_before_a_program_takes_the_terminal_is_dropped() {
     terminal.type_keys(b"$");
     let takes = held_at(pause.join(TAKES));
     let looks = hold_the_reader(&jar, &pause);
+    if window_changes {
+        send_signal(spyc_of(&jar), rustix::process::Signal::WINCH);
+    }
     typed(
         &terminal,
         format!("j:>{}\r:q\r", before.display()).as_bytes(),
@@ -161,9 +178,12 @@ fn what_was_typed_before_a_program_takes_the_terminal_is_dropped() {
     );
     let spyc = spyc_of(&jar);
     terminal.type_keys(b"G");
+    let mut keys = taken_until(&dirs, "Char('G')");
+    // The first of them may have been read before spyc asked the reader to stop.
+    keys.retain(|k| k != "Char('j')");
     assert_eq!(
-        taken_until(&dirs, "Char('G')"),
-        ["Char('$')", "Char('j')", "Char('G')"],
+        keys,
+        ["Char('$')", "Char('G')"],
         "what was typed before the program came back as spyc's"
     );
     assert!(runs(spyc), "what was typed before the program quit spyc");
