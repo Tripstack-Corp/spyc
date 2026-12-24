@@ -5,7 +5,7 @@
 //! So once an event was read and nothing follows it, the input reader asks
 //! the terminal itself, and has crossterm told again of what waits there.
 //!
-//! Linux only: setting the terminal's modes, to what they are, wakes whoever
+//! That is for Linux only: setting the terminal's modes, to what they are, wakes whoever
 //! waits to read it. macOS wakes them only when the line mode changes.
 
 /// Have crossterm told of the input that waits in the terminal, if any does.
@@ -33,3 +33,14 @@ pub fn tell_again() {
 
 #[cfg(not(target_os = "linux"))]
 pub const fn tell_again() {}
+
+/// Drop the input that waits in the terminal, unread: before a program takes
+/// the terminal, which would read it (#2617).
+pub fn drop_unread() {
+    use rustix::termios::{QueueSelector, tcflush};
+    if super::owns_foreground()
+        && let Ok(tty) = super::crossterm_tty()
+    {
+        let _ = tcflush(&tty, QueueSelector::IFlush);
+    }
+}

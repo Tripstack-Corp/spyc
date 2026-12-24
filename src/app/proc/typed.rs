@@ -8,7 +8,7 @@ use std::time::Duration;
 use crossterm::event::{self, Event};
 
 use crate::app::Message;
-use crate::terminal::reply_strings::ReplyStrings;
+use crate::terminal::{reply_strings::ReplyStrings, stranded};
 
 /// The input reader, parked now, is to pass on what it has read. A process has
 /// one input reader, on its one terminal.
@@ -33,7 +33,8 @@ impl Drop for Kept {
 impl super::Reader {
     /// Drain crossterm's buffered events to empty, what is held with them, so
     /// none is stranded across what takes the terminal: to the loop while a
-    /// [`Kept`] lives, else dropped.
+    /// [`Kept`] lives, else dropped, with what crossterm left unread in the
+    /// terminal ([`stranded`]), which an attach's probe reads instead.
     pub(super) fn drain_to_park(&self, strings: &mut ReplyStrings) {
         let kept = KEPT.load(Ordering::Acquire);
         let come = || matches!(event::poll(Duration::ZERO), Ok(true));
@@ -55,6 +56,9 @@ impl super::Reader {
             }
         }
         strings.forget_held();
+        if !kept {
+            stranded::drop_unread();
+        }
     }
 }
 
