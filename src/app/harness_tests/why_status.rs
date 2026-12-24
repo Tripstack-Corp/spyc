@@ -3,6 +3,25 @@
 
 use super::agent_readiness::{agent_app, why_status};
 use super::*;
+use crate::pane::engine::{ProgramEvent, ProgramState, ProgramStatus};
+
+/// The active tab's program says `state` about itself, and the dot settles.
+fn says(app: &mut App, state: ProgramState) {
+    app.runtime
+        .project_mut()
+        .pane_tabs
+        .as_mut()
+        .unwrap()
+        .active_info_mut()
+        .program
+        .apply(&ProgramEvent::Status(ProgramStatus {
+            id: String::new(),
+            state,
+            blocked_on: None,
+            app: "claude-code".into(),
+        }));
+    app.settle_agent_activity(std::time::Instant::now(), &mut RunCtx::for_test());
+}
 
 /// The verdict comes first, then the tab's evidence, with each hook fact on a
 /// line of its own: "a reporter is installed" stays apart from "a hook was
@@ -60,6 +79,41 @@ fn why_status_on_a_tab_that_is_not_an_agent_says_it_has_no_dot() {
         );
         assert!(text.contains("    command: cat"), "{text}");
         assert!(!text.contains("hooks:"), "no hooks to speak of: {text}");
+        // Unless its program reports one itself.
+        says(&mut app, ProgramState::Working);
+        let text = why_status(&mut app);
+        assert!(text.contains("\nworking (program-reported)\n"), "{text}");
+        assert!(!text.contains("has no dot"), "{text}");
+    });
+}
+
+/// What the program said about itself (OSC 7501) sets the dot once no report is
+/// live, as Claude Code's does past its `working` report's five minutes:
+/// `:why-status` and `:activity dump` name it, never the output timing it
+/// outranks.
+#[test]
+fn why_status_names_the_programs_own_report_as_the_source() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let mut app = agent_app(&dir, "claude");
+        for (state, name) in [
+            (ProgramState::Working, "working"),
+            (ProgramState::Blocked, "blocked"),
+        ] {
+            says(&mut app, state);
+            let text = why_status(&mut app);
+            assert_eq!(
+                text.lines().nth(2),
+                Some(format!("{name} (program-reported)").as_str()),
+                "{text}"
+            );
+            let source = format!("    source: PROGRAM-REPORT status={name}");
+            for text in [text, super::agent_readiness::dump(&mut app)] {
+                assert!(text.contains(&source), "{text}");
+                assert!(!text.contains("output-timing"), "{text}");
+            }
+        }
     });
 }
 
