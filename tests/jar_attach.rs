@@ -367,8 +367,8 @@ impl Attached {
     }
 
     /// Type `line` until the program answers it. The jar names its owner as
-    /// the client connects, a moment before the client relays keys, and keys
-    /// typed before then go nowhere.
+    /// the client connects again, a moment before the client relays keys, and
+    /// keys typed before then go nowhere.
     fn type_until_shown(&mut self, line: &str) {
         let answer = format!("got={line}");
         let mut patience = patience::Patience::new(format!("the program to answer {line}"));

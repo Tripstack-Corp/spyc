@@ -4,7 +4,8 @@
 //! spyc-jar attach …` would reach spyc's outer jar. It puts the terminal in raw mode, sends what is typed as input, writes
 //! output back, and on detach (`^\` read alone) or the program's exit sends a fixed reset:
 //! a relay that doesn't parse can't know which modes the program turned on.
-//! What was typed before it attached is dropped, as typed blind.
+//! What was typed before it started is dropped, as typed blind; what is typed
+//! as it connects waits in the terminal until it can go.
 //!
 //! Its frames go out through an [`Outbox`](crate::client::Outbox), whose
 //! writer pings the jar whenever it has had nothing to send. A write to a
@@ -199,7 +200,6 @@ fn relay(socket: &Path, token: &[u8]) -> anyhow::Result<Cow<'static, str>> {
     let written = Arc::new(AtomicU64::new(head));
     let link: Link = Arc::default();
     let (ended_tx, ended) = mpsc::channel();
-    relay_input(&link, ended_tx.clone())?;
     relay_size(&link)?;
     for n in 0.. {
         let connected = match start(client, n, &written, &ended_tx) {
@@ -217,6 +217,11 @@ fn relay(socket: &Path, token: &[u8]) -> anyhow::Result<Cow<'static, str>> {
                 let _ = termios::tcflush(std::io::stdin().as_fd(), termios::QueueSelector::IFlush);
             }
             *current = Some(connected);
+        }
+        // Not before the first connection is in use: what is typed as the
+        // client attaches would be read and go nowhere.
+        if n == 0 {
+            relay_input(&link, ended_tx.clone())?;
         }
         let end = loop {
             match ended.recv() {
