@@ -20,6 +20,7 @@ use crate::app::TaskStatus;
 use crate::fork_lock::Fork;
 use std::path::{Path, PathBuf};
 
+#[path = "jar_ends_kept_session.rs"]
 mod kept_session;
 
 /// The pale red the divider draws a failed task in.
