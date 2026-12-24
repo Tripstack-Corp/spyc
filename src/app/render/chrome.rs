@@ -576,7 +576,9 @@ impl App {
     /// directory, before the zoom cue; the tasks' tag only with `tasks`.
     fn flags_suffix(&self, tasks: bool) -> status_flags::Suffix {
         let col = self.state.cur();
-        let hidden = col.listing.entries.len().saturating_sub(col.rows.len());
+        // A deleted file's row is no entry of the directory.
+        let shown = col.rows.iter().filter(|row| !row.deleted).count();
+        let hidden = col.listing.entries.len().saturating_sub(shown);
         let bg_tag = self.status_bar_tasks_tag().filter(|_| tasks);
         // Inside a mounted archive, say so — the path alone reads
         // like an ordinary directory under a file, which is exactly
