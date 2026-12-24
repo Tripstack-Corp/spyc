@@ -47,8 +47,8 @@ Where threads exist today:
   share, so a listing takes at most 16,384 of them or an eighth of the budget;
   a larger tree is watched at its top alone (`app/watch/budget.rs`). There
   the cached git status can be out of date with nothing to say so, so entering
-  a folder and `^L` walk it again, one walk at a time for each column
-  (`AppState::walk_unheard`).
+  a folder, `^L` and an agent that stops working walk it again, one walk at a
+  time for each column (`AppState::walk_unheard`).
 - Per-pane PTY reader threads — push bytes from the master into a
   per-pane channel.
 - MCP socket listener — accepts stdio-proxy connections.

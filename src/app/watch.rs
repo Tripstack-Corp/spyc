@@ -13,8 +13,9 @@
 //! is watched at its top alone and the user is told once: what is in view
 //! still refreshes, and changes further down aren't followed. The worker says
 //! how far down it hears ([`WatchReach`]), so the git markers are walked again
-//! where a change may have gone unheard: on entering a folder, and at `^L`.
-//! Events arrive on the unified channel as [`Message::FsEvent`].
+//! where a change may have gone unheard: on entering a folder, at `^L`, and as
+//! an agent stops working. Events arrive on the unified channel as
+//! [`Message::FsEvent`].
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;

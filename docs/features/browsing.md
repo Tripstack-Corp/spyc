@@ -87,8 +87,9 @@ Part of spyc's [feature reference](../../FEATURES.md). The file list and what ac
   an eighth of what `fs.inotify.max_user_watches` allows, is followed at its
   top only, so other programs keep their share. What is on screen still
   refreshes, but a git change far down isn't marked by itself: spyc looks for
-  such changes again whenever you enter a folder, press `^L`, or something at
-  the top of the listing changes. A note says once that a listing is too large.
+  such changes again when you enter a folder or press `^L`, when an agent in
+  the pane stops working, and when something at the top of the listing changes.
+  A note says once that a listing is too large.
 
 ## Two columns
 
