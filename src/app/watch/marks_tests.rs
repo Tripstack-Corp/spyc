@@ -175,8 +175,35 @@ fn walks_never_queue_behind_one_another() {
     });
 }
 
+/// Keys held down, going up and back in, ask for one walk and one after it, and
+/// the one after it finds what changed during the first.
+#[test]
+fn steps_during_a_walk_ask_for_one_more() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let root = repository(tmp.path());
+        let mut app = browsing(&root.join("src"));
+        for _ in 0..20 {
+            climb(&mut app);
+            enter(&mut app, "src");
+            app.apply(&Action::Redraw).unwrap();
+        }
+        climb(&mut app);
+        assert_eq!(walks(&app), 1, "one under way");
+        land(&mut app);
+        assert!(!marked(&app, "docs"), "premise: nothing had changed yet");
+        std::fs::write(root.join("docs/x.txt"), "changed\n").unwrap();
+        app.state.refresh_git_state();
+        assert_eq!(walks(&app), 1, "the one put off");
+        land(&mut app);
+        assert!(marked(&app, "docs"));
+        app.state.refresh_git_state();
+        assert_eq!(walks(&app), 0, "nothing asked");
+    });
+}
+
 /// A tree heard all the way down is walked for its changes alone: entering its
-/// folders and `^L` walk nothing.
+/// folders walks nothing.
 #[test]
 fn a_tree_heard_whole_is_not_walked_again() {
     let tmp = tempfile::tempdir().unwrap();
@@ -185,7 +212,6 @@ fn a_tree_heard_whole_is_not_walked_again() {
         let mut app = browsing(&root);
         for whole in [&root, &root.join("src")] {
             app.state.chdir(whole).unwrap();
-            app.apply(&Action::Redraw).unwrap();
             hears(&mut app, &[(whole, true)]);
         }
         app.state.refresh_git_state();
@@ -193,10 +219,11 @@ fn a_tree_heard_whole_is_not_walked_again() {
     });
 }
 
-/// Entering a large tree walks it once the watcher says it hears its top
-/// alone, since what changed in it before then went unheard.
+/// Coming in from elsewhere walks the repository at once, and the watcher's
+/// word that it hears a folder's top alone asks for a walk where none was made
+/// on entering it.
 #[test]
-fn a_large_tree_entered_from_elsewhere_is_walked() {
+fn a_large_tree_entered_is_walked_once() {
     let tmp = tempfile::tempdir().unwrap();
     let elsewhere = tempfile::tempdir().unwrap();
     crate::state::with_state_root(&tmp.path().join("state"), || {
@@ -204,8 +231,15 @@ fn a_large_tree_entered_from_elsewhere_is_walked() {
         let mut app = browsing(&root);
         app.state.chdir(elsewhere.path()).unwrap();
         app.state.chdir(&root).unwrap();
-        assert_eq!(walks(&app), 0, "premise: its statuses were kept");
+        assert_eq!(walks(&app), 1);
         hears(&mut app, &[(&root, false)]);
+        assert_eq!(walks(&app), 1, "walked as it was entered");
+        land(&mut app);
+
+        hears(&mut app, &[(&root, true)]);
+        app.state.chdir(&root.join("src")).unwrap();
+        assert_eq!(walks(&app), 0, "heard until now");
+        hears(&mut app, &[(&root.join("src"), false)]);
         assert_eq!(walks(&app), 1);
     });
 }
@@ -232,10 +266,10 @@ fn an_unheard_change_outlasts_a_visit_elsewhere() {
     });
 }
 
-/// Each column is walked for itself: `^L` leaves alone one whose tree is heard
-/// whole.
+/// Each column is walked for itself: what spyc asks unprompted leaves alone one
+/// whose tree is heard whole, and `^L` looks in both.
 #[test]
-fn a_redraw_walks_only_the_column_that_may_have_missed_a_change() {
+fn a_redraw_walks_both_columns_and_an_agents_stop_the_one_heard_in_part() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let root = repository(tmp.path());
@@ -250,8 +284,11 @@ fn a_redraw_walks_only_the_column_that_may_have_missed_a_change() {
         let _first = asked(&mut app, Side::Right);
         hears(&mut app, &[(&small, true), (&root, false)]);
         assert_eq!(asked(&mut app, Side::Right), 0, "walked as it opened");
-        app.apply(&Action::Redraw).unwrap();
+        app.state.walk_unheard();
         assert_eq!(asked(&mut app, Side::Left), 0);
+        assert_eq!(asked(&mut app, Side::Right), 1);
+        app.apply(&Action::Redraw).unwrap();
+        assert_eq!(asked(&mut app, Side::Left), 1);
         assert_eq!(asked(&mut app, Side::Right), 1);
     });
 }
