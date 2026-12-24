@@ -584,7 +584,11 @@ that.
   40, idle, busy or printing. The hold isn't cut short when output arrives:
   bytes written before the program handled the signal reach the jar after
   the resize, and ending the hold on them sent the second size before a
-  shell read the first.
+  shell read the first. An ncurses program (`htop`) started with `LINES` and
+  `COLUMNS` takes its size from them before its terminal's, so it sees no
+  resize and repaints for none. No tab's program is given them
+  (`spyc_jar::program_env`, #1849), but one an rc started before that keeps
+  them, whichever spyc takes its jar back, until `^a R` starts it again.
 - **A wake made before the loop runs reaches it once it does.** `[pane] tabs`
   open before `run()` installs the loop's channel, so a wake made then reads
   `Runtime::loop_wake`, which `run()` fills, rather than doing nothing for
