@@ -328,6 +328,26 @@ mod tests {
         });
     }
 
+    /// One that is only slow is waited for past the word that spyc waits.
+    #[test]
+    fn a_quit_waits_for_a_slow_skills_worker() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            let landed = (app.runtime.skill_work).sender_awaited(std::sync::Arc::new(|| {}));
+            std::thread::spawn(move || {
+                std::thread::sleep(super::SAY_AFTER * 2);
+                let _ = landed.send((super::SkillOp::Install, Ok(Vec::new())));
+            });
+            app.see_closes_out("quit");
+            assert_eq!(
+                app.runtime.skill_work.awaited(),
+                0,
+                "left before it was done"
+            );
+        });
+    }
+
     /// Staleness is a content hash, and a `-CURRENT` build keeps one version
     /// string for the whole cycle, so an offer between two copies of that build
     /// must not read "installed X, available X" — which says nothing changed.

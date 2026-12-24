@@ -489,4 +489,19 @@ mod tests {
             assert!(paths(&pending).contains(&config), "{:?}", paths(&pending));
         });
     }
+
+    /// A worker that panics loses no change: the listing counts as changed, and
+    /// the next batch goes out.
+    #[test]
+    fn a_worker_that_panics_says_the_listing_changed() {
+        in_a_repo(|app, repo| {
+            app.runtime.ignored_events.panics = true;
+            let mut pending = vec![event(&repo.join("src/main.rs"))];
+            app.drop_gitignored_fs_events(&mut pending);
+            assert!((app.runtime.ignored_events.kept).wait(std::time::Duration::from_secs(60)));
+            app.drop_gitignored_fs_events(&mut pending);
+            assert!(paths(&pending).contains(&repo.to_path_buf()));
+            assert!(!app.runtime.ignored_events.out, "no batch goes out again");
+        });
+    }
 }
