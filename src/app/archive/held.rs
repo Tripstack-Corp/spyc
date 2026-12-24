@@ -402,14 +402,19 @@ fn hold_edits(late: &LateEdits, staging: &Path) -> Option<Held> {
 /// a change made since.
 fn known_files(late: &LateEdits) -> Extracted {
     let members = late.index.entries.iter().filter_map(|e| {
-        let planned = late.planned.get(&e.inner);
-        let planned = planned.filter(|_| late.journal.is_deleted(&e.inner));
-        let stat = planned.or_else(|| late.recorded.get(&e.inner))?;
+        let stat = went_with_its_member(late, &e.inner).or_else(|| late.recorded.get(&e.inner))?;
         Some((e.staging_rel(), *stat))
     });
     let given = late.given.iter();
     let given = given.filter_map(|(rel, given)| Some((rel.clone(), given.taken?)));
     given.chain(members).collect()
+}
+
+/// The copy of `inner`, a member the write removed, that went with it: as the
+/// write was planned, unless that is a save made after the removal.
+fn went_with_its_member<'a>(late: &'a LateEdits, inner: &str) -> Option<&'a StagedStat> {
+    let removed = late.journal.is_deleted(inner) && !late.journal.saved_since_removed(inner);
+    late.planned.get(inner).filter(|_| removed)
 }
 
 /// Remove the tree `gone`, all that was saved in it held, and its list after it.
@@ -442,7 +447,7 @@ fn changed_copies(late: &LateEdits, staging: &Path) -> Vec<HeldCopy> {
         let edited = late.recorded.get(&e.inner) != Some(stat);
         let deleted = late.journal.is_deleted(&e.inner);
         let hold = if deleted {
-            edited && late.planned.get(&e.inner) != Some(stat)
+            edited && went_with_its_member(late, &e.inner) != Some(stat)
         } else {
             edited || late.editing.contains(&e.inner)
         };

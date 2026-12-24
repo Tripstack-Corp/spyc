@@ -94,8 +94,9 @@ they land in a session-scoped staging dir that is cleaned up on exit.
   extracted copy stays good for as long as the archive is open in spyc: a save
   there after a write, or after `:archive discard`, is a pending change, even to
   a member nobody has opened since. To one the write renamed it is a change
-  under the new name, and one the write removed is a file to add. An
-  archive with another one mounted inside it is written only once that one is
+  under the new name, and one the write removed is a file to add, as is one saved
+  after `R` and before the write. A file you bring in under a member's old name
+  has that path from then on. An archive with another one mounted inside it is written only once that one is
   unmounted.
 - **Changing an archive** — `R` marks a member for removal, `p` puts an
   inventory item in, `c` copies files in, `M` renames a member (an index edit, so

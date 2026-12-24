@@ -113,6 +113,8 @@ impl App {
             }
             ArchiveSink::Record(changes) => {
                 if !self.refuse_changes_while_written(&changes) {
+                    // An edit from before a removal goes with the member.
+                    self.scan_archive_edits();
                     self.record_pending(changes);
                 }
                 None

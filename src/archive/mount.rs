@@ -223,12 +223,19 @@ impl ArchiveMount {
             (rel.clone(), Given { inner, taken })
         });
         let recorded = self.staged.iter().filter(|(_, stat)| !stat.is_dir);
-        let recorded = recorded.map(|(inner, _)| {
+        let recorded = recorded.map(|(inner, _)| inner);
+        // One replaced before it was ever extracted has no record.
+        let replaced = self.journal.changes().iter();
+        let replaced = replaced.filter_map(|change| match change {
+            Change::Replaced { inner } => Some(inner),
+            _ => None,
+        });
+        let known = recorded.chain(replaced).map(|inner| {
             let entry = self.index.get(inner);
             let rel = entry.map_or_else(|| PathBuf::from(inner), IndexEntry::staging_rel);
             (rel, Given::of(then(inner)))
         });
-        before.chain(recorded).collect()
+        before.chain(known).collect()
     }
 }
 
