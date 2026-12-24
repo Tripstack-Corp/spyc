@@ -379,6 +379,20 @@ impl Manifest {
         })
     }
 
+    /// Whether another spyc takes this session just now, or has since it was
+    /// read. The taker removes its file before it lets the handover lock go
+    /// (`state::handover_lock`), so the lock is read first: free, with the file
+    /// still there, no `:attach` is taking it or has.
+    pub fn taken_by_another(&self) -> bool {
+        super::sessions_dir().is_some_and(|dir| {
+            handover_held(&dir, self.id)
+                || matches!(
+                    dir.join(super::session_file_name(self.id)).symlink_metadata(),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound
+                )
+        })
+    }
+
     /// Where the spyc that saved it ran, as this one can tell (#1848): `None`
     /// for a record that doesn't say, an older spyc's.
     pub fn whereabouts(&self) -> Option<Whereabouts> {
@@ -933,6 +947,28 @@ mod tests {
 
     const U1: &str = "019e8b21-9e7c-7553-a118-d1cdada725fd";
     const U2: &str = "019e8b21-9e7c-7553-a118-d1cdada725fe";
+
+    /// A session is another spyc's while that one holds its handover lock, and
+    /// once its file has gone since it was read; with the lock free and the
+    /// file there, it is one to restore.
+    #[test]
+    fn a_session_is_taken_while_its_lock_is_held_and_once_its_file_has_gone() {
+        let root = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(root.path(), || {
+            let saved = Manifest::one_project(7, 0, "ANISE", "/tmp", Vec::new());
+            super::super::save_session(&saved).unwrap();
+            let dir = super::super::sessions_dir().unwrap();
+            assert!(!saved.taken_by_another(), "a session at rest");
+            let lock = crate::state::handover_lock::Taking::hold(&dir, 7)
+                .unwrap()
+                .expect("a free lock");
+            assert!(saved.taken_by_another(), "its lock held");
+            drop(lock);
+            assert!(!saved.taken_by_another(), "its taker gone, its file there");
+            super::super::remove_session(7).unwrap();
+            assert!(saved.taken_by_another(), "its file gone");
+        });
+    }
 
     /// A conversation is held by its uuid wherever it is resumed, and by
     /// claude's name for it within the directory the name is claude's in,

@@ -5,8 +5,25 @@
 use std::path::Path;
 
 use super::super::place::{SocketState, describe, socket_state};
-use super::runs_on;
+use super::{jar_said, left_running, restore_hint, runs_on};
+use crate::pane::jar::{Owned, owned};
 use crate::state::sessions::Manifest;
+
+/// What `spyc attach` says once the session `name` is over: that `spyc -r`
+/// brings back what its tabs still run. A tab another live spyc has says
+/// nothing, nor does a session another takes just now or has taken (`:attach
+/// project`, `:attach tab`), whose jars have no owner for a moment and whose
+/// file goes last: `spyc -r` would bring back neither. `spyc shutdown` counts
+/// both (`ended_hint`), as the spyc a `^d` left may hold them (#2583).
+pub(super) fn left_hint(name: &str) -> Option<String> {
+    let another_has = |m: &Manifest| m.running() || m.taken_by_another();
+    restore_hint(&left_running(
+        &crate::state::sessions::load_manifests(),
+        name,
+        another_has,
+        |jar| jar_said(jar).filter(|_| !matches!(owned(jar), Owned::ByAnother(_))),
+    ))
+}
 
 /// What `spyc attach` or `spyc shutdown` (`subcommand`) says of the running
 /// session `name` with no token kept for its jar. A spyc deletes its token as
