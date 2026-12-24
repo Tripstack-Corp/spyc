@@ -166,3 +166,73 @@ fn a_file_copied_in_under_a_removed_members_new_name_is_read_and_removed_as_itse
         assert_eq!(names(app, archive), ["a.txt", "c.txt"], "{how}: removed");
     });
 }
+
+/// `c.txt` is renamed and `b.txt` given its name: a save to the first is a change
+/// to it, not to the member that has its name now.
+#[test]
+fn a_save_to_a_member_whose_old_name_another_has_now_is_its_own() {
+    each_way(|app, archive, how| {
+        rename(app, archive, "c.txt", "x.txt");
+        rename(app, archive, "b.txt", "c.txt");
+        changed(app, archive, "x.txt", how);
+        write_back(app);
+        let said = app.flash_text().unwrap_or_default().to_string();
+        assert_eq!(badge(app, archive), "", "{how}: {said}");
+        for (member, own) in [("x.txt", SAVED), ("c.txt", "original b\n")] {
+            let _ = opened(app, archive, member);
+            assert_eq!(text(app, archive, member), own, "{how}: {member}: {said}");
+        }
+    });
+}
+
+/// The same with an editor's copy.
+#[test]
+fn an_editors_save_to_a_member_whose_old_name_another_has_now_is_its_own() {
+    each_way(|app, archive, how| {
+        rename(app, archive, "c.txt", "x.txt");
+        rename(app, archive, "b.txt", "c.txt");
+        let x = opened(app, archive, "x.txt");
+        let copy = app.editor_file(&x).expect("a copy for the editor");
+        std::fs::write(&copy, SAVED).unwrap();
+        noticed(app, archive, how);
+        write_back(app);
+        let said = app.flash_text().unwrap_or_default().to_string();
+        assert_eq!(badge(app, archive), "", "{how}: {said}");
+        let _ = opened(app, archive, "x.txt");
+        assert_eq!(text(app, archive, "x.txt"), SAVED, "{how}: {said}");
+    });
+}
+
+// ── where the archive is ─────────────────────────────────────────────────────
+
+/// Writing an archive inside another changes a file in that one's folder, which
+/// the watch names while the inner one is still open.
+#[test]
+fn a_write_of_an_archive_inside_a_watched_one_is_a_change_to_that_one() {
+    for name in NAMES {
+        entered(name, true, |app, inner, _| {
+            let outer = inner.parent().unwrap().to_path_buf();
+            let (wake, woken) = std::sync::mpsc::channel();
+            watch(app, &outer, wake);
+            let a = opened(app, inner, "a.txt");
+            save(&a, SAVED, false);
+            app.scan_archive_edits();
+            app.state.change_dir(inner, None, None, "");
+            for effect in app.cmd_archive("write") {
+                let Effect::Archive(op) = effect else {
+                    continue;
+                };
+                let written = run_archive_op(op);
+                // Each wake of the watch, before the write's own.
+                while (woken.recv_timeout(std::time::Duration::from_millis(300))).is_ok() {
+                    app.settle_archive_edits();
+                }
+                app.file_archive_outcome(written);
+                let (_, more) = app.apply_archive_outcomes();
+                settle(app, more);
+            }
+            app.scan_archive_edits();
+            assert_eq!(badge(app, &outer), "~1", "{name}: {:?}", app.flash_text());
+        });
+    }
+}
