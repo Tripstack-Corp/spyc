@@ -180,8 +180,9 @@ projects are open, their chips take the project's place) and persist across
   says so too, and `^d` then stops waiting and ends that jar; the project
   or tab stays, its tabs with it. Until the status line says that the jar
   hasn't answered, `^d` is dropped with every other key. A `^d` that comes
-  just after such a wait has ended, before any other key, was likely meant for
-  the wait: spyc says so and detaches nothing, and `^d` again detaches it.
+  just after such a wait has ended, before any other key, click or paste, was
+  likely meant for the wait: spyc says so and detaches nothing, and `^d`
+  again detaches it.
 
 ## Session management
 

@@ -34,8 +34,9 @@ impl App {
     /// may change it meanwhile. The loop still draws and answers agents.
     /// `^d` stops a wait the status line has said is slow; before that it is
     /// dropped like any key. One pressed for such a wait may come once it has
-    /// landed: the first key after, when it is `^d`, is dropped too, saying so,
-    /// rather than detach the whole spyc (#2176).
+    /// landed: the first input after, when it is `^d`, is dropped too, saying
+    /// so, rather than detach the whole spyc (#2176). `key` is `None` for a
+    /// paste or the mouse, either of which says the user has moved on.
     pub(in crate::app) fn input_held_for_handover(
         &mut self,
         key: Option<&crossterm::event::KeyEvent>,
@@ -47,9 +48,10 @@ impl App {
                     .contains(crossterm::event::KeyModifiers::CONTROL)
         });
         if !self.runtime.handover_state.held() {
-            let pressed = key.is_some_and(|k| k.kind != crossterm::event::KeyEventKind::Release);
-            let spent =
-                pressed && std::mem::take(&mut self.runtime.handover_state.spent_ctrl_d) && ctrl_d;
+            let released = key.is_some_and(|k| k.kind == crossterm::event::KeyEventKind::Release);
+            let spent = !released
+                && std::mem::take(&mut self.runtime.handover_state.spent_ctrl_d)
+                && ctrl_d;
             if spent {
                 self.state.flash_info(
                     "detach: that wait has ended, so ^d did nothing; ^d again detaches spyc",
