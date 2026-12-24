@@ -1231,7 +1231,7 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/mcp/server.rs",
-        "discover_live_socket",
+        "discover_among",
         "the MCP socket and its root marker, which every spyc makes for itself",
     ),
     (

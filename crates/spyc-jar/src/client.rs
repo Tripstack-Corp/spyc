@@ -67,7 +67,7 @@ pub struct Client {
 
 /// Which of a socket's timeouts [`set_timeout`] sets.
 #[derive(Clone, Copy)]
-enum Timeout {
+pub enum Timeout {
     Read,
     Write,
 }
@@ -87,6 +87,22 @@ fn set_timeout(sock: &UnixStream, which: Timeout, wait: Duration) -> io::Result<
         Timeout::Read => sock.set_read_timeout(Some(wait)),
         Timeout::Write => sock.set_write_timeout(Some(wait)),
     }
+}
+
+/// [`set_timeout`] on a socket whose peer may have closed first (#1940).
+///
+/// The refusal macOS answers then is passed over, as the read or write that
+/// follows doesn't wait, and says that the connection ended, as on Linux.
+/// spyc sets one so on a connection to a spyc, and the jar on its holder's.
+pub fn set_timeout_unless_closed(
+    sock: &UnixStream,
+    which: Timeout,
+    wait: Duration,
+) -> io::Result<()> {
+    set_timeout(sock, which, wait).or_else(|e| {
+        let closed = e.raw_os_error() == Some(rustix::io::Errno::INVAL.raw_os_error());
+        if closed { Ok(()) } else { Err(e) }
+    })
 }
 
 /// A [`Client::split_queued`] that failed: its error, and the connection's

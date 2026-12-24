@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::super::server::discover_live_socket;
-use super::super::{report_stream, socket_path_for, state_dir, sweep_orphan_root_markers};
+use super::super::{
+    report_stream, root_marker_path_in, socket_path_for, state_dir, sweep_orphan_root_markers,
+};
 use super::{refusing, touch_root_marker};
 use crate::fork_lock::Fork;
 
@@ -238,6 +240,65 @@ fn discovery_and_the_start_up_sweep_keep_the_same_sockets() {
             after_discovery,
             kept(),
             "discovery and the start-up sweep judge a socket differently"
+        );
+    });
+}
+
+/// #2066: the sidecar a killed spyc left for a deeper directory doesn't hide
+/// the live spyc rooted above it, however many levels of them there are, and
+/// goes with its socket.
+#[test]
+fn a_gone_spycs_deeper_root_never_hides_a_live_spyc_rooted_above() {
+    let state = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let sub = project.path().join("sub");
+    let deep = sub.join("deep");
+    std::fs::create_dir_all(&deep).unwrap();
+    crate::state::with_state_root(state.path(), || {
+        let live = live_spyc(project.path());
+        let gone = [(999_999_970, &sub), (999_999_971, &deep)];
+        let stale = gone.map(|(pid, root)| stale_socket(pid, root));
+        assert_eq!(
+            discover_within(state.path(), &deep),
+            Some(live),
+            "a gone spyc's sidecar hid the live one"
+        );
+        for (sock, (pid, _)) in stale.iter().zip(gone) {
+            let sidecar = root_marker_path_in(&state_dir().unwrap(), pid);
+            for left in [sock, &sidecar] {
+                assert!(
+                    left.symlink_metadata().is_err(),
+                    "a gone spyc's {} was kept",
+                    left.display()
+                );
+            }
+        }
+    });
+}
+
+/// A deeper spyc whose pid lives and whose socket refuses (macOS's full
+/// listen queue) still shadows the one above, a gone one beside it or not: an
+/// agent never lands in the parent's spyc because its own was busy.
+#[test]
+fn a_live_deeper_spyc_that_refuses_still_shadows_the_one_above() {
+    let state = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let sub = project.path().join("sub");
+    std::fs::create_dir_all(&sub).unwrap();
+    crate::state::with_state_root(state.path(), || {
+        let _live = live_spyc(project.path());
+        let busy = Other::new();
+        stale_socket(busy.pid(), &sub);
+        assert_eq!(discover_within(state.path(), &sub), None);
+        stale_socket(999_999_972, &sub);
+        assert_eq!(
+            discover_within(state.path(), &sub),
+            None,
+            "a gone spyc beside a busy one let the parent's in"
+        );
+        assert!(
+            root_marker_path_in(&state_dir().unwrap(), busy.pid()).exists(),
+            "a live pid's sidecar was removed"
         );
     });
 }
