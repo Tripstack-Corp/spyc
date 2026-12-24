@@ -421,6 +421,27 @@ mod tests {
         assert!(free, "the jar was said to hold a name it was letting go");
     }
 
+    /// A pid that is another user's process by now is no spyc of this user's:
+    /// the shutdown doesn't wait for that process to end, nor fail for it.
+    #[test]
+    fn a_pid_another_user_has_since_is_a_spyc_that_has_ended() {
+        use crate::running::{Signalable, signalable};
+        // The first process, root's, unless this runs as root or in a
+        // container whose first process is this user's.
+        if signalable(1) != Signalable::NotPermitted {
+            return;
+        }
+        let asked = Asked {
+            spyc: 1,
+            was: crate::proc_group::Read {
+                start: crate::proc_group::Start::At(1),
+                exact: crate::proc_group::Exact::NONE,
+            },
+            jar: None,
+        };
+        assert!(asked.spyc_gone(), "another user's process was awaited");
+    }
+
     /// A spyc that runs hasn't shut down, though nothing is left of its jar's
     /// files; a pid with a later process has.
     #[test]
