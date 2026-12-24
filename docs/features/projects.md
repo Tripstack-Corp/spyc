@@ -395,6 +395,8 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   Enter to restore, n for a new session, 1-9 for direct selection.
 - Capped at the 20 most recently saved sessions. A session you restore
   keeps its place by when it was last saved, not when it was created.
+- A quit that ends all a session had to bring back, a background task with
+  no tab open say, leaves no session in the list.
 - **A session a later spyc saved** — back on an older spyc, a session
   holding a value this spyc doesn't know still lists and restores: an
   `:agent hud` mode it doesn't know leaves your config's, a scope claim's

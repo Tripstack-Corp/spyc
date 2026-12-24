@@ -12,6 +12,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 pub mod claim;
+mod forget;
 mod judged;
 mod manifest;
 #[cfg(test)]
@@ -23,6 +24,7 @@ mod saved_path;
 mod spared;
 mod started_since;
 mod words;
+pub use forget::forget_tasks;
 pub use judged::{Around, Judged, Taken};
 pub use manifest::{
     ClosedProject, Held, MANIFEST_VERSION, Manifest, ProcessExact, SavedLive, SavedProject,
@@ -368,28 +370,6 @@ fn save_in(
     write(&path, json.as_bytes())?;
     prune_old(dir, &path);
     Ok(())
-}
-
-/// Take the tasks whose jars are `gone` out of the session saved under
-/// `id`, the rest of it as saved: a quit saves before it ends them.
-pub fn forget_tasks(id: u64, gone: &[PathBuf]) -> std::io::Result<()> {
-    let Some(path) = sessions_dir().map(|d| d.join(session_file_name(id))) else {
-        return Ok(());
-    };
-    let text = match crate::state::private::read_to_string(&path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        text => text?,
-    };
-    let saved = serde_json::from_str(&text).map_err(std::io::Error::other)?;
-    let Some(mut manifest) = parse_manifest(saved) else {
-        return Err(std::io::Error::other("not a session this spyc reads"));
-    };
-    let listed = manifest.tasks.len();
-    manifest.tasks.retain(|t| !gone.contains(&t.jar_socket));
-    if manifest.tasks.len() == listed {
-        return Ok(());
-    }
-    save_session(&manifest)
 }
 
 /// A new session's id, which names its file: 52 bits of the system's random
