@@ -334,13 +334,16 @@ impl App {
             } else {
                 self.apply_archive_outcome_elsewhere(origin, outcome);
             }
-            if let Some(reading) = reread {
-                self.end_new_tree(&reading);
+            if let Some(reading) = &reread {
+                self.end_new_tree(reading);
             }
             // A re-read after a write is where the changes stop being pending,
             // and the mount table is everyone's: whichever project's it was,
             // the columns in view may list the archive or be inside it.
-            if mounted.is_some() {
+            if let Some(archive) = &mounted {
+                if reread.is_some() {
+                    self.state.keep_columns_in(archive);
+                }
                 self.state.show_mounts();
             }
             if let Some(joined) = joined {
@@ -601,7 +604,8 @@ impl App {
     }
 
     /// A mount landed: record it in the (global) mount table, then enter it,
-    /// or hand back the effect that was waiting for it.
+    /// or hand back the effect that was waiting for it. One read again after a
+    /// write moves no column that has a folder to stay in.
     fn apply_mounted(
         &mut self,
         mount: ArchiveMount,
@@ -610,6 +614,7 @@ impl App {
     ) -> Vec<Effect> {
         let archive = mount.archive().to_path_buf();
         let notes = mount_notes(&mount.capability, &mount.warnings);
+        let again = self.state.mounts.is_reading_again(&archive);
         let mut effects = self.record_mount(mount, watch);
         // Enter it, then say what was odd about it — the flash outlives
         // the chdir, so the note is what the user is left reading. A
@@ -620,6 +625,7 @@ impl App {
                 self.state.mounts.touch(&archive);
                 effects.push(*effect);
             }
+            None if again => self.state.keep_columns_in(&archive),
             None => self.enter_mount(&archive),
         }
         if let Some(note) = notes.first() {

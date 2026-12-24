@@ -96,6 +96,9 @@ impl App {
         {
             held.remove(&archive);
         }
+        if !matches!(*outcome, ArchiveOutcome::Mounted { .. }) {
+            self.state.mounts.end_reading_again(&archive);
+        }
         *outcome
     }
 

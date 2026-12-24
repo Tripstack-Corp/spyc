@@ -242,6 +242,9 @@ pub struct Mounts {
     /// Of each archive whose mount was dropped to read it again after a write,
     /// the paths its members were known by, for the mount that read makes.
     given: HashMap<PathBuf, GivenOut>,
+    /// The archives being read again after a write. No mount is of one, though a
+    /// column in it stays there.
+    reading_again: HashSet<PathBuf>,
     tick: u64,
 }
 
@@ -280,11 +283,11 @@ impl Mounts {
     }
 
     /// The nearest directory to `dir` a process can start in: `dir` itself
-    /// outside every mount, else the one holding the outermost archive, since a
-    /// path inside one names no directory on disk.
+    /// outside every archive, else the one holding the outermost, since a path
+    /// inside one names no directory on disk.
     pub fn real_dir<'a>(&self, dir: &'a Path) -> &'a Path {
         let mut dir = dir;
-        while self.contains(dir)
+        while (self.contains(dir) || self.is_reading_again(dir))
             && let Some(parent) = dir.parent()
         {
             dir = parent;
@@ -335,6 +338,7 @@ impl Mounts {
         self.tick += 1;
         let mut mount = mount;
         mount.last_used = self.tick;
+        self.reading_again.remove(mount.archive());
         if let Some(given) = self.given.remove(mount.archive()) {
             mount.given = given;
             let recorded: Vec<PathBuf> = (mount.given.keys())
@@ -401,7 +405,18 @@ impl Mounts {
         mount.given = mount.given_out();
         self.given
             .insert(archive.to_path_buf(), mount.given.clone());
+        self.reading_again.insert(archive.to_path_buf());
         Some(mount)
+    }
+
+    /// Whether `path` is at or inside an archive being read again after a write.
+    pub fn is_reading_again(&self, path: &Path) -> bool {
+        self.reading_again.iter().any(|at| path.starts_with(at))
+    }
+
+    /// The read of `archive` after its write ended, with a mount or without.
+    pub fn end_reading_again(&mut self, archive: &Path) {
+        self.reading_again.remove(archive);
     }
 
     /// Hand back a staging root whose mount is gone but which nobody has removed
