@@ -2974,5 +2974,7 @@ mod shut_down;
 mod stalled;
 #[path = "session_jar/tied.rs"]
 mod tied;
+#[path = "session_jar/typed_early.rs"]
+mod typed_early;
 #[path = "session_jar/unattached.rs"]
 mod unattached;

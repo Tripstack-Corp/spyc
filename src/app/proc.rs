@@ -313,6 +313,7 @@ impl ForegroundExec {
         use std::sync::atomic::Ordering::{Acquire, Release};
         self.acked.store(false, Release);
         self.park.store(true, Release);
+        crate::pause::at_once_made("input.parks");
         let deadline = std::time::Instant::now() + Duration::from_millis(200);
         while !self.acked.load(Acquire) {
             if self.reader_done.load(Acquire) {
@@ -352,6 +353,7 @@ impl ForegroundExec {
         subshell: bool,
         place: ChildPlace,
     ) -> Result<()> {
+        crate::pause::at_once_made("foreground.parks");
         self.park_and_wait();
         let cmd = foreground_command(program, args, subshell, place);
         let r = run_child_in_foreground(terminal, cmd, pause_after, subshell);

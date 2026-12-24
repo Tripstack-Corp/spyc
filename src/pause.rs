@@ -55,7 +55,10 @@
 //! before the tabs are ended or left (#2268);
 //! `reader.stops`, the loop ended and the input reader not yet told to stop
 //! (#2530); `input.looks`, the input reader about to look for a key, once the
-//! test has made the point's FIFO (#2574);
+//! test has made the point's FIFO (#2574), `input.parks`, that reader asked to
+//! leave the terminal be and not yet waited for, and `foreground.parks`, a
+//! foreground child about to take the terminal, the reader not yet asked, once
+//! it has made theirs (#2617);
 //! `autosave.writing`, the first autosave's worker about to write once the
 //! test has made the point's FIFO ([`at_once_made`]), and `session.writing`,
 //! any other save of a session about to write, on the thread that syncs it,
