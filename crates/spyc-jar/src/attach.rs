@@ -38,6 +38,9 @@ use crate::client::{Client, Outbox, Receiver, Refusal, UnknownKind, Unsplit, met
 use crate::proto::{Msg, Role, reason};
 use crate::state::{OWNER_LEFT, OwnerLeft};
 
+mod typed;
+use typed::{EndsWith, Typed};
+
 /// How long `attach` waits to reach its jar.
 const ATTACH_WAIT: Duration = Duration::from_secs(5);
 /// How often an attached client with nothing to send pings its jar.
@@ -65,6 +68,9 @@ const SIZE_POLL: Duration = Duration::from_millis(250);
 /// How soon a client the jar dropped for silence asks again, while the jar
 /// still holds its old lease.
 const RECONNECT_RETRY: Duration = Duration::from_millis(50);
+
+/// Why the relay ends when its program does.
+const EXITED: &str = "the program exited";
 
 /// `^\`, as dtach uses.
 const DETACH: u8 = 0x1c;
@@ -161,6 +167,7 @@ type Link = Arc<Mutex<Option<Connected>>>;
 /// one missed is seen as one by the next (#2525).
 struct Connected {
     tx: Outbox,
+    typed: Arc<Typed>,
     size: (u16, u16),
 }
 
@@ -198,7 +205,7 @@ fn relay(socket: &Path, token: &[u8]) -> anyhow::Result<Cow<'static, str>> {
             Err(e) => return met_in(&e).map(|met| met.to_string().into()).ok_or(e),
         };
         crate::pause::at("attach-linking");
-        let tx = connected.tx.clone();
+        let (tx, typed) = (connected.tx.clone(), Arc::clone(&connected.typed));
         {
             let mut current = lock(&link);
             // What waits in the terminal's input was typed while this client
@@ -217,12 +224,16 @@ fn relay(socket: &Path, token: &[u8]) -> anyhow::Result<Cow<'static, str>> {
             }
         };
         lock(&link).take();
+        let left = typed.finish(WRITE_STALL);
         // The terminal is still raw here: a line ends in `\r\n`.
         let unsent = tx.close_and_wait(WRITE_STALL);
         if !unsent.is_empty() {
             eprint!("[{unsent}]\r\n");
         }
         match end {
+            Ended::Leave(why) if left > 0 && why != EXITED => {
+                return Ok(format!("{why}; {left} bytes typed may not have been read").into());
+            }
             Ended::Leave(why) => return Ok(why.into()),
             Ended::Lost(_, Some(met)) => return Ok(met.to_string().into()),
             Ended::Lost(_, None) => match reconnect(socket, token, &ended) {
@@ -253,8 +264,20 @@ fn start(
         Ok(size) => size,
         Err(e) => return Err(set_up_failed(&mut rx, e)),
     };
-    relay_output(rx, tx.clone(), n, Arc::clone(written), ended.clone())?;
-    Ok(Connected { tx, size })
+    let typed = Arc::new(Typed::default());
+    let answers = Arc::clone(&typed);
+    relay_output(
+        rx,
+        tx.clone(),
+        answers,
+        n,
+        Arc::clone(written),
+        ended.clone(),
+    )?;
+    let (sending, out) = (Arc::clone(&typed), tx.clone());
+    crate::threads::start("attach-typed", move || sending.send_on(&out))
+        .context("a thread for what is typed")?;
+    Ok(Connected { tx, typed, size })
 }
 
 /// What a connection starts with: the terminal, the replay and the window's
@@ -295,11 +318,12 @@ fn set_up_failed(rx: &mut Receiver, e: std::io::Error) -> anyhow::Error {
     }
 }
 
-/// Output to the terminal, acknowledged once written; what ends connection
-/// `n` is told to the relay.
+/// Output to the terminal, acknowledged once written, and the jar's answers to
+/// what is typed; what ends connection `n` is told to the relay.
 fn relay_output(
     mut rx: Receiver,
     tx: Outbox,
+    typed: Arc<Typed>,
     n: u64,
     written: Arc<AtomicU64>,
     ended: mpsc::Sender<Ended>,
@@ -308,6 +332,7 @@ fn relay_output(
         // A panic here would otherwise leave the relay waiting on an end no
         // one sends, the screen still: the relay hears that it stopped.
         let mut told = Told(Some(ended));
+        let _answered = EndsWith(&typed);
         let mut out = std::io::stdout();
         let end = loop {
             match rx.recv(ATTACH_PING) {
@@ -322,8 +347,10 @@ fn relay_output(
                 }
                 Ok(Some(Msg::Exited { .. })) => {
                     let _ = tx.send(&Msg::AckExit);
-                    break Ended::Leave("the program exited");
+                    break Ended::Leave(EXITED);
                 }
+                Ok(Some(Msg::Pong { n })) => typed.pong(n),
+                Ok(Some(Msg::Refused { reason, .. })) => typed.refused(reason),
                 // The outbox pings while there is nothing to send.
                 Ok(Some(_) | None) => {}
                 Err(e) => break Ended::Lost(n, met_in(&e)),
@@ -372,7 +399,7 @@ fn relay_input(link: &Link, ended: mpsc::Sender<Ended>) -> anyhow::Result<()> {
                 break "input closed";
             }
             held_input();
-            let why = relay_once(&stdin, &mut buf, lock(&link).as_ref().map(|c| &c.tx));
+            let why = relay_once(&stdin, &mut buf, lock(&link).as_ref());
             if let Some(why) = why {
                 break why;
             }
@@ -435,11 +462,15 @@ fn held_input() {
 #[cfg(not(debug_assertions))]
 const fn held_input() {}
 
-/// Read the terminal's input once and send its keys over `tx`, the
+/// Read the terminal's input once and send its keys over `connected`, the
 /// connection the read was made under; why input ends, when it does. With the
 /// link's lock held, so it never waits: nothing to read now, and it returns
 /// for the next wait without it.
-fn relay_once(stdin: &std::io::Stdin, buf: &mut [u8], tx: Option<&Outbox>) -> Option<&'static str> {
+fn relay_once(
+    stdin: &std::io::Stdin,
+    buf: &mut [u8],
+    connected: Option<&Connected>,
+) -> Option<&'static str> {
     if !input_now(stdin) {
         return None;
     }
@@ -455,10 +486,8 @@ fn relay_once(stdin: &std::io::Stdin, buf: &mut [u8], tx: Option<&Outbox>) -> Op
     if keys == [DETACH] {
         return Some("detached");
     }
-    if let Some(tx) = tx {
-        let _ = tx.send(&Msg::Input {
-            bytes: keys.to_vec(),
-        });
+    if let Some(connected) = connected {
+        connected.typed.push(&connected.tx, keys);
     }
     None
 }

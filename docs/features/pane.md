@@ -629,7 +629,8 @@ background, it attaches again by itself once it runs, and spyc redraws. Keys typ
 meanwhile are dropped. `^d`, `^\`, and the session ending still end it.
 
 `^\` ends `spyc attach` only when it arrives alone, as a key press does: a paste that holds
-the byte reaches the program whole. A terminal with the kitty keyboard protocol (Ghostty,
+the byte reaches the program whole. When something you typed is still waiting for a program that
+isn't reading, the last line says how much may not have been read. A terminal with the kitty keyboard protocol (Ghostty,
 kitty) sends spyc its own `^\`, which toggles the pane as it does anywhere. On a terminal
 without it (Terminal.app, for one) `^\` in an attached session detaches; `F10` toggles the
 pane there.
