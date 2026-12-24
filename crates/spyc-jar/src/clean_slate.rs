@@ -71,6 +71,19 @@ pub fn settle() {
     }
 }
 
+/// Have the calling thread take a change of the window (`SIGWINCH`), though
+/// the process was started with it blocked. No program started from another
+/// thread is changed: what a thread blocks is its own.
+pub fn hear_window_changes() {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        use nix::sys::signal::{SigSet, SigmaskHow, Signal, pthread_sigmask};
+        let mut change = SigSet::empty();
+        change.add(Signal::SIGWINCH);
+        let _ = pthread_sigmask(SigmaskHow::SIG_UNBLOCK, Some(&change), None);
+    }
+}
+
 /// The umask the jar was started with, which its program gets; `None` in a
 /// process that never set its own.
 pub fn starters_umask() -> Option<Mode> {

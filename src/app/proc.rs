@@ -53,25 +53,42 @@ impl ReaderHandle {
         self.stop.store(true, std::sync::atomic::Ordering::Release);
         drop(self.handle.take());
     }
+
+    /// How long a stop waits for the reader's end. One that hears no bell is
+    /// left behind: spyc's own end, or the program it becomes, ends it.
+    const STOPS_WITHIN: Duration = Duration::from_secs(2);
+
+    /// Stop the reader, and wait `bound` at most for its end: whether it has
+    /// ended.
+    fn stop_within(&mut self, bound: Duration) -> bool {
+        self.stop.store(true, std::sync::atomic::Ordering::Release);
+        let Some(h) = self.handle.take() else {
+            return true;
+        };
+        h.thread().unpark(); // in case it's parked
+        let until = std::time::Instant::now() + bound;
+        // It comes back once rung, unless its terminal has closed:
+        // crossterm then holds it for ever (#2530), and the watch says so.
+        let mut bell = crate::terminal::looks::Bell::default();
+        while !h.is_finished() {
+            if self.reader_done.load(std::sync::atomic::Ordering::Acquire) {
+                return false;
+            }
+            if std::time::Instant::now() >= until {
+                spyc_debug!("the input reader hasn't ended in {bound:?}; spyc goes on");
+                return false;
+            }
+            bell.ring_then_rest();
+        }
+        let _ = h.join();
+        true
+    }
 }
 
 impl Drop for ReaderHandle {
     fn drop(&mut self) {
         crate::pause::at("reader.stops");
-        self.stop.store(true, std::sync::atomic::Ordering::Release);
-        if let Some(h) = self.handle.take() {
-            h.thread().unpark(); // in case it's parked
-            // It comes back once rung, unless its terminal has closed:
-            // crossterm then holds it for ever (#2530), and the watch says so.
-            let mut bell = crate::terminal::looks::Bell::default();
-            while !h.is_finished() {
-                if self.reader_done.load(std::sync::atomic::Ordering::Acquire) {
-                    return;
-                }
-                bell.ring_then_rest();
-            }
-            let _ = h.join();
-        }
+        self.stop_within(Self::STOPS_WITHIN);
     }
 }
 
@@ -269,6 +286,7 @@ impl Reader {
     fn read_until_stopped(self) {
         use crate::terminal::reply_strings;
         use std::sync::atomic::Ordering::{Acquire, Release};
+        spyc_jar::hear_window_changes();
         let _death = ReaderDeath {
             reader_done: self.done.clone(),
             err_tx: self.err_tx.clone(),
