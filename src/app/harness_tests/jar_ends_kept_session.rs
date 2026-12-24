@@ -241,3 +241,48 @@ fn a_task_that_ended_by_itself_leaves_every_older_session_in_the_list() {
         assert!(!session_exists(ID), "the empty one makes way");
     });
 }
+
+/// `did`, then a task that ends by itself before the quit: the session left in
+/// the file, and the quit's last line.
+fn quit_after_a_task_ended_by_itself(did: Did) -> (Option<Manifest>, String) {
+    let dir = short_dir();
+    for sub in ["alpha/below", "beta"] {
+        std::fs::create_dir_all(dir.path().join(sub)).unwrap();
+    }
+    std::fs::write(dir.path().join("alpha/file.txt"), "").unwrap();
+    crate::state::with_state_root(&dir.path().join("state"), || {
+        let alpha = dir.path().join("alpha");
+        let mut app = App::test_app(alpha.clone());
+        app.state.session_id = Some(ID);
+        app.state.session_name = Some(crate::state::session_names::generate());
+        // As `App::new` starts one: at home where it was started.
+        app.state.active_project_mut().home = Some(alpha);
+        did(&mut app, dir.path());
+        let mut running = app.build_manifest();
+        running.tasks.push(crate::state::sessions::SavedTask {
+            title: "x".into(),
+            cmd_display: "x".into(),
+            jar_socket: dir.path().join("x.sock"),
+        });
+        save_session(&running).unwrap();
+        app.save_session();
+        let left = load_manifests().into_iter().find(|m| m.id == ID);
+        assert_eq!(left.is_some(), session_exists(ID), "a file that isn't read");
+        (left, app.exit_summary.clone().unwrap_or_default())
+    })
+}
+
+/// #2619: a task that ended by itself before the quit was all its session had:
+/// the quit leaves none, as when it ends the task itself. One with anything of
+/// the user's in it stays.
+#[test]
+fn a_quit_after_its_only_task_ended_by_itself_leaves_no_session() {
+    let (left, said) = quit_after_a_task_ended_by_itself(|_, _| {});
+    assert!(left.is_none(), "an empty session stays in the list: {said}");
+    assert_eq!(said, "no session saved — what it had to restore has ended");
+    for (what, did) in KEEPS {
+        let (left, said) = quit_after_a_task_ended_by_itself(*did);
+        assert!(left.is_some(), "{what}: the file is gone: {said:?}");
+        assert!(said.starts_with("session saved"), "{what}: {said:?}");
+    }
+}
