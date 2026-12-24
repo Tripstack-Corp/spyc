@@ -1078,6 +1078,35 @@ mod mouse_reporting_tests {
         literal.replace("\\x1b", "\x1b")
     }
 
+    /// What a spyc prints once it has left its screen stays, the attach
+    /// client's own reset and last line after it: a terminal puts the cursor
+    /// back where it was before the alternate screen each time that is left,
+    /// though it was left already (#2192). A spyc that died on it leaves the
+    /// client to do so, and the line goes where the shell was.
+    #[test]
+    fn the_attach_clients_last_line_goes_below_what_spyc_printed_last() {
+        use crate::pane::engine::{Engine as _, TerminalScreen as _};
+        let last = "[the program exited]\r\n";
+        let shown = |ended: &str| {
+            let mut screen = crate::pane::PaneEngine::new(6, 60, 100);
+            screen.process(b"$ spyc attach\r\n\x1b[?1049h\x1b[4;9Hspyc's screen");
+            screen.process(ended.as_bytes());
+            screen.process(attach_client_reset().as_bytes());
+            screen.process(last.as_bytes());
+            screen.screen().contents()
+        };
+        let quit = format!("{}session SAGE moved\r\n", super::terminal_restore_seq());
+        assert_eq!(
+            shown(&quit).trim_end(),
+            "$ spyc attach\nsession SAGE moved\n[the program exited]"
+        );
+        assert_eq!(
+            shown("").trim_end(),
+            "$ spyc attach\n[the program exited]",
+            "a spyc that died on its screen"
+        );
+    }
+
     /// Every mode spyc sets on its terminal, each as the bytes that set it:
     /// the commands this file's production half names (a new one fails until
     /// it is placed here), the reconciles' strings, the title push, a hidden

@@ -960,14 +960,53 @@ fn spyc_attach_shows_the_session_and_a_second_attach_takes_it_over() {
     let ended = first.exit();
     assert_eq!(ended.exit_code(), 128 + 15, "the first ended by SIGTERM");
     let shown = first.text();
-    let last_frame = shown.rfind(NAME).unwrap();
+    let (drawn, left) = shown.rsplit_once("\x1b[?1049l").unwrap_or((&shown, ""));
     assert!(
-        shown[last_frame..].contains("\x1b[?1049l"),
-        "the first terminal left on spyc's screen: {:?}",
-        &shown[last_frame..]
+        drawn.contains(NAME) && !left.is_empty() && !left.contains(ALT_SCREEN),
+        "the first terminal left on spyc's screen: {shown:?}"
+    );
+    assert!(
+        left.contains(&format!("{NAME} was detached here by SIGTERM"))
+            && left.contains(&format!("`spyc attach {NAME}` takes it back\r\n")),
+        "the first terminal isn't told what took its session (#2191): {left:?}"
     );
 
     second.quit_spyc();
+}
+
+/// #2194: `spyc attach` with no terminal, as `ssh HOST spyc attach` runs it,
+/// says that it needs one and how to give it one, and leaves the terminal
+/// attached to the session be.
+#[test]
+fn spyc_attach_with_no_terminal_says_so_and_takes_nothing_over() {
+    let dirs = Dirs::new();
+    let jar = session(&dirs, NAME);
+    let mut desk = Attached::start(&dirs, &["attach", NAME]);
+    desk.wait_drawn(NAME);
+    let out = Command::new(env!("CARGO_BIN_EXE_spyc"))
+        .args(["attach", NAME])
+        .env_clear()
+        .env(test_jars::LIFELINE, test_jars::lifeline())
+        .envs(dirs.env())
+        .stdin(Stdio::null())
+        .fork_output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{out:?}");
+    assert!(
+        said.contains("needs a terminal") && said.contains("`ssh -t HOST spyc attach`"),
+        "{said}"
+    );
+    assert!(
+        desk.child.try_wait().unwrap().is_none(),
+        "the terminal attached was let go: {:?}",
+        desk.text()
+    );
+    assert_eq!(
+        jar.described("owner_pid"),
+        desk.child.process_id().map(|p| p.to_string())
+    );
+    desk.quit_spyc();
 }
 
 /// D3 of the 3.0 review: `spyc attach` looks at the session again after its
