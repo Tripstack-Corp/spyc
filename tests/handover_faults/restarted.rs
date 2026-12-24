@@ -408,6 +408,8 @@ fn a_tab_quit_as_it_starts_starts_again(point: &str, ran: usize) {
         None,
     );
     let held = hold(&go, "the tab's start stands");
+    // Its jar says that the program runs before the program has noted its start.
+    started(&world, ran, &a);
     a.type_keys(b"\x01k:q\r");
     let says = |what: &str| squeezed(&a.text()).contains(what);
     eventually("spyc asks to quit", || says("quitanyway?"), || a.tail());
