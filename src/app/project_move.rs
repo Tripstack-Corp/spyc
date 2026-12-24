@@ -1012,6 +1012,41 @@ mod tests {
         detach_project_at_a_dead_socket(true);
     }
 
+    /// #2534: a session asked for again while this spyc waits for it to be let
+    /// go is said to be on its way, and not asked a second time, which its spyc
+    /// would answer as if another had it. Once that wait has ended it can be
+    /// asked again.
+    #[test]
+    fn a_session_asked_for_twice_is_said_to_be_on_its_way() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            let ask = |app: &mut App, taking| {
+                app.state.flash = None;
+                app.ask_release("SAGE", tmp.path().join("SAGE.sock"), taking);
+                app.flash_text().unwrap_or_default().to_string()
+            };
+            assert_eq!(ask(&mut app, Taking::Projects), "", "premise: it is asked");
+            for taking in [Taking::Projects, Taking::Tabs] {
+                let said = ask(&mut app, taking);
+                assert!(said.contains("SAGE is already on its way"), "{said:?}");
+            }
+            let said = shown_by_a_release(&mut app);
+            assert!(said.contains("attach project SAGE: "), "premise: {said:?}");
+            assert!(!app.apply_attach_releases(), "asked again");
+            assert_eq!(ask(&mut app, Taking::Tabs), "", "never asked again");
+        });
+    }
+
+    /// The status line once what a session was asked has landed.
+    fn shown_by_a_release(app: &mut App) -> String {
+        app.state.flash = None;
+        crate::patience::until("the release to land", Duration::from_millis(20), || {
+            app.apply_attach_releases()
+        });
+        app.flash_text().unwrap_or_default().to_string()
+    }
+
     /// `^d` typed while a detached session's jar starts: held, as every key
     /// is then.
     fn ctrl_d(app: &mut App) {
