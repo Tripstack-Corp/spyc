@@ -1,7 +1,7 @@
 //! Ordinary steps in an archive that went wrong without a word: a removal
 //! undone, a save dropped, a member read or written as another (#2612, #2546).
 
-use super::put_again::remove;
+use super::put_again::{copy_in, outside, remove, rename};
 use super::replaced::{NAMES, entered, opened};
 use super::resaved::{SAVED, badge, noticed, save, text, write_back};
 use super::*;
@@ -146,4 +146,23 @@ fn a_changed_member_that_is_removed_goes_with_its_change() {
             assert_eq!(badge(app, archive), "", "{how}, discarded {discarded}");
         });
     }
+}
+
+// ── a name another member had ────────────────────────────────────────────────
+
+/// A file brought in under the name a rename gave a member since removed.
+#[test]
+fn a_file_copied_in_under_a_removed_members_new_name_is_read_and_removed_as_itself() {
+    each_way(|app, archive, how| {
+        rename(app, archive, "b.txt", "d.txt");
+        remove(app, archive, "d.txt");
+        let new = outside(archive, "d.txt");
+        let own = std::fs::read_to_string(&new).unwrap();
+        copy_in(app, new, archive.to_path_buf());
+        let d = opened(app, archive, "d.txt");
+        assert_eq!(std::fs::read_to_string(&d).unwrap(), own, "{how}: read");
+        remove(app, archive, "d.txt");
+        write_back(app);
+        assert_eq!(names(app, archive), ["a.txt", "c.txt"], "{how}: removed");
+    });
 }
