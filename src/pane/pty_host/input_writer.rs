@@ -568,7 +568,7 @@ mod tests {
             fn write(&mut self, _: &[u8]) -> io::Result<usize> {
                 let _ = self.0.send(());
                 // Closed once let go, so later writes don't wait.
-                let _ = self.1.recv_timeout(crate::patience::HANG_GUARD);
+                let _ = self.1.recv();
                 Err(io::ErrorKind::NotConnected.into())
             }
             fn flush(&mut self) -> io::Result<()> {
@@ -580,11 +580,9 @@ mod tests {
         let mut input =
             InputWriter::with_replies(Box::new(Gone(entered, wait)), Some(Box::new(io::sink())))
                 .unwrap();
-        spyc_jar::patience::install_hang_sampler();
         input.enqueue(b"a").unwrap();
-        writes
-            .recv_timeout(crate::patience::HANG_GUARD)
-            .expect("hang guard, not a verdict: the first key was never written");
+        let written = || writes.try_recv().is_ok();
+        crate::patience::until("the first key's write", Duration::from_millis(5), written);
         input.enqueue(b"b").unwrap();
         input.enqueue(b"c").unwrap();
         drop(go);
