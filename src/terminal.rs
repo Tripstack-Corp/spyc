@@ -653,6 +653,12 @@ pub fn reattach(
 
 pub fn restore_terminal(terminal: &mut Tui) -> Result<()> {
     crate::stderr_capture::release();
+    restore_screen(terminal)
+}
+
+/// [`restore_terminal`] for a terminal that was lost: standard error stays with
+/// the run's log, since a print to a closed terminal panics (#2268).
+pub fn restore_screen(terminal: &mut Tui) -> Result<()> {
     disable_raw_mode()?;
     // Pop the kitty keyboard enhancement flag (best-effort -- if
     // we never pushed it because the terminal didn't support it,
@@ -1201,7 +1207,7 @@ mod mouse_reporting_tests {
         let production = crate::guard_support::production_half(include_str!("terminal.rs"));
         let mut wrong = Vec::new();
         for f in [
-            "pub fn restore_terminal(",
+            "pub fn restore_screen(",
             "pub fn restore_on_panic(",
             "pub fn detach_reset(",
             "fn stash_restore(",

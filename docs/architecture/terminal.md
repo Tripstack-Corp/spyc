@@ -315,10 +315,14 @@ write: ratatui's `Terminal` drop prints "Failed to show the cursor", and
 `finish` printed its own lines, so spyc panicked after the loop, and the
 panic hook's crash report printed too, a panic inside the hook, which aborts
 (134 and a core on Linux). So once the loop ends on `TerminalLost`,
-`stderr_capture::without_terminal` points fd 1 at `/dev/null` and fd 2 at
-the run's log (`/dev/null` with none) before anything else prints, and
-`crash_report::report` drops its writes' errors. A print added to that end
-before the redirect brings the abort back.
+`terminal::restore_screen` puts the screen back with fd 2 still at the run's
+log, since another thread may print meanwhile (#2268), then
+`stderr_capture::without_terminal` points fd 1 at `/dev/null`, and fd 2 there
+too with no log, before anything else prints, and `crash_report::report` drops
+its writes' errors. A print added to that end before the redirect brings the
+abort back. A terminal can close just after a quit or a `^d` has restored it
+too: what those say goes through `stderr_capture::say`, which drops the error
+(#2529).
 
 ## spyc's stderr follows the screen
 
