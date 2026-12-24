@@ -5,6 +5,8 @@ use super::put_again::{copy_in, outside, remove, rename};
 use super::replaced::{NAMES, OPENED, entered, opened, packed};
 use super::resaved::{SAVED, badge, noticed, save, text, write_back};
 use super::*;
+use crate::app::archive_ops::MaterializeThen;
+use std::os::unix::fs::symlink;
 
 const AGAIN: &str = "and saved again\n";
 
@@ -246,7 +248,7 @@ fn an_archive_opened_by_a_link_is_written_where_it_is() {
             std::fs::create_dir(&folder).unwrap();
             let real = folder.join("the-archive");
             std::fs::rename(archive, &real).unwrap();
-            std::os::unix::fs::symlink("elsewhere/the-archive", archive).unwrap();
+            symlink("elsewhere/the-archive", archive).unwrap();
             changed(app, archive, "a.txt", name);
             write_back(app);
             let said = app.flash_text().unwrap_or_default().to_string();
@@ -262,5 +264,52 @@ fn an_archive_opened_by_a_link_is_written_where_it_is() {
             let left = std::fs::read_dir(&folder).unwrap().count();
             assert_eq!(left, 1, "{name}: something is left beside it");
         });
+    }
+}
+
+/// Enter `at`, an archive in the one `app` has open.
+fn enter(app: &mut App, at: &Path) {
+    let then = MaterializeThen::Mount {
+        at: at.to_path_buf(),
+        then: None,
+    };
+    let fx = app.open_member(at, then);
+    settle(app, fx);
+    app.state.change_dir(at, None, None, "");
+}
+
+/// A link to an archive is copied into another: what is written in there is
+/// that archive's, not the file the link leads to.
+#[test]
+fn an_archive_copied_in_as_a_link_is_written_there_and_not_where_it_leads() {
+    for name in NAMES {
+        for inner in NAMES {
+            entered(name, false, |app, archive, _| {
+                let how = format!("{inner} in {name}");
+                let real = archive.with_file_name(format!("outside-{inner}"));
+                std::fs::write(&real, packed(inner, OPENED)).unwrap();
+                let link = archive.with_file_name(format!("linked-{inner}"));
+                symlink(&real, &link).unwrap();
+                copy_in(app, link, archive.to_path_buf());
+                let at = archive.join(format!("linked-{inner}"));
+                enter(app, &at);
+                let a = opened(app, &at, "a.txt");
+                save(&a, SAVED, false);
+                app.scan_archive_edits();
+                write_back(app);
+                let said = app.flash_text().unwrap_or_default().to_string();
+                assert!(
+                    std::fs::read(&real).unwrap() == packed(inner, OPENED),
+                    "{how}: the file outside was written: {said}"
+                );
+                assert_eq!(badge(app, &at), "", "{how}: {said}");
+                app.state.change_dir(archive, None, None, "");
+                let _ = app.state.mounts.remove(&at);
+                write_back(app);
+                enter(app, &at);
+                let _ = opened(app, &at, "a.txt");
+                assert_eq!(text(app, &at, "a.txt"), SAVED, "{how}: {said}");
+            });
+        }
     }
 }
