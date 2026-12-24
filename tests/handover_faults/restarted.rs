@@ -12,6 +12,10 @@ use super::*;
 #[path = "mid_start.rs"]
 mod mid_start;
 
+#[cfg(target_os = "linux")]
+#[path = "told_unheard.rs"]
+mod told_unheard;
+
 /// A world whose spycs stop at `points` (comma-separated), each once a test
 /// makes its FIFO ([`fifo`]).
 fn world_pausing_at(points: &str) -> World {

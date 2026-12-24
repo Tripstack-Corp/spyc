@@ -661,7 +661,7 @@ fn jars_and_log(world: &World) -> String {
 
 /// The jar tokens and start marks in `world`'s state, by name, but those of
 /// its sessions' own jars.
-fn tokens_not_of_sessions(world: &World) -> Vec<String> {
+pub fn tokens_not_of_sessions(world: &World) -> Vec<String> {
     let sessions: Vec<String> = world
         .sessions()
         .iter()
@@ -681,7 +681,7 @@ fn tokens_not_of_sessions(world: &World) -> Vec<String> {
 
 /// The jar tokens in `world`'s state but those of its sessions' own jars. A
 /// tab's start mark, left for a save to take, offers its jar to no look.
-fn tokens_alone(world: &World) -> Vec<String> {
+pub fn tokens_alone(world: &World) -> Vec<String> {
     let mut left = tokens_not_of_sessions(world);
     left.retain(|name| !name.ends_with(".starting"));
     left
