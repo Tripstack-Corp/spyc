@@ -309,6 +309,36 @@ fn a_member_whose_name_changed_only_in_case_is_no_edit_when_it_is_read() {
     });
 }
 
+/// A program that knows it by the old name saves it there, before spyc has a copy
+/// of it again or after: the disk has one file for both names.
+#[test]
+fn a_member_whose_name_changed_only_in_case_is_changed_by_a_save_at_the_old_one() {
+    let upper: fn(&mut App, &Path) = |app, archive| {
+        let _ = opened(app, archive, "b.txt");
+        rename(app, archive, "b.txt", "B.TXT");
+    };
+    for read_again in [false, true] {
+        after_a_write(upper, |app, archive, how| {
+            let how = format!("{how}, read again {read_again}");
+            let mount = app.state.mounts.get(archive).expect("mounted");
+            let copy = mount.staging_root.join("B.TXT");
+            let old = copy.with_file_name("b.txt");
+            // One in a compressed tar is there from the read on.
+            if read_again || copy.exists() {
+                let _ = opened(app, archive, "B.TXT");
+                found_at_both(&copy, &old);
+                save(&old, SAVED, false);
+            } else {
+                save(&old, SAVED, false);
+                found_at_both(&old, &copy);
+            }
+            noticed(app, archive, &how);
+            assert_eq!(badge(app, archive), "~1", "{how}");
+            assert_eq!(text(app, archive, "B.TXT"), SAVED, "{how}");
+        });
+    }
+}
+
 #[test]
 fn a_file_copied_in_under_an_old_name_in_another_case_is_only_itself() {
     after_a_write(b_to_old, |app, archive, how| {
