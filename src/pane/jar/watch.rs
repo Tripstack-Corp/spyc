@@ -45,6 +45,15 @@ impl Watch {
         true
     }
 
+    /// Give up a jar's message this thread is partway through once the tab is
+    /// no longer wanted, until what this returns drops: a jar that stopped in
+    /// one held a closed tab's start, and the quit that waits for it, for up
+    /// to an hour (#2588).
+    pub(super) fn reads_while_wanted(&self) -> spyc_jar::client::rest::Asking {
+        let watch = self.clone();
+        spyc_jar::client::rest::while_wanted(move || watch.wanted())
+    }
+
     /// Leave the start where it stands, as a crash of spyc does (#2556): its
     /// worker stops at its next look, and the stand-in's drop is no close of
     /// its tab. For a spyc about to exit, whose exit ends the worker.

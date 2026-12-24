@@ -210,6 +210,7 @@ pub fn end_held(
     own: Option<&OwnLink>,
     watch: Option<&Watch>,
 ) -> anyhow::Result<()> {
+    let _asking = watch.map(Watch::reads_while_wanted);
     let mut ending = Ending {
         socket,
         process,

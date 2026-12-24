@@ -698,6 +698,7 @@ pub fn spawn(
         ControlFlow::Break(jarred) => return Ok(*jarred),
         ControlFlow::Continue(earlier) => earlier,
     };
+    let _asking = spec.watch.as_ref().map(Watch::reads_while_wanted);
     let socket = place.bindable_socket(&spec.name)?;
     // SPYC-TRAP(jar-refused-start-writes-no-token): what `start_program` would
     // refuse is refused here, before the last jar's token is touched.
@@ -801,6 +802,7 @@ fn take_back_or_look(
     size: (u16, u16),
     earlier: crate::pane::earlier::Earlier,
 ) -> anyhow::Result<ControlFlow<Box<Jarred>, crate::pane::earlier::Earlier>> {
+    let _asking = spec.watch.as_ref().map(Watch::reads_while_wanted);
     let mut earlier = earlier;
     if let Some(at) = held(spec.adopt.as_deref(), spec.adopt_process) {
         match take::back(spec, at, size)? {
