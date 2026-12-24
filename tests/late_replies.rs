@@ -8,7 +8,7 @@
 //! show that key and nothing before it.
 //!
 //! With every answer in on time, no reply is due: keys that start like a
-//! reply's string go as typed.
+//! reply's string go as typed, and so do arrows that come at once.
 // Helpers outside `#[test]` fns, where `.config/clippy.toml`'s test allowance stops.
 #![allow(clippy::unwrap_used)]
 
@@ -437,6 +437,24 @@ fn a_string_start_in_one_write_with_keys_goes_as_typed() {
         ],
         "{keys:#?}"
     );
+}
+
+/// Arrows typed faster than a wheel's are each taken in: with mouse capture on,
+/// as it is by default, the wheel sends none (#2253).
+#[test]
+fn arrows_in_one_write_all_go_as_typed() {
+    let (_dir, root) = scratch();
+    let spyc = Spyc::start(&root, ON_TIME);
+    spyc.reading();
+    spyc.type_bytes(b"\x1b[B\x1b[B\x1b[B\x1b[B\x1b[Bj");
+    patience::until("spyc to take the j in", Duration::from_millis(5), || {
+        spyc.traced_keys()
+            .iter()
+            .any(|l| l.contains("code=Char('j')"))
+    });
+    let keys = spyc.traced_keys();
+    let downs = keys.iter().filter(|l| l.contains("code=Down")).count();
+    assert_eq!(downs, 6, "{keys:#?}");
 }
 
 /// The key typed after the late answers, and nothing else, reached spyc.

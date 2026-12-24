@@ -531,7 +531,9 @@ directory, as a logout and a login within a minute leave it; it puts the socket 
 minute, and `^a R` on that tab then takes it back, its program untouched. If that jar ends first,
 the tab reads `[jar lost]` by itself.
 `^a R` on a tab whose jar still runs asks first, then ends the program in its jar and waits for
-the jar to go before it starts the tab again, with or without jars. A live tab whose jar has lost
+the jar to go before it starts the tab again, with or without jars. Once the tab has seen its
+program exit (`[exited N]`), `^a R` and `:hooks on!` start it again at once, asking nothing, though
+its jar takes a moment longer to go. A live tab whose jar has lost
 its socket and lock file is ended the same way, over the tab's own connection to the jar. `^a R` refuses, and says why,
 where another spyc owns the jar (asked at that moment, naming its pid), where this spyc has no
 token for it, where its jar doesn't answer (stopped, say), and where nothing can tell whether it
@@ -655,8 +657,8 @@ match is overlaid with a 1- or 2-letter label.
 - **`q` / `Esc`** — exit without action
 
 `^a u` labels the live pane, so leave the `^a v` scrollback with
-`Esc` first. In an agent that scrolls its own full-screen view,
-scroll there and press `^a u`. At the bottom of a
+`Esc` first; spyc says so if you don't. In an agent that scrolls its own
+full-screen view, scroll there and press `^a u`. At the bottom of a
 codex or agy pane it leaves out the agent's input box and footer, and an
 approval dialog on screen, so a draft you're typing gets no labels.
 

@@ -453,7 +453,7 @@ mod server;
 pub mod statusline;
 pub mod tool_schemas;
 
-pub use behind::{leaving_for_upgrade, publish_behind};
+pub use behind::{leaving_for_upgrade, publish_behind, restarting};
 pub use config::{
     MANAGED_MCP_PATHS, MANAGED_SETTINGS_PATHS, PANE_ENV, Removal, enterprise_allows_spyc_in,
     enterprise_defines_spyc_in, mcp_json_with_spyc, mcp_json_without_spyc,

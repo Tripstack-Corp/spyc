@@ -352,8 +352,8 @@ impl App {
         // P3-2 crash-sufficient autosave: debounce a session save after any
         // session-relevant change (tab/cwd/vsplit/project-home/geometry),
         // firing ~AUTOSAVE_DEBOUNCE after the last change so a SIGKILL loses
-        // at most that window. Armed only while dirty ⇒ idle stays 0 dps; it
-        // never needs a redraw, so nothing to mark.
+        // at most that window. Armed only while dirty ⇒ idle stays 0 dps. It
+        // marks a redraw itself when it flashes a failed save.
         self.settle_autosave(now_pre, ctx);
 
         // An `$EDITOR` (or an agent) writing a member spyc extracted leaves no

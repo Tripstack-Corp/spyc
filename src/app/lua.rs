@@ -271,25 +271,30 @@ impl App {
             self.state.mode = Mode::Normal;
             self.view.needs_full_repaint = true;
         }
-        // Was this the drain of the `init.lua` `Load`/`Reload`? If so, its
-        // `spyc.on` registrations are now installed, so `startup` may fire.
-        let fire_startup = self.runtime.lua_events.startup_pending;
-        self.runtime.lua_events.startup_pending = false;
         let origin = self.runtime.lua_origin;
         let here = origin == self.state.active;
         let held = self.runtime.handover_state.held();
         let mut effects = Vec::new();
         let mut applied_a_request = false;
         let mut dropped = false;
+        let mut fire_startup = false;
         for outcome in outcomes {
+            if outcome.from_load {
+                let pending = &mut self.runtime.lua_events.loads_pending;
+                *pending = pending.saturating_sub(1);
+                fire_startup = *pending == 0;
+            }
             if let Some(err) = outcome.error {
                 if !user_aborted {
                     self.land_in(origin, |app| app.state.flash_error(err));
                 }
                 continue;
             }
-            for Registration { kind, fn_id } in outcome.registrations {
-                self.apply_lua_registration(kind, fn_id);
+            // A reload queued behind this load registers the same again.
+            if self.runtime.lua_events.loads_pending == 0 {
+                for Registration { kind, fn_id } in outcome.registrations {
+                    self.apply_lua_registration(kind, fn_id);
+                }
             }
             if !here || held {
                 dropped |= !outcome.requests.is_empty();
@@ -324,7 +329,7 @@ impl App {
         if applied_a_request {
             self.runtime.lua_events.applying_requests = true;
         }
-        // Fire `startup` once, AFTER the load's `on` handlers are installed. Not
+        // Fire `startup` once, AFTER the last load's `on` handlers are installed. Not
         // suppressed by the re-entrancy guard — it's the intended first fire,
         // not a request-application side effect (it also doesn't submit through
         // the busy worker, since we're mid-drain — see `fire_lua_event`).
@@ -490,9 +495,9 @@ impl App {
         if !self.ensure_lua_worker() {
             return;
         }
-        // Arm the one-shot `startup` fire for when this Load's `spyc.on`
-        // registrations drain + install (see `handle_lua_done`).
-        self.runtime.lua_events.startup_pending = true;
+        // `startup` fires once this Load's `spyc.on` registrations drain +
+        // install (see `handle_lua_done`).
+        self.runtime.lua_events.loads_pending += 1;
         let snapshot = self.snapshot_context();
         self.submit_lua_job(
             "init.lua".to_string(),
@@ -554,7 +559,7 @@ impl App {
             return;
         }
         // Re-fire `startup` when the reload's registrations install.
-        self.runtime.lua_events.startup_pending = true;
+        self.runtime.lua_events.loads_pending += 1;
         let snapshot = self.snapshot_context();
         self.submit_lua_job(
             "init.lua".to_string(),

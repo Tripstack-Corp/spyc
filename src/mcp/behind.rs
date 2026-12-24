@@ -22,7 +22,18 @@
 //! own answer would have been; every look after the store gets no answer,
 //! through the old image's socket's removal and its `exec`. The new image
 //! starts with the flag unset and nothing published, and answers once its
-//! start publishes again. Nothing here blocks: one atomic load, and the stat
+//! start publishes again.
+//!
+//! No answer can't be told from a spyc that lost its socket (#2052), so one
+//! that restarts leaves a file beside its socket that says so ([`mark_in`],
+//! `mcp-<pid>.restarting`): made as the socket is removed for an upgrade in
+//! place, and removed once the new image answers ([`publish_behind`]), which
+//! keeps the pid. `spyc attach` waits for as long as it is there and the
+//! session's jar runs that pid (#2273); a spyc that dies between its images
+//! leaves it for the sweep. A file that can't be made leaves `spyc attach`
+//! its clock, as does a spyc that predates it.
+//!
+//! No answer here blocks: one atomic load, and the stat
 //! of the installed binary the loop's own answer made.
 
 use std::path::{Path, PathBuf};
@@ -51,7 +62,8 @@ static LEAVING: AtomicBool = AtomicBool::new(false);
 /// Publish the path this spyc runs from, `runs_from`, and how to tell
 /// whether a newer spyc is installed there, for the socket thread to answer
 /// `spyc/behind` with. The first published stays: one process runs one spyc,
-/// and an upgrade's `exec` starts a new process image.
+/// and an upgrade's `exec` starts a new process image. From here this spyc
+/// answers, so what its old image left to say it restarts goes.
 pub fn publish_behind(
     runs_from: Option<PathBuf>,
     newer: impl Fn() -> bool + Send + Sync + 'static,
@@ -60,6 +72,9 @@ pub fn publish_behind(
         runs_from,
         newer: Box::new(newer),
     });
+    if let Some(dir) = super::state_dir() {
+        let _ = crate::state::private::remove(&marker_in(&dir, std::process::id()));
+    }
 }
 
 /// Say the loop is leaving for an upgrade in place (`true`), before it
@@ -68,9 +83,37 @@ pub fn leaving_for_upgrade(leaving: bool) {
     LEAVING.store(leaving, Ordering::Release);
 }
 
+/// Whether the loop has left for an upgrade in place.
+pub(super) fn leaving() -> bool {
+    LEAVING.load(Ordering::Acquire)
+}
+
+/// The file in `state_dir` that says the spyc `pid` is between its images.
+fn marker_in(state_dir: &Path, pid: u32) -> PathBuf {
+    state_dir.join(format!("mcp-{pid}{RESTARTING}"))
+}
+
+/// What the name of a [`marker_in`] file ends with.
+pub(super) const RESTARTING: &str = ".restarting";
+
+/// Say in `state_dir` that the spyc `pid` is between its images. Best
+/// effort: without it, `spyc attach` waits on its clock.
+pub(super) fn mark_in(state_dir: &Path, pid: u32) {
+    let _ = crate::state::private::write(&marker_in(state_dir, pid), b"");
+}
+
+/// Whether the spyc `pid` says it is between its images. True of that spyc
+/// only while the session's jar still runs `pid`: one that died there leaves
+/// the file.
+pub fn restarting(pid: u32) -> bool {
+    super::state_dir().is_some_and(|dir| {
+        crate::state::private::look(&marker_in(&dir, pid)).is_ok_and(|f| f.is_file())
+    })
+}
+
 /// The answer to `spyc/behind` ([`answer_of`]), or why there is none.
 pub(super) fn answer() -> Result<Value, &'static str> {
-    if LEAVING.load(Ordering::Acquire) {
+    if leaving() {
         return Err("spyc is leaving its loop for an upgrade");
     }
     let published = PUBLISHED.get().ok_or("spyc hasn't started")?;
@@ -118,6 +161,25 @@ mod tests {
             answer_of(false, None),
             json!({ "behind": false, "version": ours() })
         );
+    }
+
+    /// #2273: a spyc that says it is between its images says so until it
+    /// answers again, its socket bound or not, and of itself alone.
+    #[test]
+    fn a_spyc_restarts_until_it_answers() {
+        let state = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(state.path(), || {
+            let me = std::process::id();
+            assert!(!restarting(me));
+            mark_in(state.path(), me);
+            assert!(restarting(me) && !restarting(me + 1));
+            let (tx, _rx) = std::sync::mpsc::channel();
+            super::super::start_socket_server(state.path().join("ctx"), state.path(), tx)
+                .expect("the MCP socket binds");
+            assert!(restarting(me), "bound, and it answers nothing yet");
+            publish_behind(None, || false);
+            assert!(!restarting(me), "it answers, and still says it restarts");
+        });
     }
 
     /// Owner ruling 77: a path that isn't UTF-8 is left out of the answer,

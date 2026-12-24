@@ -569,6 +569,14 @@ pub(super) fn start_in(
     let token = super::tokens::new()?;
     super::tokens::save(place, &socket, &token)?;
     crate::handover_fault::reached(crate::handover_fault::Point::SessionTokenSaved);
+    // Every way out from here gives the token back, unless its jar came up.
+    let unproven = TokenGiveBack {
+        place,
+        socket: &socket,
+        token: token.clone(),
+        prior,
+        jar_up: false,
+    };
     let start = spyc_jar::cli::Start {
         token,
         socket: socket.clone(),
@@ -611,17 +619,9 @@ pub(super) fn start_in(
         start: crate::proc_group::read_of(jar.id()),
         errors,
     };
-    let waited = await_own(place, &socket, name, &mut jar, &own, &mut notes);
-    if waited.is_err() {
-        // Its jar is gone, ended here or of itself: it, and its token, are
-        // for no spyc to read, and the handover stays where it is.
-        crate::handover_fault::kept();
-        if super::tokens::load(place, &socket).as_deref() == Some(&start.token[..]) {
-            give_back_token(place, &socket, prior.as_ref());
-        }
-        crate::handover_fault::kept();
-    }
-    waited.map(|()| socket)
+    await_own(place, &socket, name, &mut jar, &own, &mut notes)?;
+    unproven.its_jar_runs();
+    Ok(socket)
 }
 
 /// Whether the name at `socket` is free for this start's jar, or whose it
@@ -879,6 +879,43 @@ fn tied(spawn: spyc_jar::spawn::Spawn) -> spyc_jar::spawn::Spawn {
 #[cfg(not(test))]
 const fn tied(spawn: spyc_jar::spawn::Spawn) -> spyc_jar::spawn::Spawn {
     spawn
+}
+
+/// The token a start kept for a jar that isn't up yet. Dropped before
+/// [`Self::its_jar_runs`], it puts back what the token file held before,
+/// however the start failed: its jar never spawned, or is gone, ended by the
+/// start or of itself. The jar and its token are then for no spyc to read,
+/// and the handover stays where it is (#2151).
+struct TokenGiveBack<'a> {
+    place: &'a super::place::Place,
+    socket: &'a Path,
+    /// This start's own.
+    token: Vec<u8>,
+    /// What the token file held before it.
+    prior: Option<super::tokens::Found>,
+    jar_up: bool,
+}
+
+impl TokenGiveBack<'_> {
+    /// The start's own jar answered at the name: the token is that jar's.
+    fn its_jar_runs(mut self) {
+        self.jar_up = true;
+    }
+}
+
+impl Drop for TokenGiveBack<'_> {
+    fn drop(&mut self) {
+        // A panic may leave the jar running, and only this token reaches it.
+        if self.jar_up || std::thread::panicking() {
+            return;
+        }
+        crate::handover_fault::kept();
+        // Another starter's by now is left to it.
+        if super::tokens::load(self.place, self.socket).as_ref() == Some(&self.token) {
+            give_back_token(self.place, self.socket, self.prior.as_ref());
+        }
+        crate::handover_fault::kept();
+    }
 }
 
 /// Put back what the token file of the jar at `socket` held before a start

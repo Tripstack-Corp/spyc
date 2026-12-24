@@ -1,6 +1,7 @@
 //! A restart of a tab whose jar may still hold its program (C2): what `^a R`
 //! and `:hooks on!` ask, or refuse, before the start ends that program
-//! there.
+//! there. A jar holds no program once the tab has seen its program exit,
+//! though its files and process are there until it has ended (#2177).
 
 use std::path::{Path, PathBuf};
 
@@ -16,13 +17,26 @@ use super::{ASK_OWNER, LastJar, Record, unended_refusal, unseen_refusal};
 /// where another spyc owns the jar. A restart nobody confirmed (`:hooks
 /// on!`) never ends a program a detached tab's jar holds.
 impl App {
+    /// Whether the active project's tab at `idx` has seen its program exit.
+    /// Its jar then holds none, whatever `jar::held` says: a jar sends the
+    /// exit before it takes its socket and lock file away and ends, so for
+    /// that while it reads as one that runs, or that can't be reached
+    /// (#2177). A connection lost is no exit.
+    fn saw_its_program_exit(&self, idx: usize) -> bool {
+        matches!(self.earlier_of(idx), Earlier::Ended)
+    }
+
     /// The jar the active project's tab at `idx` names, when it may still
     /// hold that tab's program: as `jar::held` says, or while the tab's own
-    /// connection to it stands, whatever its files say (#1825).
+    /// connection to it stands, whatever its files say (#1825). `None` once
+    /// the tab has seen the program exit.
     pub(in crate::app) fn held_jar_of(
         &self,
         idx: usize,
     ) -> Option<(PathBuf, Option<jar::JarProcess>)> {
+        if self.saw_its_program_exit(idx) {
+            return None;
+        }
         let entry = self.runtime.project().pane_tabs.as_ref()?.tabs().get(idx)?;
         let process = entry.pane.host.jar_facts().process;
         let socket = entry.pane.jar_socket()?;
@@ -123,7 +137,7 @@ impl App {
     /// `^a R` on the active tab whose jar may still hold its program, with
     /// no program running here: refused where another spyc owns the jar,
     /// else asked. Whether it was either; a live tab is left to the usual
-    /// confirm.
+    /// confirm, and one that saw its program exit starts again.
     pub(in crate::app) fn asked_to_restart_beside_its_jar(&mut self) -> bool {
         let Some(tabs) = self.runtime.project().pane_tabs.as_ref() else {
             return false;
@@ -135,9 +149,10 @@ impl App {
         }
         let pane = tabs.active();
         let live = !pane.is_closed() && pane.exit_status().is_none() && !pane.detached();
+        let ended = self.saw_its_program_exit(tabs.active_index());
         let process = pane.host.jar_facts().process;
         let told = pane.host.jar_facts().told_to_end;
-        if live || jar::held(pane.jar_socket(), process).is_none() {
+        if live || ended || jar::held(pane.jar_socket(), process).is_none() {
             return false;
         }
         let socket = pane.jar_socket().map(Path::to_path_buf);
@@ -290,6 +305,7 @@ impl App {
         };
         let away = entry.pane.detached() || entry.pane.is_closed();
         if !away
+            || self.saw_its_program_exit(idx)
             || jar::held(entry.pane.jar_socket(), entry.pane.host.jar_facts().process).is_none()
         {
             return false;

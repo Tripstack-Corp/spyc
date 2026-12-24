@@ -228,8 +228,7 @@ impl App {
         self.state.note_event(&format!(
             "detach: starting {name}'s own jar for spyc to move into, its tabs running on"
         ));
-        self.try_event_log(&name);
-        self.flush_events();
+        self.hand_name_over(&name);
         let size = crossterm::terminal::size().map_or((24, 80), |(cols, rows)| (rows, cols));
         let results = self
             .runtime
@@ -355,7 +354,6 @@ impl App {
                         Refused::Failed(why) => why,
                     };
                     self.handover_stays(&anyhow::anyhow!("{why}"));
-                    self.keep_session();
                     continue;
                 }
             }
@@ -427,17 +425,10 @@ impl App {
         self.runtime.released = false;
         self.state.should_quit = false;
         crate::mcp::leaving_for_upgrade(false);
-        let saved = self.autosave_session();
-        if saved {
-            self.runtime.autosave_last_saved_fp = Some(self.session_fingerprint());
-        }
+        self.autosave_now();
         handover_fault::reached(Point::ReleaseKept);
-        let unsaved = if saved {
-            ""
-        } else {
-            "; its session wasn't saved again"
-        };
-        self.say_release_unconfirmed(why, unsaved);
+        let unsaved = self.say_unsaved().map_or_default(|why| format!("; {why}"));
+        self.say_release_unconfirmed(why, &unsaved);
     }
 
     /// Say that `spyc/release`'s handover wasn't confirmed, and why, with
@@ -453,7 +444,8 @@ impl App {
     }
 
     /// A `^d` that stays, for `e`: the session goes by the name it had
-    /// before the handover took others, and says why.
+    /// before the handover took others, saved again as this spyc's (a try may
+    /// have saved it as no running spyc's), and says why.
     fn handover_stays(&mut self, e: &anyhow::Error) {
         self.withdraw_agreement();
         self.runtime.handover_state.names_taken = 0;
@@ -461,15 +453,16 @@ impl App {
         if let Some(first) = self.runtime.handover_state.first_name.take() {
             self.state.session_name = Some(first);
         }
-        self.state.flash_error(refused_detach(e));
+        self.keep_session();
+        let unsaved = self.say_unsaved().map_or_default(|why| format!("; {why}"));
+        self.state
+            .flash_error(format!("{}{unsaved}", refused_detach(e)));
     }
 
     /// The session saved again as this spyc's, after a handover that stayed.
     fn keep_session(&mut self) {
         let _step = crate::handover_fault::step();
-        if self.autosave_session() {
-            self.runtime.autosave_last_saved_fp = Some(self.session_fingerprint());
-        }
+        self.autosave_now();
         handover_fault::reached(Point::DetachKept);
     }
 
@@ -694,7 +687,6 @@ impl App {
     /// place of `taken`, which one is, and say so: two sessions never go by
     /// one name (#1742, #1743). The name it takes.
     pub(super) fn take_unbound_name(&mut self, taken: &str) -> String {
-        use crate::state::session_names::generate;
         let saved = crate::state::sessions::names_saved(self.state.session_id);
         // A `^d`'s try writes the session's history to the name's log, which
         // must be no other session's. One another session binds in a race
@@ -705,12 +697,11 @@ impl App {
                 .and_then(|dir| crate::state::event_log::file_for(dir, n))
                 .is_some_and(|log| log.symlink_metadata().is_ok())
         };
-        let name = (0..64)
-            .map(|_| generate())
-            .find(|n| {
-                n != taken && !saved.contains(n) && !logged(n) && !self.name_bound_elsewhere(n)
-            })
-            .unwrap_or_else(|| format!("{}_{}", generate(), crate::sysinfo::epoch_secs()));
+        let hold = super::bootstrap::draw_name(|n| {
+            n != taken && !saved.contains(n) && !logged(n) && !self.name_bound_elsewhere(n)
+        });
+        let name = hold.name().to_string();
+        self.runtime.handover_state.name_hold = Some(hold);
         // A `^d` trying names tells the log itself.
         if self.runtime.handover_state.first_name.is_none() {
             self.leave_event_log(taken);
@@ -782,6 +773,7 @@ impl App {
             return;
         }
         self.state.flash_info(format!("session name: {name}"));
+        self.join_event_log();
         self.state.session_name = Some(name);
     }
 
@@ -1218,6 +1210,73 @@ mod tests {
         });
     }
 
+    /// #2100: a `^d` that stays saves the session again as this spyc's. When
+    /// that save fails, here a folder standing where the session's file goes,
+    /// the `^d` says so with the cause, and the loop saves the session once it
+    /// can, though nothing changes: until then the file is no running spyc's.
+    #[test]
+    fn a_detach_that_stays_and_cant_be_saved_says_so_and_is_saved_later() {
+        stays_unsaved(Refused::Failed("no jar".into()));
+    }
+
+    /// #2100: the same when the save that fails is the one under another name,
+    /// the first name refused once the session was saved under it.
+    #[test]
+    fn a_detach_whose_save_under_another_name_fails_is_saved_later() {
+        stays_unsaved(Refused::NameTaken);
+    }
+
+    /// A `^d` whose session jar's start is `refused`, no save going through
+    /// until it has stayed.
+    fn stays_unsaved(refused: Refused) {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            app.state.session_id = Some(77);
+            app.state.session_name = Some("SAME_NAME".into());
+            app.open_pane_tab("cat");
+            no_jars_in(&mut app, tmp.path());
+            app.autosave_now();
+            // Its clock starts before any time spyc reads below.
+            let mut ctx = crate::app::RunCtx::for_test();
+            let file = crate::state::sessions::sessions_dir()
+                .unwrap()
+                .join("77.json");
+            std::fs::remove_file(&file).expect("premise: the session is saved");
+            std::fs::create_dir(&file).unwrap();
+            app.runtime
+                .handover_starts
+                .land(Progress::Done(HandoverStart {
+                    name: "SAME_NAME".into(),
+                    exe: std::path::PathBuf::from("/nowhere/spyc"),
+                    saved: SavedReleased { id: 77 },
+                    started: Err(refused),
+                }));
+            app.runtime.handover_state.starting = true;
+            app.apply_handover_starts();
+            assert!(!app.runtime.handover_state.starting, "a start was asked");
+            let flash = app.flash_text().unwrap_or_default().to_string();
+            assert!(
+                flash.contains("can't detach")
+                    && flash.contains("Is a directory")
+                    && flash.contains("tries again"),
+                "the unsaved session isn't said: {flash:?}"
+            );
+            std::fs::remove_dir(&file).unwrap();
+            app.settle_autosave(ctx.last_refresh, &mut ctx);
+            assert_eq!(app.flash_text(), Some(flash.as_str()), "said twice");
+            let at = ctx.scheduler.next().expect("nothing wakes the loop again");
+            app.settle_autosave(at, &mut ctx);
+            app.finish_autosave();
+            let saved = crate::state::sessions::load_manifests();
+            let [saved] = saved.as_slice() else {
+                panic!("{saved:?}");
+            };
+            assert_eq!(saved.pid, Some(std::process::id()));
+            assert_eq!(saved.name, "SAME_NAME", "saved under a name it only tried");
+        });
+    }
+
     /// #1742, the refuter's: the spyc a `^d` starts restores the save its
     /// `^d` made, named by its id, never a newer one going by the same name
     /// that another spyc's `^d` made at the same moment.
@@ -1274,7 +1333,8 @@ mod tests {
             };
             forced(&["SAVED_NAME", "GINGER_MACE"]);
             let renamed = app.take_unbound_name("SAME_NAME");
-            forced(&["SAVED_NAME", "GINGER_MACE"]);
+            // The app holds the name it took.
+            forced(&["SAVED_NAME", "GINGER_MACE", "GINGER_CLOVE"]);
             let launched = crate::app::bootstrap::launch_name(sockets.path());
             crate::state::session_names::FORCED.with(|f| f.borrow_mut().clear());
             assert_eq!(
@@ -1282,8 +1342,9 @@ mod tests {
                 "a rename took a saved session's name"
             );
             assert_eq!(
-                launched, "GINGER_MACE",
-                "a launch took a saved session's name"
+                launched.name(),
+                "GINGER_CLOVE",
+                "a launch took a saved session's name, or a running spyc's"
             );
         });
     }
@@ -1454,7 +1515,7 @@ mod tests {
             app.runtime.handover_state.starting = true;
 
             app.save_session();
-            assert!(!app.autosave_session(), "an autosave wrote the session");
+            assert!(!app.autosave_now(), "an autosave wrote the session");
             let pids: Vec<_> = crate::state::sessions::load_manifests()
                 .into_iter()
                 .map(|m| m.pid)

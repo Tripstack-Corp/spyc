@@ -109,6 +109,34 @@ fn a_program_on_a_pty_holds_no_descriptor_spyc_held() {
     );
 }
 
+/// Run by [`marking_each_descriptor_reaches_low_and_high_ones`] in a process
+/// of its own: it marks every descriptor the process holds.
+#[test]
+#[ignore = "run in a process of its own: it marks every descriptor"]
+fn each_descriptor_marked() {
+    if std::env::var_os(ALONE).is_none() {
+        return;
+    }
+    let null = std::fs::File::open("/dev/null").expect("open /dev/null");
+    let low = rustix::io::dup(&null).expect("a low inheritable descriptor");
+    let max = super::native::open_max();
+    let high = rustix::io::fcntl_dupfd_cloexec(&null, max.min(901) - 1).expect("a high descriptor");
+    rustix::io::fcntl_setfd(&high, FdFlags::empty()).expect("make it inheritable");
+    super::native::mark_each_close_on_exec(max);
+    for (which, fd) in [("low", &low), ("high", &high)] {
+        let flags = rustix::io::fcntl_getfd(fd).expect("it is still open");
+        assert!(flags.contains(FdFlags::CLOEXEC), "the {which} one is kept");
+    }
+}
+
+/// Where `close_range` can't mark the descriptors, on macOS and on Linux
+/// before 5.11, marking each one leaves none for the program and closes none
+/// (#1889).
+#[test]
+fn marking_each_descriptor_reaches_low_and_high_ones() {
+    run_alone("pane::pty_host::inherit_tests::each_descriptor_marked", ":");
+}
+
 /// The signals spyc's PTY start puts back at their defaults.
 #[cfg(target_os = "linux")]
 const RESET: [i32; 6] = [
@@ -155,10 +183,8 @@ fn signals_spyc_ignored() {
     let argv = ["cat".to_string()];
     let (master, _reader, input, child) =
         spawn_native(&spec(), &argv, &[]).expect("start cat on a PTY");
-    // The start can return before `cat` runs: the descriptor sweep in its
-    // `pre_exec` closes the pipe std waits on for the `exec`. The six signals
-    // are reset before that sweep, so they are at their defaults by the time
-    // the start returns. This test depends on that order.
+    // The start returns once `cat`'s `exec` has succeeded, after the six
+    // signals were reset.
     let pid = child.process_id().expect("cat's pid").to_string();
     let seen = ignored(&pid);
     // `SIGCHLD` is ignored here: the kernel reaps `cat` once it ends.

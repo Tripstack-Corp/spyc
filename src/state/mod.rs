@@ -21,6 +21,7 @@ pub mod ignore;
 pub mod inventory;
 pub mod learned;
 pub mod marks;
+pub mod name_hold;
 pub mod pager_positions;
 pub mod picks;
 pub mod private;

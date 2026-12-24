@@ -181,7 +181,7 @@ fn a_spyc_never_starts_with_a_running_sessions_name() {
                 ["CLOVE_TARRAGON", "GENERAL_WORK", "ANISE", "GINGER_MACE"].map(String::from),
             );
         });
-        let name = crate::app::bootstrap::launch_name(&dir);
+        let name = crate::app::bootstrap::launch_name(&dir).name().to_string();
         crate::state::session_names::FORCED.with(|f| f.borrow_mut().clear());
         name
     });
@@ -236,7 +236,9 @@ fn a_launch_reads_a_sessions_lock_and_draws_a_dead_ones_name_again() {
             f.borrow_mut()
                 .extend(names.iter().map(|n| (*n).to_string()));
         });
-        let name = crate::app::bootstrap::launch_name(&sessions);
+        let name = crate::app::bootstrap::launch_name(&sessions)
+            .name()
+            .to_string();
         crate::state::session_names::FORCED.with(|f| f.borrow_mut().clear());
         name
     };

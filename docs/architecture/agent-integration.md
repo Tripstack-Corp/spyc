@@ -252,7 +252,10 @@ most once a second while output streams, and never while the tab is idle. It
 lists the group's members (`proc_group`: `libproc` on macOS, `/proc` on Linux)
 and matches each one's argv[0], kernel name, or interpreted script against the
 agents' binaries; the earliest-started match wins, and printed text plays no
-part. `TabInfo::running` records what it found and `TabInfo::agent()` follows
+part. A process mid-`exec` has its name and an empty argv, so a look that finds
+one that may be the agent decides nothing and arms the next (#1733); after
+`UNREAD_LOOKS` in a row the names decide, so an argv that never reads doesn't
+keep an idle spyc looking. `TabInfo::running` records what it found and `TabInfo::agent()` follows
 it, so the dot, reports, `^a v` and `^a F` follow the live agent. When the
 agent exits, everything the tab learned about it (reports, scrape, session ids,
 codex home) is dropped. `^Z` leaves it `backgrounded`, the tab reading as its

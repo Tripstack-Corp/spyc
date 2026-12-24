@@ -358,7 +358,7 @@ fn end_as_owner(
     unanswered: &mut bool,
 ) -> anyhow::Result<bool> {
     let (socket, process) = (ending.socket, ending.process);
-    match super::place::connect_owner(place, socket, ending.left(), token) {
+    match super::place::connect_owner(&place.tokens, socket, ending.left(), token) {
         Ok((client, _)) => {
             if end_through(client, ending)? {
                 return Ok(true);

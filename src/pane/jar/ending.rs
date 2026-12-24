@@ -28,19 +28,33 @@ enum Said {
     Met(spyc_jar::client::UnknownKind),
 }
 
+/// Why a start is refused beside a jar at `socket` that says its program runs.
+pub(super) fn still_runs(socket: &Path) -> anyhow::Error {
+    anyhow::anyhow!(
+        "this tab's jar still runs at {}; its program wasn't started twice",
+        socket.display()
+    )
+}
+
+/// Whether a jar is there at `socket` and says, within `wait`, that its
+/// program runs.
+pub(super) fn says_it_runs(socket: &Path, wait: Duration) -> bool {
+    socket_state(socket) == SocketState::Live
+        && matches!(described_exit(socket, wait), Some(Ok(false)))
+}
+
 /// Clear the way for a tab's start at `socket`: its last jar gone, its
-/// socket and token removed when its lock is free; refused, saying what was
-/// seen, while the jar is there.
+/// socket and token removed when its lock is free. Refused, saying what was
+/// seen, while the jar is there, and once it isn't, as `earlier` refuses for
+/// the program the tab had: nothing is removed before either.
 pub(super) fn clear_for_start(
     place: &Place,
     socket: &Path,
     watch: Option<&Watch>,
+    earlier: impl FnOnce() -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
     match ended_on_evidence(socket, watch) {
-        (SocketState::Live, Said::Runs) => anyhow::bail!(
-            "this tab's jar still runs at {}; its program wasn't started twice",
-            socket.display()
-        ),
+        (SocketState::Live, Said::Runs) => return Err(still_runs(socket)),
         (SocketState::Live, Said::Met(met)) => anyhow::bail!(
             "this tab's last jar at {} sent a message this spyc doesn't know (kind {}); its program wasn't started twice",
             socket.display(),
@@ -56,10 +70,11 @@ pub(super) fn clear_for_start(
             socket.display()
         ),
         (SocketState::Stale, _) => {
+            earlier()?;
             std::fs::remove_file(socket).with_context(|| format!("remove {}", socket.display()))?;
             super::tokens::forget(place, socket);
         }
-        (SocketState::Missing, _) => {}
+        (SocketState::Missing, _) => earlier()?,
     }
     Ok(())
 }

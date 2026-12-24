@@ -193,6 +193,25 @@ fn a_gone_pids_file_that_is_not_a_listening_socket_is_removed() {
     });
 }
 
+/// #2273: the start-up sweep leaves the word that a live spyc restarts, which
+/// `spyc attach` waits by, and takes a gone one's.
+#[test]
+fn the_start_up_sweep_keeps_a_live_spycs_word_that_it_restarts() {
+    use super::super::behind::{mark_in, restarting};
+    let state = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(state.path(), || {
+        let dir = state_dir().unwrap();
+        let other = Other::new();
+        let gone = 999_999_951;
+        mark_in(&dir, other.pid());
+        mark_in(&dir, gone);
+        assert!(restarting(other.pid()) && restarting(gone), "premise");
+        assert_eq!(sweep_orphan_root_markers(&dir, std::process::id()), 1);
+        assert!(restarting(other.pid()), "a live spyc's word was taken");
+        assert!(!restarting(gone), "a gone spyc's word was left");
+    });
+}
+
 /// Discovery and the start-up sweep keep the same sockets, under a live pid, a
 /// gone one, 0 and the largest `u32`.
 #[test]

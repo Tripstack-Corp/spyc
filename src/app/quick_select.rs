@@ -14,17 +14,27 @@ impl App {
     /// `^a u` — enter Quick Select. Snapshot the visible pane,
     /// scan for matches across the built-in + user patterns,
     /// assign labels, and install the picker as a key-intercepting
-    /// overlay. Bails with a flash if there's nothing pickable.
+    /// overlay. Bails with a flash if there's nothing pickable, or if the
+    /// live pane isn't drawn: a picker with unseen labels would take the next
+    /// keys, and one could copy or open something.
     pub fn open_quick_select(&mut self) {
         use crate::pane::quick_select::{QuickSelect, assign_labels, build_patterns, scan};
+        if self.view.project().scroll_pager.is_some() {
+            self.state.flash_error(
+                "quick select labels the live pane: press Esc to leave the scrollback first",
+            );
+            return;
+        }
+        if self.runtime.project().pane_tabs.is_some() && self.in_view_tab().is_none() {
+            self.state.flash_error("quick select: the pane isn't shown");
+            return;
+        }
         let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut() else {
             self.state.flash_error("quick select: pane is closed");
             return;
         };
         // Always scan the *visible* viewport — labels must land on
-        // text the user can see. Scroll mode falls out of this for
-        // free since `visible_lines()` honours the user's current
-        // scroll position.
+        // text the user can see.
         let mut lines = tabs.active().visible_lines();
         let agent = tabs.active_info().agent();
         if matches!(

@@ -215,7 +215,7 @@ pub fn give_back_all(failed: anyhow::Error, taken: Vec<Taken>) -> anyhow::Error 
 /// What the token file of the jar at `socket` held, and its owner record,
 /// each byte for byte: what a start found there before it saved its own, for
 /// [`put_back`].
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub(super) struct Found {
     token: Vec<u8>,
     owner: Option<Vec<u8>>,
@@ -260,6 +260,31 @@ pub(super) fn put_back(place: &Place, socket: &Path, found: Option<&Found>) -> a
     crate::state::private::write(&path, token)
         .with_context(|| format!("write {}", path.display()))?;
     crate::handover_fault::wrote(crate::handover_fault::Wrote::Token);
+    Ok(())
+}
+
+/// Undo a start's save of `own` for the jar at `socket`, its jar not up: put
+/// back what [`found`] read before it. A save that failed halfway may have
+/// changed the owner record alone. Another start's token kept there since, or
+/// one forgotten since, is left as it is.
+#[track_caller]
+pub(super) fn give_back_start(
+    place: &Place,
+    socket: &Path,
+    own: &[u8],
+    before: Option<&Found>,
+) -> anyhow::Result<()> {
+    let now = found(place, socket);
+    let ours_to_undo = match &now {
+        Some(now) => {
+            Some(now) != before
+                && (now.token == own || before.is_some_and(|before| before.token == now.token))
+        }
+        None => before.is_none(),
+    };
+    if ours_to_undo {
+        put_back(place, socket, before)?;
+    }
     Ok(())
 }
 

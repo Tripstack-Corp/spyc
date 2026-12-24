@@ -729,7 +729,7 @@ impl App {
         for note in crate::pane::jar::take_token_notes() {
             self.state.flash_info(note);
         }
-        self.runtime.autosave_due.start_landed = true;
+        self.runtime.autosave.start_landed = true;
         true
     }
 

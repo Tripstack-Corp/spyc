@@ -2375,8 +2375,8 @@ fn spyc_shutdown_ends_a_detached_session_and_its_tabs() {
     assert!(!said.contains("[y/N]"), "`-y` asked: {said}");
     eventually("the session's spyc ends", || !alive(jar_spyc));
     eventually("its tab's program ends", || !alive(agent));
-    // Its jar keeps the exit a while for an owner, and runs nothing.
-    eventually("its jar holds only the exit", || {
+    // Its jar ends once its exit is collected, and runs nothing until then.
+    eventually("its jar has gone, or holds only the exit", || {
         described(&socket, "pid").is_none() || described(&socket, "exit").is_some()
     });
     let (ok, said) = shutdown(&["-y"], "");

@@ -14,11 +14,13 @@ mod label;
 mod program_status;
 mod report;
 mod resume;
+mod running;
 pub use given::AsGiven;
 pub use label::TabLabel;
 pub use program_status::ProgramRecords;
 pub use report::{Away, ReportedStatus, RetiredReason};
 pub use resume::{PendingResumeSend, resume_still_unsubmitted};
+pub use running::RunningAgent;
 
 /// Activity state of a tab's process, shown as a coloured dot per **agent** tab
 /// in the divider (`App::settle_agent_activity`).
@@ -81,21 +83,6 @@ impl AgentActivity {
         .into_iter()
         .find(|state| state.name() == name)
     }
-}
-
-/// An agent a shell tab is running, as `shell_agents` detected it in the
-/// pty's foreground process group.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RunningAgent {
-    pub kind: crate::state::sessions::AgentKind,
-    pub pid: u32,
-    pub started_epoch_secs: u64,
-    /// Out of the foreground without exiting: stopped with `^Z`, or sent to
-    /// the background. The tab reads as its shell until the agent is back.
-    pub backgrounded: bool,
-    /// A codex started without `--no-daemon`, so it may run on codex's shared
-    /// daemon, whose hooks can't name this tab: its dot follows output.
-    pub on_shared_daemon: bool,
 }
 
 /// The environment a tab's program starts with beside spyc's own (#1848).
@@ -311,6 +298,8 @@ pub struct TabInfo {
     pub fg_check_due: Option<std::time::Instant>,
     /// When it last looked, which spaces checks out while output streams.
     pub fg_checked_at: Option<std::time::Instant>,
+    /// How many looks in a row found a program whose argv read empty.
+    pub fg_unread: u8,
     /// Whether that look found a job in front of the shell, or a program
     /// report landed with one in front: once the shell is back, what the job
     /// reported has ended, as at a new prompt.
@@ -485,6 +474,7 @@ impl TabInfo {
             agent_hint: None,
             fg_check_due: None,
             fg_checked_at: None,
+            fg_unread: 0,
             fg_job: false,
             when_started: Vec::new(),
         }

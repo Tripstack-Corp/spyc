@@ -528,17 +528,17 @@ fn try_once(spec: &Spec, socket: &Path, size: (u16, u16), known: &mut Option<Jar
     let Some(token) = tokens::load(place, socket) else {
         return Try::NoToken;
     };
-    let (mut client, welcome) = match super::place::connect_owner(place, socket, ADOPT_WAIT, &token)
-    {
-        Ok(answered) => answered,
-        Err(e) => {
-            return match e.downcast_ref::<Refusal>() {
-                Some(r) if r.reason == reason::OWNER_PRESENT => Try::Owned,
-                Some(r) => Try::Refused(r.why.clone()),
-                None => silent_or_met(&e),
-            };
-        }
-    };
+    let (mut client, welcome) =
+        match super::place::connect_owner(&place.tokens, socket, ADOPT_WAIT, &token) {
+            Ok(answered) => answered,
+            Err(e) => {
+                return match e.downcast_ref::<Refusal>() {
+                    Some(r) if r.reason == reason::OWNER_PRESENT => Try::Owned,
+                    Some(r) => Try::Refused(r.why.clone()),
+                    None => silent_or_met(&e),
+                };
+            }
+        };
     // Its owner now, this spyc marks the jar as a start does, in place of a
     // mark a starter that crashed left, until its own save lists the jar
     // (#1793). A take that fails lets the jar go, and the mark with it.

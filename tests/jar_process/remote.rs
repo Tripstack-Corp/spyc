@@ -294,7 +294,7 @@ fn a_lookup_with_no_owner_hears_the_job_in_front_now() {
 /// by their pids, however the test ends; each leads a process group of its
 /// own. The jar's lifeline (`test_jars::tie`) ends one this test never
 /// learned of.
-struct EndByPid(Vec<u32>);
+pub struct EndByPid(pub Vec<u32>);
 
 impl Drop for EndByPid {
     fn drop(&mut self) {
@@ -316,7 +316,7 @@ impl Drop for EndByPid {
 /// printed and what it wrote to its standard error, each read to its end.
 /// A start whose jar kept either open would hold an ssh session open; here
 /// the hang guard reports it.
-fn detached_start(socket: &Path, argv: &[&str]) -> (bool, String, String) {
+pub fn detached_start(socket: &Path, argv: &[&str]) -> (bool, String, String) {
     let start_at = socket.with_extension("start");
     std::fs::write(&start_at, start(socket, None, argv).encode()).expect("write the start");
     let binary = env!("CARGO_BIN_EXE_spyc-jar");

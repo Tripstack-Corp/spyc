@@ -395,6 +395,20 @@ pub fn leaves_a_job_on_its_terminal() -> String {
     )
 }
 
+/// Starts a job in its own process group and ends with 0 once `dir/go`
+/// exists, the job left running until `dir` goes. The job has no terminal
+/// and notes its pid in `dir/job`; it adds `ready` to `dir/said` once it
+/// listens, then `hup` for each hangup it takes and `usr1` for each
+/// `SIGUSR1`. The program itself ignores the hangup.
+pub fn leaves_a_job_in_its_group(dir: &Path) -> String {
+    let d = dir.display();
+    format!(
+        "(trap 'echo hup >> {d}/said || exit 1' HUP; trap 'echo usr1 >> {d}/said || exit 1' USR1; echo ready >> {d}/said || exit 1; {gone}) </dev/null >/dev/null 2>&1 & echo $! > {d}/job || exit 1; trap '' HUP; {wait}",
+        gone = until_gone(dir),
+        wait = held_until(&dir.join("go")),
+    )
+}
+
 /// A pane's command that starts a job in a process group of its own, in its
 /// session, which ignores the hangup and runs while `hold` exists, up to the
 /// cap; writes what it sees as `$name` to `out`, renamed into place; and
@@ -674,16 +688,6 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
             calls_itself("\u{202e}kill -9 -1", &file, dir),
             Dir,
         ),
-        p(
-            "leaves_a_job_on_its_terminal",
-            leaves_a_job_on_its_terminal(),
-            Term,
-        ),
-        p(
-            "writes_a_variable_leaving_a_job",
-            writes_a_variable_leaving_a_job("SPYC_CATALOG_SEEN", &file, dir),
-            Dir,
-        ),
         p("marks_then_waits_for", marks_then_waits_for(&go), Term),
         p("ticks_until_told", ticks_until_told(), Term),
         p("answers_pokes_at", answers_pokes_at(dir, &file), Term),
@@ -704,6 +708,7 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
     all.push(p("held_until", held_until(&go), Dir));
     all.extend(asked_to_end(dir));
     all.extend(letting_go(dir));
+    all.extend(leaving_a_job(dir));
     all.extend(jars(dir));
     all.push(p(
         "spyc_refusing_all_but_restore",
@@ -740,6 +745,29 @@ fn letting_go(dir: &Path) -> Vec<Program> {
             "drops_a_terminal_that_stays_open",
             open,
             Ends::WithItsDirectory,
+        ),
+    ]
+}
+
+/// The [`catalog`]'s programs that end and leave a job running, their
+/// paths under `dir` as the catalogue's.
+fn leaving_a_job(dir: &Path) -> Vec<Program> {
+    use Ends::{WithItsDirectory as Dir, WithItsTerminal as Term};
+    vec![
+        p(
+            "leaves_a_job_on_its_terminal",
+            leaves_a_job_on_its_terminal(),
+            Term,
+        ),
+        p(
+            "leaves_a_job_in_its_group",
+            leaves_a_job_in_its_group(dir),
+            Dir,
+        ),
+        p(
+            "writes_a_variable_leaving_a_job",
+            writes_a_variable_leaving_a_job("SPYC_CATALOG_SEEN", &dir.join("file"), dir),
+            Dir,
         ),
     ]
 }

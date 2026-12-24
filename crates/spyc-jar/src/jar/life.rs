@@ -13,6 +13,7 @@ use rustix::process::{Pid, WaitOptions};
 
 use super::{PTY_READ, Shared, Who, Woke, readable, wait_for};
 use crate::proto::JarSignal;
+use crate::record::Ended;
 use crate::state::{Event, State};
 
 /// How long a program has to end on `SIGHUP` before it gets `SIGKILL`.
@@ -142,6 +143,13 @@ pub(super) fn pump_pty(shared: &Shared, mut reader: File) {
 /// While it waits it holds nothing an upgrade carries, so it counts as
 /// parked; an exit that comes while an upgrade runs is left unreaped, for
 /// the new image, which keeps the pid and its children across the `exec`.
+///
+/// How the program ended is read without reaping it. Its exit is kept and
+/// it is reaped under one hold of the state's lock, so a sender that holds
+/// the lock and finds no exit has the program's own pid, the program running
+/// or a zombie (issue #2083). Only an end is one: asked for an end alone,
+/// macOS's `waitid` answers for a stopped program too, which may go on, or be
+/// killed, and is waited for still.
 pub(super) fn wait_child(shared: &Shared) {
     // A program held for its first owner has no pid yet: its start wakes
     // this.
@@ -155,43 +163,48 @@ pub(super) fn wait_child(shared: &Shared) {
         .ok()
         .and_then(Pid::from_raw);
     let raw = pid.map_or(0, |p| p.as_raw_nonzero().get());
-    let (exit, how, kind) = loop {
-        shared.parked().insert(Who::Waiter);
-        shared.wake_parked();
-        if let Some(pid) = pid {
-            // Returns at the exit, leaving it to be reaped, and never at a
-            // stop. An error is the reaping's below to tell.
-            let _ = crate::child_end::wait(pid);
+    shared.parked().insert(Who::Waiter);
+    shared.wake_parked();
+    reap_first_if_asked(pid);
+    // Returns at the exit, leaving it to be reaped, and never at a stop.
+    let seen = pid
+        .map_or(Err(rustix::io::Errno::CHILD), crate::child_end::wait)
+        .map(|status| Ended::from(&status));
+    {
+        let mut parked = shared.parked();
+        while shared.upgrading() {
+            parked = shared
+                .park_cv
+                .wait(parked)
+                .unwrap_or_else(PoisonError::into_inner);
         }
-        {
-            let mut parked = shared.parked();
-            while shared.upgrading() {
-                parked = shared
-                    .park_cv
-                    .wait(parked)
-                    .unwrap_or_else(PoisonError::into_inner);
-            }
-            parked.remove(&Who::Waiter);
+        parked.remove(&Who::Waiter);
+    }
+    let (exit, how, kind) = match seen {
+        Ok(ended) => {
+            let line = crate::record::program_ended(raw, ended);
+            (kept(ended), line, crate::record::Kind::ProgramEnd)
         }
-        reap_first_if_asked(pid);
-        match rustix::process::waitpid(pid, WaitOptions::NOHANG) {
-            Ok(None) => {}
-            Ok(Some((_, status))) => {
-                let how = crate::record::program_ended(raw, status);
-                break (ended(status), how, crate::record::Kind::ProgramEnd);
-            }
-            // How the program ended is unknown, and the exit kept for it
-            // made up: the jar failed to learn it.
-            Err(e) => {
-                let line = format!("its program, pid {raw}, couldn't be reaped: {e}");
-                break ((-1, false), line, crate::record::Kind::Failure);
-            }
+        // How the program ended is unknown, and the exit kept for it
+        // made up: the jar failed to learn it.
+        Err(e) => {
+            let line = format!("its program, pid {raw}, couldn't be reaped: {e}");
+            ((-1, false), line, crate::record::Kind::Failure)
         }
     };
     // Before the exit is kept, so whoever sees the exit finds the line.
     crate::record::note(&shared.cfg.socket, kind, &how);
+    // The record written, the exit not yet kept.
+    crate::pause::at("program-noted");
     let mut st = shared.lock();
     st.exit = Some(exit);
+    // SPYC-TRAP(jar-pid-held-until-exit-kept): reaped here, under the lock
+    // the exit is kept under, never before: a reaped pid is anyone's, and a
+    // signal goes to it while no exit is kept.
+    if pid.is_some() {
+        // At once: `waitid` has seen it end.
+        let _ = rustix::process::waitpid(pid, WaitOptions::NOHANG);
+    }
     shared.waiter_done.store(true, Ordering::SeqCst);
     shared.wake_held(&st);
     drop(st);
@@ -214,13 +227,13 @@ const fn reap_first_if_asked(_: Option<Pid>) {}
 
 /// How the program ended, as the jar keeps it: its code, or the signal
 /// that ended it.
-fn ended(status: rustix::process::WaitStatus) -> (i32, bool) {
-    match (status.exit_status(), status.terminating_signal()) {
-        (Some(code), _) => (code, false),
+const fn kept(ended: Ended) -> (i32, bool) {
+    match ended {
+        Ended::Code(code) => (code, false),
         // As the frozen `exited` fixture has it: the code is the signal's
         // number.
-        (None, Some(signal)) => (signal, true),
-        _ => (-1, false),
+        Ended::Signal { number, .. } => (number, true),
+        Ended::Other(_) => (-1, false),
     }
 }
 
@@ -405,6 +418,8 @@ fn lingered(shared: &Shared, st: &State) -> bool {
 /// End the program as closing its terminal would: `SIGHUP` to its process
 /// group, then `SIGKILL` if it hasn't gone within two seconds. The reaper ends
 /// the jar once the exit is recorded, no owner being there to collect it.
+/// Each signal goes under the state's lock, and only while no exit is kept,
+/// so the pid is still the program's (issue #2083).
 pub(super) fn end_program(shared: &Shared) {
     use rustix::process::Signal;
     let Some(pid) = i32::try_from(shared.child_pid())
@@ -413,16 +428,25 @@ pub(super) fn end_program(shared: &Shared) {
     else {
         return;
     };
-    signal_group(pid, Some(pid), Signal::HUP);
+    // Nothing sent, and nothing looked at under the lock.
+    crate::pause::at("end-begins");
+    let st = shared.lock();
+    if st.exit.is_none() {
+        signal_group(&st, pid, Some(pid), Signal::HUP);
+    }
+    drop(st);
     let until = Instant::now() + END_GRACE;
     while shared.lock().exit.is_none() && Instant::now() < until {
         thread::sleep(END_POLL);
     }
-    if shared.lock().exit.is_none() {
-        signal_group(pid, Some(pid), Signal::KILL);
+    // Looked at the exit, the kill not yet sent.
+    crate::pause::at("end-kills");
+    let mut st = shared.lock();
+    if st.exit.is_none() {
+        signal_group(&st, pid, Some(pid), Signal::KILL);
     }
     // No owner will come for the exit: don't linger for one.
-    shared.lock().exit_acked = true;
+    st.exit_acked = true;
 }
 
 /// What became of a signal an owner sent ([`deliver_for`]).
@@ -461,14 +485,14 @@ pub(super) fn deliver_for(shared: &Shared, id: u64, signal: i32) -> Sent {
         Some(groups) if st.exit.is_some() => match JarSignal::from_wire(signal).map(as_signal) {
             Some(sig) if !groups.is_empty() => {
                 for group in &groups {
-                    signal_group(*group, None, sig);
+                    signal_group(&st, *group, None, sig);
                 }
                 Sent::Yes
             }
             _ => Sent::NoneLeft,
         },
         _ => {
-            deliver(shared, signal);
+            deliver(shared, &st, signal);
             Sent::Yes
         }
     };
@@ -566,7 +590,7 @@ const fn as_signal(which: JarSignal) -> rustix::process::Signal {
 /// both, so a job that ignores its shell's hangup doesn't outlive it. The
 /// foreground group is read from the PTY, which only this jar holds, so it
 /// is always one of the program's session, never a stranger's.
-fn deliver(shared: &Shared, signal: i32) {
+fn deliver(shared: &Shared, held: &MutexGuard<'_, State>, signal: i32) {
     let Some(which) = JarSignal::from_wire(signal) else {
         return;
     };
@@ -583,17 +607,24 @@ fn deliver(shared: &Shared, signal: i32) {
         _ => [program, None],
     };
     for group in groups.into_iter().flatten() {
-        signal_group(group, program, sig);
+        signal_group(held, group, program, sig);
     }
 }
 
 /// Send `sig` to process group `group`, every signal of the jar's to its
 /// program's groups. The program's own group (`program`) is no group until
 /// `pty-child` makes the program lead one as it starts (issue #1343): until
-/// then it goes to the program's pid, the jar's own unreaped child.
+/// then it goes to the program's pid, the jar's own unreaped child. `_held`
+/// is the state's lock, under which the program's group and pid are its own
+/// while no exit is kept: SPYC-TRAP `jar-pid-held-until-exit-kept`.
 // SPYC-TRAP(jar-signal-before-group): a signal for the program's group sent
 // in its first instant goes to its pid, or it is lost.
-fn signal_group(group: Pid, program: Option<Pid>, sig: rustix::process::Signal) {
+fn signal_group(
+    _held: &MutexGuard<'_, State>,
+    group: Pid,
+    program: Option<Pid>,
+    sig: rustix::process::Signal,
+) {
     let sent = rustix::process::kill_process_group(group, sig);
     if sent == Err(rustix::io::Errno::SRCH) && Some(group) == program {
         let _ = rustix::process::kill_process(group, sig);
