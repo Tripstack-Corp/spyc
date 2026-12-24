@@ -10,7 +10,9 @@ discovers spyc in every project — no `--mcp-config` flag needed:
 
 - **Claude Code**: its user-scope MCP servers, through
   `claude mcp add-json -s user` (or your organization's `managed-mcp.json`).
-- **codex**: `[mcp_servers.spyc]` in `$CODEX_HOME/config.toml`.
+- **codex**: `[mcp_servers.spyc]` in `$CODEX_HOME/config.toml`. After an
+  update of spyc from 3.0.0, restart a codex that was running, so that it
+  keeps spyc's tools when its tab moves to another spyc.
 - **agy**: `~/.gemini/config/mcp_config.json`.
 
 An agent always reaches the spyc that launched it, and so does one you start
