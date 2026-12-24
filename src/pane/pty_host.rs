@@ -360,6 +360,19 @@ impl PtyHost {
         self.adoption.take()
     }
 
+    /// Whether the snapshot its jar was taken back with says the program asked
+    /// for pastes to be marked. It restores the whole screen, so off the loop.
+    pub fn snapshot_marks_pastes(&self) -> bool {
+        use super::engine::{Engine as _, TerminalScreen as _};
+        (self.adoption.as_ref())
+            .and_then(|a| a.snapshot.as_ref())
+            .is_some_and(|s| {
+                super::jar::snapshots::engine_from(s, (s.rows, s.cols))
+                    .screen()
+                    .bracketed_paste()
+            })
+    }
+
     /// The host of a running program, its reader thread started.
     fn running(
         (master, reader, input, child): Spawned,
