@@ -623,3 +623,40 @@ fn a_session_whose_asking_stopped_keeps_its_jars_for_a_later_restore() {
         assert!(record(1).jar_sockets().any(|s| s == jar), "its record");
     });
 }
+
+/// #2540: with as many sessions saved as spyc keeps, the one restored in part
+/// saved longest ago, the copy's save doesn't remove it: it alone names the
+/// project the restore left.
+#[test]
+fn a_part_restore_keeps_the_oldest_session_it_left_a_project_in() {
+    in_a_home(|dir| {
+        let tab = || vec![elsewhere::plain_tab("cat", crate_root())];
+        let path = elsewhere::save_here(1, "LEFT_FOR_LATER", crate_root(), tab());
+        add_a_project_away(&path, &dir.join("away"));
+        for id in (100..).take(crate::state::sessions::MAX_SESSIONS - 1) {
+            elsewhere::save_here(id, "ANOTHER", crate_root(), tab());
+        }
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .expect("open the session")
+            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_hours(1))
+            .expect("date it");
+        let mut app = App::test_app(dir.to_path_buf());
+        app.state.session_id = Some(COPY);
+        let _ = app.restore_session(&record(1));
+        assert!(copy_saved(), "premise: the copy is saved");
+        let saved = crate::state::sessions::load_manifests();
+        let left = saved.iter().find(|m| m.id == 1);
+        assert_eq!(
+            left.map(|m| m.projects.len()),
+            Some(2),
+            "the session restored from went, with the project left in it"
+        );
+        assert_eq!(
+            saved.len(),
+            crate::state::sessions::MAX_SESSIONS,
+            "the oldest of the others made room"
+        );
+    });
+}
