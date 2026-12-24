@@ -500,6 +500,20 @@ mod tests {
         );
     }
 
+    /// No mount is of an archive being read again after a write, and a path in it
+    /// is no directory on disk still: a program is started in the one it is in.
+    #[test]
+    fn a_program_starts_beside_an_archive_being_read_again() {
+        let mut mounts = Mounts::default();
+        mounts.insert(mount_at("/src/pkg.zip", &["d/a.txt"]), &[]);
+        let archive = Path::new("/src/pkg.zip");
+        let folder = archive.join("d");
+        assert!(mounts.take_to_read_again(archive).is_some());
+        assert_eq!(mounts.real_dir(&folder), Path::new("/src"));
+        mounts.end_reading_again(archive);
+        assert_eq!(mounts.real_dir(&folder), folder, "it is no archive's now");
+    }
+
     /// A staging tree handed over when its mount was dropped mid-session is still
     /// owed a removal, so teardown has to hand it back.
     #[test]

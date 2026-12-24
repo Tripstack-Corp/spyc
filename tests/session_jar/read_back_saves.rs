@@ -419,3 +419,58 @@ fn both_saves_of_a_member_are_kept_when_spyc_ends_during_the_read() {
     };
     assert_eq!(std::fs::read_to_string(earlier).unwrap(), LATE);
 }
+
+/// The text of `member` in the zip at `archive`.
+fn in_zip(archive: &Path, member: &str) -> Option<String> {
+    use std::io::Read as _;
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(archive).ok()?).ok()?;
+    let mut text = String::new();
+    zip.by_name(member).ok()?.read_to_string(&mut text).ok()?;
+    Some(text)
+}
+
+/// By keys: `b.txt` is read, renamed and that written, then another `b.txt` put
+/// in and written. The renamed member keeps its own text (#2591).
+#[test]
+fn a_file_put_in_under_a_renamed_members_old_name_leaves_that_member_alone() {
+    let dirs = Dirs::new();
+    put(&dirs, ZIP, &["a.txt", "b.txt"]);
+    let zip = dirs.project.join(ZIP);
+    std::fs::write(dirs.project.join("b.txt"), "a new b\n").unwrap();
+    let mut spyc = Attached::start_program(&dirs, Path::new(SPYC), &[], &[]);
+    spyc.wait_drawn(&dirs.mark());
+    eventually("on the file outside", || dirs.context_shows("b.txt"));
+    spyc.type_keys(b"yyj");
+    eventually("on the archive", || dirs.context_shows(ZIP));
+    spyc.type_keys(b"\r");
+    eventually("the archive is entered", || dirs.context_shows("a.txt"));
+    spyc.type_keys(b"j\r");
+    spyc.wait_for("b.txt is shown", "as archived");
+    assert!(
+        extracted(&dirs, "b.txt").is_some(),
+        "premise: b.txt was read"
+    );
+    spyc.type_keys(b"qMold.txt\r");
+    eventually("the rename is pending", || {
+        listed(&dirs).contains("old.txt")
+    });
+    spyc.type_keys(b":archive write\r");
+    eventually("the rename is written", || {
+        in_zip(&zip, "old.txt").is_some()
+    });
+    // Refused until the archive is read again, and once the file is there.
+    eventually("the file is put in", || {
+        spyc.type_keys(b"p");
+        listed(&dirs).contains("b.txt")
+    });
+    eventually("its bytes are there", || {
+        copies_of_b(&archives(&dirs), "a new b\n") > 0
+    });
+    spyc.type_keys(b":archive write\r");
+    eventually("the file is written", || {
+        in_zip(&zip, "b.txt").as_deref() == Some("a new b\n")
+    });
+    assert_eq!(in_zip(&zip, "old.txt").as_deref(), Some("as archived\n"));
+    spyc.type_keys(b":q\r");
+    assert!(spyc.exit().success(), "{:?}", spyc.text());
+}

@@ -8,12 +8,12 @@ use super::*;
 use crate::app::archive_ops::MaterializeThen;
 use crate::app::file_ops::PagerDest;
 
-const SAVED: &str = "saved by an agent\n";
+pub(super) const SAVED: &str = "saved by an agent\n";
 const AGAIN: &str = "and saved again\n";
 
 /// Save `text` at `at` as an agent does: over the file, or as another file
 /// moved over it.
-fn save(at: &Path, text: &str, by_rename: bool) {
+pub(super) fn save(at: &Path, text: &str, by_rename: bool) {
     std::fs::create_dir_all(at.parent().unwrap()).unwrap();
     if by_rename {
         let new = at.with_file_name("being-saved.tmp");
@@ -53,7 +53,7 @@ fn after_a_write(
     });
 }
 
-fn write_back(app: &mut App) {
+pub(super) fn write_back(app: &mut App) {
     let write = app.cmd_archive("write");
     assert!(
         !write.is_empty(),
@@ -63,14 +63,14 @@ fn write_back(app: &mut App) {
     settle(app, write);
 }
 
-fn badge(app: &App, archive: &Path) -> String {
+pub(super) fn badge(app: &App, archive: &Path) -> String {
     let mount = app.state.mounts.get(archive).expect("mounted");
     mount.journal.counts().badge()
 }
 
 /// Check for changes as each wake of the loop does. A watch may name a save a
 /// moment after it.
-fn noticed(app: &mut App, archive: &Path, how: &str) {
+pub(super) fn noticed(app: &mut App, archive: &Path, how: &str) {
     let mut patience = crate::patience::Patience::new("the wait for a save to be noticed");
     while !app.settle_archive_edits() {
         assert!(
@@ -83,7 +83,7 @@ fn noticed(app: &mut App, archive: &Path, how: &str) {
 }
 
 /// What a reader of `member` gets.
-fn text(app: &App, archive: &Path, member: &str) -> String {
+pub(super) fn text(app: &App, archive: &Path, member: &str) -> String {
     let mount = app.state.mounts.get(archive).expect("mounted");
     let at = mount.bytes_at(&archive.join(member)).expect("a member");
     std::fs::read_to_string(&at).unwrap_or_else(|e| format!("{}: {e}", at.display()))
@@ -165,6 +165,168 @@ fn a_member_renamed_by_a_write_is_pending_when_it_is_saved_at_its_old_path() {
             assert_eq!(badge(app, archive), "", "{how}: the discard is undone");
         });
     });
+}
+
+/// Renamed again by a second write: a program that knows its first path still
+/// saves the same member.
+#[test]
+fn a_member_renamed_by_two_writes_is_pending_when_it_is_saved_at_its_first_path() {
+    let to_z: fn(&mut App, &Path) = |app, archive| {
+        let mount = app.state.mounts.get_mut(archive).unwrap();
+        mount.journal.rename("b.txt", "z.txt");
+    };
+    each_way(|name, watched, how| {
+        after_a_write(name, watched, to_z, |app, archive, b| {
+            let mount = app.state.mounts.get_mut(archive).unwrap();
+            mount.journal.rename("z.txt", "y.txt");
+            write_back(app);
+            save(b, SAVED, false);
+            noticed(app, archive, how);
+            assert_eq!(badge(app, archive), "~1", "{how}");
+            assert_eq!(text(app, archive, "y.txt"), SAVED, "{how}");
+        });
+    });
+}
+
+/// Saved at the path a write before took from it, once the next write has
+/// planned what it takes.
+#[test]
+fn a_member_saved_at_its_old_path_while_a_later_write_runs_is_pending() {
+    let rename: fn(&mut App, &Path) = |app, archive| {
+        let mount = app.state.mounts.get_mut(archive).unwrap();
+        mount.journal.rename("b.txt", "z.txt");
+    };
+    each_way(|name, watched, how| {
+        after_a_write(name, watched, rename, |app, archive, b| {
+            let c = opened(app, archive, "c.txt");
+            save(&c, "changed too\n", false);
+            noticed(app, archive, how);
+            let write = app.cmd_archive("write");
+            save(b, SAVED, false);
+            settle(app, write);
+            assert_eq!(badge(app, archive), "~1", "{how}: {:?}", app.flash_text());
+            assert_eq!(text(app, archive, "z.txt"), SAVED, "{how}");
+        });
+    });
+}
+
+/// A file copied over a member that was never extracted is the first copy of it
+/// there is, and an agent can know that one's path too.
+#[test]
+fn a_member_copied_over_is_pending_when_it_is_saved_after_the_write() {
+    each_way(|name, watched, how| {
+        for renamed in [false, true] {
+            let copied = |app: &mut App, archive: &Path| {
+                let new = archive.with_file_name("c.txt");
+                std::fs::write(&new, "copied in\n").unwrap();
+                let op = crate::app::file_ops::FileOp::Copy {
+                    paths: vec![new],
+                    dest: archive.to_path_buf(),
+                };
+                settle(app, vec![Effect::FileOp(op)]);
+                let mount = app.state.mounts.get_mut(archive).unwrap();
+                if renamed {
+                    mount.journal.rename("c.txt", "k.txt");
+                }
+            };
+            let now = if renamed { "k.txt" } else { "c.txt" };
+            after_a_write(name, watched, copied, |app, archive, b| {
+                save(&b.with_file_name("c.txt"), SAVED, false);
+                noticed(app, archive, how);
+                assert_eq!(badge(app, archive), "~1", "{how}, renamed {renamed}");
+                assert_eq!(text(app, archive, now), SAVED, "{how}, renamed {renamed}");
+            });
+        }
+    });
+}
+
+/// `R` on a member an agent still has open, and it saves it before the write:
+/// that is a file to add once the member is gone, and spyc says so. What was
+/// saved before the `R` goes with the member.
+#[test]
+fn a_member_saved_between_its_removal_and_the_write_is_a_file_to_add() {
+    each_way(|name, watched, how| {
+        for after in [false, true] {
+            after_a_write(name, watched, NOTHING, |app, archive, _| {
+                let b = opened(app, archive, "b.txt");
+                if !after {
+                    save(&b, SAVED, false);
+                    if watched {
+                        noticed(app, archive, how);
+                    }
+                }
+                let paths = vec![archive.join("b.txt")];
+                let op = crate::app::graveyard_ops::GraveyardOp::Archive { paths };
+                settle(app, vec![Effect::Graveyard(op)]);
+                if after {
+                    save(&b, SAVED, false);
+                    noticed(app, archive, how);
+                }
+                write_back(app);
+                let said = app.flash_text().unwrap_or_default().to_string();
+                if after {
+                    assert_eq!(badge(app, archive), "+1", "{how}: {said}");
+                    assert_eq!(text(app, archive, "b.txt"), SAVED, "{how}");
+                    assert!(said.contains("b.txt"), "{how}: nothing said: {said}");
+                } else {
+                    assert_eq!(badge(app, archive), "", "{how}: {said}");
+                }
+            });
+        }
+    });
+}
+
+/// `R` takes a file out that was brought in, and an agent that had it open
+/// saves it again.
+#[test]
+fn a_file_brought_in_and_taken_out_is_a_file_to_add_when_it_is_saved_again() {
+    each_way(|name, watched, how| {
+        after_a_write(name, watched, NOTHING, |app, archive, b| {
+            let new = archive.with_file_name("new.txt");
+            std::fs::write(&new, "brought in\n").unwrap();
+            let op = crate::app::file_ops::FileOp::Copy {
+                paths: vec![new],
+                dest: archive.to_path_buf(),
+            };
+            settle(app, vec![Effect::FileOp(op)]);
+            let paths = vec![archive.join("new.txt")];
+            let op = crate::app::graveyard_ops::GraveyardOp::Archive { paths };
+            settle(app, vec![Effect::Graveyard(op)]);
+            app.scan_archive_edits();
+            assert_eq!(badge(app, archive), "", "premise: {how}");
+            save(&b.with_file_name("new.txt"), SAVED, false);
+            noticed(app, archive, how);
+            assert_eq!(badge(app, archive), "+1", "{how}");
+            assert_eq!(text(app, archive, "new.txt"), SAVED, "{how}");
+        });
+    });
+}
+
+/// The archive file itself isn't deleted or moved away with a save in it that
+/// no check has come to yet.
+#[test]
+fn an_archive_with_a_save_not_yet_noticed_isnt_deleted_or_moved() {
+    use crate::app::file_ops::FileOp;
+    for name in NAMES {
+        for deleted in [true, false] {
+            entered(name, false, |app, archive, _| {
+                let b = opened(app, archive, "b.txt");
+                save(&b, SAVED, false);
+                let paths = vec![archive.to_path_buf()];
+                let effect = if deleted {
+                    Effect::Graveyard(crate::app::graveyard_ops::GraveyardOp::Archive { paths })
+                } else {
+                    let dest = archive.with_file_name("elsewhere");
+                    Effect::FileOp(FileOp::Move { paths, dest })
+                };
+                settle(app, vec![effect]);
+                let said = app.flash_text().unwrap_or_default().to_string();
+                assert!(archive.exists(), "{name}, deleted {deleted}: {said}");
+                assert!(said.contains("unwritten changes"), "{name}: {said}");
+                assert_eq!(badge(app, archive), "~1", "{name}");
+            });
+        }
+    }
 }
 
 #[test]
