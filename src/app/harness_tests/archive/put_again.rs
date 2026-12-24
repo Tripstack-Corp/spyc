@@ -79,7 +79,7 @@ fn pending_with_a(app: &mut App, archive: &Path, how: &str) -> String {
 }
 
 /// Each member and its text.
-fn members(app: &mut App, archive: &Path) -> Vec<(String, String)> {
+pub(super) fn members(app: &mut App, archive: &Path) -> Vec<(String, String)> {
     let mount = app.state.mounts.get(archive).expect("mounted");
     let index = mount.index.clone();
     let mut all: Vec<(String, String)> = (index.entries.iter())

@@ -9,7 +9,7 @@ use super::*;
 const AGAIN: &str = "and saved again\n";
 
 /// Run `check` on each format, its staging folder watched or not.
-fn each_way(check: impl Fn(&mut App, &Path, &str)) {
+pub(super) fn each_way(check: impl Fn(&mut App, &Path, &str)) {
     for name in NAMES {
         for watched in [false, true] {
             entered(name, false, |app, archive, _| {
