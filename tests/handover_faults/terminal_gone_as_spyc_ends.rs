@@ -3,6 +3,7 @@
 //! its keys read from `/dev/tty` (#2355, #2530, #2529). spyc ends each
 //! time, never on a crash.
 
+use super::closes::{Stopped, asks_to_close, deaf_home};
 use super::detach_window::hold;
 use super::terminal_close::cpu_time;
 use super::*;
@@ -115,6 +116,43 @@ fn an_idle_spyc_reading_no_terminal_on_standard_input_ends_when_its_terminal_clo
         "spyc ends, its terminal closed and nothing drawn",
         || !alive(pid),
         || format!("spyc {pid} still runs, CPU time {}", cpu_time(pid)),
+    );
+    ended_without_a_crash(&world, &mut a);
+}
+
+/// #2559: the terminal closes just after a tab did, its program deaf to the
+/// ask to end: spyc still waits for that close, so the kill reaches the jar.
+#[test]
+fn a_terminal_closed_just_after_a_tab_leaves_that_tabs_program_to_end() {
+    let _turn = Turn::take();
+    let world = World::new();
+    let home = deaf_home(&world, 1);
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let mut a = Spyc::start_closable(&world, spyc, (&home, &world.project("alpha")));
+    a.wait_drawn("alpha-files.txt");
+    let pid = a.spyc_pid();
+    let before = running(&world, &[(pid, 1)]);
+    let (jar, program) = before.jars.iter().next().unwrap();
+    asks_to_close(1, |k| a.type_keys(k), || a.text());
+    // The jar reads nothing until it runs on: the close lasts as long.
+    let stopped = Stopped::stop(answered_pid(jar, "pid"));
+    a.type_keys(b"y");
+    eventually(
+        "spyc has closed the tab",
+        || squeezed(&a.text()).contains("lasttabclosed"),
+        || a.tail(),
+    );
+    a.close_terminal();
+    eventually(
+        "spyc ends, its terminal closed",
+        || !alive(pid),
+        || format!("spyc {pid} still runs"),
+    );
+    drop(stopped);
+    eventually(
+        "the closed tab's program ends",
+        || !alive(*program),
+        || format!("{:?}", described(jar, "owner_left")),
     );
     ended_without_a_crash(&world, &mut a);
 }
