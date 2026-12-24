@@ -239,7 +239,7 @@ impl App {
                 continue;
             }
             let root = mount.staging_root.clone();
-            let note = note_of(archive, changes);
+            let note = note_in(mount);
             if let Err(e) = private::write(&note_beside(&root), note.as_bytes()) {
                 if unnoted.insert(archive.to_path_buf()) {
                     failed = Some(format!(
@@ -498,6 +498,21 @@ const PATH_SHOWN: usize = 400;
 pub(super) fn note_of(archive: &Path, changes: &[Change]) -> String {
     let mut lines = vec![archive.display().to_string(), String::new()];
     lines.extend(changes.iter().map(said_change));
+    lines.join("\n") + "\n"
+}
+
+/// The same of `mount`'s changes. One to a member extracted somewhere other than
+/// at its own name says where.
+fn note_in(mount: &ArchiveMount) -> String {
+    let mut lines = vec![mount.archive().display().to_string(), String::new()];
+    lines.extend(mount.journal.changes().iter().map(|change| {
+        let said = said_change(change);
+        let place = match change {
+            Change::Replaced { inner } => Some(mount.place_of(inner)).filter(|at| at != inner),
+            _ => None,
+        };
+        place.map_or(said.clone(), |at| format!("{said} (in {})", at.display()))
+    }));
     lines.join("\n") + "\n"
 }
 

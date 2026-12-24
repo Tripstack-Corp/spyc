@@ -195,6 +195,10 @@ impl Origin {
         }
     }
 
+    pub(super) const fn format(&self) -> super::ArchiveFormat {
+        self.format
+    }
+
     /// What `read` makes of the archive, open; [`Changed`] when it isn't the
     /// file the index was read from, or is written to meanwhile. One that was
     /// only touched, or is another with the same contents, is that file.

@@ -42,21 +42,25 @@ pub fn available_space(path: &Path) -> Option<u64> {
 /// Index a seekable container — a zip's central directory, or a tar's headers —
 /// without extracting anything.
 pub fn index_seekable(archive: &Path, format: ArchiveFormat, cap: usize) -> Result<Indexed> {
+    index_with(archive, format, IndexBuilder::new(cap))
+}
+
+/// [`index_seekable`], the index made by `builder`.
+pub fn index_with(archive: &Path, format: ArchiveFormat, builder: IndexBuilder) -> Result<Indexed> {
     match format {
-        ArchiveFormat::Zip => index_zip(archive, cap),
-        ArchiveFormat::Tar => index_tar(archive, cap),
+        ArchiveFormat::Zip => index_zip(archive, builder),
+        ArchiveFormat::Tar => index_tar(archive, builder),
         // A compressed tar has no index to read without decompressing it, which
         // is `stream_mount`'s job.
         _ => bail!("{} is not seekable", format.label()),
     }
 }
 
-fn index_zip(archive: &Path, cap: usize) -> Result<Indexed> {
+fn index_zip(archive: &Path, mut builder: IndexBuilder) -> Result<Indexed> {
     let (file, seen) = print::opened(archive)?;
     let compressed_size = seen.size;
     let mut zip = zip::ZipArchive::new(BufReader::new(file))
         .with_context(|| format!("reading zip {}", archive.display()))?;
-    let mut builder = IndexBuilder::new(cap);
     let mut print = print::ZipPrint::default();
     for i in 0..zip.len() {
         // `by_index_raw` reads the member's central-directory record and does
@@ -117,10 +121,9 @@ fn index_zip(archive: &Path, cap: usize) -> Result<Indexed> {
     Ok(Indexed { index, facts })
 }
 
-fn index_tar(archive: &Path, cap: usize) -> Result<Indexed> {
+fn index_tar(archive: &Path, mut builder: IndexBuilder) -> Result<Indexed> {
     let (file, seen) = print::opened(archive)?;
     let compressed_size = seen.size;
-    let mut builder = IndexBuilder::new(cap);
     let mut printing = print::Printing::new(file);
     let mut tar = tar::Archive::new(BufReader::new(&mut printing));
     let entries = tar
@@ -160,17 +163,19 @@ pub fn stream_mount(
     cancel: &AtomicBool,
 ) -> Result<Indexed> {
     let put = &mut |_: &Path, _| {};
-    stream_mount_telling(archive, format, staging_root, budget, cap, cancel, put)
+    let builder = IndexBuilder::new(cap);
+    stream_mount_telling(archive, format, staging_root, budget, builder, cancel, put)
 }
 
-/// [`stream_mount`], telling `put` of each file as it is extracted: its path
-/// under `staging_root`, and its size and time as spyc leaves it.
+/// [`stream_mount`], the index made by `builder`, telling `put` of each file as
+/// it is extracted: its path under `staging_root`, and its size and time as spyc
+/// leaves it.
 pub fn stream_mount_telling(
     archive: &Path,
     format: ArchiveFormat,
     staging_root: &Path,
     budget: u64,
-    cap: usize,
+    mut builder: IndexBuilder,
     cancel: &AtomicBool,
     put: &mut dyn FnMut(&Path, StagedStat),
 ) -> Result<Indexed> {
@@ -181,7 +186,6 @@ pub fn stream_mount_telling(
     private::make_dir(staging_root)
         .with_context(|| format!("creating staging dir {}", staging_root.display()))?;
 
-    let mut builder = IndexBuilder::new(cap);
     let mut written: u64 = 0;
     let mut tar = tar::Archive::new(reader);
     let entries = tar
@@ -259,7 +263,7 @@ fn decompressed<'a>(
     })
 }
 
-/// Re-extract only the members whose staged copies have gone missing.
+/// Re-extract those of the members `wanted` whose staged copies have gone missing.
 ///
 /// Staging is a cache in a user-writable directory, and things outside spyc remove
 /// files from it — a backup or indexing daemon reaping macOS AppleDouble (`._*`)
@@ -278,6 +282,7 @@ pub fn restage_missing(
     mut file: &File,
     index: &super::ArchiveIndex,
     staging_root: &Path,
+    wanted: impl Fn(&str) -> bool,
     cap: usize,
 ) -> Result<usize> {
     file.seek(SeekFrom::Start(0))?;
@@ -303,7 +308,8 @@ pub fn restage_missing(
         // Asked of the index rather than derived from the name: `staging_rel` is
         // what a reader looks under, and only the entry knows its case rank. A
         // member the index doesn't hold has no reader to satisfy.
-        let Some(entry_in_index) = index.get(&clean.inner) else {
+        let entry_in_index = index.get(&clean.inner);
+        let Some(entry_in_index) = entry_in_index.filter(|entry| wanted(&entry.inner)) else {
             continue;
         };
         let staged = entry_in_index.staging_rel();
@@ -445,11 +451,10 @@ pub fn materialize_telling(
         Locator::TarData { offset } => {
             from.read(|file| read_tar_member(file, offset, entry.size))?
         }
-        // Already on disk (a streamed mount, or the user's own file) — if it
-        // isn't there, it was removed behind our back.
-        Locator::Staged | Locator::Implied => {
-            bail!("{}: staged bytes are missing", entry.inner)
-        }
+        // The mount's read extracted it, and its copy went since, as a
+        // discarded change's does.
+        Locator::Staged => read_streamed_member(from, entry, u64::MAX)?,
+        Locator::Implied => bail!("{}: staged bytes are missing", entry.inner),
     };
     if entry.kind == ArchiveEntryKind::Symlink {
         let target = entry
@@ -510,11 +515,8 @@ pub fn member_bytes_within(from: &mut Origin, entry: &IndexEntry, cap: u64) -> R
         Locator::TarData { offset } => {
             from.read(|file| read_tar_member(file, offset, entry.size.min(probe)))
         }
-        // Only a streamed mount produces these, and its bytes are already on
-        // disk — there is nothing in the container to re-read them from.
-        Locator::Staged | Locator::Implied => {
-            bail!("{}: staged bytes are missing", entry.inner)
-        }
+        Locator::Staged => read_streamed_member(from, entry, probe),
+        Locator::Implied => bail!("{}: staged bytes are missing", entry.inner),
     }?;
     if bytes.len() as u64 > cap {
         bail!(
@@ -559,6 +561,30 @@ fn read_tar_member(mut file: &File, offset: u64, size: u64) -> Result<Vec<u8>> {
     // EOF, and one claiming less can't over-read.
     file.take(size).read_to_end(&mut bytes)?;
     Ok(bytes)
+}
+
+/// At most `limit` bytes of the member `entry` of a compressed tar, which has to
+/// be read from its start. All of it is read: of several members with one name
+/// the last is the one the index has.
+fn read_streamed_member(from: &mut Origin, entry: &IndexEntry, limit: u64) -> Result<Vec<u8>> {
+    let format = from.format();
+    let found = from.read(|mut file| {
+        file.seek(SeekFrom::Start(0))?;
+        let mut tar = tar::Archive::new(decompressed(BufReader::new(file), format)?);
+        let mut found = None;
+        for member in tar.entries()? {
+            let member = member?;
+            let (name, draft) = tar_draft(&member, Locator::Staged, &mut IndexFacts::default());
+            if draft.is_none() || normalize(&name).map_or(true, |name| name.inner != entry.inner) {
+                continue;
+            }
+            let mut bytes = Vec::new();
+            member.take(limit).read_to_end(&mut bytes)?;
+            found = Some(bytes);
+        }
+        Ok(found)
+    })?;
+    found.with_context(|| format!("{}: not in the archive", entry.inner))
 }
 
 /// Read one tar header into a [`Draft`]. `None` for members whose shape spyc

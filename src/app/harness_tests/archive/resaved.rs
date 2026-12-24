@@ -82,6 +82,26 @@ pub(super) fn noticed(app: &mut App, archive: &Path, how: &str) {
     }
 }
 
+/// [`save`] in a folder spyc has just made, until it is noticed: the watch is on
+/// a new folder only a moment after that is there.
+pub(super) fn save_in_a_new_folder(app: &mut App, archive: &Path, at: &Path, how: &str) {
+    let mut patience = crate::patience::Patience::new("the watch on a new folder");
+    loop {
+        save(at, SAVED, false);
+        for _ in 0..10 {
+            if app.settle_archive_edits() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(
+            app.runtime.staging_watches.contains_key(archive),
+            "{how}: the save isn't noticed"
+        );
+        patience.tick(|| format!("{how}: no save was noticed"));
+    }
+}
+
 /// What a reader of `member` gets.
 pub(super) fn text(app: &App, archive: &Path, member: &str) -> String {
     let mount = app.state.mounts.get(archive).expect("mounted");

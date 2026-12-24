@@ -134,22 +134,40 @@ impl Journal {
         });
     }
 
+    /// `inner` was changed: once in the list, in the order of its last change and
+    /// its removal.
     pub fn replace(&mut self, inner: impl Into<String>) {
-        self.changes.push(Change::Replaced {
-            inner: inner.into(),
-        });
+        let inner = inner.into();
+        self.changes
+            .retain(|c| !matches!(c, Change::Replaced { inner: r } if *r == inner));
+        self.changes.push(Change::Replaced { inner });
     }
 
     /// Where an index path shows up now, after every pending rename. Renames
     /// apply in the order they were made, so a chain (`a`→`b`, `b`→`c`) resolves
-    /// to the end of it.
+    /// to the end of it. One from the name a file was brought in under is of what
+    /// had that before, and one from the name of a removed member of what has it
+    /// since: neither is theirs.
     pub fn effective(&self, inner: &str) -> String {
         let mut current = inner.to_string();
+        let mut removed = false;
         for change in &self.changes {
-            if let Change::Renamed { from, to } = change
-                && let Some(rest) = strip_path_prefix(&current, from)
-            {
-                current = join_rest(to, rest);
+            match change {
+                Change::Added { inner: added } if added == inner => {
+                    current.clone_from(added);
+                    removed = false;
+                }
+                Change::Deleted { inner: victim } => {
+                    removed |= strip_path_prefix(inner, victim).is_some();
+                }
+                Change::Renamed { from, to } => {
+                    if let Some(rest) = strip_path_prefix(&current, from)
+                        && !(removed && rest.is_empty())
+                    {
+                        current = join_rest(to, rest);
+                    }
+                }
+                _ => {}
             }
         }
         current
@@ -160,10 +178,15 @@ impl Journal {
     pub fn original_of(&self, effective: &str) -> String {
         let mut current = effective.to_string();
         for change in self.changes.iter().rev() {
-            if let Change::Renamed { from, to } = change
-                && let Some(rest) = strip_path_prefix(&current, to)
-            {
-                current = join_rest(from, rest);
+            match change {
+                // Brought in under this name: what was renamed to it before went on.
+                Change::Added { inner } if *inner == current => break,
+                Change::Renamed { from, to } => {
+                    if let Some(rest) = strip_path_prefix(&current, to) {
+                        current = join_rest(from, rest);
+                    }
+                }
+                _ => {}
             }
         }
         current
@@ -185,6 +208,12 @@ impl Journal {
         let removed = self.changes.iter().position(covers);
         let saved = |c: &Change| matches!(c, Change::Replaced { inner: r } if r == inner);
         removed.is_some_and(|at| self.changes[at..].iter().any(saved))
+    }
+
+    /// Whether a change of `inner`'s is recorded that still counts: one made
+    /// before its removal went with it, and a save made since is another.
+    pub fn has_change(&self, inner: &str) -> bool {
+        self.is_replaced(inner) && (!self.is_deleted(inner) || self.saved_since_removed(inner))
     }
 
     /// What is pending for one member, for a per-row marker in the listing.
@@ -216,12 +245,29 @@ impl Journal {
     ///
     /// Renames of the addition go with it: they name a path that no longer
     /// exists, and leaving one behind keeps the listing on its slow path forever.
+    /// Those of a member that had one of its names before or after it are kept, as
+    /// is a folder's.
     /// Returns whether anything was pending.
     pub fn forget_addition(&mut self, inner: &str) -> bool {
         let before = self.changes.len();
+        // The name it has at each change, from its own addition on.
+        let mut current: Option<String> = None;
         self.changes.retain(|change| match change {
-            Change::Added { inner: added } => added != inner,
-            Change::Renamed { from, .. } => from != inner,
+            Change::Added { inner: added } if added == inner => {
+                current = Some(added.clone());
+                false
+            }
+            Change::Renamed { from, to } => {
+                let Some(name) = current.as_mut() else {
+                    return true;
+                };
+                let Some(rest) = strip_path_prefix(name, from) else {
+                    return true;
+                };
+                let of_a_folder = !rest.is_empty();
+                *name = join_rest(to, rest);
+                of_a_folder
+            }
             _ => true,
         });
         self.changes.len() != before
@@ -331,6 +377,28 @@ mod tests {
         }
     }
 
+    /// `c` is renamed through the name of `a`, removed, and through one a file is
+    /// brought in under after: each has its own name.
+    #[test]
+    fn a_rename_through_a_name_is_only_of_the_one_that_has_it_then() {
+        let mut j = Journal::default();
+        j.delete("a");
+        for (from, to) in [("c", "a"), ("a", "b"), ("b", "y")] {
+            j.rename(from, to);
+        }
+        j.add("b");
+        for (inner, shown) in [("a", "a"), ("b", "b"), ("c", "y")] {
+            assert_eq!(j.effective(inner), shown, "{inner}");
+        }
+        assert_eq!(j.original_of("b"), "b");
+        assert_eq!(j.original_of("y"), "c");
+        // A folder's member goes along with it.
+        let mut j = Journal::default();
+        j.delete("d/a");
+        j.rename("d", "e");
+        assert_eq!(j.effective("d/a"), "e/a");
+    }
+
     #[test]
     fn a_delete_covers_the_whole_subtree() {
         let mut j = Journal::default();
@@ -403,6 +471,36 @@ mod tests {
         assert!(!j.has_renames());
     }
 
+    /// A member renamed through one of its names before or after, and a folder it
+    /// was in, keep theirs.
+    #[test]
+    fn un_adding_takes_no_others_rename_with_it() {
+        let mut j = Journal::default();
+        let renames = |j: &mut Journal, all: &[(&str, &str)]| {
+            for (from, to) in all {
+                j.rename(*from, *to);
+            }
+        };
+        renames(&mut j, &[("d/k", "d/a")]);
+        j.add("d/k");
+        renames(
+            &mut j,
+            &[("d/k", "d/m"), ("d", "e"), ("e/m", "e/n"), ("b", "e/m")],
+        );
+        renames(&mut j, &[("e/m", "e/k"), ("c", "d/k"), ("d/k", "y")]);
+
+        assert!(j.forget_addition("d/k"));
+        for (inner, shown) in [("d/k", "e/a"), ("d/x", "e/x"), ("b", "e/k"), ("c", "y")] {
+            assert_eq!(j.effective(inner), shown, "{inner}");
+        }
+        let kept = ["d/k>d/a", "d>e", "b>e/m", "e/m>e/k", "c>d/k", "d/k>y"];
+        let found = j.changes().iter().map(|change| match change {
+            Change::Renamed { from, to } => format!("{from}>{to}"),
+            other => format!("{other:?}"),
+        });
+        assert_eq!(found.collect::<Vec<_>>(), kept);
+    }
+
     /// An archived member is untouched by the addition path: deleting one is
     /// still a recorded removal, because the bytes really are in the container.
     #[test]
@@ -434,6 +532,24 @@ mod tests {
         j.replace("Cargo.toml");
         assert!(j.is_replaced("Cargo.toml"));
         assert!(!j.is_replaced("Cargo.lock"));
+    }
+
+    /// A change goes with its member as it is removed, alone or with its folder,
+    /// and one made since is another.
+    #[test]
+    fn a_change_before_a_removal_is_none_made_since() {
+        for removed in ["d/a.txt", "d"] {
+            let mut j = Journal::default();
+            j.replace("d/a.txt");
+            assert!(j.has_change("d/a.txt"));
+            j.delete(removed);
+            assert!(!j.has_change("d/a.txt"), "{removed}");
+            assert!(!j.saved_since_removed("d/a.txt"), "{removed}");
+            j.replace("d/a.txt");
+            assert!(j.has_change("d/a.txt"), "{removed}");
+            assert!(j.saved_since_removed("d/a.txt"), "{removed}");
+            assert_eq!(j.counts().badge(), "~1 -1", "{removed}: one change");
+        }
     }
 
     #[test]

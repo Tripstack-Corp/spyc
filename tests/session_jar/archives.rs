@@ -236,6 +236,73 @@ fn a_terminated_spycs_unwritten_changes_are_kept_and_named_at_the_next_start() {
     the_next_spyc_says_where_the_changes_are(rustix::process::Signal::TERM);
 }
 
+/// `outer.zip`, holding only `inner.zip`, whose `a.txt` holds `text`.
+fn one_in_another(dirs: &Dirs, text: &str) {
+    let zip_of = |name: &str, bytes: &[u8]| {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        zip.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(bytes).unwrap();
+        zip.finish().unwrap().into_inner()
+    };
+    let outer = zip_of("inner.zip", &zip_of("a.txt", text.as_bytes()));
+    std::fs::write(dirs.project.join("outer.zip"), outer).unwrap();
+}
+
+/// The `a.txt` in the `inner.zip` of `outer.zip` as it is on disk.
+fn innermost(dirs: &Dirs) -> String {
+    let member = |bytes: Vec<u8>, name: &str| {
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let mut found = Vec::new();
+        std::io::Read::read_to_end(&mut zip.by_name(name).unwrap(), &mut found).unwrap();
+        found
+    };
+    let outer = std::fs::read(dirs.project.join("outer.zip")).unwrap();
+    String::from_utf8(member(member(outer, "inner.zip"), "a.txt")).unwrap()
+}
+
+/// A write of an archive inside another changes a file of that one's, which spyc
+/// sees before it hears that the write is done: the outer one can be written
+/// then.
+#[test]
+fn an_archive_written_inside_another_is_a_change_to_write_there() {
+    let dirs = Dirs::new();
+    one_in_another(&dirs, "as archived\n");
+    let point = "archive.written";
+    let pauses = read_back::pauses(&dirs, point);
+    // A point stops spyc once: the second write passes it.
+    let env: &[(&str, &Path)] = &[
+        ("SPYC_PAUSE", Path::new(point)),
+        ("SPYC_PAUSE_DIR", &pauses),
+    ];
+    let spyc = Attached::start_env(&dirs, &[], env);
+    spyc.wait_drawn(&dirs.mark());
+    let at = |what: &str| eventually("the cursor is there", || dirs.context_shows(what));
+    at("outer.zip");
+    spyc.type_keys(b"\r");
+    at("inner.zip");
+    spyc.type_keys(b"\r");
+    at("a.txt");
+    spyc.type_keys(b"\r");
+    spyc.wait_for("the member's viewer opens", "as archived");
+    spyc.type_keys(b"q");
+    let copy = files_named(&archives(&dirs), "a.txt").pop();
+    std::fs::write(copy.expect("the extracted copy"), EDITED).unwrap();
+    spyc.wait_for("the change is noticed", "~1");
+    spyc.type_keys(b":archive write\r");
+    let written = held_at_showing(pauses.join(point), || spyc.text());
+    // Time to hear of the file the write put in the outer one's folder.
+    std::thread::sleep(Duration::from_millis(500));
+    drop(written);
+    spyc.wait_for("the inner one is written", "write there too");
+    spyc.type_keys(b":archive unmount\r");
+    at("inner.zip");
+    spyc.type_keys(b":archive write\r");
+    eventually("the outer one has the change", || {
+        innermost(&dirs) == EDITED
+    });
+}
+
 /// Agents read where the user is from the context file. An archive that takes a
 /// while to open is entered with no key typed since.
 #[test]

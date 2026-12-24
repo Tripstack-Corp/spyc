@@ -25,13 +25,14 @@ use std::sync::Arc;
 
 use super::display_name;
 use super::extracted::saved_since;
+use super::given::added_again;
 use super::held::{HeldCopy, LateEdits, ReadBack, move_file, same_bytes};
 use crate::app::App;
 use crate::app::archive_ops::ArchiveOutcome;
 use crate::app::archive_route::PendingChange;
 use crate::archive::Change;
-use crate::archive::index::staging_rel_for;
 use crate::archive::journal::StagedStats;
+use crate::archive::mount::ArchiveMount;
 use crate::archive::write::Sums;
 
 impl App {
@@ -61,7 +62,7 @@ impl App {
         let mut mount = self.state.mounts.take_to_read_again(archive)?;
         let mut editing = std::mem::take(&mut mount.editing);
         editing.extend(self.in_editors(archive));
-        self.part_editor_copies(&mount);
+        self.part_editor_copies(archive);
         let late = LateEdits {
             index: mount.index,
             journal: mount.journal,
@@ -129,17 +130,15 @@ impl App {
         let Some(mut held) = reading.take_copies() else {
             return;
         };
-        let place = |copy: &HeldCopy| {
-            let entry = mount.index.entries.iter().find(|e| e.inner == copy.inner);
-            let to = entry.map_or_else(
-                || mount.staging_root.join(staging_rel_for(&copy.inner, 0)),
-                |e| mount.staging_path(e),
-            );
-            (entry.is_some(), to)
-        };
+        let was = brought_back(mount, &mut held.copies);
         let copies = held.copies.drain(..).map(|copy| {
-            let (member, to) = place(&copy);
-            (copy, member, to)
+            let member = mount.index.get(&copy.inner).is_some_and(|_| !copy.gone);
+            let to = if copy.gone && copy.earlier {
+                copy.rel.clone()
+            } else {
+                mount.place_of(&copy.inner)
+            };
+            (copy, member, mount.staging_root.join(to))
         });
         let differs = |(copy, _, to): &(HeldCopy, bool, PathBuf)| {
             let at = held.root.join(&copy.rel);
@@ -180,6 +179,9 @@ impl App {
             }
             pending.push(copy.inner);
         }
+        if !pending.is_empty() {
+            self.show_additions();
+        }
         crate::pause::at("archive.restored");
         let stuck = held.copies.first().map(|copy| held.root.join(&copy.rel));
         held.copies
@@ -206,6 +208,8 @@ impl App {
                 "saved more than once while {name} was written: the last save is pending, \
                  an earlier one is kept (:events says where)"
             ));
+        } else if let Some((was, inner)) = was.last() {
+            self.state.flash_info(added_again(archive, was, inner));
         } else if !pending.is_empty() {
             self.state.flash_info(format!(
                 "{} changed while {name} was written — pending again",
@@ -253,4 +257,20 @@ impl App {
             .iter()
             .any(|change| self.refuse_while_written(change.archive()))
     }
+}
+
+/// Name each of `copies` that is of a member `mount`'s archive no longer has as
+/// the file to add it is now. Returns those that couldn't have the member's last
+/// name, and the one they have.
+fn brought_back(mount: &mut ArchiveMount, copies: &mut [HeldCopy]) -> Vec<(String, String)> {
+    let mut renamed = Vec::new();
+    // An earlier save is kept apart from the archive.
+    for copy in copies.iter_mut().filter(|copy| copy.gone && !copy.earlier) {
+        let inner = mount.bring_back(&copy.rel, &copy.inner);
+        let was = std::mem::replace(&mut copy.inner, inner);
+        if was != copy.inner {
+            renamed.push((was, copy.inner.clone()));
+        }
+    }
+    renamed
 }

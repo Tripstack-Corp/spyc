@@ -484,7 +484,11 @@ impl App {
                     Err(e) => self.state.flash_error(format!("error: {e:#}")),
                 }
                 self.state.cur_mut().picks.clear();
+                // Files copied into an archive come this way too, when one goes
+                // over a member whose copy isn't at its name.
+                self.record_staged_additions();
                 self.state.refresh_listing();
+                self.state.show_mounts();
             }
             FileOutcome::Restored { rela_path, result } => {
                 match result {

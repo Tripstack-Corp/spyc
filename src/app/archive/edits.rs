@@ -7,9 +7,12 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender};
 
-use super::given::{Placed, unrecorded_save};
+use super::given::{Placed, added_again, is_saved, unrecorded_save};
 use crate::app::file_ops::PagerDest;
 use crate::app::{App, Message, Wake};
+use crate::archive::Change;
+use crate::archive::given::{Given, Owner};
+use crate::archive::index::ArchiveEntryKind;
 use crate::archive::journal::{StagedStat, StagedStats};
 use crate::archive::mount::ArchiveMount;
 
@@ -40,6 +43,9 @@ pub struct EditorCopy {
     staged: PathBuf,
     /// The member's journal path.
     inner: String,
+    /// The editor's path in `ArchiveMount::given`: no file in the staging tree,
+    /// but what follows the member through each write as one there does.
+    known: PathBuf,
     /// The archive was written and is being read again: its mount is gone for
     /// the moment, so the copy waits for it (`App::rejoin_editor_copies`).
     rereading: bool,
@@ -131,6 +137,19 @@ impl EditorCopy {
     pub(super) fn archive(&self) -> &Path {
         &self.archive
     }
+
+    /// Whether the member has gone from `mount`, its own archive's.
+    fn has_gone(&self, mount: &ArchiveMount) -> bool {
+        (mount.given.get(&self.known)).is_some_and(|given| given.owner.is_gone())
+    }
+
+    /// Be of the member as `mount` has it now.
+    fn follow(&mut self, mount: &ArchiveMount) {
+        if let Some(Owner::Here(inner)) = mount.given.get(&self.known).map(|given| &given.owner) {
+            self.inner.clone_from(inner);
+            self.staged = mount.staging_root.join(mount.place_of(inner));
+        }
+    }
 }
 
 impl App {
@@ -162,7 +181,7 @@ impl App {
 
     fn staged_candidates_now(&self, mount: &ArchiveMount) -> StagedStats {
         let pending = mount.journal.changes().iter().filter_map(|c| match c {
-            crate::archive::Change::Replaced { inner } => mount.index.get(inner),
+            Change::Replaced { inner } => mount.index.get(inner),
             _ => None,
         });
         let Some(watch) = self.runtime.staging_watches.get(mount.archive()) else {
@@ -255,10 +274,16 @@ impl App {
         folder
             .note(&taken.to_note())
             .with_context(|| format!("writing the note beside {}", copy.display()))?;
+        let known = known_to_an_editor(name);
+        if let Some(mount) = self.state.mounts.get_mut(&archive) {
+            let given = Given::of(inner.clone());
+            mount.given.insert(known.clone(), given);
+        }
         self.runtime.editor_copies.push(EditorCopy {
             archive,
             staged: real.to_path_buf(),
             inner,
+            known,
             rereading: false,
             seen,
             taken,
@@ -297,11 +322,12 @@ impl App {
         if self.runtime.editor_copies.is_empty() {
             return false;
         }
-        let mounts = &self.state.mounts;
+        let mounts = &mut self.state.mounts;
         self.runtime
             .editor_copies
             .retain(|c| c.rereading || mounts.get(&c.archive).is_some());
         let mut failed = Vec::new();
+        let mut said = Vec::new();
         let mut put: Vec<(PathBuf, Vec<String>)> = Vec::new();
         for c in &mut self.runtime.editor_copies {
             if c.rereading {
@@ -325,6 +351,14 @@ impl App {
                     continue;
                 }
             };
+            if let Some(mount) = mounts.get_mut(&c.archive) {
+                if c.has_gone(mount) {
+                    let was = mount.given[&c.known].owner.name().to_string();
+                    let inner = mount.bring_back(&c.known, &was);
+                    said.push(added_again(&c.archive, &was, &inner));
+                }
+                c.follow(mount);
+            }
             let mut staged = Vec::new();
             let same = crate::state::private::open_member(&c.staged)
                 .and_then(|mut f| std::io::Read::read_to_end(&mut f, &mut staged))
@@ -349,6 +383,9 @@ impl App {
             c.taken.now(now, &saved);
             c.noted = false;
         }
+        for what in said {
+            self.state.flash_info(what);
+        }
         for why in failed {
             self.state.flash_error(why);
         }
@@ -356,12 +393,10 @@ impl App {
     }
 
     /// `archive` was written and its mount goes for the re-read: each copy an
-    /// editor has of its members waits for the new mount, under the name the
-    /// write gave the member.
-    pub(super) fn part_editor_copies(&mut self, mount: &ArchiveMount) {
+    /// editor has of its members waits for the new mount.
+    pub(super) fn part_editor_copies(&mut self, archive: &Path) {
         for c in &mut self.runtime.editor_copies {
-            if c.archive == mount.archive() {
-                c.inner = mount.journal.effective(&c.inner);
+            if c.archive == archive {
                 c.rereading = true;
             }
         }
@@ -375,10 +410,11 @@ impl App {
         };
         for c in &mut self.runtime.editor_copies {
             if c.rereading && c.archive == archive {
-                c.staged = mount.index.get(&c.inner).map_or_else(
-                    || mount.staging_root.join(&c.inner),
-                    |entry| mount.staging_path(entry),
-                );
+                c.follow(mount);
+                if c.has_gone(mount) {
+                    // Another's place by now, perhaps.
+                    c.staged = mount.staging_root.join(&c.known);
+                }
                 c.rereading = false;
             }
         }
@@ -401,11 +437,13 @@ impl App {
         crate::app::state::archive::read_only_refusal(&mount.capability)
     }
 
-    /// The mount and journal path a staged file stands for.
+    /// The mount and journal path a staged file stands for: by where the member
+    /// is staged, whatever a pending rename shows at that name, and whether or
+    /// not it is an archive open itself.
     pub(super) fn staged_owner(&self, real: &Path) -> Option<(PathBuf, String)> {
-        let at = self.mount_path_for_staged(real)?;
-        let (mount, _) = self.state.mounts.member_of(&at)?;
-        let entry = mount.entry_at(&at)?;
+        let mut mounts = self.state.mounts.iter();
+        let mount = mounts.find(|m| real.starts_with(&m.staging_root))?;
+        let entry = mount.placed_at(real.strip_prefix(&mount.staging_root).ok()?)?;
         Some((mount.archive().to_path_buf(), entry.inner.clone()))
     }
 
@@ -494,6 +532,13 @@ impl App {
                 );
             }
         }
+    }
+
+    /// A late save is a file to add: give it its row, and record where it is, a path
+    /// given out from then on.
+    pub(super) fn show_additions(&mut self) {
+        self.record_staged_additions();
+        self.state.show_mounts();
     }
 
     /// Take what each staging watch saw since the loop last looked: each
@@ -644,21 +689,25 @@ impl App {
     /// longer holds, removed while an editor had it open, is one to add.
     pub(super) fn record_replacements(&mut self, found: Vec<(PathBuf, Vec<String>)>) -> bool {
         let any = !found.is_empty();
+        let mut added = false;
         for (archive, changed) in found {
             let Some(mount) = self.state.mounts.get_mut(&archive) else {
                 continue;
             };
             for inner in changed {
-                let known = mount.journal.is_replaced(&inner) || mount.journal.is_addition(&inner);
+                let known = mount.journal.has_change(&inner) || mount.journal.is_addition(&inner);
                 if !known && mount.index.get(&inner).is_some() {
                     mount.journal.replace(&inner);
                 } else if !known {
                     mount.journal.add(&inner);
+                    added = true;
                 }
                 mount.editing.retain(|w| *w != inner);
             }
         }
-        if any {
+        if added {
+            self.show_additions();
+        } else if any {
             // The rows are cached against `list_generation`, and an edit doesn't
             // change which rows exist — only what one of them should now say. The
             // rebuild is what makes the marker appear rather than waiting for the
@@ -670,6 +719,15 @@ impl App {
         }
         any
     }
+}
+
+/// A path no member's copy has, for the one an editor is handed as `name`.
+fn known_to_an_editor(name: &std::ffi::OsStr) -> PathBuf {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    Path::new(crate::archive::index::STAGING_RESERVED)
+        .join(format!("editor-{n}"))
+        .join(name)
 }
 
 /// The members spyc extracted, by what it recorded: statting only these costs
@@ -711,7 +769,9 @@ fn stats_of<'a>(
     entries: impl Iterator<Item = &'a crate::archive::IndexEntry>,
 ) -> StagedStats {
     let mut now = StagedStats::new();
-    for entry in entries {
+    // A file where a folder of the archive's would be is another member's
+    // (`IndexEntry::has_bytes_at`).
+    for entry in entries.filter(|e| e.kind != ArchiveEntryKind::Dir) {
         let path = crate::archive::listing::staging_path(staging_root, entry);
         let Ok(md) = stat_staged(&path) else {
             continue;
@@ -771,11 +831,11 @@ pub(super) const AUTO_SCAN_MAX: usize = 256;
 
 /// Which of `candidates` has a staged copy that no longer matches what spyc
 /// recorded, or that no record is of and isn't spyc's own ([`unrecorded_save`])
-/// — skipping any already recorded as replaced.
+/// — skipping any whose change is already recorded.
 fn changed_among(mount: &ArchiveMount, candidates: &[String], placed: &Placed) -> Vec<String> {
     candidates
         .iter()
-        .filter(|inner| !mount.journal.is_replaced(inner))
+        .filter(|inner| !mount.journal.has_change(inner))
         .filter(|inner| {
             let Some(entry) = mount.index.get(inner) else {
                 return false;
@@ -783,13 +843,32 @@ fn changed_among(mount: &ArchiveMount, candidates: &[String], placed: &Placed) -
             let Some(now) = stat_file(&mount.staging_path(entry)).filter(|now| !now.is_dir) else {
                 return false;
             };
-            mount.staged.get(inner.as_str()).map_or_else(
-                || unrecorded_save(mount, inner, &now, placed),
-                |recorded| *recorded != now,
-            )
+            is_saved(mount, inner, &now, placed)
         })
         .cloned()
         .collect()
+}
+
+/// `inner`, a member or a folder of them, was removed from `mount`: a change
+/// pending to one goes with it, so that only a save made since is another.
+pub(super) fn let_changes_go(mount: &mut ArchiveMount, inner: &str) {
+    let ArchiveMount { index, journal, .. } = &*mount;
+    let changes = journal.changes().iter();
+    let went = changes.filter_map(|change| match change {
+        Change::Replaced { inner: changed } if Path::new(changed).starts_with(inner) => {
+            index.get(changed)
+        }
+        _ => None,
+    });
+    let went: Vec<_> = went
+        .map(|entry| (entry.inner.clone(), stat_file(&mount.staging_path(entry))))
+        .collect();
+    for (member, now) in went {
+        match now {
+            Some(now) => mount.staged.insert(member, now),
+            None => mount.staged.remove(&member),
+        };
+    }
 }
 
 /// Whether anything staged differs from what spyc recorded when it wrote it.

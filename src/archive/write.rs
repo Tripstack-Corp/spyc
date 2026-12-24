@@ -19,6 +19,7 @@
 
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, fchown};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -138,7 +139,13 @@ pub fn repack(
 ) -> Result<RepackReport> {
     // The file the bytes live in — the staged copy for a nested archive, whose
     // address names a member of the archive above it.
-    let archive = index.source();
+    let archive = &match &index.source {
+        // A link there leads out of the archive it is a member of: what is
+        // written takes its place. One on disk has its own path here, once a
+        // write has read it again.
+        Some(staged) if *staged != index.archive => staged.clone(),
+        _ => followed(&index.archive),
+    };
     let parent = archive
         .parent()
         .filter(|p| !p.is_empty())
@@ -183,6 +190,8 @@ pub fn repack(
     PACKED.with(|run| run.take().map(|run| run()));
 
     let bytes = std::fs::metadata(tmp.path()).map_or(0, |m| m.len());
+    as_the_old_one(&original.file, tmp.as_file())
+        .with_context(|| format!("giving the new {} the old one's mode", archive.display()))?;
     // `persist` is the rename. Until this line the original is untouched.
     original.is_still_at(archive, index)?;
     tmp.persist(archive)
@@ -195,6 +204,42 @@ pub fn repack(
         snapshot,
         sums,
     })
+}
+
+/// Give `new`, which only its writer can read, the mode of `old`, and its owner
+/// and group where that is allowed.
+fn as_the_old_one(old: &File, new: &File) -> Result<()> {
+    let was = old.metadata()?;
+    let now = new.metadata()?;
+    if (now.uid(), now.gid()) != (was.uid(), was.gid())
+        && fchown(new, Some(was.uid()), Some(was.gid())).is_err()
+    {
+        let _ = fchown(new, None, Some(was.gid()));
+    }
+    let mode = mode_for(was.mode() & 0o777, new.metadata()?.gid() == was.gid());
+    if now.mode() & 0o777 != mode {
+        new.set_permissions(std::fs::Permissions::from_mode(mode))?;
+    }
+    Ok(())
+}
+
+/// The mode for a file that replaces one of mode `was`: that one, or, when it is
+/// of another group, no more for that group than for anyone.
+const fn mode_for(was: u32, same_group: bool) -> u32 {
+    if same_group {
+        return was;
+    }
+    was & (0o707 | (was & 0o007) << 3)
+}
+
+/// Where the archive at `archive` is: a link to it stays one, and what it leads to
+/// is written.
+fn followed(archive: &Path) -> PathBuf {
+    let linked = std::fs::symlink_metadata(archive).is_ok_and(|md| md.is_symlink());
+    let to = linked
+        .then(|| std::fs::canonicalize(archive).ok())
+        .flatten();
+    to.unwrap_or_else(|| archive.to_path_buf())
 }
 
 /// The SHA-256 of the bytes a write took for a member from its staged copy, by
@@ -247,26 +292,29 @@ pub fn once_looked(then: impl FnOnce() + 'static) {
 /// which is a cache: something outside spyc can remove a file from it, and then
 /// the archive could never be written again. The container still holds those
 /// bytes, so refill what's gone before writing — never overwriting a staged copy
-/// that's there, since an edited one is the change being written.
+/// that's there, since an edited one is the change being written, and never one
+/// of a member the write leaves out: a file there would be a save of it.
 fn refill_staging(
     index: &ArchiveIndex,
     original: &File,
     steps: &[RepackStep],
     staging_root: &Path,
 ) -> Result<()> {
-    let missing = steps.iter().any(|step| match &step.source {
-        StepSource::Archived { inner } => index.get(inner).is_some_and(|entry| {
+    let missing = steps.iter().filter_map(|step| match &step.source {
+        StepSource::Archived { inner } => index.get(inner).filter(|entry| {
             matches!(entry.locator, Locator::Staged)
                 && !staging_root.join(entry.staging_rel()).exists()
         }),
-        StepSource::Staging { .. } => false,
+        StepSource::Staging { .. } => None,
     });
-    if missing {
+    let missing: std::collections::HashSet<&str> = missing.map(|e| e.inner.as_str()).collect();
+    if !missing.is_empty() {
         read::restage_missing(
             index.source(),
             original,
             index,
             staging_root,
+            |inner| missing.contains(inner),
             index.entries.len().saturating_add(1024),
         )
         .context("refilling the staging tree from the archive")?;
@@ -562,6 +610,24 @@ mod tests {
             snapshot_original: false,
             free_space_margin: 0,
             verify_budget: u64::MAX,
+        }
+    }
+
+    /// The members of a group the archive wasn't open to read and change nothing
+    /// that not everyone may.
+    #[test]
+    fn a_file_of_another_group_is_open_to_it_only_as_to_anyone() {
+        for (was, other) in [
+            (0o644, 0o644),
+            (0o664, 0o644),
+            (0o640, 0o600),
+            (0o660, 0o600),
+            (0o600, 0o600),
+            (0o755, 0o755),
+            (0o606, 0o606),
+        ] {
+            assert_eq!(mode_for(was, true), was, "{was:o}, the same group");
+            assert_eq!(mode_for(was, false), other, "{was:o}, another group");
         }
     }
 

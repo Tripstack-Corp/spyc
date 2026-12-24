@@ -5,13 +5,16 @@
 //! own path: `/src/pkg.zip` is the root, `/src/pkg.zip/a/b.txt` is a member, and
 //! since the archive is a *file*, nothing real can occupy the paths beneath it.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::fs::listing::Listing;
+use crate::state::private;
 
-use super::index::{ArchiveIndex, IndexEntry};
-use super::journal::{Change, Journal, StagedStat, StagedStats};
+pub use super::given::GivenOut;
+use super::given::{Given, Owner, folded};
+use super::index::{ArchiveEntryKind, ArchiveIndex, IndexEntry};
+use super::journal::{Change, Journal, StagedStats};
 use super::scan::Capability;
 use super::{ArchiveFormat, listing};
 
@@ -53,26 +56,6 @@ impl MemberRef<'_> {
             Self::Archived(entry) => entry.staging_rel(),
             Self::Added { rel, .. } => rel.clone(),
         }
-    }
-}
-
-/// Paths under a staging root that another program may know a member by, though
-/// no record in [`ArchiveMount::staged`] is of the file there: a save at one is
-/// a change to the member (`app::archive`'s `given`).
-pub type GivenOut = BTreeMap<PathBuf, Given>;
-
-/// One of [`GivenOut`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Given {
-    /// The member's path in the archive.
-    pub inner: String,
-    /// The file there when it was last taken as the member's.
-    pub taken: Option<StagedStat>,
-}
-
-impl Given {
-    pub const fn of(inner: String) -> Self {
-        Self { inner, taken: None }
     }
 }
 
@@ -139,8 +122,10 @@ impl ArchiveMount {
     /// rename — a row the user is looking at may be displayed somewhere other
     /// than where the archive stores it.
     pub fn entry_at(&self, path: &Path) -> Option<&IndexEntry> {
-        let shown = self.index.inner_of(path)?;
-        self.index.get(&self.journal.original_of(&shown))
+        let MemberRef::Archived(entry) = self.member_at(path)? else {
+            return None;
+        };
+        Some(entry)
     }
 
     /// The member behind an absolute mount path, archived **or** merely added.
@@ -156,18 +141,24 @@ impl ArchiveMount {
             return None;
         }
         let inner = self.journal.original_of(&shown);
-        if let Some(entry) = self.index.get(&inner) {
+        let stored = self.index.get(&inner);
+        if let Some(entry) = stored.filter(|_| !self.journal.is_deleted(&inner)) {
             return Some(MemberRef::Archived(entry));
         }
-        // An addition's bytes were staged under the path it was added at, and a
+        // The name of a removed member can be that of a file brought in since. An
+        // addition's bytes were staged under the path it was added at, and a
         // later rename moves no bytes — the same path `plan_repack` reads from.
-        self.journal
-            .additions()
-            .any(|added| added == inner)
-            .then(|| MemberRef::Added {
-                rel: PathBuf::from(&inner),
-                inner,
-            })
+        let mut added = self.journal.additions();
+        let added = added.find(|added| self.journal.effective(added) == shown);
+        added.map_or_else(
+            || stored.map(MemberRef::Archived),
+            |added| {
+                Some(MemberRef::Added {
+                    rel: PathBuf::from(added),
+                    inner: added.to_string(),
+                })
+            },
+        )
     }
 
     /// Absolute path of a member's bytes, staged or not yet.
@@ -189,10 +180,17 @@ impl ArchiveMount {
         self.journal.is_dirty()
     }
 
+    /// Where the bytes of `inner` go under the staging root, a member of the
+    /// archive's or one to add.
+    pub fn place_of(&self, inner: &str) -> PathBuf {
+        let entry = self.index.get(inner);
+        entry.map_or_else(|| PathBuf::from(inner), IndexEntry::staging_rel)
+    }
+
     /// The archived member whose bytes go at `rel` under the staging root.
     pub fn placed_at(&self, rel: &Path) -> Option<&IndexEntry> {
         let inner = super::index::inner_of_staged(rel).to_str()?;
-        self.index.get(inner).filter(|e| e.staging_rel() == rel)
+        self.index.get(inner).filter(|e| e.has_bytes_at(rel))
     }
 
     /// The members at a path given out before that no record is of.
@@ -202,26 +200,43 @@ impl ArchiveMount {
     }
 
     /// Every path another program may know a member by once the changes are
-    /// written, with the name the member has then.
+    /// written, with the name the member has then, or had last.
     pub fn given_out(&self) -> GivenOut {
-        let renamed: HashSet<&Path> = (self.journal.changes().iter())
-            .filter_map(|change| match change {
-                Change::Renamed { from, .. } => Some(Path::new(from)),
-                _ => None,
-            })
-            .collect();
+        let mut renamed: HashSet<&Path> = HashSet::new();
+        let mut deleted: HashSet<&Path> = HashSet::new();
+        for change in self.journal.changes() {
+            match change {
+                Change::Renamed { from, .. } => renamed.insert(Path::new(from)),
+                Change::Deleted { inner } => deleted.insert(Path::new(inner)),
+                _ => continue,
+            };
+        }
+        let mut gone: HashMap<String, Owner> = HashMap::new();
         // Every rename is walked only for a member that has one.
-        let then = |inner: &str| {
-            if Path::new(inner).ancestors().any(|at| renamed.contains(at)) {
+        let mut then = |inner: &str| {
+            let of =
+                |named: &HashSet<&Path>| Path::new(inner).ancestors().any(|at| named.contains(at));
+            let name = if of(&renamed) {
                 self.journal.effective(inner)
             } else {
                 inner.to_string()
+            };
+            let known = self.index.get(inner).is_some() || self.journal.is_addition(inner);
+            if known && !of(&deleted) {
+                return Owner::Here(name);
             }
+            let owner = gone.entry(inner.to_string());
+            owner.or_insert_with(|| Owner::gone(name)).clone()
         };
-        let before = self.given.iter().map(|(rel, given)| {
-            let (inner, taken) = (then(&given.inner), given.taken);
-            (rel.clone(), Given { inner, taken })
-        });
+        let mut all = GivenOut::new();
+        for (rel, given) in &self.given {
+            let owner = match &given.owner {
+                Owner::Here(inner) => then(inner),
+                gone @ Owner::Gone { .. } => gone.clone(),
+            };
+            let taken = given.taken;
+            all.insert(rel.clone(), Given { owner, taken });
+        }
         let recorded = self.staged.iter().filter(|(_, stat)| !stat.is_dir);
         let recorded = recorded.map(|(inner, _)| inner);
         // One replaced before it was ever extracted has no record.
@@ -230,13 +245,110 @@ impl ArchiveMount {
             Change::Replaced { inner } => Some(inner),
             _ => None,
         });
-        let known = recorded.chain(replaced).map(|inner| {
-            let entry = self.index.get(inner);
-            let rel = entry.map_or_else(|| PathBuf::from(inner), IndexEntry::staging_rel);
-            (rel, Given::of(then(inner)))
-        });
-        before.chain(known).collect()
+        for inner in recorded.chain(replaced) {
+            let (owner, taken) = (then(inner), None);
+            all.insert(self.place_of(inner), Given { owner, taken });
+        }
+        all
     }
+
+    /// Take the file `inner`, brought in and not written, out again. A program
+    /// may still save it at its path in the staging tree.
+    pub fn forget_addition(&mut self, inner: &str) {
+        let owner = Owner::gone(self.journal.effective(inner));
+        self.journal.forget_addition(inner);
+        self.staged.remove(inner);
+        for given in self.given.values_mut() {
+            if given.owner == Owner::Here(inner.to_string()) {
+                given.owner = owner.clone();
+            }
+        }
+        let at = PathBuf::from(inner);
+        let taken = self.given.get(&at).and_then(|given| given.taken);
+        self.given.insert(at, Given { owner, taken });
+    }
+
+    /// The member given out at `rel` has gone, and a program saved it since: from
+    /// now on it is a file to add, at each path it was given out at. Its name:
+    /// the one it had, `last` where nothing else says, if no other has that.
+    pub fn bring_back(&mut self, rel: &Path, last: &str) -> String {
+        let owner = self.given.get(rel).map(|given| given.owner.clone());
+        if let Some(Owner::Here(inner)) = owner {
+            return inner;
+        }
+        let last = owner.as_ref().map_or(last, Owner::name);
+        let name = self.free_name(last, owner.as_ref());
+        for given in self.given.values_mut() {
+            if Some(&given.owner) == owner.as_ref() {
+                given.owner = Owner::Here(name.clone());
+            }
+        }
+        name
+    }
+
+    /// `last`, or the first of `last-2`, `last-3` and so on that no member
+    /// has, had before the pending changes, or is to have, and whose place in the
+    /// staging tree is given out for none but `owner`.
+    fn free_name(&self, last: &str, owner: Option<&Owner>) -> String {
+        let journal = &self.journal;
+        let mut taken: HashSet<String> = HashSet::new();
+        let members = self.index.entries.iter().map(|e| e.inner.as_str());
+        for inner in members.chain(journal.additions()) {
+            taken.insert(inner.to_lowercase());
+            taken.insert(journal.effective(inner).to_lowercase());
+        }
+        for (rel, given) in &self.given {
+            if Some(&given.owner) != owner {
+                taken.insert(folded(rel));
+                if !given.owner.is_gone() {
+                    taken.insert(given.owner.name().to_lowercase());
+                }
+            }
+        }
+        // A folder it was in may have gone, or be a file's name now.
+        let in_folder = (Path::new(last).ancestors().skip(1))
+            .filter_map(Path::to_str)
+            .filter(|at| !at.is_empty())
+            .all(|at| {
+                let file = self
+                    .index
+                    .get(at)
+                    .is_some_and(|e| e.kind != ArchiveEntryKind::Dir);
+                !file && !journal.is_addition(at) && !journal.is_deleted(at)
+            });
+        let base = if in_folder {
+            last
+        } else {
+            last.rsplit_once('/').map_or(last, |(_, name)| name)
+        };
+        let is_free = |name: &String| {
+            let at = Path::new(name);
+            let own = self.given.get(at).is_some_and(|g| Some(&g.owner) == owner);
+            !taken.contains(&name.to_lowercase())
+                && !journal.is_deleted(name)
+                && (own || private::look(&self.staging_root.join(at)).is_err())
+        };
+        let (mut name, mut n) = (base.to_string(), 1);
+        while !is_free(&name) {
+            n += 1;
+            name = numbered(base, n);
+        }
+        name
+    }
+}
+
+/// `name` with `-n` before its extension.
+fn numbered(name: &str, n: u32) -> String {
+    let (folder, file) = name
+        .rsplit_once('/')
+        .map_or(("", name), |(dir, file)| (dir, file));
+    let file = Path::new(file);
+    let stem = file.file_stem().unwrap_or_default().to_string_lossy();
+    let extension = file
+        .extension()
+        .map_or_else(String::new, |e| format!(".{}", e.to_string_lossy()));
+    let slash = if folder.is_empty() { "" } else { "/" };
+    format!("{folder}{slash}{stem}-{n}{extension}")
 }
 
 /// The mounted archives, newest activity last.
@@ -419,6 +531,12 @@ impl Mounts {
     /// Whether `path` is at or inside an archive being read again after a write.
     pub fn is_reading_again(&self, path: &Path) -> bool {
         self.reading_again.iter().any(|at| path.starts_with(at))
+    }
+
+    /// The paths its members were known by, of an `archive` written and with no
+    /// mount since.
+    pub fn given_before(&self, archive: &Path) -> GivenOut {
+        self.given.get(archive).cloned().unwrap_or_default()
     }
 
     /// The read of `archive` after its write ended, with a mount or without.

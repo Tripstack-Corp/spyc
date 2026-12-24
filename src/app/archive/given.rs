@@ -9,8 +9,10 @@
 //!   extracted before the archive was written and read again. Any file at its
 //!   place is a save.
 //! - A path the member had before a write renamed or removed it. A save there is
-//!   copied to the member's place, or is a file to add. Once spyc puts another
-//!   file there, one brought in under the old name, the path is that file's.
+//!   copied to the member's place, or is a file to add, under a name no other
+//!   has. A member with the old name is extracted elsewhere
+//!   (`crate::archive::given::Places`), but a file the user brings in under it has
+//!   the path from then on.
 //!
 //! The last two are in `ArchiveMount::given`.
 
@@ -19,9 +21,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use super::display_name;
 use super::edits::{AUTO_SCAN_MAX, stat_file};
 use crate::app::App;
-use crate::archive::index::{ArchiveEntryKind, IndexEntry};
+use crate::archive::given::Owner;
+use crate::archive::index::ArchiveEntryKind;
 use crate::archive::journal::StagedStat;
 use crate::archive::mount::ArchiveMount;
 use crate::state::private;
@@ -81,6 +85,20 @@ pub(super) fn unrecorded_save(
     })
 }
 
+/// Whether `now`, the stat of `mount`'s copy of `inner`, is of a save: it isn't as
+/// spyc recorded it, or is an [`unrecorded_save`].
+pub(super) fn is_saved(
+    mount: &ArchiveMount,
+    inner: &str,
+    now: &StagedStat,
+    placed: &Placed,
+) -> bool {
+    mount.staged.get(inner).map_or_else(
+        || unrecorded_save(mount, inner, now, placed),
+        |recorded| recorded != now,
+    )
+}
+
 impl App {
     /// A member's extraction landed at `real`: record it as spyc left it, so
     /// that a save made since is a change. With nothing noted, spyc found a file
@@ -124,6 +142,7 @@ impl App {
     pub(super) fn take_old_path_saves(&mut self, every: bool) -> bool {
         let mut found = Vec::new();
         let mut failed = Vec::new();
+        let mut said = Vec::new();
         let archives: Vec<PathBuf> = self
             .state
             .mounts
@@ -145,8 +164,14 @@ impl App {
             };
             let mut changed = Vec::new();
             for rel in rels {
-                match take_save(mount, &rel) {
-                    Ok(Some(inner)) => changed.push(inner),
+                match take_save(mount, &rel, &self.runtime.archive_shared.placed) {
+                    Ok(Some(save)) => {
+                        said.extend(
+                            save.again
+                                .map(|was| added_again(&archive, &was, &save.inner)),
+                        );
+                        changed.push(save.inner);
+                    }
                     Ok(None) => {}
                     Err(e) => failed.push(format!(
                         "archive: {} is saved, and isn't in the archive's changes: {e:#}",
@@ -158,6 +183,9 @@ impl App {
                 found.push((archive, changed));
             }
         }
+        for what in said {
+            self.state.flash_info(what);
+        }
         for why in failed {
             self.state.flash_error(why);
         }
@@ -165,10 +193,32 @@ impl App {
     }
 }
 
-/// The member a new save at `rel` is of, its bytes put in the member's place;
-/// `None` when there is no new save, or `rel` is a place of the archive's own
+/// What a save of a member that has gone from `archive` is, for a flash: it was
+/// `was`, and is `inner` now.
+pub(super) fn added_again(archive: &Path, was: &str, inner: &str) -> String {
+    let name = display_name(archive);
+    let new = if was == inner {
+        String::new()
+    } else {
+        format!(", as {inner}")
+    };
+    format!("{was}, removed from {name}, was saved since: it is a file to add{new}")
+}
+
+/// A new save at a path given out: of the member `inner`, which its bytes are
+/// put in the place of. `again` is what a member that has gone was called.
+struct Save {
+    inner: String,
+    again: Option<String>,
+}
+
+/// The new save at `rel`, its bytes put in the member's place; `None` when there is no new save, or `rel` is a place of the archive's own
 /// now, which the check of its members looks at.
-fn take_save(mount: &mut ArchiveMount, rel: &Path) -> std::io::Result<Option<String>> {
+fn take_save(
+    mount: &mut ArchiveMount,
+    rel: &Path,
+    placed: &Placed,
+) -> std::io::Result<Option<Save>> {
     if mount.placed_at(rel).is_some() {
         return Ok(None);
     }
@@ -191,19 +241,24 @@ fn take_save(mount: &mut ArchiveMount, rel: &Path) -> std::io::Result<Option<Str
     if rel.to_str().is_some_and(|at| mount.journal.is_addition(at)) {
         return Ok(None);
     }
-    let inner = given.inner.clone();
+    let owner = given.owner.clone();
     // Before the bytes are read: a save in the middle of that is a new one. One
     // that can't be taken is said once.
     if let Some(given) = mount.given.get_mut(rel) {
         given.taken = Some(now);
     }
-    if differs_in_case(mount, rel, found.ino()) {
-        return Ok(None);
+    if let Some(own) = named_in_another_case(mount, rel, found.ino()) {
+        let saved = is_saved(mount, &own, &now, placed);
+        return Ok(saved.then_some(Save {
+            inner: own,
+            again: None,
+        }));
     }
-    let to = mount.index.get(&inner).map_or_else(
-        || mount.staging_root.join(&inner),
-        |entry| mount.staging_path(entry),
-    );
+    let (inner, again) = match owner {
+        Owner::Here(inner) => (inner, None),
+        Owner::Gone { name, .. } => (mount.bring_back(rel, &name), Some(name)),
+    };
+    let to = mount.staging_root.join(mount.place_of(&inner));
     if to != at {
         if let Some(folder) = to.parent() {
             private::make_dir(folder)?;
@@ -216,20 +271,20 @@ fn take_save(mount: &mut ArchiveMount, rel: &Path) -> std::io::Result<Option<Str
             private::write(&to, &bytes)?;
         }
     }
-    Ok(Some(inner))
+    Ok(Some(Save { inner, again }))
 }
 
-/// Whether the file found at `rel`, of inode `ino`, is one of the archive's
-/// own under a name that differs only in case: a disk that ignores case finds
-/// that one at `rel` too.
-fn differs_in_case(mount: &ArchiveMount, rel: &Path, ino: u64) -> bool {
-    let Some(name) = rel.to_str().map(str::to_lowercase) else {
-        return false;
-    };
-    let members = mount.index.entries.iter().map(IndexEntry::staging_rel);
-    let brought = mount.journal.additions().map(PathBuf::from);
+/// The archive's own file that the one found at `rel`, of inode `ino`, is, under
+/// a name that differs only in case: a disk that ignores case has one file for
+/// both names.
+fn named_in_another_case(mount: &ArchiveMount, rel: &Path, ino: u64) -> Option<String> {
+    let name = rel.to_str()?.to_lowercase();
+    let members = mount.index.entries.iter();
+    let members = members.map(|entry| (entry.staging_rel(), entry.inner.as_str()));
+    let brought = mount.journal.additions().map(|a| (PathBuf::from(a), a));
     members
         .chain(brought)
-        .filter(|own| own != rel && own.to_str().is_some_and(|own| own.to_lowercase() == name))
-        .any(|own| private::look(&mount.staging_root.join(own)).is_ok_and(|f| f.ino() == ino))
+        .filter(|(own, _)| own != rel && own.to_str().is_some_and(|o| o.to_lowercase() == name))
+        .find(|(own, _)| private::look(&mount.staging_root.join(own)).is_ok_and(|f| f.ino() == ino))
+        .map(|(_, inner)| inner.to_string())
 }

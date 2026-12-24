@@ -61,7 +61,9 @@ they land in a session-scoped staging dir that is cleaned up on exit.
   `:undo` can bring the old one back. An archive that another program rebuilt,
   replaced or changed on disk since you entered it, or while the write runs,
   isn't written, so nothing it put there is lost and no member gets another
-  one's contents. Your changes stay pending: copy your changed files out,
+  one's contents. One you opened by a symlink is written where it is, and the
+  link stays. A write keeps the archive's mode, and its owner and group where
+  you may set those. Your changes stay pending: copy your changed files out,
   `:archive unmount` it, and enter it again. One whose contents are the same,
   only touched or copied over itself, is written. `:archive discard` throws the
   pending changes away instead; unmounting a changed archive offers to write it
@@ -95,8 +97,10 @@ they land in a session-scoped staging dir that is cleaned up on exit.
   there after a write, or after `:archive discard`, is a pending change, even to
   a member nobody has opened since. To one the write renamed it is a change
   under the new name, and one the write removed is a file to add, as is one saved
-  after `R` and before the write. A file you bring in under a member's old name
-  has that path from then on. An archive with another one mounted inside it is written only once that one is
+  after `R` and before the write. That file has the name the member had last, or,
+  when another member has it by then, the same with `-2` (`notes-2.txt`): spyc
+  says which, and the other member isn't touched. A file you bring in under a
+  member's old name has that path from then on. An archive with another one mounted inside it is written only once that one is
   unmounted.
 - **Changing an archive** — `R` marks a member for removal, `p` puts an
   inventory item in, `c` copies files in, `M` renames a member (an index edit, so
@@ -130,7 +134,9 @@ they land in a session-scoped staging dir that is cleaned up on exit.
   copy of that container in staging, since bytes have to be a real file before
   anything can read them, so `[archive] max_depth` (default 2) bounds it. Writing
   the inner one leaves the outer with a pending change of its own — it says so,
-  and `:archive write` there puts it back.
+  and `:archive write` there puts it back. If the member is a symlink, the
+  written archive takes the link's place in the outer one, and the file it led to
+  isn't changed.
 - **Coming back to a place inside one** — a mark (`ma`), a harpoon slot (`Ha`)
   and the session you quit from can all point inside an archive. Jumping to one
   mounts the archive again on the way, so it doesn't matter that nothing has it
