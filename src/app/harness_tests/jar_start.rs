@@ -493,6 +493,29 @@ fn a_tab_whose_jar_ended_its_lease_is_taken_back() {
     });
 }
 
+/// #2535: what is typed once the jar has ended its lease, before spyc has
+/// taken the tab back, reaches the program whole and in order, with what is
+/// typed meanwhile: never the end of a line without its start.
+#[test]
+fn a_line_typed_as_the_tabs_lease_has_ended_reaches_its_program_whole() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        live_tab(&mut app, dir.path());
+        lapse(&mut app);
+        for key in [b"a", b"-", b"w"] {
+            type_into(&mut app, key);
+        }
+        assert!(app.retake_lapsed_tabs(), "the tab is taken back");
+        type_into(&mut app, b"hole-");
+        land(&mut app);
+        type_into(&mut app, b"line\r");
+        shows(&mut app, "line");
+        shows(&mut app, "a-whole-line");
+        end(&mut app);
+    });
+}
+
 /// A tab left detached because its jar answers to another spyc has no lease
 /// of this spyc's to lapse: it's never taken back, so it can't loop.
 #[test]
