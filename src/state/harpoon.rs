@@ -272,9 +272,19 @@ fn lock_lists() -> std::io::Result<Option<std::fs::File>> {
     };
     let file =
         crate::state::private::open_file(&dir.join("harpoon/changing.lock"), OFlags::empty())?;
+    locked(file, |file| {
+        flock(file, FlockOperation::NonBlockingLockExclusive)
+    })
+}
+
+/// `file` once `lock` has locked it, asked again while a peer holds it.
+fn locked(
+    file: std::fs::File,
+    lock: impl Fn(&std::fs::File) -> rustix::io::Result<()>,
+) -> std::io::Result<Option<std::fs::File>> {
     let until = std::time::Instant::now() + LOCK_WAIT;
     loop {
-        match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+        match lock(&file) {
             Ok(()) => return Ok(Some(file)),
             Err(rustix::io::Errno::WOULDBLOCK) if std::time::Instant::now() < until => {
                 std::thread::sleep(LOCK_RETRY);
@@ -487,6 +497,23 @@ mod tests {
             h.change(|h| h.append(PathBuf::from("/a"))).unwrap();
             assert_eq!(Harpoon::load(project).slots, [PathBuf::from("/a")]);
         });
+    }
+
+    /// A file system with no `flock` lets a change be made without the lock,
+    /// as with no state directory; any other failure refuses it.
+    #[test]
+    fn a_file_system_without_locks_refuses_no_change() {
+        use rustix::io::Errno;
+        let asked = |e: Errno| locked(tempfile::tempfile().unwrap(), move |_| Err(e));
+        for e in [
+            Errno::NOTSUP,
+            Errno::OPNOTSUPP,
+            Errno::NOLCK,
+            Errno::NOSYS,
+        ] {
+            assert!(matches!(asked(e), Ok(None)), "{e:?}: {:?}", asked(e));
+        }
+        assert!(asked(Errno::IO).is_err(), "a real failure is still one");
     }
 
     /// The menu's reorder says which goes ahead, so one a second spyc already
