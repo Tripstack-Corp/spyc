@@ -2086,10 +2086,10 @@ mod tests {
     /// Owner ruling 77: a link into a versioned folder, `bin/spyc` naming
     /// `versions/2.4.0/spyc`, moved to `versions/3.0.0/spyc` by the next
     /// install. A session's spyc started through the link runs from the
-    /// link's path, as macOS's `current_exe` keeps it: that path is the new
+    /// link's path (`spyc_jar::started_by`): that path is the new
     /// file now, the one `spyc attach` runs, so the session is behind and is
-    /// offered the upgrade. One whose path was read with the link followed,
-    /// as Linux reads `/proc/self/exe`, runs from `versions/2.4.0/spyc`,
+    /// offered the upgrade. One started from the file itself, or whose path
+    /// was read with the link followed, runs from `versions/2.4.0/spyc`,
     /// which the install left as it was: another file than `spyc attach`'s,
     /// and no newer one there, so it is offered nothing (its own stamp, in
     /// `app::detach`'s tests, finds nothing newer either).
@@ -2107,8 +2107,7 @@ mod tests {
         std::os::unix::fs::symlink(new, &moved).unwrap();
         std::fs::rename(&moved, &link).unwrap();
 
-        // `spyc attach` run through the link: its own path kept (macOS) or
-        // followed (Linux).
+        // `spyc attach` run through the link: its own path kept, or followed.
         for here in [&link, new] {
             assert!(
                 same_file(&link, here),

@@ -29,7 +29,7 @@ test-support = []
 
 [dependencies]
 anyhow = "1"
-rustix = { version = "1.1.4", features = ["process", "fs", "termios", "pty", "event", "net", "stdio", "pipe"] }
+rustix = { version = "1.1.4", features = ["process", "fs", "termios", "pty", "event", "net", "stdio", "pipe", "param"] }
 # The columns a name takes, so `clean::shown` cuts it by display width (#1868).
 unicode-width = "0.2"
 

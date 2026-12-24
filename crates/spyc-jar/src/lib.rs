@@ -80,6 +80,7 @@ pub mod pty;
 pub mod record;
 mod resume;
 pub mod spawn;
+pub mod started_by;
 pub mod state;
 pub mod store;
 mod threads;
