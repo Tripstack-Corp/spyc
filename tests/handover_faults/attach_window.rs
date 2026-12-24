@@ -8,7 +8,7 @@
 //! taker is stopped there (`SIGSTOP`), and the giver let on, so its jars have
 //! no owner for as long as the taker stands.
 
-use super::detach_window::{Stopped, hold, kept_for, ownerless, spyc_r_restores_a_copy};
+use super::detach_window::{Stopped, hold, kept_for, ownerless, signal, spyc_r_restores_a_copy};
 use super::release::giver_and_asker;
 use super::*;
 
@@ -211,6 +211,30 @@ fn a_terminal_whose_session_another_spyc_has_isnt_told_to_restore_it() {
     says_only_that_it_moved(&mut client, &name);
     std::fs::remove_file(&file).unwrap();
     no_check_fired(&world, "after the :attach project");
+}
+
+/// A terminal attached to a session whose spyc is killed is told that its
+/// tabs' programs still run and that `spyc -r` brings it back: no other spyc
+/// takes it, and its jars have no owner.
+#[test]
+fn a_terminal_whose_sessions_spyc_is_killed_is_told_to_restore_it() {
+    let _turn = Turn::take();
+    let world = World::new();
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let (_a, giver, name, _gave, before) = giver_and_asker(&world, None);
+    let mut client = attached_to(&world, &name);
+    signal(giver, rustix::process::Signal::KILL);
+    let _ = client.exit();
+    let hint = format!("the saved session {name} still has programs running");
+    assert!(
+        client.text().contains(&hint),
+        "nothing says how to bring it back: {}",
+        client.tail()
+    );
+    assert!(
+        before.jars.values().all(|p| alive(*p)),
+        "a program ended with the session's spyc"
+    );
 }
 
 /// Whether a spyc holds a session's handover lock, as a `spyc -r` reads it:
