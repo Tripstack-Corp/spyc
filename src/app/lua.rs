@@ -754,6 +754,21 @@ mod tests {
         assert!(!lua_runaway_due(false, Duration::ZERO, soft));
     }
 
+    /// #1980: a script's failed call is flashed with the path it gave cleaned
+    /// and cut.
+    #[test]
+    fn a_failed_calls_flash_shows_the_scripts_path_cleaned() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        app.run_lua_mcp(McpCommand::NavigateTo {
+            path: format!("/no\u{202e}such/\u{200b}{}", "x".repeat(900)),
+        });
+        let flash = app.flash_text().unwrap_or_default();
+        assert!(flash.starts_with("lua: "), "premise: {flash:?}");
+        assert!(flash.contains(r"/no\u{202e}such/\u{200b}"), "{flash:?}");
+        assert!(!flash.contains(&"x".repeat(400)), "uncut: {flash:?}");
+    }
+
     /// Regression: a `spyc.command`-registered `:`-command (from init.lua) must
     /// route through the App-layer Lua dispatch, NOT be swallowed by the pure
     /// `AppState::dispatch_command`'s "unknown command" arm. The pure half can't
