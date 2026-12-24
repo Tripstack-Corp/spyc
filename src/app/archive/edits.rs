@@ -533,6 +533,13 @@ impl App {
         }
     }
 
+    /// A late save is a file to add: give it its row, and record where it is, a path
+    /// given out from then on.
+    pub(super) fn show_additions(&mut self) {
+        self.record_staged_additions();
+        self.state.show_mounts();
+    }
+
     /// Take what each staging watch saw since the loop last looked: each
     /// member it named waits in its `touched` for a check. A watch that can
     /// no longer say what changed is dropped, and its mount is checked by
@@ -681,6 +688,7 @@ impl App {
     /// longer holds, removed while an editor had it open, is one to add.
     pub(super) fn record_replacements(&mut self, found: Vec<(PathBuf, Vec<String>)>) -> bool {
         let any = !found.is_empty();
+        let mut added = false;
         for (archive, changed) in found {
             let Some(mount) = self.state.mounts.get_mut(&archive) else {
                 continue;
@@ -691,11 +699,14 @@ impl App {
                     mount.journal.replace(&inner);
                 } else if !known {
                     mount.journal.add(&inner);
+                    added = true;
                 }
                 mount.editing.retain(|w| *w != inner);
             }
         }
-        if any {
+        if added {
+            self.show_additions();
+        } else if any {
             // The rows are cached against `list_generation`, and an edit doesn't
             // change which rows exist — only what one of them should now say. The
             // rebuild is what makes the marker appear rather than waiting for the

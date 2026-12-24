@@ -179,6 +179,9 @@ impl App {
             }
             pending.push(copy.inner);
         }
+        if !pending.is_empty() {
+            self.show_additions();
+        }
         crate::pause::at("archive.restored");
         let stuck = held.copies.first().map(|copy| held.root.join(&copy.rel));
         held.copies
