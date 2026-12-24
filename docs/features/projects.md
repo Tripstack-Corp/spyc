@@ -286,7 +286,9 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   session, so `zot -s NAME` starts as `zot`. A copy of a session saved on another machine (below)
   holds the agents you opened back as well. A session whose spyc died while it moved a project
   or tab out comes back without what moved, which the new session's spyc
-  has. A `running` row is checked again when you pick it: if the spyc that
+  has, and the restore's message says how many tabs it left and names the
+  session and pid of the spyc running them. A `running` row is checked again
+  when you pick it: if the spyc that
   had the session has ended since the picker opened, the session comes back
   whole and takes its jars back. A jar that still names a spyc that has
   ended as its owner is taken back once it says that spyc has gone; its tab

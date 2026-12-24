@@ -322,6 +322,9 @@ impl App {
         others.held.extend(held_here);
         others.taken_by.clone_from(&claimed.by);
         others.ended = ended;
+        if !running {
+            others.left_with = take::left_with(read, &judged.held);
+        }
         let adopt = !running && others.unopened.is_empty() && judged.unanswered.is_empty();
         if adopt {
             // Read before any save rewrites the file (owner ruling 92).
@@ -838,6 +841,8 @@ struct RestoreOutcome {
     /// The tabs and tasks whose jars didn't answer when asked and have gone
     /// since, as named ([`flash::ended_since_asked`]).
     ended: Vec<String>,
+    /// What was left to the running spycs that have it ([`take::left_with`]).
+    left_with: Option<String>,
 }
 
 /// A project [`App::restore_out_of_view`] opened: its id, what went wrong

@@ -383,6 +383,39 @@ fn running_beside(read: &Manifest) -> Vec<Manifest> {
     all
 }
 
+/// How a restore of `read` says what it left to the running spycs that `held`
+/// it, whose sessions they are named by (#2142); `None` when it left nothing.
+pub(super) fn left_with(read: &Manifest, held: &HashSet<PathBuf>) -> Option<String> {
+    let theirs = |m: &Manifest| m.jar_sockets().any(|s| held.contains(s));
+    if !theirs(read) {
+        return None;
+    }
+    let tabs = read.projects.iter().flat_map(|p| &p.tabs);
+    let tabs = tabs.filter(|t| t.jar_socket.as_ref().is_some_and(|s| held.contains(s)));
+    let tasks = read.tasks.iter().filter(|t| held.contains(&t.jar_socket));
+    let counts = [(tabs.count(), "tab(s)"), (tasks.count(), "task(s)")];
+    let what: Vec<String> = (counts.iter())
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, what)| format!("{n} {what}"))
+        .collect();
+    let whose: Vec<String> = (running_beside(read).iter())
+        .filter(|m| theirs(m))
+        .map(|m| match m.pid {
+            Some(pid) => format!("{} (pid {pid})", shown_name(m)),
+            None => shown_name(m),
+        })
+        .collect();
+    let whose = if whose.is_empty() {
+        "another running spyc".to_owned()
+    } else {
+        whose.join(", ")
+    };
+    Some(format!(
+        "{} left to {whose}, still running there",
+        what.join(" and ")
+    ))
+}
+
 /// Claim `read` for a restore that takes it as its own, then read it again.
 /// A spyc with no sessions directory saves nothing another could read, and
 /// claims nothing; a claim of its own doesn't refuse it, as one loop restores
