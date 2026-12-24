@@ -368,7 +368,7 @@ fn moving_the_start_dir_tells_the_watcher() {
         let app = &mut t.app;
         let (tx, rx) = std::sync::mpsc::channel();
         let mut ctx = RunCtx::for_test();
-        ctx.watch_tx = Some(tx);
+        ctx.watch_tx = Some(tx.into());
         app.sync_watch(&mut ctx);
         let _primed = rx.try_iter().count();
         let _ = app
@@ -379,7 +379,8 @@ fn moving_the_start_dir_tells_the_watcher() {
             .try_iter()
             .filter_map(|c| match c {
                 crate::app::watch::WatchCommand::SyncConfigParents(parents) => Some(parents),
-                crate::app::watch::WatchCommand::SyncListing { .. } => None,
+                crate::app::watch::WatchCommand::SyncListing { .. }
+                | crate::app::watch::WatchCommand::Recount => None,
             })
             .collect();
         let sub = t.x_home.join("sub");

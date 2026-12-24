@@ -1,6 +1,7 @@
 //! Help content — the `?` screen. Rendered via the pager so it scrolls
 //! and supports search. Content is hardcoded so it always reflects what
-//! the resolver actually binds; user bindings from `.spycrc` are appended.
+//! the resolver actually binds; user bindings from `.spycrc` are appended,
+//! and a row whose key one of them took says so.
 
 use ratatui::{
     style::{Modifier, Style},
@@ -8,7 +9,8 @@ use ratatui::{
 };
 
 use super::display_pad_right;
-use crate::keymap::UserKeymap;
+use crate::keymap::live_key::first_key;
+use crate::keymap::{Action, BoundAction, Resolver, ResolverOutcome, UserKeymap};
 use crate::ui::theme::Theme;
 
 struct Section {
@@ -627,6 +629,17 @@ const SECTIONS: &[Section] = &[
     },
 ];
 
+/// The sections whose rows a binding doesn't touch: another view's own keys,
+/// and rows that name no key.
+const NOT_THE_LISTS: [&str; 6] = [
+    "Key tiers",
+    "Inventory view (inside i)",
+    "Pane default command (^a c)",
+    "Capture mode (! / !!) — substitution & runtime keys",
+    "Divider glyphs",
+    "CLI Flags",
+];
+
 /// Every row's key column with its section's title, for the guard that every
 /// default binding is in this overlay (`keymap::resolver::tests::documented`).
 #[cfg(test)]
@@ -662,7 +675,13 @@ pub fn build_lines(theme: &Theme, user_keymap: &UserKeymap, col_w: usize) -> Vec
         }
         out.push(Line::from(Span::styled(section.title, section_style)));
         for (keys, desc) in section.rows {
-            emit_row(&mut out, keys, desc, col_w, key_w, key_style, desc_style);
+            // A row that starts so is another view's.
+            let desc = if NOT_THE_LISTS.contains(&section.title) || desc.starts_with("(in ") {
+                (*desc).to_string()
+            } else {
+                format!("{desc}{}", taken_note(keys, user_keymap))
+            };
+            emit_row(&mut out, keys, &desc, col_w, key_w, key_style, desc_style);
         }
     }
 
@@ -682,6 +701,43 @@ pub fn build_lines(theme: &Theme, user_keymap: &UserKeymap, col_w: usize) -> Vec
     }
 
     out
+}
+
+/// What a row for `keys` adds when a binding of the user's took one of them,
+/// or the first key of a chord: which, so the row isn't read as still true.
+fn taken_note(keys: &str, user: &UserKeymap) -> String {
+    let (mut rebound, mut unbound) = (Vec::new(), Vec::new());
+    // Alternatives are two spaces apart, some with a slash between, which is
+    // the search key where it stands alone.
+    let alternatives: Vec<&str> = keys.split("  ").collect();
+    for one in &alternatives {
+        if *one == "/" && alternatives.len() > 1 {
+            continue;
+        }
+        let Some((written, press)) = first_key(one) else {
+            continue;
+        };
+        let Some(bound) = user.find(&press) else {
+            continue;
+        };
+        let default = Resolver::new().feed(press, &UserKeymap::default());
+        match bound {
+            BoundAction::Plain(a) if default == ResolverOutcome::Action(a.clone()) => {}
+            BoundAction::Plain(Action::Noop) => unbound.push(written),
+            _ => rebound.push(written),
+        }
+    }
+    // One chord key can begin several of them.
+    unbound.dedup();
+    rebound.dedup();
+    let note = |verb: &str, keys: &[&str]| {
+        if keys.is_empty() {
+            String::new()
+        } else {
+            format!(" (you {verb} {})", keys.join(", "))
+        }
+    };
+    note("rebound", &rebound) + &note("unbound", &unbound)
 }
 
 /// Widest key string across all built-in rows plus the user's custom
@@ -743,6 +799,53 @@ fn wrap_description(text: &str, max: usize) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The description `?` gives the row for `keys` in the section titled
+    /// `title`, with `keymap` in force.
+    fn described(keymap: &[&str], title: &str, keys: &str) -> String {
+        let bindings = keymap
+            .iter()
+            .map(|line| crate::config::dsl::parse(line).unwrap().unwrap())
+            .collect();
+        let keymap = UserKeymap::from_bindings(bindings);
+        let lines: Vec<String> = build_lines(&Theme::default(), &keymap, 400)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        let section = lines.iter().position(|l| l == title).expect("the section");
+        lines[section..]
+            .iter()
+            .find_map(|l| l.strip_prefix(&format!("  {keys}  ")))
+            .unwrap_or_else(|| panic!("{keys} is in {title}"))
+            .trim()
+            .to_string()
+    }
+
+    /// #909: a row whose key a binding of the user's took says so, and only
+    /// that one: not a key of another view, nor one bound to what it did.
+    #[test]
+    fn a_row_whose_key_the_user_rebound_says_so() {
+        let (files, git) = ("Directories & files", "Git");
+        let plain = described(&[], files, "e  v");
+        assert!(!plain.contains("bound"), "{plain:?}");
+
+        let rebound = described(&["map e git_blame"], files, "e  v");
+        assert_eq!(rebound, format!("{plain} (you rebound e)"));
+
+        let diff = described(&[], git, "g d");
+        let unbound = described(&["unmap g"], git, "g d");
+        assert_eq!(unbound, format!("{diff} (you unbound g)"));
+
+        let same = described(&["map v enter_or_edit"], files, "e  v");
+        assert_eq!(same, plain, "v does what it did");
+
+        let inventory = "Inventory view (inside i)";
+        let taken = described(&["map <Space> down"], inventory, "t  Space");
+        assert_eq!(taken, described(&[], inventory, "t  Space"));
+        let leader = "Global menu (leader: Space, or ^a Space from the pane)";
+        let taken = described(&["map <Space> down"], leader, "Space s");
+        assert_eq!(taken, "session info (you rebound Space)");
+    }
 
     #[test]
     fn short_description_not_wrapped() {

@@ -56,6 +56,25 @@ impl NamedKey {
             Self::Fn(n) => format!("F{n}"),
         }
     }
+
+    const fn code(self) -> KeyCode {
+        match self {
+            Self::Enter => KeyCode::Enter,
+            Self::Space => KeyCode::Char(' '),
+            Self::Tab => KeyCode::Tab,
+            Self::Backspace => KeyCode::Backspace,
+            Self::Esc => KeyCode::Esc,
+            Self::Up => KeyCode::Up,
+            Self::Down => KeyCode::Down,
+            Self::Left => KeyCode::Left,
+            Self::Right => KeyCode::Right,
+            Self::Home => KeyCode::Home,
+            Self::End => KeyCode::End,
+            Self::PageUp => KeyCode::PageUp,
+            Self::PageDown => KeyCode::PageDown,
+            Self::Fn(n) => KeyCode::F(n),
+        }
+    }
 }
 
 impl KeyChord {
@@ -80,25 +99,16 @@ impl KeyChord {
                     && matches!(ev.code,
                         KeyCode::Char(k) if k.eq_ignore_ascii_case(c))
             }
-            Self::Named(n) => {
-                let expected = match n {
-                    NamedKey::Enter => KeyCode::Enter,
-                    NamedKey::Space => KeyCode::Char(' '),
-                    NamedKey::Tab => KeyCode::Tab,
-                    NamedKey::Backspace => KeyCode::Backspace,
-                    NamedKey::Esc => KeyCode::Esc,
-                    NamedKey::Up => KeyCode::Up,
-                    NamedKey::Down => KeyCode::Down,
-                    NamedKey::Left => KeyCode::Left,
-                    NamedKey::Right => KeyCode::Right,
-                    NamedKey::Home => KeyCode::Home,
-                    NamedKey::End => KeyCode::End,
-                    NamedKey::PageUp => KeyCode::PageUp,
-                    NamedKey::PageDown => KeyCode::PageDown,
-                    NamedKey::Fn(n) => KeyCode::F(*n),
-                };
-                ev.code == expected
-            }
+            Self::Named(n) => ev.code == n.code(),
+        }
+    }
+
+    /// The press that triggers this chord.
+    const fn press(&self) -> KeyEvent {
+        match self {
+            Self::Char(c) => KeyEvent::new(KeyCode::Char(*c), KeyModifiers::NONE),
+            Self::Ctrl(c) => KeyEvent::new(KeyCode::Char(*c), KeyModifiers::CONTROL),
+            Self::Named(n) => KeyEvent::new(n.code(), KeyModifiers::NONE),
         }
     }
 }
@@ -206,6 +216,17 @@ impl UserKeymap {
     /// the help overlay so the user sees their own `.spycrc` entries.
     pub fn iter(&self) -> std::slice::Iter<'_, UserBinding> {
         self.entries.iter()
+    }
+
+    /// The key bound to `action`, the last one where there are several; not one
+    /// a later binding took for something else.
+    pub fn key_for(&self, action: &Action) -> Option<&KeyChord> {
+        let fires = |bound: &BoundAction| matches!(bound, BoundAction::Plain(a) if a == action);
+        self.entries
+            .iter()
+            .rev()
+            .map(|b| &b.chord)
+            .find(|chord| self.find(&chord.press()).is_some_and(fires))
     }
 
     pub fn find(&self, ev: &KeyEvent) -> Option<&BoundAction> {

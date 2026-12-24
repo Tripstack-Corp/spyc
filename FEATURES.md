@@ -162,7 +162,7 @@ unambiguous:
 - The divider also shows the active tab's *live* cwd. If the subprocess
   has `cd`'d away from where spyc launched it, the cwd is prefixed
   with `↪` and rendered in the active-tab colour — useful when a `bash`
-  tab has wandered.
+  tab has wandered. A folder opened through a link keeps its name.
 
 ## Configuration
 
