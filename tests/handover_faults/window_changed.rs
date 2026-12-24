@@ -64,3 +64,78 @@ fn a_window_resized_in_two_visits_to_a_subshell_never_goes_back_a_size() {
         "a size the window no longer had"
     );
 }
+
+/// Set, [`becomes_a_spyc_that_blocks_window_changes`] runs this spyc.
+const BLOCKED: &str = "SPYC_TEST_BLOCKED_SPYC";
+
+/// Run by [`started_blocked`]: a process's blocked signals stay blocked in
+/// what it becomes.
+#[test]
+#[ignore = "run by started_blocked"]
+fn becomes_a_spyc_that_blocks_window_changes() {
+    use nix::sys::signal::{SigSet, SigmaskHow, Signal, pthread_sigmask};
+    use std::os::unix::process::CommandExt;
+    let Some(spyc) = std::env::var_os(BLOCKED) else {
+        return;
+    };
+    let mut change = SigSet::empty();
+    change.add(Signal::SIGWINCH);
+    pthread_sigmask(SigmaskHow::SIG_BLOCK, Some(&change), None).unwrap();
+    panic!("no spyc: {}", std::process::Command::new(spyc).exec());
+}
+
+/// A spyc with one tab, started with `SIGWINCH` blocked.
+fn started_blocked(world: &World) -> Spyc {
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let a = Spyc::start_with(
+        world,
+        &std::env::current_exe().unwrap(),
+        (&world.home("ha", 1), &world.project("alpha")),
+        &[
+            "--exact",
+            "window_changed::becomes_a_spyc_that_blocks_window_changes",
+            "--ignored",
+            "--nocapture",
+        ],
+        &[(BLOCKED, env!("CARGO_BIN_EXE_spyc"))],
+    );
+    a.wait_drawn("alpha-files.txt");
+    running(world, &[(a.pid(), 1)]);
+    // Its input reader looks at the terminal by itself for 10 s, for a late
+    // answer to spyc's questions. A rest too short for a slow machine misses
+    // the fault, and fails nothing.
+    std::thread::sleep(Duration::from_secs(12));
+    #[cfg(target_os = "linux")]
+    {
+        let status = std::fs::read_to_string(format!("/proc/{}/status", a.pid())).unwrap();
+        let set = status.lines().find_map(|l| l.strip_prefix("SigBlk:"));
+        let set = u64::from_str_radix(set.unwrap().trim(), 16).unwrap();
+        assert_ne!(set & (1 << (libc::SIGWINCH - 1)), 0, "premise: it blocks");
+    }
+    a
+}
+
+/// `^d` ends it with no other key typed, its input reader waiting for one by
+/// the time it is told to stop.
+#[test]
+fn a_detach_ends_a_spyc_started_with_window_changes_blocked() {
+    let _turn = Turn::take();
+    let (world, stops) = World::pausing_spyc_at("reader.stops");
+    let mut a = started_blocked(&world);
+    a.type_keys(b"\x04");
+    let gate = detach_window::hold(&stops, "spyc is about to stop its input reader");
+    // It looks again 10 ms after a key.
+    std::thread::sleep(Duration::from_millis(500));
+    drop(gate);
+    assert!(a.exit().success(), "the ^d failed: {}", a.tail());
+}
+
+/// Its window's change reaches its tab's program with no key typed.
+#[test]
+fn a_spyc_started_with_window_changes_blocked_hears_them() {
+    let _turn = Turn::take();
+    let world = World::new();
+    let a = started_blocked(&world);
+    a.resize(30, 110);
+    assert_eq!(widths_until(&world, 110, &a), [120, 110]);
+}

@@ -1441,7 +1441,21 @@ mod foreground_exec_tests {
                 }
             })
         };
-        let handle = super::ReaderHandle {
+        let handle = handle_on(reader, stop);
+        let stopped = std::thread::spawn(move || drop(handle));
+        crate::patience::until("the reader's end", Duration::from_millis(1), || {
+            stopped.is_finished()
+        });
+        signal_hook::low_level::unregister(heard);
+    }
+
+    /// The handle of `reader`, a thread that stands in for the input reader,
+    /// told to end by `stop`.
+    fn handle_on(
+        reader: std::thread::JoinHandle<()>,
+        stop: Arc<AtomicBool>,
+    ) -> super::ReaderHandle {
+        super::ReaderHandle {
             stop,
             park: Arc::default(),
             acked: Arc::default(),
@@ -1450,12 +1464,23 @@ mod foreground_exec_tests {
             handle: Some(reader),
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             _close_watch: None,
-        };
+        }
+    }
+
+    /// #2610: a stop waits a while for the reader's end, never for good: a
+    /// quit or a `^d` goes on without one that hears no bell.
+    #[test]
+    fn a_stop_goes_on_without_a_reader_that_hears_no_bell() {
+        let (end, held) = std::sync::mpsc::channel::<()>();
+        let deaf = std::thread::spawn(move || {
+            let _ = held.recv();
+        });
+        let handle = handle_on(deaf, Arc::default());
         let stopped = std::thread::spawn(move || drop(handle));
-        crate::patience::until("the reader's end", Duration::from_millis(1), || {
+        crate::patience::until("the stop's end", Duration::from_millis(1), || {
             stopped.is_finished()
         });
-        signal_hook::low_level::unregister(heard);
+        drop(end);
     }
 
     /// `park_and_wait` short-circuits (does not burn the full ~200 ms
