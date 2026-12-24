@@ -19,6 +19,7 @@
 
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, fchown};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -188,6 +189,8 @@ pub fn repack(
     PACKED.with(|run| run.take().map(|run| run()));
 
     let bytes = std::fs::metadata(tmp.path()).map_or(0, |m| m.len());
+    as_the_old_one(&original.file, tmp.as_file())
+        .with_context(|| format!("giving the new {} the old one's mode", archive.display()))?;
     // `persist` is the rename. Until this line the original is untouched.
     original.is_still_at(archive, index)?;
     tmp.persist(archive)
@@ -200,6 +203,27 @@ pub fn repack(
         snapshot,
         sums,
     })
+}
+
+/// Give `new`, which only its writer can read, the mode of `old`, and its owner
+/// and group where that is allowed.
+fn as_the_old_one(old: &File, new: &File) -> Result<()> {
+    let was = old.metadata()?;
+    let now = new.metadata()?;
+    if (now.uid(), now.gid()) != (was.uid(), was.gid())
+        && fchown(new, Some(was.uid()), Some(was.gid())).is_err()
+    {
+        let _ = fchown(new, None, Some(was.gid()));
+    }
+    let mut mode = was.mode() & 0o777;
+    if new.metadata()?.gid() != was.gid() {
+        // Another group's members get no more than anyone has.
+        mode &= 0o707 | (mode & 0o007) << 3;
+    }
+    if now.mode() & 0o777 != mode {
+        new.set_permissions(std::fs::Permissions::from_mode(mode))?;
+    }
+    Ok(())
 }
 
 /// Where the archive at `archive` is: a link to it stays one, and what it leads to
