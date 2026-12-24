@@ -61,6 +61,14 @@ impl Drop for ReaderHandle {
         self.stop.store(true, std::sync::atomic::Ordering::Release);
         if let Some(h) = self.handle.take() {
             h.thread().unpark(); // in case it's parked
+            // It comes back within its poll, unless its terminal has closed:
+            // crossterm then holds it for ever (#2530), and the watch says so.
+            while !h.is_finished() {
+                if self.reader_done.load(std::sync::atomic::Ordering::Acquire) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
             let _ = h.join();
         }
     }
