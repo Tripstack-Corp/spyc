@@ -184,6 +184,7 @@ pub fn run(name: Option<&str>, force: bool) -> anyhow::Result<()> {
     name_this_terminal(&chosen.socket);
     crate::terminal::restore_on_signal(&displaced(&chosen.name));
     let spyc = session_spyc(&chosen.socket);
+    crate::pause::at("attach.connects");
     let attached = super::place::attach(&chosen.socket, &token);
     crate::pause::at("attach.ended");
     // The session's spyc may have ended without a quit of its own (killed,

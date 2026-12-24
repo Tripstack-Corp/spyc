@@ -42,9 +42,10 @@
 //! `archive.restored`, the changes held aside put back in that mount and not
 //! yet in the list beside it;
 //! `shutdown.asked`, `spyc shutdown` with its session's spyc having said it
-//! will end, before it looks whether it has (#2491), and `attach.ended`,
-//! `spyc attach` with its attach over, before it looks whether the session
-//! ended;
+//! will end, before it looks whether it has (#2491), and `attach.connects`,
+//! `spyc attach` about to connect to a session with no terminal attached
+//! (#2617), and `attach.ended`, with its attach over, before it looks whether
+//! the session ended;
 //! `restart.before-kill`, a `^a R` with every check that can refuse it
 //! passed and its kill not yet sent, and `app.gone`, the loop ended and the
 //! `App` dropped, the process still to exit, a panic's unwinding included
