@@ -299,6 +299,7 @@ impl PtyHost {
                     j.socket.as_deref(),
                     j.signals.clone(),
                     j.adoption.is_some(),
+                    spec.forget.tab().is_some(),
                 );
                 jar_parts(j)?
             }

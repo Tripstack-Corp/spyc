@@ -679,8 +679,16 @@ fn tokens_not_of_sessions(world: &World) -> Vec<String> {
         .collect()
 }
 
+/// The jar tokens in `world`'s state but those of its sessions' own jars. A
+/// tab's start mark, left for a save to take, offers its jar to no look.
+fn tokens_alone(world: &World) -> Vec<String> {
+    let mut left = tokens_not_of_sessions(world);
+    left.retain(|name| !name.ends_with(".starting"));
+    left
+}
+
 /// #2050: a tab's start that panics on its worker once its jar runs tells
-/// that jar to end and forgets it, its token and its start mark, so the look
+/// that jar to end and forgets its token, so the look
 /// for jars no spyc owns offers it to no one. Under load the look could ask
 /// the jar after it had let its owner go, its program killed and its exit
 /// not taken, and offer it as one whose program still ran. Here the look
@@ -726,10 +734,10 @@ fn a_start_that_panics_on_its_worker_offers_its_jar_to_no_one() {
         seen,
     );
     // The start has landed: the look starts only after.
-    let left = tokens_not_of_sessions(&world);
+    let left = tokens_alone(&world);
     assert!(
         left.is_empty(),
-        "the start that panicked once its jar ran left that jar's token or start mark, so a \
+        "the start that panicked once its jar ran left that jar's token, so a \
          look could offer the jar it had told to end: {left:?}; {}",
         seen()
     );
@@ -960,7 +968,7 @@ fn processes_of(state: &Path, known: &[i32]) -> Vec<i32> {
 /// start fails (`point`, `tui.jar-parts.err`) or panics (`tui.jar-parts`)
 /// as its host takes the jar's parts, before the pane is made. Each fact is
 /// read once, at the point that settles it, never waited for: once spyc has
-/// noted the failure, no token or start mark is left; the look for jars no
+/// noted the failure, no token is left; the look for jars no
 /// spyc owns, held (`orphans-before-reads`) until then, offers none; and once
 /// spyc has quit and every jar has read its connection to the end, so has
 /// acted on any Kill spyc sent it, every program the start began has ended
@@ -1000,10 +1008,10 @@ fn a_start_that_fails_taking_its_jar(point: &str) {
     );
     // Noted, the failure has dropped the start's guard: what it forgot is
     // gone now, with no wait for the programs.
-    let left = tokens_not_of_sessions(&world);
+    let left = tokens_alone(&world);
     assert!(
         left.is_empty(),
-        "[{point}] the failed start left its jar's token or start mark: {left:?}; {}",
+        "[{point}] the failed start left its jar's token: {left:?}; {}",
         seen()
     );
     let mut programs: Vec<i32> = world.starts().into_iter().map(|(p, _)| p).collect();
@@ -1149,10 +1157,7 @@ fn failed_take_back(world: &World, point: &str, tabs: usize) -> (Spyc, Before) {
         || before.jars.keys().all(|s| answered_owner(s).is_none()),
         || format!("jars {:?}", before.jars.keys().collect::<Vec<_>>()),
     );
-    let tokens: Vec<String> = tokens_not_of_sessions(world)
-        .into_iter()
-        .filter(|t| !t.ends_with(".starting"))
-        .collect();
+    let tokens = tokens_alone(world);
     assert_eq!(
         tokens.len(),
         tabs,

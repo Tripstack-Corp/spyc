@@ -197,10 +197,13 @@ fn a_start_that_cant_be_marked_begins_nothing() {
         caught.program_state = SavedProgramState::Starting;
         let shown = restored(&mut app, dir.path(), &caught, 1);
         let _second = Ends(starts(dir.path()));
+        let place = app.runtime.jar_place.as_ref().unwrap();
+        let socket = place.socket(&caught.pane_id);
         let (running, again) = restored_after_a_crash(&mut app, dir.path(), &caught);
         let _started = Ends(starts(dir.path()));
         assert!(running.len() <= 1, "two copies at once: {running:?}");
         assert_eq!(starts(dir.path()), vec![first], "unmarked: {shown}");
+        assert!(!token_of(&app, &socket).exists(), "its token was left");
         for said in [shown, again] {
             let bare: String = said.split_whitespace().collect();
             assert!(bare.contains("can'twrite"), "{said}");
@@ -208,6 +211,36 @@ fn a_start_that_cant_be_marked_begins_nothing() {
         std::fs::remove_dir_all(&mark).unwrap();
         starts_one_copy(&mut app, dir.path(), first);
     });
+}
+
+/// A start that fails once its jar runs tells that jar to end and forgets its
+/// token. A tab's mark stays for a save to take: a jar gone before it was told
+/// leaves the program, which nothing else on disk names. A capture's goes.
+#[test]
+fn a_tabs_start_that_fails_once_its_jar_runs_leaves_its_mark() {
+    for tab in [true, false] {
+        let dir = short_dir();
+        crate::state::with_state_root(dir.path(), || {
+            let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+            let (first, socket, _) = hup_tab(&mut app, dir.path());
+            let _ends = Ends(vec![first]);
+            let id = tabs(&mut app).active_info().id.clone();
+            let mark = mark_of(&app, &id);
+            let token = token_of(&app, &socket);
+            assert!(mark.exists() && token.exists(), "premise: both are there");
+            let signals = tabs(&mut app).active().host.jar_signals();
+            drop(crate::pane::jar::start_mark::Unfinished::for_started_jar(
+                app.runtime.jar_place.as_ref(),
+                Some(&socket),
+                signals,
+                false,
+                tab,
+            ));
+            assert!(!token.exists(), "a look could offer the jar");
+            assert_eq!(mark.exists(), tab, "tab: {tab}");
+            eventually("the program told to end", || !runs(first));
+        });
+    }
 }
 
 /// #2563: `^a R` while the tokens folder can't be written ends the program and

@@ -411,6 +411,16 @@ pub(super) fn forget(place: &Place, socket: &Path) -> bool {
 /// the state root, the one walked down from the root spyc's start checked.
 #[track_caller]
 pub(super) fn forget_in(dir: &Path, socket: &Path) -> bool {
+    let forgotten = forget_token_in(dir, socket);
+    if forgotten {
+        super::start_mark::forget_in(dir, socket);
+    }
+    forgotten
+}
+
+/// [`forget_in`], the jar's start mark left as it is.
+#[track_caller]
+pub(super) fn forget_token_in(dir: &Path, socket: &Path) -> bool {
     if kept_by_another(dir, socket).is_some() {
         return false;
     }
@@ -421,7 +431,6 @@ pub(super) fn forget_in(dir: &Path, socket: &Path) -> bool {
         }
         crate::handover_fault::wrote(crate::handover_fault::Wrote::TokenForgotten);
     }
-    super::start_mark::forget_in(dir, socket);
     true
 }
 

@@ -699,7 +699,7 @@ pub fn spawn(
     let token = tokens::new()?;
     tokens::save(place, &socket, &token)?;
     // SPYC-TRAP(jar-start-marked-first): marked before the jar runs, kept until a save lists it.
-    let mut marked = start_mark::mark_start(place, &socket, &spec.name, forget.replaced());
+    let mut marked = start_mark::mark_start(place, &socket, &spec.name, forget.replaced())?;
     // SPYC-TRAP(jar-token-stdin): the token goes on the jar's standard input,
     // never in its arguments or environment; as a file, never a pipe
     // (`crate::child_io`).

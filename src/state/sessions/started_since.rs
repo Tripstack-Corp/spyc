@@ -32,7 +32,8 @@ fn since<'a>(tab: &SavedTab, starts: &'a [Start]) -> Option<&'a Start> {
     last.or_else(|| {
         (starts.iter())
             .find(|s| s.tab == tab.pane_id)
-            .filter(|s| mid_start(tab) && (s.jar.is_some() || s.program.is_some()))
+            .filter(|_| mid_start(tab))
+            .filter(|s| s.jar.is_some() || s.program.is_some() || s.asked())
     })
 }
 
