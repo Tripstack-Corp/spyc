@@ -1578,6 +1578,41 @@ mod tests {
         );
     }
 
+    /// #2226: a jar another spyc owns, and no saved session says it does, is
+    /// asked again while that spyc may be letting it go or about to save it,
+    /// and for no longer than `ASK_AGAIN_FOR`.
+    #[test]
+    fn a_pick_asks_again_while_another_spyc_is_letting_a_jar_go() {
+        use crate::pane::jar::ASK_AGAIN_FOR;
+        use std::cell::Cell;
+        use std::time::Duration;
+        let socket = PathBuf::from("/j/theirs.sock");
+        for (owned_for, asked) in [(2, Some(3)), (u32::MAX, None)] {
+            let (checks, waited) = (Cell::new(0), Cell::new(Duration::ZERO));
+            let judged = asking_again(
+                || {
+                    checks.set(checks.get() + 1);
+                    let mut judged = Judged::default();
+                    if checks.get() > owned_for {
+                        judged.answered.insert(socket.clone());
+                    } else {
+                        judged.on_its_way.insert(socket.clone());
+                    }
+                    judged
+                },
+                || waited.get(),
+                |pause| waited.set(waited.get() + pause),
+            );
+            assert!(waited.get() <= ASK_AGAIN_FOR, "waited {:?}", waited.get());
+            assert_eq!(judged.on_its_way.is_empty(), asked.is_some());
+            if let Some(asked) = asked {
+                assert_eq!(checks.get(), asked, "times asked");
+            } else {
+                assert!(checks.get() > 2, "given up on after {}", checks.get());
+            }
+        }
+    }
+
     /// #2245: a tab's jar socket that nobody listens on, its lock file gone
     /// (as a cleaner of `$TMPDIR` leaves a dead jar's), refuses at once:
     /// there is no slow answer to wait for, so a `-r` pick asks it once.
