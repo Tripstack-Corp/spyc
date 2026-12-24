@@ -21,6 +21,7 @@ use super::{App, Effect, Mode, Prompt, PromptKind};
 mod command;
 mod edits;
 mod extracted;
+mod given;
 mod held;
 mod kept;
 mod reads;
@@ -28,6 +29,7 @@ mod screen;
 mod writes;
 
 pub(super) use extracted::Extracted;
+pub(super) use given::{Placed, Shared};
 pub(super) use held::ReadBack;
 
 use edits::differs;
@@ -228,7 +230,7 @@ impl App {
     fn mount_cancel(&mut self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         if !self.state.in_background {
-            self.runtime.archive_cancel = std::sync::Arc::clone(&cancel);
+            self.runtime.archive_shared.cancel = std::sync::Arc::clone(&cancel);
         }
         cancel
     }
@@ -236,7 +238,10 @@ impl App {
     /// Ask the in-flight streamed mount to stop. No-op when nothing is running —
     /// the flag is only read by a live extraction pass.
     pub(super) fn cancel_archive_mount(&self) {
-        self.runtime.archive_cancel.store(true, Ordering::Relaxed);
+        self.runtime
+            .archive_shared
+            .cancel
+            .store(true, Ordering::Relaxed);
     }
 
     /// Get a member's bytes onto disk, then do `then`.
@@ -295,6 +300,7 @@ impl App {
             entry: Box::new(entry),
             staging_root: mount.staging_root.clone(),
             then,
+            placed: self.runtime.archive_shared.placed.clone(),
         })]
     }
 
@@ -950,6 +956,7 @@ fn landed_mount(
         last_used: 0,
         depth,
         editing: Vec::new(),
+        given: crate::archive::mount::GivenOut::new(),
     }
 }
 
@@ -1069,6 +1076,7 @@ mod tests {
                     last_used: 0,
                     depth: 0,
                     editing: Vec::new(),
+                    given: crate::archive::mount::GivenOut::new(),
                 },
                 &[],
             );

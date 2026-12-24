@@ -36,6 +36,7 @@ use super::{on_disk_stats, set_aside, sibling_of};
 use crate::archive::Change;
 use crate::archive::index::{ArchiveIndex, IndexEntry, inner_of_staged};
 use crate::archive::journal::{Journal, StagedStat, StagedStats};
+use crate::archive::mount::{Given, GivenOut};
 use crate::archive::read::print::Origin;
 use crate::archive::write::{Sums, sum_at};
 use crate::state::private;
@@ -92,7 +93,7 @@ pub struct Held {
 /// What a write's re-read needs to tell a changed copy from an untouched one:
 /// the written mount's index and changes, its copies' stats as the write was
 /// planned from them and as spyc last recorded them, the members an editor
-/// has, and what the write took for each member.
+/// has, what the write took for each member, and where each was extracted.
 #[derive(Debug)]
 pub struct LateEdits {
     pub index: ArchiveIndex,
@@ -101,6 +102,8 @@ pub struct LateEdits {
     pub recorded: StagedStats,
     pub editing: Vec<String>,
     pub sums: Sums,
+    /// The paths its members were known by, with the names they have now.
+    pub given: GivenOut,
 }
 
 /// An archive being read again after its write, from the write's landing until
@@ -426,7 +429,36 @@ fn changed_copies(late: &LateEdits, staging: &Path) -> Vec<HeldCopy> {
             earlier: false,
         }
     });
-    changed.chain(brought).collect()
+    let old = late.given.iter();
+    let old = old.filter(|&(rel, given)| saved_at_old_path(late, staging, rel, given));
+    let old = old.map(|(rel, given)| HeldCopy {
+        inner: given.inner.clone(),
+        rel: rel.clone(),
+        added: !has_member(late, &given.inner),
+        sum: None,
+        earlier: false,
+    });
+    changed.chain(brought).chain(old).collect()
+}
+
+/// Whether another program has saved at `rel`, a path its member had before
+/// (`given`), and no check of the mount has taken that.
+fn saved_at_old_path(late: &LateEdits, staging: &Path, rel: &Path, given: &Given) -> bool {
+    let own = |e: &IndexEntry| e.staging_rel() == rel;
+    let place = inner_of_staged(rel).to_str();
+    if place.is_some_and(|at| late.index.get(at).is_some_and(own) || late.journal.is_addition(at)) {
+        return false;
+    }
+    private::look(&staging.join(rel)).is_ok_and(|now| {
+        let taken = given.taken.map(|taken| (taken.size, taken.mtime));
+        now.is_file() && taken != Some((now.len(), now.modified()))
+    })
+}
+
+/// Whether the written archive has a member `inner`.
+fn has_member(late: &LateEdits, inner: &str) -> bool {
+    let was = late.journal.original_of(inner);
+    late.index.get(&was).is_some() && !late.journal.is_deleted(&was)
 }
 
 fn return_carried(
@@ -495,14 +527,21 @@ fn old_members(late: &LateEdits, saved: &[PathBuf]) -> HashMap<PathBuf, String> 
         return HashMap::new();
     }
     let there: HashSet<&PathBuf> = saved.iter().collect();
+    // Those before any the last mount had: its own members' paths win.
+    let before = late.given.iter().filter(|(rel, _)| there.contains(rel));
+    let mut old: HashMap<PathBuf, String> = before
+        .map(|(rel, given)| (rel.clone(), given.inner.clone()))
+        .collect();
     let members = late.index.entries.iter();
     let members = members.map(|e| (e.staging_rel(), e.inner.as_str()));
     let brought = late.journal.additions().map(|a| (PathBuf::from(a), a));
-    members
-        .chain(brought)
-        .filter(|(rel, _)| there.contains(rel))
-        .map(|(rel, inner)| (rel, late.journal.effective(inner)))
-        .collect()
+    old.extend(
+        members
+            .chain(brought)
+            .filter(|(rel, _)| there.contains(rel))
+            .map(|(rel, inner)| (rel, late.journal.effective(inner))),
+    );
+    old
 }
 
 /// Make the folders in `staging` that the old tree had its files in.
@@ -510,7 +549,8 @@ fn make_folders(late: &LateEdits, staging: &Path) {
     let extracted = late.recorded.keys().filter_map(|m| late.index.get(m));
     let extracted = extracted.map(IndexEntry::staging_rel);
     let brought = late.journal.additions().map(PathBuf::from);
-    let mut folders: BTreeSet<PathBuf> = (extracted.chain(brought))
+    let before = late.given.keys().cloned();
+    let mut folders: BTreeSet<PathBuf> = (extracted.chain(brought).chain(before))
         .filter_map(|rel| rel.parent().map(Path::to_path_buf))
         .collect();
     folders.insert(PathBuf::new());

@@ -487,12 +487,10 @@ fn a_member_extracted_after_its_project_closed_is_not_an_edit() {
             .unwrap()
             .staging_root
             .join("README.md");
-        std::fs::create_dir_all(real.parent().unwrap()).unwrap();
-        std::fs::write(&real, "# pkg\n").unwrap();
-        app.file_archive_outcome(ArchiveOutcome::Materialized {
-            real: real.clone(),
-            then: MaterializeThen::OpenPager(PagerDest::Overlay { scroll: None }),
-        });
+        let then = MaterializeThen::OpenPager(PagerDest::Overlay { scroll: None });
+        let extraction = app.open_member(&zip.join("README.md"), then);
+        app.file_archive_outcome(run_unfiled(extraction));
+        assert!(real.exists(), "premise: it was extracted there");
         app.make_active(t.y);
         app.remove_test_project(t.x);
         settle_archive(app);

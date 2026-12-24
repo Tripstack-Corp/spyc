@@ -16,10 +16,10 @@ use crate::archive::index::{ArchiveEntryKind, ArchiveIndex, IndexEntry};
 use crate::archive::journal::{RepackStep, StagedStat, StagedStats};
 use crate::archive::read::print::{Changed, Origin};
 use crate::archive::scan::{Capability, assess, warnings};
-use crate::archive::write::RepackOptions;
+use crate::archive::write::{RepackOptions, RepackReport};
 use crate::archive::{detect_at, read};
 
-use super::archive::Extracted;
+use super::archive::{Extracted, Placed};
 use super::file_ops::PagerDest;
 
 /// What to do with a member once its bytes are on disk.
@@ -96,6 +96,8 @@ pub enum ArchiveOp {
         entry: Box<IndexEntry>,
         staging_root: PathBuf,
         then: MaterializeThen,
+        /// Told of the file before it is there.
+        placed: Placed,
     },
     /// Extract several members — one held-back op's whole selection.
     MaterializeMany {
@@ -105,6 +107,8 @@ pub enum ArchiveOp {
         entries: Vec<(PathBuf, IndexEntry)>,
         staging_root: PathBuf,
         then: MaterializeThen,
+        /// Told of each file before it is there.
+        placed: Placed,
     },
     /// Write pending changes back over the archive.
     ///
@@ -188,7 +192,7 @@ pub enum ArchiveOutcome {
     /// should now be considered clean.
     Written {
         archive: PathBuf,
-        report: crate::archive::write::RepackReport,
+        report: RepackReport,
     },
     WriteFailed {
         archive: PathBuf,
@@ -263,7 +267,8 @@ pub fn run_archive_op(op: ArchiveOp) -> ArchiveOutcome {
             entry,
             staging_root,
             then,
-        } => match read::materialize(&mut from, &entry, &staging_root) {
+            placed,
+        } => match extract(&mut from, &entry, &staging_root, &placed) {
             Ok(real) => ArchiveOutcome::Materialized { real, then },
             Err(e) => ArchiveOutcome::MaterializeFailed {
                 error: format!("{}: {e:#}", entry.inner),
@@ -275,23 +280,17 @@ pub fn run_archive_op(op: ArchiveOp) -> ArchiveOutcome {
             entries,
             staging_root,
             then,
-        } => materialize_many(from, &entries, &staging_root, then),
+            placed,
+        } => materialize_many(from, &entries, &staging_root, then, &placed),
         ArchiveOp::Write {
             index,
             steps,
             staging_root,
             opts,
         } => {
-            let archive = index.archive.clone();
             let written = crate::archive::write::repack(&index, &steps, &staging_root, &opts);
             crate::pause::at("archive.written");
-            match written {
-                Ok(report) => ArchiveOutcome::Written { archive, report },
-                Err(e) => ArchiveOutcome::WriteFailed {
-                    archive,
-                    error: format!("{e:#}"),
-                },
-            }
+            written_as(index.archive, written)
         }
         ArchiveOp::Clean { staging_roots } => {
             for root in staging_roots {
@@ -316,7 +315,7 @@ pub mod moments {
         NEXT.set(Some((point, Box::new(then))));
     }
 
-    pub(super) fn reach(point: &'static str) {
+    pub fn reach(point: &'static str) {
         match NEXT.take() {
             Some((at, then)) if at == point => then(),
             other => NEXT.set(other),
@@ -353,6 +352,28 @@ fn stopped(why: ArchiveOutcome, hold: Option<&super::archive::ReadBack>) -> Arch
     why
 }
 
+fn written_as(archive: PathBuf, written: anyhow::Result<RepackReport>) -> ArchiveOutcome {
+    match written {
+        Ok(report) => ArchiveOutcome::Written { archive, report },
+        Err(e) => ArchiveOutcome::WriteFailed {
+            archive,
+            error: format!("{e:#}"),
+        },
+    }
+}
+
+/// Extract `entry` to the staging tree, telling `placed` of the file first.
+fn extract(
+    from: &mut Origin,
+    entry: &IndexEntry,
+    staging_root: &Path,
+    placed: &Placed,
+) -> anyhow::Result<PathBuf> {
+    read::materialize_telling(from, entry, staging_root, &mut |at, stat| {
+        placed.note(at, stat);
+    })
+}
+
 /// Extract each of `entries` of the archive `from`, for `then` to act on what
 /// came out.
 fn materialize_many(
@@ -360,10 +381,11 @@ fn materialize_many(
     entries: &[(PathBuf, IndexEntry)],
     staging_root: &Path,
     then: MaterializeThen,
+    placed: &Placed,
 ) -> ArchiveOutcome {
     let mut staged = Vec::with_capacity(entries.len());
     for (mount_path, entry) in entries {
-        match read::materialize(&mut from, entry, staging_root) {
+        match extract(&mut from, entry, staging_root, placed) {
             Ok(real) => staged.push((mount_path.clone(), real)),
             // No later member would come out either: say so rather than act on
             // a part of the selection.
@@ -897,6 +919,7 @@ mod tests {
             entry: Box::new(entry),
             staging_root: staging,
             then: MaterializeThen::OpenPager(PagerDest::Overlay { scroll: None }),
+            placed: Placed::default(),
         });
         let ArchiveOutcome::Materialized { real, .. } = out else {
             panic!("expected bytes, got {out:?}");
@@ -929,6 +952,7 @@ mod tests {
             entry: Box::new(entry),
             staging_root: tmp.path().join("staging"),
             then: MaterializeThen::OpenPager(PagerDest::Overlay { scroll: None }),
+            placed: Placed::default(),
         });
         let ArchiveOutcome::MaterializeFailed { error, .. } = out else {
             panic!("expected a failure, got {out:?}");

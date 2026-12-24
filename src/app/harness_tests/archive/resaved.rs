@@ -304,14 +304,12 @@ fn a_save_in_the_moment_a_member_is_put_in_place_stays() {
 fn a_member_extracted_twice_at_once_is_no_edit() {
     for first_lands_first in [true, false] {
         entered("pkg.zip", false, |app, archive, _| {
-            let (one, two) = (extraction(app, archive), extraction(app, archive));
-            let (one, two) = (run_archive_op(one), run_archive_op(two));
-            let (sooner, later) = if first_lands_first {
-                (one, two)
-            } else {
-                (two, one)
-            };
-            for outcome in [sooner, later] {
+            let both = [extraction(app, archive), extraction(app, archive)];
+            let mut both = both.map(run_archive_op);
+            if !first_lands_first {
+                both.reverse();
+            }
+            for outcome in both {
                 land(app, outcome);
                 app.settle_archive_edits();
                 assert_eq!(badge(app, archive), "", "{first_lands_first}");

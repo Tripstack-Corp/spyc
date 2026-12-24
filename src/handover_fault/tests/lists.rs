@@ -919,6 +919,11 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
     (
+        "src/app/archive/given.rs",
+        "take_save",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
         "src/app/archive/screen.rs",
         "screen_mount_paths",
         "an archive's staging, extraction or repack, under the cache or the user's tree",
@@ -1080,7 +1085,7 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/archive/read/mod.rs",
-        "materialize",
+        "materialize_telling",
         "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
     (

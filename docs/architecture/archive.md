@@ -92,8 +92,19 @@ recorded, which for a compressed tar is all of them. The worker starts the
 watch before it records the tree, so an edit after the record is one the
 watch names. A mount whose watch can't start, as when inotify runs out of
 watches, or that drops events or fails, is checked by statting every recorded
-member again, as before. A copy spyc never recorded is not an edit, so the
-watch seeing spyc extract a member changes nothing.
+member again, as before.
+
+**A file in the tree that no record is of is a save, unless spyc's worker says it
+put it there** (`app/archive/given.rs`). A worker notes each file it extracts, by
+size and time, before the file is there (`Placed`), and puts it there only where
+nothing is, so a watch that names it before the extraction has landed finds
+spyc's own, and one an agent saved in that moment stays and is a change. After a
+write the new mount of a zip or plain tar records only what is extracted anew,
+though an editor or agent has the old paths still. So the paths given out go
+from each mount to the one after the write (`ArchiveMount::given`), with the name
+each member has then: a mount that isn't watched stats those too, and a save at
+a path whose member the write renamed or removed is copied to the member's own
+place. A discard's go there as well.
 
 **One read of an archive at a time** (`app/archive/reads.rs`). Every read of an
 archive stages into the same tree, so a second read of a compressed tar would

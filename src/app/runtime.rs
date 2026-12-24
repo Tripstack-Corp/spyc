@@ -317,15 +317,13 @@ pub(super) struct Runtime {
     /// Each outcome is tagged with the project that started it
     /// (`App::spawn_archive_op`).
     pub(super) archive_results: Landing<(super::state::ProjectId, archive_ops::ArchiveOutcome)>,
-    /// Cancel flag handed to the in-flight streamed mount, so a long tarball can
-    /// be abandoned with `:archive cancel`. Replaced per mount the user starts,
-    /// so cancelling one can never cancel the next; a mount started in the
-    /// background keeps its own (`App::mount_cancel`).
-    pub(super) archive_cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// What each archive worker has of the loop's: the flag that cancels a read,
+    /// and where a worker notes what it extracts.
+    pub(super) archive_shared: super::archive::Shared,
     /// An effect parked across the mount-size prompt, with the archive it's
     /// waiting for: a `ChangeDir` into a not-yet-mounted archive whose size asked
     /// a question first. A `PromptKind` is plain data and an `Effect` is not, so
-    /// the in-flight half waits here — beside `archive_cancel`, the other piece of
+    /// the in-flight half waits here — beside `archive_shared`, the other piece of
     /// in-flight mount state.
     pub(super) archive_mount_then: Option<(std::path::PathBuf, Box<Effect>)>,
     /// Archive reads in flight, by the path each reads, with the requests that
@@ -566,7 +564,7 @@ impl Runtime {
             image_results: Landing::default(),
             away_recaps: super::away_recap::AwayRecaps::default(),
             archive_results: Landing::default(),
-            archive_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            archive_shared: super::archive::Shared::default(),
             archive_mount_then: None,
             archive_reads: std::collections::HashMap::new(),
             archive_writes: std::collections::HashMap::new(),

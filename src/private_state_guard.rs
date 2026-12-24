@@ -303,6 +303,11 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
         "a copy's entry, made and locked under a hidden name, given its own within the handle held_dir opened",
     ),
     (
+        "src/state/private/if_none.rs",
+        "rustix::fs::renameat(dir, tmp, dir, name)",
+        "the helper's own rename of the file it made, through the handle of its folder",
+    ),
+    (
         "crates/spyc-jar/src/handover.rs",
         "std::fs::write(PathBuf::from(dir).join(",
         "an ignored test run by hand writes the fuzz seed into the folder SPYC_JAR_SEED_DIR names",

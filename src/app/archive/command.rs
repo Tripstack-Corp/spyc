@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use super::{clean_effects, differs, display_name};
 use crate::app::archive_ops::ArchiveOp;
 use crate::app::{App, Effect, Mode, Prompt, PromptKind};
+use crate::archive::mount::Given;
 
 impl App {
     /// Drop a mount and its staged bytes. Refuses while a column is inside it,
@@ -86,6 +87,7 @@ impl App {
     /// it: each archive op rides its own worker thread and both name the same
     /// staging path. Removing exactly what was recorded needs neither.
     fn discard_pending(&mut self, archive: &Path) {
+        // Each member, and its path under the staging root.
         let mut drop_files: Vec<(String, PathBuf)> = Vec::new();
         if let Some(mount) = self.state.mounts.get(archive) {
             for change in mount.journal.changes() {
@@ -93,13 +95,13 @@ impl App {
                     // A member the user brought in has no index entry; its bytes sit
                     // under its own inner path.
                     crate::archive::Change::Added { inner } => {
-                        drop_files.push((inner.clone(), mount.staging_root.join(inner)));
+                        drop_files.push((inner.clone(), PathBuf::from(inner)));
                     }
                     // A replaced one is at its entry's staging path, which differs
                     // from the inner path for a case-colliding member.
                     crate::archive::Change::Replaced { inner } => {
                         if let Some(entry) = mount.index.get(inner) {
-                            drop_files.push((inner.clone(), mount.staging_path(entry)));
+                            drop_files.push((inner.clone(), entry.staging_rel()));
                         }
                     }
                     // A delete or rename never wrote anything: they're index edits.
@@ -108,12 +110,12 @@ impl App {
                 }
             }
         }
-        for (_, path) in &drop_files {
-            let _ = std::fs::remove_file(path);
-        }
         if let Some(mount) = self.state.mounts.get_mut(archive) {
-            for (inner, _) in &drop_files {
-                mount.staged.remove(inner);
+            for (inner, rel) in drop_files {
+                let _ = std::fs::remove_file(mount.staging_root.join(&rel));
+                mount.staged.remove(&inner);
+                // An agent that goes on saving it has made a change since.
+                mount.given.insert(rel, Given::of(inner));
             }
             mount.journal.clear();
             mount.editing.clear();

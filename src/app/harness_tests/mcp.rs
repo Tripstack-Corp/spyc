@@ -682,6 +682,7 @@ fn worktree_arg_empty_errors_and_relative_resolves_against_cwd() {
                 last_used: 0,
                 depth: 0,
                 editing: Vec::new(),
+                given: crate::archive::mount::GivenOut::new(),
             },
             &[],
         );
@@ -1253,6 +1254,7 @@ fn mcp_create_worktree_works_while_the_column_is_inside_an_archive() {
                 last_used: 0,
                 depth: 0,
                 editing: Vec::new(),
+                given: crate::archive::mount::GivenOut::new(),
             },
             &[],
         );

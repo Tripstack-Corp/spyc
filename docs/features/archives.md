@@ -90,7 +90,11 @@ they land in a session-scoped staging dir that is cleaned up on exit.
   as a pending change once the write lands, and so does one saved while spyc
   reads the archive again, or that an editor left open saves later. Of a member
   saved both before that read and during it, the last save is the pending one,
-  and the earlier one is kept in a folder like those above. An
+  and the earlier one is kept in a folder like those above. The path of an
+  extracted copy stays good for as long as the archive is open in spyc: a save
+  there after a write, or after `:archive discard`, is a pending change, even to
+  a member nobody has opened since. To one the write renamed it is a change
+  under the new name, and one the write removed is a file to add. An
   archive with another one mounted inside it is written only once that one is
   unmounted.
 - **Changing an archive** — `R` marks a member for removal, `p` puts an
