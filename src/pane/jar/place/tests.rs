@@ -719,14 +719,11 @@ fn a_session_naming_a_socket_through_a_non_utf8_link_names_it_by_its_bytes() {
     });
 }
 
-/// A bad session file whose write time is ahead of the clock, as one saved
-/// before the clock was set back reads, would go once `MAX_SESSIONS`
-/// readable saves are there. It doesn't: the prune ranks every file by its
-/// write time alone (the lead's ruling), so the file outlives newer saves
-/// until the clock passes its date, and every sweep meanwhile keeps every
-/// gone jar, which fails safe (#2116).
+/// A bad session file whose write time is well ahead of the clock, as one
+/// saved before the clock was set back reads, goes once `MAX_SESSIONS`
+/// readable saves are there, so it holds the sweep back no longer than any
+/// bad file does (#2116).
 #[test]
-#[ignore = "#2116: the prune ranks session files by write time alone, so a bad file dated ahead of the clock outlives newer saves; that fails safe"]
 fn a_bad_session_file_dated_ahead_of_the_clock_goes_after_max_sessions_saves() {
     let dir = super::super::test_dir::TestDir::new("pa");
     crate::state::with_state_root(dir.path(), || {
@@ -1020,8 +1017,7 @@ fn a_restore_point_a_restore_reads_whole_is_never_pruned_before_older_ones() {
 
 /// The prune ranks every session file by its write time alone, never by
 /// what it holds, as a save prunes on the loop thread: a file no spyc reads
-/// as a session, newer than the oldest save, outlives it (#1934). So one
-/// dated ahead of the clock outlives newer saves too, the limit #2116 names.
+/// as a session, newer than the oldest save, outlives it (#1934).
 #[test]
 fn the_prune_ranks_every_session_file_by_its_write_time_alone() {
     let dir = super::super::test_dir::TestDir::new("ph");

@@ -134,4 +134,39 @@ mod tests {
             b"\x1b]7501;state=idle:id=spyc-screen-000000000000001f\x1b\\"
         )));
     }
+
+    /// Each terminal gets a mark of its own: a tab that shows an earlier
+    /// one's screen, in a recording or a replay, lets no later one go.
+    #[test]
+    fn no_two_terminals_are_sent_one_mark() {
+        let (earlier, now) = (Mark::fresh(), Mark::fresh());
+        assert!(!now.printed_in(&read_back(earlier.sequence().as_bytes())));
+    }
+
+    /// A tab shows the screen of the first terminal, and a second takes the
+    /// session over before spyc acts on it: the second isn't let go.
+    #[test]
+    fn a_terminal_that_took_over_from_the_one_shown_stays() {
+        use ratatui::backend::CrosstermBackend;
+        use ratatui::{Terminal, TerminalOptions, Viewport, layout::Rect};
+        let mut terminal = Terminal::with_options(
+            CrosstermBackend::new(crate::term_out::TermOut::default()),
+            TerminalOptions {
+                viewport: Viewport::Fixed(Rect::new(0, 0, 80, 24)),
+            },
+        )
+        .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::test_app(dir.path().to_path_buf());
+        let jar = crate::pane::jar::session::OwnJar::named("SAGE", dir.path().join("SAGE.sock"));
+        app.runtime.own_jar = Some(jar.with_terminal(2));
+        app.runtime.attach = Attach {
+            seen: 1,
+            mark: Some(Mark(0x1f)),
+            shown: true,
+        };
+        let let_go = app.let_own_screen_go(&mut terminal);
+        let attached = app.runtime.own_jar.as_ref().unwrap().attached();
+        assert_eq!((let_go, attached), (false, true), "(let go, attached)");
+    }
 }

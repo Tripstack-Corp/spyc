@@ -26,7 +26,10 @@
 //! A restart of a tab whose jar runs ends the program there first: that is
 //! `end_held`'s.
 
+mod givers;
 mod no_jar;
+use givers::took_over_from_pid;
+pub use givers::{a_giver_runs, took_over_from};
 pub use no_jar::NoJarToTake;
 
 use std::path::Path;
@@ -100,29 +103,6 @@ impl std::error::Error for OwnedElsewhere {}
 
 fn by_pid(pid: Option<u32>) -> String {
     pid.map_or_else(String::new, |p| format!(" (pid {p})"))
-}
-
-/// The spycs this one took a session from: by a `^d`'s handover or a
-/// `:detach`, at the start, and by each `:attach`.
-static TOOK_OVER_FROM: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
-
-/// Say this spyc took a session from the spyc `pid`, whose jars it waits
-/// for as that spyc lets them go.
-pub fn took_over_from(pid: u32) {
-    let mut from = TOOK_OVER_FROM
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if !from.contains(&pid) {
-        from.push(pid);
-    }
-}
-
-/// Whether this spyc took a session from the spyc `pid`.
-fn took_over_from_pid(pid: u32) -> bool {
-    TOOK_OVER_FROM
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .contains(&pid)
 }
 
 /// Who owns a jar, as the jar says.

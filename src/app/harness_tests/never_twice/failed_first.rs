@@ -364,6 +364,10 @@ fn a_restore_whose_jar_went_running_a_newer_program_starts_no_copy() {
         eventually("the newer program started", || {
             starts(dir.path()).len() == 2
         });
+        eventually("the newer program's tab to land", || {
+            app.apply_pane_starts();
+            !tabs(&mut app).active().starting()
+        });
         let second = starts(dir.path())[1];
         let _ends = Ends(vec![second]);
         let socket = saved.jar_socket.clone().unwrap();

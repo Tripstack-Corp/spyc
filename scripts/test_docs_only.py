@@ -11,6 +11,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import docs_only  # noqa: E402
@@ -165,6 +166,26 @@ class WhatCiDoes(unittest.TestCase):
         named = re.search(r"^parts=\((.*)\)$", shards, re.MULTILINE)
         self.assertEqual(named.group(1).split(), docs_only.ALL_PARTS)
         self.assertLess(set(docs_only.DOCS_PARTS), set(docs_only.ALL_PARTS))
+
+    def test_the_workflow_is_told_what_was_decided(self):
+        for change, said in [
+            ({"README.md": "x\n"}, 'docs_only=true\nparts=["docs"]\n'),
+            (
+                {"README.md": "x\n", "src/lib.rs": "// new\n"},
+                'docs_only=false\nparts=["docs", "guards", "lib", "programs"]\n',
+            ),
+        ]:
+            with self.subTest(said), tempfile.TemporaryDirectory() as tmp:
+                repo = merged(tmp, change)
+                out = repo / "github-output"
+                env = {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_OUTPUT": str(out)}
+                with (
+                    mock.patch.object(docs_only, "ROOT", repo),
+                    mock.patch.dict(os.environ, env),
+                    contextlib.redirect_stdout(io.StringIO()),
+                ):
+                    self.assertEqual(docs_only.main_decide(), 0)
+                self.assertEqual(out.read_text(encoding="utf-8"), said)
 
     def test_the_required_check_passes_only_when_all_it_stands_for_did(self):
         ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")

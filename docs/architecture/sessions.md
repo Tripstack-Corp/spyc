@@ -125,10 +125,9 @@ That is bounded by the prune (`prune_old`), which ranks every session file
 by its write time alone, never by what it holds
 (`session-prune-by-last-save`): a save prunes on the loop thread, which
 reads no file to rank it. A file the parse refuses goes after
-`MAX_SESSIONS` later saves, as any file does. One dated ahead of the clock
-outlives newer saves until the clock passes its date or later saves outrank
-it (#2116), and every sweep meanwhile keeps every gone jar: that fails safe,
-only gone jars' files pile up. With no save at all, nothing prunes a bad
+`MAX_SESSIONS` later saves, as any file does, and one dated well ahead of the
+clock before them (#2116); every sweep meanwhile keeps every gone jar: that
+fails safe, only gone jars' files pile up. With no save at all, nothing prunes a bad
 file, and every sweep keeps every gone jar until a spyc saves again. A save
 renames a new file into place, and `:attach project` saves its own file
 before it removes the other's while its first jar start sweeps on a worker,
@@ -350,7 +349,8 @@ starting a jar saves it and stops.
   `tasks`), and counts it as something to restore. A quit saves before it
   ends them, so that a crash part-way finds them listed, then takes each one
   it ended out of the file (`sessions::forget_tasks`); one whose program may
-  run on stays. A restore of a session
+  run on stays. The file itself goes only where this spyc made it and those
+  tasks are all it ever had to restore (`AppState::keeps_session`, #2501). A restore of a session
   no other spyc runs reopens each as a background task, its jar taken back
   on a worker as a retake (`Spec::retaking`), so a jar that's gone ends the
   task saying so and nothing starts afresh; the output replays from the
@@ -780,7 +780,12 @@ recently. Ranking the prune by name deleted that file in the same call that
 wrote it, whenever the directory already held `MAX_SESSIONS` newer-named files.
 Nothing reported it, and the quit summary still said "session saved".
 `prune_sparing` ranks by file write time instead, and never selects the file the
-current save just wrote, whatever its timestamp says.
+current save just wrote, whatever its timestamp says. A file dated more than an
+hour ahead of the clock, from a machine whose clock ran ahead or a copy, goes
+before the others: ranked by its date it would hold a place for good, ahead of
+real saves (#2116). A restore that brings back part of a session marks its file
+as just written before it saves the copy, so that save can't take the rest
+(#2540).
 
 Nor does it select a file whose spyc still runs (`another_spyc_runs`, on the
 file's `pid` and `process_started` read on their own, so a form this build

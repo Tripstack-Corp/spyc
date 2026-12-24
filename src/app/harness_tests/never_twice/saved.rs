@@ -30,13 +30,22 @@ pub(super) fn restored(app: &mut App, dir: &Path, saved: &SavedTab, before: usiz
         None
     ));
     eventually("the restore to start or settle", || {
-        app.apply_pane_starts();
-        app.drain_pane_output();
-        starts(dir).len() > before || !tabs(app).active().starting()
+        started_or_settled(app, dir, before)
     });
-    std::thread::sleep(Duration::from_millis(500));
-    app.apply_pane_starts();
     held_text(app).replace('\n', "")
+}
+
+/// Whether the active tab's start has started a copy past the `before`
+/// started already, or settled: landed on a program that noted its start, or
+/// on a stand-in that shows why it runs none.
+pub(super) fn started_or_settled(app: &mut App, dir: &Path, before: usize) -> bool {
+    app.apply_pane_starts();
+    app.drain_pane_output();
+    let all = starts(dir);
+    let noted = |pid| i32::try_from(pid).is_ok_and(|pid| all.contains(&pid));
+    let tab = tabs(app).active();
+    let (starting, runs) = (tab.starting(), tab.process_id().is_some_and(noted));
+    all.len() > before || (!starting && (runs || has_its_text(app)))
 }
 
 /// The pids of `all` that run.

@@ -11,13 +11,11 @@ pub const HANDED_OVER_SESSION: &str = "--handed-over-session";
 /// The command line of the spyc a `^d` or a `:detach` starts in a session's
 /// own jar: the binary installed, handed a debug build's knobs
 /// (`spyc_jar::knobs`), told this spyc's pid, whose jars it waits for, and
-/// the id of the save it restores when there is one.
-pub(in crate::app) fn handover_argv(exe: &std::path::Path, saved: Option<u64>) -> Vec<String> {
+/// the id of the save it restores.
+pub(in crate::app) fn handover_argv(exe: &std::path::Path, saved: u64) -> Vec<String> {
     let mut argv = vec![exe.display().to_string()];
     argv.extend(spyc_jar::knobs::spyc_args());
     argv.extend([HANDED_OVER_BY.to_string(), std::process::id().to_string()]);
-    if let Some(saved) = saved {
-        argv.extend([HANDED_OVER_SESSION.to_string(), saved.to_string()]);
-    }
+    argv.extend([HANDED_OVER_SESSION.to_string(), saved.to_string()]);
     argv
 }

@@ -172,14 +172,14 @@ struct Cli {
     #[arg(long)]
     verbose: bool,
 
-    /// The spyc this one took its session from, by `^d`: its jars are waited
-    /// for as it lets them go (`pane::jar::take`). Given by the handover; not
-    /// for direct use.
+    /// The spyc this one took its session from, by `^d` or `:detach`: its
+    /// jars are waited for as it lets them go (`pane::jar::take`). Given by
+    /// the handover; not for direct use.
     #[arg(long, hide = true, value_name = "PID")]
     handed_over_by: Option<u32>,
 
-    /// The id of the save that `^d` made, which this spyc restores. Given by
-    /// the handover; not for direct use.
+    /// The id of the save that handover made, which this spyc restores. Given
+    /// by the handover; not for direct use.
     #[arg(long, hide = true, value_name = "ID")]
     handed_over_session: Option<u64>,
 

@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use crate::app::{App, Effect, Mode, Prompt, PromptKind};
 use crate::state::sessions::claim::{self, Shown};
-use crate::state::sessions::{Judged, Manifest, SavedProgramState, SavedTab, Taken};
+use crate::state::sessions::{Judged, Manifest, SavedProgramState, SavedProject, SavedTab, Taken};
 
 /// How a session is named to a person: its name came off disk, perhaps
 /// another machine's, so through the one cleaner (#1868).
@@ -145,6 +145,10 @@ impl App {
         adopted: bool,
     ) {
         let leaves_some = !adopted && claim.0.is_some();
+        // First, or this spyc's own save could prune what the restore left.
+        if leaves_some && let Err(e) = crate::state::sessions::touch_session(read.id) {
+            crate::spyc_debug!("restore: the session it left part of isn't touched: {e:#}");
+        }
         // Saved before the claim goes, so whoever wins it next reads the copy.
         let saved = self.save_what_a_restore_kept(leaves_some);
         if !(leaves_some && saved) {
@@ -377,6 +381,48 @@ fn running_beside(read: &Manifest) -> Vec<Manifest> {
     let mut all = crate::state::sessions::load_manifests();
     all.retain(|m| m.id != read.id && m.running());
     all
+}
+
+/// How a restore of `read` says what it left to the running spycs that `held`
+/// it, whose sessions they are named by (#2142); `None` when it left nothing.
+pub(super) fn left_with(read: &Manifest, held: &HashSet<PathBuf>) -> Option<String> {
+    let theirs = |m: &Manifest| m.jar_sockets().any(|s| held.contains(s));
+    if !theirs(read) {
+        return None;
+    }
+    let tabs = |p: &SavedProject| {
+        let sockets = p.tabs.iter().filter_map(|t| t.jar_socket.as_ref());
+        sockets.filter(|s| held.contains(*s)).count()
+    };
+    let tasks = read.tasks.iter().filter(|t| held.contains(&t.jar_socket));
+    let counts = [
+        (read.projects.iter().map(tabs).sum(), "tab(s)"),
+        (
+            read.closed_projects.iter().map(|c| tabs(&c.project)).sum(),
+            "tab(s) of closed projects",
+        ),
+        (tasks.count(), "task(s)"),
+    ];
+    let what: Vec<String> = (counts.iter())
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, what)| format!("{n} {what}"))
+        .collect();
+    let whose: Vec<String> = (running_beside(read).iter())
+        .filter(|m| theirs(m))
+        .map(|m| match m.pid {
+            Some(pid) => format!("{} (pid {pid})", shown_name(m)),
+            None => shown_name(m),
+        })
+        .collect();
+    let whose = if whose.is_empty() {
+        "another running spyc".to_owned()
+    } else {
+        whose.join(", ")
+    };
+    Some(format!(
+        "{} left to {whose}, still running there",
+        what.join(" and ")
+    ))
 }
 
 /// Claim `read` for a restore that takes it as its own, then read it again.

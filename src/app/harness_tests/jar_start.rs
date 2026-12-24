@@ -1148,6 +1148,11 @@ fn a_tab_whose_program_is_slow_to_start_says_so_and_keeps_waiting() {
         .recv_timeout(crate::patience::HANG_GUARD)
         .expect("hang guard, not a verdict: the jar never stopped at its program's spawn");
     shows(&mut app, "hasn't started");
+    let shown = screen(&mut app).replace('\n', "");
+    assert!(
+        shown.contains("pty-child") && !shown.contains("its jar isn't ready"),
+        "the notice blames the jar, which is ready, not the helper it waits for: {shown}"
+    );
     assert!(tabs(&mut app).active().starting(), "the tab still waits");
     drop(holding);
     land(&mut app);

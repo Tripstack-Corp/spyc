@@ -34,6 +34,8 @@ impl App {
         self.view.cli_color = cli_color;
         if let Some(jar) = &jar {
             self.state.session_name = Some(jar.name().to_string());
+            // Another spyc's session, or a name the user started the jar by.
+            self.state.keeps_session = true;
         }
         self.runtime.own_jar = jar;
         // The agent of the terminal that attached, which `spyc attach` named.
@@ -116,15 +118,7 @@ impl App {
 
         // Run health check before loading state — cleans up orphaned
         // files so Inventory::load() et al. see a consistent directory.
-        let health_warnings = if let Some(sd) = crate::state::health::state_dir() {
-            let report = crate::state::health::check(&sd);
-            if report.cleaned > 0 {
-                spyc_debug!("health check: cleaned {} orphaned file(s)", report.cleaned);
-            }
-            report.warnings
-        } else {
-            Vec::new()
-        };
+        let health_warnings = check_health();
 
         // Reap staging trees from spyc runs that died without cleaning up. Cheap
         // (one `read_dir` plus a liveness check per entry) and the only thing that
@@ -191,6 +185,7 @@ impl App {
             mode: Mode::Normal,
             session_name: Some(name_hold.name().to_string()),
             session_id,
+            keeps_session: false,
             frecency: crate::state::Frecency::load(),
             learned: crate::state::Learned::load(),
             pending_delete_preview: None,
@@ -370,6 +365,19 @@ fn sweep_orphan_artifacts(start_dir: &std::path::Path) {
     if swept > 0 {
         spyc_debug!("startup: reaped {swept} orphaned spyc artifact(s)");
     }
+}
+
+/// Clean up the state directory's orphaned files: what it couldn't put right,
+/// to warn of.
+fn check_health() -> Vec<String> {
+    let Some(sd) = crate::state::health::state_dir() else {
+        return Vec::new();
+    };
+    let report = crate::state::health::check(&sd);
+    if report.cleaned > 0 {
+        spyc_debug!("health check: cleaned {} orphaned file(s)", report.cleaned);
+    }
+    report.warnings
 }
 
 /// The launch project's config, read at `cwd` as for any project, with the
