@@ -16,20 +16,31 @@ fn long_paste() -> Vec<u8> {
         .collect()
 }
 
-/// A tab whose program reads nothing, sent a long paste and a terminal full
-/// of it unread.
-pub(super) fn unreading_tab(app: &mut App, dir: &std::path::Path) {
+/// A tab whose program reads nothing, its terminal set by `modes`, and that
+/// terminal, for the test to look at or to read without waiting.
+fn silent_tab(app: &mut App, dir: &std::path::Path, modes: &str) -> std::fs::File {
+    use std::os::unix::fs::OpenOptionsExt;
     app.state.session_name = Some("ANISE".into());
     let tty = dir.join("tty");
     let program = format!(
-        "sh -c \"stty raw -echo; tty > '{}'; printf ready || exit 1; exec sleep 600\"",
+        "sh -c \"stty {modes}; tty > '{}'; printf ready || exit 1; exec sleep 600\"",
         tty.display()
     );
     assert!(app.open_pane_tab_in(&program, dir));
     land(app);
     shows(app, "ready");
     let path = std::fs::read_to_string(&tty).unwrap();
-    let terminal = std::fs::File::open(path.trim()).unwrap();
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOCTTY | libc::O_NONBLOCK)
+        .open(path.trim())
+        .unwrap()
+}
+
+/// A tab whose program reads nothing, sent a long paste and a terminal full
+/// of it unread.
+pub(super) fn unreading_tab(app: &mut App, dir: &std::path::Path) {
+    let terminal = silent_tab(app, dir, "raw -echo");
     type_into(app, &long_paste());
     let host = &super::jar_start::tabs(app).active().host;
     eventually("the jar has the paste, and the terminal is full", || {
@@ -282,24 +293,59 @@ fn a_detach_asks_as_the_jar_is_about_to_fill_the_terminal() {
     });
 }
 
-/// The jars are let go only once such a program has read it all, though that
-/// takes longer than one that reads nothing is given.
+/// The jars are let go only once a program that rests between its reads has
+/// read it all, though that takes longer than one that reads nothing is given.
+/// The test reads the terminal for it, each time more than a terminal holds,
+/// so that its jar must have written meanwhile, however busy the machine is.
 #[test]
 fn a_slow_reader_is_waited_for_until_it_has_read_it_all() {
+    use std::io::{ErrorKind, Read};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    const STEP: usize = 16 << 10;
+    const STEPS: u32 = 30;
+    let rest = crate::app::detach::READ_WAIT * 3 / 2 / STEPS;
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
-        let got = slow_tab(&mut app, dir.path());
-        let paste = &long_paste()[..120_000];
+        let mut terminal = silent_tab(&mut app, dir.path(), "raw -echo");
+        let paste = &long_paste()[..STEP * STEPS as usize];
         type_into(&mut app, paste);
-        eventually("it reads", || read_so_far(&got) > 0);
+        let host = &super::jar_start::tabs(&mut app).active().host;
+        eventually("the jar has the paste", || !host.input_writing());
+        // Locked over each read, so that what is read is always counted.
+        let (read, left) = (std::sync::Mutex::new(0), AtomicBool::new(false));
         let mut said = Vec::new();
-        app.wait_for_reads(&mut said);
-        let read = read_so_far(&got);
+        let read = std::thread::scope(|s| {
+            s.spawn(|| {
+                let mut piece = [0; STEP];
+                for step in 1..=STEPS as usize {
+                    while !left.load(Ordering::Relaxed) {
+                        let mut read = read.lock().unwrap();
+                        let more = STEP * step - *read;
+                        if more == 0 {
+                            break;
+                        }
+                        match terminal.read(&mut piece[..more]) {
+                            Ok(n) => *read += n,
+                            Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                                drop(read);
+                                std::thread::sleep(std::time::Duration::from_millis(1));
+                            }
+                            Err(e) => panic!("the terminal: {e}"),
+                        }
+                    }
+                    std::thread::sleep(rest);
+                }
+            });
+            app.wait_for_reads(&mut said);
+            left.store(true, Ordering::Relaxed);
+            *read.lock().unwrap()
+        });
         end(&mut app);
         let said = String::from_utf8(said).unwrap();
+        // The last 128 bytes are in the terminal, and the wait may end there.
         assert!(
-            paste.len() - read <= 500,
+            paste.len() - read <= 128,
             "left with {read} of {} bytes read: {said:?}",
             paste.len()
         );

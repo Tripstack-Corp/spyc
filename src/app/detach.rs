@@ -39,6 +39,8 @@ mod unwritten;
 pub(super) use argv::handover_argv;
 use argv::{HANDED_OVER_BY, HANDED_OVER_SESSION};
 pub(super) use unjarred::Unjarred;
+#[cfg(test)]
+pub(super) use unread::READ_WAIT;
 pub(super) use unread::unread_tab;
 pub use unwritten::Leaving;
 

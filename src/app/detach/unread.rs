@@ -20,7 +20,7 @@ use crate::pane::unread::{LOOK_EVERY, Looks, unread};
 /// goes without it. Its terminal's count, or its jar's thread that fills it
 /// having run, says that it read; one that reads slowly may show neither for
 /// so long (on Linux the thread runs once in about 13 KB).
-const READ_WAIT: Duration = Duration::from_secs(2);
+pub(in crate::app) const READ_WAIT: Duration = Duration::from_secs(2);
 /// How long the wait goes unsaid.
 const SAID_AFTER: Duration = Duration::from_millis(500);
 
