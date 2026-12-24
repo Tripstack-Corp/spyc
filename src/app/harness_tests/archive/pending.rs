@@ -1475,3 +1475,21 @@ fn a_file_brought_into_an_archive_has_a_plus_on_its_row() {
         });
     }
 }
+
+/// The status bar counts the hidden members, and one that was removed has no
+/// row and takes none off them (#2651).
+#[test]
+fn a_removed_member_takes_nothing_off_the_hidden_count() {
+    use super::super::per_column::hidden_shown;
+    use super::put_again::{copy_in, outside, remove};
+    use super::replaced::{NAMES, entered};
+    for format in NAMES {
+        entered(format, false, |app, archive, _| {
+            app.view.term_size = (160, 24);
+            copy_in(app, outside(archive, ".dot"), archive.join(".dot"));
+            assert_eq!(hidden_shown(app), 1, "{format}");
+            remove(app, archive, "a.txt");
+            assert_eq!(hidden_shown(app), 1, "{format}, one removed");
+        });
+    }
+}
