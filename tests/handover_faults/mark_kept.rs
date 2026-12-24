@@ -3,7 +3,7 @@
 //! save, which names the jar and the program and says that a kill went to them.
 //! A crash at any of those saves starts no second copy.
 
-use super::super::panics::quit;
+use super::super::panics::{quit, restart_tab};
 use super::told_unheard::shown_since;
 use super::*;
 
@@ -271,6 +271,55 @@ fn a_start_whose_connection_fails_is_saved_as_any_failed_start() {
     world.knobs.clear();
     let r = restored(&world);
     started(&world, ran + 1, &r);
+    assert_eq!(running_programs(&world).len(), 1, "{}", r.tail());
+}
+
+/// The tab of a failed start whose program has ended says that `^a R` starts it,
+/// and it does: one copy.
+#[test]
+fn a_restart_after_a_failed_start_starts_the_tab() {
+    let _turn = Turn::take();
+    let mut world = World::new().jars_pausing_at("owner-acts");
+    let mut f = failed(&mut world, PLAIN);
+    drop(f.stands.take());
+    eventually("its program ends", || !alive(f.program), || f.a.tail());
+    let said = squeezed(&f.a.text());
+    assert!(said.contains("startsitagainonceithasended"), "{said}");
+    // The next jar stands nowhere.
+    std::fs::remove_file(world.root.join("p/owner-acts")).unwrap();
+    let before = f.a.seen.lock().unwrap().len();
+    restart_tab(&f.a, || {
+        world.starts().len() > 1 || shown_since(&f.a, before).contains("nothingwasstarted")
+    });
+    assert_eq!(world.starts().len(), 2, "{}", f.a.tail());
+    assert_eq!(running_programs(&world).len(), 1, "{}", f.a.tail());
+}
+
+/// That program outlives its jar: `^a R` starts nothing beside it and says what
+/// ends it, the save goes on naming it, and `spyc -r` starts the tab once it has
+/// ended.
+#[test]
+fn a_restart_beside_what_a_failed_start_left_keeps_it_named() {
+    let _turn = Turn::take();
+    let mut world = World::new().jars_pausing_at("owner-acts");
+    let mut f = failed(&mut world, STUBBORN);
+    f.kill_jar();
+    std::fs::remove_file(world.root.join("p/owner-acts")).unwrap();
+    let from = f.a.seen.lock().unwrap().len();
+    restart_tab(&f.a, || {
+        world.starts().len() > 1 || shown_since(&f.a, from).contains("nothingwasstarted")
+    });
+    let (said, kill) = (shown_since(&f.a, from), format!("kill{}", f.program));
+    assert!(said.contains(&kill), "{}", f.a.tail());
+    f.saves_a_focus(&world);
+    let tab = saved_tabs(&world).remove(0);
+    assert_eq!(tab["jar_program"]["pid"], f.program, "{tab}");
+    assert_eq!(world.starts().len(), 1, "{}", f.a.tail());
+    crash(&mut f.a);
+    kill_now(f.program);
+    world.knobs.clear();
+    let r = restored(&world);
+    started(&world, 2, &r);
     assert_eq!(running_programs(&world).len(), 1, "{}", r.tail());
 }
 

@@ -776,9 +776,9 @@ fn a_start_that_panics_on_its_worker_offers_its_jar_to_no_one() {
 }
 
 /// #1875: a `^a R` whose start panics on its worker leaves no program of
-/// the tab's running. That start had run, so the tab names no program
-/// (#1792), and the next `^a R` starts nothing and says the tab can't be
-/// restarted: no second copy ever runs, and none outlives a quit.
+/// the tab's running. That start had run, and its jar's welcome named what it
+/// ran, told to end (#2050): the next `^a R` starts the tab once that has
+/// ended. No second copy ever runs, and none outlives a quit.
 /// `SPYC_PANIC_AT=tui.start:3` panics the start after the [`TABS`] startup
 /// tabs'.
 #[test]
@@ -791,19 +791,18 @@ fn a_restart_that_panics_on_its_worker_leaves_no_second_copy() {
     let mut seen: Vec<i32> = before.jars.values().copied().collect();
     restart_tab(&a, || start_stopped(&world, a.pid()));
     runs_only_its_own(&world, a.pid(), TABS - 1, &mut seen);
+    let running = |of: &World| of.starts().iter().filter(|(p, _)| alive(*p)).count();
+    assert_eq!(running(&world), TABS - 1, "the failed start's program runs");
     let started = world.starts().len();
     let from = a.text().len();
     restart_tab(&a, || {
         world.starts().len() > started
             || squeezed(&a.text()[from..]).contains("restart:nothingwasstarted")
     });
-    assert_eq!(
-        world.starts().len(),
-        started,
-        "the restart started a program where the tab names none: {}",
-        a.tail()
-    );
-    runs_only_its_own(&world, a.pid(), TABS - 1, &mut seen);
+    assert_eq!(world.starts().len(), started + 1, "{}", a.tail());
+    runs_only_its_own(&world, a.pid(), TABS, &mut seen);
+    assert_eq!(world.starts().len(), started + 1, "{}", a.tail());
+    assert_eq!(running(&world), TABS, "{}", a.tail());
     // `^a R` leaves the pane focused, where `:q` would go to the program:
     // `^a k` takes focus back up to the files.
     a.type_keys(b"\x01k");

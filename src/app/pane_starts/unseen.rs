@@ -851,6 +851,24 @@ mod tests {
         assert!(why.contains("^a R starts it again"), "{why}");
     }
 
+    /// A start that failed once its jar's welcome named its program: the tab says
+    /// that it starts again after that one, told to end. Where nothing named what
+    /// the start ran, it can't.
+    #[test]
+    fn a_failed_start_offers_a_restart_where_its_program_is_named() {
+        let program = Some(crate::pane::jar::test_dir::gone_jar());
+        for (program, starts) in [(program, true), (None, false)] {
+            let forget = super::Forget::default();
+            forget.forget();
+            forget.leaves(crate::pane::earlier::LeftToEnd { jar: None, program });
+            let next = super::Next::after(&forget, super::Earlier::None);
+            let e = anyhow::anyhow!("its host couldn't be made");
+            let (why, _) = super::ended_reading(&e, None, next);
+            assert_eq!(why.contains("^a R starts it again once"), starts, "{why}");
+            assert_eq!(why.contains("can't be restarted"), !starts, "{why}");
+        }
+    }
+
     /// #2061: a start refused because its jar's process runs no more leaves a
     /// tab that keeps that process, though its files are gone and the start
     /// asked no jar by it: its label, its screen and the next restart then
