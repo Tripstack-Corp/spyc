@@ -471,7 +471,9 @@ impl App {
     /// Run an MCP-vocabulary mutation, surfacing an error response as a flash.
     fn run_lua_mcp(&mut self, cmd: McpCommand) {
         if let McpResponse::Error { message } = self.execute_mcp_command(cmd) {
-            self.state.flash_error(format!("lua: {message}"));
+            // It names what the script passed: a path, a pattern.
+            let why = spyc_jar::clean::shown_joined(&message, spyc_jar::client::SHOWN_AT_MOST);
+            self.state.flash_error(format!("lua: {why}"));
         }
     }
 
@@ -703,6 +705,12 @@ pub(super) fn cmd_lua(app: &mut App, args: &str) -> Vec<Effect> {
             app.state.flash_info("lua: disabled");
         }
         "on" => {
+            if crate::lua::enabled() {
+                // A second load would register each map and handler again.
+                app.state
+                    .flash_info("lua: already on (`:lua reload` runs init.lua again)");
+                return Vec::new();
+            }
             crate::lua::set_enabled(true);
             app.state.flash_info("lua: enabled");
             // Re-load init.lua so `spyc.map`/`spyc.command` re-register after a
@@ -746,6 +754,32 @@ mod tests {
         assert!(!lua_runaway_due(true, Duration::from_secs(5), soft));
         // Zero elapsed → never due.
         assert!(!lua_runaway_due(false, Duration::ZERO, soft));
+    }
+
+    /// #1980: a script's failed call is flashed with the path it gave cleaned
+    /// and cut.
+    #[test]
+    fn a_failed_calls_flash_shows_the_scripts_path_cleaned() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        app.run_lua_mcp(McpCommand::NavigateTo {
+            path: format!("/no\u{202e}such/\u{200b}{}", "x".repeat(900)),
+        });
+        let flash = app.flash_text().unwrap_or_default();
+        assert!(flash.starts_with("lua: "), "premise: {flash:?}");
+        assert!(flash.contains(r"/no\u{202e}such/\u{200b}"), "{flash:?}");
+        assert!(!flash.contains(&"x".repeat(400)), "uncut: {flash:?}");
+    }
+
+    /// A joined emoji or a Persian word in that path shows as it is.
+    #[test]
+    fn a_failed_calls_flash_keeps_a_joiner_inside_a_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        let path = "/none/\u{1F469}\u{200D}\u{1F4BB}/\u{645}\u{6CC}\u{200C}\u{62E}\u{648}";
+        app.run_lua_mcp(McpCommand::NavigateTo { path: path.into() });
+        let flash = app.flash_text().unwrap_or_default();
+        assert!(flash.contains(path), "{flash:?}");
     }
 
     /// Regression: a `spyc.command`-registered `:`-command (from init.lua) must

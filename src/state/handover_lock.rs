@@ -66,6 +66,10 @@ impl Taking {
         let path = path(dir, id);
         loop {
             let lock = crate::state::private::open_file(&path, rustix::fs::OFlags::empty())?;
+            #[cfg(test)]
+            if let Some(then) = tests::OPENED.take() {
+                then();
+            }
             if !locked_alone(&lock)? {
                 return Ok(None);
             }
@@ -117,6 +121,32 @@ fn locked_alone(lock: &File) -> io::Result<bool> {
 mod tests {
     use super::{Taking, path};
     use rustix::fs::{FlockOperation, flock};
+    use std::cell::RefCell;
+
+    type Step = RefCell<Option<Box<dyn FnOnce()>>>;
+
+    thread_local! {
+        /// Run once, on this thread, as [`Taking::hold`] has opened the lock
+        /// file and not yet locked it.
+        pub(super) static OPENED: Step = const { RefCell::new(None) };
+    }
+
+    /// The last holder removes the file as a taker has it open: the taker's
+    /// lock is on a file nobody else would find, so it takes the one at the
+    /// path instead, and a second spyc is refused.
+    #[test]
+    fn a_lock_whose_file_went_as_it_was_taken_is_taken_at_the_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = path(dir.path(), 7);
+        OPENED.set(Some(Box::new(move || std::fs::remove_file(at).unwrap())));
+        let held = Taking::hold(dir.path(), 7).unwrap().expect("a free lock");
+        assert!(path(dir.path(), 7).exists(), "its file isn't at the path");
+        assert!(
+            Taking::hold(dir.path(), 7).unwrap().is_none(),
+            "a second spyc has the session too"
+        );
+        drop(held);
+    }
 
     /// Of two spycs that ask for one session, the second is refused, and once
     /// the first lets go the lock can be taken again, its file gone between.

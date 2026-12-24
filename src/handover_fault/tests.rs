@@ -1757,6 +1757,7 @@ const CHANGES: &[&str] = &[
     "private::write(",
     "private::write_synced(",
     "private::write_new(",
+    "private::write_new_telling(",
     "private::remove(",
     "private::remove_tree(",
     "private::rename(",

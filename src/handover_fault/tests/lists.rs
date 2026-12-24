@@ -919,6 +919,11 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
     (
+        "src/app/archive/given.rs",
+        "take_save",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
         "src/app/archive/screen.rs",
         "screen_mount_paths",
         "an archive's staging, extraction or repack, under the cache or the user's tree",
@@ -965,22 +970,12 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/app/archive/held.rs",
-        "empty_tree",
-        "an archive's staging, extraction or repack, under the cache or the user's tree",
-    ),
-    (
-        "src/app/archive/held.rs",
         "fill",
         "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
     (
         "src/app/archive/held.rs",
         "take_tree",
-        "an archive's staging, extraction or repack, under the cache or the user's tree",
-    ),
-    (
-        "src/app/archive/held.rs",
-        "hold_saved",
         "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
     (
@@ -992,6 +987,16 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "src/app/archive/held.rs",
         "keep_saved",
         "an archive's unwritten changes moved out of its staging, which no handover reads",
+    ),
+    (
+        "src/app/archive/extracted.rs",
+        "list_files",
+        "the list of what a read extracts, beside an archive's staging, which no handover reads",
+    ),
+    (
+        "src/app/archive/held.rs",
+        "do_away",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
     (
         "src/app/archive/extracted.rs",
@@ -1080,7 +1085,7 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/archive/read/mod.rs",
-        "materialize",
+        "materialize_telling",
         "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
     (
@@ -1414,7 +1419,7 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "a unit test's temporary state root, made once per test process",
     ),
     ("src/skill/mod.rs", "install_in", "the agent skill's files"),
-    ("src/skill/mod.rs", "remove_all", "the agent skill's files"),
+    ("src/skill/mod.rs", "remove_from", "the agent skill's files"),
     (
         "src/state/event_log.rs",
         "append",

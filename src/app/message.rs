@@ -192,6 +192,10 @@ pub enum Wake {
     /// `runtime.wiring_results`. Payloadless; `apply_wiring_outcomes` drains
     /// it in the pre-recv scan and flashes what happened.
     Wiring,
+    /// The agent skill's worker (`App::start_skill_work`) wrote or removed its
+    /// files and landed what it did on `runtime.skill_work`. Payloadless;
+    /// `apply_skill_outcomes` drains it in the pre-recv scan.
+    Skill,
     /// `J`'s off-thread default (`spawn_jump_default`) found its path, or
     /// didn't, and landed the answer on `runtime.jump_default_results`.
     /// Payloadless, same shape as `ClipboardPaste`; `apply_jump_defaults`

@@ -22,6 +22,7 @@ use spyc_jar::store::Untrusted;
 
 mod creating;
 mod held_folder;
+mod if_none;
 mod linked;
 mod listed_times;
 mod run;
@@ -31,6 +32,8 @@ mod stored;
 #[cfg(test)]
 mod tests;
 pub use held_folder::{HeldFolder, MAX_READ_BACK, edit_folder, note_beside};
+use if_none::rename_if_none;
+pub use if_none::write_new_telling;
 pub use linked::{link_new, read_linked};
 pub use run::{held_path, jar_path, member_path, run_path};
 use said::{said_closed, say_once};
@@ -674,11 +677,15 @@ enum Put {
     /// Linked in only where nothing is, never replacing a file.
     #[cfg(any(target_os = "linux", test))]
     New,
+    /// Renamed in only where nothing is. Unlike a file linked in it never has
+    /// two links, which [`open_member`] refuses.
+    IfNone,
 }
 
 /// A new `0600` file beside `path`, filled by `fill` and put in place
 /// as `how` says, all through the handle of `path`'s directory. Whether
-/// it was put there: only [`Put::New`] finds a file in its way.
+/// it was put there: only [`Put::New`] and [`Put::IfNone`] find a file in its
+/// way.
 fn put_whole(
     path: &Path,
     how: Put,
@@ -711,6 +718,7 @@ fn put_whole(
                 did(Step::Renamed);
                 true
             }),
+            Put::IfNone => rename_if_none(&dir, tmp, name),
             #[cfg(any(target_os = "linux", test))]
             Put::New => {
                 let linked =

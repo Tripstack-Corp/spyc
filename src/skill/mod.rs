@@ -186,9 +186,30 @@ pub fn host_dir(host: Host) -> Option<PathBuf> {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static TEST_ROOT: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Run `body` with this thread's [`hosts`] under `root`, so a test writes no
+/// agent's own skill directory.
+#[cfg(test)]
+pub fn with_hosts_under<R>(root: &Path, body: impl FnOnce() -> R) -> R {
+    TEST_ROOT.with(|r| *r.borrow_mut() = Some(root.to_path_buf()));
+    let _g = std::mem::DropGuard::new((), |()| TEST_ROOT.with(|r| *r.borrow_mut() = None));
+    body()
+}
+
 /// Every install target, in report order.
 #[must_use]
 pub fn hosts() -> Vec<(Host, PathBuf)> {
+    #[cfg(test)]
+    if let Some(root) = TEST_ROOT.with(|r| r.borrow().clone()) {
+        return vec![
+            (Host::Claude, root.join("claude")),
+            (Host::Agy, root.join("agy")),
+        ];
+    }
     [Host::Claude, Host::Codex, Host::Agy]
         .into_iter()
         .filter_map(|h| host_dir(h).map(|d| (h, d)))
@@ -299,7 +320,14 @@ pub fn install_in(dir: &Path) -> std::io::Result<()> {
 /// host the user never installed into. `false` installs everywhere, which is what
 /// `--install-skill` and `:skill update` mean.
 pub fn install_all(only_installed: bool) -> anyhow::Result<Vec<(Host, PathBuf)>> {
-    let targets = hosts();
+    install_to(hosts(), only_installed)
+}
+
+/// [`install_all`], for `targets`.
+pub fn install_to(
+    targets: Vec<(Host, PathBuf)>,
+    only_installed: bool,
+) -> anyhow::Result<Vec<(Host, PathBuf)>> {
     if targets.is_empty() {
         anyhow::bail!("cannot resolve $HOME — no place to install the skill");
     }
@@ -314,10 +342,11 @@ pub fn install_all(only_installed: bool) -> anyhow::Result<Vec<(Host, PathBuf)>>
     Ok(done)
 }
 
-/// Remove the skill from every host. Returns the hosts it was removed from.
-pub fn remove_all() -> anyhow::Result<Vec<Host>> {
+/// Remove the skill from each of `targets`. Returns the hosts it was removed
+/// from.
+pub fn remove_from(targets: Vec<(Host, PathBuf)>) -> anyhow::Result<Vec<Host>> {
     let mut gone = Vec::new();
-    for (host, dir) in hosts() {
+    for (host, dir) in targets {
         if dir.exists() {
             std::fs::remove_dir_all(&dir)?;
             gone.push(host);

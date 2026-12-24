@@ -357,7 +357,8 @@ fn start_detached(all: &[OsString]) -> Result<String, String> {
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
     let mut start = Vec::new();
-    std::io::stdin()
+    // From ssh, whose end a read that waits can miss (#2582).
+    crate::awaited::Awaited(std::io::stdin())
         .take(START_MAX + 1)
         .read_to_end(&mut start)
         .map_err(|e| format!("reading its start from stdin: {e}"))?;

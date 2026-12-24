@@ -71,7 +71,16 @@ impl App {
         {
             spyc_debug!("harpoon save on root swap failed: {e}");
         }
-        self.state.col_mut(side).harpoon = want.as_deref().map(Harpoon::load);
+        // Another column's copy before the file's: it may hold a change whose
+        // save failed.
+        let held = want.as_ref().and_then(|want| {
+            self.state
+                .every_column_mut()
+                .filter_map(|c| c.harpoon.as_ref())
+                .find(|h| h.project == *want && h.is_unsaved())
+                .cloned()
+        });
+        self.state.col_mut(side).harpoon = held.or_else(|| want.as_deref().map(Harpoon::load));
         self.sync_harpoon_filter_set_for(side);
         // The menu's cursor referenced the old list — close it, unless the
         // column is in a project an agent drives in the background: the open

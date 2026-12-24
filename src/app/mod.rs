@@ -168,6 +168,7 @@ mod mouse;
 mod mouse_mode;
 mod navigate;
 mod orphan_jars;
+mod own_screen;
 mod pager_handler;
 mod pager_history;
 mod pager_stream;

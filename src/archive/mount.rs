@@ -5,12 +5,13 @@
 //! own path: `/src/pkg.zip` is the root, `/src/pkg.zip/a/b.txt` is a member, and
 //! since the archive is a *file*, nothing real can occupy the paths beneath it.
 
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::fs::listing::Listing;
 
 use super::index::{ArchiveIndex, IndexEntry};
-use super::journal::{Journal, StagedStats};
+use super::journal::{Change, Journal, StagedStat, StagedStats};
 use super::scan::Capability;
 use super::{ArchiveFormat, listing};
 
@@ -55,6 +56,26 @@ impl MemberRef<'_> {
     }
 }
 
+/// Paths under a staging root that another program may know a member by, though
+/// no record in [`ArchiveMount::staged`] is of the file there: a save at one is
+/// a change to the member (`app::archive`'s `given`).
+pub type GivenOut = BTreeMap<PathBuf, Given>;
+
+/// One of [`GivenOut`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Given {
+    /// The member's path in the archive.
+    pub inner: String,
+    /// The file there when it was last taken as the member's.
+    pub taken: Option<StagedStat>,
+}
+
+impl Given {
+    pub const fn of(inner: String) -> Self {
+        Self { inner, taken: None }
+    }
+}
+
 /// One mounted archive.
 #[derive(Debug)]
 pub struct ArchiveMount {
@@ -82,6 +103,9 @@ pub struct ArchiveMount {
     /// look at means the check costs a stat or two per loop wake instead of one
     /// per member, which matters for an archive with 50k of them.
     pub editing: Vec<String>,
+    /// Where a member's bytes were once, by a path no record is of now: it was
+    /// discarded, or extracted before the archive was last written.
+    pub given: GivenOut,
 }
 
 impl ArchiveMount {
@@ -164,6 +188,55 @@ impl ArchiveMount {
     pub const fn is_dirty(&self) -> bool {
         self.journal.is_dirty()
     }
+
+    /// The archived member whose bytes go at `rel` under the staging root.
+    pub fn placed_at(&self, rel: &Path) -> Option<&IndexEntry> {
+        let inner = super::index::inner_of_staged(rel).to_str()?;
+        self.index.get(inner).filter(|e| e.staging_rel() == rel)
+    }
+
+    /// The members at a path given out before that no record is of.
+    pub fn unrecorded(&self) -> impl Iterator<Item = &IndexEntry> {
+        let at = self.given.keys().filter_map(|rel| self.placed_at(rel));
+        at.filter(|entry| !self.staged.contains_key(&entry.inner))
+    }
+
+    /// Every path another program may know a member by once the changes are
+    /// written, with the name the member has then.
+    pub fn given_out(&self) -> GivenOut {
+        let renamed: HashSet<&Path> = (self.journal.changes().iter())
+            .filter_map(|change| match change {
+                Change::Renamed { from, .. } => Some(Path::new(from)),
+                _ => None,
+            })
+            .collect();
+        // Every rename is walked only for a member that has one.
+        let then = |inner: &str| {
+            if Path::new(inner).ancestors().any(|at| renamed.contains(at)) {
+                self.journal.effective(inner)
+            } else {
+                inner.to_string()
+            }
+        };
+        let before = self.given.iter().map(|(rel, given)| {
+            let (inner, taken) = (then(&given.inner), given.taken);
+            (rel.clone(), Given { inner, taken })
+        });
+        let recorded = self.staged.iter().filter(|(_, stat)| !stat.is_dir);
+        let recorded = recorded.map(|(inner, _)| inner);
+        // One replaced before it was ever extracted has no record.
+        let replaced = self.journal.changes().iter();
+        let replaced = replaced.filter_map(|change| match change {
+            Change::Replaced { inner } => Some(inner),
+            _ => None,
+        });
+        let known = recorded.chain(replaced).map(|inner| {
+            let entry = self.index.get(inner);
+            let rel = entry.map_or_else(|| PathBuf::from(inner), IndexEntry::staging_rel);
+            (rel, Given::of(then(inner)))
+        });
+        before.chain(known).collect()
+    }
 }
 
 /// The mounted archives, newest activity last.
@@ -173,6 +246,12 @@ pub struct Mounts {
     /// Staging trees left behind by a mount dropped mid-session, still owed a
     /// removal at teardown.
     orphaned: Vec<PathBuf>,
+    /// Of each archive whose mount was dropped to read it again after a write,
+    /// the paths its members were known by, for the mount that read makes.
+    given: HashMap<PathBuf, GivenOut>,
+    /// The archives being read again after a write. No mount is of one, though a
+    /// column in it stays there.
+    reading_again: HashSet<PathBuf>,
     tick: u64,
 }
 
@@ -211,11 +290,11 @@ impl Mounts {
     }
 
     /// The nearest directory to `dir` a process can start in: `dir` itself
-    /// outside every mount, else the one holding the outermost archive, since a
-    /// path inside one names no directory on disk.
+    /// outside every archive, else the one holding the outermost, since a path
+    /// inside one names no directory on disk.
     pub fn real_dir<'a>(&self, dir: &'a Path) -> &'a Path {
         let mut dir = dir;
-        while self.contains(dir)
+        while (self.contains(dir) || self.is_reading_again(dir))
             && let Some(parent) = dir.parent()
         {
             dir = parent;
@@ -266,6 +345,20 @@ impl Mounts {
         self.tick += 1;
         let mut mount = mount;
         mount.last_used = self.tick;
+        self.reading_again.remove(mount.archive());
+        if let Some(given) = self.given.remove(mount.archive()) {
+            mount.given = given;
+            let recorded: Vec<PathBuf> = (mount.given.keys())
+                .filter(|rel| {
+                    let entry = mount.placed_at(rel);
+                    entry.is_some_and(|e| mount.staged.contains_key(&e.inner))
+                })
+                .cloned()
+                .collect();
+            for rel in recorded {
+                mount.given.remove(&rel);
+            }
+        }
         // Re-mounting an archive replaces its entry rather than duplicating it.
         if let Some(pos) = self
             .live
@@ -311,6 +404,28 @@ impl Mounts {
         Some(self.live.remove(pos))
     }
 
+    /// Drop the mount of an archive that was written, to read it again, handing it
+    /// back with every path given out for its members in `given`: the mount
+    /// that read makes has them too.
+    pub fn take_to_read_again(&mut self, archive: &Path) -> Option<ArchiveMount> {
+        let mut mount = self.take(archive)?;
+        mount.given = mount.given_out();
+        self.given
+            .insert(archive.to_path_buf(), mount.given.clone());
+        self.reading_again.insert(archive.to_path_buf());
+        Some(mount)
+    }
+
+    /// Whether `path` is at or inside an archive being read again after a write.
+    pub fn is_reading_again(&self, path: &Path) -> bool {
+        self.reading_again.iter().any(|at| path.starts_with(at))
+    }
+
+    /// The read of `archive` after its write ended, with a mount or without.
+    pub fn end_reading_again(&mut self, archive: &Path) {
+        self.reading_again.remove(archive);
+    }
+
     /// Hand back a staging root whose mount is gone but which nobody has removed
     /// yet, so teardown still gets to it.
     ///
@@ -353,6 +468,7 @@ mod tests {
             last_used: 0,
             depth: 0,
             editing: Vec::new(),
+            given: crate::archive::mount::GivenOut::new(),
         }
     }
 
@@ -389,6 +505,20 @@ mod tests {
             mounts.member_of(member).map(|(_, inner)| inner),
             Some("a/b.txt".to_string())
         );
+    }
+
+    /// No mount is of an archive being read again after a write, and a path in it
+    /// is no directory on disk still: a program is started in the one it is in.
+    #[test]
+    fn a_program_starts_beside_an_archive_being_read_again() {
+        let mut mounts = Mounts::default();
+        mounts.insert(mount_at("/src/pkg.zip", &["d/a.txt"]), &[]);
+        let archive = Path::new("/src/pkg.zip");
+        let folder = archive.join("d");
+        assert!(mounts.take_to_read_again(archive).is_some());
+        assert_eq!(mounts.real_dir(&folder), Path::new("/src"));
+        mounts.end_reading_again(archive);
+        assert_eq!(mounts.real_dir(&folder), folder, "it is no archive's now");
     }
 
     /// A staging tree handed over when its mount was dropped mid-session is still

@@ -353,8 +353,8 @@ pub fn fifo_in(dir: &tempfile::TempDir, name: &str) -> (PathBuf, std::fs::File) 
 /// (`owner-released`), so that owner still hears what the jar answers.
 struct Overtaken {
     jar: Jar,
-    /// The owner now.
-    next: Client,
+    /// The owner now, if another came.
+    next: Option<Client>,
     /// The last owner, its connection not yet ended.
     gone: Client,
     acts: Option<Gate>,
@@ -365,11 +365,18 @@ struct Overtaken {
 }
 
 impl Overtaken {
+    /// [`Overtaken::by_none`], and then a new owner connects.
+    fn by(extra: &[&str], prelude: &str, late: impl FnOnce(&Seen) -> Msg) -> Self {
+        let mut held = Self::by_none(extra, prelude, late);
+        held.next = Some(held.jar.connect(Role::Owner));
+        held
+    }
+
     /// The first owner reads until the program has seen it attach, then sends
     /// `late` of what it read. The jar's reader stands about to act on it
     /// while the program, which first runs `prelude`, has the jar detach that
-    /// owner; then a new owner connects.
-    fn by(extra: &[&str], prelude: &str, late: impl FnOnce(&Seen) -> Msg) -> Self {
+    /// owner.
+    fn by_none(extra: &[&str], prelude: &str, late: impl FnOnce(&Seen) -> Msg) -> Self {
         let files = socket_dir();
         let (asks, mut ask) = fifo_in(&files, "asks");
         let program = format!(
@@ -394,10 +401,9 @@ impl Overtaken {
         ask.write_all(b"detach\n")
             .expect("ask the program to detach its owner");
         let released = pause.reached("owner-released");
-        let next = jar.connect(Role::Owner);
         Self {
             jar,
-            next,
+            next: None,
             gone,
             acts: Some(acts),
             _released: released,
@@ -405,6 +411,11 @@ impl Overtaken {
             _asks: ask,
             _files: files,
         }
+    }
+
+    /// The owner that came after.
+    const fn next(&mut self) -> &mut Client {
+        self.next.as_mut().expect("another owner connected")
     }
 
     /// Let the jar act on the late message, and wait until it has: it answers
@@ -440,15 +451,15 @@ fn a_gone_owners_snapshot_never_replaces_the_next_owners() {
         Msg::StoreSnapshot(snap(b"the gone owner's", 0))
     });
     let theirs = snap(b"the next owner's", 1);
-    held.next
+    held.next()
         .send(&Msg::StoreSnapshot(theirs.clone()))
         .expect("the next owner's snapshot");
     eventually("the next owner's snapshot to be stored", || {
         described(&held.jar, "snapshots") == format!("{SNAPSHOT_VT}@1")
     });
     let refused = held.act();
-    held.next.send(&Msg::FetchSnapshot).expect("fetch");
-    let kept = recv_matching(&mut held.next, |m| matches!(m, Msg::Snapshot(_)));
+    held.next().send(&Msg::FetchSnapshot).expect("fetch");
+    let kept = recv_matching(held.next(), |m| matches!(m, Msg::Snapshot(_)));
     assert_eq!(
         kept,
         Msg::Snapshot(Some(theirs)),
@@ -467,7 +478,7 @@ fn a_gone_owners_pair_is_never_the_next_owners() {
         value: value.into(),
     };
     let mut held = Overtaken::by(&[], "", |_| pair("/the/gone/owners"));
-    held.next
+    held.next()
         .send(&pair("/the/next/owners"))
         .expect("the next owner's pair");
     eventually("the next owner's pair to be kept", || {
@@ -522,11 +533,58 @@ fn a_gone_owners_ack_opens_no_window_for_the_next_owner() {
              against a window of {WINDOW}"
         );
         acked = printed - WINDOW + 1;
-        held.next
+        held.next()
             .send(&Msg::Ack { offset: acked })
             .expect("acknowledge a little more");
     }
     assert_eq!(refused, Some(reason::ROLE_NOT_PERMITTED), "its answer");
+}
+
+/// Issue #2458: a gone owner's late message is refused, and changes nothing,
+/// while the jar has no owner too: a resize, a pair, a snapshot or an ack.
+#[test]
+fn a_gone_owners_late_message_is_refused_while_no_owner_has_the_jar() {
+    let late = [
+        (
+            "size",
+            Msg::Resize {
+                rows: 41,
+                cols: 133,
+                px_w: 0,
+                px_h: 0,
+            },
+        ),
+        (
+            "owner_mcp",
+            Msg::SetInfo {
+                key: "owner_mcp".into(),
+                value: "/the/gone/owners".into(),
+            },
+        ),
+        (
+            "snapshots",
+            Msg::StoreSnapshot(Snapshot {
+                format: SNAPSHOT_VT,
+                offset: 0,
+                rows: 24,
+                cols: 80,
+                blob: b"the gone owner's".to_vec(),
+            }),
+        ),
+        ("owner", Msg::Ack { offset: 1 }),
+    ];
+    for (key, late) in late {
+        let what = format!("{late:?}");
+        let mut held = Overtaken::by_none(&[], "", move |_| late);
+        assert!(
+            described(&held.jar, "owner").starts_with("none"),
+            "premise: no owner has the jar"
+        );
+        let before = described(&held.jar, key);
+        let refused = held.act();
+        assert_eq!(refused, Some(reason::ROLE_NOT_PERMITTED), "{what}");
+        assert_eq!(described(&held.jar, key), before, "{key} after {what}");
+    }
 }
 
 /// An exit acknowledged by the owner it went to ends the jar when a detach

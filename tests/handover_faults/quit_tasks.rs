@@ -610,3 +610,95 @@ fn a_killed_capture_without_a_jar_ends_while_it_prints() {
 fn the_plain_byte_for_ctrl_backslash_kills_a_capture() {
     kills_the_capture(Prints::Nothing, true, b"\x1c");
 }
+
+/// What `a` left on the terminal once its screen had gone.
+fn last_line(a: &Spyc) -> String {
+    let text = a.text();
+    let from = text
+        .rfind("\x1b[?1049l")
+        .expect("premise: it left its screen");
+    text[from..].to_string()
+}
+
+/// Run a task in `a`, saved with its session, and quit: `a`'s last line.
+fn quit_with_a_task(world: &World, a: &mut Spyc) -> String {
+    let command = format!("exec sh {}", script(world, Prints::Nothing).display());
+    run_capture(world, |k| a.type_keys(k), &command, || a.tail());
+    background(world, a, 1);
+    eventually(
+        "the task is saved",
+        || {
+            let saved = world.saved();
+            (saved.iter()).any(|m| m.pid == Some(a.pid()) && m.jars.len() == 1)
+        },
+        || a.tail(),
+    );
+    quit(a);
+    last_line(a)
+}
+
+/// #2501: a quit that ends the only task of a session with no tab keeps the
+/// session when it has two projects and a name the user gave, made here or
+/// brought back by `spyc -r`, and says it is saved. Its first fix removed the
+/// file and said that what it had to restore had ended.
+#[test]
+fn colon_q_keeps_a_named_session_of_two_projects_whose_task_it_ends() {
+    let _turn = Turn::take();
+    let world = World::new();
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let (home, alpha, beta) = (
+        world.home("ha", 0),
+        world.project("alpha"),
+        world.project("beta"),
+    );
+    let kept = |when: &str, said: &str| {
+        let names: Vec<String> = world.saved().into_iter().map(|m| m.name).collect();
+        assert_eq!(names, ["WORKSHOP"], "{when}, the session went: {said:?}");
+        assert!(
+            said.contains("session saved") && said.contains("restore with spyc -r"),
+            "{when}, its last line: {said:?}"
+        );
+    };
+    let mut a = Spyc::start_with(&world, spyc, (&home, &alpha), &[], &[]);
+    a.wait_drawn("alpha-files.txt");
+    a.type_keys(b" n\x15");
+    a.type_keys(format!("{}\r", beta.display()).as_bytes());
+    a.wait_drawn("beta-files.txt");
+    a.type_keys(b":name WORKSHOP\r");
+    let said = quit_with_a_task(&world, &mut a);
+    kept("made here", &said);
+
+    let elsewhere = world.project("gamma");
+    let mut b = Spyc::start_with(&world, spyc, (&home, &elsewhere), &["-r"], &[]);
+    eventually("the picker", || b.text().contains("WORKSHOP"), || b.tail());
+    b.type_keys(b"1");
+    b.wait_drawn("beta-files.txt");
+    let said = quit_with_a_task(&world, &mut b);
+    kept("brought back", &said);
+    no_check_fired(&world, "a quit that keeps its session");
+}
+
+/// #2501: a session that only ever had the task a quit ends isn't left in the
+/// list, and no `spyc -r` is offered.
+#[test]
+fn colon_q_leaves_no_session_that_only_had_the_task_it_ends() {
+    let _turn = Turn::take();
+    let world = World::new();
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let home = world.home("ha", 0);
+    let mut a = Spyc::start_with(&world, spyc, (&home, &world.project("alpha")), &[], &[]);
+    a.wait_drawn("alpha-files.txt");
+    let said = quit_with_a_task(&world, &mut a);
+    assert!(
+        world.saved().is_empty(),
+        "left {:?}: {said:?}",
+        world.saved()
+    );
+    assert!(
+        said.contains("no session saved") && !said.contains("spyc -r"),
+        "its last line: {said:?}"
+    );
+    no_check_fired(&world, "a quit that leaves no session");
+}

@@ -339,6 +339,11 @@ pub struct AppState {
     /// startup and carried through restore, so every save (quit + P3-2 autosave)
     /// overwrites the same `<id>.json` instead of spawning a new file per save.
     pub session_id: Option<u64>,
+    /// Whether the session's file is one a quit always leaves (#2501): this
+    /// spyc didn't make it, or it holds, or once held, something of the
+    /// user's besides the tasks a quit ends. Set where each of those comes
+    /// about, and never unset.
+    pub keeps_session: bool,
     pub last_search: Option<String>,
     pub last_captured_cmd: Option<String>,
     pub history: History,
@@ -958,6 +963,7 @@ impl AppState {
             mode: Mode::Normal,
             session_name: None,
             session_id: None,
+            keeps_session: false,
             last_search: None,
             last_captured_cmd: None,
             history: History::load_file("harness_h"),

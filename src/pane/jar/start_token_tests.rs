@@ -7,12 +7,16 @@
 mod checks {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     use std::path::{Path, PathBuf};
+    use std::sync::{Arc, mpsc};
     use std::time::Duration;
 
     use super::super::place::{Place, SocketState, socket_state};
+    use super::super::start_token::{StartToken, Starting};
     use super::super::test_dir::built_jar;
     use super::super::tests::{END, place_in, short_dir};
-    use super::super::{Spec, tokens};
+    use super::super::watch::Starting as Tab;
+    use super::super::{JarProcess, Spec, Watch, process_of, tokens};
+    use crate::fork_lock::Fork as _;
     use crate::pane::earlier::{Earlier, Forget};
     use crate::pane::pty_host::{PtyHost, PtySpec};
 
@@ -21,6 +25,16 @@ mod checks {
     /// Start the tab [`NAME`] in `place`, or take back the jar at `adopt`, in
     /// the place of the program `earlier`.
     fn start(place: &Place, adopt: Option<PathBuf>, earlier: Earlier) -> anyhow::Result<PtyHost> {
+        start_watched(place, adopt, earlier, None)
+    }
+
+    /// [`start`], for the starting tab `watch` sees.
+    fn start_watched(
+        place: &Place,
+        adopt: Option<PathBuf>,
+        earlier: Earlier,
+        watch: Option<Watch>,
+    ) -> anyhow::Result<PtyHost> {
         PtyHost::spawn(PtySpec {
             project_env: &[],
             shell: None,
@@ -44,7 +58,7 @@ mod checks {
                 after_quit: None,
                 replay_from: None,
                 exit_linger: None,
-                watch: None,
+                watch,
                 info: Vec::new(),
             }),
             record: None,
@@ -371,5 +385,425 @@ mod checks {
         assert_eq!(std::fs::read_to_string(&seen).unwrap(), token);
         let mut host = taken_back(&place).expect("the token kept is the jar's");
         host.shutdown(END);
+    }
+
+    /// A starting tab, what its start says on its screen, and the start's
+    /// view of it: closed once the tab is dropped.
+    fn starting_tab() -> (Arc<Tab>, mpsc::Receiver<Vec<u8>>, Watch) {
+        let tab = Arc::new(Tab::default());
+        let (notes, said) = mpsc::channel();
+        let watch = Watch {
+            notes,
+            tab: Arc::downgrade(&tab),
+        };
+        (tab, said, watch)
+    }
+
+    /// A program that has ended with nothing of its group left to see, whose
+    /// group a process can still be found in later: its pid is held,
+    /// unreaped, until this drops. One look at the process table can miss what
+    /// a program left, a process forked as the table is read, and the next
+    /// find it.
+    struct Ended {
+        program: JarProcess,
+        leader: std::process::Child,
+        left: Option<std::process::Child>,
+    }
+
+    impl Ended {
+        fn new() -> Self {
+            let mut leader = Self::in_group(0);
+            let program = process_of(leader.id()).expect("premise: its start reads");
+            drop(leader.stdin.take());
+            let pid = rustix::process::Pid::from_child(&leader);
+            spyc_jar::child_end::wait(pid).expect("the program ends");
+            let ended = Self {
+                program,
+                leader,
+                left: None,
+            };
+            assert!(
+                ended.earlier().shown_ended().is_ok(),
+                "premise: it has ended"
+            );
+            ended
+        }
+
+        /// A process that runs until its input ends, in the group `group`.
+        fn in_group(group: i32) -> std::process::Child {
+            use std::os::unix::process::CommandExt as _;
+            std::process::Command::new("cat")
+                .process_group(group)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::null())
+                .fork_spawn()
+                .unwrap()
+        }
+
+        fn earlier(&self) -> Earlier {
+            Earlier::Ran {
+                program: self.program,
+                told: false,
+                jarred: true,
+            }
+        }
+
+        /// What it left is there to see from now on.
+        fn left_is_seen(&mut self) {
+            self.left = Some(Self::in_group(i32::try_from(self.leader.id()).unwrap()));
+            assert!(
+                self.earlier().shown_ended().is_err(),
+                "premise: what the program left is found"
+            );
+        }
+    }
+
+    impl Drop for Ended {
+        fn drop(&mut self) {
+            if let Some(mut left) = self.left.take() {
+                let _ = left.kill();
+                let _ = left.wait();
+            }
+            let _ = self.leader.wait();
+        }
+    }
+
+    /// A start that waits for another there, whose tab's program is found to
+    /// have left something once the wait is over, while the jar that runs
+    /// there has its files `away`: it is refused, the jar's token never
+    /// touched, and the tab is taken back once the files are.
+    fn refused_after_its_wait<T>(away: impl FnOnce(&Path) -> T) {
+        let dir = short_dir();
+        let place = place_in(dir.path(), built_jar());
+        let socket = place.socket(NAME);
+        crash(start(&place, None, Earlier::None).unwrap());
+        let before = kept(&place);
+        assert!(before[0].is_some(), "premise: the running jar's token");
+        let files = away(&socket);
+        let mut program = Ended::new();
+        let other = Starting::alone_at(&socket, None, || Ok(())).unwrap();
+        let (_tab, said, watch) = starting_tab();
+        let waits = {
+            let (place, earlier) = (place.clone(), program.earlier());
+            std::thread::spawn(move || start_watched(&place, None, earlier, Some(watch)).err())
+        };
+        let line = said.recv().expect("the start waits for the other");
+        let line = String::from_utf8_lossy(&line).into_owned();
+        assert!(line.contains("waiting for it"), "premise: it waits: {line}");
+        program.left_is_seen();
+        drop(other);
+        let e = waits.join().unwrap().expect("a refused start");
+        assert!(
+            crate::pane::earlier::refused(&e).is_some(),
+            "premise: refused for what the tab's program left: {e:#}"
+        );
+        assert_eq!(
+            kept(&place),
+            before,
+            "the refused start changed the running jar's token or its owner"
+        );
+        drop(files);
+        let mut host = taken_back(&place).expect("the running jar is taken back");
+        host.shutdown(END);
+    }
+
+    /// The running jar's socket and lock file gone, as a logout takes them.
+    #[test]
+    fn a_start_refused_after_its_wait_writes_no_token_over_a_running_jars() {
+        refused_after_its_wait(FilesGone::of);
+    }
+
+    /// A free lock file in the place of the running jar's, so its socket reads
+    /// as a jar's that has gone.
+    #[test]
+    fn a_start_refused_after_its_wait_forgets_no_token() {
+        refused_after_its_wait(|socket| {
+            let gone = FilesGone::of(socket);
+            for (from, to) in &gone.0 {
+                if *from == socket {
+                    std::fs::rename(to, from).unwrap();
+                } else {
+                    std::fs::write(from, "").unwrap();
+                }
+            }
+            assert_eq!(
+                socket_state(socket),
+                SocketState::Stale,
+                "premise: read as gone"
+            );
+            gone
+        });
+    }
+
+    /// A start beside another is refused at once, before it waits, when its
+    /// tab's program may still run: that other start may be the one that
+    /// started it, and the tab says so rather than wait for its own program.
+    #[test]
+    fn a_start_whose_program_may_run_never_waits_for_another() {
+        let dir = short_dir();
+        let place = place_in(dir.path(), built_jar());
+        place.prepare().unwrap();
+        let socket = place.socket(NAME);
+        let _other = Starting::alone_at(&socket, None, || Ok(())).unwrap();
+        let (_tab, said, watch) = starting_tab();
+        let earlier = Earlier::Unknown {
+            told: false,
+            saved: false,
+            jarred: true,
+        };
+        let look = || earlier.shown_ended().map_err(anyhow::Error::from);
+        let e = Starting::alone_at(&socket, Some(&watch), look)
+            .err()
+            .expect("refused");
+        assert!(
+            crate::pane::earlier::refused(&e).is_some(),
+            "refused for another reason than its program: {e:#}"
+        );
+        assert!(said.try_recv().is_err(), "the tab said it waited");
+    }
+
+    /// A start beside another whose jar already runs the tab's program is told
+    /// so at once, though that other start never lets go, its spyc stopped
+    /// just after its jar came up: not that it gave up waiting, which reads as
+    /// if nothing ran.
+    #[test]
+    fn a_start_beside_a_running_jar_says_its_program_runs() {
+        let dir = short_dir();
+        let place = place_in(dir.path(), built_jar());
+        crash(start(&place, None, Earlier::None).unwrap());
+        let stopped = Starting::alone_at(&place.socket(NAME), None, || Ok(())).unwrap();
+        let e = start(&place, None, Earlier::None).err().expect("refused");
+        assert!(
+            format!("{e:#}").contains("this tab's jar still runs"),
+            "the running program isn't said: {e:#}"
+        );
+        drop(stopped);
+        let mut host = taken_back(&place).expect("the running jar is taken back");
+        host.shutdown(END);
+    }
+
+    /// A start's worker that panics once its jar runs leaves the jar its
+    /// token: the tab is taken back.
+    #[test]
+    fn a_panic_in_a_start_leaves_its_running_jar_the_token() {
+        let dir = short_dir();
+        let place = place_in(dir.path(), built_jar());
+        place.prepare().unwrap();
+        let started = place.clone();
+        let cwd = dir.path().to_path_buf();
+        let (ran, running) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let socket = started.socket(NAME);
+            let alone = Starting::alone_at(&socket, None, || Ok(())).unwrap();
+            let token = StartToken::save_new(&started, &socket, alone).unwrap();
+            let start = spyc_jar::cli::Start {
+                token: token.bytes().to_vec(),
+                socket: socket.clone(),
+                cwd: Some(cwd),
+                rows: 24,
+                cols: 80,
+                hold: Some(started.hold),
+                exit_linger: None,
+                argv: vec!["/bin/cat".into()],
+            };
+            let jar = std::process::Command::new(&started.binary)
+                .args(["--wire", &spyc_jar::proto::VERSION.to_string()])
+                .stdin(crate::child_io::input(&start.encode()).unwrap())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .fork_spawn()
+                .unwrap();
+            crate::patience::until("the jar to listen", Duration::from_millis(10), || {
+                socket_state(&socket) == SocketState::Live && socket.exists()
+            });
+            ran.send(jar).unwrap();
+            panic!("a start's worker, its jar running");
+        });
+        assert!(worker.join().is_err(), "premise: the worker panicked");
+        let mut jar = running.recv().expect("premise: its jar runs");
+        let back = taken_back(&place).map(|mut host| host.shutdown(END));
+        let _ = jar.kill();
+        let _ = jar.wait();
+        assert!(back.is_ok(), "the running jar isn't taken back: {back:?}");
+    }
+
+    /// A start that fails with its jar running ends that jar before it gives
+    /// back the token: a spyc that dies in between leaves no jar behind that
+    /// no token opens. It dies here at that very write, by a panic: the write
+    /// is one of a handover's with no fault point after the one before.
+    #[test]
+    fn a_failed_starts_jar_has_ended_when_its_token_is_given_back() {
+        let dir = short_dir();
+        let (pid, go) = (dir.path().join("pid"), dir.path().join("go"));
+        let script = crate::test_programs::jar_starting_on_go(&pid, &go, dir.path(), &built_jar());
+        let place = place_in(dir.path(), scripted_jar(dir.path(), "mute-jar", &script));
+        place.prepare().unwrap();
+        let found = b"another start's token";
+        tokens::save(&place, &place.socket(NAME), found).unwrap();
+        let (tab, _said, watch) = starting_tab();
+        let start = {
+            let place = place.clone();
+            std::thread::spawn(move || {
+                let _step = crate::handover_fault::step();
+                start_watched(&place, None, Earlier::None, Some(watch)).err()
+            })
+        };
+        let mut jar = None;
+        crate::patience::until("the start's jar to run", Duration::from_millis(10), || {
+            jar = std::fs::read_to_string(&pid)
+                .ok()
+                .and_then(|said| said.trim().parse::<u32>().ok());
+            jar.is_some()
+        });
+        // The tab is closed: the start fails.
+        drop(tab);
+        assert!(start.join().is_err(), "premise: it died at the write");
+        assert_eq!(
+            std::fs::read(token_path(&place)).unwrap(),
+            found,
+            "premise: at the write that gave the token back"
+        );
+        let runs = crate::running::runs(jar.unwrap());
+        std::fs::write(&go, "").unwrap();
+        assert!(!runs, "a jar runs on that no token kept opens");
+    }
+
+    /// Of three starts, one that takes the lock file the one before it has
+    /// just removed lets no third start in beside it. The second start runs in
+    /// a process of its own, held where the race is: the file open, its lock
+    /// not yet taken.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_start_never_goes_by_a_lock_file_the_last_one_removed() {
+        let dir = short_dir();
+        let place = place_in(dir.path(), built_jar());
+        place.prepare().unwrap();
+        let socket = place.socket(NAME);
+        let lock = socket.with_extension("sock.starting");
+        let first = Starting::alone_at(&socket, None, || Ok(())).unwrap();
+        let second = Second::holding(&socket, &lock, dir.path(), || drop(first));
+        let third = Starting::alone_at(&socket, None, || {
+            anyhow::bail!("another start is under way")
+        });
+        drop(second);
+        assert!(
+            third.is_err(),
+            "two starts of one tab went at once: its program runs twice"
+        );
+    }
+
+    /// The socket [`a_second_start`] starts at, and the directory it says so
+    /// in.
+    #[cfg(target_os = "linux")]
+    const SECOND: [&str; 2] = ["SPYC_TEST_SECOND_SOCKET", "SPYC_TEST_SECOND_DIR"];
+
+    /// Another process of this test binary that has a start's lock, until this
+    /// drops.
+    #[cfg(target_os = "linux")]
+    struct Second(std::process::Child);
+
+    #[cfg(target_os = "linux")]
+    impl Second {
+        /// Start one at `socket` that takes the lock once `meanwhile` has
+        /// run, which it does with `lock` open there and not yet locked.
+        fn holding(socket: &Path, lock: &Path, dir: &Path, meanwhile: impl FnOnce()) -> Self {
+            let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+            command
+                .args([
+                    "--exact",
+                    "pane::jar::start_token_tests::checks::a_second_start",
+                    "--ignored",
+                    "--nocapture",
+                    "--test-threads=1",
+                    "-q",
+                ])
+                .env(SECOND[0], socket)
+                .env(SECOND[1], dir)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::null());
+            let second = Self(
+                crate::test_jars::in_this_slot(&mut command)
+                    .fork_spawn()
+                    .unwrap(),
+            );
+            let mut thread = None;
+            crate::patience::until("the second start", Duration::from_millis(10), || {
+                thread = std::fs::read_to_string(dir.join("thread"))
+                    .ok()
+                    .and_then(|tid| tid.trim().parse::<i32>().ok());
+                thread.is_some()
+            });
+            stop_once_open(second.0.id(), thread.unwrap(), lock, || {
+                std::fs::write(dir.join("traced"), "").unwrap();
+            });
+            meanwhile();
+            nix::sys::ptrace::detach(nix::unistd::Pid::from_raw(thread.unwrap()), None).unwrap();
+            crate::patience::until("the second start's lock", Duration::from_millis(10), || {
+                dir.join("taken").exists()
+            });
+            second
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    impl Drop for Second {
+        fn drop(&mut self) {
+            drop(self.0.stdin.take());
+            let _ = self.0.wait();
+        }
+    }
+
+    /// Trace `thread` of process `pid`, say so by `traced`, and let it run
+    /// until the call that opens `file` has returned; it is stopped there.
+    #[cfg(target_os = "linux")]
+    fn stop_once_open(pid: u32, thread: i32, file: &Path, traced: impl FnOnce()) {
+        use nix::sys::ptrace::{self, Options};
+        use nix::sys::wait::{WaitPidFlag, WaitStatus, waitpid};
+        let thread = nix::unistd::Pid::from_raw(thread);
+        let next = || waitpid(thread, Some(WaitPidFlag::__WALL)).expect("the second start stops");
+        ptrace::seize(thread, Options::PTRACE_O_TRACESYSGOOD).unwrap();
+        ptrace::interrupt(thread).unwrap();
+        next();
+        traced();
+        let open = || {
+            std::fs::read_dir(format!("/proc/{pid}/fd"))
+                .unwrap()
+                .flatten()
+                .any(|fd| std::fs::read_link(fd.path()).is_ok_and(|to| to == file))
+        };
+        let mut signal = None;
+        while !open() {
+            ptrace::syscall(thread, signal).unwrap();
+            signal = match next() {
+                WaitStatus::Stopped(_, signal) => Some(signal),
+                WaitStatus::Exited(..) | WaitStatus::Signaled(..) => {
+                    panic!("the second start ended before it opened its lock file")
+                }
+                _ => None,
+            };
+        }
+    }
+
+    /// Run in a process of its own by [`Second`]: a start that takes its
+    /// turn, and keeps it until its input ends.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "a process a start's lock test starts"]
+    fn a_second_start() {
+        use std::io::Read as _;
+        let [Some(socket), Some(dir)] = SECOND.map(|var| std::env::var_os(var).map(PathBuf::from))
+        else {
+            return;
+        };
+        let thread = nix::unistd::gettid().to_string();
+        std::fs::write(dir.join("thread.new"), thread).unwrap();
+        std::fs::rename(dir.join("thread.new"), dir.join("thread")).unwrap();
+        crate::patience::until("the trace", Duration::from_millis(10), || {
+            dir.join("traced").exists()
+        });
+        let taken = Starting::alone_at(&socket, None, || Ok(())).unwrap();
+        std::fs::write(dir.join("taken"), "").unwrap();
+        let _ = std::io::stdin().read_to_end(&mut Vec::new());
+        drop(taken);
     }
 }

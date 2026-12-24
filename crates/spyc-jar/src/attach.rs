@@ -50,9 +50,9 @@ const ATTACH_PING: Duration = Duration::from_secs(2);
 /// longest it reads nothing, parked for an upgrade.
 const WRITE_STALL: Duration = Duration::from_secs(20);
 
-/// How long a client the jar dropped asks it what became of it: past the
-/// longest a jar answers nothing, parked for an upgrade (review finding
-/// B11).
+/// When a client the jar dropped, asking it what became of it, says that it
+/// waits: past the longest a jar answers nothing, parked for an upgrade
+/// (review finding B11).
 const DESCRIBE_PATIENCE: Duration = Duration::from_secs(20);
 
 // SPYC-TRAP(jar-outwait): the client is heard from inside the jar's deadline,
@@ -417,26 +417,39 @@ fn relay_input(link: &Link, ended: mpsc::Sender<Ended>) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// What the jar at `socket` says of itself. A jar that doesn't answer while
-/// its lock says it runs is asked again, for [`DESCRIBE_PATIENCE`]: one
-/// parked for an upgrade answers nothing for a while, and a client that took
-/// that for an end left its user at a shell (review finding B11). A jar
-/// whose lock is free, or gone, is gone. An answer that met a critical kind
-/// this client doesn't know is the client rule's, and asks no more.
-fn described(socket: &Path) -> Result<Option<Vec<(String, String)>>, UnknownKind> {
-    let until = Instant::now() + DESCRIBE_PATIENCE;
+/// What the jar at `socket` says of itself, or why the wait for it ends. A jar
+/// that doesn't answer while its lock says it runs is asked again for as long
+/// as that takes: one parked for an upgrade, or stopped, answers nothing for a
+/// while, and a client that took that for an end left its user at a shell
+/// (review finding B11, #1925). The terminal says so after
+/// [`DESCRIBE_PATIENCE`], and `^\` leaves. A jar whose lock is free, or gone,
+/// is gone. An answer that met a critical kind this client doesn't know is the
+/// client rule's, and asks no more.
+fn described(
+    socket: &Path,
+    ended: &mpsc::Receiver<Ended>,
+) -> Result<Option<Vec<(String, String)>>, Cow<'static, str>> {
+    let mut say_at = Some(Instant::now() + DESCRIBE_PATIENCE);
     loop {
         match crate::client::describe(socket) {
             Ok(fields) => return Ok(Some(fields)),
             Err(e) => {
                 if let Some(met) = met_in(&e) {
-                    return Err(met);
+                    return Err(met.to_string().into());
                 }
                 crate::pause::at("describe-unanswered");
             }
         }
-        if crate::lock::state(socket) != crate::lock::LockState::Held || Instant::now() >= until {
+        if crate::lock::state(socket) != crate::lock::LockState::Held {
             return Ok(None);
+        }
+        if let Ok(Ended::Leave(why)) = ended.try_recv() {
+            return Err(why.into());
+        }
+        if say_at.is_some_and(|at| Instant::now() >= at) {
+            say_at = None;
+            // The terminal is still raw here: a line ends in `\r\n`.
+            eprint!("[the session doesn't answer: waiting for it; ^\\ leaves]\r\n");
         }
         std::thread::sleep(RECONNECT_RETRY);
     }
@@ -554,14 +567,12 @@ fn reconnect(
     token: &[u8],
     ended: &mpsc::Receiver<Ended>,
 ) -> Result<Client, Cow<'static, str>> {
-    let left = described(socket)
-        .map_err(|met| Cow::Owned(met.to_string()))?
-        .and_then(|fields| {
-            fields
-                .into_iter()
-                .find(|(k, _)| k == OWNER_LEFT)
-                .and_then(|(_, v)| OwnerLeft::from_word(&v))
-        });
+    let left = described(socket, ended)?.and_then(|fields| {
+        fields
+            .into_iter()
+            .find(|(k, _)| k == OWNER_LEFT)
+            .and_then(|(_, v)| OwnerLeft::from_word(&v))
+    });
     match left {
         Some(OwnerLeft::Silent) => {}
         Some(OwnerLeft::Detached) => return Err("detached".into()),
