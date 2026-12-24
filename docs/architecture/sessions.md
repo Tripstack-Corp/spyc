@@ -231,9 +231,10 @@ if that jar lets its silent owner go first. So the mark says that the start
 failed and the jar was told (`told`), on disk before the kill is queued, and
 stays with the jar's token. Both go with the first save made once the jar is
 known gone, reaped by the spyc that started it or its lock free, and once
-nothing of the program the mark names runs that the save doesn't name; at once
-where that holds as the start fails; or with another spyc's sweep of the jar's
-socket, once that program has ended. The token goes first, as the mark is what
+nothing of the program the mark names runs; at once where that holds as the
+start fails; or with another spyc's sweep of the jar's socket, once that
+program has ended. A save that names the program doesn't take them while it
+runs: its tab may be closed next, and the mark is then the last word of it. The token goes first, as the mark is what
 names the program. A closed tab's go the same way, and a capture's. Another
 spyc's jar is judged by its lock alone, so where that spyc died, a jar that
 ended cleanly, taking its lock file with it, leaves the mark and the token of a

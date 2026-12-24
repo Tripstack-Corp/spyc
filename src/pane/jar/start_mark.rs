@@ -86,11 +86,10 @@ impl Starter {
     }
 
     /// Whether a save may take a failed start's mark, and its jar's token: its
-    /// jar has gone, and so has the program it names, unless that is `named`,
-    /// the one the save names.
-    fn may_go(&self, named: Option<JarProcess>) -> bool {
-        let program = self.start.program.filter(|p| named != Some(*p));
-        self.jar_gone() && program.is_none_or(ended)
+    /// jar has gone, and so has the program it names. A save that names that
+    /// program is not enough: once its tab is closed, no save does.
+    fn may_go(&self) -> bool {
+        self.jar_gone() && self.start.program.is_none_or(ended)
     }
 }
 
@@ -491,13 +490,13 @@ fn taken_by_a_save(dir: &Path, manifest: &Manifest) {
             let said = read(&path);
             let replaces = (said.as_ref()).map_or_else(Vec::new, |s| s.start.replaces.clone());
             if !mid_start(tab) {
-                take_mark(dir, &path, said, tab.jar_program);
+                take_mark(dir, &path, said);
             }
             // The tab's starts between that save and this one, all over.
             for id in &replaces {
                 let path = path_of_tab(dir, id);
                 let said = read(&path);
-                take_mark(dir, &path, said, None);
+                take_mark(dir, &path, said);
             }
         }
     }
@@ -521,18 +520,17 @@ fn taken_by_a_save(dir: &Path, manifest: &Manifest) {
                 && !before(&s.start)
         });
         if said.is_some() {
-            take_mark(dir, &path, said, None);
+            take_mark(dir, &path, said);
         }
     }
 }
 
-/// A save has taken what the mark at `path` says, `said`, naming the program
-/// `named`, [`CHANGING`] held: the mark goes, but a failed start's only once
-/// it may ([`Starter::may_go`]), its jar's token before it, so the last to go
-/// is what names the program.
-fn take_mark(dir: &Path, path: &Path, said: Option<Starter>, named: Option<JarProcess>) {
+/// A save has taken what the mark at `path` says, `said`, [`CHANGING`] held:
+/// the mark goes, but a failed start's only once it may ([`Starter::may_go`]),
+/// its jar's token before it, so the last to go is what names the program.
+fn take_mark(dir: &Path, path: &Path, said: Option<Starter>) {
     if let Some(said) = said.filter(|s| s.start.told) {
-        if !said.may_go(named) {
+        if !said.may_go() {
             return;
         }
         if let Some(socket) = said.start.socket.as_deref() {
