@@ -238,6 +238,7 @@ mod read_only;
 mod reading;
 mod rebuilt;
 mod replaced;
+mod reread;
 mod resaved;
 mod shell;
 mod unread;
