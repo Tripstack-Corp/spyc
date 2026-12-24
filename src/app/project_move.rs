@@ -50,7 +50,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use super::landing::spawn_worker;
+use super::landing::{Landing, spawn_worker};
 
 mod moved_start;
 use super::detach::Unjarred;
@@ -307,6 +307,14 @@ pub(super) struct Released {
     session: Result<(u64, Option<handover_lock::Taking>), String>,
 }
 
+/// What sessions' spycs, asked to let them go, answered ([`Released`]).
+#[derive(Default)]
+pub(super) struct Releases {
+    landing: Landing<Released>,
+    /// The sessions so asked, by name, until their answers are taken in.
+    asked: Vec<String>,
+}
+
 impl App {
     /// The sessions running in the directory spyc runs with
     /// (`Runtime::sessions_dir`); none in the test harness, which has none, so
@@ -441,14 +449,23 @@ impl App {
     }
 
     /// Ask session `name`'s spyc, on a worker, to let its session go for this
-    /// one to take.
+    /// one to take: once, as this spyc's own request holds the session's
+    /// handover lock, and a second would be told another spyc is taking it.
     fn ask_release(&mut self, name: &str, socket: PathBuf, taking: Taking) {
         let word = taking.word();
+        let asked = &mut self.runtime.attach_releases.asked;
+        if asked.iter().any(|asked| asked == name) {
+            self.state
+                .flash_info(format!("attach {word}: {name} is already on its way here"));
+            return;
+        }
+        asked.push(name.to_string());
         self.state
             .note_event(&format!("attaching {name}'s {word}s"));
         let results = self
             .runtime
             .attach_releases
+            .landing
             .sender_waking(self.loop_waker(Wake::PaneStart));
         let (for_work, named) = (name.to_string(), name.to_string());
         let saved = crate::state::sessions::sessions_dir();
@@ -488,7 +505,7 @@ impl App {
         if self.session_out_of_hand() {
             return false;
         }
-        let landed = self.runtime.attach_releases.drain();
+        let landed = self.runtime.attach_releases.landing.drain();
         let drawn = !landed.is_empty();
         for Released {
             name,
@@ -496,6 +513,8 @@ impl App {
             session,
         } in landed
         {
+            let asked = &mut self.runtime.attach_releases.asked;
+            asked.retain(|asked| *asked != name);
             // Held until its jars are taken and its file is gone (#2102).
             let (manifest, _held) = match session {
                 Ok((id, held)) => {

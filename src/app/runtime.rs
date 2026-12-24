@@ -400,7 +400,7 @@ pub(super) struct Runtime {
     /// Those starts still waited for, each with its stop.
     pub(super) moved_waits: Vec<super::project_move::MovedWait>,
     /// Another session's spyc, asked to let its session go (`:attach project`).
-    pub(super) attach_releases: Landing<super::project_move::Released>,
+    pub(super) attach_releases: super::project_move::Releases,
     /// This spyc let its session go to another (`spyc/release`): it saves
     /// nothing more and signals no tab on its way out.
     pub(super) released: bool,
@@ -600,7 +600,7 @@ impl Runtime {
             jar_upgrade_results: Landing::default(),
             moved_starts: Landing::default(),
             moved_waits: Vec::new(),
-            attach_releases: Landing::default(),
+            attach_releases: super::project_move::Releases::default(),
             released: false,
             release_on_quit: None,
             jar_place: None,
