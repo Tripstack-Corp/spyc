@@ -24,14 +24,6 @@ pub(super) const KEPT: &[(&str, &str, &str)] = &[
          (`detach.jar-started`, `move.jar-started`), once `start` returns \
          with the jar live; until then `start_in` only waits for it",
     ),
-    (
-        "src/pane/jar/session.rs",
-        "give_back_token(place, &socket, prior.as_ref());",
-        "the session's jar didn't come up (it failed to spawn, exited, or wasn't \
-         live in time and was killed), or another's is bound at the name, so the \
-         handover stays where it is: the token goes with that jar, and the token \
-         file holds what it held before the start",
-    ),
 ];
 
 /// The run-time check's own probes, writes with no point after them on
@@ -1263,6 +1255,16 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "the MCP socket and its root marker, which every spyc makes for itself",
     ),
     (
+        "src/mcp/behind.rs",
+        "mark_in",
+        "the empty file that says a spyc restarts, which says where no program runs or whose it is",
+    ),
+    (
+        "src/mcp/behind.rs",
+        "publish_behind",
+        "the empty file that says a spyc restarts, which says where no program runs or whose it is",
+    ),
+    (
         "src/merge_driver.rs",
         "run_merge_driver",
         "git's merge driver: the merged file and the user's git config",
@@ -1346,6 +1348,17 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
          while that spyc runs",
     ),
     (
+        "src/pane/jar/start_token.rs",
+        "alone_at",
+        "makes the empty lock file one start of a tab's jar at a time holds, which no spyc reads \
+         to find or take a session",
+    ),
+    (
+        "src/pane/jar/start_token.rs",
+        "drop",
+        "removes that lock file as the start ends: no session, token or socket",
+    ),
+    (
         "src/pane/jar/store.rs",
         "hold",
         "the lock file a spyc keeps on its store entry, which no handover writes",
@@ -1421,6 +1434,17 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "src/state/event_log.rs",
         "back",
         "the session's event log, which says where no program runs",
+    ),
+    (
+        "src/state/name_hold.rs",
+        "take",
+        "makes the file a spyc's hold on its name locks, of which a draw takes only the `flock` \
+         as a fact; the kernel lets the lock go when its spyc dies",
+    ),
+    (
+        "src/state/name_hold.rs",
+        "drop",
+        "removes a name's lock file with its last holder; only the `flock` on it is a fact",
     ),
     (
         "src/state/frecency.rs",

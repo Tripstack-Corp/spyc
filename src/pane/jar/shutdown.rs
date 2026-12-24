@@ -7,8 +7,10 @@
 //! (`spyc/shutdown`), and one too old to know the
 //! request says so rather than nothing. It drops the changes there were when it
 //! was asked and keeps an archive changed since (`app::archive::kept`). It saves the
-//! session and quits, ending its tabs. Its jar keeps the exit a while for an
-//! owner, so the wait is for the exit, not for the jar. The wait is for that
+//! session and quits, ending its tabs. Its jar holds the session's name for
+//! as long as it keeps the exit for an owner, so once the spyc has ended the
+//! exit is collected here, and the jar ends with it (#2195). A terminal still
+//! attached owns the jar and collects the exit itself. The wait is for that
 //! spyc, known by its pid and start, and that jar, by its pid: a session that
 //! takes the name meanwhile is left alone, its token too (#2491).
 //!
@@ -23,6 +25,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
+use spyc_jar::proto::Msg;
 
 use super::attach::{Running, ask, choose, ended, running_in};
 use crate::mcp_cmd::UnwrittenArchive;
@@ -35,6 +38,10 @@ const SHUTDOWN_WAIT: Duration = Duration::from_secs(30);
 
 /// How often it looks at the session's jar while it waits.
 const SHUTDOWN_POLL: Duration = Duration::from_millis(50);
+
+/// How long it gives the ended session's jar to hand its exit over, and then
+/// to end.
+const COLLECT_WAIT: Duration = Duration::from_secs(5);
 
 /// `spyc shutdown [NAME] [-y]`.
 pub fn run(name: Option<&str>, yes: bool) -> anyhow::Result<()> {
@@ -92,7 +99,14 @@ pub fn run(name: Option<&str>, yes: bool) -> anyhow::Result<()> {
         std::thread::sleep(SHUTDOWN_POLL);
     }
     super::session::forget_this_token(&chosen.socket, &token);
-    eprintln!("spyc: {} has shut down", chosen.name);
+    if asked.lets_name_go(&chosen.socket, &token) {
+        eprintln!("spyc: {} has shut down", chosen.name);
+    } else {
+        eprintln!(
+            "spyc: {} has shut down; its jar hasn't ended yet, and still holds the name",
+            chosen.name
+        );
+    }
     if !unwritten.named().is_empty() {
         eprint!(
             "spyc: the unwritten changes listed for these archives were dropped:\n{}\
@@ -193,7 +207,56 @@ impl Asked {
 
     /// Whether its jar still holds the name and hasn't its spyc's exit yet.
     fn jar_awaits_the_exit(&self, socket: &Path) -> bool {
-        self.jar.is_some() && held_by(socket) == self.jar && !ended(socket)
+        self.jar.is_some() && self.jar_holds_name(socket) && !ended(socket)
+    }
+
+    /// Whether its jar still holds the name: a session that has taken the name
+    /// since has a jar of its own. Judged by the socket where the lock named
+    /// no pid.
+    fn jar_holds_name(&self, socket: &Path) -> bool {
+        match self.jar {
+            Some(_) => held_by(socket) == self.jar,
+            None => socket_state(socket) == SocketState::Live,
+        }
+    }
+
+    /// End its jar, which holds only its spyc's exit, so the session's name is
+    /// free (#2195): whether the jar has let it go.
+    fn lets_name_go(&self, socket: &Path, token: &[u8]) -> bool {
+        if !self.jar_holds_name(socket) {
+            return true;
+        }
+        // Refused by a jar whose attached terminal owns it, which collects the
+        // exit itself, and by a later session's: the wait below is for any.
+        if let Err(e) = collect_exit(socket, token) {
+            crate::spyc_debug!(
+                "shutdown: the exit at {} not collected: {e:#}",
+                socket.display()
+            );
+        }
+        let until = Instant::now() + COLLECT_WAIT;
+        while self.jar_holds_name(socket) {
+            if Instant::now() >= until {
+                return false;
+            }
+            std::thread::sleep(SHUTDOWN_POLL);
+        }
+        true
+    }
+}
+
+/// Take the exit the jar at `socket` keeps, as its owner: a jar ends once its
+/// exit is acknowledged.
+fn collect_exit(socket: &Path, token: &[u8]) -> anyhow::Result<()> {
+    let tokens = super::place::tokens_dir()?;
+    let mut jar = super::orphans::own_for_its_exit(&tokens, socket, token, COLLECT_WAIT)?;
+    let until = Instant::now() + COLLECT_WAIT;
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        anyhow::ensure!(!left.is_zero(), "its jar never sent the exit");
+        if let Some(Msg::Exited { .. }) = jar.recv(left)? {
+            return jar.send(&Msg::AckExit).context("acknowledge the exit");
+        }
     }
 }
 
@@ -325,6 +388,11 @@ mod tests {
         assert!(
             !before.jar_awaits_the_exit(&socket),
             "a later session's jar was awaited"
+        );
+        let token = b"the old session's";
+        assert!(
+            before.lets_name_go(&socket, token),
+            "the name was said to be held by the jar that is gone (#2195)"
         );
     }
 

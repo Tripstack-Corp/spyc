@@ -7,13 +7,46 @@
 //! long scroll sending one cursor-key per tick is slower than the user can
 //! flick, so a streak past `ESCALATE_AFTER` switches to page keys.
 
+use std::time::{Duration, Instant};
+
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
+
 use super::super::Effect;
 use super::route::{
     AgentViewAction, AgentViewInputs, OPEN_AFTER_UP_TICKS, PendingViewIntent, TOGGLE_SETTLE,
     decide_agent_view_action, pending_view_confirmed, scroll_streak_step,
 };
 
+/// Two arrows of one direction closer than this are one wheel gesture's.
+const WHEEL_ARROW_GAP: Duration = Duration::from_millis(40);
+
 impl super::super::App {
+    /// Whether `key`, taken in at `now`, is dropped as one arrow too many of
+    /// a wheel's, which leaves about 25 a second. Notes the ones that aren't.
+    ///
+    /// Only an arrow a wheel can send is: the terminal turns the wheel into
+    /// arrows (DEC 1007 alternate scroll) while mouse capture is off, and only
+    /// a keyboard repeats a key. A press with capture off may still be a typed
+    /// one, which nothing tells from the wheel's.
+    pub(in crate::app) fn arrow_is_throttled(&mut self, key: &KeyEvent, now: Instant) -> bool {
+        let may_be_the_wheels = matches!(key.code, KeyCode::Up | KeyCode::Down)
+            && key.modifiers.is_empty()
+            && key.kind == KeyEventKind::Press
+            && !crate::mouse_capture_is_on();
+        if !may_be_the_wheels {
+            self.view.scroll_last = None;
+            return false;
+        }
+        if let Some((prev, direction)) = self.view.scroll_last
+            && direction == key.code
+            && now.duration_since(prev) < WHEEL_ARROW_GAP
+        {
+            return true;
+        }
+        self.view.scroll_last = Some((now, key.code));
+        false
+    }
+
     /// The active pane agent's verified scroll keybinding, if it has one.
     pub(super) fn active_pane_wheel_scroll(&self) -> Option<crate::agent::WheelScroll> {
         let tabs = self.runtime.project().pane_tabs.as_ref()?;
@@ -264,7 +297,56 @@ impl super::super::App {
 #[cfg(test)]
 mod tests {
     use super::super::super::{App, Effect, PaneInput};
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
     use std::time::{Duration, Instant};
+
+    /// The rows the cursor moves in a file list when `count` Downs of `kind`
+    /// come `gap` apart, the first as a press, with mouse capture `capture`.
+    fn rows_moved(capture: bool, kind: KeyEventKind, count: usize, gap: Duration) -> usize {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            app.seed_rows(&["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"]);
+            crate::set_mouse_capture_for_test(capture);
+            let mut now = app.view.started_at;
+            for i in 0..count {
+                let kind = if i == 0 { KeyEventKind::Press } else { kind };
+                let key = KeyEvent::new_with_kind(KeyCode::Down, KeyModifiers::NONE, kind);
+                if !app.arrow_is_throttled(&key, now) {
+                    let _ = app.handle_input(Event::Key(key)).unwrap();
+                }
+                now += gap;
+            }
+            crate::set_mouse_capture_for_test(false);
+            app.state.cur().cursor.index
+        })
+    }
+
+    /// With capture on the wheel comes as mouse reports, so every arrow is a
+    /// typed one: a double tap and a held key each move a row a key (#2253).
+    #[test]
+    fn typed_arrows_are_never_dropped_with_mouse_capture_on() {
+        let (press, repeat) = (KeyEventKind::Press, KeyEventKind::Repeat);
+        assert_eq!(rows_moved(true, press, 2, Duration::from_millis(5)), 2);
+        assert_eq!(rows_moved(true, press, 10, Duration::from_millis(20)), 10);
+        assert_eq!(rows_moved(true, repeat, 10, Duration::from_millis(20)), 10);
+    }
+
+    /// Only a keyboard repeats a key, so a repeat is typed whatever the mouse
+    /// mode is.
+    #[test]
+    fn a_repeated_arrow_is_never_dropped_with_mouse_capture_off() {
+        let gap = Duration::from_millis(20);
+        assert_eq!(rows_moved(false, KeyEventKind::Repeat, 10, gap), 10);
+    }
+
+    /// With capture off a wheel comes as arrows (DEC 1007 alternate scroll):
+    /// a burst of them 10 ms apart moves a row every 40 ms.
+    #[test]
+    fn a_wheel_burst_in_alternate_scroll_is_still_throttled() {
+        let gap = Duration::from_millis(10);
+        assert_eq!(rows_moved(false, KeyEventKind::Press, 9, gap), 3);
+    }
 
     /// Every byte the effects would write to the pty.
     fn bytes(fx: &[Effect]) -> Vec<u8> {

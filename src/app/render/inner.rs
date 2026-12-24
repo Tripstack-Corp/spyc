@@ -131,15 +131,9 @@ impl App {
         // identically whether the top region is the file list or a `D` pager.
         // The scrollback lives in its own slot, independent of the help
         // overlay's `view.pager` stash.
-        let bottom_is_pager = self.view.project().scroll_pager.is_some();
         if let Some(rect) = layout.pane {
             self.render_bottom_region(frame, rect, false);
             // output_dirty cleared in `prepare_panes`.
-            // Quick Select labels paint *over* the live pane widget so the user
-            // keeps the output as context. Skipped when the scrollback owns it.
-            if self.view.quick_select.is_some() && !bottom_is_pager {
-                self.render_quick_select_overlay(frame, rect);
-            }
         }
         // Cursor placement for the bottom-pane branch is folded into the
         // `with_screen` block above (single lock window for grid + cursor).
@@ -240,6 +234,9 @@ impl App {
                     crate::app::util::place_pty_cursor_from_screen(frame, screen, rect);
                 }
             });
+            // Quick Select labels paint *over* the live pane widget so the user
+            // keeps the output as context, whatever is drawn above the pane.
+            self.render_quick_select_overlay(frame, rect);
         }
     }
 

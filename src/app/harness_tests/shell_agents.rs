@@ -221,6 +221,122 @@ fn a_shell_tab_follows_the_agent_it_runs_and_returns_to_a_shell() {
     });
 }
 
+/// A fake codex started with `--no-daemon` in the shell tab of `app`, its
+/// argv read empty by the next `unread` looks, and the first of them taken:
+/// when the loop wakes after it.
+fn codex_caught_mid_exec(
+    app: &mut App,
+    dir: &std::path::Path,
+    unread: u32,
+) -> Option<std::time::Instant> {
+    let codex = dir.join("codex");
+    std::os::unix::fs::symlink("/bin/bash", &codex).unwrap();
+    assert!(app.open_pane_tab_in("sh", dir));
+    let line = run_fake_agent(&codex).replace('\r', " --no-daemon\r");
+    shell_tab(app).pane.send_bytes(line.as_bytes()).unwrap();
+    crate::patience::until_seen(
+        "codex in front of the shell",
+        std::time::Duration::from_millis(20),
+        || {
+            let front = shell_tab(app).pane.foreground_pgrp();
+            front.is_some_and(|group| {
+                crate::proc_group::members(group)
+                    .iter()
+                    .any(|m| m.argv.last().is_some_and(|a| a == "--no-daemon"))
+            })
+        },
+        String::new,
+    );
+    crate::proc_group::ARGV_UNREAD.set(unread);
+    look_when_due(app)
+}
+
+fn shell_tab(app: &mut App) -> &mut crate::pane::tabs::TabEntry {
+    let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+    &mut tabs.tabs_mut()[0]
+}
+
+/// Drain output until a look at the tab is due, and take that look at once:
+/// when the loop wakes after it.
+fn look_when_due(app: &mut App) -> Option<std::time::Instant> {
+    let mut patience = crate::patience::Patience::new("a look at the tab to fall due");
+    let due = loop {
+        app.drain_pane_output();
+        if let Some(due) = shell_tab(app).info.fg_check_due {
+            break due;
+        }
+        patience.tick(|| "no look is due".to_string());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    let mut ctx = RunCtx::for_test();
+    app.settle_shell_agents(due, &mut ctx);
+    // That time is still to come: the next look falls due by the clock's.
+    shell_tab(app).info.fg_checked_at = None;
+    ctx.scheduler.next()
+}
+
+/// The shell tab's agent and when its next look is due.
+fn looked(
+    app: &App,
+) -> (
+    Option<crate::pane::RunningAgent>,
+    Option<std::time::Instant>,
+) {
+    let info = &app.runtime.project().pane_tabs.as_ref().unwrap().tabs()[0].info;
+    (info.running, info.fg_check_due)
+}
+
+/// A look that lands while codex is mid-`exec` reads its name and no argv: it
+/// says nothing of codex, and the tab is looked at again though codex draws
+/// nothing more, so `:why-status` never says it was started without
+/// `--no-daemon` (#1733).
+#[test]
+fn an_agent_caught_mid_exec_is_looked_at_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let mut app = App::test_app(dir.clone());
+        let wake = codex_caught_mid_exec(&mut app, &dir, 1);
+        let (running, due) = looked(&app);
+        assert_eq!(running, None, "decided from an argv it didn't read");
+        assert!(due.is_some(), "no other look unless codex draws");
+        assert_eq!(wake, due, "the loop doesn't wake for that look");
+        look_when_due(&mut app);
+        let codex = looked(&app).0.expect("codex, once its argv reads");
+        assert_eq!(codex.kind, crate::state::sessions::AgentKind::Codex);
+        assert!(!codex.on_shared_daemon, "it was started with --no-daemon");
+        type_until(&mut app, "\x03", "exit", |info| info.running.is_none());
+    });
+}
+
+/// An argv that never reads doesn't have spyc look for ever: after a few looks
+/// the names decide, no further look is armed, and an argv read later still
+/// corrects what they said (#1733).
+#[test]
+fn an_argv_that_never_reads_is_looked_at_a_few_times_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let mut app = App::test_app(dir.clone());
+        codex_caught_mid_exec(&mut app, &dir, u32::MAX);
+        let mut looks = 1;
+        while let (None, Some(_)) = looked(&app) {
+            looks += 1;
+            assert!(looks < 20, "it looks for ever");
+            look_when_due(&mut app);
+        }
+        let (codex, due) = looked(&app);
+        assert!(looks > 1, "the names decided at once");
+        assert!(codex.expect("codex, by its name").on_shared_daemon);
+        assert_eq!(due, None, "a look armed with nothing to look for");
+        crate::proc_group::ARGV_UNREAD.set(0);
+        look_when_due(&mut app);
+        let codex = looked(&app).0.expect("codex, still");
+        assert!(!codex.on_shared_daemon, "its argv reads now");
+        type_until(&mut app, "\x03", "exit", |info| info.running.is_none());
+    });
+}
+
 /// Shell job control is the shell's: `^Z` stops the agent and the tab reads
 /// as its shell, keeping the agent; `fg` brings it back.
 #[test]

@@ -300,7 +300,7 @@ impl App {
             }
             HarpoonMenuAction::Jump(slot) => {
                 self.close_harpoon_menu();
-                self.harpoon_jump(slot);
+                return self.harpoon_jump(slot);
             }
             HarpoonMenuAction::Swap { from, to } => self.harpoon_menu_swap(from, to),
             HarpoonMenuAction::ArmDelete => {

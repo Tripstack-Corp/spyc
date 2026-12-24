@@ -120,3 +120,60 @@ pub(super) fn ended_by(
         .is_some_and(|pid| start_of(pid) == crate::proc_group::Start::Gone);
     Some(gone || describe().is_some_and(|after| exit(&after)))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fork_lock::Fork as _;
+
+    /// #1744: a FIFO with no writer where a session's name is kept, under
+    /// spyc's state or beside its socket, and where its jar's lock is. The
+    /// check a launch makes of a session's name reads all three and answers:
+    /// the session goes by its address, and no jar holds it.
+    #[test]
+    fn a_fifo_at_a_sessions_name_file_or_lock_never_holds_up_a_launchs_name_check() {
+        use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(tmp.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let state = tmp.path().join("state");
+        let sessions = tmp.path().join("s");
+        for dir in [&state, &state.join("session-names"), &sessions] {
+            std::fs::DirBuilder::new().mode(0o700).create(dir).unwrap();
+        }
+        place::trusted_dir(&sessions).expect("premise: a lock there is read");
+        let socket = sessions.join("a1b2.sock");
+        let kept = crate::state::with_state_root(&state, || super::super::name_path(&socket))
+            .expect("the state directory keeps the name");
+        for fifo in [
+            &kept,
+            &super::super::name_file(&socket),
+            &spyc_jar::lock::path(&socket),
+        ] {
+            let made = std::process::Command::new("mkfifo")
+                .arg(fifo)
+                .fork_status()
+                .expect("run mkfifo");
+            assert!(made.success(), "premise: a FIFO at {}", fifo.display());
+        }
+
+        let (tx, answers) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            crate::state::with_state_root(&state, || {
+                let _ = tx.send(format!("goes by {:?}", shown_name(&socket)));
+                let held = held_named(&sessions, "a1b2", None);
+                let _ = tx.send(format!("held: {held}"));
+            });
+        });
+        let mut said = Vec::new();
+        crate::patience::until_seen(
+            "a session's name and lock read past the FIFOs there",
+            std::time::Duration::from_millis(10),
+            || {
+                said.extend(answers.try_iter());
+                said.len() == 2
+            },
+            || "the check waits at a FIFO".to_string(),
+        );
+        assert_eq!(said, ["goes by Some(\"a1b2\")", "held: false"]);
+    }
+}

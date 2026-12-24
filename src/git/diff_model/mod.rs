@@ -21,7 +21,8 @@
 //! then `prepare_diff()` either flags the pair binary or yields an
 //! `InternedInput` we run through `imara-diff` and reassemble into git-style
 //! hunks with `CONTEXT_LINES` of context. Per-change → `FileDiff` translation
-//! lives in [`build`].
+//! lives in [`build`]. A submodule is compared by its commit, the working
+//! tree's being the one checked out in it.
 //!
 //! `app/git_view_session.rs` builds these models off-thread and renders
 //! them in-house.
@@ -44,9 +45,10 @@ const OBJECT_CACHE_BYTES: usize = 8 * 1024 * 1024;
 
 use blob::{MAX_DIFF_LINES, account_file, path_selected, tree_blob_at};
 use build::{
-    OwnedIndexChange, WorkItem, build_index_change_file, build_tree_change_file,
-    build_worktree_file, build_worktree_rename, collect_index_worktree_plan, collect_worktree_plan,
-    committed_paths, fold_committed, own_index_change, unchanged_from_old,
+    OwnedIndexChange, WorkItem, build_index_change_file, build_index_submodule,
+    build_tree_change_file, build_worktree_path, build_worktree_rename,
+    collect_index_worktree_plan, collect_worktree_plan, committed_paths, fold_committed,
+    own_index_change, staged_at, unchanged_from_old,
 };
 
 /// `gd` scope: working tree (staged + unstaged) vs `HEAD`. For every changed
@@ -124,6 +126,8 @@ fn diff_tree_to_worktree(
     paths: &[String],
 ) -> Option<DiffModel> {
     let workdir = repo.workdir()?.to_path_buf();
+    // Which paths are submodules: a directory alone doesn't say.
+    let index = repo.index_or_load_from_head_or_empty().ok()?;
 
     // Worktree-rooted resource cache so the "new" side can be read straight
     // from the working tree (null id + rela_path) for tracked + untracked.
@@ -162,15 +166,8 @@ fn diff_tree_to_worktree(
             }
             WorkItem::Path { path } => {
                 let old = old_tree.and_then(|t| tree_blob_at(t, &path));
-                let worktree_present = workdir.join(&path).is_file();
-                build_worktree_file(
-                    &mut rc,
-                    repo,
-                    &path,
-                    old.map(|(id, _)| id),
-                    worktree_present,
-                )
-                .filter(|file| !unchanged_from_old(repo, &workdir.join(&path), old, file))
+                build_worktree_path(&mut rc, repo, &path, old, staged_at(&index, &path))
+                    .filter(|file| !unchanged_from_old(repo, &workdir.join(&path), old, file))
             }
         };
         if let Some(file) = file {
@@ -228,7 +225,8 @@ pub fn diff_cached(repo_root: &Path, paths: &[String]) -> Option<DiffModel> {
         if !path_selected(oc.path(), paths) {
             continue;
         }
-        let file = build_index_change_file(&mut rc, &repo, &oc);
+        let file = build_index_submodule(&oc)
+            .unwrap_or_else(|| build_index_change_file(&mut rc, &repo, &oc));
         account_file(&file, &mut budget, &mut truncated);
         files.push(file);
     }
@@ -252,8 +250,6 @@ pub fn diff_cached(repo_root: &Path, paths: &[String]) -> Option<DiffModel> {
 ///
 /// `paths` restricts the result as in [`diff_head_to_worktree`].
 pub fn diff_index_to_worktree(repo_root: &Path, paths: &[String]) -> Option<DiffModel> {
-    use gix::bstr::BStr;
-
     let mut repo = gix::open(repo_root).ok()?;
     // Same rationale as `diff_head_to_worktree`: cache decoded objects so the
     // per-path index-blob reads below reuse shared parent objects.
@@ -270,7 +266,7 @@ pub fn diff_index_to_worktree(repo_root: &Path, paths: &[String]) -> Option<Diff
             gix::diff::blob::pipeline::Mode::ToGit,
             gix::diff::blob::pipeline::WorktreeRoots {
                 old_root: None,
-                new_root: Some(workdir.clone()),
+                new_root: Some(workdir),
             },
         )
         .ok()?;
@@ -289,11 +285,8 @@ pub fn diff_index_to_worktree(repo_root: &Path, paths: &[String]) -> Option<Diff
             break;
         }
         // Old side = the index entry's staged blob (None ⇒ untracked addition).
-        let old_blob = index
-            .entry_by_path(BStr::new(path.as_bytes()))
-            .map(|e| e.id);
-        let worktree_present = workdir.join(&path).is_file();
-        if let Some(file) = build_worktree_file(&mut rc, &repo, &path, old_blob, worktree_present) {
+        let staged = staged_at(&index, &path);
+        if let Some(file) = build_worktree_path(&mut rc, &repo, &path, staged, staged) {
             account_file(&file, &mut budget, &mut truncated);
             files.push(file);
         }
@@ -354,10 +347,12 @@ mod tests {
     //! Structural / parity tests for the gix model builders. The production
     //! builders are pure in-process gix; `git` is a test-only fixture used to
     //! *construct* the repos and cross-check ids.
-    use super::{diff_cached, diff_head_to_worktree, diff_index_to_worktree, show_model};
-    use crate::git::model::{DiffKind, FileStatus, LineOrigin};
+    use super::{
+        diff_cached, diff_head_to_worktree, diff_index_to_worktree, diff_since_base, show_model,
+    };
+    use crate::git::model::{DiffKind, DiffModel, FileStatus, LineOrigin};
     use crate::git::test_support::run_git;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     /// Fresh repo on `main`, canonicalized (macOS /var→/private/var so gix's
     /// absolute paths line up). No commits — callers add their own.
@@ -403,6 +398,191 @@ mod tests {
             .filter(|l| l.origin == origin)
             .map(|l| l.text.as_str())
             .collect()
+    }
+
+    /// Commit `name` in the repository at `root/sub`, made if it isn't there,
+    /// and return the commit.
+    fn commit_in_sub(root: &Path, name: &str) -> String {
+        let sub = root.join("sub");
+        if !sub.exists() {
+            std::fs::create_dir(&sub).unwrap();
+            run_git(&sub, &["init", "-q", "--initial-branch=main"]);
+        }
+        std::fs::write(sub.join(name), name).unwrap();
+        run_git(&sub, &["add", "."]);
+        run_git(&sub, &["commit", "-q", "-m", name]);
+        head_of(&sub)
+    }
+
+    fn head_of(repo: &Path) -> String {
+        run_git(repo, &["rev-parse", "HEAD"]).trim().to_owned()
+    }
+
+    /// What `model` says of each file: its paths, its status and, for a
+    /// submodule, its commits.
+    type Said = (Option<String>, Option<String>, FileStatus, DiffKind);
+    fn said(model: Option<DiffModel>) -> Vec<Said> {
+        model
+            .expect("a diff")
+            .files
+            .into_iter()
+            .map(|f| (f.old_path, f.new_path, f.status, f.kind))
+            .collect()
+    }
+
+    fn sub(old: Option<&str>, new: Option<&str>, status: FileStatus) -> Said {
+        let path = |id: Option<&str>| id.map(|_| "sub".to_owned());
+        let kind = DiffKind::Submodule {
+            old: old.unwrap_or_default().to_owned(),
+            new: new.unwrap_or_default().to_owned(),
+        };
+        (path(old), path(new), status, kind)
+    }
+
+    /// Every scope of the repository at `root`: `gD`, `gu`, `gd`, `gm`.
+    fn every_scope(root: &Path) -> [Vec<Said>; 4] {
+        [
+            said(diff_cached(root, &[])),
+            said(diff_index_to_worktree(root, &[])),
+            said(diff_head_to_worktree(root, &[])),
+            said(Some(
+                diff_since_base(root, Some("main"), &[]).unwrap().model,
+            )),
+        ]
+    }
+
+    /// #2004: a submodule staged and not committed reads as one, with its
+    /// commit, in each scope that compares it with `HEAD`. `gu` leaves it
+    /// out: the commit checked out there is the staged one.
+    #[test]
+    fn a_gitlink_only_in_the_index_reads_as_a_submodule_in_every_scope() {
+        let (_tmp, root) = repo_with_commit();
+        let c1 = commit_in_sub(&root, "one");
+        run_git(&root, &["add", "sub"]);
+
+        let added = || vec![sub(None, Some(&c1), FileStatus::Added)];
+        assert_eq!(every_scope(&root), [added(), vec![], added(), added()]);
+    }
+
+    /// A commit made in the submodule after it was staged is `gu`'s change,
+    /// and what `gd` and `gm` show, as `gD` keeps the staged one.
+    #[test]
+    fn a_commit_made_in_a_staged_submodule_reads_as_its_change() {
+        let (_tmp, root) = repo_with_commit();
+        let c1 = commit_in_sub(&root, "one");
+        run_git(&root, &["add", "sub"]);
+        let c2 = commit_in_sub(&root, "two");
+
+        let added = |id: &str| vec![sub(None, Some(id), FileStatus::Added)];
+        let moved = vec![sub(Some(&c1), Some(&c2), FileStatus::Modified)];
+        assert_eq!(
+            every_scope(&root),
+            [added(&c1), moved, added(&c2), added(&c2)]
+        );
+    }
+
+    /// A staged submodule whose directory is gone: `gu` shows it removed, and
+    /// there's nothing to show against `HEAD`, which never had it.
+    #[test]
+    fn a_staged_submodule_with_no_directory_reads_as_removed() {
+        let (_tmp, root) = repo_with_commit();
+        let c1 = commit_in_sub(&root, "one");
+        run_git(&root, &["add", "sub"]);
+        std::fs::remove_dir_all(root.join("sub")).unwrap();
+
+        let added = vec![sub(None, Some(&c1), FileStatus::Added)];
+        let removed = vec![sub(Some(&c1), None, FileStatus::Deleted)];
+        assert_eq!(every_scope(&root), [added, removed, vec![], vec![]]);
+    }
+
+    /// A committed submodule, moved on, staged there, then removed from the
+    /// index, reads as one at each step.
+    #[test]
+    fn a_committed_submodules_changes_read_as_a_submodules() {
+        let (_tmp, root) = repo_with_commit();
+        let c1 = commit_in_sub(&root, "one");
+        run_git(&root, &["add", "sub"]);
+        run_git(&root, &["commit", "-q", "-m", "add sub"]);
+        assert_eq!(every_scope(&root), [vec![], vec![], vec![], vec![]]);
+
+        let c2 = commit_in_sub(&root, "two");
+        let moved = || vec![sub(Some(&c1), Some(&c2), FileStatus::Modified)];
+        assert_eq!(every_scope(&root), [vec![], moved(), moved(), moved()]);
+
+        run_git(&root, &["add", "sub"]);
+        assert_eq!(every_scope(&root), [moved(), vec![], moved(), moved()]);
+
+        std::fs::remove_dir_all(root.join("sub")).unwrap();
+        run_git(&root, &["rm", "-q", "--cached", "sub"]);
+        let removed = || vec![sub(Some(&c1), None, FileStatus::Deleted)];
+        assert_eq!(
+            every_scope(&root),
+            [removed(), vec![], removed(), removed()]
+        );
+    }
+
+    /// A change inside a submodule that isn't committed there leaves it at the
+    /// same commit, so no scope lists it.
+    #[test]
+    fn an_uncommitted_change_inside_a_submodule_is_not_listed() {
+        let (_tmp, root) = repo_with_commit();
+        commit_in_sub(&root, "one");
+        run_git(&root, &["add", "sub"]);
+        run_git(&root, &["commit", "-q", "-m", "add sub"]);
+        std::fs::write(root.join("sub/one"), "edited").unwrap();
+
+        assert_eq!(every_scope(&root), [vec![], vec![], vec![], vec![]]);
+    }
+
+    /// A submodule moved to another path and staged is one renamed, in the
+    /// scopes that pair a staged rename.
+    #[test]
+    fn a_staged_move_of_a_submodule_reads_as_a_renamed_submodule() {
+        let (_tmp, root) = repo_with_commit();
+        let c1 = commit_in_sub(&root, "one");
+        run_git(&root, &["add", "sub"]);
+        run_git(&root, &["commit", "-q", "-m", "add sub"]);
+        std::fs::rename(root.join("sub"), root.join("moved")).unwrap();
+        run_git(&root, &["rm", "-q", "--cached", "sub"]);
+        run_git(&root, &["add", "moved"]);
+
+        let renamed = || {
+            vec![(
+                Some("sub".to_owned()),
+                Some("moved".to_owned()),
+                FileStatus::Renamed { similarity: 100 },
+                DiffKind::Submodule {
+                    old: c1.clone(),
+                    new: c1.clone(),
+                },
+            )]
+        };
+        assert_eq!(
+            every_scope(&root),
+            [renamed(), vec![], renamed(), renamed()]
+        );
+    }
+
+    /// A file put where a submodule was: the working-tree scopes show the
+    /// file's own lines, never the commit read as text.
+    #[test]
+    fn a_file_in_a_submodules_place_reads_as_a_type_change() {
+        let (_tmp, root) = repo_with_commit();
+        commit_in_sub(&root, "one");
+        run_git(&root, &["add", "sub"]);
+        run_git(&root, &["commit", "-q", "-m", "add sub"]);
+        std::fs::remove_dir_all(root.join("sub")).unwrap();
+        std::fs::write(root.join("sub"), "a file\n").unwrap();
+
+        for model in [
+            diff_index_to_worktree(&root, &[]).unwrap(),
+            diff_head_to_worktree(&root, &[]).unwrap(),
+        ] {
+            assert_eq!(model.files[0].status, FileStatus::TypeChange, "{model:?}");
+            let hunks = text_hunks(&model, "sub");
+            assert_eq!(origin_texts(hunks, LineOrigin::Add), ["a file"]);
+            assert_eq!(origin_texts(hunks, LineOrigin::Remove), [] as [&str; 0]);
+        }
     }
 
     /// The `paths` filter restricts the working-tree diff to the selected

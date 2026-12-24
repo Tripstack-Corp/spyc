@@ -453,10 +453,11 @@ extern "C" fn signal_terminate(sig: libc::c_int) {
 /// delivers SIGTTOU, the syscall returns `EINTR`, and the FG group
 /// stays pointed at the dead child's group — leaving spyc unable to
 /// read stdin without first being SIGTTIN'd. So we use raw `SIG_IGN`
-/// here, accepting that SIGTTOU's ignore disposition inherits across
-/// exec. No well-behaved child process in the foreground triggers
-/// SIGTTOU anyway (it's a background-write signal), so the inherit
-/// is harmless.
+/// here. An ignored signal stays ignored across exec, so it is put back at
+/// its default before a program runs: a foreground child's in the child, once
+/// it holds the terminal (`app::proc::take_terminal_in_child`, #1718), a
+/// jarred program's by its jar (SPYC-TRAP `jar-program-ttou-default`). A tab
+/// without a jar runs with it ignored.
 pub fn install_signal_handlers() {
     // Signal handler installation is not exposed safely through `rustix` /
     // `signal-hook` for our exact need (SIG_IGN inheritance for SIGTTOU) — see

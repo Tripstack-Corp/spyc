@@ -18,6 +18,8 @@
 //! - [`session`]: a session's own jar, the one spyc itself runs in (S4).
 //! - [`snapshots`]: when a pane's engine is snapshotted, and its storing.
 //! - `spec`: a pane's jar, asked for.
+//! - `start_token`: a start's token, in place before its jar runs and given
+//!   back if it doesn't, one start of a jar at a time (#2512).
 //! - [`store`]: the jar binaries every jar starts from (decision L).
 //! - `take`: a running jar taken back, and a program ended in its jar before
 //!   its tab starts again.
@@ -68,6 +70,7 @@ pub mod shutdown;
 pub mod snapshots;
 mod spec;
 pub mod start_mark;
+mod start_token;
 pub mod store;
 mod take;
 mod tokens;
@@ -117,6 +120,8 @@ mod session_start_tests;
 mod socket_path_tests;
 #[cfg(test)]
 mod start_tests;
+#[cfg(test)]
+mod start_token_tests;
 #[cfg(test)]
 mod store_tests;
 #[cfg(test)]
@@ -564,7 +569,11 @@ impl Signals {
     }
 
     /// Tell the jar what it holds (R18): each key whose value it hasn't
-    /// been told yet. The jar keeps them when its owner goes.
+    /// been sent yet. The jar keeps them when its owner goes. A value refused
+    /// is refused for good, over the frame limit or on a connection that has
+    /// ended, so it isn't sent again: the loop tells each jar on every pass,
+    /// and each one an ended connection refuses is counted among what the
+    /// jar never took (#2206).
     pub fn tell(&self, info: &[(&str, &str)]) {
         let mut told = self
             .0
@@ -579,10 +588,9 @@ impl Signals {
                 key: key.to_string(),
                 value: value.to_string(),
             };
-            if self.0.out.send(&msg).is_ok() {
-                told.retain(|(k, _)| k != key);
-                told.push((key.to_string(), value.to_string()));
-            }
+            let _ = self.0.out.send(&msg);
+            told.retain(|(k, _)| k != key);
+            told.push((key.to_string(), value.to_string()));
         }
     }
 }
@@ -689,22 +697,25 @@ pub fn spawn(
         ControlFlow::Continue(earlier) => earlier,
     };
     let socket = place.bindable_socket(&spec.name)?;
-    ending::clear_for_start(place, &socket, spec.watch.as_ref())?;
+    // SPYC-TRAP(jar-refused-start-writes-no-token): what `start_program` would
+    // refuse is refused here, before the last jar's token is touched.
+    let look = || earlier.shown_ended().map_err(anyhow::Error::from);
+    let starting = start_token::Starting::alone_at(&socket, spec.watch.as_ref(), look)?;
+    ending::clear_for_start(place, &socket, spec.watch.as_ref(), look)?;
     set_last_record_aside(&socket, spec.watch.as_ref());
     if let Some(entry) = place.binary.parent()
         && spyc_jar::store::store_of(&place.binary).is_some()
     {
         store::touch(entry);
     }
-    let token = tokens::new()?;
-    tokens::save(place, &socket, &token)?;
+    let token = start_token::StartToken::save_new(place, &socket, starting)?;
     // SPYC-TRAP(jar-start-marked-first): marked before the jar runs, kept until a save lists it.
     let mut marked = start_mark::mark_start(place, &socket, &spec.name, forget.replaced());
     // SPYC-TRAP(jar-token-stdin): the token goes on the jar's standard input,
     // never in its arguments or environment; as a file, never a pipe
     // (`crate::child_io`).
     let input = spyc_jar::cli::Start {
-        token: token.clone(),
+        token: token.bytes().to_vec(),
         socket: socket.clone(),
         cwd: Some(cwd.to_path_buf()),
         rows,
@@ -713,13 +724,8 @@ pub fn spawn(
         exit_linger: spec.exit_linger,
         argv: argv.to_vec(),
     };
-    let input = match crate::child_io::input(&start_bytes(&input, &spec.info)) {
-        Ok(input) => input,
-        Err(e) => {
-            tokens::forget(place, &socket);
-            return Err(e).context("hand the tab's jar its start");
-        }
-    };
+    let input = crate::child_io::input(&start_bytes(&input, &spec.info))
+        .context("hand the tab's jar its start")?;
     // What `ps` shows: the program's name and the wire version. Everything
     // else goes on its standard input. Only that, of spyc's descriptors
     // (#1614).
@@ -735,11 +741,9 @@ pub fn spawn(
     let mut jar = match started {
         Ok(crate::pane::earlier::Started::Jar(jar)) => jar,
         Ok(crate::pane::earlier::Started::Pty(_)) => {
-            tokens::forget(place, &socket);
             anyhow::bail!("a jar's start started no jar");
         }
         Err(e) => {
-            tokens::forget(place, &socket);
             if crate::pane::earlier::refused(&e).is_some() {
                 return Err(e);
             }
@@ -758,15 +762,17 @@ pub fn spawn(
     marked.jar_started(process_of(jar.id()));
     // A test holds the start here, its jar running and unowned.
     crate::pause::at("jar-spawned");
-    let (client, welcome) = match answer(&mut jar, place, &socket, &token, spec.watch.as_ref()) {
+    let watch = spec.watch.as_ref();
+    let (client, welcome) = match answer(&mut jar, place, &socket, token.bytes(), watch) {
         Ok(answered) => answered,
         Err(e) => {
+            // Gone before `token` is given back.
             let _ = jar.kill();
             let _ = jar.wait();
-            tokens::forget(place, &socket);
             return Err(e);
         }
     };
+    token.its_jar_runs();
     let process = reap(jar, socket.clone());
     let Msg::Welcome {
         child_pid, base, ..

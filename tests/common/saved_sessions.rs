@@ -47,6 +47,16 @@ pub fn saved_pids(state: &Path) -> Vec<Option<i64>> {
         .collect()
 }
 
+/// The name each session file in `state` gives.
+pub fn saved_names(state: &Path) -> Vec<String> {
+    saved_session_files(state)
+        .into_iter()
+        .filter_map(|path| std::fs::read_to_string(path).ok())
+        .filter_map(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .filter_map(|v| v["name"].as_str().map(str::to_string))
+        .collect()
+}
+
 /// Every `jar_socket` the session files in `state` record.
 pub fn saved_jar_sockets(state: &Path) -> Vec<String> {
     fn collect(v: &serde_json::Value, found: &mut Vec<String>) {

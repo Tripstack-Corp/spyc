@@ -256,6 +256,22 @@ impl Unreached {
             .join(format!("spyc/mcp-{}.sock", self.own))
     }
 
+    /// What the session's spyc leaves in spyc's state to say it restarts.
+    fn marker(&self) -> PathBuf {
+        self.world
+            .state()
+            .join(format!("spyc/mcp-{}.restarting", self.own))
+    }
+
+    /// Take away the word the session's spyc left that it restarts, held at
+    /// `upgrade.exec`: as a spyc that leaves none (3.0.0) looks, whose
+    /// restart nothing tells from a lost socket.
+    fn unmark(&self) {
+        if let Err(e) = std::fs::remove_file(self.marker()) {
+            assert_eq!(e.kind(), std::io::ErrorKind::NotFound, "{e}");
+        }
+    }
+
     /// Whether the session's spyc still stands between its images: alive,
     /// held at `upgrade.exec`, its MCP socket absent.
     fn between_still(&self) -> bool {
@@ -420,11 +436,13 @@ fn said(at: &Spyc) -> String {
 /// its images, its jar running it and its MCP socket gone. `spyc attach`
 /// then attaches nothing and asks nothing, since a prompt answered `n`
 /// would attach the terminal mid-restart: it ends, saying to attach again
-/// in a moment. Answered `n` should it ask.
+/// in a moment. Answered `n` should it ask. The spyc left no word that it
+/// restarts ([`Unreached::unmark`]), so the clock bounds the wait.
 #[test]
 fn an_attach_whose_wait_runs_out_attaches_nothing_and_asks_nothing() {
     let _turn = Turn::take();
     let u = Unreached::new(Gap::Restart);
+    u.unmark();
     let mut at = u.attach_from(&u.installed);
     let seen = watch(&u.socket, &mut at, &[ASKED]);
     let asked = seen == Seen::Said(ASKED);
@@ -518,14 +536,15 @@ fn a_spyc_that_lost_its_socket_isnt_said_to_be_restarting() {
     assert!(alive(u.own), "the session's spyc ended");
 }
 
-/// #1991: the wait for the session's spyc between its images is bounded:
-/// held there, `spyc attach` ends unattached, saying to attach again in a
-/// moment. Answered `y` should it ask. A wait with no bound runs into the
-/// hang guard.
+/// #1991: the wait for a session's spyc between its images that left no word
+/// that it restarts ([`Unreached::unmark`]) is bounded: held there, `spyc
+/// attach` ends unattached, saying to attach again in a moment. Answered `y`
+/// should it ask. A wait with no bound runs into the hang guard.
 #[test]
-fn the_wait_for_a_spyc_between_its_images_is_bounded() {
+fn the_wait_for_a_spyc_that_left_no_word_it_restarts_is_bounded() {
     let _turn = Turn::take();
     let u = Unreached::new(Gap::Restart);
+    u.unmark();
     let mut at = u.attach_from(&u.installed);
     let seen = watch(&u.socket, &mut at, &[ASKED]);
     let seen = if seen == Seen::Said(ASKED) {
@@ -569,11 +588,36 @@ fn a_death_during_the_wait_ends_it_by_the_jar() {
     );
 }
 
+/// #2273: the same for the upgrade `spyc attach` asked for: the spyc dies
+/// between its images, its word that it restarts left behind it, and the
+/// wait for the new one ends by the jar.
+#[test]
+fn a_death_during_the_upgrade_it_asked_for_ends_the_wait() {
+    let _turn = Turn::take();
+    let mut u = Unreached::new(Gap::Offered);
+    let mut at = u.attach_from(&u.installed);
+    let offered = watch(&u.socket, &mut at, &[ASKED]);
+    assert_eq!(offered, Seen::Said(ASKED), "{}", said(&at));
+    at.type_keys(b"y\r");
+    u.hold();
+    let waits = watch(&u.socket, &mut at, &[WAITING]);
+    assert_eq!(waits, Seen::Said(WAITING), "{}", said(&at));
+    signal(u.own, rustix::process::Signal::KILL);
+    at.exit();
+    assert!(u.marker().exists(), "premise: the dead spyc left its word");
+    assert!(
+        !said(&at).contains(AGAIN),
+        "the death was found by the clock, not the jar: {}",
+        said(&at)
+    );
+}
+
 /// #1991: `spyc attach` asks the session's spyc to upgrade, which accepts,
 /// and the new image doesn't show within the wait: the spyc is held between
 /// its images, its jar running it. `spyc attach` then attaches nothing,
 /// since a terminal attached there would type into a spyc as it restarts:
-/// it ends, saying to attach again in a moment.
+/// it ends, saying to attach again in a moment. The spyc left no word that
+/// it restarts ([`Unreached::unmark`]).
 #[test]
 fn an_accepted_upgrade_whose_new_spyc_doesnt_show_attaches_nothing() {
     let _turn = Turn::take();
@@ -583,6 +627,7 @@ fn an_accepted_upgrade_whose_new_spyc_doesnt_show_attaches_nothing() {
     assert_eq!(offered, Seen::Said(ASKED), "{}", said(&at));
     at.type_keys(b"y\r");
     u.hold();
+    u.unmark();
     let seen = watch(&u.socket, &mut at, &[]);
     assert!(
         u.between_still(),
@@ -604,7 +649,8 @@ fn an_accepted_upgrade_whose_new_spyc_doesnt_show_attaches_nothing() {
 /// upgrades it, and it stands between its images. Answered `n`, `spyc
 /// attach` looks again just before it attaches, and while the spyc stands
 /// there it attaches nothing: it waits, then ends, saying to attach again in
-/// a moment.
+/// a moment, the spyc having left no word that it restarts
+/// ([`Unreached::unmark`]).
 #[test]
 fn an_attach_answered_n_as_the_session_went_between_spycs_attaches_nothing() {
     let _turn = Turn::take();
@@ -614,6 +660,7 @@ fn an_attach_answered_n_as_the_session_went_between_spycs_attaches_nothing() {
     assert_eq!(offered, Seen::Said(ASKED), "{}", said(&at));
     upgrade(&u.world, &u.name, u.own);
     u.hold();
+    u.unmark();
     at.type_keys(b"n\r");
     let seen = watch(&u.socket, &mut at, &[]);
     assert!(
@@ -757,7 +804,8 @@ fn an_attach_whose_wait_runs_out_leaves_the_attached_client_be() {
 
 /// #1991 (the refuter's q6): the session's spyc has `exec`ed its new image,
 /// which hasn't bound its MCP socket: a wrapper at the path it runs from
-/// holds it before the real spyc starts. `spyc attach` waits, attaches
+/// holds it before the real spyc starts, and no word is left that it
+/// restarts ([`Unreached::unmark`]). `spyc attach` waits, attaches
 /// nothing, and ends, saying to attach again in a moment; once the new
 /// spyc runs, an attach gets in.
 #[test]
@@ -798,6 +846,7 @@ fn an_attach_after_the_exec_before_the_bind_attaches_nothing() {
         runs(&u),
         "premise: the spyc's pid runs, its jar naming it with no exit, and no MCP socket"
     );
+    u.unmark();
     let mut at = u.attach_from(&other);
     let seen = watch(&u.socket, &mut at, &[]);
     assert!(runs(&u), "premise: the new image stood unbound throughout");
@@ -1190,4 +1239,105 @@ fn an_upgrade_whose_send_fails_is_no_refusal() {
         said(&at)
     );
     assert!(shown.contains(AGAIN), "{}", said(&at));
+}
+
+/// What `spyc attach` says once a spyc that says it restarts has taken past
+/// the 20 s it waits for one that says nothing.
+const STILL: &str = "stillrestarting";
+
+/// `at` has attached to the session of `u`, whose new spyc runs: it drew
+/// it, it is its client, and the word that the spyc restarts is gone, so a
+/// socket that spyc loses later is not taken for a restart.
+fn attached_to_the_new_spyc(u: &Unreached, at: &Spyc) {
+    at.wait_drawn("alpha-files.txt");
+    assert_eq!(
+        pid_of(&u.socket, "owner_pid"),
+        Some(at.pid()),
+        "spyc attach drew the session but isn't its client"
+    );
+    assert!(
+        !u.marker().exists(),
+        "the new spyc runs, and spyc's state still says it restarts"
+    );
+    no_check_fired(&u.world, "after the attach");
+}
+
+/// #2273: the session's spyc takes longer to restart than `spyc attach`
+/// waits for one it knows nothing of: held between its images, it says it
+/// restarts, so `spyc attach` waits on, and attaches once the new image runs.
+#[test]
+fn an_attach_waits_for_as_long_as_the_spyc_restarts() {
+    let _turn = Turn::take();
+    let mut u = Unreached::new(Gap::Restart);
+    let other = install(&u.world, "bin2");
+    let mut at = u.attach_from(&other);
+    let seen = watch(&u.socket, &mut at, &[WAITING]);
+    assert_eq!(seen, Seen::Said(WAITING), "{}", said(&at));
+    let seen = watch(&u.socket, &mut at, &[STILL]);
+    assert!(
+        u.between_still(),
+        "premise: the session's spyc stood between its images throughout"
+    );
+    assert_eq!(
+        seen,
+        Seen::Said(STILL),
+        "spyc attach didn't wait on for a spyc that was still restarting: {}",
+        said(&at)
+    );
+    drop(u.gate.take());
+    attached_to_the_new_spyc(&u, &at);
+}
+
+/// #2273: the same once the spyc has `exec`ed its new image, slow to bind
+/// its MCP socket: `spyc attach` waits on for it. Linux only, as
+/// [`Unreached::exec_unbound`] is.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_attach_waits_for_as_long_as_the_new_image_starts() {
+    let _turn = Turn::take();
+    let mut u = Unreached::new(Gap::Restart);
+    let other = install(&u.world, "bin2");
+    let image = u.exec_unbound();
+    let mut at = u.attach_from(&other);
+    let seen = watch(&u.socket, &mut at, &[WAITING]);
+    assert_eq!(seen, Seen::Said(WAITING), "{}", said(&at));
+    let seen = watch(&u.socket, &mut at, &[STILL]);
+    assert!(
+        u.unbound(),
+        "premise: the new image stood unbound throughout"
+    );
+    assert_eq!(
+        seen,
+        Seen::Said(STILL),
+        "spyc attach didn't wait on for a new image that was still starting: {}",
+        said(&at)
+    );
+    drop(image);
+    attached_to_the_new_spyc(&u, &at);
+}
+
+/// #2273: `spyc attach` asked for the upgrade itself, and the new spyc
+/// takes longer than its wait to show: it waits on, and attaches to it.
+#[test]
+fn an_attach_waits_for_as_long_as_the_upgrade_it_asked_for_takes() {
+    let _turn = Turn::take();
+    let mut u = Unreached::new(Gap::Offered);
+    let mut at = u.attach_from(&u.installed);
+    let offered = watch(&u.socket, &mut at, &[ASKED]);
+    assert_eq!(offered, Seen::Said(ASKED), "{}", said(&at));
+    at.type_keys(b"y\r");
+    u.hold();
+    let seen = watch(&u.socket, &mut at, &[STILL]);
+    assert!(
+        u.between_still(),
+        "premise: the session's spyc stood between its images throughout"
+    );
+    assert_eq!(
+        seen,
+        Seen::Said(STILL),
+        "spyc attach didn't wait on for the upgrade it asked for: {}",
+        said(&at)
+    );
+    drop(u.gate.take());
+    attached_to_the_new_spyc(&u, &at);
 }

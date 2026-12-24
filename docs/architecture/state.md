@@ -25,6 +25,10 @@ All persistent state lives under XDG paths (`$XDG_STATE_HOME` or
   its text, with U+FFFD for a byte that isn't UTF-8, and a path that isn't
   UTF-8 also as its exact bytes in `<field>_bytes` beside it, which a reader
   takes over the text and a 3.0 spyc ignores (#1720): no path fails a save.
+  An autosave that fails is said once, and the loop wakes to try it again,
+  ever more rarely to once a minute, though nothing changes (#2100,
+  `app/session/autosave.rs`). One held back while a handover has the session
+  is no save either: its change is still unsaved if the session stays.
   Every save syncs the new file before it is renamed over the last and the
   directory after (`private::write_synced`, #2101), so a power cut leaves the
   last save or this one, never an empty file. No save does so on spyc's first
@@ -44,6 +48,12 @@ All persistent state lives under XDG paths (`$XDG_STATE_HOME` or
   an attacker can plant in a cloned repo takes part. Written at socket
   start, rewritten when a root moves, removed on cleanup; a crashed
   spyc's is swept at the next start.
+- `mcp-<pid>.restarting` — that spyc is between its images: an upgrade in
+  place left it as the old image's socket went, and the new image, which
+  keeps the pid, removes it once it answers `spyc/behind`. `spyc attach`
+  waits while it is there and the session's jar runs that pid (#2273), so
+  a slow restart isn't ended by a clock; the jar tells a spyc that died,
+  whose file is swept at the next start.
 - `jar-tokens/`, `jar-token-owners/` — each jar's token, and the process
   table of the spyc that wrote it.
 - `jar-bin/` — the store of jar binaries.

@@ -255,7 +255,7 @@ the start loses that race now and then under load, and nothing continues the
 stopped shell: keys echo, nothing runs, and spyc waits on the child for ever
 (#2136). So the child takes the terminal in a step of its own before `exec`
 (`take_terminal_in_child`: `setpgid(0, 0)`, then `tcsetpgrp` on its standard
-input with `SIGTTOU` ignored around the call and put back as it was), as a
+input with `SIGTTOU` ignored around the call), as a
 job-control shell's child does, and spyc's `tcsetpgrp` after the start stays
 as the parent's half of the same hand-over. A child whose `exec` then fails
 has taken the terminal all the same, so spyc takes it back before it
@@ -265,6 +265,28 @@ hand-over would not close the race: the shell can look before the hand-over
 and stop itself after the `SIGCONT`. A step before `exec` makes the start a
 fork, never a `posix_spawn`, so on macOS libnotify's setup is settled first
 (#1610).
+Once the child holds the terminal, the same step leaves `SIGTTOU` at its
+default for the program (#1718). spyc ignores it for its own sake
+(`install_signal_handlers`): the `tcsetpgrp` that takes the terminal back from
+a child comes from outside the foreground group, and succeeds only with
+`SIGTTOU` ignored or blocked. An ignored signal stays ignored across `exec`, so
+a program would inherit it ignored. An interactive shell, `$`'s, sets the signal
+for its own jobs, so `stty tostop` works there either way. It matters to a
+program that starts background process groups and leaves the signal as it found
+it, as bash does in a `set -m` script: `stty tostop` wouldn't stop them, and
+they could change the terminal's modes under the program in front. A jarred
+program gets its default from its jar (`jar-program-ttou-default`), which has no
+part in a foreground child's start: the child's step before `exec` is the one
+place for it. Guarded by
+`a_foreground_command_from_a_spyc_ignoring_sigttou_has_it_at_default`.
+A child that can't take the terminal, since spyc's standard input isn't one
+(`spyc < /dev/null`), keeps `SIGTTOU` as spyc has it: at its default the signal
+would stop a program that sets the terminal's modes by `/dev/tty`, and spyc
+would wait on it for good
+(`a_command_sets_the_terminals_modes_though_spycs_input_is_no_terminal`). Any
+other signal spyc inherited ignored and sets no handler for (`SIGTSTP`, say)
+still reaches a foreground child ignored; `SIGHUP` under `nohup` doesn't, since
+spyc handles it.
 
 <!-- SPYC-TRAP: foreground-child-stop-continued -->
 **A foreground child stopped from its terminal is continued at once.** spyc

@@ -260,7 +260,7 @@ impl App {
             .flash_info(if self.view.project().displaced_preview.is_some() {
                 "second commander (^s x closes it, restoring your preview)"
             } else {
-                "second commander (^s x / ^d to close)"
+                "second commander (^s x to close)"
             });
         self.view.needs_full_repaint = true;
         Ok(())

@@ -1850,6 +1850,47 @@ fn a_restore_that_keeps_a_jar_has_saved_it_when_it_says_so() {
     });
 }
 
+/// #2100: when that save fails, the restore doesn't say it kept the jar
+/// saved: it says why the session isn't, and that spyc tries again.
+#[test]
+fn a_restore_whose_save_of_a_kept_jar_fails_doesnt_say_it_is_saved() {
+    let dir = super::jar_start::short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let (_first, jars) = crashed_jars(dir.path(), 2);
+        let mut app = super::jar_start::jar_app(
+            dir.path(),
+            super::jar_start::built_jar(),
+            crate::pane::jar::place::HOLD,
+        );
+        app.state.session_id = Some(88);
+        std::fs::create_dir_all(dir.path().join("sessions/88.json"))
+            .expect("put a folder where this session is saved");
+        let saved: Vec<_> = jars
+            .iter()
+            .map(|(id, s, _)| elsewhere::tab("cat", crate_root(), id, s))
+            .collect();
+        elsewhere::save_with(1, "ELSEWHERE_TEST", crate_root(), saved);
+        send_signal(jars[0].2, rustix::process::Signal::STOP);
+        app.show_session_picker();
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('t'));
+        settle_pick(&mut app);
+        let said = app.flash_text().map_or_default(str::to_string);
+        send_signal(jars[0].2, rustix::process::Signal::CONT);
+        settle_tabs(&mut app);
+        assert!(
+            said.contains("for a later restore"),
+            "premise: the take-over says it kept the jar that didn't answer: {said:?}"
+        );
+        assert!(
+            !said.contains("kept saved")
+                && said.contains("Is a directory")
+                && said.contains("tries again"),
+            "the restore says it saved what it couldn't: {said:?}"
+        );
+    });
+}
+
 /// #2340: a restore that keeps nothing saves no sooner than before: what it
 /// restored is the autosave's to save, after its debounce.
 #[test]

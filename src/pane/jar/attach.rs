@@ -2,8 +2,9 @@
 //! (`super::session`), found in the sessions directory by the name the
 //! session goes by or by its address, the name it started as. With no name it
 //! takes the one session running, or asks which of several; with none, it
-//! names `spyc -r` when a saved session's programs still run in their jars
-//! (`or_restore`). A session attached elsewhere is taken over: its client, the
+//! says so and what to do (`or_restore`): `spyc -r` when a saved session's
+//! programs still run in their jars or could start again, else `spyc`.
+//! A session attached elsewhere is taken over: its client, the
 //! `owner_pid` its jar describes, is sent SIGTERM, and a `spyc attach`
 //! restores its terminal on the way out, as spyc does when killed, without
 //! waiting on a terminal that has stopped reading. One still attached a
@@ -29,9 +30,11 @@
 //!
 //! A session whose spyc can't be reached at its MCP socket while its jar
 //! runs it may be between images, an upgrade in place having removed the
-//! old one's socket before the new one binds its own (#1991); nothing
-//! `spyc attach` can see tells that from a spyc that lost its socket
-//! (#2052). Whatever it runs from, `spyc attach` says so and waits for it
+//! old one's socket before the new one binds its own (#1991). It then says so
+//! in spyc's state (`mcp::restarting`), and is waited for however long its
+//! new image takes (#2273); one that says nothing may have lost its socket
+//! (#2052), or predate that word, and is waited for up to a clock. Whatever it
+//! runs from, `spyc attach` says so and waits for it
 //! before it asks anything or takes the session over, and an upgrade asked
 //! of it then is no refusal either. A takeover and a question each wait,
 //! and the session may go between its images meanwhile, so `spyc attach`
@@ -45,8 +48,8 @@
 //! it from a spyc that died: the jar is that spyc's parent, so the pid it
 //! names with no exit recorded is the spyc's still, through the `exec`
 //! that keeps it (`spyc_runs`); a spyc that died has its exit in its jar,
-//! or its jar gone, and the wait ends. No clock decides it: the wait is
-//! bounded, and when it runs out `spyc attach` attaches nothing and asks
+//! or its jar gone, and the wait ends. No clock decides it: when a bounded
+//! wait runs out, `spyc attach` attaches nothing and asks
 //! nothing, since a terminal attached then could type into a spyc as it
 //! restarts. The wait for the new image of an upgrade it asked for ends the
 //! same way.
@@ -78,10 +81,11 @@ use crate::state::sessions::Manifest;
 
 mod offer;
 mod restart;
+mod way_on;
 
 #[cfg(test)]
 use restart::{OutOfReach, spyc_runs_by};
-use restart::{after_restart, between_images, out_of_reach, spyc_runs, waited_for_restart};
+use restart::{Wait, after_restart, between_images, out_of_reach, spyc_runs, waited_for_restart};
 
 /// How long a takeover waits for the old client to let go: past the longest
 /// a jar is silent, parked for an upgrade (asserted in `super`), so a busy
@@ -90,8 +94,8 @@ pub(super) const TAKEOVER_WAIT: Duration = Duration::from_secs(20);
 
 /// How long `spyc attach` waits for the session's spyc to take connections,
 /// after an upgrade it asked for or before it asks anything, for one it
-/// can't reach, before it ends unattached. A spyc's start, not a wait on a
-/// jar.
+/// can't reach and that doesn't say it is restarting ([`Wait`]), before it
+/// ends unattached. A spyc's start, not a wait on a jar.
 const UPGRADE_WAIT: Duration = Duration::from_secs(20);
 
 /// How often a takeover looks at the jar while it waits.
@@ -126,11 +130,9 @@ pub fn run(name: Option<&str>, force: bool) -> anyhow::Result<()> {
         );
     }
     let running = running_in(&this_users_sessions())?;
-    let chosen = match choose(&running, name).map_err(|why| {
-        anyhow::Error::msg(or_restore(why, &running, || {
-            restorable(&crate::state::sessions::load_manifests())
-        }))
-    })? {
+    let chosen = match choose(&running, name)
+        .map_err(|why| anyhow::Error::msg(or_restore(why, &running, name, restorable)))?
+    {
         Some(one) => one.clone(),
         None => ask(
             &running,
@@ -141,7 +143,7 @@ pub fn run(name: Option<&str>, force: bool) -> anyhow::Result<()> {
         .clone(),
     };
     let token = super::tokens::load_in(&tokens_dir()?, &chosen.socket)
-        .with_context(|| format!("no token kept for {}", chosen.name))?;
+        .ok_or_else(|| anyhow::Error::msg(way_on::no_token(&chosen.name)))?;
     follow_this_agent(&chosen.address);
     // Before the takeover: an attach that ends here leaves the attached
     // client be, and a client attached during the wait is taken over.
@@ -383,7 +385,8 @@ fn same_file(answered: &Path, here: &Path) -> bool {
 /// removes its MCP socket before its `exec` and the new one makes it again: a
 /// socket newer than the one there now, taking a connection, is the new spyc.
 /// The wait for it decides nothing: a spyc that died ends it by its jar at
-/// `session`, and the terminal attaches to find the session's end; when it
+/// `session`, and the terminal attaches to find the session's end; it goes on
+/// while the spyc says it is between its images ([`Wait`]), and when it
 /// runs out with the jar running the spyc still, the terminal doesn't attach
 /// ([`BetweenImages`]). `answer_wait` bounds the wait for the answer itself. A spyc that can't
 /// be reached at its socket, or whose listener went before the request was
@@ -412,7 +415,7 @@ fn upgrade_first(
             e
         }
     })?;
-    let until = Instant::now() + UPGRADE_WAIT;
+    let mut wait = Wait::start();
     loop {
         let now = made(&socket);
         if now.is_some()
@@ -424,7 +427,7 @@ fn upgrade_first(
         if !spyc_runs(session, pid) {
             return Ok(());
         }
-        if Instant::now() >= until {
+        if !wait.goes_on(pid) {
             return Err(anyhow::anyhow!(
                 "{name}'s spyc accepted the upgrade, and the new one hasn't shown yet"
             )
@@ -657,39 +660,41 @@ pub fn choose<'a>(
         (Some(name), _) => match running.iter().find(|r| answers_to(r, name)) {
             Some(one) => Ok(Some(one)),
             None if let Some(saved) = saved_elsewhere(name) => Err(format!(
-                "no session named {name} runs in a jar of its own here: it was {saved}, where it \
+                "no session named {name} runs in the background here: it was {saved}, where it \
                  last ran"
             )),
             None if running.is_empty() => {
-                Err(format!("no session named {name} runs in a jar of its own"))
+                Err(format!("no session named {name} runs in the background"))
             }
             None => Err(format!(
-                "no session named {name} runs in a jar of its own; these do: {}",
+                "no session named {name} runs in the background; these do: {}",
                 names()
             )),
         },
-        (None, []) => Err("no session runs in a jar of its own".into()),
+        (None, []) => Err("no session runs in the background".into()),
         (None, [one]) => Ok(Some(one)),
         (None, _) => Ok(None),
     }
 }
 
-/// `why` no session was chosen and, when none runs in a jar of its own,
-/// the saved sessions `spyc -r` brings back with their programs still
-/// running (#1846), as `restorable` names them: a spyc that wasn't in a jar
-/// of its own, gone with its terminal, left its tabs' jars running.
+/// `why` no session was chosen for the name `asked` and, when none runs in a
+/// jar of its own, what to do: the saved sessions `spyc -r` brings back with
+/// their programs still running (#1846), as `restorable` names them, since a
+/// spyc that wasn't in a jar of its own, gone with its terminal, left its
+/// tabs' jars running; with none, a session to restore or start (#2286).
 fn or_restore(
     why: String,
     running: &[Running],
-    restorable: impl FnOnce() -> Vec<String>,
+    asked: Option<&str>,
+    restorable: impl FnOnce(&[Manifest]) -> Vec<String>,
 ) -> String {
     if !running.is_empty() {
         return why;
     }
-    match restore_hint(&restorable()) {
-        Some(hint) => format!("{why}; {hint}"),
-        None => why,
-    }
+    let saved = crate::state::sessions::load_manifests();
+    let way_on = restore_hint(&restorable(&saved))
+        .unwrap_or_else(|| way_on::said(way_on::to_restore(&saved, asked).as_deref()));
+    format!("{why}; {way_on}")
 }
 
 /// The names of the saved sessions in `manifests` that no spyc runs while a
@@ -1826,9 +1831,7 @@ mod tests {
             let saved = elsewhere::save(1, "ELSEWHERE_TEST", tmp.path());
             elsewhere::set(&saved, "process_host", elsewhere::odd_host().into());
             let why = choose(&[], Some("ELSEWHERE_TEST")).unwrap_err();
-            let said = or_restore(why, &[], || {
-                restorable(&crate::state::sessions::load_manifests())
-            });
+            let said = or_restore(why, &[], Some("ELSEWHERE_TEST"), restorable);
             assert!(said.contains("another machine"), "premise: {said:?}");
             elsewhere::assert_shown_safely(&said, "spyc attach's error");
         });
@@ -1844,9 +1847,7 @@ mod tests {
             let saved = elsewhere::save(1, "ELSEWHERE_TEST", tmp.path());
             elsewhere::set(&saved, "process_host", elsewhere::odd_text().into());
             let why = choose(&[], Some("ELSEWHERE_TEST")).unwrap_err();
-            let said = or_restore(why, &[], || {
-                restorable(&crate::state::sessions::load_manifests())
-            });
+            let said = or_restore(why, &[], Some("ELSEWHERE_TEST"), restorable);
             assert!(said.contains("another machine"), "premise: {said:?}");
             elsewhere::assert_shown_safely(&said, "spyc attach's error");
         });
@@ -1880,19 +1881,42 @@ mod tests {
 
     /// The hint follows only when no session runs in a jar of its own: a
     /// name none of the running sessions answers to keeps its own message.
+    /// With no session's programs still running, how to get one follows
+    /// (#2286).
     #[test]
     fn the_restore_hint_follows_only_an_empty_list() {
         let tmp = tempfile::tempdir().unwrap();
         crate::state::with_state_root(tmp.path(), || {
-            let saved = || vec!["CLOVE".to_string()];
+            let saved = |_: &[Manifest]| vec!["CLOVE".to_string()];
             let running = [session("ANISE", None)];
-            assert_eq!(or_restore("why".into(), &running, saved), "why");
-            let none = or_restore("why".into(), &[], saved);
+            assert_eq!(or_restore("why".into(), &running, None, saved), "why");
+            let none = or_restore("why".into(), &[], None, saved);
             assert!(
                 none.starts_with("why; ") && none.contains("CLOVE"),
                 "{none}"
             );
-            assert_eq!(or_restore("why".into(), &[], Vec::new), "why");
+            let start = or_restore("why".into(), &[], None, |_| Vec::new());
+            assert!(
+                start.starts_with("why; `spyc` starts one") && !start.contains("spyc -r"),
+                "{start}"
+            );
+        });
+    }
+
+    /// #2286: the session asked for by name is the one `spyc -r` is said to
+    /// restore, not the newest.
+    #[test]
+    fn the_way_on_names_the_session_asked_for() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            for (id, name) in [(1, "CLOVE"), (2, "ANISE")] {
+                let saved = Manifest::one_project(id, id, name, tmp.path(), Vec::new());
+                crate::state::sessions::save_session(&saved).unwrap();
+            }
+            let said = |asked| or_restore("why".into(), &[], asked, |_| Vec::new());
+            assert!(said(None).contains("the saved session ANISE"));
+            let clove = said(Some("CLOVE"));
+            assert!(clove.contains("the saved session CLOVE"), "{clove}");
         });
     }
 
