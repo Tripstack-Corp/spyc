@@ -241,6 +241,51 @@ fn a_closed_tabs_mark_stays_until_its_jar_has_gone() {
     f.both_go();
 }
 
+/// Another spyc, its configuration in `home`, sweeps the dead jars' sockets, all
+/// older than a sweep looks at, as it starts its first program.
+fn swept_by_another(world: &World, home: &str) {
+    let jars = world.runtime().join("spyc/jars");
+    let dead = jars.join("00000000000000aa.sock");
+    spyc_jar::dead_socket::dead_socket(&dead);
+    std::fs::write(jars.join("00000000000000aa.sock.lock"), "").unwrap();
+    for socket in std::fs::read_dir(&jars).unwrap().flatten() {
+        let aged = std::process::Command::new(crate::fork_lock::tool("touch"))
+            .args(["-h", "-d", "2020-01-01"])
+            .arg(socket.path())
+            .fork_status()
+            .unwrap();
+        assert!(aged.success(), "{}", socket.path().display());
+    }
+    let n = world.starts().len();
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let (dir, home) = (world.project(&format!("of-{home}")), world.home(home, 1));
+    let mut other = Spyc::start(world, spyc, (&home, &dir), &[], None);
+    started(world, n + 1, &other);
+    assert!(!dead.exists(), "premise: it swept: {}", other.tail());
+    crash(&mut other);
+}
+
+/// A closed tab's program runs on past its jar and its spyc: the sweep another
+/// spyc makes leaves the mark and the token, and takes both once it has ended.
+#[test]
+fn a_sweep_leaves_the_mark_of_a_program_that_still_runs() {
+    let _turn = Turn::take();
+    let mut world = World::new().jars_pausing_at("owner-acts");
+    let mut f = failed(&mut world, STUBBORN);
+    saves(&world, &f.a, b"\x01x", |w| saved_tabs(w).len().into());
+    assert_eq!(saved_tabs(&world).len(), 0, "{}", f.a.tail());
+    crash(&mut f.a);
+    f.kill_jar();
+    world.knobs.clear();
+    std::fs::remove_file(world.root.join("p/owner-acts")).unwrap();
+    swept_by_another(&world, "hy");
+    assert!(alive(f.program), "premise: it ignores the hangup");
+    assert!(f.kept(), "the sweep dropped the last word of what runs");
+    kill_now(f.program);
+    swept_by_another(&world, "hz");
+    assert!(!f.mark.exists() && !f.token.exists(), "it has ended");
+}
+
 /// A save made as a restart stands, its program running, names no program: the
 /// one before it has ended, and nothing has named the new one yet.
 #[test]

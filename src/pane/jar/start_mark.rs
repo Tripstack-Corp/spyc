@@ -1185,6 +1185,55 @@ mod tests {
         assert!(!path.exists(), "the save names it");
     }
 
+    /// A program that runs, leading its group, which is what is looked for.
+    fn sleeping() -> std::process::Child {
+        std::os::unix::process::CommandExt::process_group(
+            std::process::Command::new("sleep").arg("60"),
+            0,
+        )
+        .fork_spawn()
+        .unwrap()
+    }
+
+    /// The sweep of a gone jar's socket leaves all that is left of the jar while
+    /// the program its mark names runs, its start failed or not, and takes it all
+    /// once that has ended.
+    #[test]
+    fn a_sweep_leaves_a_mark_whose_program_runs() {
+        for start_failed in [true, false] {
+            let tmp = crate::pane::jar::test_dir::TestDir::new("swept");
+            let place = place_in(tmp.path());
+            place.prepare().unwrap();
+            let socket = place.socket("tab");
+            super::super::test_dir::dead_socket(&socket);
+            let lock = spyc_jar::lock::path(&socket);
+            std::fs::write(&lock, "").unwrap();
+            let mut runs = sleeping();
+            let program = crate::pane::jar::process_of(runs.id());
+            assert!(program.is_some(), "premise: its start is read");
+            let gone = Some(crate::pane::jar::test_dir::gone_jar());
+            let start = super::Start {
+                program,
+                told: start_failed,
+                ..told("tab", &socket, gone)
+            };
+            let mark = failed(&place, &socket, &super::Starter::this(start));
+            let sweeps = || {
+                let swept = super::super::place::sweep(&place, Duration::ZERO);
+                let token = super::super::tokens::load(&place, &socket).is_some();
+                (
+                    swept,
+                    [socket.exists(), lock.exists(), mark.exists(), token],
+                )
+            };
+            let beside_it = sweeps();
+            runs.kill().unwrap();
+            runs.wait().unwrap();
+            assert_eq!(beside_it, (0, [true; 4]), "failed: {start_failed}");
+            assert_eq!(sweeps(), (1, [false; 4]), "failed: {start_failed}");
+        }
+    }
+
     /// Spyc 3.0.0 reads a failed start's mark, and past what it doesn't know.
     #[test]
     fn a_3_0_0_spyc_reads_a_failed_starts_mark() {
