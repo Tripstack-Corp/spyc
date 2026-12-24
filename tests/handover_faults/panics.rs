@@ -687,8 +687,23 @@ pub fn tokens_alone(world: &World) -> Vec<String> {
     left
 }
 
+/// [`tokens_alone`], less those of the jars a failed start told to end, as the
+/// start's mark says: no look offers one of these.
+fn tokens_to_offer(world: &World) -> Vec<String> {
+    let dir = world.state().join("spyc/jar-tokens");
+    let told = |name: &String| {
+        std::fs::read_to_string(dir.join(format!(".{name}.starting")))
+            .ok()
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+            .is_some_and(|mark| mark["start"]["told"] == true)
+    };
+    let mut left = tokens_alone(world);
+    left.retain(|name| !told(name));
+    left
+}
+
 /// #2050: a tab's start that panics on its worker once its jar runs tells
-/// that jar to end and forgets its token, so the look
+/// that jar to end, and its mark says so beside the token it keeps, so the look
 /// for jars no spyc owns offers it to no one. Under load the look could ask
 /// the jar after it had let its owner go, its program killed and its exit
 /// not taken, and offer it as one whose program still ran. Here the look
@@ -734,11 +749,11 @@ fn a_start_that_panics_on_its_worker_offers_its_jar_to_no_one() {
         seen,
     );
     // The start has landed: the look starts only after.
-    let left = tokens_alone(&world);
+    let left = tokens_to_offer(&world);
     assert!(
         left.is_empty(),
-        "the start that panicked once its jar ran left that jar's token, so a \
-         look could offer the jar it had told to end: {left:?}; {}",
+        "a look could offer the jar the start that panicked had told to end: \
+         {left:?}; {}",
         seen()
     );
     drop(look);
@@ -964,11 +979,11 @@ fn processes_of(state: &Path, known: &[i32]) -> Vec<i32> {
 }
 
 /// #2050, the owner's ruling 45: a tab's start that fails or panics once
-/// the jar it started runs tells that jar to end and forgets it. Here the
+/// the jar it started runs tells that jar to end, and no look offers it. Here the
 /// start fails (`point`, `tui.jar-parts.err`) or panics (`tui.jar-parts`)
 /// as its host takes the jar's parts, before the pane is made. Each fact is
 /// read once, at the point that settles it, never waited for: once spyc has
-/// noted the failure, no token is left; the look for jars no
+/// noted the failure, the jar's mark says that it was told; the look for jars no
 /// spyc owns, held (`orphans-before-reads`) until then, offers none; and once
 /// spyc has quit and every jar has read its connection to the end, so has
 /// acted on any Kill spyc sent it, every program the start began has ended
@@ -1006,12 +1021,12 @@ fn a_start_that_fails_taking_its_jar(point: &str) {
         || stopped_at(&world, a.pid(), point),
         || format!("{:?}; {}", noted_by(&world, a.pid()), seen()),
     );
-    // Noted, the failure has dropped the start's guard: what it forgot is
-    // gone now, with no wait for the programs.
-    let left = tokens_alone(&world);
+    // Noted, the failure has dropped the start's guard: its mark says so now,
+    // with no wait for the programs.
+    let left = tokens_to_offer(&world);
     assert!(
         left.is_empty(),
-        "[{point}] the failed start left its jar's token: {left:?}; {}",
+        "[{point}] a look could offer the failed start's jar: {left:?}; {}",
         seen()
     );
     let mut programs: Vec<i32> = world.starts().into_iter().map(|(p, _)| p).collect();
@@ -1110,13 +1125,13 @@ fn stopped_at(world: &World, pid: i32, point: &str) -> bool {
 
 /// [`a_start_that_fails_taking_its_jar`], failing there.
 #[test]
-fn a_start_that_fails_taking_its_jar_ends_and_forgets_it() {
+fn a_start_that_fails_taking_its_jar_ends_it_and_offers_it_to_no_one() {
     a_start_that_fails_taking_its_jar("tui.jar-parts.err");
 }
 
 /// [`a_start_that_fails_taking_its_jar`], panicking there.
 #[test]
-fn a_start_that_panics_taking_its_jar_ends_and_forgets_it() {
+fn a_start_that_panics_taking_its_jar_ends_it_and_offers_it_to_no_one() {
     a_start_that_fails_taking_its_jar("tui.jar-parts");
 }
 
@@ -1282,9 +1297,9 @@ fn a_take_back_that_panics_before_its_pane_keeps_its_jars_token() {
 }
 
 /// #2137: a `!` capture whose start panics on its worker once its jar runs
-/// (`tui.capture-start`) ends that jar and forgets it, as a tab's does
-/// (#2050): once the capture says its start stopped, no token or start mark
-/// is left for a look to offer, and neither its program nor its jar runs on.
+/// (`tui.capture-start`) ends that jar, as a tab's does (#2050): once the
+/// capture says its start stopped, no look offers that jar, and neither its
+/// program nor its jar runs on.
 #[test]
 fn a_capture_start_that_panics_leaves_no_program() {
     let _turn = Turn::take();
@@ -1317,10 +1332,10 @@ fn a_capture_start_that_panics_leaves_no_program() {
         seen,
     );
     // Said, the failure has dropped the start's guard.
-    let left = tokens_not_of_sessions(&world);
+    let left = tokens_to_offer(&world);
     assert!(
         left.is_empty(),
-        "the capture's start that panicked left its jar's token or start mark: {left:?}; {}",
+        "a look could offer the jar of the capture's start that panicked: {left:?}; {}",
         seen()
     );
     eventually(

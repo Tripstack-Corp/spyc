@@ -1,7 +1,7 @@
 //! A tab's start that fails once its program runs tells the jar it started to
-//! end, and forgets that jar's token at once (#2050). A spyc killed before its
-//! next save leaves its session naming the tab, and the start's mark the jar
-//! and the program: `spyc -r` finds that jar with no token for it. The Kill is
+//! end, and keeps the jar's token beside its mark, which says so (#2050). A spyc
+//! killed before its next save leaves its session naming the tab, and the mark
+//! the jar and the program: `spyc -r` sends the Kill again. The Kill is
 //! still to come here (the jar stands as it reads its owner), or was never
 //! sent (Linux: the thread that writes to the jar is traced, and stands from
 //! its birth). Linux: the tests read `/proc`.
@@ -162,16 +162,18 @@ fn a_failed_start_then_a_crash(again: bool, sent: bool) -> Left {
         .find(|s| pid_of(s, "program_pid") == Some(program))
         .expect("the new program's jar");
     let stem = jar.file_stem().unwrap().to_string_lossy().into_owned();
+    let mark = (world.state()).join(format!("spyc/jar-tokens/.{stem}.starting"));
     eventually(
-        "the failed start forgets its jar's token",
-        || !tokens_alone(&world).contains(&stem),
+        "the failed start's mark says its jar was told to end",
+        || std::fs::read_to_string(&mark).is_ok_and(|said| said.contains("\"told\":true")),
         || format!("{:?}\n{}", tokens_alone(&world), a.tail()),
     );
+    assert!(tokens_alone(&world).contains(&stem), "its token went");
     if let Some(unsent) = &unsent {
         assert!(unsent.holds(), "premise: nothing was sent to the jar");
     } else {
-        // The Kill is queued before the token goes; that it was written by now
-        // is shown by the program's end once the jar goes on.
+        // The Kill is queued once the mark says so; that it was written by now is
+        // shown by the program's end once the jar goes on.
         std::thread::sleep(Duration::from_secs(1));
     }
     crash(&mut a);
@@ -197,76 +199,98 @@ fn a_failed_start_then_a_crash(again: bool, sent: bool) -> Left {
 }
 
 /// What `s` showed since byte `from`, words run together.
-fn shown_since(s: &Spyc, from: usize) -> String {
+pub fn shown_since(s: &Spyc, from: usize) -> String {
     let text = s.seen.lock().unwrap()[from..].to_vec();
     squeezed(&String::from_utf8_lossy(&text))
 }
 
-/// The tab `r` restored says its program runs in that jar, which it has no
-/// token for: nothing was started, and neither `^a R` nor the look for jars no
-/// spyc owns does anything with it. `spyc --jars` lists it.
-fn left_to_its_jar(left: &Left, r: &Spyc) {
-    let says = |what: &str| shown_since(r, 0).contains(what);
-    eventually(
-        "the tab says that spyc has no token for its jar, or a program starts",
-        || says("thisspychasnotokenforthatjar") || left.world.starts().len() > left.ran,
-        || r.tail(),
-    );
-    let from = r.seen.lock().unwrap().len();
-    r.type_keys(b"\x01R");
-    eventually(
-        "^a R refuses, or a program starts",
-        || {
-            shown_since(r, from).contains("nothingwasstarted")
-                || left.world.starts().len() > left.ran
-        },
-        || r.tail(),
-    );
+/// `spyc -r` of what `left` names ends its program, then starts the tab: one
+/// copy, and never before that end. The look for jars no spyc owns offers none.
+fn ends_it_and_starts_one(left: &Left) {
+    let mut r = restored(&left.world);
+    started(&left.world, left.ran + 1, &r);
+    assert!(!alive(left.program), "started beside it: {}", r.tail());
+    assert_eq!(running_programs(&left.world).len(), 1, "{}", r.tail());
     eventually(
         "the look for jars no spyc owns lands",
         || looked(&left.world).is_some(),
         || r.tail(),
     );
     assert_eq!(looked(&left.world), Some(format!("{LOOKED}0")));
-    let stem = left.jar.file_stem().unwrap().to_string_lossy();
-    let listed = jars_listed(&left.world);
-    assert!(listed.contains(&*stem), "{listed}");
-    assert_eq!(left.world.starts().len(), left.ran, "{}", r.tail());
-}
-
-/// The Kill never went: `spyc -r` leaves the program running and says so, its
-/// quit and its `^a x` leave it too, and then no session names it.
-fn an_unsent_kill_leaves_it_running(again: bool) {
-    let _turn = Turn::take();
-    let left = a_failed_start_then_a_crash(again, false);
-    let mut r = restored(&left.world);
-    left_to_its_jar(&left, &r);
-    assert!(shown_since(&r, 0).contains("Thistab'sprogramstillrunsinitsjar"));
-    r.type_keys(b"\x01x");
-    eventually(
-        "a save without the closed tab",
-        || saved_tabs(&left.world).is_empty(),
-        || r.tail(),
-    );
+    r.type_keys(b"\x01k");
     quit(&mut r);
-    assert!(alive(left.program), "the program was ended");
-    assert_eq!(left.world.starts().len(), left.ran);
+    assert_eq!(left.world.starts().len(), left.ran + 1);
     no_check_fired(&left.world, "after the -r");
 }
 
-#[test]
-fn a_first_start_failed_and_its_kill_unsent_is_left_running() {
-    an_unsent_kill_leaves_it_running(false);
+/// The Kill never went: the program runs until `spyc -r` ends it.
+fn an_unsent_kill_is_sent_by_the_restore(again: bool) {
+    let _turn = Turn::take();
+    let left = a_failed_start_then_a_crash(again, false);
+    ends_it_and_starts_one(&left);
 }
 
 #[test]
-fn a_restart_failed_and_its_kill_unsent_is_left_running() {
-    an_unsent_kill_leaves_it_running(true);
+fn a_first_start_failed_and_its_kill_unsent_is_ended_by_the_restore() {
+    an_unsent_kill_is_sent_by_the_restore(false);
 }
 
-/// The jar goes on in time and acts on the Kill: the program ends, and the jar
-/// stays, its exit kept for an owner none can be. `spyc -r` starts nothing.
-fn a_kill_acted_on_leaves_the_jar(again: bool) {
+#[test]
+fn a_restart_failed_and_its_kill_unsent_is_ended_by_the_restore() {
+    an_unsent_kill_is_sent_by_the_restore(true);
+}
+
+/// No session names it once its tab's has gone, and the spyc that started it has
+/// died: another spyc's look passes it over by what its mark says, and
+/// `spyc --jars` lists it, still running.
+#[test]
+fn no_look_offers_a_dead_spycs_failed_start() {
+    let _turn = Turn::take();
+    let left = a_failed_start_then_a_crash(false, false);
+    std::fs::remove_dir_all(left.world.state().join("spyc/sessions")).unwrap();
+    let (home, dir) = (left.world.home("hb", 0), left.world.project("beta"));
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let other = Spyc::start(&left.world, spyc, (&home, &dir), &[], None);
+    eventually(
+        "the look for jars no spyc owns lands",
+        || looked(&left.world).is_some(),
+        || other.tail(),
+    );
+    assert_eq!(looked(&left.world), Some(format!("{LOOKED}0")));
+    assert!(alive(left.program), "the look ended it");
+    let listed = jars_listed(&left.world);
+    assert!(listed.contains(&left.program.to_string()), "{listed}");
+}
+
+/// What a spyc 3.0.0 leaves of such a start: no token, and a mark that doesn't
+/// say it failed. `spyc -r` can't end that program, and its saves, which take
+/// the mark, go on naming it.
+#[test]
+fn a_program_with_no_token_here_stays_named() {
+    let _turn = Turn::take();
+    let left = a_failed_start_then_a_crash(false, false);
+    let stem = left.jar.file_stem().unwrap().to_string_lossy();
+    let tokens = left.world.state().join("spyc/jar-tokens");
+    let mark = tokens.join(format!(".{stem}.starting"));
+    std::fs::remove_file(tokens.join(&*stem)).unwrap();
+    let said = std::fs::read_to_string(&mark).unwrap();
+    assert!(said.contains(",\"told\":true"), "premise: {said}");
+    std::fs::write(&mark, said.replace(",\"told\":true", "")).unwrap();
+    let r = restored(&left.world);
+    eventually(
+        "a save takes the mark",
+        || !mark.exists(),
+        || format!("{:?}\n{}", saved_tabs(&left.world), r.tail()),
+    );
+    let tab = saved_tabs(&left.world).remove(0);
+    assert_eq!(tab["jar_program"]["pid"], left.program, "{tab}");
+    assert_eq!(left.world.starts().len(), left.ran, "{}", r.tail());
+    assert!(alive(left.program), "{}", r.tail());
+}
+
+/// The jar goes on in time and acts on the Kill: its program ends, and it waits
+/// with the exit, which `spyc -r` takes.
+fn a_kill_acted_on_starts_the_tab(again: bool) {
     let _turn = Turn::take();
     let mut left = a_failed_start_then_a_crash(again, true);
     drop(left.stands.take());
@@ -275,33 +299,27 @@ fn a_kill_acted_on_leaves_the_jar(again: bool) {
         || !alive(left.program),
         || format!("{:?}", described(&left.jar, "owner")),
     );
-    let r = restored(&left.world);
-    left_to_its_jar(&left, &r);
-    assert!(running_programs(&left.world).is_empty(), "{}", r.tail());
-    assert!(
-        matches!(ask(&left.jar, "exit"), Said::Is(Some(_))),
-        "the jar went, though nobody took its program's exit"
-    );
-    no_check_fired(&left.world, "after the -r");
+    ends_it_and_starts_one(&left);
 }
 
 #[test]
-fn a_first_start_failed_and_its_kill_acted_on_leaves_its_jar() {
-    a_kill_acted_on_leaves_the_jar(false);
+fn a_first_start_failed_and_its_kill_acted_on_starts_once_restored() {
+    a_kill_acted_on_starts_the_tab(false);
 }
 
 #[test]
-fn a_restart_failed_and_its_kill_acted_on_leaves_its_jar() {
-    a_kill_acted_on_leaves_the_jar(true);
+fn a_restart_failed_and_its_kill_acted_on_starts_once_restored() {
+    a_kill_acted_on_starts_the_tab(true);
 }
 
 /// The jar stands for longer than an owner may be silent, and then ends that
-/// owner's lease with the Kill unread: the program runs on for good. `spyc -r`
-/// meanwhile leaves the tab in its session for a later one, starting nothing.
+/// owner's lease with the Kill unread. A `spyc -r` made meanwhile starts nothing
+/// and leaves the tab in its session, and one made later ends the program.
 #[test]
-fn a_kill_a_jar_reads_too_late_leaves_its_program_running() {
+fn a_kill_a_jar_reads_too_late_is_sent_again() {
     let _turn = Turn::take();
     let mut left = a_failed_start_then_a_crash(true, true);
+    let name = session_name(&left.world);
     let mut r = restored(&left.world);
     eventually(
         "the -r spyc keeps the tab for a later restore",
@@ -320,5 +338,111 @@ fn a_kill_a_jar_reads_too_late_leaves_its_program_running() {
     );
     quit(&mut r);
     assert_eq!(running_programs(&left.world), vec![left.program]);
-    no_check_fired(&left.world, "after the -r");
+    let (r, _, number) = spyc_r_row_in(&left.world, &name, "hr2");
+    r.type_keys(&[number]);
+    started(&left.world, left.ran + 1, &r);
+    assert!(!alive(left.program), "started beside it: {}", r.tail());
+    assert_eq!(running_programs(&left.world).len(), 1, "{}", r.tail());
+}
+
+/// The jar stops answering once the tab is picked: `spyc -r` starts nothing, and
+/// the tab says that its program was told to end, never that it runs. Its save
+/// and the mark still name that program. Once the jar goes on, `^a R` ends it and
+/// starts the tab, and `^a x` in its place (`closes`) leaves the program to the
+/// mark, and to `spyc --jars`.
+fn an_end_a_restore_doesnt_see(closes: bool) {
+    let _turn = Turn::take();
+    let left = a_failed_start_then_a_crash(false, false);
+    let name = session_name(&left.world);
+    let (mut r, _, number) = spyc_r_row_in(&left.world, &name, "hr");
+    let jar = rustix::process::Pid::from_raw(pid_of(&left.jar, "pid").unwrap()).unwrap();
+    let signal = |s| rustix::process::kill_process(jar, s).unwrap();
+    signal(rustix::process::Signal::STOP);
+    r.type_keys(&[number]);
+    eventually(
+        "the tab says its program's end wasn't seen, or a program starts",
+        || {
+            shown_since(&r, 0).contains("anditsendwasn'tseen")
+                || shown_since(&r, 0).contains("butitsendwasn'tseen")
+                || left.world.starts().len() > left.ran
+        },
+        || r.tail(),
+    );
+    assert_eq!(left.world.starts().len(), left.ran, "{}", r.tail());
+    assert!(!shown_since(&r, 0).contains("stillruns"), "{}", r.tail());
+    saved_as(&left.world, "told_to_end", &r);
+    let tab = saved_tabs(&left.world).remove(0);
+    eprintln!("the save: {tab}");
+    let stem = left.jar.file_stem().unwrap().to_string_lossy();
+    let mark = (left.world.state()).join(format!("spyc/jar-tokens/.{stem}.starting"));
+    let said = std::fs::read_to_string(&mark).expect("its mark");
+    assert!(said.contains(&left.program.to_string()), "{said}");
+    if closes {
+        r.type_keys(b"\x01x");
+        eventually(
+            "a save without the tab",
+            || saved_tabs(&left.world).is_empty(),
+            || r.tail(),
+        );
+        signal(rustix::process::Signal::CONT);
+        r.type_keys(b"u");
+        std::thread::sleep(Duration::from_secs(3));
+        assert!(alive(left.program), "premise: nothing told it again");
+        let said = std::fs::read_to_string(&mark).expect("its mark");
+        assert!(said.contains(&left.program.to_string()), "{said}");
+        let listed = jars_listed(&left.world);
+        assert!(listed.contains(&left.program.to_string()), "{listed}");
+        return;
+    }
+    signal(rustix::process::Signal::CONT);
+    r.type_keys(b"\x01R");
+    std::thread::sleep(Duration::from_millis(500));
+    r.type_keys(b"y");
+    started(&left.world, left.ran + 1, &r);
+    let token = mark.with_file_name(&*stem);
+    assert!(!mark.exists() && !token.exists(), "kept, its end seen");
+    assert!(!alive(left.program), "started beside it: {}", r.tail());
+    assert_eq!(running_programs(&left.world).len(), 1, "{}", r.tail());
+    r.type_keys(b"\x01k");
+    quit(&mut r);
+}
+
+#[test]
+fn an_end_a_restore_doesnt_see_starts_nothing() {
+    an_end_a_restore_doesnt_see(false);
+}
+
+#[test]
+fn a_tab_closed_on_an_end_not_seen_leaves_its_program_named() {
+    an_end_a_restore_doesnt_see(true);
+}
+
+/// spyc is killed as the failed start's mark says that its jar was told, and the
+/// Kill isn't queued: `spyc -r` ends the program and starts the tab.
+#[test]
+fn a_crash_before_the_kill_is_queued_is_ended_by_the_restore() {
+    let _turn = Turn::take();
+    let mut world = world_pausing_at("jar-told-marked");
+    (world.knobs).push(("SPYC_PANIC_AT", "tui.jar-parts.err:1".into()));
+    let at = fifo(&world, "jar-told-marked");
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let (home, dir) = (world.home("ha", 1), world.project("alpha"));
+    let mut a = Spyc::start(&world, spyc, (&home, &dir), &[], None);
+    let held = hold(&at, "the failed start's mark says so");
+    started(&world, 1, &a);
+    saved_as(&world, "starting", &a);
+    let program = world.starts()[0].0;
+    crash(&mut a);
+    drop(held);
+    std::fs::remove_file(at).unwrap();
+    assert!(alive(program), "premise: nothing told it to end");
+    world.knobs = vec![("SPYC_DEBUG", "1".into())];
+    let jar = world.jars().remove(0);
+    ends_it_and_starts_one(&Left {
+        world,
+        program,
+        jar,
+        stands: None,
+        ran: 1,
+    });
 }

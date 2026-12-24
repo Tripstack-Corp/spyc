@@ -13,6 +13,9 @@ use super::*;
 mod mid_start;
 
 #[cfg(target_os = "linux")]
+#[path = "mark_kept.rs"]
+mod mark_kept;
+#[cfg(target_os = "linux")]
 #[path = "told_unheard.rs"]
 mod told_unheard;
 
