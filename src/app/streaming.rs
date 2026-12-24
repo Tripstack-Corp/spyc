@@ -431,6 +431,7 @@ impl App {
         let now = std::time::Instant::now();
         // What a jar refused of what its tab sent: said, never dropped (C4).
         let mut refused = Vec::new();
+        let (mark, mut shown) = (self.runtime.attach.mark, false);
         for (project, tabs) in self.runtime.every_tab_set_mut() {
             let active_idx = tabs.active_index();
             for (i, entry) in tabs.tabs_mut().iter_mut().enumerate() {
@@ -455,6 +456,7 @@ impl App {
                     entry.info.last_output_at = Some(now);
                     // What the program said about itself in that output (#927).
                     let events = entry.pane.take_program_events();
+                    shown |= mark.is_some_and(|mark| mark.printed_in(&events));
                     for event in &events {
                         entry.info.program.apply(event);
                     }
@@ -523,6 +525,7 @@ impl App {
                     self.view.activity.peaks_live.echo_us.max(us);
             }
         }
+        self.runtime.attach.shown |= shown;
         if let Some(note) = refused.pop() {
             self.state.flash_error(note);
             needs_draw = true;

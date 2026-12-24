@@ -128,6 +128,32 @@ fn a_key_typed_after_the_answer_before_the_replay_goes_as_the_flags_say() {
     jar.vanish();
 }
 
+/// #2535: what the ended connection never took was typed before what the pane
+/// held for its jar's answer, and reaches the program first.
+#[test]
+fn what_never_went_goes_ahead_of_what_the_pane_held() {
+    let program = std::process::id();
+    let (jar, mut lapsed, _never) = taken_back(program);
+    jar.vanish();
+    crate::patience::until(
+        "the pane to hear that its jar went",
+        Duration::from_millis(10),
+        || lapsed.host.own_link().is_none(),
+    );
+    lapsed.host.write_all(b"a").expect("queued");
+    lapsed.send_bytes(b"b").expect("held for the answer");
+    let (mut jar, mut next, answer) = taken_back(program);
+    next.carry_held_input(lapsed.take_undelivered_input());
+    answer.send(Some(program)).expect("the answer");
+    replay(&mut jar, &mut next);
+    let mut sent = next_input(&jar);
+    while sent.len() < 2 {
+        sent.extend(next_input(&jar));
+    }
+    assert_eq!(String::from_utf8_lossy(&sent), "ab");
+    jar.vanish();
+}
+
 /// #1750: the replay draws words before the program's push, so the pane looks
 /// with the flags off after the jar's answer, whether that came before the
 /// replay or in it. The owner the jar named still owns the flags the push then

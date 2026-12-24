@@ -24,6 +24,10 @@ impl App {
                 {
                     return Err(anyhow::anyhow!("pipe recipient changed; nothing was sent"));
                 }
+                // Said to have reached the program, so there must be one (#2498).
+                if on_ok.is_some() && program_ended(tabs.active()) {
+                    return Err(anyhow::anyhow!("the tab's program has ended"));
+                }
                 let result = input.send_to(tabs.active_mut());
                 if result.is_ok() {
                     let info = tabs.active_info_mut();
@@ -170,7 +174,7 @@ impl App {
 
     fn track_accepted_pane_input(&mut self, input: &PaneInput) {
         match input {
-            PaneInput::Paste { text, .. } => {
+            PaneInput::Paste { text } => {
                 self.state
                     .active_project_mut()
                     .pane
@@ -231,6 +235,12 @@ impl App {
             err_prefix: Some("pipe failed"),
         }]
     }
+}
+
+/// Whether `pane`'s program has exited, rather than its connection to it.
+fn program_ended(pane: &crate::pane::Pane) -> bool {
+    use crate::pane::pty_host::ProgramEnd;
+    (pane.exit_status()).is_some_and(|s| !matches!(ProgramEnd::of(s), ProgramEnd::Lost(_)))
 }
 
 /// The key event reports to set, given whether the terminal speaks the kitty

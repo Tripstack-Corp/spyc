@@ -141,6 +141,47 @@ fn a_save_that_keeps_failing_is_tried_ever_more_rarely_to_once_a_minute() {
     });
 }
 
+/// #2100: a try that is under way when the loop comes round, as each key brings
+/// it, has the failure before it still in mind: when it fails too, a full disk
+/// is neither said again nor met sooner.
+#[test]
+fn a_retry_that_fails_as_keys_are_typed_is_no_first_failure() {
+    with_a_tab(|app, ctx| {
+        block_saves();
+        app.settle_autosave(ctx.last_refresh, ctx);
+        wake(app, ctx);
+        assert!(app.flash_text().is_some(), "premise: the failure is said");
+        app.state.flash = None;
+        let retry = ctx.scheduler.next().expect("a try again");
+        app.settle_autosave(retry, ctx);
+        assert_eq!(app.runtime.autosaves.awaited(), 1, "premise: under way");
+        app.settle_autosave(retry, ctx);
+        app.finish_autosave();
+        app.settle_autosave(retry, ctx);
+        assert_eq!(app.flash_text(), None, "the same failure was said again");
+        let next = ctx.scheduler.next().expect("a try after that");
+        assert_eq!((next - retry).as_secs(), 4, "the wait began anew");
+    });
+}
+
+/// #2100: a save made in place, as a handover that stays makes one, that fails
+/// is tried again after its wait, not when the change before it was due: that
+/// one is what failed.
+#[test]
+fn a_save_in_place_that_fails_waits_to_be_tried_again() {
+    with_a_tab(|app, ctx| {
+        let changed = ctx.last_refresh;
+        app.settle_autosave(changed, ctx);
+        assert!(ctx.scheduler.next().is_some(), "premise: a save is due");
+        block_saves();
+        assert!(!app.autosave_now(), "premise: the save in place fails");
+        let failed = changed + Duration::from_secs(1);
+        app.settle_autosave(failed, ctx);
+        let next = ctx.scheduler.next().expect("nothing tries the save again");
+        assert_eq!((next - failed).as_secs(), 2, "the wait before the next try");
+    });
+}
+
 /// #2100: a change is saved within the debounce, as with no failure behind
 /// it, however long the wait for the next try had grown.
 #[test]

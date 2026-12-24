@@ -93,6 +93,9 @@ impl App {
         // Try the pure-domain handler first, normalized to the unified
         // `Update` (MVU Stage 3C). `Handled`/`Post` collapse into
         // `Handled(effects)` (the run loop executes whatever's there).
+        if let ("limit", token) = command_table::split_name_args(input.trim()) {
+            self.refresh_harpoon_for_limit(token);
+        }
         match Update::from(self.state.dispatch_command(input)) {
             Update::Handled(effects) => return effects,
             Update::OpenPager(req) => {
@@ -210,6 +213,10 @@ pub(super) fn cmd_why_git(app: &mut App, _args: &str) -> Vec<Effect> {
     Vec::new()
 }
 
+/// What `:why-git` says of a file with no marker because git ignores it.
+const IGNORED_SHOW_NOTHING: &str =
+    "An ignored file shows no marker: `git check-ignore -v FILE` names the rule that ignores it.";
+
 /// Build the `:why-git` report (see [`cmd_why_git`]). Reads per-column git
 /// state plus a couple of `stat`s on each column's live gitdir to compare
 /// against its poll cache — the `→ next poll` verdict mirrors
@@ -225,6 +232,8 @@ fn why_git_lines(app: &App) -> Vec<String> {
         ),
         String::new(),
     ];
+    out.push(IGNORED_SHOW_NOTHING.to_string());
+    out.push(String::new());
     for side in app.state.active_sides() {
         let c = app.state.col(side);
         let gc = &c.git_cache;
@@ -287,6 +296,12 @@ fn why_git_lines(app: &App) -> Vec<String> {
                     .and_then(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok())
             ),
         ));
+        // As the git worker's last walk found them: a look here could wait on
+        // a lost mount.
+        for (file, time) in gc.excludes.files() {
+            let time = epoch_secs(*time);
+            out.push(format!("    excludes:   {} mtime={time}", file.display()));
+        }
         // Mirrors `refresh_git_state_for`: skip the walk iff a full cached key
         // equals the (both-present) on-disk key and no rewalk is forced.
         let short_circuits = matches!(cache_key, Some((ci, ch)) if live_idx == Some(ci) && live_head == Some(ch))

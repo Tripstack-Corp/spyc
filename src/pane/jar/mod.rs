@@ -24,6 +24,7 @@
 //! - `take`: a running jar taken back, and a program ended in its jar before
 //!   its tab starts again.
 //! - `welcome`: why a new jar's start failed before it welcomed spyc.
+//! - `whose`: whose a jar is, as it tells an agent's MCP proxy.
 //!
 //! With jars on, a tab's program runs in a jar or not at all: a jar that
 //! can't be started, ends before it answers (one that doesn't speak this
@@ -77,6 +78,7 @@ mod tokens;
 mod upgrade_answer;
 mod watch;
 mod welcome;
+mod whose;
 
 #[cfg(test)]
 mod build_info_tests;
@@ -94,6 +96,8 @@ pub mod fake;
 mod fake_tests;
 #[cfg(test)]
 mod guard_tests;
+#[cfg(test)]
+mod half_frame_tests;
 #[cfg(test)]
 mod input_tests;
 #[cfg(test)]
@@ -164,8 +168,8 @@ pub use snapshots::{SnapshotSink, Snapshotter};
 pub use spec::{Spec, caught_starting, jar_of, spec_for};
 pub use take::{
     ASK_AGAIN_EVERY, ASK_AGAIN_FOR, HANDED_INSTANCE, NoJarToTake, NoToken, OtherSpyc, Owned,
-    OwnedElsewhere, held_says, instance_to_hand, may_answer_later, owned, owned_elsewhere_now,
-    shown_ended, take_back_found_ended, took_over_from,
+    OwnedElsewhere, a_giver_runs, held_says, instance_to_hand, may_answer_later, owned,
+    owned_elsewhere_now, shown_ended, take_back_found_ended, took_over_from,
 };
 #[cfg(test)]
 pub use take::{in_own_jar, own_spyc};
@@ -177,6 +181,7 @@ pub use upgrade_answer::UpgradeAnswer;
 pub use watch::Watch;
 pub use welcome::Unwelcomed;
 use welcome::{closed_after_hello, jar_ended, unwelcomed_after};
+pub use whose::whose;
 
 use link::{JarChild, JarMaster, JarReader, JarReplies, Link, ReplayGate};
 use place::{SocketState, socket_state};
@@ -417,10 +422,7 @@ pub fn owner_mcp(socket: &Path) -> Option<std::path::PathBuf> {
 /// [`owner_mcp`], or why the jar didn't answer, in which a proxy reads the
 /// client rule's verdict.
 pub fn owner_mcp_answered(socket: &Path) -> anyhow::Result<Option<std::path::PathBuf>> {
-    Ok(place::describe(socket)?
-        .into_iter()
-        .find(|(k, v)| k == OWNER_MCP && !v.is_empty())
-        .map(|(_, v)| std::path::PathBuf::from(v)))
+    Ok(whose(socket)?.owner)
 }
 
 /// How long spyc waits for a jar's answer to an upgrade: past the longest
@@ -568,13 +570,16 @@ impl Signals {
         self.0.severed.load(std::sync::atomic::Ordering::Acquire)
     }
 
-    /// Tell the jar what it holds (R18): each key whose value it hasn't
-    /// been sent yet. The jar keeps them when its owner goes. A value refused
-    /// is refused for good, over the frame limit or on a connection that has
-    /// ended, so it isn't sent again: the loop tells each jar on every pass,
-    /// and each one an ended connection refuses is counted among what the
-    /// jar never took (#2206).
+    /// Tell the jar what it holds (R18): each key whose value it hasn't been
+    /// sent yet. The jar keeps them when its owner goes, and needs none once
+    /// its program has ended (#2498). A value refused is refused for good, over
+    /// the frame limit or on a connection that has ended, so it isn't sent
+    /// again: the loop tells each jar on every pass, and each one an ended
+    /// connection refuses is counted among what the jar never took (#2206).
     pub fn tell(&self, info: &[(&str, &str)]) {
+        if self.0.program_ended() {
+            return;
+        }
         let mut told = self
             .0
             .told
@@ -597,7 +602,7 @@ impl Signals {
 
 /// How often a restart looks for its tab's last jar to have ended.
 const ENDING_POLL: Duration = Duration::from_millis(20);
-/// How often a tab's start looks for its jar's socket, within its hold.
+/// How often a tab's start looks for its jar's socket, while the jar runs.
 const ANSWER_TRY: Duration = Duration::from_millis(50);
 /// How long a tab's start waits for its program before its screen says it
 /// hasn't started yet; it waits on (#1473). A bound on when it is said,
@@ -650,15 +655,6 @@ const _: () = {
     assert!(PING_EVERY.as_millis() < spyc_jar::limits::OWNER_DEADLINE.as_millis());
 };
 
-/// Why a take-back found no jar where `spec` names one: [`NoJarToTake`], read
-/// on the start's worker from what its record names.
-fn no_jar_to_take(spec: &Spec) -> anyhow::Error {
-    match spec.adopt.as_deref() {
-        Some(socket) => NoJarToTake::found(socket, spec.adopt_process).into(),
-        None => anyhow::anyhow!("a take-back named no jar to take"),
-    }
-}
-
 /// What a jar's start writes on its standard input: `start`, then what the
 /// jar holds, `told`, so the jar knows it before its program runs (#2230); an
 /// older jar reads past it. Without `told` where it would pass the jar's
@@ -696,6 +692,7 @@ pub fn spawn(
         ControlFlow::Break(jarred) => return Ok(*jarred),
         ControlFlow::Continue(earlier) => earlier,
     };
+    let _asking = spec.watch.as_ref().map(Watch::reads_while_wanted);
     let socket = place.bindable_socket(&spec.name)?;
     // SPYC-TRAP(jar-refused-start-writes-no-token): what `start_program` would
     // refuse is refused here, before the last jar's token is touched.
@@ -710,7 +707,7 @@ pub fn spawn(
     }
     let token = start_token::StartToken::save_new(place, &socket, starting)?;
     // SPYC-TRAP(jar-start-marked-first): marked before the jar runs, kept until a save lists it.
-    let mut marked = start_mark::mark_start(place, &socket, &spec.name, forget.replaced());
+    let mut marked = start_mark::mark_start(place, &socket, &spec.name, forget.replaced())?;
     // SPYC-TRAP(jar-token-stdin): the token goes on the jar's standard input,
     // never in its arguments or environment; as a file, never a pipe
     // (`crate::child_io`).
@@ -769,6 +766,7 @@ pub fn spawn(
             // Gone before `token` is given back.
             let _ = jar.kill();
             let _ = jar.wait();
+            marked.jar_ended(forget);
             return Err(e);
         }
     };
@@ -786,9 +784,9 @@ pub fn spawn(
         offsets: offsets::Offsets::new(base),
         gate: ReplayGate::open(),
     };
-    let jarred = connect(client, from, &socket, (rows, cols), place.repaint_hold)?;
-    marked.runs(jarred.program);
-    marked.keep();
+    let left = (process, process_of(child_pid));
+    let connects = || connect(client, from, &socket, (rows, cols), place.repaint_hold);
+    let jarred = marked.connects((place, &socket), left, forget, connects)?;
     Ok(jarred.or_process(process))
 }
 
@@ -799,6 +797,7 @@ fn take_back_or_look(
     size: (u16, u16),
     earlier: crate::pane::earlier::Earlier,
 ) -> anyhow::Result<ControlFlow<Box<Jarred>, crate::pane::earlier::Earlier>> {
+    let _asking = spec.watch.as_ref().map(Watch::reads_while_wanted);
     let mut earlier = earlier;
     if let Some(at) = held(spec.adopt.as_deref(), spec.adopt_process) {
         match take::back(spec, at, size)? {
@@ -810,7 +809,7 @@ fn take_back_or_look(
         }
     }
     if spec.retake || spec.only_back {
-        return Err(no_jar_to_take(spec));
+        return Err(spec::no_jar_to_take(spec));
     }
     find_ended(spec, earlier)?;
     Ok(ControlFlow::Continue(earlier))
@@ -890,14 +889,16 @@ fn answer(
 ) -> anyhow::Result<(Client, Msg)> {
     let started = Instant::now();
     let mut told = false;
-    let mut tell = || {
+    let mut tell = |listens: bool| {
         if !told && started.elapsed() >= START_NOTICE {
             told = true;
             if let Some(w) = watch {
-                w.say(&spyc_jar::pty::start_notice(
-                    START_NOTICE.as_secs(),
-                    "spyc-jar pty-child",
-                ));
+                let secs = START_NOTICE.as_secs();
+                w.say(&if listens {
+                    spyc_jar::pty::start_notice(secs, "spyc-jar pty-child")
+                } else {
+                    spyc_jar::pty::jar_notice(secs)
+                });
             }
         }
     };
@@ -913,11 +914,11 @@ fn answer(
         if let Some(status) = jar.try_wait().context("wait for spyc-jar")? {
             return Err(jar_ended(status));
         }
-        tell();
+        tell(false);
         std::thread::sleep(ANSWER_TRY);
     }
     let got = place::connect_owner_asking(place, socket, token, || {
-        tell();
+        tell(true);
         // A tab closed meanwhile wants it no longer.
         matches!(jar.try_wait(), Ok(None)) && watch.is_none_or(Watch::wanted)
     });
@@ -943,6 +944,9 @@ fn connect(
     (rows, cols): (u16, u16),
     repaint_hold: Duration,
 ) -> anyhow::Result<Jarred> {
+    if spyc_jar::panic_at::fails_at(spyc_jar::panic_at::Point::TuiConnectErr) {
+        anyhow::bail!("a failure at tui.connect.err, as asked");
+    }
     // Read before the replay starts: a repaint's sizes go out as it arrives,
     // and a pane that lands late leaves the jar to read them together.
     let program = process_of(from.pid);

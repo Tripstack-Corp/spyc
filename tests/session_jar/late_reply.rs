@@ -88,7 +88,7 @@ impl Slow {
 }
 
 /// Every key spyc's trace, under its state, has taken in.
-fn traced_keys(dirs: &Dirs) -> Vec<String> {
+pub fn traced_keys(dirs: &Dirs) -> Vec<String> {
     let mut look = vec![dirs.state.clone()];
     let mut keys = Vec::new();
     while let Some(dir) = look.pop() {

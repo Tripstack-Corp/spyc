@@ -196,11 +196,10 @@ fn words_once_owned(world: &World, jars: &[PathBuf], owner: i32) -> Vec<String> 
     words.into_inner()
 }
 
-/// A spyc started from an install of its own with its tabs, moved into its
-/// session's own jar by `^d`: the spyc installed, the session's socket and
-/// the tabs' jars.
-fn moved_into_its_jar(world: &World) -> (PathBuf, PathBuf, Vec<PathBuf>) {
-    let bin = world.root.join("bin");
+/// This build's spyc and spyc-jar copied to `dir` under the test's root: the
+/// spyc there.
+fn copied_to(world: &World, dir: &str) -> PathBuf {
+    let bin = world.root.join(dir);
     std::fs::create_dir(&bin).unwrap();
     let installed = bin.join("spyc");
     copy_program(env!("CARGO_BIN_EXE_spyc"), &installed).unwrap();
@@ -208,7 +207,23 @@ fn moved_into_its_jar(world: &World) -> (PathBuf, PathBuf, Vec<PathBuf>) {
     let _ = std::process::Command::new(&installed)
         .arg("--version")
         .fork_output();
-    let (mut a, jars) = plain(world, &installed, ("ha", "alpha"), Runs::Tabs, None);
+    installed
+}
+
+/// A spyc started from an install of its own with its tabs, moved into its
+/// session's own jar by `^d`: the spyc installed, the session's socket and
+/// the tabs' jars.
+pub fn moved_into_its_jar(world: &World) -> (PathBuf, PathBuf, Vec<PathBuf>) {
+    let installed = copied_to(world, "bin");
+    let (socket, jars) = moved_from(world, &installed);
+    (installed, socket, jars)
+}
+
+/// The spyc at `installed` started with its tabs and moved into its session's
+/// own jar by `^d`, the tabs taken back there: the session's socket and the
+/// tabs' jars.
+fn moved_from(world: &World, installed: &Path) -> (PathBuf, Vec<PathBuf>) {
+    let (mut a, jars) = plain(world, installed, ("ha", "alpha"), Runs::Tabs, None);
     let before = running(world, &[(a.pid(), jars)]);
     a.type_keys(b"\x04");
     assert!(a.exit().success(), "the ^d failed: {}", a.tail());
@@ -217,8 +232,24 @@ fn moved_into_its_jar(world: &World) -> (PathBuf, PathBuf, Vec<PathBuf>) {
         || world.sessions().len() == 1,
         String::new,
     );
-    let jars = before.jars.keys().cloned().collect();
-    (installed, world.sessions().remove(0), jars)
+    let jars: Vec<PathBuf> = before.jars.keys().cloned().collect();
+    let socket = world.sessions().remove(0);
+    // spyc notes the binary it runs from in `App::new` and takes its tabs
+    // back after: an install made before the note would be what it notes.
+    wait_owned(world, &jars, answered_pid(&socket, "program_pid"));
+    (socket, jars)
+}
+
+/// How many spycs have started as pid `own`, in whichever session's log: a
+/// second is an upgrade's image.
+pub fn images(world: &World, own: i32) -> usize {
+    let started = format!("started, pid {own}");
+    (std::fs::read_dir(world.state().join("spyc/events")).into_iter())
+        .flatten()
+        .flatten()
+        .filter_map(|log| std::fs::read_to_string(log.path()).ok())
+        .map(|log| log.matches(started.as_str()).count())
+        .sum()
 }
 
 /// A newer install: another file at the path spyc runs from.
@@ -232,21 +263,73 @@ pub fn newer_install(installed: &Path) {
 /// note that it started again, in whichever session's log: one that gave its
 /// jar up runs as another session. Whether that jar's socket and lock file
 /// were there as it had.
-fn upgraded_there(world: &World, socket: &Path, own: i32, terminal: &Terminal) -> bool {
-    let logs = world.state().join("spyc/events");
-    let started = format!("started, pid {own}");
+pub fn upgraded_there(world: &World, socket: &Path, own: i32, terminal: &Terminal) -> bool {
     eventually(
         "the upgraded spyc starts",
-        || {
-            let noted = std::fs::read_dir(&logs)
-                .unwrap()
-                .filter_map(|log| std::fs::read_to_string(log.ok()?.path()).ok())
-                .map(|text| text.matches(started.as_str()).count());
-            noted.sum::<usize>() >= 2
-        },
+        || images(world, own) >= 2,
         || terminal.text(),
     );
     socket.exists() && spyc_jar::lock::path(socket).exists()
+}
+
+/// #2615: a spyc installed while the session's spyc starts, before it has
+/// read anything of its own, is one `:upgrade` goes to, and the spyc it goes
+/// to is offered no other: it runs the one installed.
+#[test]
+fn an_install_as_the_sessions_spyc_starts_is_found_once() {
+    let _turn = Turn::take();
+    let (world, starting) = World::pausing_spyc_later("app.new");
+    let bin = world.root.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let installed = bin.join("spyc");
+    copy_program(env!("CARGO_BIN_EXE_spyc"), &installed).unwrap();
+    copy_program(env!("CARGO_BIN_EXE_spyc-jar"), bin.join("spyc-jar")).unwrap();
+    let (mut a, jars) = plain(&world, &installed, ("ha", "alpha"), Runs::Tabs, None);
+    let before = running(&world, &[(a.pid(), jars)]);
+    make_fifo(&starting);
+    a.type_keys(b"\x04");
+    let held = detach_window::hold(&starting, "the session's spyc starts");
+    let new = bin.join("spyc.new");
+    copy_program(env!("CARGO_BIN_EXE_spyc"), &new).unwrap();
+    std::fs::rename(&new, &installed).unwrap();
+    // The upgrade's image comes by there too.
+    std::fs::remove_file(&starting).unwrap();
+    drop(held);
+    assert!(a.exit().success(), "the ^d failed: {}", a.tail());
+    let socket = world.sessions().remove(0);
+    let own = answered_pid(&socket, "program_pid");
+    let jars: Vec<PathBuf> = before.jars.keys().cloned().collect();
+    wait_owned(&world, &jars, own);
+    let starts = world.starts();
+
+    let terminal = Terminal::attach(&world, &socket);
+    eventually(
+        "spyc draws on the attached terminal",
+        || terminal.text().contains("alpha-files.txt"),
+        || terminal.text(),
+    );
+    let none = "no newer spyc is installed";
+    terminal.type_keys(b":upgrade\r");
+    eventually(
+        "an answer to :upgrade",
+        || images(&world, own) > 1 || terminal.text().contains(none),
+        || terminal.text(),
+    );
+    assert_eq!(
+        images(&world, own),
+        2,
+        "the spyc installed as this one started wasn't found: {}",
+        terminal.text()
+    );
+    wait_owned(&world, &jars, own);
+    terminal.type_keys(b":upgrade\r");
+    eventually(
+        "an answer to the second :upgrade",
+        || images(&world, own) > 2 || terminal.text().contains(none),
+        || terminal.text(),
+    );
+    assert_eq!(images(&world, own), 2, "the same spyc was offered again");
+    assert_eq!(world.starts(), starts, "a tab's program started again");
 }
 
 /// Owner ruling 77 (B6): a spyc names itself to its jars as
@@ -341,4 +424,129 @@ fn an_upgrade_whose_jars_files_are_gone_waits_for_its_jar() {
     drop(terminal);
     wait_owned(&world, &jars, own);
     assert_eq!(world.starts(), starts, "a tab's program started again");
+}
+
+/// #2502: `:upgrade` in place leaves the full screen and says what spyc goes
+/// to, there while the new spyc starts, which can take seconds on a first run.
+#[test]
+fn an_upgrade_in_place_says_so_until_the_new_spyc_draws() {
+    let _turn = Turn::take();
+    let (world, go) = World::pausing_spyc_at("upgrade.exec");
+    let (installed, socket, jars) = moved_into_its_jar(&world);
+    let own = answered_pid(&socket, "program_pid");
+    wait_owned(&world, &jars, own);
+    newer_install(&installed);
+    let terminal = Terminal::attach(&world, &socket);
+    eventually(
+        "spyc draws on the attached terminal",
+        || terminal.text().contains("alpha-files.txt"),
+        || terminal.text(),
+    );
+    terminal.type_keys(b":upgrade\r");
+    let gate = detach_window::hold(&go, "the upgrade stands before its new spyc runs");
+    let on_its_own_screen = || {
+        let text = terminal.text();
+        let left = text.rfind("\x1b[?1049l").map(|at| text[at..].to_string());
+        left.unwrap_or_default()
+    };
+    eventually(
+        "the full screen left",
+        || !on_its_own_screen().is_empty(),
+        || terminal.text(),
+    );
+    // What spyc wrote before it stood there may still be on its way here.
+    let mut looks = 0;
+    let said = format!("[upgrading to the spyc at {}", installed.display());
+    while !on_its_own_screen().contains(&said) {
+        looks += 1;
+        assert!(
+            looks < 100,
+            "nothing says the upgrade goes on: {:?}",
+            on_its_own_screen()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    drop(gate);
+    upgraded_there(&world, &socket, own, &terminal);
+    eventually(
+        "the new spyc draws",
+        || {
+            let text = terminal.text();
+            (text.rfind(ALT_SCREEN)).is_some_and(|at| text[at..].contains("alpha-files.txt"))
+        },
+        || terminal.text(),
+    );
+}
+/// `:upgrade` typed in the session at `socket` finds the spyc installed since
+/// its spyc started and moves to it, its tabs running on.
+fn upgrades(world: &World, socket: &Path, jars: &[PathBuf]) {
+    let own = answered_pid(socket, "program_pid");
+    wait_owned(world, jars, own);
+    let starts = world.starts();
+    let terminal = Terminal::attach(world, socket);
+    eventually(
+        "spyc draws on the attached terminal",
+        || terminal.text().contains("alpha-files.txt"),
+        || terminal.text(),
+    );
+    terminal.type_keys(b":upgrade\r");
+    let refused = std::cell::Cell::new(false);
+    let logs = world.state().join("spyc/events");
+    let started = format!("started, pid {own}");
+    eventually(
+        "the session's spyc upgrades, or says it can't",
+        || {
+            let noted: String = std::fs::read_dir(&logs)
+                .unwrap()
+                .filter_map(|log| std::fs::read_to_string(log.ok()?.path()).ok())
+                .collect();
+            refused.set(noted.contains("no newer spyc is installed"));
+            refused.get() || noted.matches(started.as_str()).count() >= 2
+        },
+        || terminal.text(),
+    );
+    assert!(
+        !refused.get(),
+        ":upgrade found no newer spyc: {}",
+        terminal.text()
+    );
+    drop(terminal);
+    wait_owned(world, jars, own);
+    assert_eq!(world.starts(), starts, "a tab's program started again");
+}
+
+/// #2365: spyc started through a link into a versioned folder, as Homebrew
+/// installs it. The next version gets a folder of its own and the link moves
+/// to it, the old folder left as it was.
+#[test]
+fn an_upgrade_follows_the_link_spyc_was_started_by() {
+    let _turn = Turn::take();
+    let world = World::new();
+    copied_to(&world, "2.4.0");
+    copied_to(&world, "3.0.0");
+    let bin = world.root.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let point_at = |version: &str| {
+        for name in ["spyc", "spyc-jar"] {
+            let new = bin.join(format!("{name}.new"));
+            std::os::unix::fs::symlink(format!("../{version}/{name}"), &new).unwrap();
+            std::fs::rename(&new, bin.join(name)).unwrap();
+        }
+    };
+    point_at("2.4.0");
+    let (socket, jars) = moved_from(&world, &bin.join("spyc"));
+    point_at("3.0.0");
+    upgrades(&world, &socket, &jars);
+}
+
+/// #2365: an install that moves the running spyc aside before it writes the
+/// new one at the path.
+#[test]
+fn an_upgrade_finds_a_spyc_installed_with_the_old_one_moved_aside() {
+    let _turn = Turn::take();
+    let world = World::new();
+    let (installed, socket, jars) = moved_into_its_jar(&world);
+    std::fs::rename(&installed, installed.with_file_name("spyc.old")).unwrap();
+    copy_program(env!("CARGO_BIN_EXE_spyc"), &installed).unwrap();
+    upgrades(&world, &socket, &jars);
 }

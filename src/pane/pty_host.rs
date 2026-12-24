@@ -287,7 +287,7 @@ impl PtyHost {
         // or not at all; only an overlay, or a tab or capture with jars off, runs
         // on a PTY of spyc's.
         // #2050: from the moment it has started a jar, a start that fails or
-        // panics drops `unfinished`, which ends and forgets that jar.
+        // panics drops `unfinished`, which tells that jar to end.
         let mut unfinished = super::jar::start_mark::Unfinished::NONE;
         let (jar, spawned) = match &spec.jar {
             Some(jar) => {
@@ -305,6 +305,8 @@ impl PtyHost {
                     j.socket.as_deref(),
                     j.signals.clone(),
                     j.adoption.is_some(),
+                    j.left_to_end(),
+                    &spec.forget,
                 );
                 jar_parts(j)?
             }
@@ -521,7 +523,12 @@ impl PtyHost {
             match event {
                 // The bell of a pane this host was.
                 PtyEvent::Bytes(bytes) if bytes.is_empty() => {}
-                PtyEvent::Bytes(bytes) => on_bytes(&bytes),
+                PtyEvent::Bytes(bytes) => {
+                    if let Some(jar) = &self.snapshots {
+                        jar.count_read(bytes.len());
+                    }
+                    on_bytes(&bytes);
+                }
                 PtyEvent::Closed => {
                     if !self.closed {
                         newly_closed = true;

@@ -14,7 +14,7 @@ mod checks {
 
     /// Where the waits on a jar are: directories are read whole, test files
     /// and the test jar (`fake.rs`, `test_dir.rs`) left out.
-    const SOURCES: [&str; 14] = [
+    const SOURCES: [&str; 15] = [
         "src/pane/jar",
         "src/app/pane_starts.rs",
         "src/app/pane_starts/in_flight.rs",
@@ -29,6 +29,7 @@ mod checks {
         "src/app/jarred_tasks.rs",
         "src/app/pager_handler/pager_action.rs",
         "crates/spyc-jar/src/client.rs",
+        "crates/spyc-jar/src/client/rest.rs",
     ];
 
     /// Waits asserted to outlast a parked jar, in `src/pane/jar/mod.rs`.
@@ -44,7 +45,7 @@ mod checks {
     ];
 
     /// The rest, by file and name, with what running out costs.
-    const SHORTER: [(&str, &str, &str); 48] = [
+    const SHORTER: [(&str, &str, &str); 51] = [
         (
             "src/pane/jar/attach.rs",
             "TERM_GRACE",
@@ -53,7 +54,7 @@ mod checks {
         (
             "src/pane/jar/attach.rs",
             "UPGRADE_WAIT",
-            "a session's spyc restarting, not a jar: running out attaches anyway",
+            "a session's spyc restarting, not a jar: running out says why and attaches nothing",
         ),
         (
             "src/pane/jar/attach.rs",
@@ -94,6 +95,11 @@ mod checks {
             "src/pane/jar/link/input.rs",
             "INBOX_POLL",
             "how often input the jar refused, its inbox full, looks for room there again, not a wait: the jar's answer decides, and the wait ends when the connection does",
+        ),
+        (
+            "src/pane/jar/link/input.rs",
+            "WRITE_OVER",
+            "how long a tab's own writer has to fail its last write once the connection has ended, not a wait on the jar: running out holds the input back, and the tab says so",
         ),
         (
             "src/pane/jar/quit_ended.rs",
@@ -194,7 +200,12 @@ mod checks {
         (
             "src/pane/jar/shutdown.rs",
             "COLLECT_WAIT",
-            "how long `spyc shutdown` gives an ended session's jar to hand its exit over and end: running out says the jar still holds the name, as its lock does",
+            "how long `spyc shutdown` gives an ended session's jar to hand its exit over and end: running out says the jar still holds the name, as its lock does; and a tab's jar to say whether its program runs: running out says that it may",
+        ),
+        (
+            "src/pane/jar/shutdown.rs",
+            "ENDED_LOOK",
+            "whether a jar holds only its spyc's exit, looked at before a restore takes its name, and whether the terminal attached to it takes that exit: running out leaves the jar its name, and the restore takes another",
         ),
         (
             "src/pane/jar/snapshots.rs",
@@ -285,6 +296,11 @@ mod checks {
             "crates/spyc-jar/src/client.rs",
             "CONNECT_RETRY",
             "how often a client tries again to reach a jar, not a wait",
+        ),
+        (
+            "crates/spyc-jar/src/client/rest.rs",
+            "ASK_EVERY",
+            "how often a read of a message's rest asks whether its tab is still wanted, not a wait",
         ),
     ];
 

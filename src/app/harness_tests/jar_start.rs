@@ -268,11 +268,10 @@ fn keys_typed_into_a_starting_tab_are_dropped() {
 
 /// Test 6 of the timer brief: a jar that ends without answering fails its
 /// tab, says why, and ran nothing (one that runs on is waited for, never
-/// failed on time: #1473). Nothing names what that start may have started
-/// (option 1, #1792), so `^a R` refuses, even with a jar that answers, and
-/// starts nothing.
+/// failed on time: #1473). No owner asked that jar for its program, so
+/// `^a R`, with a jar that answers, starts the tab (#2532).
 #[test]
-fn a_tab_whose_jar_ends_unanswered_fails_having_run_nothing_and_a_restart_refuses() {
+fn a_tab_whose_jar_ends_unanswered_fails_having_run_nothing_and_a_restart_starts_it() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         // Silent until the test makes `answers`. A mark the first start wrote
@@ -315,11 +314,8 @@ fn a_tab_whose_jar_ends_unanswered_fails_having_run_nothing_and_a_restart_refuse
             app.drain_pane_output();
             ran.exists() || screen(&mut app).contains("restart: nothing was started")
         });
-        assert!(
-            !ran.exists(),
-            "a restart started a program nothing named: {}",
-            screen(&mut app)
-        );
+        assert!(ran.exists(), "nothing had run: {}", screen(&mut app));
+        end(&mut app);
     });
 }
 
@@ -453,7 +449,7 @@ pub(super) fn live_tab(app: &mut App, dir: &Path) -> i32 {
 
 /// End the tab's connection as its jar does a lapsed lease, and wait until
 /// spyc sees it.
-fn lapse(app: &mut App) {
+pub(super) fn lapse(app: &mut App) {
     tabs(app).active().host.sever_jar();
     eventually("the tab's lease lapsed", || {
         app.drain_pane_output();
@@ -588,6 +584,31 @@ fn a_tab_whose_jar_is_gone_when_taken_back_ends_jar_lost() {
                 .count(),
             1,
             "the program wasn't started afresh"
+        );
+    });
+}
+
+/// #2434: a detach refused for a tab still starting says to try again, not
+/// which key to press: `:upgrade` in a plain spyc is refused by it too.
+#[test]
+fn a_refused_detach_names_no_key_the_user_may_not_have_pressed() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(
+            dir.path(),
+            gated_jar(dir.path()),
+            crate::pane::jar::place::HOLD,
+        );
+        assert!(app.open_pane_tab_in("cat", dir.path()));
+        assert!(tabs(&mut app).active().starting(), "the tab is starting");
+        let _ = app.dispatch_command("detach");
+        let flash = app.flash_text().unwrap_or_default().to_owned();
+        std::fs::write(dir.path().join("go"), "").unwrap();
+        land(&mut app);
+        end(&mut app);
+        assert!(
+            flash.ends_with("jar is still starting; try again in a moment"),
+            "{flash:?}"
         );
     });
 }
@@ -1043,6 +1064,54 @@ fn review_c_a_restored_tab_whose_jar_runs_is_not_started_again_with_jars_off() {
     });
 }
 
+/// #2537: a tab whose jar is slow to be ready (held before it listens, as one
+/// waiting for its lock is) says that it waits for its jar. The helper that
+/// starts the program isn't blamed: nothing has asked it to run yet.
+#[test]
+fn a_tab_whose_jar_is_slow_to_be_ready_says_it_waits_for_the_jar() {
+    let dir = short_dir();
+    let fifo = dir.path().join("lock-taken");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .fork_status()
+            .unwrap()
+            .success()
+    );
+    let held = script(
+        dir.path(),
+        "held-jar",
+        &format!(
+            "SPYC_JAR_PAUSE=lock-taken SPYC_JAR_PAUSE_DIR='{}' exec '{}' \"$@\"\n",
+            dir.path().display(),
+            built_jar().display()
+        ),
+    );
+    let mut app = jar_app(dir.path(), held, crate::pane::jar::place::HOLD);
+    let pid = dir.path().join("pid");
+    assert!(app.open_pane_tab_in(&noting_pid(&pid), dir.path()));
+    // No writer opens it until the jar reads it.
+    let mut holding = None;
+    eventually("the jar to stop before it listens", || {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        holding = std::fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&fifo)
+            .ok();
+        holding.is_some()
+    });
+    shows(&mut app, "hasn't started");
+    let shown = screen(&mut app).replace('\n', "");
+    assert!(
+        shown.contains("its jar isn't ready") && !shown.contains("pty-child"),
+        "the notice blames what hasn't been asked to run: {shown}"
+    );
+    drop(holding);
+    land(&mut app);
+    assert_started_once(&mut app, dir.path(), &pid);
+}
+
 /// #1473: a tab whose program is slow to start (its jar held at the
 /// program's spawn, a debug build's pause point) says so on its screen once
 /// it has waited a while, and keeps waiting: once the program starts, the
@@ -1079,6 +1148,11 @@ fn a_tab_whose_program_is_slow_to_start_says_so_and_keeps_waiting() {
         .recv_timeout(crate::patience::HANG_GUARD)
         .expect("hang guard, not a verdict: the jar never stopped at its program's spawn");
     shows(&mut app, "hasn't started");
+    let shown = screen(&mut app).replace('\n', "");
+    assert!(
+        shown.contains("pty-child") && !shown.contains("its jar isn't ready"),
+        "the notice blames the jar, which is ready, not the helper it waits for: {shown}"
+    );
     assert!(tabs(&mut app).active().starting(), "the tab still waits");
     drop(holding);
     land(&mut app);

@@ -172,14 +172,14 @@ struct Cli {
     #[arg(long)]
     verbose: bool,
 
-    /// The spyc this one took its session from, by `^d`: its jars are waited
-    /// for as it lets them go (`pane::jar::take`). Given by the handover; not
-    /// for direct use.
+    /// The spyc this one took its session from, by `^d` or `:detach`: its
+    /// jars are waited for as it lets them go (`pane::jar::take`). Given by
+    /// the handover; not for direct use.
     #[arg(long, hide = true, value_name = "PID")]
     handed_over_by: Option<u32>,
 
-    /// The id of the save that `^d` made, which this spyc restores. Given by
-    /// the handover; not for direct use.
+    /// The id of the save that handover made, which this spyc restores. Given
+    /// by the handover; not for direct use.
     #[arg(long, hide = true, value_name = "ID")]
     handed_over_session: Option<u64>,
 
@@ -504,6 +504,9 @@ pub fn run() -> Result<()> {
     // `exec`s itself without it (`spyc_jar::knobs`).
     let args = spyc_jar::knobs::take(std::env::args_os().collect())
         .map_err(|e| anyhow::anyhow!("restart without the debug knobs: {e}"))?;
+    // Read before anything changes directory, as the path may be relative, or
+    // is installed over it.
+    let _ = app::detach::BinaryStamp::running();
     install_panic_hook();
 
     let cli = Cli::parse_from(args);
@@ -613,11 +616,12 @@ pub fn run() -> Result<()> {
     // font cell size) for inline diagram rendering, and for `--color auto` with
     // no `$COLORTERM` whether it draws 24-bit colour (#2185), here, before the input
     // reader spawns, because the probe reads the terminal's replies from stdin
-    // (the #444 no-live-cursor-read rule), and before `App::new`: the probe
-    // drops what comes before its replies, and keys typed while the app is
-    // built (a slow `-r` restore) are the input reader's. `terminal::reattach`
-    // probes again on each attach, the reader parked. Best-effort.
-    let (picker, colour) = terminal::ask_at_start(probe, color_mode);
+    // (the #444 no-live-cursor-read rule), and before `App::new`: what was
+    // typed before its replies was typed blind and is dropped, and keys typed
+    // while the app is built (a slow `-r` restore) are the input reader's.
+    // `terminal::reattach` probes again on each attach, the reader parked.
+    // Best-effort.
+    let (picker, colour, _) = terminal::ask_at_start(probe, color_mode);
     let stderr_log = stderr_capture::start(stderr_capture::upgraded_in_place());
     crate::pause::at("app.new");
     let _gone = AppGone;

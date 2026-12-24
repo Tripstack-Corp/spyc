@@ -128,11 +128,12 @@ pub fn canonical_mount_path(path: &std::path::Path) -> PathBuf {
     out
 }
 
-/// Where spyc runs from: the path the next install writes. Linux names a
-/// replaced binary `<path> (deleted)`.
+/// Where spyc runs from: the path it was started by, which the next install
+/// writes or, for a link, points at the new one (#2365). Where that can't be
+/// told, Linux names a replaced binary `<path> (deleted)`.
 pub fn installed_spyc() -> anyhow::Result<PathBuf> {
     use anyhow::Context as _;
-    let exe = std::env::current_exe().context("where spyc runs from")?;
+    let exe = spyc_jar::started_by::path().context("where spyc runs from")?;
     Ok(exe
         .to_str()
         .and_then(|s| s.strip_suffix(" (deleted)"))

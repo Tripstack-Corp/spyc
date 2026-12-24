@@ -65,6 +65,25 @@ impl SnapshotSink {
         }
     }
 
+    /// Count `n` more bytes of the jar's output as read, by whatever holds the
+    /// program: a pane, or a task that a tab may be made of later.
+    pub fn count_read(&self, n: usize) {
+        self.0
+            .offsets
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .count_read(n as u64);
+    }
+
+    /// How many bytes [`Self::count_read`] has counted.
+    fn read(&self) -> u64 {
+        self.0
+            .offsets
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .read()
+    }
+
     /// Note, once the first `parsed` bytes reach the jar's head at take-back,
     /// whether the kitty keyboard flags are on there. Whether they reach it.
     fn note_replay_end(&self, parsed: u64, parser: &Mutex<PaneEngine>) -> bool {
@@ -127,12 +146,15 @@ pub struct Snapshotter {
 }
 
 impl Snapshotter {
+    /// The schedule of a pane whose engine holds what was read of the jar's
+    /// output so far: a task's, for a tab made of one.
     pub fn new(sink: SnapshotSink) -> Self {
         let now = Instant::now();
+        let read = sink.read();
         Self {
             sink,
-            parsed: 0,
-            taken: 0,
+            parsed: read,
+            taken: read,
             last_taken: now,
             last_bytes: now,
             replay_noted: false,
@@ -155,6 +177,7 @@ impl Snapshotter {
     /// `n` more bytes were parsed.
     pub fn parsed(&mut self, n: usize) {
         self.parsed += n as u64;
+        self.sink.count_read(n);
         self.last_bytes = Instant::now();
     }
 

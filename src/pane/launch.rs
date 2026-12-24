@@ -122,6 +122,8 @@ impl Pane {
             env.push(("SSH_AUTH_SOCK", agent.as_str()));
         }
 
+        let watch = jar.as_ref().and_then(|j| j.watch.as_ref());
+        let marked = watch.and_then(jar::Watch::pastes_marked);
         let mut host = PtyHost::spawn(PtySpec {
             command,
             rows,
@@ -149,7 +151,7 @@ impl Pane {
         })?;
         // #2050: the guard `PtyHost::spawn` armed on a jar this start started,
         // on until the pane is made: a start that fails or panics drops it,
-        // which ends and forgets that jar.
+        // which tells that jar to end.
         let unfinished = host.take_unfinished();
         if host.jarred() {
             spyc_jar::panic_at::reached(spyc_jar::panic_at::Point::TuiStart);
@@ -161,10 +163,14 @@ impl Pane {
             let _ = a.kitty_wake.set(std::sync::Arc::clone(&wake));
             (a.snapshot, Some(a.kitty_owner))
         });
-        let parser = match snapshot {
+        let mut parser = match snapshot {
             Some(snapshot) => jar::snapshots::engine_from(&snapshot, (rows, cols)),
             None => <PaneEngine as engine::Engine>::new(rows, cols, 10_000),
         };
+        // Newer than the snapshot; what the replay says comes after it.
+        if let Some(on) = marked {
+            engine::Engine::process(&mut parser, super::paste::mode(on));
+        }
         let mut pane = Self::adopt(host, parser, wake);
         pane.kitty_owner_asked = kitty_owner;
         pane.host.finish_start(unfinished);

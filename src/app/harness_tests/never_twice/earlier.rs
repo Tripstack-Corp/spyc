@@ -132,12 +132,8 @@ fn jars_off_detached(app: &mut App, dir: &Path) -> (i32, PathBuf, rustix::proces
 /// started a second copy or settled.
 fn jars_off_settled(app: &mut App, dir: &Path) -> String {
     eventually("the restart to start or refuse", || {
-        app.apply_pane_starts();
-        app.drain_pane_output();
-        starts(dir).len() > 1 || !tabs(app).active().starting()
+        super::saved::started_or_settled(app, dir, 1)
     });
-    std::thread::sleep(Duration::from_millis(500));
-    app.apply_pane_starts();
     format!(
         "{} | flash: {}",
         held_text(app).replace('\n', ""),

@@ -531,6 +531,30 @@ mod tests {
         );
     }
 
+    /// Only what was typed goes again to a jar taken back: an answer to the
+    /// program's query, refused by the same ended connection, is the ended
+    /// connection's.
+    #[test]
+    fn an_answer_that_never_went_is_no_input_to_send_again() {
+        struct Gone;
+        impl Write for Gone {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(never_went("its jar's connection ended"))
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut input = InputWriter::with_replies(Box::new(Gone), Some(Box::new(Gone))).unwrap();
+        input.enqueue(b"a").unwrap();
+        input.reply_writer().send(b"\x1b[?62c".to_vec()).unwrap();
+        input.enqueue(b"b").unwrap();
+        assert_eq!(
+            String::from_utf8(input.take_unsent().concat()).unwrap(),
+            "ab"
+        );
+    }
+
     /// #2349: which keys keep a write of their own, and which go together.
     #[test]
     fn only_keys_read_differently_beside_others_stand_alone() {
@@ -557,6 +581,37 @@ mod tests {
                 "{key:?} was held for a write of its own"
             );
         }
+    }
+
+    /// #2535 with #2349: keys that went together in a write the jar never took
+    /// all come back, in order, not the first alone.
+    #[test]
+    fn keys_joined_in_a_write_that_never_went_all_come_back() {
+        struct Gone(mpsc::Sender<()>, mpsc::Receiver<()>);
+        impl Write for Gone {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                let _ = self.0.send(());
+                // Closed once let go, so later writes don't wait.
+                let _ = self.1.recv();
+                Err(io::ErrorKind::NotConnected.into())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let (entered, writes) = mpsc::channel();
+        let (go, wait) = mpsc::channel();
+        let mut input =
+            InputWriter::with_replies(Box::new(Gone(entered, wait)), Some(Box::new(io::sink())))
+                .unwrap();
+        input.enqueue(b"a").unwrap();
+        let written = || writes.try_recv().is_ok();
+        crate::patience::until("the first key's write", Duration::from_millis(5), written);
+        input.enqueue(b"b").unwrap();
+        input.enqueue(b"c").unwrap();
+        drop(go);
+        let back = input.take_unsent();
+        assert_eq!(back, [b"a".to_vec(), b"bc".to_vec()]);
     }
 
     /// R15: a jarred pane's answers to its program's queries reach their own

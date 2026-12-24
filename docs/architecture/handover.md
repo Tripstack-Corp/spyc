@@ -21,7 +21,8 @@ does. There is no prompt in the TUI: a detached spyc has no one to ask. A
 refusal is answered with why, and flashed and logged in the session. All
 three are requests: `spyc/upgrade` is answered before anything starts, once
 spyc has checked what `:upgrade` needs (a newer install, a named session,
-nothing running outside a jar, no archive with unwritten changes, which
+nothing running outside a jar, nothing still being taken back from the spyc
+the session came from, no archive with unwritten changes, which
 `:upgrade` typed in spyc asks about), so `spyc attach` says a refusal and
 attaches at once (H7). Its wait for the new spyc's socket then only bounds the
 wait. What runs outside a jar would end: an upgrade in place `exec`s the new
@@ -182,13 +183,19 @@ doesn't carry. A `report_status` that lands while the jar starts reaches this
 spyc after the save the jar's spyc restores, so that spyc shows the status
 saved at `^d` until the agent reports again; refusing the report would lose
 it as surely. And the spyc in the jar keeps the pid of the spyc it took the
-session from (`--handed-over-by`, `TOOK_OVER_FROM` in `pane::jar::take`) for
+session from (`--handed-over-by`, `TOOK_OVER_FROM` in `take/givers.rs`) for
 its whole life: a jar whose owner has that pid is waited for, on the jar's
 word, rather than named as another spyc's. Once that spyc has gone, this
 matters only if its pid comes back as another spyc's that owns a jar, and
 then the tab waits instead of saying who owns it. The spyc a `:detach` leaves
 runs on, and owns a moved jar again only through an `:attach`, which has the
-moved spyc let its jars go first.
+moved spyc let its jars go first. An `:upgrade` in the session's own jar drops
+the pid: the binary installed may be an older build, and is run with none of
+these flags. So it is refused while a tab or task is still being taken back
+from its jar and a spyc the session came from runs (`App::upgrade_too_soon`),
+or the new image would read a jar that spyc still names as another's and leave
+the tab detached (#2153). Once that spyc has gone the new image knows it for
+gone, so a jar that never answers holds no upgrade up.
 
 <!-- SPYC-TRAP: session-bound-by-its-own-jar -->
 A session goes by a name once its own jar is bound at `sessions/<NAME>.sock`
@@ -257,10 +264,11 @@ start connects to the socket at the name without waiting, and tries again
 until the connection is made, its jar ends or the person stops the start
 (`^d`): a listener whose backlog is full, bound there by another after the
 start began, takes a blocking connect on Linux for ever. No count of tries
-and no clock gives that connection up; a clock only paces the tries. The spyc a `^d` starts restores the save that `^d` made, by its id
-(`--handed-over-session`), not the newest under the name, which the other
-`^d` saved under too. Nothing reports a wrong answer here: each spyc
-believes it has detached.
+and no clock gives that connection up; a clock only paces the tries. The spyc a
+`^d` or a `:detach` starts restores the save that handover made, by its id
+(`--handed-over-session`), not the newest under the name, which another
+`^d`, or a spyc that crashed, saved under too (#2159). Nothing reports a wrong
+answer here: each spyc believes it has detached.
 
 Both orders are checked by crashing spyc, not by reading the code: a debug
 build ends itself with `SIGKILL` at a named point after each write and each
@@ -308,11 +316,11 @@ keys on the thread, not on `std::thread::panicking()` alone: the UI thread is
 marked as it installs the panic hook (`terminal::this_thread_runs_the_tui`),
 and a host dropped by any other thread's panic, caught or not, has its jar
 kill the program, as on a start that failed any other way. Such a start, if
-it started the jar, also forgets the jar, its token and its start's mark
+it started the jar, also says in its mark that the jar was told to end
 (`jar::start_mark::Unfinished`, #2050): its own spyc's look would otherwise
 offer it as a jar no spyc owns once the jar had let its owner go. That start had
-run, so its tab names no program (#1792): `^a R` refuses on it, saying so,
-and `^a x` closes it. A `!` capture's start holds the same guard until its
+run, and its jar's welcome named its program (#1792): `^a R` on its tab
+starts nothing beside that program, and starts the tab once it has ended. A `!` capture's start holds the same guard until its
 host is ready to land (#2137).
 A take-back's panic is the exception (#2134). The program was running before
 the start, so it isn't the start's to end: until the pane is made

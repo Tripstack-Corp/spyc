@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use crate::app::pane_tabs::TabSlot;
 use crate::pane::earlier::{Earlier, Forget};
-use crate::pane::jar;
+use crate::pane::{Pane, jar};
 
 use super::super::{App, Mode, Prompt, PromptKind};
 use super::{ASK_OWNER, LastJar, Record, unended_refusal, unseen_refusal};
@@ -320,6 +320,59 @@ impl App {
         ));
         true
     }
+}
+
+impl App {
+    /// Whether the jar at `held`, holding `record`'s tab, is ended before the
+    /// tab's start: one a restart replaces, or a restored tab's whose start
+    /// failed and told it to end (#2050). A tab a restore only takes back
+    /// (`Record::TakingBack`) starts nothing, so its program is taken back though
+    /// it was told to end.
+    pub(super) fn ends_its_jar_first(&self, record: Record, held: Option<&Path>) -> bool {
+        let place = self.runtime.jar_place.as_ref();
+        matches!(record, Record::Replacing(..))
+            || matches!(record, Record::Restoring(_))
+                && held.is_some_and(|s| jar::start_mark::told_to_end(place, s))
+    }
+
+    /// Whether `pane` was left detached at the jar at `socket`, the one its
+    /// record names, for want of a token here. At any other jar, one started
+    /// since, the record says nothing of the program.
+    pub(super) fn tokenless_at_its_own(&self, pane: Option<&Pane>, socket: Option<&Path>) -> bool {
+        pane.filter(|pane| pane.detached())
+            .and_then(Pane::jar_socket)
+            .filter(|at| Some(*at) == socket)
+            .is_some_and(|s| !jar::token_known(self.runtime.jar_place.as_ref(), s))
+    }
+}
+
+/// `pane`, a tab left detached with no program named, in place of
+/// `stand_in`: what its start started, nothing named. Its own jar, out of
+/// reach (#2553) or `tokenless`, ran what its save names, `kept`.
+pub(super) fn left_detached(
+    mut pane: Pane,
+    stand_in: &Pane,
+    kept: Earlier,
+    tokenless: bool,
+) -> Pane {
+    pane.host.forget = stand_in.host.forget.clone();
+    pane.host
+        .set_told_to_end(stand_in.host.jar_facts().told_to_end);
+    if (pane.host.jar_facts().unreached || tokenless) && matches!(kept, Earlier::Ran { .. }) {
+        pane.host.keep_earlier(kept);
+    }
+    pane
+}
+
+/// Whether the jar found holding `record`'s tab, to restore, is the very
+/// process its save names, and no start of the tab's own jar, at `own`, came
+/// after that save: a jar runs one program in its life, so what the save names
+/// is all it ran (#2553).
+pub(super) fn held_by_its_saves_jar(record: Record, own: &Path) -> bool {
+    record.restoring().is_some_and(|saved| {
+        let since = saved.jar_socket.as_deref() != Some(own) && jar::caught_starting(saved, own);
+        !since && saved.jar_process.is_some_and(jar::runs)
+    })
 }
 
 /// What a restart says of the program a tab's jar may still hold: once a

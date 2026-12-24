@@ -510,34 +510,28 @@ fn call_tool(id: u64, name: &str, arguments: Value) -> Value {
            "params": {"name": name, "arguments": arguments}})
 }
 
-/// The agent's `messages`, after `initialize`, through the proxy, waiting at
-/// least `floor`, to this build's own server on a connection `tx`'s loop
-/// serves: what the agent read.
-fn through_this_builds_server(
-    tx: mpsc::Sender<McpRequest>,
-    floor: Duration,
-    messages: &[Value],
-) -> Vec<Value> {
+/// A connection to this build's own server, `tx`'s loop serving it, with
+/// the directory its context file would be in.
+fn this_builds_server(tx: mpsc::Sender<McpRequest>) -> (tempfile::TempDir, UnixStream) {
     let state = tempfile::tempdir().unwrap();
     let ctx_path = state.path().join("context.json");
     let (agent_side, server_side) = UnixStream::pair().unwrap();
     std::thread::spawn(move || {
         handle_socket_connection(server_side, &ctx_path, &tx).unwrap_or(());
     });
-    let initialize = json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}});
-    let stdin: String = std::iter::once(&initialize)
-        .chain(messages)
-        .map(|m| m.to_string() + "\n")
-        .collect();
+    (state, agent_side)
+}
+
+fn initialize() -> Value {
+    json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}})
+}
+
+/// The agent's `messages` through the proxy, waiting at least `floor`, to
+/// the server at `conn`: what the agent read.
+fn through_the_proxy(conn: UnixStream, floor: Duration, messages: &[Value]) -> Vec<Value> {
+    let stdin: String = messages.iter().map(|m| m.to_string() + "\n").collect();
     let mut stdout = Vec::new();
-    let _ = crate::mcp::server::proxy_io(
-        Cursor::new(stdin),
-        &mut stdout,
-        agent_side,
-        None,
-        None,
-        floor,
-    );
+    let _ = crate::mcp::server::proxy_io(Cursor::new(stdin), &mut stdout, conn, None, None, floor);
     std::str::from_utf8(&stdout)
         .unwrap()
         .lines()
@@ -562,10 +556,12 @@ fn short(read: &[Value]) -> Vec<String> {
 /// wait starts then, and the cancelled call's reply is dropped.
 #[test]
 fn a_call_after_a_cancelled_one_is_answered_once_this_builds_server_reaches_it() {
-    let read = through_this_builds_server(
-        main_loop(Duration::from_secs(13)),
+    let (_state, conn) = this_builds_server(main_loop(Duration::from_secs(13)));
+    let read = through_the_proxy(
+        conn,
         IO_TIMEOUT,
         &[
+            initialize(),
             call_tool(
                 1,
                 "wait_for_scope_clear",
@@ -594,14 +590,23 @@ fn a_call_after_a_cancelled_one_is_answered_once_this_builds_server_reaches_it()
 /// a macOS socket holds about 8 KiB), sent while this build's server works on
 /// a call and so reads nothing. The proxy's write waits on the server and
 /// holds up nothing else, and the spyc isn't taken for gone: every request
-/// is answered, the call in flight and the large one too.
+/// is answered, the call in flight and the large one too. The server is
+/// asked `initialize` before the proxy has the connection: through the proxy
+/// its answer would have the least wait alone, 0.5 s here, which a loaded
+/// machine can outrun (#2035). Each call has its tool's own budget, and the
+/// least wait stays short, so a write held to it is seen to fail.
 #[test]
 fn a_large_request_mid_call_waits_on_the_server_and_every_request_is_answered() {
     let paths: Vec<String> = (0..20_000)
         .map(|i| format!("src/some/longish/dir/file_{i:05}.rs"))
         .collect();
-    let read = through_this_builds_server(
-        main_loop(Duration::from_secs(3)),
+    let (_state, mut conn) = this_builds_server(main_loop(Duration::from_secs(3)));
+    send(&mut conn, &initialize());
+    let mut reader = io::BufReader::new(conn.try_clone().expect("a copy of the connection"));
+    let initialized = next_from(&mut reader).expect("the answer to initialize");
+    let mut read = vec![initialized];
+    read.extend(through_the_proxy(
+        conn,
         Duration::from_millis(500),
         &[
             call_tool(
@@ -615,7 +620,7 @@ fn a_large_request_mid_call_waits_on_the_server_and_every_request_is_answered() 
                 json!({"paths": paths, "intent": "editing"}),
             ),
         ],
-    );
+    ));
     for id in 0..=2 {
         assert!(
             read.iter()
@@ -821,16 +826,19 @@ fn a_backlog_doesnt_lengthen_a_cancelled_requests_hold() {
     let spyc = std::thread::spawn(move || {
         let mut writer = server_side.try_clone().expect("the stand-in's writer");
         let mut reader = io::BufReader::new(server_side);
-        let _ = next_from(&mut reader);
+        // The request, its cancel and the next request: the proxy handles
+        // what it reads in turn, so it has all three before the burst (#2035).
+        let heard: Vec<Value> = (0..3).map_while(|_| next_from(&mut reader)).collect();
         let progress = json!({"jsonrpc": "2.0", "method": "notifications/message",
                               "params": {"level": "info", "data": "x".repeat(8_000)}})
         .to_string();
         for _ in 0..BURST {
             if send_message(&mut writer, &progress).is_err() {
-                return;
+                return heard;
             }
         }
         while next_from(&mut reader).is_some() {}
+        heard
     });
     let (mut agent, proxy) = proxy_for(proxy_side, Duration::from_millis(300));
     agent.say(&json!({"jsonrpc": "2.0", "id": 1, "method": "ping"}));
@@ -851,7 +859,15 @@ fn a_backlog_doesnt_lengthen_a_cancelled_requests_hold() {
     // the burst before it reads that the agent's input ended.
     while agent.hear().is_some() {}
     proxy.join().expect("the proxy ends");
-    spyc.join().expect("the stand-in ends");
+    let heard = spyc.join().expect("the stand-in ends");
+    assert_eq!(
+        heard
+            .iter()
+            .map(|m| m["method"].as_str())
+            .collect::<Vec<_>>(),
+        [Some("ping"), Some("notifications/cancelled"), Some("ping")],
+        "premise: the proxy had the cancel and the next request before the burst"
+    );
     let said = answer
         .as_ref()
         .and_then(|a| a["error"]["message"].as_str())
@@ -860,5 +876,54 @@ fn a_backlog_doesnt_lengthen_a_cancelled_requests_hold() {
     assert!(
         before < BURST / 2,
         "the agent read {before} of the spyc's {BURST} messages before the error for two 0.3 s waits: the backlog lengthened the cancelled request's hold"
+    );
+}
+
+/// A proxy that starts with no spyc on its pane and finds one at a later
+/// request (#2066) has told it all the agent said that binds the session, and
+/// passes on each notice from then: an agent's cancel reaches the spyc.
+#[test]
+fn a_spyc_found_late_hears_the_session_opened_and_each_notice_after() {
+    use crate::mcp::proxy::{Alone, Start, proxy_from};
+    let (proxy_side, server_side) = UnixStream::pair().unwrap();
+    let later = later_spyc(server_side);
+    let looks = std::cell::RefCell::new(vec![Some(proxy_side), None]);
+    let look = || looks.borrow_mut().pop().flatten();
+    let dir = tempfile::tempdir().unwrap();
+    let alone = Alone {
+        look: &look,
+        context: &dir.path().join("context.json"),
+    };
+    let stdin = [
+        json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}}),
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+        json!({"jsonrpc": "2.0", "method": "notifications/cancelled",
+            "params": {"requestId": 7}}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "ping"}),
+    ]
+    .map(|m| m.to_string() + "\n")
+    .concat();
+    let mut stdout = Vec::new();
+    let start = Start::Alone(alone);
+    let ids = (None, None, None);
+    proxy_from(
+        Cursor::new(stdin),
+        &mut stdout,
+        start,
+        ids,
+        PROXY_IO_TIMEOUT,
+    )
+    .unwrap();
+    let heard = later.join().expect("the stand-in ends");
+    assert_eq!(
+        heard.iter().map(|m| &m["method"]).collect::<Vec<_>>(),
+        [
+            "initialize",
+            "notifications/initialized",
+            "tools/list",
+            "notifications/cancelled",
+            "ping"
+        ]
     );
 }

@@ -152,7 +152,7 @@ pub(super) fn out_of_reach(e: &anyhow::Error, socket: &Path, pid: u32) -> Option
 /// nothing listens at its MCP socket, or its listener went before the
 /// request was sent, while the session's jar at `socket` still runs that
 /// spyc: it may be between images (#1991), or have lost its socket (#2052).
-pub(super) fn between_images(e: &anyhow::Error, socket: &Path, pid: u32) -> bool {
+pub(in crate::pane::jar) fn between_images(e: &anyhow::Error, socket: &Path, pid: u32) -> bool {
     nothing_listens(e) && spyc_runs(socket, pid)
 }
 
@@ -172,9 +172,20 @@ fn nothing_listens(e: &anyhow::Error) -> bool {
 }
 
 /// Whether the session's jar at `socket` still runs the spyc `pid`
-/// ([`spyc_runs_by`]).
+/// ([`spyc_runs_by`]), or may: a jar that is there and doesn't answer hasn't
+/// said that its spyc has gone (#2496). Every caller's wait is bounded, but
+/// for a spyc that says it is between its images ([`Wait`]), which `^C` ends.
 pub(super) fn spyc_runs(socket: &Path, pid: u32) -> bool {
-    super::super::place::describe(socket).is_ok_and(|fields| spyc_runs_by(&fields, pid))
+    use super::super::place::{SocketState, describe, socket_state};
+    describe(socket).map_or_else(
+        |_| {
+            !matches!(
+                socket_state(socket),
+                SocketState::Stale | SocketState::Missing
+            )
+        },
+        |fields| spyc_runs_by(&fields, pid),
+    )
 }
 
 /// Whether a session's jar, by what it describes, runs the spyc `pid`: it
@@ -188,4 +199,30 @@ pub(super) fn spyc_runs_by(fields: &[(String, String)], pid: u32) -> bool {
         .iter()
         .any(|(k, v)| k == "program_pid" && *v == program);
     names && !fields.iter().any(|(k, _)| k == "exit")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::net::UnixListener;
+
+    use super::super::super::test_dir::TestDir;
+    use super::spyc_runs;
+
+    /// #2496: a jar that is there and doesn't say whether it runs its spyc
+    /// hasn't said that the spyc has gone, so what waits for the spyc waits on.
+    /// One that has gone runs none.
+    #[test]
+    fn a_silent_jar_is_not_one_whose_spyc_has_gone() {
+        let dir = TestDir::new("rs");
+        let socket = dir.path().join("SILENT.sock");
+        let listening = UnixListener::bind(&socket).unwrap();
+        let pid = std::process::id();
+        assert!(
+            spyc_runs(&socket, pid),
+            "no answer was taken for a spyc that has gone"
+        );
+        drop(listening);
+        std::fs::remove_file(&socket).unwrap();
+        assert!(!spyc_runs(&socket, pid), "a jar that has gone runs no spyc");
+    }
 }

@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 /// What a tab's save knew of its program (`SavedTab::program_state`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SavedProgramState {
     /// The file was written before spyc saved this. Never written.

@@ -66,7 +66,7 @@ they land in a session-scoped staging dir that is cleaned up on exit.
   only touched or copied over itself, is written. `:archive discard` throws the
   pending changes away instead; unmounting a changed archive offers to write it
   first: `Y` writes it and leaves it mounted, so unmount again, and `n` unmounts
-  it and drops the changes. `Q`, `ZZ` and `:q` warn before dropping unwritten
+  it and drops the changes, or asks again when another was saved meanwhile. `Q`, `ZZ` and `:q` warn before dropping unwritten
   changes, and `spyc shutdown`'s question names the archives. `:upgrade`, and
   the first `^d` after you start spyc or run `spyc -r`, which moves spyc into a
   jar of its own, would drop them too, so each asks first (`[y/N]`); after that
@@ -90,8 +90,13 @@ they land in a session-scoped staging dir that is cleaned up on exit.
   as a pending change once the write lands, and so does one saved while spyc
   reads the archive again, or that an editor left open saves later. Of a member
   saved both before that read and during it, the last save is the pending one,
-  and the earlier one is kept in a folder like those above. An
-  archive with another one mounted inside it is written only once that one is
+  and the earlier one is kept in a folder like those above. The path of an
+  extracted copy stays good for as long as the archive is open in spyc: a save
+  there after a write, or after `:archive discard`, is a pending change, even to
+  a member nobody has opened since. To one the write renamed it is a change
+  under the new name, and one the write removed is a file to add, as is one saved
+  after `R` and before the write. A file you bring in under a member's old name
+  has that path from then on. An archive with another one mounted inside it is written only once that one is
   unmounted.
 - **Changing an archive** — `R` marks a member for removal, `p` puts an
   inventory item in, `c` copies files in, `M` renames a member (an index edit, so

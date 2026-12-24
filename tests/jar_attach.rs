@@ -845,6 +845,93 @@ fn keys_typed_as_the_client_takes_its_connection_into_use_reach_the_program() {
     );
 }
 
+/// #2617: `^\` typed right behind other keys as the client connects is read
+/// with them. It detaches, and the program gets the keys before it.
+#[test]
+fn a_detach_typed_behind_other_keys_as_the_client_connects_detaches() {
+    let out = tempfile::Builder::new()
+        .prefix("jd")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let got = out.path().join("got");
+    let program = format!("read l; echo \"$l\" > '{}'; exec cat", got.display());
+    let jar = Jar::start_running(&[], &program);
+    let pauses = Pauses::new(&["attach-linking"]);
+    let mut term = Attached::owning(&jar, &pauses.env("attach-linking"));
+    let linking = pauses.reached("attach-linking");
+    term.type_keys(b"first\r\x1c");
+    // Time for a client that reads them now to do so.
+    std::thread::sleep(Duration::from_millis(500));
+    drop(linking);
+    term.wait_shown("[detached]");
+    let read = || std::fs::read_to_string(&got).unwrap_or_default();
+    let mut patience = patience::Patience::new("the program to get the keys before it");
+    while !read().ends_with('\n') {
+        patience.tick(read);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(read(), "first\n");
+}
+
+/// A jar, stopped, that dropped this client for silence before that: the
+/// client has asked it why, and got no answer (its pause
+/// `describe-unanswered`). With what lets the jar go on.
+fn asking_a_stopped_jar() -> (Jar, Attached, impl Fn()) {
+    use rustix::process::{Pid, Signal, kill_process};
+    let pauses = Pauses::new(&["describe-unanswered"]);
+    let jar = Jar::start_with(&["--deadline-ms", "3000"]);
+    let term = Attached::start_env(&jar, &pauses.env("describe-unanswered"));
+    let of = |pid: u32| Pid::from_raw(i32::try_from(pid).unwrap()).unwrap();
+    let (client, stopped) = (of(term.pid()), of(jar.process.id()));
+    kill_process(client, Signal::STOP).unwrap();
+    let mut patience = patience::Patience::new("the jar to drop the stopped client");
+    while jar.described("owner_left").as_deref() != Some("silent") {
+        patience.tick(String::new);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    kill_process(stopped, Signal::STOP).unwrap();
+    kill_process(client, Signal::CONT).unwrap();
+    drop(pauses.reached("describe-unanswered"));
+    (jar, term, move || {
+        kill_process(stopped, Signal::CONT).unwrap();
+    })
+}
+
+/// #1925: a jar that answers nothing for longer than any park, as on a
+/// computer just woken, still runs by its lock, so the client dropped for
+/// silence waits for it, and attaches again once it answers.
+#[test]
+fn a_client_outwaits_a_jar_stopped_for_long() {
+    let (jar, mut term, go_on) = asking_a_stopped_jar();
+    let mut patience = patience::Patience::new("the client to say that it waits, or to end");
+    while term.running() && !term.shown().contains("waiting for it") {
+        patience.tick(|| term.shown());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    go_on();
+    assert!(
+        term.running(),
+        "the client gave up on a jar that runs: {:?}",
+        term.shown()
+    );
+    term.wait_attached(&jar);
+    term.type_until_shown("back");
+}
+
+/// #1925: `^\` leaves a client that waits for a jar that answers nothing.
+#[test]
+fn ctrl_backslash_leaves_the_wait_for_a_stopped_jar() {
+    let (_jar, mut term, go_on) = asking_a_stopped_jar();
+    let mut patience = patience::Patience::new("the client to leave");
+    while term.running() {
+        term.type_keys(&[0x1c]);
+        patience.tick(|| term.shown());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    go_on();
+    term.wait_shown("[detached]");
+}
+
 /// Keys the client read while it was dropped, still to go out as it attaches
 /// again, were typed blind too, and never reach the new connection. A debug
 /// client holds the terminal's keys until the file `SPYC_ATTACH_HOLD_INPUT` names

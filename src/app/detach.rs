@@ -14,8 +14,8 @@
 //! (`mcp::panes_moved`): an agent's call from then until spyc exits is
 //! answered "not run", never as a call of a project that has closed, and its
 //! proxy follows the jar to the spyc that takes it (#2155).
-//! The spyc the jar starts restores the session by its name and takes each jar
-//! back once this spyc has let it go (`restore_own_session`,
+//! The spyc the jar starts restores the save this one made, by its id, and
+//! takes each jar back once this spyc has let it go (`restore_own_session`,
 //! `pane::jar::take`): until then it waits on each jar, never taking one for
 //! another spyc's.
 //!
@@ -111,9 +111,9 @@ mod upgrade;
 mod upgrade_ask;
 pub use upgrade::BinaryStamp;
 pub(super) use upgrade::cmd_upgrade;
-use upgrade::next_image;
 #[cfg(test)]
 use upgrade::upgrade_args;
+use upgrade::{next_image, say_it_upgrades};
 pub(super) use upgrade_ask::UpgradeAsk;
 
 impl App {
@@ -126,8 +126,8 @@ impl App {
         }
     }
 
-    /// The id of the save a `^d` handed this spyc, its own jar's
-    /// ([`HANDED_OVER_SESSION`]).
+    /// The id of the save a `^d` or a `:detach` handed this spyc, its own
+    /// jar's ([`HANDED_OVER_SESSION`]).
     pub const fn set_handed_save(&mut self, id: Option<u64>) {
         self.runtime.handed_save = id;
     }
@@ -159,7 +159,7 @@ impl App {
         if let Some(what) = self.unjarred() {
             return Some(format!(
                 "can't detach: {}",
-                what.said(" and would end with spyc", "; press ^d again in a moment")
+                what.said(" and would end with spyc", "; try again in a moment")
             ));
         }
         self.state
@@ -254,7 +254,7 @@ impl App {
                 let started = crate::pane::jar::session::start_noting(
                     place,
                     &named,
-                    Program(handover_argv(&at, Some(kept.id())), handed_on_env(depth)),
+                    Program(handover_argv(&at, kept.id()), handed_on_env(depth)),
                     &cwd,
                     size,
                     notes,
@@ -329,7 +329,8 @@ impl App {
                 }
             };
             self.runtime.handover_state.starting = false;
-            self.runtime.handover_state.slow = false;
+            self.runtime.handover_state.spent_ctrl_d |=
+                std::mem::take(&mut self.runtime.handover_state.slow);
             self.state.clear_progress_flash();
             match started {
                 Ok(()) => {}
@@ -429,6 +430,8 @@ impl App {
         let _step = crate::handover_fault::step();
         self.runtime.released = false;
         self.state.should_quit = false;
+        // An `:upgrade` in place the same quit was for: the next quit is one.
+        self.runtime.handover_state.handover = None;
         crate::mcp::leaving_for_upgrade(false);
         self.autosave_now();
         handover_fault::reached(Point::ReleaseKept);
@@ -488,6 +491,10 @@ impl App {
         let in_place = self.runtime.own_jar.is_some();
         if in_place && let Some(why) = self.would_end_in_place() {
             self.state.flash_error(format!("can't upgrade: {why}"));
+            return;
+        }
+        if let Some(why) = self.upgrade_too_soon() {
+            self.state.flash_error(format!("upgrade: {why}"));
             return;
         }
         // One refused anyway asks nothing.
@@ -578,6 +585,7 @@ impl App {
         self.see_closes_out(leaving);
         self.close_event_log();
         if *in_place {
+            say_it_upgrades(exe);
             // Between spycs: this image's MCP socket gone, the next's not yet bound.
             crate::pause::at("upgrade.exec");
             let err = next_image(exe).exec();
@@ -643,6 +651,7 @@ impl App {
             host.sever_jar();
             handover_fault::reached(released);
         }
+        crate::pause::at("release.severed");
         for path in self.view.context_paths() {
             crate::context::remove_context_file(path);
         }
@@ -786,6 +795,7 @@ impl App {
         self.state.flash_info(format!("session name: {name}"));
         self.join_event_log();
         self.state.session_name = Some(name);
+        self.state.keeps_session = true;
     }
 
     /// spyc in its own jar, at the loop's start: hear the jar, and restore the
@@ -867,7 +877,9 @@ impl App {
                 message: serde_json::json!({ "archives": self.unwritten_named() }).to_string(),
             },
             McpCommand::Upgrade => self.accept_upgrade(),
-            _ => unreachable!("answer_attach is given only what another spyc asks"),
+            _ => McpResponse::Error {
+                message: "no spyc asks another for this".into(),
+            },
         }
     }
 
@@ -910,9 +922,10 @@ impl App {
 pub(super) const MID_HANDOVER: &str = "a session is moving into its own jar: ask again once it has";
 
 /// The save a spyc in its own jar, named `name` at `address`, restores: the
-/// one `handed` names, from the `^d` that started it, else the newest one
-/// going by either; and only one no running spyc saved. Two `^d` under one
-/// name at once each saved under it, and only the id tells them apart.
+/// one `handed` names, from the `^d` or `:detach` that started it, else the
+/// newest one going by either; and only one no running spyc saved. Two `^d`
+/// under one name at once each saved under it, and only the id tells them
+/// apart.
 fn own_session_save(
     manifests: Vec<crate::state::sessions::Manifest>,
     (name, address): (&str, &str),
@@ -934,6 +947,49 @@ fn refused_detach(e: &anyhow::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #2217: a `spyc/release` whose answer wasn't confirmed, taken in the same
+    /// quit as an `:upgrade` in place, keeps the session and drops the upgrade
+    /// too: a later quit ends spyc rather than run the new one.
+    #[test]
+    fn a_release_kept_in_an_upgrades_quit_leaves_the_next_quit_a_quit() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            app.state.session_id = Some(2217);
+            app.state.session_name = Some("KEPT".into());
+            app.runtime.handover_state.handover = Some(Handover {
+                name: "KEPT".into(),
+                in_place: true,
+                exe: std::path::PathBuf::from("/nowhere/spyc"),
+                saved: SavedReleased { id: 2217 },
+            });
+            let (say, answer) = crate::mcp_cmd::ReleaseAnswer::new(None);
+            let told = app.release_session(answer);
+            assert!(
+                matches!(told, crate::mcp_cmd::McpResponse::Ok { .. }),
+                "premise: the release was taken: {told:?}"
+            );
+            say.say(Err("its write failed: Broken pipe".into()));
+            assert!(!app.let_released_jars_go(), "premise: spyc stays");
+            assert!(
+                app.take_handover().is_none(),
+                "the next quit would run the new spyc"
+            );
+        });
+    }
+
+    /// #2217: a command another spyc doesn't ask is refused, not a crash of the
+    /// session's spyc.
+    #[test]
+    fn a_command_no_other_spyc_asks_is_refused() {
+        let mut app = App::test_app(std::env::temp_dir());
+        let told = app.answer_attach(crate::mcp_cmd::McpCommand::ClearPicks);
+        assert!(
+            matches!(told, crate::mcp_cmd::McpResponse::Error { .. }),
+            "{told:?}"
+        );
+    }
 
     /// What `Q` and `:q` warn of, each asked afresh: `Q`'s flash and
     /// `:q`'s prompt.
@@ -1061,6 +1117,9 @@ mod tests {
                 "the ^d didn't say it stopped waiting: {shown:?}"
             );
             assert!(!app.state.should_quit, "a stopped ^d ended spyc");
+            // #2176: one more, pressed for the wait that has just ended.
+            assert!(app.input_held_for_handover(Some(&ctrl_d)));
+            assert!(!app.input_held_for_handover(Some(&ctrl_d)));
         });
     }
 
@@ -1502,7 +1561,7 @@ mod tests {
             "7".to_string(),
         ]);
         assert_eq!(
-            handover_argv(std::path::Path::new("/bin/spyc"), Some(7)),
+            handover_argv(std::path::Path::new("/bin/spyc"), 7),
             want,
             "the spyc a ^d starts isn't told its knobs, this spyc's pid and the save it restores, in that order"
         );

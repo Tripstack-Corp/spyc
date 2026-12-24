@@ -308,7 +308,10 @@ fn names_nobody_after(
 
 #[test]
 fn a_mid_start_save_whose_restore_failed_first_never_restarts() {
-    names_nobody_after_a_failed_start(|saved| saved.program_state = SavedProgramState::Starting);
+    names_nobody_after_a_failed_start(|saved| {
+        saved.program_state = SavedProgramState::Starting;
+        saved.jar_program = None;
+    });
 }
 
 #[test]
@@ -316,9 +319,10 @@ fn a_save_naming_no_program_whose_restore_failed_first_never_restarts() {
     names_nobody_after_a_failed_start(|saved| saved.jar_program = None);
 }
 
-/// A restored tab's jar runs as the restore asks it and has gone by the time
-/// its start fails, the program outliving it: that jar may have run a program
-/// started since the save, so nothing names it, and `^a R` starts nothing.
+/// A restored tab's jar, the process its save names, runs as the restore asks
+/// it and has gone by the time its start fails, the program outliving it: a
+/// jar runs one program, so `^a R` names that one and starts nothing beside
+/// it, and starts the tab once it has gone (#2553).
 #[test]
 fn a_restore_whose_jar_went_before_it_failed_starts_no_copy() {
     let dir = short_dir();
@@ -340,12 +344,7 @@ fn a_restore_whose_jar_went_before_it_failed_starts_no_copy() {
             .unwrap()
             .push((saved.pane_id.clone(), jar_goes));
         restore_fails(&mut app, dir.path(), &saved, first);
-        let shown = restart_shows(&mut app, dir.path(), 1);
-        still_one_copy(dir.path(), first, &shown);
-        assert!(
-            !shown.contains("kill") && shown.contains("can't be restarted"),
-            "the refusal goes by the save's program: {shown}"
-        );
+        looks_first(&mut app, dir.path(), first);
     });
 }
 
@@ -364,6 +363,10 @@ fn a_restore_whose_jar_went_running_a_newer_program_starts_no_copy() {
         restored(&mut app, dir.path(), &saved, 1);
         eventually("the newer program started", || {
             starts(dir.path()).len() == 2
+        });
+        eventually("the newer program's tab to land", || {
+            app.apply_pane_starts();
+            !tabs(&mut app).active().starting()
         });
         let second = starts(dir.path())[1];
         let _ends = Ends(vec![second]);

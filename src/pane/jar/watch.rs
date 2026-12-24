@@ -19,6 +19,9 @@ pub(super) struct Starting {
     looked: std::sync::atomic::AtomicBool,
     /// spyc is ending as a crash does ([`Watch::leave`]).
     left: std::sync::atomic::AtomicBool,
+    /// Whether the program wants pastes marked, as the pane this start
+    /// replaces knew.
+    pastes_marked: std::sync::OnceLock<bool>,
 }
 
 /// A starting tab's stand-in, as the worker starting it sees it: whether the
@@ -45,6 +48,15 @@ impl Watch {
         true
     }
 
+    /// Give up a jar's message this thread is partway through once the tab is
+    /// no longer wanted, until what this returns drops: a jar that stopped in
+    /// one held a closed tab's start, and the quit that waits for it, for up
+    /// to an hour (#2588).
+    pub(super) fn reads_while_wanted(&self) -> spyc_jar::client::rest::Asking {
+        let watch = self.clone();
+        spyc_jar::client::rest::while_wanted(move || watch.wanted())
+    }
+
     /// Leave the start where it stands, as a crash of spyc does (#2556): its
     /// worker stops at its next look, and the stand-in's drop is no close of
     /// its tab. For a spyc about to exit, whose exit ends the worker.
@@ -53,6 +65,19 @@ impl Watch {
             tab.left.store(true, std::sync::atomic::Ordering::Release);
             std::mem::forget(tab);
         }
+    }
+
+    /// Keep whether the program wants pastes marked, when the pane this start
+    /// replaces knew: the jar may no longer hold where it said so (#2607).
+    pub fn knew_pastes_marked(&self, marked: Option<bool>) {
+        if let (Some(tab), Some(marked)) = (self.tab.upgrade(), marked) {
+            let _ = tab.pastes_marked.set(marked);
+        }
+    }
+
+    /// What [`Self::knew_pastes_marked`] kept.
+    pub fn pastes_marked(&self) -> Option<bool> {
+        self.tab.upgrade()?.pastes_marked.get().copied()
     }
 
     /// This watch, adding nothing to the stand-in's screen.

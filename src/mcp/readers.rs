@@ -349,7 +349,7 @@ pub(super) fn read_inventory_from_context(ctx_path: &Path) -> Vec<PathBuf> {
 }
 
 /// Render a slice of grep matches as a JSON array of objects with
-/// `{path, line, col, text, cut}` shape: `text` is the line's preview and
+/// `{path, line, col, text, cut}` shape: `text` is the line and
 /// `cut` says it was cut at 400 characters. Used by all three content-search
 /// tools so the response shape is uniform.
 pub(super) fn grep_matches_to_json(hits: &[crate::fs::grep::GrepMatch]) -> Value {

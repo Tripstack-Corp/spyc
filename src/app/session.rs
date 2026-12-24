@@ -180,8 +180,9 @@ pub(super) fn saved_tab(
         unopened: false,
         jar_socket: listed_jar(t).map(std::path::Path::to_path_buf),
         live: None,
-        jar_process: t.pane.host.jar_facts().process,
-        jar_program: t.pane.host.jar_facts().looks_for(),
+        jar_process: (t.pane.host.jar_facts().process)
+            .or_else(|| t.pane.host.forget.left_to_end()?.jar),
+        jar_program: t.pane.saved_program(),
         program_state: t.pane.program_state(),
         copy_of: t.info.copy_of.clone(),
         built_by_spyc: t.info.built_by_spyc,
@@ -242,8 +243,12 @@ impl App {
         if save_result.is_ok() {
             self.note_session_saved();
             self.listed_in_a_save(&manifest);
+        } else {
+            // The file there is an older save, all there is to restore.
+            self.state.keeps_session = true;
         }
         self.build_exit_summary(&manifest, &save_result);
+        self.runtime.autosave.at_quit = save_result.is_ok().then(|| Box::new(manifest));
     }
 
     /// Whether this spyc's session is no longer its own to save: let go to
@@ -277,7 +282,7 @@ impl App {
         for project in self.open_project_ids() {
             projects.push(self.in_project(project, |app| app.saved_project(&mut claims)));
         }
-        Manifest {
+        let manifest = Manifest {
             version: crate::state::sessions::MANIFEST_VERSION,
             id,
             epoch_secs: crate::sysinfo::epoch_secs(),
@@ -292,7 +297,9 @@ impl App {
             scope_claims: self.state.scope_registry.clone(),
             closed_projects: self.state.closed_projects.clone(),
             tasks: self.saved_tasks(),
-        }
+        };
+        self.state.keeps_session |= manifest.holds_more_than_tasks();
+        manifest
     }
 
     /// Project `id` as closing it keeps it, saved as [`Self::build_manifest`]
@@ -479,6 +486,7 @@ impl App {
             self.in_project(project, |app| app.hash_project(&mut h));
         }
         self.state.active.hash(&mut h);
+        self.state.session_name.hash(&mut h);
         // P2: a scope-registry mutation (register/release) is session-relevant
         // — it's exactly what must survive a crash mid-merge-train.
         self.state.scope_registry.hash(&mut h);
@@ -501,7 +509,9 @@ impl App {
             pt.active_index().hash(h);
             for t in pt.tabs() {
                 t.info.command.hash(h);
+                t.info.label.hash(h);
                 t.info.cwd.hash(h);
+                t.pane.program_state().hash(h);
                 // A pin usually lands after the tab's first save, which then
                 // recorded no conversation, or a guessed one (#584).
                 t.info.pinned_session_id().hash(h);
@@ -515,11 +525,15 @@ impl App {
                 // A refused restart's program lands after the save its start
                 // made, which names none (#1910).
                 t.pane.host.jar_facts().looks_for().hash(h);
+                // A save made as a tab starts says so, until one made once it
+                // has landed, or failed (#2532).
+                t.pane.starting().hash(h);
             }
         }
         let project = self.state.active_project();
         super::state::restore::hash_deferred_tabs(&project.deferred_tabs, h);
         project.home.hash(h);
+        project.label().hash(h);
         project.start_dir.hash(h);
         project.pane.pane_height_pct.hash(h);
         self.state.pane_focused().hash(h);
@@ -527,6 +541,8 @@ impl App {
             v.width_pct.hash(h);
             matches!(v.mode, VsplitMode::FullHeight).hash(h);
             matches!(v.focus, Side::Right).hash(h);
+            let preview = self.view.project().right_pager.as_ref();
+            preview.and_then(|p| p.source_path.as_ref()).hash(h);
         }
         self.state.col(Side::Left).listing.dir.hash(h);
         self.state.hash_column(Side::Left, h);

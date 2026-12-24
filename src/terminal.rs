@@ -11,6 +11,7 @@ pub mod looks;
 pub mod named;
 pub mod reply_strings;
 pub mod stranded;
+mod typed_early;
 
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -633,13 +634,15 @@ pub fn continued(terminal: &mut Tui) -> Result<()> {
 /// the probe reads the terminal's replies, and the terminal named
 /// (`named::attached`). The image protocol it found is returned, `None` when
 /// the probe couldn't be written, and what is known of its colours, asked for
-/// `cli`, the `--color` spyc was given.
+/// `cli`, the `--color` spyc was given; and what was typed at it before it had
+/// answered.
 pub fn reattach(
     terminal: &mut Tui,
     cli: crate::config::ColorMode,
 ) -> Result<(
     Option<ratatui_image::picker::Picker>,
     crate::ui::color_depth::Hints,
+    Vec<crossterm::event::Event>,
 )> {
     stash_restore();
     record_mouse_capture(false);

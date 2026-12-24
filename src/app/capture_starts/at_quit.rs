@@ -12,7 +12,8 @@
 //! What a quit ended then leaves the saved session, which was written before
 //! the teardown and lists it as running: a crash part-way through the
 //! teardown still finds it there, and so does a restore of one whose
-//! program may run on.
+//! program may run on. A session of this spyc's own that never had more to
+//! restore than what the quit ended is removed.
 
 use std::path::{Path, PathBuf};
 
@@ -157,18 +158,31 @@ impl App {
             .unwrap_or_else(|| super::A_CLOSED_CAPTURE.to_string())
     }
 
-    /// Take the tasks whose jars are `gone` out of this session's file.
-    fn forget_ended_tasks(&self, gone: &[PathBuf]) {
+    /// Take the tasks whose jars are `gone` out of this session's file, or
+    /// the file away where they are all it ever had to restore
+    /// (`AppState::keeps_session`): the quit's last line then offers no
+    /// `spyc -r` (#2501).
+    fn forget_ended_tasks(&mut self, gone: &[PathBuf]) {
         let Some(id) = self.state.session_id else {
             return;
         };
         if gone.is_empty() || self.session_out_of_hand() {
             return;
         }
-        if let Err(e) = crate::state::sessions::forget_tasks(id, gone) {
-            crate::stderr_capture::say(format_args!(
-                "spyc: the saved session still lists the tasks this quit ended: {e:#}"
-            ));
+        match crate::state::sessions::forget_tasks(id, gone, self.state.keeps_session) {
+            Ok(false) => {}
+            Ok(true) => {
+                const NONE: &str = "no session saved — what it had to restore has ended";
+                let said = self.exit_summary.take().unwrap_or_default();
+                let cwd = said.find(super::super::cwd_file::NOT_WRITTEN);
+                let cwd = cwd.map(|at| format!(" · {}", &said[at..]));
+                self.exit_summary = Some(format!("{NONE}{}", cwd.unwrap_or_default()));
+            }
+            Err(e) => {
+                crate::stderr_capture::say(format_args!(
+                    "spyc: the saved session still lists the tasks this quit ended: {e:#}"
+                ));
+            }
         }
     }
 }

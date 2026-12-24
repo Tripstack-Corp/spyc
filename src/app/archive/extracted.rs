@@ -52,6 +52,16 @@ struct Line {
     mtime: SystemTime,
 }
 
+impl Line {
+    fn of(rel: &Path, stat: &StagedStat) -> Self {
+        Self {
+            rel: rel.to_path_buf(),
+            size: stat.size,
+            mtime: stat.mtime,
+        }
+    }
+}
+
 impl Tree {
     /// The tree at `root`, empty, and its list.
     pub fn start(root: PathBuf, archive: PathBuf) -> Self {
@@ -99,11 +109,7 @@ impl Tree {
 
     /// spyc puts the file `rel` in the tree, as `stat` has it.
     pub fn put(&mut self, rel: &Path, stat: StagedStat) {
-        self.add_line(&Line {
-            rel: rel.to_path_buf(),
-            size: stat.size,
-            mtime: stat.mtime,
-        });
+        self.add_line(&Line::of(rel, &stat));
         self.files.insert(rel.to_path_buf(), stat);
     }
 
@@ -114,6 +120,11 @@ impl Tree {
             line.push(b'\n');
             let _ = list.write_all(&line);
         }
+    }
+
+    /// Its files as spyc put them there.
+    pub const fn files(&self) -> &Extracted {
+        &self.files
     }
 
     /// The files another program has saved in it.
@@ -134,8 +145,26 @@ impl Tree {
 
     /// The loop has the mount, or what was saved in the tree is held aside.
     pub fn unlist(&self) {
-        let _ = private::remove(&beside(&self.root, READING));
+        unlist(&self.root);
     }
+}
+
+/// List the `files` of the staging tree at `root`, or about to be there, before
+/// spyc looks for saves in it a last time: the next start finds those of a
+/// spyc killed meanwhile by it, as with a [`Tree`]'s own list (#2590).
+pub(super) fn list_files(root: &Path, archive: &Path, files: &Extracted) {
+    let archive = archive.to_path_buf();
+    let mut text = serde_json::to_vec(&Head { archive }).unwrap_or_default();
+    for (rel, stat) in files {
+        text.push(b'\n');
+        let _ = serde_json::to_writer(&mut text, &Line::of(rel, stat));
+    }
+    let _ = private::write(&beside(root, READING), &text);
+}
+
+/// The tree at `root` has nothing left to find.
+pub(super) fn unlist(root: &Path) {
+    let _ = private::remove(&beside(root, READING));
 }
 
 /// Whether the file `at` isn't as spyc `put` it there.

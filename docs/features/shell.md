@@ -69,6 +69,8 @@ Three modes of running commands, each for a different use case:
   subshell runs (`less`, `man`, `clear`) would then draw inside what's left.
   A spyc launched with `SPYC_SUBSHELL` already set flashes a warning instead
   of letting you get lost two subshells deep.
+  Type once its prompt shows: what you type or paste right behind `$`, before
+  the shell has the terminal, doesn't reach it.
 - **`^Z` in a program on spyc's screen** (the editor, a key bound to a
   `unix` command) doesn't put it aside: spyc has nowhere to keep it, so it
   continues the program at once, and vim redraws and carries on. So does

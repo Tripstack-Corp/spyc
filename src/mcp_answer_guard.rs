@@ -9,7 +9,7 @@
 //! - `send_tool_text`, which builds a tool's answer, is private to framing
 //!   and called only by those two and `send_file_bytes`;
 //! - every call of `send_file_bytes`, which sends what it is handed as it is,
-//!   of `send_result` and `send_message`, every `jsonrpc` (a frame's key,
+//!   of `send_as_is`, `send_result` and `send_message`, every `jsonrpc` (a frame's key,
 //!   in a literal, an escaped `\"jsonrpc\"` in a `format!`, or a serde
 //!   struct's field) and every `Content-Length` (a hand-written frame's
 //!   header) is one [`WRITES`] lists by its file and place, with what it
@@ -48,10 +48,13 @@
 //! - a closure the scan doesn't take for one: its `|` read as an or (after
 //!   a name or a `)`).
 //!
-//! A runtime test reads what the guard can't: `dispatch_for`'s every
-//! answer, with hostile text in every field (`protocol::tests`), and the
-//! harness test `app::harness_tests::mcp_answers`, every tool's answer
-//! over the wire.
+//! What a write carries is read as it is sent (#2005): `send_result` and
+//! `send_error`, whatever arm, branch, loop or closure calls them, stop a test
+//! or a debug build on a string the cleaner never saw. That leaves a frame no
+//! writer of framing's sent, what `send_as_is` and `send_message` are listed
+//! as carrying, and hostile text no test sends: `dispatch_for`'s every answer
+//! has it in every field (`protocol::tests`), and so has every tool's over the
+//! wire (`app::harness_tests::mcp_answers`).
 
 use crate::shown_guard::{find_all, ident};
 
@@ -81,9 +84,30 @@ const WRITES: &[(&str, &str, &str, usize, &str)] = &[
     (
         "send_result(",
         "src/mcp/framing.rs",
-        "send_tool_text",
+        "send_tool_text/Text::Answer",
         1,
-        "a tool's answer, cleaned by its caller, or a file's bytes",
+        "a tool's answer, cleaned by its caller",
+    ),
+    (
+        "send_result(",
+        "src/mcp/framing.rs",
+        "send_tool_text/Text::Error",
+        1,
+        "a tool's error, cleaned by its caller",
+    ),
+    (
+        "send_as_is(",
+        "src/mcp/framing.rs",
+        "send_tool_text/Text::File",
+        1,
+        "a file's bytes",
+    ),
+    (
+        "send_as_is(",
+        "src/mcp/framing.rs",
+        "send_result",
+        1,
+        "every result listed under `send_result`, once a test or a debug build has read it",
     ),
     (
         "send_result(",
@@ -93,7 +117,7 @@ const WRITES: &[(&str, &str, &str, usize, &str)] = &[
         "`ping`'s empty answer",
     ),
     (
-        "send_result(",
+        "send_as_is(",
         "src/mcp/protocol.rs",
         "dispatch_for/BEHIND_METHOD",
         1,
@@ -156,7 +180,7 @@ const WRITES: &[(&str, &str, &str, usize, &str)] = &[
         "`spyc/shutdown`'s empty answer, to spyc's own `shutdown`",
     ),
     (
-        "send_result(",
+        "send_as_is(",
         "src/mcp/protocol/control.rs",
         "request/UNWRITTEN_METHOD",
         1,
@@ -165,7 +189,7 @@ const WRITES: &[(&str, &str, &str, usize, &str)] = &[
     (
         "send_message(",
         "src/mcp/framing.rs",
-        "send_result",
+        "send_as_is",
         1,
         "the frame of a result",
     ),
@@ -179,7 +203,7 @@ const WRITES: &[(&str, &str, &str, usize, &str)] = &[
     (
         "send_message(",
         "src/mcp/mod.rs",
-        "request_within",
+        "request_on",
         1,
         "a request to another spyc, not an answer",
     ),
@@ -221,7 +245,7 @@ const WRITES: &[(&str, &str, &str, usize, &str)] = &[
     (
         "jsonrpc",
         "src/mcp/framing.rs",
-        "send_result",
+        "send_as_is",
         1,
         "a result's frame",
     ),
@@ -235,7 +259,7 @@ const WRITES: &[(&str, &str, &str, usize, &str)] = &[
     (
         "jsonrpc",
         "src/mcp/mod.rs",
-        "request_within",
+        "request_on",
         1,
         "a request to another spyc",
     ),
@@ -245,6 +269,13 @@ const WRITES: &[(&str, &str, &str, usize, &str)] = &[
         "report_status_to_socket",
         1,
         "the status hook's request",
+    ),
+    (
+        "jsonrpc",
+        "src/mcp/pane_spyc.rs",
+        "asked_pane/closure",
+        1,
+        "a new proxy's question to a spyc: does it hold the agent's pane",
     ),
     (
         "jsonrpc",
@@ -329,6 +360,7 @@ const WRITES: &[(&str, &str, &str, usize, &str)] = &[
 /// left is still read, so each place it is written fails until listed.
 const NEEDLES: &[&str] = &[
     "send_file_bytes(",
+    "send_as_is(",
     "send_result(",
     "send_message(",
     "jsonrpc",
@@ -337,6 +369,7 @@ const NEEDLES: &[&str] = &[
 
 /// The writers: none is taken as a value, so each call reads by its name.
 const WRITERS: &[&str] = &[
+    "send_as_is",
     "send_result",
     "send_message",
     "send_file_bytes",

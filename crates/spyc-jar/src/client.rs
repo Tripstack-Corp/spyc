@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 use crate::clean;
 use crate::proto::{self, Msg, Role};
 
+pub mod rest;
 mod rule;
 pub use rule::{UnknownKind, met_in};
 
@@ -67,7 +68,7 @@ pub struct Client {
 
 /// Which of a socket's timeouts [`set_timeout`] sets.
 #[derive(Clone, Copy)]
-enum Timeout {
+pub enum Timeout {
     Read,
     Write,
 }
@@ -87,6 +88,22 @@ fn set_timeout(sock: &UnixStream, which: Timeout, wait: Duration) -> io::Result<
         Timeout::Read => sock.set_read_timeout(Some(wait)),
         Timeout::Write => sock.set_write_timeout(Some(wait)),
     }
+}
+
+/// [`set_timeout`] on a socket whose peer may have closed first (#1940).
+///
+/// The refusal macOS answers then is passed over, as the read or write that
+/// follows doesn't wait, and says that the connection ended, as on Linux.
+/// spyc sets one so on a connection to a spyc, and the jar on its holder's.
+pub fn set_timeout_unless_closed(
+    sock: &UnixStream,
+    which: Timeout,
+    wait: Duration,
+) -> io::Result<()> {
+    set_timeout(sock, which, wait).or_else(|e| {
+        let closed = e.raw_os_error() == Some(rustix::io::Errno::INVAL.raw_os_error());
+        if closed { Ok(()) } else { Err(e) }
+    })
 }
 
 /// A [`Client::split_queued`] that failed: its error, and the connection's
@@ -302,7 +319,8 @@ impl Client {
     /// The next frame, or `None` when `wait` passes before one begins. Once
     /// a frame's first byte is in, the rest is read under [`REST_OF_FRAME`]:
     /// a wait that ran out partway through would lose what was read of it
-    /// (but [`Self::rest_by`], for a client done with the connection). A
+    /// (but [`Self::rest_by`], for a client done with the connection, and
+    /// [`rest::while_wanted`], for a thread whose work nobody wants). A
     /// critical kind this client doesn't know closes the connection, every
     /// half of it, and is an [`UnknownKind`] (the client rule).
     pub fn recv(&mut self, wait: Duration) -> anyhow::Result<Option<Msg>> {
@@ -355,8 +373,12 @@ impl Client {
                         .max(crate::limits::SHORTEST_WAIT)
                 },
             );
-            let _ = self.read_timeout(rest);
-            match proto::read_msg(&mut self.read) {
+            let _ = self.read_timeout(rest::slice(rest));
+            let mut frame = rest::Rest {
+                read: &mut self.read,
+                until: Instant::now() + rest,
+            };
+            match proto::read_msg(&mut frame) {
                 Ok(Some(m)) => return Ok(Some(m)),
                 Ok(None) => left = wait,
                 // SPYC-TRAP(jar-client-rule): every client meets a critical kind
@@ -459,7 +481,8 @@ impl Client {
 }
 
 enum Queued {
-    Frame(Vec<u8>),
+    /// Whole frames, one after the other, for one write, and how long each is.
+    Frames(Vec<u8>, Vec<usize>),
     Close,
 }
 
@@ -529,6 +552,15 @@ impl Unsent {
     pub const fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
+
+    /// Those whose loss loses anything: not an acknowledgement of output, a
+    /// ping or an upgrade asked for, which a jar that never took them does
+    /// without (#2498).
+    #[must_use]
+    pub fn lost(mut self) -> Self {
+        self.0.retain(|kind| !proto::spared(*kind));
+        self
+    }
 }
 
 impl std::fmt::Display for Unsent {
@@ -555,7 +587,7 @@ impl std::fmt::Display for Unsent {
 impl std::fmt::Debug for Queued {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Frame(b) => write!(f, "Frame({} bytes)", b.len()),
+            Self::Frames(b, lens) => write!(f, "Frames({}, {} bytes)", lens.len(), b.len()),
             Self::Close => f.write_str("Close"),
         }
     }
@@ -579,7 +611,7 @@ impl Outbox {
         // Under the lock, so the kinds queue in the order the frames do.
         let mut writing = self.writing.lock();
         writing.kinds.push_back(kind);
-        let sent = self.queue.send(Queued::Frame(frame));
+        let sent = self.queue.send(Queued::Frames(frame, vec![len]));
         drop(writing);
         sent.map_err(|_| {
             self.queued.fetch_sub(len, Ordering::AcqRel);
@@ -589,11 +621,14 @@ impl Outbox {
 
     /// Queue `msgs` one after the other, no other sender's frame between
     /// them: a jar answers a connection's frames in order, so a frame sent
-    /// between two pings has its answer between their pongs. Nothing is
-    /// queued when one is over the frame limit. Each one an ended connection
-    /// refuses is named in [`Unsent`], as [`Self::send`]'s is.
+    /// between two pings has its answer between their pongs. They go in one
+    /// write, so a client stopped just after a frame it sent has sent the
+    /// ping that asks for its answer too (#2608). Nothing is queued when one
+    /// is over the frame limit. Each one an ended connection refuses is named
+    /// in [`Unsent`], as [`Self::send`]'s is.
     pub fn send_all(&self, msgs: &[Msg]) -> io::Result<()> {
-        let mut frames = Vec::with_capacity(msgs.len());
+        let (mut frames, mut lens) = (Vec::new(), Vec::with_capacity(msgs.len()));
+        let mut kinds = Vec::with_capacity(msgs.len());
         for msg in msgs {
             let frame = proto::encode(msg);
             if frame.len() - 4 > proto::MAX_FRAME {
@@ -602,21 +637,31 @@ impl Outbox {
                     format!("a frame of {} bytes, over the limit", frame.len() - 4),
                 ));
             }
-            frames.push(frame);
+            kinds.push(frame[4]);
+            lens.push(frame.len());
+            frames.extend(frame);
         }
+        let len = frames.len();
+        self.queued.fetch_add(len, Ordering::AcqRel);
         let mut writing = self.writing.lock();
-        let mut sent = Ok(());
-        for frame in frames {
-            let len = frame.len();
-            self.queued.fetch_add(len, Ordering::AcqRel);
-            writing.kinds.push_back(frame[4]);
-            if self.queue.send(Queued::Frame(frame)).is_err() {
-                self.queued.fetch_sub(len, Ordering::AcqRel);
-                sent = Err(io::Error::from(io::ErrorKind::BrokenPipe));
-            }
-        }
+        writing.kinds.extend(kinds);
+        let sent = self.queue.send(Queued::Frames(frames, lens));
         drop(writing);
-        sent
+        sent.map_err(|_| {
+            self.queued.fetch_sub(len, Ordering::AcqRel);
+            io::Error::from(io::ErrorKind::BrokenPipe)
+        })
+    }
+
+    /// Whether an `Input` frame sent here has never gone whole, so the jar
+    /// can't have acted on it: a jar acts on whole frames alone. Asked of a
+    /// connection that has ended: this end closes too, and its writer, whose
+    /// write then fails, is waited for up to `bound`. One still in a write
+    /// then may yet send it.
+    pub fn input_never_went(&self, bound: Duration) -> bool {
+        self.close_and_wait(bound);
+        let writing = self.writing.lock();
+        writing.ended && writing.kinds.iter().any(|k| proto::is_input(*k))
     }
 
     /// The process at the jar's end of this connection, as
@@ -695,31 +740,45 @@ fn write_queued(
     writing: &Writing,
     idle: Duration,
 ) {
-    use std::io::Write as _;
     let mut pings = 0u64;
     loop {
-        let (frame, counted) = match frames.recv_timeout(idle) {
-            Ok(Queued::Frame(f)) => {
-                let n = f.len();
-                (f, n)
-            }
+        let (bytes, lens) = match frames.recv_timeout(idle) {
+            Ok(Queued::Frames(bytes, lens)) => (bytes, lens),
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 pings += 1;
-                (proto::encode(&Msg::Ping { n: pings }), 0)
+                (proto::encode(&Msg::Ping { n: pings }), Vec::new())
             }
             Ok(Queued::Close) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
         crate::pause::at_once_ready("outbox-write");
-        let written = (&*sock).write_all(&frame);
-        queued.fetch_sub(counted, Ordering::AcqRel);
-        if written.is_err() {
-            break;
+        let wrote = write_counted(sock, &bytes);
+        queued.fetch_sub(lens.iter().sum(), Ordering::AcqRel);
+        let mut end = 0;
+        for len in lens {
+            end += len;
+            if end <= wrote {
+                writing.lock().kinds.pop_front();
+            }
         }
-        if counted > 0 {
-            writing.lock().kinds.pop_front();
+        if wrote < bytes.len() {
+            break;
         }
     }
     let _ = sock.shutdown(std::net::Shutdown::Both);
+}
+
+/// Write `bytes`, and say how many went: fewer once a write fails.
+fn write_counted(mut sock: &UnixStream, bytes: &[u8]) -> usize {
+    use std::io::Write as _;
+    let mut wrote = 0;
+    while wrote < bytes.len() {
+        match sock.write(&bytes[wrote..]) {
+            Ok(n) if n > 0 => wrote += n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            _ => break,
+        }
+    }
+    wrote
 }
 
 fn self_write(c: &Client) -> Arc<Mutex<UnixStream>> {
@@ -1216,6 +1275,95 @@ pub mod tests {
             client.recv(Duration::from_millis(50)).unwrap(),
             Some(msg),
             "begun inside the wait, finished after it"
+        );
+    }
+
+    /// #2608: an input that went is told from one that never went whole, so
+    /// a client knows which it may send again.
+    #[test]
+    fn an_outbox_knows_an_input_that_never_went_whole() {
+        let ask = |bytes: Vec<u8>| [Msg::Ping { n: 1 }, Msg::Input { bytes }, Msg::Ping { n: 2 }];
+        for (len, never) in [(1, false), (1 << 20, true)] {
+            let (client, mut jar) = pair();
+            let (_rx, out) = client
+                .split_queued(Duration::from_secs(60), Duration::from_secs(60))
+                .unwrap();
+            out.send_all(&ask(vec![b'k'; len])).unwrap();
+            // The ping goes; the larger input is more than the socket holds.
+            assert_eq!(next(&mut jar), Some(Msg::Ping { n: 1 }));
+            if !never {
+                assert!(matches!(next(&mut jar), Some(Msg::Input { .. })));
+                assert_eq!(next(&mut jar), Some(Msg::Ping { n: 2 }));
+                crate::patience::until(
+                    "the writer to count what it wrote",
+                    Duration::from_millis(10),
+                    || out.queued() == 0,
+                );
+            }
+            drop(jar);
+            assert_eq!(
+                out.input_never_went(Duration::from_secs(3600)),
+                never,
+                "an input of {len} bytes"
+            );
+        }
+    }
+
+    /// An outbox no writer serves, over `sock`, and what it queues.
+    fn unserved(sock: UnixStream) -> (Outbox, mpsc::Receiver<Queued>) {
+        let (queue, frames) = mpsc::channel();
+        let out = Outbox {
+            queue,
+            sock: Arc::new(sock),
+            queued: Arc::default(),
+            writing: Arc::default(),
+            closing: Arc::default(),
+        };
+        (out, frames)
+    }
+
+    /// #2608: frames sent together go to the writer as one write, so a client
+    /// stopped just after an input it sent has sent the ping that asks for
+    /// its answer too.
+    #[test]
+    fn frames_sent_together_go_in_one_write() {
+        let (ours, _jar) = UnixStream::pair().unwrap();
+        let (out, frames) = unserved(ours);
+        let msgs = [
+            Msg::Ping { n: 1 },
+            Msg::Input {
+                bytes: b"k".to_vec(),
+            },
+            Msg::Ping { n: 2 },
+        ];
+        out.send_all(&msgs).unwrap();
+        let Ok(Queued::Frames(bytes, lens)) = frames.try_recv() else {
+            panic!("nothing was queued");
+        };
+        let each = msgs.each_ref().map(proto::encode);
+        assert_eq!(bytes, each.concat(), "one write holds every frame");
+        assert_eq!(lens, each.map(|frame| frame.len()));
+        assert!(frames.try_recv().is_err(), "a second write was queued");
+    }
+
+    /// #2608: an input whose write is still in hand once the wait is out may
+    /// yet go, so nothing says that it never went until the writer has ended.
+    #[test]
+    fn an_input_still_being_written_may_yet_go() {
+        let (ours, _jar) = UnixStream::pair().unwrap();
+        let (out, _frames) = unserved(ours);
+        let input = Msg::Input {
+            bytes: b"k".to_vec(),
+        };
+        out.send(&input).unwrap();
+        assert!(
+            !out.input_never_went(Duration::ZERO),
+            "its writer hasn't ended"
+        );
+        drop(WriterEnded(&out.writing));
+        assert!(
+            out.input_never_went(Duration::ZERO),
+            "its writer ended without it"
         );
     }
 

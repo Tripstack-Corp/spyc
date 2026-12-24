@@ -7,30 +7,50 @@ use serde_json::{Value, json};
 
 /// A tool's answer, cleaned on its way out ([`super::answer`]).
 pub(super) fn send_tool_result(w: &mut impl Write, id: &Value, text: &str) -> io::Result<()> {
-    send_tool_text(w, id, &super::answer::cleaned(text), false)
+    send_tool_text(w, id, &super::answer::cleaned(text), Text::Answer)
 }
 
 /// A tool's error, cleaned on its way out ([`super::answer`]).
 pub(super) fn send_tool_error(w: &mut impl Write, id: &Value, text: &str) -> io::Result<()> {
-    send_tool_text(w, id, &super::answer::cleaned(text), true)
+    send_tool_text(w, id, &super::answer::cleaned(text), Text::Error)
 }
 
 /// The bytes of a file an agent asked to read, as they are:
 /// `get_file_content`'s text and `git_diff`'s patch. Nothing else goes out
 /// uncleaned (`mcp_answer_guard`).
 pub(super) fn send_file_bytes(w: &mut impl Write, id: &Value, text: &str) -> io::Result<()> {
-    send_tool_text(w, id, text, false)
+    send_tool_text(w, id, text, Text::File)
 }
 
-fn send_tool_text(w: &mut impl Write, id: &Value, text: &str, error: bool) -> io::Result<()> {
-    let content = json!([{"type": "text", "text": text}]);
-    let result = if error {
-        json!({"isError": true, "content": content})
-    } else {
-        json!({"content": content})
-    };
-    send_result(w, id, result)
+/// What a tool's text is.
+enum Text {
+    Answer,
+    Error,
+    /// A file's own bytes.
+    File,
 }
+
+fn send_tool_text(w: &mut impl Write, id: &Value, text: &str, what: Text) -> io::Result<()> {
+    let content = json!([{"type": "text", "text": text}]);
+    match what {
+        Text::Answer => send_result(w, id, json!({"content": content})),
+        Text::Error => send_result(w, id, json!({"isError": true, "content": content})),
+        Text::File => send_as_is(w, id, &json!({"content": content})),
+    }
+}
+
+/// Stop a test or a debug build whose answer carries text the cleaner never
+/// saw ([`super::answer::uncleaned`], #2005): the source guard
+/// (`mcp_answer_guard`) can't read what a write carries.
+#[cfg(any(test, debug_assertions))]
+fn stop_on_uncleaned(answer: &Value) {
+    if let Some(raw) = super::answer::uncleaned(answer) {
+        panic!("uncleaned text in an MCP answer: {raw:?}");
+    }
+}
+
+#[cfg(not(any(test, debug_assertions)))]
+const fn stop_on_uncleaned(_: &Value) {}
 
 /// Upper bound on a single MCP message body. The header's `Content-Length`
 /// is untrusted; we refuse anything larger rather than pre-allocate it.
@@ -89,7 +109,16 @@ pub(super) fn send_message(w: &mut impl Write, body: &str) -> io::Result<()> {
     w.flush()
 }
 
+/// A JSON-RPC result, every string in it spyc's own or cleaned.
+#[allow(clippy::needless_pass_by_value)] // Each caller builds it for this.
 pub(super) fn send_result(w: &mut impl Write, id: &Value, result: Value) -> io::Result<()> {
+    stop_on_uncleaned(&result);
+    send_as_is(w, id, &result)
+}
+
+/// A JSON-RPC result no agent reads as spyc's words: a file's bytes, or an
+/// answer to another spyc, which cleans what it shows.
+pub(super) fn send_as_is(w: &mut impl Write, id: &Value, result: &Value) -> io::Result<()> {
     let msg = json!({
         "jsonrpc": "2.0",
         "id": id,
@@ -113,6 +142,7 @@ pub(super) fn send_error(
             "message": super::answer::cleaned(message)
         }
     });
+    stop_on_uncleaned(&msg["error"]);
     send_message(w, &msg.to_string())
 }
 
@@ -149,6 +179,52 @@ mod tests {
         // server can warn the user instead of dropping it unnoticed.
         assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
         assert!(err.to_string().contains("unframed"), "got {err}");
+    }
+
+    /// #2005: a test or a debug build stops on an answer that carries text
+    /// spyc's cleaner never saw, whatever wrote it: a result's own string or
+    /// key, one inside the JSON a tool or a resource answers as text. What
+    /// the source guard can't read of a write, this reads.
+    #[test]
+    fn an_answer_holding_uncleaned_text_stops_a_test_build() {
+        let raw = "a\u{202e}b";
+        let in_json = json!([{"name": raw}]).to_string();
+        for result in [
+            json!({"name": raw}),
+            json!({"deep": [[raw]]}),
+            json!({raw: 1}),
+            json!({"name": "a\u{1b}b"}),
+            json!({"content": [{"type": "text", "text": raw}]}),
+            json!({"content": [{"type": "text", "text": in_json}]}),
+            json!({"contents": [{"text": json!({"cwd": "a\u{1b}b"}).to_string()}]}),
+        ] {
+            let sent = std::panic::catch_unwind(|| {
+                let _ = send_result(&mut Vec::new(), &json!(1), result.clone());
+            });
+            let why = sent.expect_err(&format!("{result} went out"));
+            let why = why.downcast_ref::<String>().expect("a message");
+            assert!(why.contains("uncleaned"), "{why}");
+        }
+    }
+
+    /// Its other side: what an answer carries clean goes out, and so do a
+    /// file's bytes as they are, line breaks and tabs, and a string that
+    /// is JSON itself, which an agent reads as text.
+    #[test]
+    fn a_clean_answer_and_a_files_bytes_go_out() {
+        let mut out = Vec::new();
+        let json_text = json!({"a": "\u{1b}"}).to_string();
+        for text in ["a\u{202e}b", "one\n\ttwo\n", json_text.as_str()] {
+            let hit = json!([{"text": text, "path": text}]).to_string();
+            send_tool_result(&mut out, &json!(1), &hit).unwrap();
+            send_tool_result(&mut out, &json!(1), text).unwrap();
+            send_tool_error(&mut out, &json!("i\u{202e}d"), text).unwrap();
+            send_error(&mut out, json!(1), -32000, text).unwrap();
+        }
+        assert!(!String::from_utf8(out).unwrap().contains("a\u{202e}b"));
+        let mut file = Vec::new();
+        send_file_bytes(&mut file, &json!(1), "a\u{202e}b").unwrap();
+        assert!(String::from_utf8(file).unwrap().contains("a\u{202e}b"));
     }
 
     #[test]

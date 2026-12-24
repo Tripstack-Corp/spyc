@@ -6,8 +6,9 @@
 //! started there meanwhile (#2025).
 
 use super::saved::{restored, saved_now};
-use super::survivors::{gives_its_kill, refuses_beside, restart_shows, saved_and_crashed};
+use super::survivors::{end_it, gives_its_kill, refuses_beside, restart_shows, saved_and_crashed};
 use super::*;
+use crate::pane::earlier::Earlier;
 use crate::state::sessions::{SavedProgramState, SavedTab};
 
 /// A tab without a jar, its program ignoring the hangup, its spyc crashed:
@@ -186,4 +187,68 @@ fn a_save_never_ends_or_names_a_program_its_restart_never_saw_end() {
         );
         shown
     });
+}
+
+/// #2571: a key at an exited tab promises `^a R` starts it only when its
+/// program's end was seen: beside a program that may run on, `^a R` refuses.
+#[test]
+fn a_key_at_an_exited_tab_promises_no_restart_beside_what_may_run() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (first, saved) = outlived_its_spyc(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        too_long_a_directory(&mut app, dir.path());
+        let shown = restored(&mut app, dir.path(), &saved, 1);
+        assert!(runs(first), "premise: the program runs on: {shown}");
+        let said = said_at_a_key(&mut app);
+        let earlier = tabs(&mut app).active().earlier();
+        assert!(
+            matches!(earlier, Earlier::Ran { program: p, .. } if p.pid == first.cast_unsigned()),
+            "a program that runs on reads as {earlier:?}"
+        );
+        assert!(
+            said.contains("once its program has ended"),
+            "above it: {shown}; the status line: {said:?}"
+        );
+        end_it(first);
+        // A tab whose first start failed: that start looked first, and nothing of
+        // the tab's ran.
+        app.open_pane_tab_in("cat", dir.path());
+        let said = said_at_a_key(&mut app);
+        assert_eq!(
+            tabs(&mut app).active().earlier(),
+            Earlier::Ended,
+            "premise: nothing ran in it"
+        );
+        assert!(
+            said.contains("`^a-R` to restart,"),
+            "it never had a program: {said:?}"
+        );
+        app.state.active_project_mut().config.pane.jars = false;
+        assert!(app.open_pane_tab_in("true", dir.path()));
+        let said = said_at_a_key(&mut app);
+        assert!(
+            said.contains("`^a-R` to restart,"),
+            "its end was seen: {said:?}"
+        );
+    });
+}
+
+/// What the status line says at a key typed to the active tab, which has
+/// exited.
+fn said_at_a_key(app: &mut App) -> String {
+    eventually("the tab reads as exited", || {
+        app.apply_pane_starts();
+        app.drain_pane_output();
+        tabs(app).mark_exited();
+        tabs(app).active().is_closed()
+    });
+    app.set_pane_focus(true);
+    app.snapshot_pane_routing();
+    app.state.flash = None;
+    app.handle_key(key('x')).unwrap();
+    let said = app.flash_text().unwrap_or_default().to_string();
+    assert!(said.contains("pane exited"), "premise: {said:?}");
+    said
 }

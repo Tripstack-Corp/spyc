@@ -95,8 +95,11 @@ const NAMED_PARAMS: &[&str] = &["cmd", "command", "cmd_display", "title", "label
 /// The calls that clean a name; what is inside one is clean.
 const CLEANERS: &[&str] = &[
     "clean::shown(",
+    "clean::shown_joined(",
     "clean::shown_name(",
+    "clean::shown_name_joined(",
     "clean::shown_path(",
+    "clean::shown_path_joined(",
     "clean::seen(",
     "shown_label(",
     "shown(",
@@ -124,11 +127,6 @@ const SHOWN_RAW: &[(&str, &str, &str)] = &[
         "`cmd` is the name of the `:` command typed",
     ),
     (
-        "src/app/lua.rs",
-        "lua: {message}",
-        "`message` is the error spyc's MCP handler answers a Lua call with; the `cmd` it answers is an `McpCommand`, not a command line",
-    ),
-    (
         "src/app/mcp.rs",
         "info.label.as_given(AsGiven::HeldStatusAnswer)",
         "`report_status`'s answer, which `mcp::answer` cleans on its way out and nothing cuts (#1977)",
@@ -136,7 +134,7 @@ const SHOWN_RAW: &[(&str, &str, &str)] = &[
     (
         "src/app/menus.rs",
         "{title} · ? all keys",
-        "a tab's menu is titled by `TabLabel::shown()` (`tab_target`); an entry's by its file's name as it is, older than #1868 and filed as #1976",
+        "a menu's title, which each caller has cleaned: a tab's label by `TabLabel::shown()` (`tab_target`), a file's name by `clean::shown_path_joined` and a project's by `clean::shown_name_joined`",
     ),
     (
         "src/app/render/overlays.rs",
@@ -830,7 +828,12 @@ fn path_cut_offenders(code: &[char]) -> (usize, Vec<String>) {
             offenders.push(statement.split_whitespace().collect::<Vec<_>>().join(" "));
         }
     }
-    for cleaner in ["clean::shown(", "clean::shown_name("] {
+    for cleaner in [
+        "clean::shown(",
+        "clean::shown_joined(",
+        "clean::shown_name(",
+        "clean::shown_name_joined(",
+    ] {
         for at in find_all(code, cleaner) {
             let open = at + cleaner.chars().count() - 1;
             let Some(close) = closing(code, open) else {

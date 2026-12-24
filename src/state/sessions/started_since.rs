@@ -3,9 +3,11 @@
 //! the save names the program the restart ended, and restored as saved, the
 //! tab would start beside the one that runs. Each start is marked before its
 //! program can run (`pane::jar::start_mark`), and a saved session is read
-//! with the marks: a tab restarted since is the restarted one, and one saved
-//! as it started names the program that start began.
+//! with the marks: a tab restarted since is the restarted one, one saved as it
+//! started names the program that start began, and one whose program has ended
+//! names what a restore started in its place.
 
+use crate::pane::earlier::Earlier;
 use crate::pane::jar::start_mark::{Start, mid_start};
 use crate::state::sessions::{Manifest, SavedProgramState, SavedTab};
 
@@ -21,7 +23,9 @@ pub(super) fn follow(manifest: &mut Manifest, starts: &[Start]) {
 }
 
 /// The start in `tab`'s place that its save doesn't name: its last restart,
-/// or the start that save caught going, once it had started something.
+/// the start that save caught going, once it had started something, one told
+/// to end whose program it doesn't name, or one made since that save's own
+/// program ended ([`since_its_end`]).
 fn since<'a>(tab: &SavedTab, starts: &'a [Start]) -> Option<&'a Start> {
     if tab.pane_id.is_empty() {
         return None;
@@ -32,8 +36,22 @@ fn since<'a>(tab: &SavedTab, starts: &'a [Start]) -> Option<&'a Start> {
     last.or_else(|| {
         (starts.iter())
             .find(|s| s.tab == tab.pane_id)
-            .filter(|s| mid_start(tab) && (s.jar.is_some() || s.program.is_some()))
+            .filter(|s| s.jar.is_some() || s.program.is_some() || s.asked())
+            .filter(|s| {
+                let unnamed = mid_start(tab) || (s.told && tab.jar_program.is_none());
+                unnamed || since_its_end(tab, s)
+            })
     })
+}
+
+/// Whether `start`, of `tab` by the id its save has, as a restore's is, was
+/// made since that save: the mark names another jar and program than the save
+/// does, and the save's has ended, as every start finds first. A mark of the
+/// save's own start, or of its jar taken back, names what the save does.
+fn since_its_end(tab: &SavedTab, start: &Start) -> bool {
+    let own_jar = start.jar.is_some() && start.jar == tab.jar_process;
+    let own_program = start.program.is_some() && start.program == tab.jar_program;
+    !own_jar && !own_program && Earlier::of_saved(tab).shown_ended().is_ok()
 }
 
 /// `tab` as a save made once `start` had got so far would have it.
@@ -49,6 +67,7 @@ fn name(tab: &mut SavedTab, start: &Start) {
     tab.jar_process = start.jar;
     tab.jar_program = start.program;
     tab.program_state = match start.program {
+        _ if start.told => SavedProgramState::ToldToEnd,
         Some(_) => SavedProgramState::Running,
         // It began once the program before it was found ended.
         None if start.ran_nothing() => SavedProgramState::Ended,
@@ -92,6 +111,7 @@ mod tests {
             jar: program.map(|pid| process(pid + 1)),
             program: program.map(process),
             unasked: false,
+            told: false,
         }
     }
 
@@ -197,10 +217,148 @@ mod tests {
                 SavedProgramState::Running,
             )
         );
-        assert_eq!(read(ran("a"), &starts).2, Some(10));
+        let (runs, running) = running();
+        assert_eq!(read(running, &starts).2, Some(runs.0.id()));
         let unnamed = serde_json::json!({"jar_socket": "/j/x.sock"});
         let nameless = start("b", &[""], Some(20));
         assert_eq!(read(unnamed, &[nameless]).2, None, "a tab with no id");
+    }
+
+    /// A program that runs until dropped.
+    struct Runs(std::process::Child);
+
+    impl Drop for Runs {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    /// The tab `a` as saved with a program that runs.
+    fn running() -> (Runs, serde_json::Value) {
+        use crate::fork_lock::Fork as _;
+        use std::os::unix::process::CommandExt as _;
+        let runs = std::process::Command::new("sleep")
+            .arg("60")
+            .process_group(0)
+            .fork_spawn()
+            .unwrap();
+        let mut tab = ran("a");
+        tab["jar_program"] =
+            serde_json::to_value(crate::pane::jar::process_of(runs.id()).unwrap()).unwrap();
+        (Runs(runs), tab)
+    }
+
+    /// A restored tab keeps its id, so its start's mark replaces none. It is
+    /// followed once what the save names has ended, as the start found first,
+    /// and not where it is the save's own: a take-back's, or an earlier start's.
+    #[test]
+    fn a_restored_tabs_start_is_read_once_its_saves_program_has_ended() {
+        let later = start("a", &[], Some(20));
+        let ended = serde_json::json!({
+            "pane_id": "a", "jar_socket": "/j/a.sock", "program_state": "ended",
+        });
+        for saved in [ran("a"), ended] {
+            let (_, _, program, state) = read(saved, std::slice::from_ref(&later));
+            assert_eq!((program, state), (Some(20), SavedProgramState::Running));
+        }
+        let mut own = ran("a");
+        own["jar_process"] = serde_json::to_value(process(21)).unwrap();
+        assert_eq!(
+            read(own, std::slice::from_ref(&later)).2,
+            Some(10),
+            "its jar"
+        );
+        let unnamed = Start {
+            jar: None,
+            program: Some(process(10)),
+            ..later
+        };
+        let mut told = ran("a");
+        told["program_state"] = "told_to_end".into();
+        assert_eq!(
+            read(told, &[unnamed]).3,
+            SavedProgramState::ToldToEnd,
+            "its program"
+        );
+    }
+
+    /// #2050: a start that failed, its jar told to end, reads so, whichever of
+    /// its save and its mark names the program, and whether it was a restart.
+    #[test]
+    fn a_failed_start_reads_as_told_to_end() {
+        let told = |id: &str, replaces: &[&str], program| Start {
+            told: true,
+            ..start(id, replaces, program)
+        };
+        let nameless = serde_json::json!({
+            "pane_id": "a", "jar_socket": "/j/a.sock", "program_state": "told_to_end",
+        });
+        let starting = serde_json::json!({
+            "pane_id": "a", "jar_socket": "/j/a.sock", "program_state": "starting",
+        });
+        for (saved, start, id, program) in [
+            (nameless, told("a", &[], Some(20)), "a", Some(20)),
+            (starting.clone(), told("a", &[], Some(20)), "a", Some(20)),
+            (starting, told("a", &[], None), "a", None),
+            (ran("a"), told("b", &["a"], Some(20)), "b", Some(20)),
+        ] {
+            let (tab, _, ran, state) = read(saved, &[start]);
+            assert_eq!(
+                (tab.as_str(), ran, state),
+                (id, program, SavedProgramState::ToldToEnd)
+            );
+        }
+        let (runs, running) = running();
+        assert_eq!(
+            read(running, &[told("a", &[], Some(20))]).2,
+            Some(runs.0.id()),
+            "a save that names what runs"
+        );
+    }
+
+    /// A start whose jar was asked for its program, and that couldn't name the
+    /// jar in its mark, may have begun one: read off the disk, a tab saved as it
+    /// started names no program, whichever its save names. So is a tab it
+    /// restarted. One no jar was asked for began nothing.
+    #[test]
+    fn a_start_asked_with_no_jar_named_leaves_no_program_to_go_by() {
+        let read = |tab: &serde_json::Value, unasked: bool, socket: Option<&str>| {
+            let tmp = tempfile::tempdir().unwrap();
+            let write = |path: &str, said: &serde_json::Value| {
+                let path = tmp.path().join(path);
+                crate::state::private::make_dir(path.parent().unwrap()).unwrap();
+                crate::state::private::write(&path, said.to_string().as_bytes()).unwrap();
+            };
+            let saved = serde_json::to_value(session(tab.clone())).unwrap();
+            write("sessions/7.json", &saved);
+            let start = Start {
+                socket: socket.map(Into::into),
+                unasked,
+                ..start("b", &["a"], None)
+            };
+            let mark = serde_json::json!({"pid": 1, "started": 5, "start": start});
+            write("jar-tokens/.0123456789abcdef.starting", &mark);
+            let read = crate::state::sessions::load_manifests_in(&tmp.path().join("sessions"));
+            let tab = &read[0].projects[0].tabs[0];
+            (tab.program_state, tab.jar_program.map(|p| p.pid))
+        };
+        let mut caught = ran("b");
+        caught["program_state"] = "starting".into();
+        let nothing_named = (SavedProgramState::Starting, None);
+        let jar = Some("/j/b.sock");
+        assert_eq!(read(&caught, false, jar), nothing_named, "caught starting");
+        assert_eq!(read(&ran("a"), false, jar), nothing_named, "restarted");
+        assert_eq!(
+            read(&caught, true, jar),
+            (SavedProgramState::Starting, Some(10)),
+            "never asked"
+        );
+        assert_eq!(
+            read(&ran("a"), false, None),
+            (SavedProgramState::Running, Some(10)),
+            "a restart with no jar, crashed before its program"
+        );
     }
 
     /// A jar whose path the mark couldn't write is beside the one it replaced.

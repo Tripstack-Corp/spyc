@@ -19,6 +19,7 @@ mod failed_first;
 mod files_gone;
 mod landed;
 mod left_to_end;
+mod let_go;
 mod looks_first;
 mod refused_token;
 mod refuted;
@@ -26,6 +27,7 @@ mod replaced;
 mod said;
 mod saved;
 mod starting;
+mod starts_again;
 mod survivors;
 mod told_right;
 mod unreached;
@@ -56,7 +58,12 @@ fn alive(pid: i32) -> bool {
 /// Open a jarred tab running [`marking`], landed and started: its program's
 /// pid and its jar's socket.
 fn marked_tab(app: &mut App, dir: &Path) -> (i32, PathBuf) {
-    assert!(app.open_pane_tab_in(&marking(dir), dir));
+    tab_noting_its_pid(app, dir, &marking(dir))
+}
+
+/// [`marked_tab`], running `program`, which adds its pid to `dir/pid`.
+fn tab_noting_its_pid(app: &mut App, dir: &Path, program: &str) -> (i32, PathBuf) {
+    assert!(app.open_pane_tab_in(program, dir));
     land(app);
     eventually("its program started", || !starts(dir).is_empty());
     let socket = tabs(app).active().jar_socket().unwrap().to_path_buf();
@@ -2162,8 +2169,13 @@ const NO_CHECK_MS: u64 = 3_600_000;
 /// the refuter's probe. With `stopped`, the jar is held stopped meanwhile, so
 /// it can't look again until the test lets it.
 fn relogin(app: &mut App, dir: &Path, stopped: bool) -> Relogin {
+    let tab = marked_tab(app, dir);
+    relogin_of(app, tab, stopped)
+}
+
+/// [`relogin`] of the open tab whose program's pid and jar's socket are given.
+fn relogin_of(app: &mut App, (first, socket): (i32, PathBuf), stopped: bool) -> Relogin {
     use std::os::unix::fs::PermissionsExt;
-    let (first, socket) = marked_tab(app, dir);
     let jar: i32 = jar_says(&socket, "pid").unwrap().parse().unwrap();
     let scene = Relogin { first, socket, jar };
     let mut saved = app.build_manifest();

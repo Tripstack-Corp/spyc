@@ -1364,19 +1364,58 @@ fn spyc_r(world: &World, home: &str) -> Spyc {
 /// Session `name`'s status and number in the `-r` spyc `d`'s picker once
 /// its jars have answered: a row still `checking` is waited out.
 pub fn judged_row(d: &Spyc, name: &str) -> (String, u8) {
-    let mut number = None;
+    let mut judged = None;
     eventually(
         &format!("the -r picker lists {name}, its jars asked"),
         || {
-            number = picker_number(&d.text(), name);
-            number.is_some() && !picker_status(&d.text(), name).starts_with("checking")
+            judged = judged_in(&d.text(), name);
+            judged.is_some()
         },
         || d.tail(),
     );
-    (
-        picker_status(&d.text(), name),
-        number.expect("listed above"),
-    )
+    judged.expect("judged above")
+}
+
+/// What ends each frame spyc draws (DEC 2026).
+const FRAME_END: &str = "\x1b[?2026l";
+
+/// Session `name`'s status and number in `text`, what a `-r` spyc has
+/// sent its terminal, once its jars have answered. Read from the frames
+/// drawn to their end: what comes after may stop in the middle of a word.
+fn judged_in(text: &str, name: &str) -> Option<(String, u8)> {
+    let text = &text[..text.rfind(FRAME_END)?];
+    let number = picker_number(text, name)?;
+    let status = picker_status(text, name);
+    (!status.starts_with("checking")).then_some((status, number))
+}
+
+/// A picker's row read while it is still being drawn says nothing of its
+/// session, wherever the read cuts it: a `running` read as `runnin` failed
+/// a test (#2504), and a `checking` read as `checki` is no answer either.
+#[test]
+fn a_row_still_being_drawn_is_not_judged() {
+    let frame = |status: &str| {
+        format!(
+            "\x1b[?2026h\x1b[4;3H\x1b[39;49m│2 \x1b[4;12H[1]\x1b[4;17HNUTMEG_CORIANDER\x1b[4;40H{status}\
+             \x1b[4;49Hjust now\x1b[4;64H/tmp/hfj5UbXc/alpha  [sh]\x1b[4;114H│\x1b[5;3H│3 \
+             \x1b[5;12H[2]\x1b[5;17HFENUGREEK_CORIANDER\x1b[5;40H{status}\x1b[5;49Hjust now\
+             \x1b[5;64H/tmp/hfj5UbXc/beta  [sh,sh]\x1b[5;114H│\x1b[?2026l"
+        )
+    };
+    let drawn = frame("checking") + &frame("running");
+    let misread: Vec<(usize, String)> = (0..=drawn.len())
+        .filter(|&end| drawn.is_char_boundary(end))
+        .filter_map(|end| {
+            let (status, _) = judged_in(&drawn[..end], "FENUGREEK_CORIANDER")?;
+            (!status.starts_with("running")).then_some((end, status))
+        })
+        .collect();
+    assert!(
+        misread.is_empty(),
+        "a row was judged before it was drawn, at each of these lengths: {misread:?}"
+    );
+    let (status, number) = judged_in(&drawn, "FENUGREEK_CORIANDER").expect("both frames drawn");
+    assert_eq!((status.starts_with("running"), number), (true, b'2'));
 }
 
 /// Pick row `number` in the `-r` spyc `d`'s picker, and wait for that spyc

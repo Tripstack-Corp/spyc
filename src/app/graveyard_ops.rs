@@ -177,6 +177,7 @@ impl App {
                         crate::spyc_debug!("R: {msg}");
                     }
                 }
+                self.reload_graveyard_rows();
                 self.state.refresh_listing();
             }
             GraveyardOutcome::Restored {
@@ -232,7 +233,7 @@ impl App {
     /// Reload the graveyard from disk into every column showing it, each
     /// cursor staying on its entry. A column listing a directory is not
     /// touched: its cursor indexes files, not graveyard entries.
-    fn reload_graveyard_rows(&mut self) {
+    pub(super) fn reload_graveyard_rows(&mut self) {
         let showing: Vec<Side> = self
             .state
             .active_sides()

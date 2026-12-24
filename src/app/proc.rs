@@ -16,6 +16,12 @@ use crate::{Tui, resume_tui, suspend_tui};
 use super::subshell_banner;
 use super::{Message, Wake};
 
+mod endings;
+mod typed;
+
+use endings::ReaderPanicked;
+pub(super) use endings::{Ending, ending, lost_on_write, reader_error};
+
 /// `tui.input`: in a debug build, the reader's panic at the first F12 it
 /// reads, when `SPYC_PANIC_AT` asks.
 fn f12_panic_point(ev: &Event) {
@@ -90,93 +96,6 @@ impl Drop for ReaderHandle {
         crate::pause::at("reader.stops");
         self.stop_within(Self::STOPS_WITHIN);
     }
-}
-
-/// The error a panic of the input reader ends the loop with. A panic is a
-/// crash, not a quit, so spyc then leaves every tab's jar running
-/// ([`App::end_loop`]).
-#[derive(Debug)]
-struct ReaderPanicked;
-
-/// An error of the terminal itself, which ends the loop: a read of it failed,
-/// or it refused a frame. Its text is the error's own. A closed terminal is a
-/// crash, not a quit (#2075), so spyc then leaves every tab's jar running.
-#[derive(Debug)]
-pub(super) struct TerminalLost(anyhow::Error);
-
-impl std::fmt::Display for TerminalLost {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        std::fmt::Display::fmt(&self.0, f)
-    }
-}
-
-impl std::error::Error for TerminalLost {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        self.0.source()
-    }
-}
-
-/// `e`, a failed write of a frame, as the terminal's loss.
-pub(super) fn lost_on_write(e: anyhow::Error) -> anyhow::Error {
-    TerminalLost(e).into()
-}
-
-/// What the input reader ended on, as the loop's error: its panic, or else
-/// a read of the terminal that failed, the terminal's loss.
-pub(super) fn reader_error(e: std::io::Error) -> anyhow::Error {
-    let panicked = e
-        .get_ref()
-        .is_some_and(<dyn std::error::Error + Send + Sync>::is::<ReaderPanicked>);
-    if panicked {
-        e.into()
-    } else {
-        TerminalLost(e.into()).into()
-    }
-}
-
-/// How the loop ended, for what becomes of the tabs' programs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Ending {
-    /// A quit, or an error of spyc's own: every tab's program is ended.
-    Quit,
-    /// The input reader panicked: a crash, every jar left running.
-    ReaderPanicked,
-    /// The terminal was lost, closed or hung up: a crash, every jar left
-    /// running.
-    TerminalLost,
-}
-
-/// How the loop that ended with `result` ended.
-pub(super) fn ending(result: &anyhow::Result<()>) -> Ending {
-    let Err(e) = result else {
-        return Ending::Quit;
-    };
-    if reader_panicked(result) {
-        Ending::ReaderPanicked
-    } else if e.downcast_ref::<TerminalLost>().is_some() {
-        Ending::TerminalLost
-    } else {
-        Ending::Quit
-    }
-}
-
-impl std::fmt::Display for ReaderPanicked {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("the input reader panicked")
-    }
-}
-
-impl std::error::Error for ReaderPanicked {}
-
-/// Whether the loop ended on the input reader's panic rather than a read
-/// error or a quit.
-pub(super) fn reader_panicked(result: &anyhow::Result<()>) -> bool {
-    result
-        .as_ref()
-        .err()
-        .and_then(|e| e.downcast_ref::<std::io::Error>())
-        .and_then(std::io::Error::get_ref)
-        .is_some_and(<dyn std::error::Error + Send + Sync>::is::<ReaderPanicked>)
 }
 
 /// Ends the input reader as a read error would, if its thread panics: the loop
@@ -311,16 +230,8 @@ impl Reader {
             if self.park.load(Acquire) {
                 // Reached only at loop top, i.e. AFTER any poll/read
                 // returned: we hold no crossterm lock and issue no tty read.
-                // Drain buffered events to empty (dropped), what is held
-                // with them, so none is stranded across the child's tty
-                // ownership, then ack and park. Spurious unparks are safe —
-                // the loop top re-checks `park`.
-                strings.forget_held();
-                while matches!(event::poll(Duration::ZERO), Ok(true)) {
-                    if event::read().is_err() {
-                        break;
-                    }
-                }
+                // Spurious unparks are safe — the loop top re-checks `park`.
+                self.drain_to_park(&mut strings);
                 self.acked.store(true, Release);
                 std::thread::park();
                 continue;
@@ -410,6 +321,7 @@ impl ForegroundExec {
         use std::sync::atomic::Ordering::{Acquire, Release};
         self.acked.store(false, Release);
         self.park.store(true, Release);
+        crate::pause::at_once_made("input.parks");
         let deadline = std::time::Instant::now() + Duration::from_millis(200);
         let mut bell = crate::terminal::looks::Bell::default();
         while !self.acked.load(Acquire) {
@@ -433,8 +345,10 @@ impl ForegroundExec {
         self.reader.unpark();
     }
 
-    /// Run `f` with the reader parked, so only `f` reads the tty.
+    /// Run `f` with the reader parked, so only `f` reads the tty. What was
+    /// typed before goes to the loop.
     fn with_reader_parked<R>(&self, f: impl FnOnce() -> R) -> R {
+        let _kept = typed::Kept::new();
         self.park_and_wait();
         let r = f();
         self.unpark_reader();
@@ -450,6 +364,7 @@ impl ForegroundExec {
         subshell: bool,
         place: ChildPlace,
     ) -> Result<()> {
+        crate::pause::at_once_made("foreground.parks");
         self.park_and_wait();
         let cmd = foreground_command(program, args, subshell, place);
         let r = run_child_in_foreground(terminal, cmd, pause_after, subshell);
@@ -706,21 +621,22 @@ fn run_child_in_foreground(
 /// The kernel tells spyc of its own child's stops alone. Once the child has
 /// stopped, a program it runs may still stop itself a moment later, its screen
 /// put away first, as GNU `less` does behind `git` or a pipeline (#2173): so
-/// from then on spyc looks at the group too, often at first.
+/// for a while spyc looks at the group too, then waits on the child alone
+/// again (#2609): a terminal's stop reaches the whole group, the child in it.
 #[cfg(unix)]
 fn wait_continuing_terminal_stops(pid: rustix::process::Pid) {
     use rustix::process::{Signal, WaitOptions};
-    /// How often spyc looks, once the child has stopped, whether it ended.
+    /// How often spyc looks once the child has stopped.
     const LOOK: Duration = Duration::from_millis(50);
-    /// How many looks also look at the group each time; after them, one in as
-    /// many does.
+    /// How many looks also look at the group each time. The last ends them all
+    /// if nothing is stopped; else one in as many looks again.
     const OFTEN: u32 = 100;
     let from_terminal = [Signal::TSTP, Signal::TTIN, Signal::TTOU].map(Signal::as_raw);
     let run_on = || {
         give_terminal_to(pid);
         let _ = rustix::process::kill_process_group(pid, Signal::CONT);
     };
-    // How many looks since the child last stopped; none before it has.
+    // How many looks since the child last stopped; none in a wait on it alone.
     let mut looks: Option<u32> = None;
     loop {
         let mut how = WaitOptions::UNTRACED;
@@ -744,6 +660,8 @@ fn wait_continuing_terminal_stops(pid: rustix::process::Pid) {
                     && crate::proc_group::any_stopped(pid.as_raw_nonzero().get().unsigned_abs())
                 {
                     run_on();
+                } else if n.is_multiple_of(OFTEN) {
+                    looks = None;
                 }
             }
             Err(rustix::io::Errno::INTR) => {}
@@ -856,7 +774,7 @@ impl super::App {
         // The first terminal may have attached before spyc heard the jar, so
         // whether one is attached is what the log follows, as well as each
         // new attach.
-        let new_client = attached && attaches != self.runtime.attaches_seen;
+        let new_client = attached && attaches != self.runtime.attach.seen;
         if attached && (new_client || !self.runtime.terminal_noted) {
             let (cols, rows) = crossterm::terminal::size().unwrap_or_default();
             self.state
@@ -870,13 +788,18 @@ impl super::App {
         if !new_client {
             return settled;
         }
-        self.runtime.attaches_seen = attaches;
+        self.runtime.attach.seen = attaches;
         self.follow_attached_agent();
         if let Some(jar) = &self.runtime.own_jar {
             jar.follow_terminal();
         }
         let cli = self.view.cli_color;
-        match foreground_exec.with_reader_parked(|| crate::terminal::reattach(terminal, cli)) {
+        let set_up = foreground_exec.with_reader_parked(|| {
+            let (picker, colour, typed) = crate::terminal::reattach(terminal, cli)?;
+            self.take_typed(typed);
+            anyhow::Ok((picker, colour))
+        });
+        match set_up {
             Ok((picker, colour)) => {
                 self.set_picker(picker);
                 let config = self.state.active_project().config.layout.color_depth;
@@ -886,6 +809,7 @@ impl super::App {
                 .state
                 .flash_error(format!("the terminal that attached: {e:#}")),
         }
+        self.mark_own_screen(terminal);
         self.set_shift_esc(crate::terminal::keyboard_enhancement_supported());
         // Read after the probe: its reply came through the client after the
         // client named its terminal.
@@ -1018,7 +942,7 @@ impl super::App {
         self.runtime
             .own_jar
             .as_ref()
-            .is_none_or(|jar| jar.attached() && jar.attaches() == self.runtime.attaches_seen)
+            .is_none_or(|jar| jar.attached() && jar.attaches() == self.runtime.attach.seen)
     }
 }
 
@@ -1319,7 +1243,7 @@ mod foreground_exec_tests {
         })
         .join();
         let panicked = crate::app::sources::take_reader_result(&read_err);
-        assert!(super::reader_panicked(&panicked), "{panicked:?}");
+        assert!(super::endings::reader_panicked(&panicked), "{panicked:?}");
         assert_eq!(
             panicked.as_ref().map_err(ToString::to_string),
             Err("the input reader panicked".to_string())
@@ -1330,9 +1254,9 @@ mod foreground_exec_tests {
         ] {
             err_tx.send(error).unwrap();
             let ended = crate::app::sources::take_reader_result(&read_err);
-            assert!(!super::reader_panicked(&ended), "{ended:?}");
+            assert!(!super::endings::reader_panicked(&ended), "{ended:?}");
         }
-        assert!(!super::reader_panicked(&Ok(())));
+        assert!(!super::endings::reader_panicked(&Ok(())));
     }
 
     /// #2075, the owner's ruling: a closed terminal is a crash, not a quit,

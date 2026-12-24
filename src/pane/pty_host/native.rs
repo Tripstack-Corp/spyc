@@ -80,8 +80,29 @@ const fn winsize(size: PtySize) -> Winsize {
     }
 }
 
+/// What a spyc run in another spyc's pane sees of that pane: its spyc, its id
+/// and its context. A program here is in no such pane, whatever `env` names.
+const OF_AN_OUTER_PANE: [&str; 3] = [
+    "SPYC_MCP_SOCK",
+    "SPYC_PANE_ID",
+    crate::context::CONTEXT_ENV_VAR,
+];
+
+/// Whether a program started here, in no jar of its own, is given spyc's own
+/// variable `key`. The jar spyc itself is in isn't the jar of a pane `env`
+/// names, whose agent would act in the outer spyc's project by it (#2066). A
+/// program told of no pane keeps it: `spyc attach` and `spyc shutdown`
+/// refuse by it (`jar::attach::inside_spyc_here`).
+fn inherited(key: &OsStr, env: &[(String, String)]) -> bool {
+    let in_a_pane = env.iter().any(|(k, _)| k == "SPYC_PANE_ID");
+    spyc_jar::program_env::passed_on(key)
+        && !OF_AN_OUTER_PANE.iter().any(|name| key == *name)
+        && !(in_a_pane && key == "SPYC_JAR_SOCKET")
+}
+
 /// Start `argv` on the PTY whose slave is `slave`, in `cwd` (home when it
-/// isn't a directory), with spyc's environment and `env` over it.
+/// isn't a directory), with what of spyc's environment is [`inherited`] and
+/// `env` over it.
 pub(in crate::pane) fn spawn(
     slave: &OwnedFd,
     argv: &[String],
@@ -90,12 +111,11 @@ pub(in crate::pane) fn spawn(
 ) -> anyhow::Result<std::process::Child> {
     let program = argv.first().context("no program to start")?;
     let mut vars: Vec<(OsString, OsString)> = std::env::vars_os()
-        .filter(|(k, _)| spyc_jar::program_env::passed_on(k))
+        .filter(|(k, _)| inherited(k, env))
         .collect();
     vars.extend(env.iter().map(|(k, v)| (k.into(), v.into())));
     if !vars.iter().any(|(k, _)| k == "SHELL") {
-        let uid = rustix::process::getuid().as_raw();
-        vars.push(("SHELL".into(), login_shell(uid)));
+        vars.push(("SHELL".into(), users_shell()));
     }
     let dir = if cwd.is_dir() {
         cwd.to_path_buf()
@@ -158,6 +178,11 @@ pub(in crate::pane) fn spawn(
         });
     }
     crate::fork_lock::forking(|| cmd.spawn()).with_context(|| format!("start {program} on a PTY"))
+}
+
+/// The `SHELL` a program is given when spyc has none to pass on.
+pub(in crate::pane) fn users_shell() -> OsString {
+    login_shell(rustix::process::getuid().as_raw())
 }
 
 /// The shell the password database has for user `uid`, else `/bin/sh` when it

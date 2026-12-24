@@ -56,7 +56,8 @@
 //!
 //! A session whose spyc ends with no quit of its own, a crash or a panic,
 //! ends its jar; its tabs' jars run on, and `spyc attach`, its terminal given
-//! back, says that `spyc -r` brings the session back (`ended_hint`).
+//! back, says that the session ended and that `spyc -r` brings it back
+//! (`session_over`).
 //!
 //! The terminal's SSH agent goes with it: `spyc attach` names it, and the
 //! session's spyc points its tabs there (`pane::ssh_agent`).
@@ -83,9 +84,10 @@ mod offer;
 mod restart;
 mod way_on;
 
+pub(super) use restart::between_images;
 #[cfg(test)]
 use restart::{OutOfReach, spyc_runs_by};
-use restart::{Wait, after_restart, between_images, out_of_reach, spyc_runs, waited_for_restart};
+use restart::{Wait, after_restart, out_of_reach, spyc_runs, waited_for_restart};
 
 /// How long a takeover waits for the old client to let go: past the longest
 /// a jar is silent, parked for an upgrade (asserted in `super`), so a busy
@@ -143,7 +145,7 @@ pub fn run(name: Option<&str>, force: bool) -> anyhow::Result<()> {
         .clone(),
     };
     let token = super::tokens::load_in(&tokens_dir()?, &chosen.socket)
-        .ok_or_else(|| anyhow::Error::msg(way_on::no_token(&chosen.name)))?;
+        .ok_or_else(|| anyhow::Error::msg(no_token("attach", &chosen)))?;
     // Before the takeover, which would end another terminal's client for one
     // that can't attach (#2194).
     anyhow::ensure!(
@@ -182,18 +184,22 @@ pub fn run(name: Option<&str>, force: bool) -> anyhow::Result<()> {
     name_this_terminal(&chosen.socket);
     crate::terminal::restore_on_signal(&displaced(&chosen.name));
     let spyc = session_spyc(&chosen.socket);
+    crate::pause::at("attach.connects");
     let attached = super::place::attach(&chosen.socket, &token);
     crate::pause::at("attach.ended");
     // The session's spyc may have ended without a quit of its own (killed,
     // crashed): its jar, holding only the exit, ends too. Judged on evidence:
     // the jar's lock, or the spyc it ran gone by its start time.
     if session_ended(&chosen.socket) || spyc.is_some_and(gone) {
+        // A spyc that quits, or whose session moves into another, forgets the
+        // token first, and says on this terminal what became of the session.
+        let died = super::session::token_of(&chosen.socket).as_deref() == Some(token.as_slice());
         super::session::forget_this_token(&chosen.socket, &token);
-        if let Some(hint) = ended_hint(&chosen.name) {
-            eprintln!("spyc: {hint}");
+        if let Some(said) = session_over(&chosen.name, died) {
+            eprintln!("spyc: {said}");
         }
     }
-    attached
+    attached.map_err(|e| way_on::or_lost(&chosen.name, e))
 }
 
 /// What a terminal attached to the session `name` is left saying as SIGTERM
@@ -204,6 +210,18 @@ fn displaced(name: &str) -> String {
         "spyc: {name} was detached here by SIGTERM, as when another terminal attaches to it; \
          `spyc attach {name}` takes it back"
     )
+}
+
+/// What a terminal is left saying of the session `name` it showed: that it
+/// ended, when its spyc `died` and couldn't say so (#2008), and what its tabs
+/// still run (`ended_hint`).
+fn session_over(name: &str, died: bool) -> Option<String> {
+    let hint = ended_hint(name);
+    if !died {
+        return hint;
+    }
+    let hint = hint.map_or_else(String::new, |hint| format!("; {hint}"));
+    Some(format!("the session {name} ended{hint}"))
 }
 
 /// `e`, why `spyc attach` of the session `name` ends before it attaches,
@@ -581,6 +599,21 @@ fn address_of(socket: &Path) -> Option<String> {
     socket.file_stem()?.to_str().map(String::from)
 }
 
+/// An error saying so once `session`'s jar has gone, or holds only its spyc's
+/// exit.
+fn unless_over(session: &Running) -> anyhow::Result<()> {
+    let gone = matches!(
+        socket_state(&session.socket),
+        SocketState::Stale | SocketState::Missing
+    );
+    anyhow::ensure!(
+        !gone && !ended(&session.socket),
+        "{} ended while `spyc attach` asked; nothing to attach to",
+        session.name
+    );
+    Ok(())
+}
+
 /// The client attached to `session` now, read from its jar after any
 /// question, and when it started: `None` with none attached. A pid is the
 /// jar's client only while the jar names it, so the jar is asked on each
@@ -589,15 +622,7 @@ fn address_of(socket: &Path) -> Option<String> {
 fn attached_now(session: &Running) -> anyhow::Result<Option<(i32, Identity)>> {
     let until = Instant::now() + TAKEOVER_WAIT;
     loop {
-        let gone = matches!(
-            socket_state(&session.socket),
-            SocketState::Stale | SocketState::Missing
-        );
-        anyhow::ensure!(
-            !gone && !ended(&session.socket),
-            "{} ended while `spyc attach` asked; nothing to attach to",
-            session.name
-        );
+        unless_over(session)?;
         if let Some(first) = unless_met(client_of(&session.socket))? {
             let Some(pid) = first else {
                 return Ok(None);
@@ -693,8 +718,15 @@ pub fn choose<'a>(
     }
 }
 
-/// `why` no session was chosen for the name `asked` and, when none runs in a
-/// jar of its own, what to do: the saved sessions `spyc -r` brings back with
+/// [`way_on::no_token`], of `session`.
+pub(super) fn no_token(command: &str, session: &Running) -> String {
+    let pid = super::shutdown::program_pid(&session.socket);
+    way_on::no_token(command, &session.name, pid)
+}
+
+/// `why` no session was chosen for the name `asked` and what to do: what
+/// brings that session back, when it is saved here (#2542); else, when none
+/// runs in a jar of its own, the saved sessions `spyc -r` brings back with
 /// their programs still running (#1846), as `restorable` names them, since a
 /// spyc that wasn't in a jar of its own, gone with its terminal, left its
 /// tabs' jars running; with none, a session to restore or start (#2286).
@@ -702,12 +734,15 @@ fn or_restore(
     why: String,
     running: &[Running],
     asked: Option<&str>,
-    restorable: impl FnOnce(&[Manifest]) -> Vec<String>,
+    restorable: impl Fn(&[Manifest]) -> Vec<String>,
 ) -> String {
+    let saved = crate::state::sessions::load_manifests();
+    if let Some(way_on) = asked.and_then(|a| way_on::of_asked(&saved, a, &restorable)) {
+        return format!("{why}; {way_on}");
+    }
     if !running.is_empty() {
         return why;
     }
-    let saved = crate::state::sessions::load_manifests();
     let way_on = restore_hint(&restorable(&saved))
         .unwrap_or_else(|| way_on::said(way_on::to_restore(&saved, asked).as_deref()));
     format!("{why}; {way_on}")
@@ -728,10 +763,22 @@ fn restorable(manifests: &[Manifest]) -> Vec<String> {
 }
 
 /// What `spyc attach` says as the session `name` it was attached to ends
-/// with no quit of its own, a crash or a panic: that `spyc -r` brings back
-/// what its tabs still run.
-fn ended_hint(name: &str) -> Option<String> {
+/// with no quit of its own, a crash or a panic, and `spyc shutdown` once it has
+/// ended: that `spyc -r` brings back what its tabs still run.
+pub(super) fn ended_hint(name: &str) -> Option<String> {
     ended_hint_in(&crate::state::sessions::load_manifests(), name)
+}
+
+/// Whether a jar the saved session `name` lists, that no spyc runs, may still
+/// run its program and doesn't say, so [`ended_hint`] can't: one that is
+/// stopped, or about to end.
+pub(super) fn cant_tell(name: &str) -> bool {
+    let saved = crate::state::sessions::load_manifests();
+    let named = saved.iter().filter(|m| m.name == name);
+    let silent = |socket: &Path| {
+        super::token_known(None, socket) && way_on::may_run(socket) && jar_said(socket).is_none()
+    };
+    !holding(named, Manifest::running, silent).is_empty()
 }
 
 /// [`ended_hint`], the saved sessions `manifests`.
@@ -883,6 +930,7 @@ fn take_over(session: &Running) -> anyhow::Result<()> {
     let until = Instant::now() + TAKEOVER_WAIT;
     let mut kill_at = Some(Instant::now() + TERM_GRACE);
     loop {
+        unless_over(session)?;
         match client_of(&session.socket) {
             Ok(Some(still)) if still == pid => {
                 if kill_at.is_some_and(|at| Instant::now() >= at) {
@@ -2061,10 +2109,10 @@ mod tests {
     /// Owner ruling 77: a link into a versioned folder, `bin/spyc` naming
     /// `versions/2.4.0/spyc`, moved to `versions/3.0.0/spyc` by the next
     /// install. A session's spyc started through the link runs from the
-    /// link's path, as macOS's `current_exe` keeps it: that path is the new
+    /// link's path (`spyc_jar::started_by`): that path is the new
     /// file now, the one `spyc attach` runs, so the session is behind and is
-    /// offered the upgrade. One whose path was read with the link followed,
-    /// as Linux reads `/proc/self/exe`, runs from `versions/2.4.0/spyc`,
+    /// offered the upgrade. One started from the file itself, or whose path
+    /// was read with the link followed, runs from `versions/2.4.0/spyc`,
     /// which the install left as it was: another file than `spyc attach`'s,
     /// and no newer one there, so it is offered nothing (its own stamp, in
     /// `app::detach`'s tests, finds nothing newer either).
@@ -2082,8 +2130,7 @@ mod tests {
         std::os::unix::fs::symlink(new, &moved).unwrap();
         std::fs::rename(&moved, &link).unwrap();
 
-        // `spyc attach` run through the link: its own path kept (macOS) or
-        // followed (Linux).
+        // `spyc attach` run through the link: its own path kept, or followed.
         for here in [&link, new] {
             assert!(
                 same_file(&link, here),

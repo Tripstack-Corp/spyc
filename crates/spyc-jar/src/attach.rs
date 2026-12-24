@@ -2,7 +2,8 @@
 //!
 //! `spyc-jar attach SOCKET TOKEN_FILE` reaches a jar as a terminal or `ssh host
 //! spyc-jar attach …` would reach spyc's outer jar. It puts the terminal in raw mode, sends what is typed as input, writes
-//! output back, and on detach (`^\` read alone) or the program's exit sends a fixed reset:
+//! output back, and on detach (`^\` read alone, or last of what was typed as it
+//! connected) or the program's exit sends a fixed reset:
 //! a relay that doesn't parse can't know which modes the program turned on.
 //! What was typed before it started is dropped, as typed blind; what is typed
 //! as it connects waits in the terminal until it can go.
@@ -50,9 +51,9 @@ const ATTACH_PING: Duration = Duration::from_secs(2);
 /// longest it reads nothing, parked for an upgrade.
 const WRITE_STALL: Duration = Duration::from_secs(20);
 
-/// How long a client the jar dropped asks it what became of it: past the
-/// longest a jar answers nothing, parked for an upgrade (review finding
-/// B11).
+/// When a client the jar dropped, asking it what became of it, says that it
+/// waits: past the longest a jar answers nothing, parked for an upgrade
+/// (review finding B11).
 const DESCRIBE_PATIENCE: Duration = Duration::from_secs(20);
 
 // SPYC-TRAP(jar-outwait): the client is heard from inside the jar's deadline,
@@ -388,7 +389,8 @@ impl Drop for Told {
 }
 
 /// Input to the program; a read of `^\` alone detaches, and a read that holds
-/// it among other bytes, a paste, goes to the program whole. Keys typed
+/// it among other bytes, a paste, goes to the program whole, but for the first
+/// ([`detaches`]). Keys typed
 /// between connections were typed blind, and go nowhere: each read is made and
 /// sent under the link's lock, which a reconnect holds while it drops what
 /// waits and sets the next connection, so keys read under one connection never
@@ -398,6 +400,7 @@ fn relay_input(link: &Link, ended: mpsc::Sender<Ended>) -> anyhow::Result<()> {
     crate::threads::start("attach-input", move || {
         let stdin = std::io::stdin();
         let mut buf = [0u8; 4096];
+        let mut first = true;
         let why = loop {
             // Waited for without the lock, which a reconnect needs. A
             // reconnect may drop what this saw before the lock is taken, so
@@ -406,7 +409,7 @@ fn relay_input(link: &Link, ended: mpsc::Sender<Ended>) -> anyhow::Result<()> {
                 break "input closed";
             }
             held_input();
-            let why = relay_once(&stdin, &mut buf, lock(&link).as_ref());
+            let why = relay_once(&stdin, &mut buf, &mut first, lock(&link).as_ref());
             if let Some(why) = why {
                 break why;
             }
@@ -417,26 +420,39 @@ fn relay_input(link: &Link, ended: mpsc::Sender<Ended>) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// What the jar at `socket` says of itself. A jar that doesn't answer while
-/// its lock says it runs is asked again, for [`DESCRIBE_PATIENCE`]: one
-/// parked for an upgrade answers nothing for a while, and a client that took
-/// that for an end left its user at a shell (review finding B11). A jar
-/// whose lock is free, or gone, is gone. An answer that met a critical kind
-/// this client doesn't know is the client rule's, and asks no more.
-fn described(socket: &Path) -> Result<Option<Vec<(String, String)>>, UnknownKind> {
-    let until = Instant::now() + DESCRIBE_PATIENCE;
+/// What the jar at `socket` says of itself, or why the wait for it ends. A jar
+/// that doesn't answer while its lock says it runs is asked again for as long
+/// as that takes: one parked for an upgrade, or stopped, answers nothing for a
+/// while, and a client that took that for an end left its user at a shell
+/// (review finding B11, #1925). The terminal says so after
+/// [`DESCRIBE_PATIENCE`], and `^\` leaves. A jar whose lock is free, or gone,
+/// is gone. An answer that met a critical kind this client doesn't know is the
+/// client rule's, and asks no more.
+fn described(
+    socket: &Path,
+    ended: &mpsc::Receiver<Ended>,
+) -> Result<Option<Vec<(String, String)>>, Cow<'static, str>> {
+    let mut say_at = Some(Instant::now() + DESCRIBE_PATIENCE);
     loop {
         match crate::client::describe(socket) {
             Ok(fields) => return Ok(Some(fields)),
             Err(e) => {
                 if let Some(met) = met_in(&e) {
-                    return Err(met);
+                    return Err(met.to_string().into());
                 }
                 crate::pause::at("describe-unanswered");
             }
         }
-        if crate::lock::state(socket) != crate::lock::LockState::Held || Instant::now() >= until {
+        if crate::lock::state(socket) != crate::lock::LockState::Held {
             return Ok(None);
+        }
+        if let Ok(Ended::Leave(why)) = ended.try_recv() {
+            return Err(why.into());
+        }
+        if say_at.is_some_and(|at| Instant::now() >= at) {
+            say_at = None;
+            // The terminal is still raw here: a line ends in `\r\n`.
+            eprint!("[the session doesn't answer: waiting for it; ^\\ leaves]\r\n");
         }
         std::thread::sleep(RECONNECT_RETRY);
     }
@@ -472,10 +488,11 @@ const fn held_input() {}
 /// Read the terminal's input once and send its keys over `connected`, the
 /// connection the read was made under; why input ends, when it does. With the
 /// link's lock held, so it never waits: nothing to read now, and it returns
-/// for the next wait without it.
+/// for the next wait without it. `first` until it has read once.
 fn relay_once(
     stdin: &std::io::Stdin,
     buf: &mut [u8],
+    first: &mut bool,
     connected: Option<&Connected>,
 ) -> Option<&'static str> {
     if !input_now(stdin) {
@@ -490,13 +507,21 @@ fn relay_once(
         Err(_) => return Some("input closed"),
     };
     let keys = &buf[..n];
-    if keys == [DETACH] {
-        return Some("detached");
-    }
-    if let Some(connected) = connected {
+    let detaches = detaches(keys, std::mem::take(first) && n < buf.len());
+    let keys = if detaches { &keys[..n - 1] } else { keys };
+    if let Some(connected) = connected.filter(|_| !keys.is_empty()) {
         connected.typed.push(&connected.tx, keys);
     }
-    None
+    detaches.then_some("detached")
+}
+
+/// Whether `keys`, one read of the terminal, end the attach: `^\` alone, or,
+/// in the `first` read, which holds all that was typed as the client connected
+/// (#2617), `^\` last and in no bracketed paste.
+fn detaches(keys: &[u8], first: bool) -> bool {
+    let last = |mark: &[u8]| keys.windows(mark.len()).rposition(|w| w == mark);
+    keys == [DETACH]
+        || first && keys.ends_with(&[DETACH]) && last(b"\x1b[200~") <= last(b"\x1b[201~")
 }
 
 /// Whether the terminal has input, or has gone, now: a poll that doesn't wait.
@@ -554,14 +579,12 @@ fn reconnect(
     token: &[u8],
     ended: &mpsc::Receiver<Ended>,
 ) -> Result<Client, Cow<'static, str>> {
-    let left = described(socket)
-        .map_err(|met| Cow::Owned(met.to_string()))?
-        .and_then(|fields| {
-            fields
-                .into_iter()
-                .find(|(k, _)| k == OWNER_LEFT)
-                .and_then(|(_, v)| OwnerLeft::from_word(&v))
-        });
+    let left = described(socket, ended)?.and_then(|fields| {
+        fields
+            .into_iter()
+            .find(|(k, _)| k == OWNER_LEFT)
+            .and_then(|(_, v)| OwnerLeft::from_word(&v))
+    });
     match left {
         Some(OwnerLeft::Silent) => {}
         Some(OwnerLeft::Detached) => return Err("detached".into()),
@@ -588,6 +611,30 @@ fn reconnect(
             }
             Some(reason::OWNER_PRESENT) => return Err("another terminal attached".into()),
             _ => return Err("the connection closed".into()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::detaches;
+
+    /// `^\` detaches alone, or last of the first read, and never as part of a
+    /// paste, whole, or cut before its end's mark.
+    #[test]
+    fn only_a_typed_detach_key_detaches() {
+        for (keys, first, ends) in [
+            (&b"\x1c"[..], false, true),
+            (b"\x1c", true, true),
+            (b"jk\x1c", true, true),
+            (b"jk\x1c", false, false),
+            (b"\x1cjk", true, false),
+            (b"\x1b[200~a paste\x1c", true, false),
+            (b"\x1b[200~a\x1cb\x1b[201~", true, false),
+            (b"\x1b[200~a paste\x1b[201~\x1c", true, true),
+            (b"\x1b[200~a\x1b[201~\x1b[200~b\x1c", true, false),
+        ] {
+            assert_eq!(detaches(keys, first), ends, "{keys:?}, first: {first}");
         }
     }
 }

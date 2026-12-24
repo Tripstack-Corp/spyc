@@ -925,6 +925,11 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
     (
+        "src/app/archive/given.rs",
+        "take_save",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
         "src/app/archive/screen.rs",
         "screen_mount_paths",
         "an archive's staging, extraction or repack, under the cache or the user's tree",
@@ -971,22 +976,12 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/app/archive/held.rs",
-        "empty_tree",
-        "an archive's staging, extraction or repack, under the cache or the user's tree",
-    ),
-    (
-        "src/app/archive/held.rs",
         "fill",
         "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
     (
         "src/app/archive/held.rs",
         "take_tree",
-        "an archive's staging, extraction or repack, under the cache or the user's tree",
-    ),
-    (
-        "src/app/archive/held.rs",
-        "hold_saved",
         "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
     (
@@ -998,6 +993,16 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "src/app/archive/held.rs",
         "keep_saved",
         "an archive's unwritten changes moved out of its staging, which no handover reads",
+    ),
+    (
+        "src/app/archive/extracted.rs",
+        "list_files",
+        "the list of what a read extracts, beside an archive's staging, which no handover reads",
+    ),
+    (
+        "src/app/archive/held.rs",
+        "do_away",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
     (
         "src/app/archive/extracted.rs",
@@ -1086,7 +1091,7 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/archive/read/mod.rs",
-        "materialize",
+        "materialize_telling",
         "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
     (
@@ -1237,7 +1242,7 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/mcp/server.rs",
-        "discover_live_socket",
+        "discover_among",
         "the MCP socket and its root marker, which every spyc makes for itself",
     ),
     (
@@ -1348,6 +1353,12 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/pane/jar/start_mark.rs",
+        "say_told",
+        "a jar's start mark says its start failed, on that start's worker: no session, token or \
+         socket, and nothing a handover keeps",
+    ),
+    (
+        "src/pane/jar/start_mark.rs",
         "remove",
         "removes a jar's start mark once a save lists the jar, its start fails, or its token is \
          forgotten: no session, token or socket, and a mark left behind names its spyc only \
@@ -1420,7 +1431,7 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "a unit test's temporary state root, made once per test process",
     ),
     ("src/skill/mod.rs", "install_in", "the agent skill's files"),
-    ("src/skill/mod.rs", "remove_all", "the agent skill's files"),
+    ("src/skill/mod.rs", "remove_from", "the agent skill's files"),
     (
         "src/state/event_log.rs",
         "append",

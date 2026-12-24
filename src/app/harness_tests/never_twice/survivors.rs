@@ -359,9 +359,8 @@ fn names_nobody(app: &mut App, dir: &Path, first: i32) {
     never_starts_again(app, dir, first);
 }
 
-/// A save taken mid-start names the program that start replaced, never one
-/// it may have started, so a tab restored from it beside that program
-/// refuses for good.
+/// A save taken mid-start, that start gone ahead, names no program, so a tab
+/// restored from it refuses for good.
 #[test]
 fn a_tab_restored_from_a_mid_start_save_beside_a_survivor_never_restarts() {
     let dir = short_dir();
@@ -371,6 +370,7 @@ fn a_tab_restored_from_a_mid_start_save_beside_a_survivor_never_restarts() {
         let (first, mut saved) = outlived_its_spyc_and_jar(&mut app, dir.path(), &program);
         let _ends = Ends(vec![first]);
         saved.program_state = SavedProgramState::Starting;
+        saved.jar_program = None;
         restored(&mut app, dir.path(), &saved, 1);
         names_nobody(&mut app, dir.path(), first);
     });
