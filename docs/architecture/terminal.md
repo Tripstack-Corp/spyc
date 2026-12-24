@@ -87,7 +87,9 @@ frame (#2254): never call it. It replaced
 `ratatui-image`'s `Picker::from_query_stdio`, which reads on a thread of its
 own and gives up on a timer, leaving that thread blocked on stdin. In the jar
 spike's stage 2b, a spyc started with no terminal attached lost the first keys
-of the terminal that attached later to that thread. A probe that reads past
+of the terminal that attached later to that thread. What was typed before the
+last reply comes back from the probe (`terminal::typed_early`), and an attach
+passes it to the loop (#2617); at a start it is dropped, typed blind. A probe that reads past
 its last reply, or on a thread that outlives it, takes keys from spyc's input
 reader without any error.
 

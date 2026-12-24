@@ -105,8 +105,8 @@ impl Drop for ReaderDeath {
 /// process-global reader mutex indefinitely — so a parked reader holds
 /// no lock and issues no tty read, leaving a foreground child's stdin
 /// uncontended. On park it drains crossterm's buffered events to empty
-/// BEFORE acking ([`Reader::drain_to_park`]), so nothing is stranded
-/// across the child's tty ownership.
+/// (dropping them) BEFORE acking, so nothing is stranded across the
+/// child's tty ownership.
 pub(super) fn spawn_input_reader(
     tx: std::sync::mpsc::Sender<Message>,
     sent: std::sync::Arc<std::sync::atomic::AtomicU64>,

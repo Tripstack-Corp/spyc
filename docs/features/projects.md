@@ -436,7 +436,10 @@ or at another size: `spyc attach NAME` takes a session by the name spyc shows (s
 With none running, it says so and what to do. It names `spyc -r` when a saved session's programs
 still run in their jars, as they do after you quit the terminal a spyc not in a jar of its own ran
 in, and when a saved session can start its programs again, as after a reboot; with
-nothing saved, it says to start `spyc`.
+nothing saved, it says to start `spyc`. Asked by name for a session that isn't in the
+background, it says when that one is open in another terminal (`^d` there leaves it running), or
+that `spyc -r` restores it, also while other sessions run.
+Keys you type as it attaches reach spyc once it is ready.
 If an attached session's spyc crashes, or its jar is killed, `spyc attach` gives your terminal
 back, says the session ended and names `spyc -r`, which brings it back with its tabs' programs still
 running.
@@ -570,11 +573,16 @@ after the question is kept, as [Archives](archives.md) says. Like `spyc attach`,
 from inside spyc, a pane or a shell spyc started; run it from a terminal outside spyc. While the
 session's spyc restarts for an `:upgrade`, it can't be reached: `spyc shutdown` says so and ends
 nothing; run it again a moment later. When a program runs on all the same, as one can when the spyc that a `^d` just detached still holds its
-tab, the shutdown says so. The session is saved, so `spyc -r`
+tab, or when the session's spyc is killed as it ends them, the shutdown says so, and that `spyc -r`
+brings the session back. The session is saved, so `spyc -r`
 can bring it back, its programs started afresh, and its name is free for it as soon as
 `spyc shutdown` returns, which says so in the rare case that the jar holds the name a while longer. `^D` detaches too: most
 terminals send it as `^d`. A session renamed with `:name` while it runs in its own jar
 keeps the name it started as too: `spyc attach` finds it by either.
+
+`spyc attach` and `spyc shutdown` reach a session with a token kept in spyc's state. When that is
+gone while the session runs, both say so and name the spyc to `kill`; `spyc -r` then brings the
+session back, as it does after a crash.
 
 A detached session outlives the terminal it started in, but on some systems not your login:
 

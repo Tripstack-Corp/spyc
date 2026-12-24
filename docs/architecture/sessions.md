@@ -171,7 +171,10 @@ only that token reaches it.
 A session jar whose spyc has ended keeps the exit for an owner, and with it the
 session's name (`attach::named_elsewhere` counts it). A quit from an attached
 terminal has that owner; `spyc shutdown` of a detached session collects the
-exit itself, so the jar ends and the name is free (#2195).
+exit itself, so the jar ends and the name is free (#2195). So does a restore
+of the session saved under that name (`shutdown::free_ended`): straight after a
+crash it came back under another name, told that its own was another
+session's (#2542).
 
 ## A jar's start is marked before the jar runs
 
@@ -235,7 +238,10 @@ since a mark goes only once a save says as much as it does. A mark whose start
 began nothing (no process named, and no jar at its socket) is passed over: the
 program the save names decides. A mark is no saved-session field: a spyc that
 knows only the pid and start in it reads those. A restart with
-`[pane] jars = false` is marked the same way, by its tab's id. The sweep of gone jars spares
+`[pane] jars = false` is marked the same way, by its tab's id. A quit that ends
+starts still going forgets their marks with their jars, and saves instead how
+each came out (`sessions::say_how_tabs_ended`, #2605): saved as starting with no
+mark to read it with, a tab was refused for good. The sweep of gone jars spares
 the jars both the save and the marks name.
 
 <!-- SPYC-TRAP: jar-asked-on-disk-first -->
