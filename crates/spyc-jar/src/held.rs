@@ -294,9 +294,12 @@ fn carried(held: &Held, sock: &UnixStream) {
         why: held.why.clone(),
     };
     let mut s = sock;
+    // Its end is all that ends the program once spyc has gone, and a read
+    // that waits can miss it (#2582).
+    let mut from = crate::awaited::Awaited(sock);
     if proto::write_msg(&mut s, &refused()).is_ok() {
         loop {
-            let reply = match proto::read_msg(&mut s) {
+            let reply = match proto::read_msg(&mut from) {
                 Ok(Some(Msg::Ping { n })) => Msg::Pong { n },
                 Ok(Some(Msg::Describe)) => Msg::Description {
                     fields: describe(held),
