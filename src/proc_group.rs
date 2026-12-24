@@ -75,7 +75,11 @@ pub fn members(pgid: u32) -> Vec<Member> {
             Some(Member {
                 pid: pid.as_u32(),
                 comm: process.name().to_string_lossy().into_owned(),
-                argv: if unread { Vec::new() } else { read_argv(process) },
+                argv: if unread {
+                    Vec::new()
+                } else {
+                    read_argv(process)
+                },
                 // Unreadable sorts as the oldest; a member's start orders and
                 // ages, and never tells one process from another.
                 started_epoch_secs: started_epoch_secs(pid.as_u32()).unwrap_or(0),

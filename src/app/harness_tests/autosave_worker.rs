@@ -114,10 +114,7 @@ fn one_autosave_is_in_flight_at_a_time() {
             .sender_awaited(app.loop_waker(Wake::Autosave));
         settle(app, &mut ctx);
         assert_eq!(app.runtime.autosaves.awaited(), 1, "a second one started");
-        assert!(
-            app.runtime.autosave.due.is_some(),
-            "the change was dropped"
-        );
+        assert!(app.runtime.autosave.due.is_some(), "the change was dropped");
         assert!(
             ctx.scheduler.next().is_none(),
             "the loop would spin on a deadline that has passed"
@@ -140,7 +137,11 @@ fn a_change_made_as_an_autosave_is_in_flight_is_saved_after_it() {
         assert_eq!(app.runtime.autosaves.awaited(), 1, "premise: in flight");
         set(app, "two");
         app.finish_autosave();
-        assert_eq!(saved(), "one", "premise: the first one wrote the first value");
+        assert_eq!(
+            saved(),
+            "one",
+            "premise: the first one wrote the first value"
+        );
         settle(app, &mut ctx);
         app.finish_autosave();
         assert_eq!(saved(), "two", "the change made meanwhile is unsaved");

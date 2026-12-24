@@ -231,7 +231,14 @@ impl Jar {
         extra: &[(&str, &Path)],
         exit_linger: Option<Duration>,
     ) -> Self {
-        Self::start_argv(dirs, socket, flags, extra, spyc_argv(extra, &[]), exit_linger)
+        Self::start_argv(
+            dirs,
+            socket,
+            flags,
+            extra,
+            spyc_argv(extra, &[]),
+            exit_linger,
+        )
     }
 
     /// [`Self::start_with_env`], spyc in it given `args`.
