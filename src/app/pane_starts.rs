@@ -591,7 +591,7 @@ impl App {
             let mut lapsed = std::mem::replace(&mut entry.pane, stand_in);
             let told = lapsed.host.jar_facts().told_to_end;
             entry.pane.host.set_told_to_end(told);
-            entry.pane.carry_held_input(lapsed.take_held_input());
+            entry.pane.hold_input(lapsed.take_undelivered_input());
             lapsed.shutdown_detached(END_WAIT, A_LAPSED_TAB.into(), self.closes());
         }
     }

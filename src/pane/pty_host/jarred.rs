@@ -107,6 +107,12 @@ impl PtyHost {
         Some((self.jar_socket.clone()?, jar.reached()))
     }
 
+    /// What was typed once the jar's connection had ended and never went, in
+    /// order, for the host that takes the jar back to send (#2535).
+    pub(crate) fn take_unsent_input(&self) -> Vec<Vec<u8>> {
+        self.input.take_unsent()
+    }
+
     /// The critical kind the program's jar sent that spyc doesn't know, once
     /// the client rule closed the connection on it (SPYC-TRAP
     /// `jar-client-rule`): the tab's fact. A new jar is a new host's.

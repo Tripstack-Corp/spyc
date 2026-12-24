@@ -61,11 +61,27 @@ impl Pane {
         std::mem::take(&mut self.held_input)
     }
 
+    /// What this pane's jar never took, its connection ended (#2535), then what
+    /// the pane holds: for the pane that takes its jar back.
+    pub fn take_undelivered_input(&mut self) -> HeldInput {
+        let unsent = self.host.take_unsent_input();
+        let mut all: Vec<Held> = unsent.into_iter().map(Held::Bytes).collect();
+        all.append(&mut self.held_input.0);
+        HeldInput(all)
+    }
+
     /// Hold `earlier`, what the pane this one replaces held, ahead of what
     /// this one holds, and send it as this pane's own once nothing is awaited.
     pub fn carry_held_input(&mut self, earlier: HeldInput) {
         let later = std::mem::replace(&mut self.held_input, earlier);
         self.held_input.0.extend(later.0);
+    }
+
+    /// [`Self::carry_held_input`] on the stand-in of a tab taken back while it
+    /// may be typed at: from here on it holds what is sent as well (#2535).
+    pub fn hold_input(&mut self, earlier: HeldInput) {
+        self.carry_held_input(earlier);
+        self.holds_input = true;
     }
 
     /// [`Self::send_key`], now.
@@ -106,10 +122,11 @@ impl Pane {
         self.host.write_all(bytes)
     }
 
-    /// Whether input waits for the jar's answer, taken first if it has come.
+    /// Whether input waits: for the jar's answer, taken first if it has come,
+    /// or on a stand-in for the pane that replaces it.
     fn holding(&mut self) -> bool {
         self.settle_kitty_answer();
-        self.kitty_answer_pending()
+        self.holds_input || self.kitty_answer_pending()
     }
 
     /// Take the jar's answer if it has come, or drop it once moot, and with
