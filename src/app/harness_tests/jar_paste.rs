@@ -6,7 +6,7 @@
 //! marks would have a shell run its lines as commands.
 
 use super::jar_start::{
-    built_jar, eventually, jar_app, land, lapse, short_dir, shows, tabs, type_into,
+    built_jar, eventually, jar_app, jar_says, land, lapse, short_dir, shows, tabs, type_into,
 };
 use super::*;
 use crate::pane::engine::Engine;
@@ -267,6 +267,100 @@ fn a_paste_keeps_its_marks_in_a_tab_moved_to_a_task_and_back() {
         assert_eq!(sent_up_to_k(&jar), "\x1b[200~one\ntwo\n\x1b[201~k");
         jar.vanish();
     });
+}
+
+/// What the program reads of two pasted lines and `k`, its tab moved to a
+/// task, the session let go as `^d` does and taken back by another spyc, and
+/// the task made a tab again. The program prints `says` first; with `then`, it
+/// prints that too, while it is a task and past its jar's snapshot.
+fn read_in_a_tab_of_a_task_taken_back(says: &str, then: Option<&str>) -> String {
+    use crate::handover_fault::Point;
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut first = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        first.state.session_name = Some("ANISE".into());
+        let got = dir.path().join("got");
+        let later = then.map_or_else(String::new, |then| {
+            format!("head -c 1 > /dev/null; printf \"{then}\"; ")
+        });
+        let program = format!(
+            "sh -c 'stty raw -echo; printf \"{says}ready\" || exit 1; {later}exec cat > {}'",
+            got.display()
+        );
+        assert!(first.open_pane_tab_in(&program, dir.path()));
+        land(&mut first);
+        shows(&mut first, "ready");
+        let socket = tabs(&mut first).active().host.jar_socket().unwrap();
+        let socket = socket.to_path_buf();
+        eventually("the jar to hold a snapshot, past the asking", || {
+            first.drain_pane_output();
+            jar_says(&socket, "snapshots").is_some_and(|kept| kept.contains('@'))
+        });
+        first.demote_pane_to_task();
+        if then.is_some() {
+            let host = &mut first.runtime.background_tasks.tasks[0].host;
+            host.write_all(b"x").unwrap();
+            eventually("the task to print what it says later", || {
+                first.drain_background_tasks();
+                first.runtime.background_tasks.tasks[0]
+                    .buffer
+                    .ends_with(b"later")
+            });
+        }
+        let saved = first.save_released(Point::DetachSaved).unwrap();
+        let id = saved.id();
+        first.release_jars(saved, Point::DetachReleased);
+
+        let manifests = crate::state::sessions::load_manifests();
+        let manifest = manifests.iter().find(|m| m.id == id).expect("it was saved");
+        assert_eq!(manifest.tasks.len(), 1, "premise: the task is saved");
+        let mut second = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        second.restore_tasks(&manifest.tasks);
+        super::jar_captures::land(&mut second);
+        if then.is_some() {
+            eventually("the task to read its replay", || {
+                second.drain_background_tasks();
+                second.runtime.background_tasks.tasks[0]
+                    .buffer
+                    .ends_with(b"later")
+            });
+        }
+        second.promote_task_to_pane(None);
+        paste(&mut second, "one\ntwo\n");
+        type_into(&mut second, b"k");
+        let read = || std::fs::read(&got).unwrap_or_default();
+        eventually("the program reads the paste and the key", || {
+            second.drain_pane_output();
+            read().ends_with(b"k")
+        });
+        tabs(&mut second)
+            .active_mut()
+            .shutdown_reporting(END, || {});
+        String::from_utf8(read()).expect("text")
+    })
+}
+
+/// The program asked before its jar's snapshot, where the replay starts, so
+/// only the snapshot says it did.
+#[test]
+fn a_paste_keeps_its_marks_in_a_tab_of_a_task_another_spyc_took_back() {
+    assert_eq!(
+        read_in_a_tab_of_a_task_taken_back("\\033[?2004h", None),
+        "\x1b[200~one\ntwo\n\x1b[201~k"
+    );
+}
+
+/// What the replay says comes after the snapshot; and a program that never
+/// asked would have the marks typed at it.
+#[test]
+fn a_task_taken_back_marks_no_paste_for_a_program_that_wants_none() {
+    for (says, then) in [("\\033[?2004h", Some("\\033[?2004llater")), ("", None)] {
+        assert_eq!(
+            read_in_a_tab_of_a_task_taken_back(says, then),
+            "one\ntwo\nk",
+            "the program printed {says:?}, then {then:?}"
+        );
+    }
 }
 
 /// What a pane says of the marks, for the pane that takes its place: nothing
