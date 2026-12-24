@@ -547,6 +547,34 @@ tool_timeout_sec = 90"#,
     }
 }
 
+/// A jar's socket set by hand in the entry's `env` is one tab's, and codex
+/// would give it to every session's proxy in place of its own.
+#[test]
+fn a_jar_pinned_in_the_codex_entrys_env_is_taken_out() {
+    let s = Sandbox::new();
+    let config = s.home(".codex/config.toml");
+    s.put(
+        &config,
+        r#"[mcp_servers.spyc]
+command = "spyc"
+args = ["--mcp"]
+env_vars = ["SPYC_MCP_SOCK", "SPYC_PANE_ID", "SPYC_JAR_SOCKET"]
+
+[mcp_servers.spyc.env]
+SPYC_JAR_SOCKET = "/run/one-tab.sock"
+MINE = "kept"
+"#,
+    );
+    install(AgentKind::Codex, &s.env).unwrap();
+    let text = std::fs::read_to_string(&config).unwrap();
+    let v: toml::Value = toml::from_str(&text).unwrap();
+    assert_eq!(
+        v["mcp_servers"]["spyc"]["env"],
+        toml::from_str::<toml::Value>(r#"MINE = "kept""#).unwrap(),
+        "{text}"
+    );
+}
+
 #[test]
 fn an_inline_spyc_table_is_edited_where_it_is() {
     let s = Sandbox::new();

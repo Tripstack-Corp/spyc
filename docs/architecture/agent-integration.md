@@ -284,9 +284,10 @@ codex clears it to a fixed allow-list, so its entry lists in `env_vars` the name
 a proxy needs (`mcp::PANE_ENV`): the spyc's socket, the pane's id and
 `SPYC_JAR_SOCKET`. Without the last, codex's proxy can't follow its tab to another
 spyc and, in a script's tab of a spyc run in another's pane, acts in the outer
-spyc's project (#2611). The startup pass adds a name to an entry an older spyc
-wrote, asking nothing. It changes nothing else in the file but in two cases: a
-`SPYC_JAR_SOCKET` set by hand in the entry's `env` table is taken out, as it would
+spyc's project (#2611). The startup pass, which reaches codex only for a user
+who said yes to it, adds a missing name to spyc's entry, asking nothing, and puts
+`command` and `args` back when they differ from what spyc writes. It changes
+nothing else in the file but in two cases: a `SPYC_JAR_SOCKET` set by hand in the entry's `env` table is taken out, as it would
 name one tab's jar to every session; and `toml_edit`, as in any edit spyc makes
 there, writes CRLF as LF, drops a byte order mark, adds a missing last newline and
 gathers one table's dotted keys where others stood between them. A codex already
