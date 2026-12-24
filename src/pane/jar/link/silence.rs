@@ -5,14 +5,16 @@ use std::time::Duration;
 
 use super::super::PING_EVERY;
 
-/// How long the jar is silent before the reader pings it.
-const ASK_AFTER: Duration = PING_EVERY;
+/// How long the jar is silent before the reader pings it: past the answer to
+/// the connection's own ping, which goes out each `PING_EVERY` spyc sends
+/// nothing else (#2610).
+const ASK_AFTER: Duration = PING_EVERY.saturating_add(Duration::from_millis(500));
 
 /// How long after its own ping a jar that has sent nothing is shown as not
-/// answering (C3): three of an idle owner's pings. It decides only that
-/// label, which says no more than that: the connection stays, and the jar's
-/// next frame clears it.
-const ANSWER_DUE: Duration = PING_EVERY.saturating_mul(3);
+/// answering (C3): four of an idle owner's pings after it was last heard. It
+/// decides only that label, which says no more than that: the connection
+/// stays, and the jar's next frame clears it.
+const ANSWER_DUE: Duration = PING_EVERY.saturating_mul(4).saturating_sub(ASK_AFTER);
 
 /// When the jar last sent a frame, and when the reader's own ping went out
 /// unanswered since, both counted from when the reader began.
