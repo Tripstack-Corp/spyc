@@ -262,6 +262,27 @@ fn mkfifo(path: &Path) {
     assert!(made.success(), "mkfifo");
 }
 
+/// Tell the jar at `jar`, which no spyc owns, the first thing a spyc tells a
+/// tab's jar, and no more: spyc sends each pair by itself, and may end between
+/// two.
+fn told_in_part(dirs: &Dirs, jar: &Path) {
+    use spyc_jar::proto::{Msg, Role};
+    let tokens = dirs.state.join("spyc/jar-tokens");
+    let token = std::fs::read(tokens.join(jar.file_stem().unwrap())).unwrap();
+    let (owner, _) =
+        spyc_jar::client::Client::connect(jar, Role::Owner, patience::HANG_GUARD / 2, &token)
+            .unwrap();
+    let is = Msg::SetInfo {
+        key: "is".into(),
+        value: "pane".into(),
+    };
+    owner.send(&is).unwrap();
+    eventually("the jar is told that it holds a tab", || {
+        described(jar, "is").as_deref() == Some("pane")
+    });
+    drop(owner);
+}
+
 /// The variable `name` in `env`.
 fn given(env: &[(String, String)], name: &str) -> Option<PathBuf> {
     let found = env.iter().find(|(k, _)| k == name);
@@ -308,14 +329,14 @@ fn inner_script(root: &Path, starts: Starts) -> PathBuf {
             (jars, format!(" -c '!{noted}'"))
         }
     };
-    let mut tabs = String::new();
-    if !matches!(starts, Starts::Capture { .. }) {
-        tabs = format!("\n[[pane.tab]]\ncommand = \"{}\"\n", script.display());
-    }
-    if matches!(starts, Starts::Tabs { .. }) {
-        let agent = notes("agent.env");
-        tabs += &format!("\n[[pane.tab]]\ncommand = \"sh -c '{agent}'\"\nagent = \"claude\"\n");
-    }
+    let script = format!("\n[[pane.tab]]\ncommand = \"{}\"\n", script.display());
+    let agent = notes("agent.env");
+    let agent = format!("\n[[pane.tab]]\ncommand = \"sh -c '{agent}'\"\nagent = \"claude\"\n");
+    let tabs = match starts {
+        Starts::Tabs { .. } => script + &agent,
+        Starts::HeldScript => script,
+        Starts::Capture { .. } => String::new(),
+    };
     let rc = format!("[pane]\njars = {jars}\n{tabs}");
     std::fs::write(home.join(".spycrc.toml"), rc).unwrap();
     let start = at("inner.sh");
@@ -597,7 +618,26 @@ fn a_script_in_a_jar_told_nothing_whose_spyc_ended_acts_nowhere() {
     let said = spyc_jar::client::describe(&jar).expect("premise: the jar answers");
     let told = |key: &str| said.iter().any(|(k, v)| k == key && !v.is_empty());
     assert!(!told("is") && !told("pane_id"), "premise: {said:?}");
-    nested.acts_nowhere(&nested.script, "own");
+    // Codex is told less: no context file, which names its own spyc.
+    let codex = codex_entry::passed_by_codex(&nested.dirs, &nested.script);
+    nested.acts_nowhere(&nested.script, "untold");
+    nested.acts_nowhere(&codex, "codex-untold");
+
+    told_in_part(&nested.dirs, &jar);
+    eventually("the script's jar has no owner again", || {
+        described(&jar, "owner_pid").is_none_or(|p| p.is_empty())
+    });
+    assert_eq!(described(&jar, "pane_id"), None, "premise: not told which");
+    nested.acts_nowhere(&nested.script, "in-part");
+    nested.acts_nowhere(&codex, "codex-in-part");
+}
+
+/// While its spyc runs, a jar told nothing yet costs codex nothing.
+#[test]
+fn codex_in_a_script_in_a_jar_told_nothing_acts_in_its_own_project() {
+    let nested = nested(Starts::HeldScript, false);
+    let env = codex_entry::passed_by_codex(&nested.dirs, &nested.script);
+    nested.acts_in_its_own_project(&env);
 }
 
 /// The same, the call made before the jar has seen its spyc end: the jar names
@@ -610,7 +650,9 @@ fn a_script_in_a_jar_that_hasnt_seen_its_spyc_end_acts_nowhere() {
     mkfifo(&leaving);
     let inner = nested.inner_pid().to_string();
     nested.inner_ends();
+    let codex = codex_entry::passed_by_codex(&nested.dirs, &nested.script);
     nested.acts_nowhere(&nested.script, "early");
+    nested.acts_nowhere(&codex, "codex-early");
     assert_eq!(described(&jar, "owner_pid"), Some(inner), "premise: unseen");
     let mut go_on = std::fs::OpenOptions::new()
         .write(true)
