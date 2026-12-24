@@ -288,7 +288,9 @@ fn an_upgrade_waits_for_no_task_already_taken_back() {
         }]);
         refused_for(&mut app, "task 1");
         // What a landed start leaves: the task, its jar's socket, no start.
+        // The stand-in is no jar, which a refusal of its own says, so the
+        // question is put to this check alone.
         app.runtime.background_tasks.tasks[0].jar_start = None;
-        taken_up(&mut app);
+        assert_eq!(app.still_taken_back(), None);
     });
 }
