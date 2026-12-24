@@ -437,7 +437,26 @@ mod tests {
             assert!(waiting.folders.len() <= MAX_WAITING, "{n}");
         }
         assert!(waiting.folders.contains(Path::new("/r/target")));
-        assert!((waiting.folders.iter()).all(|dir| judge.may_wait(dir)));
+        // The listings themselves, and what is above one.
+        for high in ["/r/a/b", "/r/a", "/r", "/"] {
+            assert!(!waiting.folders.contains(Path::new(high)), "{high}");
+        }
+    }
+
+    /// Column `a`'s crowded folder doesn't hide what changes in `b`, below it.
+    #[test]
+    fn a_folder_that_waits_hides_no_listing_below_it() {
+        let judge = Judge {
+            columns: vec![("/r".into(), "/r".into()), ("/r".into(), "/r/a/b".into())],
+            preview: None,
+        };
+        let mut waiting = Waiting::default();
+        for n in 0..=MAX_WAITING {
+            waiting.add(format!("/r/a/{n}").into(), EventKind::Any, &judge);
+        }
+        assert!(waiting.folders.contains(Path::new("/r/a")));
+        waiting.add("/r/a/b/c/d".into(), EventKind::Any, &judge);
+        assert!(waiting.paths.contains_key(Path::new("/r/a/b/c/d")));
     }
 
     /// The projects' directory being made is told from a change in it.
