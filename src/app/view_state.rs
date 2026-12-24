@@ -472,7 +472,8 @@ pub struct ViewState {
     /// Tab-completion / cycle state.
     // Module-private (type `TabState` is module-private).
     pub(super) tab_state: Option<TabState>,
-    /// Scroll throttle: timestamp + direction of last processed arrow key.
+    /// Scroll throttle: when the last arrow a wheel may have sent was taken
+    /// in, and which.
     pub(super) scroll_last: Option<(std::time::Instant, KeyCode)>,
     /// A forwarded mouse press is awaiting its release.
     ///
