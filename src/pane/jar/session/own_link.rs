@@ -787,6 +787,28 @@ mod tests {
         }
     }
 
+    /// #2569: spyc waiting for its jar in a sessions folder open to others
+    /// says that the folder is what keeps it, and says nothing of one that
+    /// isn't.
+    #[test]
+    fn a_wait_in_a_folder_open_to_others_names_the_folder() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let (state, _dir, sessions) = private_sessions();
+        let socket = sessions.join("OPEN_FOLDER.sock");
+        let said = |mode| {
+            std::fs::set_permissions(&sessions, std::fs::Permissions::from_mode(mode)).unwrap();
+            crate::state::with_state_root(state.path(), || Named::of(&socket).waiting())
+        };
+        let closed = said(0o700);
+        assert!(!closed.contains("open to others"), "{closed}");
+        let open = said(0o755);
+        assert!(
+            open.contains(&format!("{} is open to others", sessions.display()))
+                && open.contains("^C stops waiting"),
+            "the wait doesn't name the folder: {open}"
+        );
+    }
+
     /// #1982 on Linux: the session jar's socket is missing (a cleaner of the
     /// runtime directory took it; the jar binds it again at its next check),
     /// its lock held throughout. spyc's link waits by the lock past the 20 s
