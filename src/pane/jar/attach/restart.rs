@@ -152,7 +152,7 @@ pub(super) fn out_of_reach(e: &anyhow::Error, socket: &Path, pid: u32) -> Option
 /// nothing listens at its MCP socket, or its listener went before the
 /// request was sent, while the session's jar at `socket` still runs that
 /// spyc: it may be between images (#1991), or have lost its socket (#2052).
-pub(super) fn between_images(e: &anyhow::Error, socket: &Path, pid: u32) -> bool {
+pub(in crate::pane::jar) fn between_images(e: &anyhow::Error, socket: &Path, pid: u32) -> bool {
     nothing_listens(e) && spyc_runs(socket, pid)
 }
 
@@ -172,9 +172,19 @@ fn nothing_listens(e: &anyhow::Error) -> bool {
 }
 
 /// Whether the session's jar at `socket` still runs the spyc `pid`
-/// ([`spyc_runs_by`]).
+/// ([`spyc_runs_by`]), or may: a jar that is there and doesn't answer hasn't
+/// said that its spyc has gone (#2496), and every caller's wait is bounded.
 pub(super) fn spyc_runs(socket: &Path, pid: u32) -> bool {
-    super::super::place::describe(socket).is_ok_and(|fields| spyc_runs_by(&fields, pid))
+    use super::super::place::{SocketState, describe, socket_state};
+    describe(socket).map_or_else(
+        |_| {
+            !matches!(
+                socket_state(socket),
+                SocketState::Stale | SocketState::Missing
+            )
+        },
+        |fields| spyc_runs_by(&fields, pid),
+    )
 }
 
 /// Whether a session's jar, by what it describes, runs the spyc `pid`: it

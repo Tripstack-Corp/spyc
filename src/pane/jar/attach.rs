@@ -83,9 +83,10 @@ mod offer;
 mod restart;
 mod way_on;
 
+pub(super) use restart::between_images;
 #[cfg(test)]
 use restart::{OutOfReach, spyc_runs_by};
-use restart::{Wait, after_restart, between_images, out_of_reach, spyc_runs, waited_for_restart};
+use restart::{Wait, after_restart, out_of_reach, spyc_runs, waited_for_restart};
 
 /// How long a takeover waits for the old client to let go: past the longest
 /// a jar is silent, parked for an upgrade (asserted in `super`), so a busy

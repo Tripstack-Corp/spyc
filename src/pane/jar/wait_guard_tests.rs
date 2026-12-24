@@ -54,7 +54,7 @@ mod checks {
         (
             "src/pane/jar/attach.rs",
             "UPGRADE_WAIT",
-            "a session's spyc restarting, not a jar: running out attaches anyway",
+            "a session's spyc restarting, not a jar: running out says why and attaches nothing",
         ),
         (
             "src/pane/jar/attach.rs",

@@ -70,7 +70,10 @@ pub fn run(name: Option<&str>, yes: bool) -> anyhow::Result<()> {
     let tabs = tabs_of(pid);
     let token = super::session::token_of(&chosen.socket)
         .with_context(|| format!("no token kept for {}", chosen.name))?;
-    let unwritten = Unwritten::from(crate::mcp::ask_unwritten(pid, &token));
+    let unwritten = match crate::mcp::ask_unwritten(pid, &token) {
+        Err(e) if may_be_restarting(&e, &chosen, pid) => return Err(restarting(&chosen)),
+        answer => Unwritten::from(answer),
+    };
     if yes {
         eprint!("{}", unwritten.unsaid());
     } else if !confirmed(
@@ -83,8 +86,12 @@ pub fn run(name: Option<&str>, yes: bool) -> anyhow::Result<()> {
         eprintln!("spyc: {} runs on", chosen.name);
         return Ok(());
     }
-    crate::mcp::ask_shutdown(pid, &token, unwritten.named())
-        .with_context(|| format!("shut down {}", chosen.name))?;
+    crate::mcp::ask_shutdown(pid, &token, unwritten.named()).map_err(|e| {
+        if may_be_restarting(&e, &chosen, pid) {
+            return restarting(&chosen);
+        }
+        e.context(format!("shut down {}", chosen.name))
+    })?;
     crate::pause::at("shutdown.asked");
     let until = Instant::now() + SHUTDOWN_WAIT;
     while !asked.spyc_gone() || asked.jar_awaits_the_exit(&chosen.socket) {
@@ -120,6 +127,22 @@ pub fn run(name: Option<&str>, yes: bool) -> anyhow::Result<()> {
         );
     }
     Ok(())
+}
+
+/// Whether `session`'s spyc `pid`, a request to it having failed with `e`,
+/// can't be reached while its jar runs it: it may be between its images, and
+/// has been asked nothing (#2496).
+fn may_be_restarting(e: &anyhow::Error, session: &Running, pid: i32) -> bool {
+    u32::try_from(pid).is_ok_and(|pid| super::attach::between_images(e, &session.socket, pid))
+}
+
+/// What a shutdown that found `session`'s spyc restarting says.
+fn restarting(session: &Running) -> anyhow::Error {
+    let name = &session.name;
+    anyhow::anyhow!(
+        "{name} runs on: its spyc can't be reached, and may be restarting; `spyc shutdown {name}` \
+         in a moment tries again"
+    )
 }
 
 /// What the session's spyc said of its archives' unwritten changes.
