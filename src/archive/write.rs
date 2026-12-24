@@ -216,15 +216,20 @@ fn as_the_old_one(old: &File, new: &File) -> Result<()> {
     {
         let _ = fchown(new, None, Some(was.gid()));
     }
-    let mut mode = was.mode() & 0o777;
-    if new.metadata()?.gid() != was.gid() {
-        // Another group's members get no more than anyone has.
-        mode &= 0o707 | (mode & 0o007) << 3;
-    }
+    let mode = mode_for(was.mode() & 0o777, new.metadata()?.gid() == was.gid());
     if now.mode() & 0o777 != mode {
         new.set_permissions(std::fs::Permissions::from_mode(mode))?;
     }
     Ok(())
+}
+
+/// The mode for a file that replaces one of mode `was`: that one, or, when it is
+/// of another group, no more for that group than for anyone.
+const fn mode_for(was: u32, same_group: bool) -> u32 {
+    if same_group {
+        return was;
+    }
+    was & (0o707 | (was & 0o007) << 3)
 }
 
 /// Where the archive at `archive` is: a link to it stays one, and what it leads to
@@ -605,6 +610,24 @@ mod tests {
             snapshot_original: false,
             free_space_margin: 0,
             verify_budget: u64::MAX,
+        }
+    }
+
+    /// The members of a group the archive wasn't open to read and change nothing
+    /// that not everyone may.
+    #[test]
+    fn a_file_of_another_group_is_open_to_it_only_as_to_anyone() {
+        for (was, other) in [
+            (0o644, 0o644),
+            (0o664, 0o644),
+            (0o640, 0o600),
+            (0o660, 0o600),
+            (0o600, 0o600),
+            (0o755, 0o755),
+            (0o606, 0o606),
+        ] {
+            assert_eq!(mode_for(was, true), was, "{was:o}, the same group");
+            assert_eq!(mode_for(was, false), other, "{was:o}, another group");
         }
     }
 
