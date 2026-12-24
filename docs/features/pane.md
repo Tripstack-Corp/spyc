@@ -595,7 +595,8 @@ why, and the rest stay on the build they run.
 
 `spyc --jars` lists your jars: each tab's label, whether it's a pane, a task or a `!` capture, its
 agent and project, its program's pid, its jar's pid, the build its jar runs, and whether a spyc
-owns it, with that spyc's pid. A jar that failed keeps a record of why beside its socket
+owns it, with that spyc's pid. One with no label is named by its command, else by the
+directory its program started in. A jar that failed keeps a record of why beside its socket
 (`<socket>.log`), as does a jar whose program has ended, until spyc collects the exit: it says
 how the program ended, its exit code or the signal that ended it. `spyc --jars` names the
 record, a tab whose jar failed says where it is, a tab whose jar went after its program ended

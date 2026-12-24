@@ -477,6 +477,28 @@ fn lua_reload_leaves_one_binding_per_map_in_each_project() {
     });
 }
 
+/// `:lua on` with Lua already on runs nothing: a second load would register
+/// each map, command and handler again, and run `startup` again.
+#[test]
+fn lua_on_while_lua_is_on_loads_nothing_again() {
+    with_two(|t| {
+        let app = &mut t.app;
+        let x = app.state.active;
+        let config = t.x_home.parent().unwrap().join("config");
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(config.join("init.lua"), INIT_LUA_MAP).unwrap();
+        let rx = attach_lua(app);
+        land_init_lua(app, &rx, &config, App::load_init_lua);
+        crate::state::with_config_root(&config, || {
+            let _ = app.dispatch_command("lua on");
+        });
+        assert!(app.runtime.lua_inflight.is_none(), "init.lua runs again");
+        assert_eq!(lua_maps_in(app, x), 1, "X's keymap");
+        let flash = app.flash_text().unwrap_or_default();
+        assert!(flash.contains("already on"), "{flash:?}");
+    });
+}
+
 /// A reload keeps the colours-off toggle, as a switch does: the rebuilt theme
 /// is the rc's colours, in the user's choice of whether to show them.
 #[test]

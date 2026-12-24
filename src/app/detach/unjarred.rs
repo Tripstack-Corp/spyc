@@ -6,7 +6,9 @@
 //!
 //! In spyc's own jar a `^d` only frees the terminal, so it asks nothing here.
 //! An upgrade in place replaces spyc, which closes the terminal of whatever
-//! runs outside a jar, so it refuses for that ([`App::ends_in_place`]).
+//! runs outside a jar, so it refuses for that ([`App::ends_in_place`]),
+//! and for one still being taken back from the spyc the session came from
+//! ([`App::still_taken_back`]).
 //!
 //! A tab outside a jar whose terminal has closed (`[exited ?]`) counts while
 //! its program runs on, since a handover ends that program too; once its end
@@ -186,6 +188,27 @@ impl App {
             .map(|t| Unjarred::of_task(format!("task {}", t.id), t.jar_start.is_some()));
         capture.into_iter().chain(tasks)
     }
+
+    /// The tab or task whose jar is still being taken back, while a spyc
+    /// this one took a session from runs and may hold it: an upgrade in
+    /// place would leave it detached (#2153). With that spyc gone, or a tab
+    /// only starting, which names no jar yet, there is nothing to wait for,
+    /// so a jar that never answers doesn't hold every upgrade up.
+    pub(in crate::app) fn still_taken_back(&self) -> Option<String> {
+        let tab = self
+            .runtime
+            .every_tab_set()
+            .flat_map(|(_, tabs)| tabs.tabs().iter())
+            .find(|e| e.pane.starting() && !e.pane.is_closed() && e.pane.jar_socket().is_some())
+            .map(|e| format!("the tab {}", e.info.shown_label()));
+        let what = tab.or_else(|| {
+            let mut tasks = self.runtime.background_tasks.tasks.iter();
+            tasks
+                .find(|t| t.jar_start.is_some() && t.host.jar_socket().is_some())
+                .map(|t| format!("task {}", t.id))
+        })?;
+        crate::pane::jar::a_giver_runs().then_some(what)
+    }
 }
 
 #[cfg(test)]
@@ -243,10 +266,10 @@ mod tests {
     #[test]
     fn a_starting_tab_is_said_to_be_starting() {
         let tab = || "the tab sh".to_string();
-        let (outside, starting) = (" and would end with spyc", "; press ^d again in a moment");
+        let (outside, starting) = (" and would end with spyc", "; try again in a moment");
         assert_eq!(
             Unjarred::Starting(tab()).said(outside, starting),
-            "the tab sh's jar is still starting; press ^d again in a moment"
+            "the tab sh's jar is still starting; try again in a moment"
         );
         assert_eq!(
             Unjarred::Outside(tab()).said(outside, starting),

@@ -33,7 +33,7 @@
 //! worktree's list (two columns, two projects, two spycs), so a change is made
 //! through [`Harpoon::change`], to the list as it is saved, never to an older
 //! copy; `App::change_harpoon` hands the result to this spyc's other columns
-//! there, and a second spyc takes it up at its own next change, `Hh` or
+//! there, and a second spyc takes it up at its own next change, `Hh`, `=h` or
 //! `H1`..`H9`. Missing files are *not* auto-pruned (the user may have just reverted a deletion); `Hjump`
 //! flashes "gone" if the path no longer resolves and bails.
 
@@ -235,6 +235,11 @@ impl Harpoon {
         }
     }
 
+    /// Whether this copy holds a change the saved list doesn't.
+    pub const fn is_unsaved(&self) -> bool {
+        self.unsaved
+    }
+
     /// Try again to save a change whose save failed; nothing to do otherwise.
     pub fn save_unsaved(&mut self) -> std::io::Result<()> {
         if self.unsaved {
@@ -250,6 +255,10 @@ impl Harpoon {
             return Ok(());
         };
         let text = toml::to_string(self).unwrap_or_default();
+        #[cfg(test)]
+        if let Some(look) = tests::SAVING.take() {
+            look();
+        }
         crate::state::private::write(&path, text.as_bytes())
     }
 }
@@ -264,7 +273,7 @@ const LOCK_RETRY: std::time::Duration = std::time::Duration::from_millis(2);
 /// Take the lock every change to a saved list is made under, let go when the
 /// file drops: one `flock` for every worktree's list, which the kernel lets go
 /// when its spyc dies. `WouldBlock` when another spyc holds it past
-/// [`LOCK_WAIT`]; `None` with no state directory.
+/// [`LOCK_WAIT`]; `None` with no state directory, or no locks in it.
 fn lock_lists() -> std::io::Result<Option<std::fs::File>> {
     use rustix::fs::{FlockOperation, OFlags, flock};
     let Some(dir) = state_dir() else {
@@ -272,22 +281,42 @@ fn lock_lists() -> std::io::Result<Option<std::fs::File>> {
     };
     let file =
         crate::state::private::open_file(&dir.join("harpoon/changing.lock"), OFlags::empty())?;
+    locked(file, |file| {
+        flock(file, FlockOperation::NonBlockingLockExclusive)
+    })
+}
+
+/// `file` once `lock` has locked it, asked again while a peer holds it; `None`
+/// where the file system has no `flock`, as a list is then changed without it.
+fn locked(
+    file: std::fs::File,
+    lock: impl Fn(&std::fs::File) -> rustix::io::Result<()>,
+) -> std::io::Result<Option<std::fs::File>> {
+    use rustix::io::Errno;
     let until = std::time::Instant::now() + LOCK_WAIT;
     loop {
-        match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+        match lock(&file) {
             Ok(()) => return Ok(Some(file)),
-            Err(rustix::io::Errno::WOULDBLOCK) if std::time::Instant::now() < until => {
+            Err(Errno::WOULDBLOCK) if std::time::Instant::now() < until => {
                 std::thread::sleep(LOCK_RETRY);
             }
-            Err(rustix::io::Errno::WOULDBLOCK) => {
+            Err(Errno::WOULDBLOCK) => {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::WouldBlock,
                     "another spyc is changing a harpoon list; nothing was changed",
                 ));
             }
+            Err(e) if no_locks_here(e) => return Ok(None),
             Err(e) => return Err(e.into()),
         }
     }
+}
+
+/// Whether `e` says the file system has no `flock`. Two of these are one number
+/// on Linux, so they can't be arms of a `match`.
+fn no_locks_here(e: rustix::io::Errno) -> bool {
+    use rustix::io::Errno;
+    [Errno::NOTSUP, Errno::OPNOTSUPP, Errno::NOLCK, Errno::NOSYS].contains(&e)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -319,7 +348,16 @@ fn sanitize(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
     use tempfile::tempdir;
+
+    type Look = RefCell<Option<Box<dyn FnOnce()>>>;
+
+    thread_local! {
+        /// Run once, on this thread, as a list is about to be written.
+        pub(super) static SAVING: Look = const { RefCell::new(None) };
+    }
 
     /// Returns a tempdir that callers pass to `with_state_root` to
     /// isolate persistence to a per-test directory. The tempdir's
@@ -486,6 +524,75 @@ mod tests {
             drop(held);
             h.change(|h| h.append(PathBuf::from("/a"))).unwrap();
             assert_eq!(Harpoon::load(project).slots, [PathBuf::from("/a")]);
+        });
+    }
+
+    /// A file system with no `flock` lets a change be made without the lock,
+    /// as with no state directory; any other failure refuses it.
+    #[test]
+    fn a_file_system_without_locks_refuses_no_change() {
+        use rustix::io::Errno;
+        let asked = |e: Errno| locked(tempfile::tempfile().unwrap(), move |_| Err(e));
+        for e in [Errno::NOTSUP, Errno::OPNOTSUPP, Errno::NOLCK, Errno::NOSYS] {
+            assert!(matches!(asked(e), Ok(None)), "{e:?}: {:?}", asked(e));
+        }
+        assert!(asked(Errno::IO).is_err(), "a real failure is still one");
+    }
+
+    /// The lock is held until the changed list is written, or a second spyc
+    /// reads the old one in between and writes over the change.
+    #[test]
+    fn the_lock_is_held_as_the_change_is_saved() {
+        use rustix::fs::{FlockOperation, flock};
+        let root = fresh_root();
+        crate::state::with_state_root(root.path(), || {
+            let mut h = Harpoon::load(Path::new("/tmp/myproj"));
+            let lock = root.path().join("harpoon/changing.lock");
+            let free = Rc::new(Cell::new(None));
+            let seen = Rc::clone(&free);
+            SAVING.set(Some(Box::new(move || {
+                let file = std::fs::File::open(lock).expect("the lists' lock");
+                seen.set(Some(
+                    flock(&file, FlockOperation::NonBlockingLockExclusive).is_ok(),
+                ));
+            })));
+            h.change(|h| h.append(PathBuf::from("/a"))).unwrap();
+            assert_eq!(free.get(), Some(false), "whether another could lock it");
+        });
+    }
+
+    /// A lock that can't be made at all is a save that failed: this copy keeps
+    /// the change, and the next one saves it.
+    #[test]
+    fn a_change_whose_lock_could_not_be_made_is_saved_with_the_next() {
+        let root = fresh_root();
+        crate::state::with_state_root(root.path(), || {
+            let project = Path::new("/tmp/myproj");
+            let mut h = Harpoon::load(project);
+            let lock = root.path().join("harpoon/changing.lock");
+            std::fs::create_dir_all(&lock).unwrap();
+            h.change(|h| h.append(PathBuf::from("/a"))).unwrap_err();
+            assert!(h.contains(Path::new("/a")), "kept in this copy");
+            std::fs::remove_dir(&lock).unwrap();
+            h.change(|h| h.append(PathBuf::from("/b"))).unwrap();
+            assert_eq!(
+                Harpoon::load(project).slots,
+                ["/a", "/b"].map(PathBuf::from)
+            );
+        });
+    }
+
+    /// A list read again brings its `=h` set with it.
+    #[test]
+    fn a_refreshed_lists_ancestors_are_the_saved_lists() {
+        let root = fresh_root();
+        crate::state::with_state_root(root.path(), || {
+            let project = Path::new("/tmp/myproj");
+            let (mut here, mut there) = (Harpoon::load(project), Harpoon::load(project));
+            there.change(|h| h.append(PathBuf::from("/a/b/c"))).unwrap();
+            here.refresh();
+            assert_eq!(here.slots, [PathBuf::from("/a/b/c")], "premise");
+            assert_eq!(here.ancestor_set(), there.ancestor_set());
         });
     }
 

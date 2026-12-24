@@ -40,8 +40,9 @@ use crate::ui::status_segments::StatusSegment;
 
 impl App {
     /// The focused column's cursor entry as a menu target, with its name for
-    /// the title. `None` on an empty listing, and outside the directory view,
-    /// where the keys a row shows mean something else.
+    /// the title, cleaned and cut to its end. `None` on an empty listing, and
+    /// outside the directory view, where the keys a row shows mean something
+    /// else.
     fn entry_target(&self) -> Option<(Target, String)> {
         let c = self.state.cur();
         if c.view != View::Dir {
@@ -62,7 +63,8 @@ impl App {
             .path
             .file_name()
             .map_or_else(|| row.display.clone(), |n| n.to_string_lossy().into_owned());
-        Some((Target::Entry(facts), name))
+        let title = spyc_jar::clean::shown_path_joined(&name, spyc_jar::clean::NAME_AT_MOST);
+        Some((Target::Entry(facts), title))
     }
 
     /// The active pane tab as a menu target, with its label for the title as
@@ -306,7 +308,9 @@ impl App {
     pub(super) fn open_status_menu(&mut self, segment: StatusSegment) -> Vec<Effect> {
         let (target, title) = match segment {
             StatusSegment::Project | StatusSegment::ProjectLabel(_) => {
-                (self.project_target(), self.state.active_project().label())
+                let label = self.state.active_project().label();
+                let title = spyc_jar::clean::shown_name_joined(&label);
+                (self.project_target(), title)
             }
             StatusSegment::ProjectCount => {
                 let projects = Target::Projects(self.projects_facts());

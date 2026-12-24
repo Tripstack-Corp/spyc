@@ -81,7 +81,8 @@ impl App {
     /// and its panes' MCP calls are answered "not run", for their proxies to
     /// follow the jars to the spyc that takes them.
     /// `shown` is what moved, as its flashes name it; `id`, the moved
-    /// session's saved id.
+    /// session's saved id, which its spyc is told to restore: another save may
+    /// go by the same name (#2159).
     pub(super) fn start_moved_session(
         &mut self,
         moving: Moving,
@@ -123,7 +124,7 @@ impl App {
             results,
             move || {
                 let _step = crate::handover_fault::step();
-                let argv = super::super::detach::handover_argv(&exe, None);
+                let argv = super::super::detach::handover_argv(&exe, id);
                 let env = crate::ui::color_depth::handed_on_env(depth);
                 let program = crate::pane::jar::session::Program(argv, env);
                 crate::pause::at("move.jar-starting");

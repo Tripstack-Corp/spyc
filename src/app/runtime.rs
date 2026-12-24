@@ -133,6 +133,14 @@ impl HandoverState {
     }
 }
 
+/// The watcher-driven listing read: whether one runs, and whether another was
+/// asked for meanwhile ([`Runtime::listing_refresh`]).
+#[derive(Default)]
+pub(super) struct ListingRefresh {
+    pub(super) inflight: bool,
+    pub(super) dirty: bool,
+}
+
 /// MVU Phase 5: the **Runtime** cluster — IO handles (channels, worker
 /// endpoints, pty hosts, threads) held disjointly from the domain Model
 /// (`App.state`) and the render/derived `ViewState`. Fields migrate in
@@ -181,7 +189,7 @@ pub(super) struct Runtime {
     pub(super) handover_state: HandoverState,
     /// Where that worker's start lands.
     pub(super) handover_starts: Landing<super::landing::Progress<super::detach::HandoverStart>>,
-    /// The id of the save the `^d` that started this spyc made.
+    /// The id of the save the `^d` or `:detach` that started this spyc made.
     pub(super) handed_save: Option<u64>,
     /// `:upgrade`, for the loop to look for the new binary.
     pub(super) upgrade_pending: bool,
@@ -304,6 +312,10 @@ pub(super) struct Runtime {
     /// before waking the loop with `Wake::Wiring`; `apply_wiring_outcomes`
     /// drains it every pre-recv scan.
     pub(super) wiring_results: Landing<super::wiring::WiringOutcome>,
+    /// Where the agent skill's worker (`App::start_skill_work`) lands what it
+    /// did, before waking the loop with `Wake::Skill`; `apply_skill_outcomes`
+    /// drains it every pre-recv scan.
+    pub(super) skill_work: Landing<super::skill::SkillOutcome>,
     /// Where every off-thread image render lands — a mermaid diagram
     /// (`Effect::RenderMermaid`) and an image file (`Effect::OpenImage`) share
     /// it. The worker lands an `ImageOutcome` here and wakes with
@@ -392,7 +404,7 @@ pub(super) struct Runtime {
     /// Those starts still waited for, each with its stop.
     pub(super) moved_waits: Vec<super::project_move::MovedWait>,
     /// Another session's spyc, asked to let its session go (`:attach project`).
-    pub(super) attach_releases: Landing<super::project_move::Released>,
+    pub(super) attach_releases: super::project_move::Releases,
     /// This spyc let its session go to another (`spyc/release`): it saves
     /// nothing more and signals no tab on its way out.
     pub(super) released: bool,
@@ -436,8 +448,7 @@ pub(super) struct Runtime {
     /// dir off-thread; `inflight` keeps a single read in flight at a time, and
     /// `dirty` records a refresh requested while one was running so the result
     /// handler can re-spawn for the latest state. See `App::spawn_listing_refresh`.
-    pub(super) listing_refresh_inflight: bool,
-    pub(super) listing_refresh_dirty: bool,
+    pub(super) listing_refresh: ListingRefresh,
     /// Where off-thread inventory operations land, tagged with the project
     /// that started them.
     pub(super) inventory_results:
@@ -567,6 +578,7 @@ impl Runtime {
             codex_scan_in_flight: false,
             graveyard_results: Landing::default(),
             wiring_results: Landing::default(),
+            skill_work: Landing::default(),
             sessions_judged: super::session_picker::Judging::default(),
             handover_lock: None,
             image_results: Landing::default(),
@@ -593,7 +605,7 @@ impl Runtime {
             jar_upgrade_results: Landing::default(),
             moved_starts: Landing::default(),
             moved_waits: Vec::new(),
-            attach_releases: Landing::default(),
+            attach_releases: super::project_move::Releases::default(),
             released: false,
             release_on_quit: None,
             jar_place: None,
@@ -606,8 +618,7 @@ impl Runtime {
             worktree_rows_results: Landing::default(),
             worktree_rows_seq: 0,
             clipboard_copy_results: Landing::default(),
-            listing_refresh_inflight: false,
-            listing_refresh_dirty: false,
+            listing_refresh: ListingRefresh::default(),
             inventory_results: Landing::default(),
             worktree_results: Landing::default(),
             preview_results: Landing::default(),

@@ -108,6 +108,22 @@ impl App {
             })
     }
 
+    /// What a key typed to the active tab, which has exited, flashes. A restart
+    /// is refused beside a program whose end wasn't seen while it may run
+    /// (#1851), so it is promised outright only once that end was (#2571).
+    pub(super) fn exited_hint(&self) -> &'static str {
+        use crate::pane::earlier::Earlier;
+        let tabs = self.runtime.project().pane_tabs.as_ref();
+        match tabs.map(|t| t.active().earlier()) {
+            None | Some(Earlier::None | Earlier::Ended) => {
+                "pane exited — `^a-R` to restart, `^a-x` to close"
+            }
+            Some(_) => {
+                "pane exited — `^a-R` restarts it once its program has ended, `^a-x` closes it"
+            }
+        }
+    }
+
     /// The active tab's label, so a confirm can name what it is about to kill.
     /// What a focus hint calls the pane: its active tab, or `pane`.
     fn focus_label(&self) -> String {

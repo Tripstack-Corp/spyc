@@ -316,6 +316,7 @@ impl App {
         // `clear_tab_preview` — a user-set `=`/`:limit` filter is preserved).
         self.clear_tab_preview();
 
+        self.refresh_harpoon_for_prompt(&prompt);
         // Try the pure-domain handler first, normalized to the unified
         // `Update` (MVU Stage 3C).
         match Update::from(self.state.dispatch_prompt(&prompt.kind, &prompt.buffer)) {

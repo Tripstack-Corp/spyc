@@ -469,6 +469,7 @@ mod tests {
             entries: None,
             index_mtime: None,
             head_mtime: None,
+            excludes: crate::git::excludes::Stamp::default(),
         }
     }
 
@@ -576,6 +577,7 @@ mod tests {
             Message::Wake(Wake::ClipboardPaste),
             Message::Wake(Wake::ClipboardCopy),
             Message::Wake(Wake::Wiring),
+            Message::Wake(Wake::Skill),
             Message::Wake(Wake::JumpDefault),
             Message::Wake(Wake::PaneStart),
             Message::Wake(Wake::Autosave),

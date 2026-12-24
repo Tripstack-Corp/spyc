@@ -163,6 +163,10 @@ pub(super) struct Judging {
     /// The picker shown last, by count: a landing for an older one is
     /// dropped.
     generation: u64,
+    /// A test's fault: each worker begun from now on stops as a panic stops
+    /// it.
+    #[cfg(test)]
+    pub(super) workers_stop: bool,
 }
 
 impl App {
@@ -198,7 +202,7 @@ impl App {
                 (generation, row),
                 manifest,
                 place,
-                std::sync::Arc::clone(&all),
+                Some(std::sync::Arc::clone(&all)),
             );
         }
         judged
@@ -206,7 +210,8 @@ impl App {
 
     /// Ask `manifest`'s jars on a worker, `place` saying where its session
     /// jars, this spyc's own and the saved sessions are, among `all` the
-    /// saved sessions; what they say lands tagged `(generation, row)`.
+    /// saved sessions, read on the worker when not given; what they say lands
+    /// tagged `(generation, row)`.
     fn ask_off_loop(
         &self,
         (generation, row): (u64, usize),
@@ -216,7 +221,7 @@ impl App {
             Option<std::path::PathBuf>,
             Option<std::path::PathBuf>,
         ),
-        all: std::sync::Arc<Vec<Manifest>>,
+        all: Option<std::sync::Arc<Vec<Manifest>>>,
     ) {
         let results = self
             .runtime
@@ -224,9 +229,19 @@ impl App {
             .landed
             .sender_waking(self.loop_waker(Wake::SessionsJudged));
         let (manifest, stopped) = (manifest.clone(), manifest.clone());
+        #[cfg(test)]
+        let stops = self.runtime.sessions_judged.workers_stop;
         spawn_worker(
             results,
             move || {
+                #[cfg(test)]
+                assert!(!stops, "a test's fault: the worker stops");
+                let all = all.unwrap_or_else(|| {
+                    let read = saved
+                        .as_deref()
+                        .map(crate::state::sessions::load_manifests_in);
+                    read.unwrap_or_default().into()
+                });
                 let around = Around {
                     sessions: &sessions,
                     own: own.as_deref(),
@@ -255,9 +270,8 @@ impl App {
         }
         self.redraw_session_picker();
         let saved = crate::state::sessions::sessions_dir();
-        let all = std::sync::Arc::new(crate::state::sessions::load_manifests());
         let generation = self.runtime.sessions_judged.generation;
-        self.ask_off_loop((generation, row), manifest, (sessions, own, saved), all);
+        self.ask_off_loop((generation, row), manifest, (sessions, own, saved), None);
         None
     }
 

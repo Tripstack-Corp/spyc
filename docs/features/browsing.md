@@ -82,7 +82,8 @@ Part of spyc's [feature reference](../../FEATURES.md). The file list and what ac
   hold-to-cycle. Flashes "no git changes in this directory" when
   there's nothing to land on.
 - **`:why-git`** dumps each column's git-marker refresh state: capture it
-  the moment markers look stale.
+  the moment markers look stale. An ignored file never has a marker; `git
+  check-ignore -v FILE` names the rule.
 - **Very large trees, on Linux** — a listing of more than 16,384 folders, or
   an eighth of what `fs.inotify.max_user_watches` allows, is followed at its
   top only, so other programs keep their share. What is on screen still

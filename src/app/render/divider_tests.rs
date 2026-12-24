@@ -263,6 +263,25 @@ fn background_tasks_are_tagged_on_the_right_and_the_oldest_drop_first() {
     });
 }
 
+/// #2027: the mono theme leaves the tags no colour. Their glyphs say the same.
+#[test]
+fn a_mono_theme_draws_the_task_tags_without_colour() {
+    with_tabs(&["cat"], |app| {
+        add_tasks(app, 4);
+        let tasks = &mut app.runtime.background_tasks.tasks;
+        tasks[1].status = TaskStatus::Exited(ProgramEnd::Code(0));
+        tasks[2].status = TaskStatus::Exited(ProgramEnd::Code(3));
+        tasks[3].status = TaskStatus::Exited(ProgramEnd::Unknown);
+        app.view.theme.mono = true;
+        let text = row(app, 50);
+        assert!(text.ends_with("─ [1●] [2✓] [3✗] [4?]"), "{text:?}");
+        for tag in ["[1●]", "[2✓]", "[3✗]", "[4?]"] {
+            let fg = style_at(app, 50, tag).fg;
+            assert!(matches!(fg, None | Some(Color::Reset)), "{tag}: {fg:?}");
+        }
+    });
+}
+
 /// #1934: a task whose end has no exit to judge by, its jar having lost it
 /// or never learned it, is tagged `?` in lavender, never as a success; one a
 /// signal ended, `✗` in red.

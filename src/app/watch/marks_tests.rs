@@ -2,7 +2,7 @@
 //! goes unheard there, so spyc looks again where the user goes, and at `^L`.
 
 use crate::app::App;
-use crate::app::state::{GitWorkerResult, Side, WatchReach};
+use crate::app::state::{Side, WatchReach};
 use crate::git::test_support::run_git;
 use crate::keymap::Action;
 use std::path::{Path, PathBuf};
@@ -45,25 +45,17 @@ fn browsing(dir: &Path) -> App {
 
 /// The walks the worker has yet to make.
 fn walks(app: &App) -> usize {
-    app.state.cur().git_cache.pending_git_requests.len()
+    let asked = &app.state.cur().git_cache.pending_git_requests;
+    asked.iter().filter(|r| r.look.is_none()).count()
 }
 
 /// The worker makes the walks asked of it, and the last one's result lands.
 fn land(app: &mut App) {
     let cache = &mut app.state.cur_mut().git_cache;
-    let asked = cache.pending_git_requests.drain(..).next_back();
-    let asked = asked.expect("a walk was asked for");
-    let (entries, index_mtime, head_mtime) =
-        crate::git::status::repo_status_stable(&asked.repo_root);
-    app.apply_git_worker_result(GitWorkerResult {
-        generation: asked.generation,
-        repo_root: asked.repo_root,
-        project: asked.project,
-        side: asked.side,
-        entries,
-        index_mtime,
-        head_mtime,
-    });
+    let asked = std::mem::take(&mut cache.pending_git_requests);
+    let asked = asked.into_iter().rfind(|r| r.look.is_none());
+    let result = asked.and_then(crate::app::git_state::answer);
+    app.apply_git_worker_result(result.expect("a walk was asked for"));
 }
 
 /// Folders entered and `^L` pressed during a walk ask for one more between
@@ -168,7 +160,8 @@ fn a_redraw_walks_only_the_column_that_may_have_missed_a_change() {
         app.open_second_commander_at(&root);
         let asked = |app: &mut App, side| {
             let cache = &mut app.state.col_mut(side).git_cache;
-            cache.pending_git_requests.drain(..).count()
+            let asked = cache.pending_git_requests.drain(..);
+            asked.filter(|r| r.look.is_none()).count()
         };
         let _first = asked(&mut app, Side::Right);
         hears(&mut app, &[(&small, true), (&root, false)]);

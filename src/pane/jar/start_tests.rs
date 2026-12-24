@@ -19,7 +19,7 @@ mod checks {
 
     use super::super::place::{HOLD, Place};
     use super::super::test_dir::TestDir;
-    use super::super::tests::{built_jar, place_in, short_dir, spawn_in};
+    use super::super::tests::{built_jar, place_in, short_dir};
 
     /// The pipes this process holds open, by descriptor.
     fn pipes() -> Vec<PathBuf> {
@@ -226,14 +226,17 @@ mod checks {
         assert!(passed, "{said}");
     }
 
-    /// Run by [`a_program_in_a_jar_has_a_shell_though_spyc_has_none`].
+    /// Run by [`shell_in_a_jar`]: start a program in a jar, in a project that
+    /// sets `JAR_TEST_TABS_SHELL` as its `SHELL` when that is given.
     #[test]
-    #[ignore = "run in a process of its own, without SHELL"]
+    #[ignore = "run in a process of its own, with a SHELL of its own or none"]
     fn a_program_says_its_shell() {
         let Some(said) = std::env::var_os("JAR_TEST_SAYS_SHELL") else {
             return;
         };
-        assert_eq!(std::env::var_os("SHELL"), None, "premise: no SHELL");
+        let tabs: Vec<(String, String)> = (std::env::var("JAR_TEST_TABS_SHELL").into_iter())
+            .map(|shell| ("SHELL".to_string(), shell))
+            .collect();
         let dir = short_dir();
         let place = place_in(dir.path(), built_jar());
         let (said, whole) = (PathBuf::from(said), dir.path().join("whole"));
@@ -242,21 +245,59 @@ mod checks {
             whole.display(),
             said.display()
         );
-        let mut host = spawn_in(&place, &command, dir.path()).unwrap();
+        let mut host = crate::pane::pty_host::PtyHost::spawn(crate::pane::pty_host::PtySpec {
+            project_env: &tabs,
+            // Neither SHELL the test names need be there to run the command.
+            shell: Some("/bin/sh"),
+            command: &command,
+            rows: 24,
+            cols: 80,
+            cwd: dir.path(),
+            env: &[],
+            term: "dumb",
+            nudge_winch: false,
+            debug_dump: false,
+            exec_replace: false,
+            capture_launch_env: false,
+            jar: Some(super::super::Spec {
+                place,
+                name: "shell".into(),
+                adopt: None,
+                adopt_process: None,
+                retake: false,
+                only_back: false,
+                after_quit: None,
+                replay_from: None,
+                exit_linger: None,
+                watch: None,
+                info: Vec::new(),
+            }),
+            record: None,
+            record_process: None,
+            earlier: crate::pane::earlier::Earlier::None,
+            forget: crate::pane::earlier::Forget::default(),
+            keep_unfinished: false,
+        })
+        .unwrap();
         crate::patience::until("the program to run", Duration::from_millis(20), || {
             said.exists()
         });
         host.shutdown(Duration::from_millis(500));
     }
 
-    /// #2537: a program in a jar is given the user's own shell when spyc was
-    /// started with no `SHELL`, as by a service manager or in a container, and as
-    /// one outside a jar is.
-    #[test]
-    fn a_program_in_a_jar_has_a_shell_though_spyc_has_none() {
+    /// The `SHELL` a program in a jar has, started by a spyc whose own is
+    /// `spycs` in a project that sets `tabs`.
+    fn shell_in_a_jar(spycs: Option<&Path>, tabs: Option<&Path>) -> String {
         let dir = short_dir();
         let said = dir.path().join("shell");
-        let out = std::process::Command::new(std::env::current_exe().unwrap())
+        let mut spyc = std::process::Command::new(std::env::current_exe().unwrap());
+        for (name, shell) in [("SHELL", spycs), ("JAR_TEST_TABS_SHELL", tabs)] {
+            match shell {
+                Some(shell) => spyc.env(name, shell),
+                None => spyc.env_remove(name),
+            };
+        }
+        let out = spyc
             .args([
                 "--exact",
                 "pane::jar::start_tests::checks::a_program_says_its_shell",
@@ -264,17 +305,43 @@ mod checks {
                 "--nocapture",
                 "--test-threads=1",
             ])
-            .env_remove("SHELL")
             .env("JAR_TEST_SAYS_SHELL", &said)
             .fork_output()
             .unwrap();
         let printed = String::from_utf8_lossy(&out.stdout).into_owned();
         assert!(printed.contains("1 passed"), "{printed}");
-        let shell = std::fs::read_to_string(&said).unwrap();
+        std::fs::read_to_string(&said).unwrap()
+    }
+
+    /// #2537: a program in a jar is given the user's own shell when spyc was
+    /// started with no `SHELL`, as by a service manager or in a container, and as
+    /// one outside a jar is.
+    #[test]
+    fn a_program_in_a_jar_has_a_shell_though_spyc_has_none() {
+        let shell = shell_in_a_jar(None, None);
         assert!(
             Path::new(shell.trim()).is_absolute(),
             "the program's SHELL: {shell:?}"
         );
+    }
+
+    /// The user's own shell only fills a gap: a program in a jar keeps the
+    /// `SHELL` spyc was started with.
+    #[test]
+    fn a_program_in_a_jar_keeps_the_shell_spyc_has() {
+        let spycs = Path::new("/spycs/own/sh");
+        assert_eq!(shell_in_a_jar(Some(spycs), None).trim(), "/spycs/own/sh");
+    }
+
+    /// Nor does it take the place of the one the project sets (`:setenv SHELL`),
+    /// whether spyc has one or not.
+    #[test]
+    fn a_program_in_a_jar_keeps_the_shell_its_project_sets() {
+        let tabs = Path::new("/the/projects/sh");
+        for spycs in [None, Some(Path::new("/spycs/own/sh"))] {
+            let shell = shell_in_a_jar(spycs, Some(tabs));
+            assert_eq!(shell.trim(), "/the/projects/sh", "spyc's own: {spycs:?}");
+        }
     }
 
     /// Whether `attrs` hold `#[cfg(test)]`: the parsed form of
