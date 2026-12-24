@@ -54,6 +54,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, anyhow, bail};
 use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage};
 
+use crate::client::{Timeout, set_timeout_unless_closed};
 use crate::handover;
 use crate::holder::{holder_went, unanswered, write_until};
 use crate::jar::{Conn, Shared, Who};
@@ -766,7 +767,7 @@ fn hold(
             crate::pause::at("holder-told");
             let left = until.saturating_duration_since(Instant::now());
             let left = left.max(crate::limits::SHORTEST_WAIT);
-            crate::client::set_timeout(&ours, crate::client::Timeout::Read, left)?;
+            set_timeout_unless_closed(&ours, Timeout::Read, left)?;
             let mut ack = [0u8; 1];
             (&ours).read_exact(&mut ack)
         });

@@ -73,12 +73,11 @@ pub enum Timeout {
 }
 
 /// Set a timeout on a jar's socket: every one this client sets goes through
-/// here (spyc's `the_client_sets_a_jar_sockets_timeouts_in_one_place`), and
-/// so do an upgrade's on its holder's, and spyc's on a connection to a spyc.
+/// here (spyc's `the_client_sets_a_jar_sockets_timeouts_in_one_place`).
 /// macOS refuses one with `EINVAL` once the socket's peer has closed, where
 /// Linux takes it, and so does a debug build asked to
 /// ([`crate::pause::refuses_timeout`]).
-pub fn set_timeout(sock: &UnixStream, which: Timeout, wait: Duration) -> io::Result<()> {
+fn set_timeout(sock: &UnixStream, which: Timeout, wait: Duration) -> io::Result<()> {
     if crate::pause::refuses_timeout(sock) {
         return Err(io::Error::from_raw_os_error(
             rustix::io::Errno::INVAL.raw_os_error(),
@@ -88,6 +87,22 @@ pub fn set_timeout(sock: &UnixStream, which: Timeout, wait: Duration) -> io::Res
         Timeout::Read => sock.set_read_timeout(Some(wait)),
         Timeout::Write => sock.set_write_timeout(Some(wait)),
     }
+}
+
+/// [`set_timeout`] on a socket whose peer may have closed first (#1940).
+///
+/// The refusal macOS answers then is passed over, as the read or write that
+/// follows doesn't wait, and says that the connection ended, as on Linux.
+/// spyc sets one so on a connection to a spyc, and the jar on its holder's.
+pub fn set_timeout_unless_closed(
+    sock: &UnixStream,
+    which: Timeout,
+    wait: Duration,
+) -> io::Result<()> {
+    set_timeout(sock, which, wait).or_else(|e| {
+        let closed = e.raw_os_error() == Some(rustix::io::Errno::INVAL.raw_os_error());
+        if closed { Ok(()) } else { Err(e) }
+    })
 }
 
 /// A [`Client::split_queued`] that failed: its error, and the connection's

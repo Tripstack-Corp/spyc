@@ -633,7 +633,8 @@ fn a_panic_after_a_step_given_up_on_lets_upgrades_run_again() {
 /// Linux too.
 #[test]
 fn a_holder_that_closed_before_its_answer_is_waited_for_is_named_as_gone() {
-    let pause = Pause::new(&["holder-told"]);
+    // The second is the holder's own, which the jar has no point for.
+    let pause = Pause::new(&["holder-told", "holder-close"]);
     let [paused, dir] = pause.env();
     let fault: &std::path::Path = "peer-closed".as_ref();
     let env = [paused, dir, ("SPYC_JAR_TIMEOUT_FAULT", fault)];
@@ -643,15 +644,13 @@ fn a_holder_that_closed_before_its_answer_is_waited_for_is_named_as_gone() {
     let mut seen = read_while_it_comes(&mut owner, true, |s| {
         counts(s).last().is_some_and(|n| *n >= 5)
     });
-    let (go, closed) = (
-        jar.dir.path().join("holder.go"),
-        jar.dir.path().join("holder.closed"),
-    );
+    let go = pause.dir.path().join("holder-close");
+    let closed = jar.dir.path().join("holder.closed");
     let closing = jar_script(
         jar.dir.path(),
         "jar-closing-holder",
         &format!(
-            "hold-handover) until [ -e {} ]; do sleep 0.01; done; exec 0<&-; : > {}; exit 3;;",
+            "hold-handover) read -r _ < {}; exec 0<&-; : > {}; exit 3;;",
             go.display(),
             closed.display()
         ),
@@ -659,7 +658,7 @@ fn a_holder_that_closed_before_its_answer_is_waited_for_is_named_as_gone() {
     let answer = std::thread::scope(|s| {
         s.spawn(|| {
             let told = pause.reached("holder-told");
-            std::fs::write(&go, "").expect("let the holder close");
+            std::fs::write(&go, "\n").expect("let the holder close");
             eventually("the holder to close its socket", || closed.exists());
             drop(told);
         });

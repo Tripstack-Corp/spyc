@@ -366,8 +366,8 @@ fn request_on(
     wait: std::time::Duration,
 ) -> anyhow::Result<serde_json::Value> {
     use anyhow::Context as _;
-    use spyc_jar::client::{Timeout, set_timeout};
-    set_timeout(&stream, Timeout::Read, wait)?;
+    use spyc_jar::client::{Timeout, set_timeout_unless_closed};
+    set_timeout_unless_closed(&stream, Timeout::Read, wait)?;
     connected(method);
     let mut msg = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": method });
     if !params.is_null() {
