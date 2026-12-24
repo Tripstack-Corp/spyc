@@ -1588,7 +1588,7 @@ mod tests {
 
     /// Right-click at `point`, then let the loop build the popup, as one
     /// iteration of the real loop does; returns the box as drawn.
-    fn open_the_leader_by_right_click(
+    pub(super) fn open_the_leader_by_right_click(
         app: &mut App,
         (col, row): (u16, u16),
     ) -> ratatui::layout::Rect {

@@ -744,6 +744,53 @@ fn wrap_description(text: &str, max: usize) -> Vec<String> {
 mod tests {
     use super::*;
 
+    /// The description `?` gives the row for `keys` in the section titled
+    /// `title`, with `keymap` in force.
+    fn described(keymap: &[&str], title: &str, keys: &str) -> String {
+        let bindings = keymap
+            .iter()
+            .map(|line| crate::config::dsl::parse(line).unwrap().unwrap())
+            .collect();
+        let keymap = UserKeymap::from_bindings(bindings);
+        let lines: Vec<String> = build_lines(&Theme::default(), &keymap, 400)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        let section = lines.iter().position(|l| l == title).expect("the section");
+        lines[section..]
+            .iter()
+            .find_map(|l| l.strip_prefix(&format!("  {keys}  ")))
+            .unwrap_or_else(|| panic!("{keys} is in {title}"))
+            .trim()
+            .to_string()
+    }
+
+    /// #909: a row whose key a binding of the user's took says so, and only
+    /// that one: not a key of another view, nor one bound to what it did.
+    #[test]
+    fn a_row_whose_key_the_user_rebound_says_so() {
+        let (files, git) = ("Directories & files", "Git");
+        let plain = described(&[], files, "e  v");
+        assert!(!plain.contains("bound"), "{plain:?}");
+
+        let rebound = described(&["map e git_blame"], files, "e  v");
+        assert_eq!(rebound, format!("{plain} (you rebound e)"));
+
+        let diff = described(&[], git, "g d");
+        let unbound = described(&["unmap g"], git, "g d");
+        assert_eq!(unbound, format!("{diff} (you unbound g)"));
+
+        let same = described(&["map v enter_or_edit"], files, "e  v");
+        assert_eq!(same, plain, "v does what it did");
+
+        let inventory = "Inventory view (inside i)";
+        let taken = described(&["map <Space> down"], inventory, "t  Space");
+        assert_eq!(taken, described(&[], inventory, "t  Space"));
+        let leader = "Global menu (leader: Space, or ^a Space from the pane)";
+        let taken = described(&["map <Space> down"], leader, "Space s");
+        assert_eq!(taken, "session info (you rebound Space)");
+    }
+
     #[test]
     fn short_description_not_wrapped() {
         assert_eq!(wrap_description("short", 40), vec!["short".to_string()]);
