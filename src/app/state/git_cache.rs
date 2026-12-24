@@ -47,9 +47,17 @@ pub struct GitWorkerRequest {
     pub side: Side,
     /// Dropped with the request, once the walk is over
     /// ([`GitCache::is_walking`]).
-    _out: Arc<()>,
+    out: Arc<()>,
     /// The walk is wanted only if this look finds an exclude file changed.
     pub look: Option<ExcludesLook>,
+}
+
+impl GitWorkerRequest {
+    /// Whether the column has asked for another walk since, or is gone: this
+    /// one's result would be dropped, so the worker leaves it out.
+    pub fn is_superseded(&self) -> bool {
+        self.look.is_none() && Arc::weak_count(&self.out) == 0
+    }
 }
 
 /// A look, on the worker, at whether the exclude files changed since the walk
@@ -271,7 +279,7 @@ impl GitCache {
             repo_root,
             project,
             side,
-            _out: out,
+            out,
             look: None,
         });
         self.last_git_request_at = Some(std::time::Instant::now());
@@ -289,7 +297,7 @@ impl GitCache {
                 repo_root,
                 project,
                 side,
-                _out: Arc::new(()),
+                out: Arc::new(()),
                 look: Some(look),
             });
         }
