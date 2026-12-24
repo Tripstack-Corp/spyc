@@ -1425,6 +1425,17 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "the session's event log, which says where no program runs",
     ),
     (
+        "src/state/name_hold.rs",
+        "take",
+        "makes the file a spyc's hold on its name locks, of which a draw takes only the `flock` \
+         as a fact; the kernel lets the lock go when its spyc dies",
+    ),
+    (
+        "src/state/name_hold.rs",
+        "drop",
+        "removes a name's lock file with its last holder; only the `flock` on it is a fact",
+    ),
+    (
         "src/state/frecency.rs",
         "save",
         "one of spyc's own state files (history, marks, picks, graveyard…), which say where no program runs",

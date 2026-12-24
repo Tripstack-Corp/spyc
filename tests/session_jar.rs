@@ -1202,6 +1202,111 @@ fn a_detach_that_takes_another_name_leaves_the_names_log_to_its_session() {
     );
 }
 
+/// #2158: of two plain spycs that both took one name by `:name`, the one
+/// that then takes another leaves the name's log to the one that stays, and
+/// takes its own lines along, whichever of them went by the name first.
+#[test]
+fn a_session_leaving_a_shared_name_takes_only_its_own_events() {
+    for first_leaves in [true, false] {
+        let dirs = Dirs::new();
+        let spycs = [Attached::start(&dirs, &[]), Attached::start(&dirs, &[])];
+        let log = |name: &str| {
+            std::fs::read_to_string(dirs.state.join(format!("spyc/events/{name}.log")))
+                .unwrap_or_default()
+        };
+        for (n, spyc) in spycs.iter().enumerate() {
+            spyc.wait_drawn(&dirs.mark());
+            spyc.type_keys(b":name SAME_NAME\r");
+            // Its note of the name is written once its writer has read the
+            // name's log and brought its own lines there (#2150).
+            eventually("the session's note of the name in its log", || {
+                log("SAME_NAME").matches("session name: SAME_NAME").count() == n + 1
+            });
+        }
+        // Each spyc's first event names its pid.
+        let started = spycs.each_ref().map(|s| {
+            let pid = s.child.process_id().expect("spyc's pid");
+            format!("started, pid {pid}")
+        });
+        let both = log("SAME_NAME");
+        assert!(
+            started.iter().all(|s| both.contains(s.as_str())),
+            "premise: both sessions' events are in the name's log: {both:?}"
+        );
+        let (leaver, stayer) = if first_leaves { (0, 1) } else { (1, 0) };
+        spycs[leaver].type_keys(b":name OTHER_NAME\r");
+        eventually("the leaving session's note of its new name", || {
+            log("OTHER_NAME").contains("session name: OTHER_NAME")
+        });
+        let (same, other) = (log("SAME_NAME"), log("OTHER_NAME"));
+        assert!(
+            same.contains(&started[stayer]),
+            "the session that stayed lost its log (first leaves: {first_leaves}): {same:?}"
+        );
+        assert!(
+            other.contains(&started[leaver]) && !other.contains(&started[stayer]),
+            "the leaving session's log isn't its own events alone: {other:?}"
+        );
+    }
+}
+
+/// #2158: a plain spyc never draws, at its launch, a name another running
+/// spyc goes by, whether that one drew it too or took it by `:name`: when it
+/// then takes a name by `:name`, the other's log stays the other's. A name
+/// whose spyc was killed is drawn again.
+#[test]
+fn a_launch_draws_no_name_a_running_spyc_goes_by() {
+    const FIRST: &str = "DRAWN_ONE";
+    for by_name in [false, true] {
+        let dirs = Dirs::new();
+        let launched = |names: &str| {
+            let spyc = Attached::start_env(&dirs, &[], &[("SPYC_DRAWN_NAMES", Path::new(names))]);
+            spyc.wait_drawn(&dirs.mark());
+            let pid = spyc.child.process_id().expect("spyc's pid");
+            (spyc, format!("started, pid {pid}"))
+        };
+        let log = |name: &str| {
+            std::fs::read_to_string(dirs.state.join(format!("spyc/events/{name}.log")))
+                .unwrap_or_default()
+        };
+        let (mut first, first_started) = if by_name {
+            let (spyc, started) = launched("DRAWN_ZERO");
+            spyc.type_keys(b":name DRAWN_ONE\r");
+            eventually("the first session's note of its name", || {
+                log(FIRST).contains("session name: DRAWN_ONE")
+            });
+            (spyc, started)
+        } else {
+            launched(FIRST)
+        };
+        eventually("the first spyc's start in its log", || {
+            log(FIRST).contains(&first_started)
+        });
+
+        let (second, second_started) = launched("DRAWN_ONE,DRAWN_TWO");
+        second.type_keys(b":name LEFT_NAME\r");
+        eventually("the second session's note of its new name", || {
+            log("LEFT_NAME").contains("session name: LEFT_NAME")
+        });
+        let (one, left) = (log(FIRST), log("LEFT_NAME"));
+        assert!(
+            one.contains(&first_started) && !one.contains(&second_started),
+            "the first session's log isn't its own (by :name: {by_name}): {one:?}"
+        );
+        assert!(
+            left.contains(&second_started) && !left.contains(&first_started),
+            "the second session's log isn't its own (by :name: {by_name}): {left:?}"
+        );
+
+        first.child.kill().expect("kill the first spyc");
+        first.child.wait().expect("the first spyc's end");
+        let (_third, third_started) = launched("DRAWN_ONE,DRAWN_THREE");
+        eventually("a killed spyc's name drawn again", || {
+            log(FIRST).contains(&third_started)
+        });
+    }
+}
+
 /// D2, as #1742 relies on it: a `^d` whose session jar can't be bound (the
 /// sessions directory here takes no new socket) leaves spyc running, its
 /// tab's program with it, and says why.
@@ -2977,3 +3082,6 @@ mod rebuilt;
 mod shut_down;
 #[path = "session_jar/stalled.rs"]
 mod stalled;
+
+#[path = "session_jar/came_back.rs"]
+mod came_back;

@@ -11,7 +11,7 @@ use crate::fork_lock::{Fork, copy_program, write_program};
 
 /// Every debug knob spyc or its jar reads (`scripts/binary-size.sh`'s
 /// list, `spyc_jar::knobs::NAMES`).
-const KNOBS: [&str; 25] = [
+const KNOBS: [&str; 26] = [
     "SPYC_JAR_TEST_LIFELINE",
     "SPYC_PAUSE",
     "SPYC_PAUSE_DIR",
@@ -37,6 +37,7 @@ const KNOBS: [&str; 25] = [
     "SPYC_JAR_LOCK_FAULT",
     "SPYC_RELEASE_ANSWER_WAIT_MS",
     "SPYC_RELEASE_LOOP_WAIT_MS",
+    "SPYC_DRAWN_NAMES",
 ];
 
 /// Each knob but the lifeline, which every test's spyc is started with,

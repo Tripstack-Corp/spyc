@@ -228,8 +228,7 @@ impl App {
         self.state.note_event(&format!(
             "detach: starting {name}'s own jar for spyc to move into, its tabs running on"
         ));
-        self.try_event_log(&name);
-        self.flush_events();
+        self.hand_name_over(&name);
         let size = crossterm::terminal::size().map_or((24, 80), |(cols, rows)| (rows, cols));
         let results = self
             .runtime
@@ -688,7 +687,6 @@ impl App {
     /// place of `taken`, which one is, and say so: two sessions never go by
     /// one name (#1742, #1743). The name it takes.
     pub(super) fn take_unbound_name(&mut self, taken: &str) -> String {
-        use crate::state::session_names::generate;
         let saved = crate::state::sessions::names_saved(self.state.session_id);
         // A `^d`'s try writes the session's history to the name's log, which
         // must be no other session's. One another session binds in a race
@@ -699,12 +697,11 @@ impl App {
                 .and_then(|dir| crate::state::event_log::file_for(dir, n))
                 .is_some_and(|log| log.symlink_metadata().is_ok())
         };
-        let name = (0..64)
-            .map(|_| generate())
-            .find(|n| {
-                n != taken && !saved.contains(n) && !logged(n) && !self.name_bound_elsewhere(n)
-            })
-            .unwrap_or_else(|| format!("{}_{}", generate(), crate::sysinfo::epoch_secs()));
+        let hold = super::bootstrap::draw_name(|n| {
+            n != taken && !saved.contains(n) && !logged(n) && !self.name_bound_elsewhere(n)
+        });
+        let name = hold.name().to_string();
+        self.runtime.handover_state.name_hold = Some(hold);
         // A `^d` trying names tells the log itself.
         if self.runtime.handover_state.first_name.is_none() {
             self.leave_event_log(taken);
@@ -776,6 +773,7 @@ impl App {
             return;
         }
         self.state.flash_info(format!("session name: {name}"));
+        self.join_event_log();
         self.state.session_name = Some(name);
     }
 
@@ -1335,7 +1333,8 @@ mod tests {
             };
             forced(&["SAVED_NAME", "GINGER_MACE"]);
             let renamed = app.take_unbound_name("SAME_NAME");
-            forced(&["SAVED_NAME", "GINGER_MACE"]);
+            // The app holds the name it took.
+            forced(&["SAVED_NAME", "GINGER_MACE", "GINGER_CLOVE"]);
             let launched = crate::app::bootstrap::launch_name(sockets.path());
             crate::state::session_names::FORCED.with(|f| f.borrow_mut().clear());
             assert_eq!(
@@ -1343,8 +1342,9 @@ mod tests {
                 "a rename took a saved session's name"
             );
             assert_eq!(
-                launched, "GINGER_MACE",
-                "a launch took a saved session's name"
+                launched.name(),
+                "GINGER_CLOVE",
+                "a launch took a saved session's name, or a running spyc's"
             );
         });
     }

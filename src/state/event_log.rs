@@ -3,10 +3,14 @@
 //! waits on the disk. Told the session's name, the writer reads that file's
 //! lines back for the Model and appends after them; a session renamed, or
 //! restored under another name, carries what it wrote to the new name's file.
-//! A session that leaves a name another session goes by as well (#1742)
-//! carries nothing: the file is that session's too. A `^d` trying another
-//! name writes that name's file from what the session holds, and takes it
-//! back when the try fails ([`Write::Try`], [`Write::Back`]).
+//! The whole file goes along, and only when the session is alone in it: when
+//! the lines there were another session's as this one took the name, or the
+//! file isn't as long as this session left it, another session goes by the
+//! name too. The file then stays, and the session's own lines, as the Model
+//! holds them, are written under the new name (#2158). A session whose name
+//! another's jar is found bound at (#1742) carries nothing. A `^d` trying
+//! another name writes that name's file from the session's own lines, and
+//! takes it back when the try fails ([`Write::Try`], [`Write::Back`]).
 //! Past [`CAP`] bytes a file keeps its newer half.
 //!
 //! `spyc events [NAME] [-n N] [-f]` prints a session's log from a shell
@@ -19,13 +23,21 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 /// What the writer is told.
 #[derive(Debug)]
 pub enum Write {
-    /// The session is called this now.
-    Session(String),
+    /// The session is called this now, and takes what it wrote along.
+    Session {
+        name: String,
+        /// Its own lines, for a file it can't take whole.
+        own: Vec<String>,
+        /// Whether `:name` gave it the name, or another running spyc went by
+        /// it too: lines already in the name's file are then counted as
+        /// another session's, not its own from before.
+        joined: bool,
+    },
     /// The session is called this now, and leaves what it wrote to the file
     /// of the name it went by, which another session goes by as well.
     Switch(String),
     /// A `^d` tries the session's jar under this name (#1742): its file
-    /// gets these lines, what the session holds, and what is written until
+    /// gets these lines, the session's own, and what is written until
     /// [`Write::Back`]. Nothing is read from a file or carried out of one.
     Try(String, Vec<String>),
     /// The try failed: the session goes by the name before it again, whose
@@ -38,6 +50,14 @@ pub enum Write {
     Flush(std::sync::mpsc::Sender<()>),
 }
 
+/// A session's lines from before, read back from its file.
+#[derive(Debug, Default)]
+pub struct Earlier {
+    pub lines: Vec<String>,
+    /// Whether another session wrote them.
+    pub others: bool,
+}
+
 /// The most a session's file holds before it keeps its newer half.
 pub const CAP: u64 = 1 << 20;
 
@@ -46,7 +66,7 @@ pub const CAP: u64 = 1 << 20;
 /// and it has written what they sent; `None` when it couldn't start.
 pub fn spawn(
     dir: PathBuf,
-    earlier: impl Fn(Vec<String>) + Send + 'static,
+    earlier: impl Fn(Earlier) + Send + 'static,
 ) -> (Sender<Write>, Option<std::thread::JoinHandle<()>>) {
     let (tx, rx) = channel();
     let thread = std::thread::Builder::new()
@@ -56,10 +76,27 @@ pub fn spawn(
     (tx, thread)
 }
 
+/// The file written to.
+struct Current {
+    path: PathBuf,
+    /// Its length while every line in it is this session's: what was there
+    /// when the session came to it and what was appended since. A file found
+    /// at another length was written, or trimmed, by another session's spyc.
+    alone: Option<u64>,
+}
+
+impl Current {
+    fn append(&mut self, dir: &Path, lines: &[String]) -> std::io::Result<()> {
+        let len = append(dir, &self.path, lines)?;
+        self.alone = (self.alone == Some(len.before)).then_some(len.after);
+        Ok(())
+    }
+}
+
 /// A `^d`'s try of a name: the file written before it, whether the try
 /// made the tried file, the bytes it wrote there, and the lines since.
 struct Trying {
-    from: Option<PathBuf>,
+    from: Option<Current>,
     made: bool,
     written: u64,
     since: Vec<String>,
@@ -74,15 +111,15 @@ fn appended_len(lines: &[String]) -> u64 {
 }
 
 /// [`Write::Back`]: the file before the try is the one written again.
-fn back(dir: &Path, current: &mut Option<PathBuf>, trying: Trying) {
+fn back(dir: &Path, current: &mut Option<Current>, trying: Trying) {
     let tried = current.take();
-    if let Some(from) = trying.from {
+    if let Some(mut from) = trying.from {
         if !trying.since.is_empty() {
-            let _ = append(dir, &from, &trying.since);
+            let _ = from.append(dir, &trying.since);
         }
         *current = Some(from);
     }
-    if let Some(tried) = tried
+    if let Some(Current { path: tried, .. }) = tried
         && trying.made
         && std::fs::metadata(&tried).is_ok_and(|m| m.len() == trying.written)
     {
@@ -90,8 +127,53 @@ fn back(dir: &Path, current: &mut Option<PathBuf>, trying: Trying) {
     }
 }
 
-fn run(dir: &Path, rx: &Receiver<Write>, earlier: &dyn Fn(Vec<String>)) {
-    let mut current: Option<PathBuf> = None;
+/// Go by `name` from now on, in its file ([`go_on_in`]); `None` when that is
+/// the file already, or `name` isn't one a file has.
+fn go_by(
+    dir: &Path,
+    current: &mut Option<Current>,
+    name: &str,
+    own: Option<&[String]>,
+    joined: bool,
+) -> Option<Earlier> {
+    let Some(to) = file_for(dir, name) else {
+        *current = None;
+        return None;
+    };
+    if current.as_ref().is_some_and(|c| c.path == to) {
+        return None;
+    }
+    Some(go_on_in(dir, current, to, own, joined))
+}
+
+/// Go on in the file `to`, the session's by another name: what is there is
+/// read back, its own from before or, when it `joined` the name, another
+/// session's. `own`, unless it leaves them, are its own lines.
+fn go_on_in(
+    dir: &Path,
+    current: &mut Option<Current>,
+    to: PathBuf,
+    own: Option<&[String]>,
+    joined: bool,
+) -> Earlier {
+    // The length first: a line that lands between the two reads counts as
+    // another session's.
+    let len = crate::state::private::look(&to).map_or(0, |f| f.len());
+    let lines = read_lines(&to);
+    let others = joined && !lines.is_empty();
+    let mut next = Current {
+        path: to,
+        alone: (!others).then_some(len),
+    };
+    if let (Some(from), Some(own)) = (current.take(), own) {
+        let _ = carry(dir, &from, &mut next, own);
+    }
+    *current = Some(next);
+    Earlier { lines, others }
+}
+
+fn run(dir: &Path, rx: &Receiver<Write>, earlier: &dyn Fn(Earlier)) {
+    let mut current: Option<Current> = None;
     let mut trying: Option<Trying> = None;
     for told in rx {
         match told {
@@ -103,13 +185,17 @@ fn run(dir: &Path, rx: &Receiver<Write>, earlier: &dyn Fn(Vec<String>)) {
                     continue;
                 };
                 let made = to.symlink_metadata().is_err();
-                let written = if lines.is_empty() || append(dir, &to, &lines).is_err() {
+                let mut tried = Current {
+                    path: to,
+                    alone: made.then_some(0),
+                };
+                let written = if lines.is_empty() || tried.append(dir, &lines).is_err() {
                     0
                 } else {
                     appended_len(&lines)
                 };
                 trying = Some(Trying {
-                    from: current.replace(to),
+                    from: current.replace(tried),
                     made,
                     written,
                     since: Vec::new(),
@@ -120,27 +206,21 @@ fn run(dir: &Path, rx: &Receiver<Write>, earlier: &dyn Fn(Vec<String>)) {
                     back(dir, &mut current, was);
                 }
             }
-            Write::Session(ref name) | Write::Switch(ref name) => {
+            Write::Session { name, own, joined } => {
                 trying = None;
-                let Some(to) = file_for(dir, name) else {
-                    current = None;
-                    continue;
-                };
-                if current.as_ref() == Some(&to) {
-                    continue;
+                if let Some(read) = go_by(dir, &mut current, &name, Some(&own), joined) {
+                    earlier(read);
                 }
-                let before = read_lines(&to);
-                if let Some(from) = current.take()
-                    && matches!(told, Write::Session(_))
-                {
-                    let _ = carry(dir, &from, &to);
+            }
+            Write::Switch(name) => {
+                trying = None;
+                if let Some(read) = go_by(dir, &mut current, &name, None, false) {
+                    earlier(read);
                 }
-                current = Some(to);
-                earlier(before);
             }
             Write::Append(lines) => {
-                if let Some(path) = &current
-                    && append(dir, path, &lines).is_ok()
+                if let Some(file) = &mut current
+                    && file.append(dir, &lines).is_ok()
                     && let Some(trying) = trying.as_mut()
                 {
                     trying.written += appended_len(&lines);
@@ -174,13 +254,21 @@ pub fn read_lines(path: &Path) -> Vec<String> {
     )
 }
 
+/// How long [`append`] found the file, and how long it left it.
+#[derive(Debug)]
+pub struct Appended {
+    before: u64,
+    after: u64,
+}
+
 /// Append `lines` to `path`, made owner-only, then keep its newer half
 /// once it has grown past [`CAP`]. Both hold the file's lock: at a handover
 /// two spycs append to one session's log, and the trim rewrites the file by
 /// rename, so a line the other appended while the trim read it would go to
 /// the file the rename replaced. A writer that gets the lock on a file a trim
-/// has since replaced opens the new one and locks that.
-pub fn append(dir: &Path, path: &Path, lines: &[String]) -> std::io::Result<()> {
+/// has since replaced, or a session alone in it has taken to its next name,
+/// opens the new one and locks that.
+pub fn append(dir: &Path, path: &Path, lines: &[String]) -> std::io::Result<Appended> {
     crate::state::private::make_dir(dir)?;
     // Bounded: a peer stopped while it holds the lock (a spyc paused mid-
     // trim) can't hold up this writer, which spyc joins as it ends. Past
@@ -191,21 +279,33 @@ pub fn append(dir: &Path, path: &Path, lines: &[String]) -> std::io::Result<()> 
         if !lock_within(&file, until) {
             break file;
         }
-        if crate::state::private::look(path)?.is_open_in(&file)? {
+        if still_at(&file, path)? {
             break file;
         }
     };
+    let before = file.metadata()?.len();
     let mut text = lines.join("\n");
     text.push('\n');
     file.write_all(text.as_bytes())?;
-    if file.metadata()?.len() > CAP {
+    let mut after = file.metadata()?.len();
+    if after > CAP {
         keep_newer_half(path)?;
+        after = crate::state::private::look(path)?.len();
     }
-    Ok(())
+    Ok(Appended { before, after })
+}
+
+/// Whether `path` still names `file`: not once it is replaced or removed.
+fn still_at(file: &std::fs::File, path: &Path) -> std::io::Result<bool> {
+    match crate::state::private::look(path) {
+        Ok(now) => now.is_open_in(file),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
 }
 
 /// How long an append waits for the log's lock: far past the longest a peer
-/// holds it, one append and a trim of [`CAP`] bytes.
+/// holds it, one append and a trim of [`CAP`] bytes, or a [`carry`].
 const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// How often an append asks for a lock a peer holds.
@@ -237,13 +337,28 @@ fn keep_newer_half(path: &Path) -> std::io::Result<()> {
     crate::state::private::write(path, &text[start..])
 }
 
-/// Move `from`'s lines to the end of `to`.
-fn carry(dir: &Path, from: &Path, to: &Path) -> std::io::Result<()> {
-    let lines = read_lines(from);
-    if !lines.is_empty() {
-        append(dir, to, &lines)?;
+/// Take the session's lines from `from` to the end of `to`: the file whole,
+/// which goes, when the session is alone in it, else `own`, leaving it. The
+/// file's lock is held from the look at its length until it is gone, so a line
+/// another session appends meanwhile lands in a new file of the name.
+fn carry(dir: &Path, from: &Current, to: &mut Current, own: &[String]) -> std::io::Result<()> {
+    if let (Some(alone), Ok(file)) = (from.alone, crate::state::private::open_read(&from.path)) {
+        let until = std::time::Instant::now() + LOCK_WAIT;
+        if lock_within(&file, until)
+            && still_at(&file, &from.path)?
+            && file.metadata()?.len() == alone
+        {
+            let lines = read_lines(&from.path);
+            if !lines.is_empty() {
+                to.append(dir, &lines)?;
+            }
+            return crate::state::private::remove(&from.path);
+        }
     }
-    crate::state::private::remove(from)
+    if own.is_empty() {
+        return Ok(());
+    }
+    to.append(dir, own)
 }
 
 /// How often `spyc events -f` looks for more.
@@ -548,6 +663,71 @@ mod tests {
         });
     }
 
+    /// The session goes by `name`, holding no line of its own to write there.
+    fn session(name: &str, joined: bool) -> Write {
+        Write::Session {
+            name: name.into(),
+            own: Vec::new(),
+            joined,
+        }
+    }
+
+    /// #2158: another session writes its first lines under a name as this one,
+    /// alone there until then, leaves it: whether its log is taken whole just
+    /// before or stays, each of the other's lines is in the name's log, and
+    /// none is taken along.
+    #[test]
+    fn no_line_is_lost_to_a_session_leaving_the_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("events");
+        let theirs: Vec<String> = (0..8).map(|n| format!("theirs {n}")).collect();
+        for round in 0..400 {
+            let shared = dir.join(format!("SHARED_{round}.log"));
+            let next = dir.join(format!("NEXT_{round}.log"));
+            let together = std::sync::Barrier::new(2);
+            std::thread::scope(|s| {
+                s.spawn(|| {
+                    together.wait();
+                    for line in &theirs {
+                        append(&dir, &shared, std::slice::from_ref(line))
+                            .expect("the other's append");
+                    }
+                });
+                together.wait();
+                let ours = ["ours".to_string()];
+                let mut current = None;
+                go_on_in(&dir, &mut current, shared.clone(), None, true);
+                let file = current.as_mut().expect("in the shared log");
+                file.append(&dir, &ours).expect("this session's append");
+                go_on_in(&dir, &mut current, next.clone(), Some(&ours), true);
+            });
+            let left = read_lines(&shared);
+            let kept: Vec<_> = left.iter().filter(|l| l.starts_with("theirs")).collect();
+            assert_eq!(kept, theirs.iter().collect::<Vec<_>>(), "round {round}");
+            assert_eq!(read_lines(&next), ["ours"], "round {round}");
+        }
+    }
+
+    /// A session's own trim of its log leaves it alone there: a rename still
+    /// takes the file whole.
+    #[test]
+    fn a_log_the_session_trimmed_itself_is_still_its_own() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("events");
+        let mut current = None;
+        go_on_in(&dir, &mut current, dir.join("S.log"), None, false);
+        let file = current.as_mut().expect("in its log");
+        let line = "x".repeat(usize::try_from(CAP / 4).unwrap());
+        for n in 0..6 {
+            file.append(&dir, &[format!("{n}{line}")]).unwrap();
+        }
+        let trimmed = read_lines(&dir.join("S.log"));
+        assert!(trimmed.len() < 6, "premise: the log was trimmed");
+        go_on_in(&dir, &mut current, dir.join("T.log"), Some(&[]), true);
+        assert_eq!(read_lines(&dir.join("T.log")), trimmed);
+        assert!(!dir.join("S.log").exists(), "its old log stayed behind");
+    }
+
     #[test]
     fn a_session_reads_its_lines_back_then_appends_after_them() {
         let dir = tempfile::tempdir().unwrap();
@@ -557,9 +737,9 @@ mod tests {
         let (tx, thread) = spawn(events.clone(), move |lines| {
             let _ = heard_tx.send(lines);
         });
-        tx.send(Write::Session("SAGE".into())).unwrap();
+        tx.send(session("SAGE", false)).unwrap();
         assert_eq!(
-            heard.recv_timeout(Duration::from_secs(10)).unwrap(),
+            heard.recv_timeout(Duration::from_secs(10)).unwrap().lines,
             ["old"]
         );
         tx.send(Write::Append(vec!["new".into()])).unwrap();
@@ -567,9 +747,9 @@ mod tests {
         // Renamed: what it wrote goes to the new name's file, after that
         // file's own lines, which it reads back.
         append(&events, &events.join("CLOVE.log"), &["clove's".into()]).unwrap();
-        tx.send(Write::Session("CLOVE".into())).unwrap();
+        tx.send(session("CLOVE", true)).unwrap();
         assert_eq!(
-            heard.recv_timeout(Duration::from_secs(10)).unwrap(),
+            heard.recv_timeout(Duration::from_secs(10)).unwrap().lines,
             ["clove's"]
         );
         drop(tx);
@@ -588,7 +768,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let events = dir.path().join("events");
         let (tx, thread) = spawn(events.clone(), |_| {});
-        tx.send(Write::Session("SAGE".into())).unwrap();
+        tx.send(session("SAGE", false)).unwrap();
         tx.send(Write::Append(vec!["detached".into()])).unwrap();
         let (done, written) = channel();
         tx.send(Write::Flush(done)).unwrap();

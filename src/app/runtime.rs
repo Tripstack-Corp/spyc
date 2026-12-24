@@ -109,6 +109,9 @@ pub(super) struct HandoverState {
     /// The name the session went by before this `^d` took another, which
     /// it goes by again when the `^d` stays.
     pub(super) first_name: Option<String>,
+    /// This spyc's hold on the name its session goes by, handover or not, so
+    /// no launch draws it (`App::settle_name_hold`).
+    pub(super) name_hold: Option<crate::state::name_hold::NameHold>,
     /// A handover, for `lib.rs` once the loop ends.
     pub(super) handover: Option<super::detach::Handover>,
     /// `:upgrade`'s look at the installed spyc.
@@ -464,7 +467,7 @@ pub(super) struct Runtime {
     /// The writer of the session's event log, once `run` started it.
     pub(super) event_writer: Option<super::events::EventWriter>,
     /// The session's lines from before this spyc, read back by the writer.
-    pub(super) events_earlier: Landing<Vec<String>>,
+    pub(super) events_earlier: Landing<crate::state::event_log::Earlier>,
     /// The worker following `stderr_log`: it reads what is appended and wakes
     /// the loop with `Wake::Stderr` (`App::apply_stderr`).
     pub(super) stderr_follow:

@@ -427,5 +427,7 @@ shows that way on the status line too, so `web tab 2: claude finished` or
 - The log belongs to the session. It's also a file,
   `~/.local/state/spyc/events/<SESSION>.log` (under `$XDG_STATE_HOME/spyc`
   when that's set), so it survives a crash, `^d` and `:upgrade`: the next
-  spyc on the session shows what came before. A file past 1 MB keeps its newer
-  half.
+  spyc on the session shows what came before. `:name` takes it along to the
+  new name; where another running session went by the old name too, only this
+  session's own events go, and after a `^d` or a `spyc -r` only those since it
+  came back. A file past 1 MB keeps its newer half.
