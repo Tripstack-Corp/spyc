@@ -87,6 +87,8 @@ mod threads;
 pub mod upgrade;
 mod validation;
 
+pub use clean_slate::hear_window_changes;
+
 /// What the fuzz targets reach that the crate keeps to itself.
 #[doc(hidden)]
 pub mod fuzz {

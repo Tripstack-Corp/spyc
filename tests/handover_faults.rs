@@ -62,6 +62,9 @@ mod terminal_gone_as_spyc_ends;
 #[path = "handover_faults/typed_with_a_resize.rs"]
 mod typed_with_a_resize;
 
+#[path = "handover_faults/window_changed.rs"]
+mod window_changed;
+
 #[path = "handover_faults/close_while_starting.rs"]
 mod close_while_starting;
 
@@ -904,7 +907,6 @@ impl Spyc {
     /// Resize its terminal, as a window resized.
     // `_master` is named for keeping the PTY open; this uses it too.
     #[allow(clippy::used_underscore_binding)]
-    #[cfg(target_os = "linux")]
     fn resize(&self, rows: u16, cols: u16) {
         let size = PtySize {
             rows,
