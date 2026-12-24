@@ -328,6 +328,11 @@ const DETACHED: u8 = 77;
 /// every release. The top of 240 to 254, apart from the numbers tests use.
 const DIFFER: u8 = 254;
 
+/// Whether `kind` is `Input`'s.
+pub(crate) const fn is_input(kind: u8) -> bool {
+    kind == INPUT
+}
+
 /// Every kind this version knows is critical: a reader that doesn't know one
 /// can't safely carry on without it.
 fn kind_and_payload(msg: &Msg) -> (u8, Vec<u8>) {

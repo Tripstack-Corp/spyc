@@ -518,7 +518,9 @@ here does nothing.
 A tab's program never runs twice. A tab whose jar still runs is taken back for as long as that
 jar runs: a jar that's busy or stopped is waited for, and the tab's screen says so. A `!` capture
 or a background task whose jar let spyc go (spyc stopped past its jars' deadline) is taken back
-the same way, still running, and what it prints after shows where it left off. A session restored
+the same way, still running, and what it prints after shows where it left off. What you type or
+paste while a tab is taken back reaches its program once the tab is back. If spyc was let go just as
+it sent some, and can't tell whether the program read it, it doesn't send it twice, and says how much may be missing. A session restored
 in the moment after its quit, its jars still ending, starts again each tab whose program the
 quit's signal ended, once its jar has gone, an agent in its conversation. So it does each tab whose
 program was killed or terminated after spyc itself stopped, as in a crash. A program that handles

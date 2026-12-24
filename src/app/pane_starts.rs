@@ -592,7 +592,16 @@ impl App {
             let told = lapsed.host.jar_facts().told_to_end;
             entry.pane.host.set_told_to_end(told);
             entry.pane.hold_input(lapsed.take_undelivered_input());
+            // Said by now, the input that waited on the connection tried.
+            self.say_last(lapsed.take_jar_notes());
             lapsed.shutdown_detached(END_WAIT, A_LAPSED_TAB.into(), self.closes());
+        }
+    }
+
+    /// Say the last of `notes`, what a pane just replaced had to say.
+    fn say_last(&mut self, mut notes: Vec<String>) {
+        if let Some(note) = notes.pop() {
+            self.state.flash_error(note);
         }
     }
 
