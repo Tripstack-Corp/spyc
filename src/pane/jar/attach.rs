@@ -199,7 +199,7 @@ pub fn run(name: Option<&str>, force: bool) -> anyhow::Result<()> {
             eprintln!("spyc: {said}");
         }
     }
-    attached
+    attached.map_err(|e| way_on::or_lost(&chosen.name, e))
 }
 
 /// What a terminal attached to the session `name` is left saying as SIGTERM

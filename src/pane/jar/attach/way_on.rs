@@ -19,6 +19,18 @@ pub(super) fn no_token(name: &str) -> String {
     )
 }
 
+/// Why the attach to the session `name` ended, `e`: its jar refused a second
+/// owner when another terminal attached as this one connected (#2617).
+pub(super) fn or_lost(name: &str, e: anyhow::Error) -> anyhow::Error {
+    use spyc_jar::{client::Refusal, proto::reason};
+    if (e.downcast_ref::<Refusal>()).is_none_or(|r| r.reason != reason::OWNER_PRESENT) {
+        return e;
+    }
+    anyhow::anyhow!(
+        "another terminal attached to {name} meanwhile; `spyc attach {name}` takes it over"
+    )
+}
+
 /// The way on from there, `restored` the saved session [`to_restore`] found.
 /// Its programs start again only as needed: a tab keeps a program that still
 /// runs, and what one that ended left in its jar.
