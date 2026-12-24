@@ -9,6 +9,7 @@ pub mod close_watch;
 mod image_probe;
 pub mod named;
 pub mod reply_strings;
+pub mod stranded;
 
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
