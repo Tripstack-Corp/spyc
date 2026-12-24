@@ -73,7 +73,16 @@ const KEEPS: &[(&str, Did)] = &[
         app.remove_test_project(beta);
     }),
     ("a scope claim", |app, _| {
-        app.state.scope_registry.push(claim())
+        app.state.scope_registry.push(claim());
+    }),
+    ("a tab kept unopened", |app, dir| {
+        let jar = dir.join("gone.sock");
+        let deferred = crate::app::state::restore::DeferredTab {
+            saved_index: 0,
+            tab: crate::state::sessions::elsewhere::tab("cat", dir, "pane-0", &jar),
+            reason: "its jar didn't answer".into(),
+        };
+        (app.state.active_project_mut().deferred_tabs).push(deferred);
     }),
     ("a split", |app, _| {
         app.state.active_project_mut().vsplit = Some(VSplit {

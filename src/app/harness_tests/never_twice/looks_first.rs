@@ -206,6 +206,18 @@ fn a_key_at_an_exited_tab_promises_no_restart_beside_what_may_run() {
             "above it: {shown}; the status line: {said:?}"
         );
         end_it(first);
+        // A tab whose start failed never had a program.
+        app.open_pane_tab_in("cat", dir.path());
+        let said = said_at_a_key(&mut app);
+        assert_eq!(
+            tabs(&mut app).active().earlier(),
+            crate::pane::earlier::Earlier::None,
+            "premise: nothing ran in it"
+        );
+        assert!(
+            said.contains("`^a-R` to restart,"),
+            "it never had a program: {said:?}"
+        );
         app.state.active_project_mut().config.pane.jars = false;
         assert!(app.open_pane_tab_in("true", dir.path()));
         let said = said_at_a_key(&mut app);
@@ -220,6 +232,7 @@ fn a_key_at_an_exited_tab_promises_no_restart_beside_what_may_run() {
 /// exited.
 fn said_at_a_key(app: &mut App) -> String {
     eventually("the tab reads as exited", || {
+        app.apply_pane_starts();
         app.drain_pane_output();
         tabs(app).mark_exited();
         tabs(app).active().is_closed()

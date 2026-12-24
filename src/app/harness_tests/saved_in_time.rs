@@ -143,3 +143,31 @@ fn a_closed_terminal_waits_for_the_autosave_in_flight() {
         assert_eq!(saved().name, "BASIL");
     });
 }
+
+/// #2534: a crash's end gives up an autosave the disk never finishes, and the
+/// log says that it hadn't been written.
+#[test]
+fn a_closed_terminal_gives_up_a_save_that_never_lands() {
+    with_a_tab(|app, _| {
+        // A save begun, its worker's word never sent.
+        let landed = app
+            .runtime
+            .autosaves
+            .sender_awaited(app.loop_waker(crate::app::Wake::Autosave));
+        let (ended, end) = std::sync::mpsc::channel();
+        std::thread::scope(|s| {
+            // Lands it for a wait with no end, which fails rather than hangs.
+            s.spawn(move || {
+                let _ = end.recv_timeout(Duration::from_secs(60));
+                let _ = landed.send(Err(std::io::Error::other("the test's end")));
+            });
+            app.finish_autosave_within(Duration::from_millis(50));
+            ended.send(()).unwrap();
+        });
+        app.settle_events();
+        assert!(
+            (app.state.events.iter()).any(|e| e.text.contains("hadn't reached the disk")),
+            "spyc waited for the save, or gave it up without a word"
+        );
+    });
+}
