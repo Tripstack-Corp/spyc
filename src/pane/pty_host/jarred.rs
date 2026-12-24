@@ -162,13 +162,14 @@ impl PtyHost {
         self.jar.is_some() && self.input.given() > crate::pane::unread::SURE
     }
 
-    /// How much input its program's terminal holds unread, when more may wait
-    /// in its jar.
-    pub(crate) fn input_in_terminal(&self) -> u64 {
+    /// A look at its program's terminal and at its jar, when input may wait
+    /// there.
+    pub(crate) fn input_look(&self) -> crate::pane::unread::Look {
+        use crate::pane::unread::Look;
         if !self.input_outran_terminal() {
-            return 0;
+            return Look::NOTHING;
         }
-        (self.jar_facts.program()).map_or(0, crate::pane::unread::in_terminal)
+        Look::at(self.jar_facts)
     }
 
     /// Whether input sent here may not have reached the program: spyc is still

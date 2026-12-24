@@ -699,6 +699,7 @@ impl Ready {
         }
         {
             let shared = Arc::clone(&shared);
+            // spyc finds this thread by its name (`pane::unread`).
             jobs.push((
                 "jar-input",
                 Box::new(move || input::feed_pty(&shared, input)),

@@ -4,15 +4,21 @@
 //! as its owner goes (R21 in `docs/JAR_PROTOCOL.md`); no frame or description
 //! says how much it holds. Two things spyc can see say it. Input a terminal
 //! surely holds ([`SURE`]), counted since the jar was last known to hold none
-//! (`InputWriter::given`), never waits in a jar. Past that, the terminal says
-//! it: a jar writes as soon as its program has read the terminal down to
-//! [`LOW`] bytes, so one that stays that empty for [`LOOKS`] looks has
-//! nothing coming. One look doesn't say so: a program that reads in small
-//! steps drains its terminal to nothing just before the jar fills it again.
+//! (`InputWriter::given`), never waits in a jar. Past that, the terminal and
+//! the jar's thread that fills it say it ([`Look`]): a jar that holds any
+//! writes as soon as its program has read the terminal down to [`LOW`] bytes,
+//! so once the terminal is that empty and the thread has slept on for
+//! [`LOOKS`] looks, nothing is coming.
+//!
+//! The terminal alone doesn't say so. Looks fall where they fall between a
+//! program's reads and the jar's writes: a program quicker than its jar can
+//! have its terminal empty at every look while the paste goes through, and one
+//! slower has it full at every look, on macOS above all, where a terminal
+//! holds 1022 bytes and each read has the jar fill it again.
 
 use std::time::Duration;
 
-use super::jar::{JarProcess, runs};
+use super::jar::{JarFacts, JarProcess, runs};
 use super::pty_host::PtyHost;
 
 /// Input that a terminal holds, all of it unread, with no writer made to wait:
@@ -29,20 +35,71 @@ pub const SURE: usize = if cfg!(target_os = "macos") {
 const LOW: u64 = 128;
 
 /// How often to look at a program's terminal, and how many looks in a row
-/// must find it empty: a jar woken to fill one takes far less.
+/// must find nothing coming.
 pub const LOOK_EVERY: Duration = Duration::from_millis(5);
 const LOOKS: u32 = 20;
+/// How many looks a jar gets to be found so before it is taken to hold some.
+pub const ENOUGH_LOOKS: u32 = LOOKS * 2;
 
-/// The looks in a row that found a program's terminal empty.
+/// The jar's thread that writes the program's input, as it names it
+/// (`spyc_jar`'s `feed_pty`).
+const FEEDER: &str = "jar-input";
+
+/// One look at a program's terminal and at its jar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Look {
+    /// [`in_terminal`].
+    pub left: u64,
+    /// `None` when the jar's process can't be read: then the terminal alone
+    /// says it.
+    feeder: Option<Feeder>,
+}
+
+/// What the thread that fills the terminal is at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Feeder {
+    /// It waits, and nothing has woken it; never so while its jar is stopped.
+    asleep: bool,
+    /// Differs once the thread has run: how often it has gone to sleep, or on
+    /// macOS its processor time. What it writes is all that has it run.
+    ran: u64,
+}
+
+impl Look {
+    /// Nothing in the terminal, and nothing known of a jar.
+    pub const NOTHING: Self = Self {
+        left: 0,
+        feeder: None,
+    };
+
+    pub(super) fn at(facts: JarFacts) -> Self {
+        Self {
+            left: facts.program().map_or(0, in_terminal),
+            feeder: facts.process.and_then(|jar| feeder(jar.pid, FEEDER)),
+        }
+    }
+}
+
+/// The looks in a row that found a program's terminal empty and its jar's
+/// feeder asleep, not having run since the look before.
 #[derive(Default)]
-pub struct Looks(u32);
+pub struct Looks {
+    quiet: u32,
+    last: Option<Feeder>,
+}
 
 impl Looks {
-    /// Count a look that found `left` ([`in_terminal`]); whether the jar is
-    /// now known to hold nothing.
-    pub const fn settled(&mut self, left: u64) -> bool {
-        self.0 = if left == 0 { self.0 + 1 } else { 0 };
-        self.0 >= LOOKS
+    /// Count `look`; whether the jar is now known to hold nothing.
+    pub fn settled(&mut self, look: Look) -> bool {
+        let before = std::mem::replace(&mut self.last, look.feeder);
+        self.quiet = if look.left > 0 || look.feeder.is_some_and(|f| !f.asleep) {
+            0
+        } else if look.feeder == before {
+            self.quiet + 1
+        } else {
+            1
+        };
+        self.quiet >= LOOKS
     }
 }
 
@@ -50,24 +107,31 @@ impl Looks {
 /// each is called. It takes [`LOOKS`] looks for one that has read all of a
 /// long paste, and none for one that was sent little.
 pub fn unread<'a, T>(hosts: impl Iterator<Item = (T, &'a PtyHost)>) -> Vec<T> {
-    let mut hosts: Vec<(T, &PtyHost, bool)> = hosts
+    let mut hosts: Vec<(T, &PtyHost, Looks, Option<bool>)> = hosts
         .filter(|(_, host)| host.input_outran_terminal())
-        .map(|(what, host)| (what, host, false))
+        .map(|(what, host)| (what, host, Looks::default(), None))
         .collect();
-    for look in 0..LOOKS {
-        if hosts.iter().all(|(_, _, unread)| *unread) {
+    for look in 0..ENOUGH_LOOKS {
+        if hosts.iter().all(|(.., unread)| unread.is_some()) {
             break;
         }
         if look > 0 {
             std::thread::sleep(LOOK_EVERY);
         }
-        for (_, host, unread) in &mut hosts {
-            *unread = *unread || host.input_in_terminal() > 0;
+        for (_, host, looks, unread) in &mut hosts {
+            if unread.is_none() {
+                let look = host.input_look();
+                if look.left > 0 {
+                    *unread = Some(true);
+                } else if looks.settled(look) {
+                    *unread = Some(false);
+                }
+            }
         }
     }
     hosts
         .into_iter()
-        .filter_map(|(what, _, unread)| unread.then_some(what))
+        .filter_map(|(what, .., unread)| unread.unwrap_or(true).then_some(what))
         .collect()
 }
 
@@ -131,9 +195,125 @@ const fn terminal_named(_pid: u32) -> Option<(String, u64)> {
     None
 }
 
+/// What the thread of `jar` called `name` is at.
+#[cfg(target_os = "linux")]
+fn feeder(jar: u32, name: &str) -> Option<Feeder> {
+    let threads = std::fs::read_dir(format!("/proc/{jar}/task")).ok()?;
+    threads.flatten().find_map(|thread| {
+        let status = std::fs::read_to_string(thread.path().join("status")).ok()?;
+        let said = |key| (status.lines().find_map(|l| l.strip_prefix(key))).map(str::trim);
+        if said("Name:") != Some(name) {
+            return None;
+        }
+        Some(Feeder {
+            asleep: said("State:")?.starts_with('S'),
+            ran: said("voluntary_ctxt_switches:")?.parse().ok()?,
+        })
+    })
+}
+
+/// What the thread of `jar` called `name` is at.
+#[cfg(target_os = "macos")]
+fn feeder(jar: u32, name: &str) -> Option<Feeder> {
+    use libproc::proc_pid::{ListThreads, listpidinfo, pidinfo};
+    use libproc::thread_info::ThreadInfo;
+    /// `TH_STATE_WAITING` in `mach/thread_info.h`.
+    const WAITING: i32 = 3;
+    /// Far more threads than a jar has.
+    const THREADS: usize = 512;
+    let pid = i32::try_from(jar).ok()?;
+    let threads = listpidinfo::<ListThreads>(pid, THREADS).ok()?;
+    threads.into_iter().find_map(|id| {
+        let thread = pidinfo::<ThreadInfo>(pid, id).ok()?;
+        let named = thread.pth_name.iter().map(|c| c.cast_unsigned());
+        // A stopped jar's threads read as waiting.
+        named
+            .take_while(|c| *c != 0)
+            .eq(name.bytes())
+            .then(|| Feeder {
+                asleep: thread.pth_run_state == WAITING && !crate::proc_group::stopped(jar),
+                ran: thread.pth_user_time + thread.pth_system_time,
+            })
+    })
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+const fn feeder(_jar: u32, _name: &str) -> Option<Feeder> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const fn look(left: u64, asleep: bool, ran: u64) -> Look {
+        Look {
+            left,
+            feeder: Some(Feeder { asleep, ran }),
+        }
+    }
+
+    /// How many of `looks` it takes to say that the jar holds nothing.
+    fn settled_after(looks: impl IntoIterator<Item = Look>) -> Option<usize> {
+        let mut seen = Looks::default();
+        (looks.into_iter())
+            .position(|look| seen.settled(look))
+            .map(|n| n + 1)
+    }
+
+    /// An empty terminal says that a jar holds nothing only once the thread
+    /// that fills it has slept all along: not while it writes between the
+    /// looks, not while it is woken and not yet run, and not while its jar is
+    /// stopped.
+    #[test]
+    fn a_terminal_empty_at_every_look_isnt_a_jar_that_holds_nothing() {
+        assert_eq!(settled_after((0..100).map(|_| look(0, true, 7))), Some(20));
+        assert_eq!(settled_after((0..100).map(|n| look(0, true, n))), None);
+        assert_eq!(settled_after((0..100).map(|_| look(0, false, 7))), None);
+        assert_eq!(settled_after((0..100).map(|_| look(1, true, 7))), None);
+        // One write, or one look at a full terminal, and the count starts again.
+        let wrote = (0..100).map(|n| look(0, true, u64::from(n >= 10)));
+        assert_eq!(settled_after(wrote), Some(30));
+        let full = (0..100).map(|n| look(u64::from(n == 10), true, 7));
+        assert_eq!(settled_after(full), Some(31));
+        // A jar that can't be read leaves the terminal alone to say it.
+        assert_eq!(settled_after((0..100).map(|_| Look::NOTHING)), Some(20));
+    }
+
+    /// A thread's sleep and its having run are read of another by its name,
+    /// and looking has it do nothing.
+    #[test]
+    fn a_thread_is_seen_to_sleep_and_to_have_run() {
+        const NAME: &str = "unread-asleep";
+        let (tell, told) = std::sync::mpsc::channel::<()>();
+        let thread = std::thread::Builder::new()
+            .name(NAME.into())
+            .spawn(move || while told.recv().is_ok() {})
+            .unwrap();
+        let me = std::process::id();
+        let asleep = |but: Option<u64>| {
+            let mut found = None;
+            crate::patience::until("the thread sleeps", LOOK_EVERY, || {
+                found = feeder(me, NAME).filter(|f| f.asleep && Some(f.ran) != but);
+                found.is_some()
+            });
+            found.unwrap()
+        };
+        // Let it get to its wait.
+        std::thread::sleep(Duration::from_millis(100));
+        let first = asleep(None);
+        for _ in 0..LOOKS {
+            std::thread::sleep(LOOK_EVERY);
+            assert_eq!(feeder(me, NAME), Some(first), "looked at, it ran");
+        }
+        tell.send(()).unwrap();
+        let next = asleep(Some(first.ran));
+        assert!(next.ran > first.ran, "{first:?}, then {next:?}");
+        drop(tell);
+        thread.join().unwrap();
+        assert_eq!(feeder(me, "unread-no-such"), None);
+    }
+
     use rustix::fs::{Mode, OFlags};
     use rustix::pty::OpenptFlags;
     use rustix::termios::{OptionalActions, tcgetattr, tcsetattr};

@@ -871,8 +871,7 @@ fn jar_parts(j: super::jar::Jarred) -> anyhow::Result<(Option<JarFields>, Spawne
             anyhow::bail!("a failure at tui.jar-parts.err, as asked");
         }
     }
-    let input =
-        InputWriter::with_replies(j.master.take_writer()?, Some(j.replies), facts.program())?;
+    let input = InputWriter::with_replies(j.master.take_writer()?, Some(j.replies), facts)?;
     let fields = JarFields {
         signals: j.signals,
         snapshots: j.snapshots,

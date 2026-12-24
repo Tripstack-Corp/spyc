@@ -15,7 +15,8 @@ use crate::pane::tabs::TabEntry;
 use crate::pane::unread::{LOOK_EVERY, Looks, unread};
 
 /// How long a program may read nothing, all of its input sent, before spyc
-/// goes without it.
+/// goes without it. Its terminal's count, or its jar's thread that fills it
+/// having run, says that it read.
 const READ_WAIT: Duration = Duration::from_secs(2);
 /// How long the wait goes unsaid.
 const SAID_AFTER: Duration = Duration::from_millis(500);
@@ -64,9 +65,9 @@ impl App {
                     (*looks, sends) = (Looks::default(), true);
                     return true;
                 }
-                let left = host.input_in_terminal();
-                unread.push(left);
-                host.input_outran_terminal() && !looks.settled(left)
+                let look = host.input_look();
+                unread.push(look);
+                host.input_outran_terminal() && !looks.settled(look)
             });
             let Some((first, ..)) = waits.first() else {
                 return;

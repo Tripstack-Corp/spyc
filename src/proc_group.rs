@@ -105,7 +105,7 @@ fn stopped(pid: u32) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-fn stopped(pid: u32) -> bool {
+pub fn stopped(pid: u32) -> bool {
     /// `SSTOP` in `sys/proc.h`.
     const SSTOP: u32 = 4;
     i32::try_from(pid).is_ok_and(|pid| {

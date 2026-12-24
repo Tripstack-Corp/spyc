@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
-use crate::pane::jar::JarProcess;
+use crate::pane::jar::JarFacts;
 use crate::pane::unread;
 
 const MAX_BATCHES: usize = 512;
@@ -118,7 +118,7 @@ impl Drop for Batch {
 /// A jarred program's input, as its worker counts it (`pane::unread`).
 struct Given {
     bytes: Arc<AtomicUsize>,
-    program: Option<JarProcess>,
+    jar: JarFacts,
 }
 
 /// How long nothing is typed before the worker looks whether the jar holds
@@ -126,14 +126,10 @@ struct Given {
 const TYPED_LAST: Duration = Duration::from_millis(250);
 
 impl Given {
-    fn in_terminal(&self) -> u64 {
-        self.program.map_or(0, unread::in_terminal)
-    }
-
     /// Count `n` more bytes, before they go. A terminal with input in it that
     /// isn't counted, as when the tab was taken back, may be full.
     fn add(&self, n: usize) {
-        let others = self.bytes.load(Ordering::Acquire) == 0 && self.in_terminal() > 0;
+        let others = self.bytes.load(Ordering::Acquire) == 0 && unread::Look::at(self.jar).left > 0;
         let n = if others { n + unread::SURE } else { n };
         self.bytes.fetch_add(n, Ordering::AcqRel);
     }
@@ -141,22 +137,25 @@ impl Given {
     /// The next batch to write; `None` once there will be none. Once much was
     /// given and nothing more comes, the count starts again if the program has
     /// read it all, so a day's typing never adds up to a paste. A key typed
-    /// meanwhile goes at once, and a program that hasn't is looked at again
-    /// after the next key.
+    /// meanwhile goes at once, and a program that hasn't, or whose jar can't be
+    /// said to hold nothing in a while, is looked at again after the next key.
     fn next(&self, rx: &mpsc::Receiver<Batch>) -> Option<Batch> {
         let mut wait = TYPED_LAST;
         let mut looks = unread::Looks::default();
-        while self.bytes.load(Ordering::Acquire) > unread::SURE / 2 {
+        for _ in 0..unread::ENOUGH_LOOKS {
+            if self.bytes.load(Ordering::Acquire) <= unread::SURE / 2 {
+                break;
+            }
             match rx.recv_timeout(wait) {
                 Ok(batch) => return Some(batch),
                 Err(mpsc::RecvTimeoutError::Disconnected) => return None,
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
             wait = unread::LOOK_EVERY;
-            let left = self.in_terminal();
-            if looks.settled(left) {
+            let look = unread::Look::at(self.jar);
+            if looks.settled(look) {
                 self.bytes.store(0, Ordering::Release);
-            } else if left > 0 {
+            } else if look.left > 0 {
                 break;
             }
         }
@@ -166,17 +165,17 @@ impl Given {
 
 impl InputWriter {
     pub(super) fn new(writer: Box<dyn Write + Send>) -> io::Result<Self> {
-        Self::with_replies(writer, None, None)
+        Self::with_replies(writer, None, JarFacts::NONE)
     }
 
     /// As [`Self::new`], with the replies to the child's queries written to
     /// `replies` when given, as a jar's are; input queued while the jar answers
-    /// a write then goes together, and what `program`, the jar's, may not
-    /// have been given is counted ([`Self::given`]).
+    /// a write then goes together, and what `jar`'s program may not have
+    /// been given is counted ([`Self::given`]).
     pub(super) fn with_replies(
         mut writer: Box<dyn Write + Send>,
         mut replies: Option<Box<dyn Write + Send>>,
-        program: Option<JarProcess>,
+        jar: JarFacts,
     ) -> io::Result<Self> {
         let (tx, rx) = mpsc::sync_channel::<Batch>(MAX_BATCHES);
         let unsent = Arc::new(Mutex::new(Vec::new()));
@@ -184,7 +183,7 @@ impl InputWriter {
         let given = Arc::new(AtomicUsize::new(0));
         let counted = Given {
             bytes: Arc::clone(&given),
-            program,
+            jar,
         };
         // Only this worker owns the OS writer, including its destructor, which
         // may write EOF, as the native PTY's does. Dropping a host never joins
@@ -622,7 +621,8 @@ mod tests {
             }
         }
         let mut input =
-            InputWriter::with_replies(Box::new(Gone), Some(Box::new(Gone)), None).unwrap();
+            InputWriter::with_replies(Box::new(Gone), Some(Box::new(Gone)), JarFacts::NONE)
+                .unwrap();
         input.enqueue(b"a").unwrap();
         input.reply_writer().send(b"\x1b[?62c".to_vec()).unwrap();
         input.enqueue(b"b").unwrap();
@@ -681,7 +681,7 @@ mod tests {
         let mut input = InputWriter::with_replies(
             Box::new(Gone(entered, wait)),
             Some(Box::new(io::sink())),
-            None,
+            JarFacts::NONE,
         )
         .unwrap();
         input.enqueue(b"a").unwrap();
@@ -710,9 +710,12 @@ mod tests {
         }
         let (keys_tx, keys) = mpsc::channel();
         let (replies_tx, replies) = mpsc::channel();
-        let mut input =
-            InputWriter::with_replies(Box::new(To(keys_tx)), Some(Box::new(To(replies_tx))), None)
-                .unwrap();
+        let mut input = InputWriter::with_replies(
+            Box::new(To(keys_tx)),
+            Some(Box::new(To(replies_tx))),
+            JarFacts::NONE,
+        )
+        .unwrap();
         let reply = input.reply_writer();
         input.enqueue(b"a").unwrap();
         reply.send(b"\x1b[?62c".to_vec()).unwrap();
