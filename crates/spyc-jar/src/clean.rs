@@ -170,35 +170,41 @@ fn front_mark(hidden: usize) -> String {
     format!("(+{} more chars) …", count(hidden))
 }
 
-/// A format character (Unicode's general category Cf, as of Unicode 16.0).
+/// A format character (Unicode's general category Cf, as of Unicode 16.0), or
+/// another that Unicode has drawn as nothing (its default-ignorable ones).
 ///
 /// One changes how the text around it is drawn and is not seen itself.
 /// Among them the bidi overrides, embeddings, isolates and marks, the
 /// zero-width space, joiners and no-break space, the soft hyphen, the
-/// interlinear annotation characters, and the tag characters. The unassigned
-/// U+2065 and the unassigned rest of the tag block (U+E0000 to U+E007F) are
-/// in too: they are default-ignorable, so a later Unicode version draws
-/// nothing for them either.
+/// interlinear annotation characters, and the tag characters. The default-
+/// ignorable ones outside Cf are the combining grapheme joiner, the Hangul
+/// fillers, two Khmer inherent vowels, and the unassigned U+2065, U+FFF0 to
+/// U+FFF8 and rest of the tag block (U+E0000 to U+E007F).
 ///
-/// Out: combining marks and variation selectors (category Mn), which change
-/// how the character before them looks but reorder and hide nothing; and the
-/// line and paragraph separators (Zl, Zp), which [`shown`] makes a space.
+/// Out: other combining marks and the variation selectors (category Mn), which
+/// change how the character before them looks but reorder and hide nothing; and
+/// the line and paragraph separators (Zl, Zp), which [`shown`] makes a space.
 pub const fn unseen(c: char) -> bool {
     matches!(
         c,
         '\u{00AD}'
+            | '\u{034F}'
             | '\u{0600}'..='\u{0605}'
             | '\u{061C}'
             | '\u{06DD}'
             | '\u{070F}'
             | '\u{0890}'..='\u{0891}'
             | '\u{08E2}'
+            | '\u{115F}'..='\u{1160}'
+            | '\u{17B4}'..='\u{17B5}'
             | '\u{180E}'
             | '\u{200B}'..='\u{200F}'
             | '\u{202A}'..='\u{202E}'
             | '\u{2060}'..='\u{206F}'
+            | '\u{3164}'
             | '\u{FEFF}'
-            | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{FFA0}'
+            | '\u{FFF0}'..='\u{FFFB}'
             | '\u{110BD}'
             | '\u{110CD}'
             | '\u{13430}'..='\u{1343F}'
