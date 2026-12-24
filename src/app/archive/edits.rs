@@ -10,6 +10,7 @@ use std::sync::mpsc::{Receiver, Sender};
 use super::given::{Placed, unrecorded_save};
 use crate::app::file_ops::PagerDest;
 use crate::app::{App, Message, Wake};
+use crate::archive::Change;
 use crate::archive::journal::{StagedStat, StagedStats};
 use crate::archive::mount::ArchiveMount;
 
@@ -162,7 +163,7 @@ impl App {
 
     fn staged_candidates_now(&self, mount: &ArchiveMount) -> StagedStats {
         let pending = mount.journal.changes().iter().filter_map(|c| match c {
-            crate::archive::Change::Replaced { inner } => mount.index.get(inner),
+            Change::Replaced { inner } => mount.index.get(inner),
             _ => None,
         });
         let Some(watch) = self.runtime.staging_watches.get(mount.archive()) else {
@@ -649,7 +650,7 @@ impl App {
                 continue;
             };
             for inner in changed {
-                let known = mount.journal.is_replaced(&inner) || mount.journal.is_addition(&inner);
+                let known = mount.journal.has_change(&inner) || mount.journal.is_addition(&inner);
                 if !known && mount.index.get(&inner).is_some() {
                     mount.journal.replace(&inner);
                 } else if !known {
@@ -771,11 +772,11 @@ pub(super) const AUTO_SCAN_MAX: usize = 256;
 
 /// Which of `candidates` has a staged copy that no longer matches what spyc
 /// recorded, or that no record is of and isn't spyc's own ([`unrecorded_save`])
-/// — skipping any already recorded as replaced.
+/// — skipping any whose change is already recorded.
 fn changed_among(mount: &ArchiveMount, candidates: &[String], placed: &Placed) -> Vec<String> {
     candidates
         .iter()
-        .filter(|inner| !mount.journal.is_replaced(inner))
+        .filter(|inner| !mount.journal.has_change(inner))
         .filter(|inner| {
             let Some(entry) = mount.index.get(inner) else {
                 return false;
@@ -790,6 +791,28 @@ fn changed_among(mount: &ArchiveMount, candidates: &[String], placed: &Placed) -
         })
         .cloned()
         .collect()
+}
+
+/// `inner`, a member or a folder of them, was removed from `mount`: a change
+/// pending to one goes with it, so that only a save made since is another.
+pub(super) fn let_changes_go(mount: &mut ArchiveMount, inner: &str) {
+    let ArchiveMount { index, journal, .. } = &*mount;
+    let changes = journal.changes().iter();
+    let went = changes.filter_map(|change| match change {
+        Change::Replaced { inner: changed } if Path::new(changed).starts_with(inner) => {
+            index.get(changed)
+        }
+        _ => None,
+    });
+    let went: Vec<_> = went
+        .map(|entry| (entry.inner.clone(), stat_file(&mount.staging_path(entry))))
+        .collect();
+    for (member, now) in went {
+        match now {
+            Some(now) => mount.staged.insert(member, now),
+            None => mount.staged.remove(&member),
+        };
+    }
 }
 
 /// Whether anything staged differs from what spyc recorded when it wrote it.

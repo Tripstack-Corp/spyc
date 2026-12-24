@@ -134,10 +134,13 @@ impl Journal {
         });
     }
 
+    /// `inner` was changed: once in the list, in the order of its last change and
+    /// its removal.
     pub fn replace(&mut self, inner: impl Into<String>) {
-        self.changes.push(Change::Replaced {
-            inner: inner.into(),
-        });
+        let inner = inner.into();
+        self.changes
+            .retain(|c| !matches!(c, Change::Replaced { inner: r } if *r == inner));
+        self.changes.push(Change::Replaced { inner });
     }
 
     /// Where an index path shows up now, after every pending rename. Renames
@@ -185,6 +188,12 @@ impl Journal {
         let removed = self.changes.iter().position(covers);
         let saved = |c: &Change| matches!(c, Change::Replaced { inner: r } if r == inner);
         removed.is_some_and(|at| self.changes[at..].iter().any(saved))
+    }
+
+    /// Whether a change of `inner`'s is recorded that still counts: one made
+    /// before its removal went with it, and a save made since is another.
+    pub fn has_change(&self, inner: &str) -> bool {
+        self.is_replaced(inner) && (!self.is_deleted(inner) || self.saved_since_removed(inner))
     }
 
     /// What is pending for one member, for a per-row marker in the listing.
@@ -434,6 +443,24 @@ mod tests {
         j.replace("Cargo.toml");
         assert!(j.is_replaced("Cargo.toml"));
         assert!(!j.is_replaced("Cargo.lock"));
+    }
+
+    /// A change goes with its member as it is removed, alone or with its folder,
+    /// and one made since is another.
+    #[test]
+    fn a_change_before_a_removal_is_none_made_since() {
+        for removed in ["d/a.txt", "d"] {
+            let mut j = Journal::default();
+            j.replace("d/a.txt");
+            assert!(j.has_change("d/a.txt"));
+            j.delete(removed);
+            assert!(!j.has_change("d/a.txt"), "{removed}");
+            assert!(!j.saved_since_removed("d/a.txt"), "{removed}");
+            j.replace("d/a.txt");
+            assert!(j.has_change("d/a.txt"), "{removed}");
+            assert!(j.saved_since_removed("d/a.txt"), "{removed}");
+            assert_eq!(j.counts().badge(), "~1 -1", "{removed}: one change");
+        }
     }
 
     #[test]

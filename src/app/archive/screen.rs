@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
+use super::edits::let_changes_go;
 use super::{archive_ancestor_of, display_name};
 use crate::app::archive_ops::{ArchiveOp, MaterializeThen};
 use crate::app::archive_route::PendingChange;
@@ -207,14 +208,14 @@ impl App {
                         .filter(|mount| mount.journal.is_addition(&inner))
                         .map(|mount| mount.staging_root.join(&inner));
                     if let Some(mount) = self.state.mounts.get_mut(&archive) {
-                        match &staged {
-                            Some(_) => {
-                                mount.journal.forget_addition(&inner);
-                                // Its path may be known to who is saving it.
-                                let given = Given::of(inner.clone());
-                                mount.given.insert(PathBuf::from(&inner), given);
-                            }
-                            None => mount.journal.delete(inner),
+                        if staged.is_some() {
+                            mount.journal.forget_addition(&inner);
+                            // Its path may be known to who is saving it.
+                            let given = Given::of(inner.clone());
+                            mount.given.insert(PathBuf::from(&inner), given);
+                        } else {
+                            let_changes_go(mount, &inner);
+                            mount.journal.delete(inner);
                         }
                         deleted += 1;
                     }
