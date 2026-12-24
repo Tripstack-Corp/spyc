@@ -1,5 +1,6 @@
 //! What a crash would otherwise lose: each change to what a session's file
-//! holds is one the autosave sees (#2495).
+//! holds is one the autosave sees (#2495), and a save under way as the
+//! terminal closes is waited for (#2534).
 
 use std::time::Duration;
 
@@ -122,4 +123,23 @@ fn each_change_to_what_the_file_holds_moves_the_fingerprint() {
         [] as [&str; 0],
         "no autosave follows a change to these"
     );
+}
+
+/// #2534: a terminal that closes as an autosave is being written ends spyc
+/// once that save is on disk, not before.
+#[test]
+fn a_closed_terminal_waits_for_the_autosave_in_flight() {
+    with_a_tab(|app, _| {
+        settle(app, &mut RunCtx::for_test());
+        assert_eq!(app.runtime.autosaves.awaited(), 1, "premise: in flight");
+        app.end_loop(&Err(crate::app::proc::lost_on_write(anyhow::anyhow!(
+            "gone"
+        ))));
+        assert_eq!(
+            app.runtime.autosaves.awaited(),
+            0,
+            "spyc ended with the session still being written"
+        );
+        assert_eq!(saved().name, "BASIL");
+    });
 }
