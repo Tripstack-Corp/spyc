@@ -146,8 +146,8 @@ fn an_api_error_outside_a_turn_leaves_an_idle_tab_done() {
 
 /// #1950: the hooks Claude Code 2.1.355 fires when a finished background task
 /// wakes it and the woken turn's first request fails, as a live run recorded
-/// them. `UserPromptSubmit` comes first and opens the turn, so the error is one
-/// inside a turn: the tab goes `blocked` with why, and doesn't stay `waiting`.
+/// them. `UserPromptSubmit` comes first and its `working` replaces the wait, so
+/// the error isn't one outside a turn: the tab goes `blocked` and says why.
 #[test]
 fn a_woken_turn_that_fails_at_once_needs_the_user_rather_than_waiting_on() {
     let tmp = tempfile::tempdir().unwrap();
