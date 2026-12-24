@@ -126,7 +126,7 @@ pub(super) fn row_status(judged: Option<&Judged>) -> &'static str {
 /// jars: another spyc has it, or owns a jar of it. A pick acts on that only
 /// once its jars were asked after the pick (#2225).
 fn holds_back(judged: &Judged) -> bool {
-    judged.taken.is_some() || !judged.held.is_empty()
+    judged.taken.is_some() || !judged.held.is_empty() || !judged.on_its_way.is_empty()
 }
 
 /// The `-r` picker's lines: `[n] new session`, then a row per session.

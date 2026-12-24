@@ -292,7 +292,8 @@ fn asking_again(
         let judged = judge();
         let took = elapsed().saturating_sub(began);
         let again = judged.taken.is_none()
-            && judged.unanswered.iter().any(|s| may_answer_later(s))
+            && (!judged.on_its_way.is_empty()
+                || judged.unanswered.iter().any(|s| may_answer_later(s)))
             && elapsed() + ASK_AGAIN_EVERY + took <= ASK_AGAIN_FOR;
         if !again {
             return judged;
@@ -515,11 +516,22 @@ impl Manifest {
     /// the whole asking and concludes nothing: what still hasn't answered is
     /// left unanswered. A session another spyc has isn't asked again, nor
     /// one whose silent jars all refuse at once with no lock held
-    /// (`pane::jar::may_answer_later`, #2245). Off spyc's loop only.
+    /// (`pane::jar::may_answer_later`, #2245). A jar another spyc owns and no
+    /// saved session says it does is asked again too (#2226): that spyc is
+    /// letting it go, or saves the session it took it for within a moment, so
+    /// the saved sessions are read again each time. Off spyc's loop only.
     pub fn judge_asking_again(&self, around: Around<'_>) -> Judged {
         let began = std::time::Instant::now();
+        let mut asked = false;
         asking_again(
-            || self.judge_in(around),
+            || {
+                let since = (around.saved.filter(|_| asked)).map(super::load_manifests_in);
+                asked = true;
+                self.judge_in(Around {
+                    all: since.as_deref().unwrap_or(around.all),
+                    ..around
+                })
+            },
             || began.elapsed(),
             std::thread::sleep,
         )
