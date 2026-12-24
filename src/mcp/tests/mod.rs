@@ -14,7 +14,7 @@ use crate::mcp_cmd::McpCommand;
 use super::framing::{read_lsp_message, send_message};
 use super::protocol::dispatch;
 use super::server::{
-    collect_project_pids_in, discover_live_socket, handle_connection_of, handle_socket_connection,
+    discover_live_socket, handle_connection_of, handle_socket_connection, project_levels_in,
 };
 use super::*;
 
@@ -914,6 +914,14 @@ fn touch_root_marker(state_dir: &Path, pid: u32, root: &Path) {
         canon.to_string_lossy().as_bytes(),
     )
     .unwrap();
+}
+
+/// The spycs `state_dir` records as rooted nearest above `start`.
+fn collect_project_pids_in(start: &Path, state_dir: &Path) -> Vec<u32> {
+    project_levels_in(start, state_dir)
+        .into_iter()
+        .next()
+        .unwrap_or_default()
 }
 
 /// Leave a socket file at `sock`, in place of any there, that refuses every
