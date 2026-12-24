@@ -206,9 +206,9 @@ fn a_crash_between_the_token_and_the_mark_starts_one_copy() {
     assert_eq!(running_programs(&world).len(), 1, "{}", r.tail());
 }
 
-/// The program outlives its jar, which ended before it read the Kill. The mark
-/// goes with the next save, and that save names the program: `spyc -r` starts
-/// nothing beside it, and says so.
+/// The program outlives its jar, which ended before it read the Kill. The next
+/// save names it, and the mark and the token stay: `spyc -r` starts nothing
+/// beside it, says so, and lets both go once it has ended.
 #[test]
 fn a_program_that_outlives_a_failed_starts_jar_stays_named() {
     let _turn = Turn::take();
@@ -216,8 +216,9 @@ fn a_program_that_outlives_a_failed_starts_jar_stays_named() {
     let mut f = failed(&mut world, STUBBORN);
     f.kill_jar();
     f.saves_a_focus(&world);
-    f.both_go();
+    std::thread::sleep(Duration::from_millis(300));
     assert!(alive(f.program), "premise: it ignores the hangup");
+    assert!(f.kept(), "a save that names what runs took the mark");
     let tab = saved_tabs(&world).remove(0);
     assert_eq!(tab["jar_program"]["pid"], f.program, "{tab}");
     crash(&mut f.a);
@@ -229,9 +230,29 @@ fn a_program_that_outlives_a_failed_starts_jar_stays_named() {
         || r.tail(),
     );
     assert_eq!(world.starts().len(), 1, "{}", r.tail());
+    kill_now(f.program);
+    saves_a_focus(&world, &r);
+    f.both_go();
     crash(&mut r);
-    let program = rustix::process::Pid::from_raw(f.program).unwrap();
-    rustix::process::kill_process(program, rustix::process::Signal::KILL).unwrap();
+}
+
+/// That program's tab is closed after a save had named it: the mark and the token
+/// are the last word of it, and stay until a save made once it has ended.
+#[test]
+fn a_tab_closed_after_a_save_named_what_runs_leaves_it_named() {
+    let _turn = Turn::take();
+    let mut world = World::new().jars_pausing_at("owner-acts");
+    let mut f = failed(&mut world, STUBBORN);
+    f.kill_jar();
+    f.saves_a_focus(&world);
+    saves(&world, &f.a, b"\x01x", |w| saved_tabs(w).len().into());
+    assert_eq!(saved_tabs(&world).len(), 0, "{}", f.a.tail());
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(alive(f.program), "premise: it ignores the hangup");
+    assert!(f.kept(), "nothing names a program that runs");
+    kill_now(f.program);
+    saves(&world, &f.a, b"u", |w| the_session(w)["projects"].clone());
+    f.both_go();
 }
 
 /// The tab is closed, so no save lists it: the mark stays while its jar runs,

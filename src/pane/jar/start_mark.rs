@@ -1199,9 +1199,9 @@ mod tests {
     }
 
     /// The program a failed start's mark names runs on past its jar: the mark
-    /// goes only with a save that names it.
+    /// stays over every save, one that names the program too, until it has ended.
     #[test]
-    fn a_failed_starts_mark_stays_for_a_program_no_save_names() {
+    fn a_failed_starts_mark_stays_while_its_program_runs() {
         let tmp = tempfile::tempdir().unwrap();
         let place = place_in(tmp.path());
         place.prepare().unwrap();
@@ -1228,15 +1228,16 @@ mod tests {
             }))
         };
         let closed = session(serde_json::json!({"pane_id": "another"}));
-        let nameless = save(None);
-        for save in [&closed, &nameless] {
-            super::taken_by_a_save(&place.tokens, save);
-            assert!(path.exists(), "nothing names what runs");
-        }
-        super::taken_by_a_save(&place.tokens, &save(program));
+        let token = || super::super::tokens::load(&place, &socket).is_some();
+        let kept = [save(program), save(None), closed].map(|save| {
+            super::taken_by_a_save(&place.tokens, &save);
+            path.exists() && token()
+        });
         runs.kill().unwrap();
         runs.wait().unwrap();
-        assert!(!path.exists(), "the save names it");
+        assert_eq!(kept, [true; 3], "(named by the save, unnamed, closed)");
+        super::taken_by_a_save(&place.tokens, &save(program));
+        assert!(!path.exists() && !token(), "it has ended");
     }
 
     /// A tab restarted once its start had failed, that start's jar standing: a save
