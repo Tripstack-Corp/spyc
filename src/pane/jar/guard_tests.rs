@@ -859,7 +859,7 @@ fn every_timer_in_the_jar_is_classified_by_what_running_out_costs() {
         /// A limit published for clients, made from the others.
         Limit,
         /// Never runs out: what it keeps ends on an event (a capture's exit
-        /// collected by its owner).
+        /// collected by its owner), or it only says that a wait goes on.
         Unbounded,
         /// A command-line client's own wait (`attach`, `upgrade`, a lookup):
         /// running out ends that command with an error; nothing in a jar is lost.
@@ -896,7 +896,7 @@ fn every_timer_in_the_jar_is_classified_by_what_running_out_costs() {
         ("LOOK", Poll),
         ("CONNECT_RETRY", Poll),
         ("DESCRIBE_WAIT", Command),
-        ("DESCRIBE_PATIENCE", Command),
+        ("DESCRIBE_PATIENCE", Unbounded),
         ("DESCRIBE_POLL", Poll),
         ("ACCEPT_RETRY", Poll),
         ("LOCK_RETRY", Poll),
