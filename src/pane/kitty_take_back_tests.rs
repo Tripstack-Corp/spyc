@@ -33,34 +33,52 @@ fn next_input(jar: &FakeJar) -> Vec<u8> {
 /// A pane taken back, awaiting its jar's answer, the program in front, and
 /// its replay not yet come: the jar, the pane, and where the answer goes.
 fn taken_back(fg: u32) -> (FakeJar, Pane, std::sync::mpsc::Sender<Option<u32>>) {
-    let head = u64::try_from(REPLAY.len()).expect("a short replay");
+    taken_back_at(fg, REPLAY.len())
+}
+
+/// [`taken_back`], its jar at `head`, the end of the replay.
+fn taken_back_at(fg: u32, head: usize) -> (FakeJar, Pane, std::sync::mpsc::Sender<Option<u32>>) {
+    let head = u64::try_from(head).expect("a short replay");
     let (mut jar, host) = host_in_fake_jar_at(fg, head);
     let engine = <PaneEngine as Engine>::new(24, 80, 1_000);
     let mut pane = Pane::adopt(host, engine, Arc::new(|| {}));
     let (tx, answer) = std::sync::mpsc::channel();
     pane.kitty_owner_asked = Some(answer);
-    jar.send(&Msg::Foreground { pgid: fg });
+    in_front(&mut jar, &pane, fg);
+    (jar, pane, tx)
+}
+
+/// The jar says `pgid` is the group in front, and the pane has heard it.
+fn in_front(jar: &mut FakeJar, pane: &Pane, pgid: u32) {
+    jar.send(&Msg::Foreground { pgid });
     crate::patience::until(
         "the jar's word on the group in front",
         Duration::from_millis(10),
-        || pane.foreground_pgrp() == Some(fg),
+        || pane.foreground_pgrp() == Some(pgid),
     );
-    (jar, pane, tx)
+}
+
+/// The jar replays `bytes` from `offset`, and the pane has drawn them, up to
+/// `word`, and looked.
+fn drawn(jar: &mut FakeJar, pane: &mut Pane, offset: usize, bytes: &[u8], word: &str) {
+    jar.send(&Msg::Output {
+        offset: u64::try_from(offset).expect("a short replay"),
+        bytes: bytes.to_vec(),
+    });
+    crate::patience::until("the replay drawn", Duration::from_millis(10), || {
+        pane.drain_output();
+        pane.with_screen(super::engine::TerminalScreen::contents)
+            .contains(word)
+    });
+    // The words may be drawn after that look, and no other output comes.
+    pane.drain_output();
 }
 
 /// The replay comes, and the pane parses it and looks again, as the loop
 /// does on the wake the parse sends: the replay may be drawn after the
 /// pane's last look, and only a look after it lets the held key go.
 fn replay(jar: &mut FakeJar, pane: &mut Pane) {
-    jar.send(&Msg::Output {
-        offset: 0,
-        bytes: REPLAY.to_vec(),
-    });
-    crate::patience::until("the replay drawn", Duration::from_millis(10), || {
-        pane.drain_output();
-        pane.with_screen(super::engine::TerminalScreen::contents)
-            .contains("pushed")
-    });
+    drawn(jar, pane, 0, REPLAY, "pushed");
     crate::patience::until(
         "the key held for the answer let go",
         Duration::from_millis(10),
@@ -108,4 +126,57 @@ fn a_key_typed_after_the_answer_before_the_replay_goes_as_the_flags_say() {
         String::from_utf8_lossy(&sent)
     );
     jar.vanish();
+}
+
+/// #1750: the replay draws words before the program's push, so the pane looks
+/// with the flags off after the jar's answer, whether that came before the
+/// replay or in it. The owner the jar named still owns the flags the push then
+/// turns on: the shell in front gets its keys the legacy way, and the program
+/// its own by the flags once it is in front.
+#[test]
+fn a_take_back_whose_replay_shows_output_before_the_push_keeps_the_jars_owner() {
+    let program = u32::try_from(rustix::process::getpgrp().as_raw_nonzero().get())
+        .expect("a process group is positive");
+    let shell = program + 1;
+    let (one, two): (&[u8], &[u8]) = (b"one ", b"two ");
+    for answered_first in [true, false] {
+        let head = one.len() + two.len() + REPLAY.len();
+        let (mut jar, mut pane, answer) = taken_back_at(shell, head);
+        if answered_first {
+            answer.send(Some(program)).expect("the answer");
+            pane.drain_output();
+        }
+        drawn(&mut jar, &mut pane, 0, one, "one");
+        if !answered_first {
+            answer.send(Some(program)).expect("the answer");
+            pane.drain_output();
+        }
+        drawn(&mut jar, &mut pane, one.len(), two, "two");
+        assert_eq!(
+            pane.kitty_keyboard_flags(),
+            0,
+            "premise: the pane looked before the push"
+        );
+        drawn(&mut jar, &mut pane, one.len() + two.len(), REPLAY, "pushed");
+        crate::patience::until(
+            "the jar's answer applied",
+            Duration::from_millis(10),
+            || !pane.kitty_owner_pending(),
+        );
+
+        for (pgid, who, keyed) in [
+            (shell, "the shell", &b"\n"[..]),
+            (program, "the program", &b"\x1b[13;2u"[..]),
+        ] {
+            in_front(&mut jar, &pane, pgid);
+            pane.send_key(shift_enter()).expect("a key to the jar");
+            let sent = next_input(&jar);
+            assert_eq!(
+                String::from_utf8_lossy(&sent),
+                String::from_utf8_lossy(keyed),
+                "to {who}, the answer before the replay: {answered_first}"
+            );
+        }
+        jar.hang_up();
+    }
 }
