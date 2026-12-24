@@ -255,3 +255,30 @@ fn a_paste_goes_in_a_tab_made_of_a_task_taken_back() {
         jar.vanish();
     });
 }
+
+/// A tab moved to a task and back starts on a fresh screen. Its program asked
+/// for marks before, and doesn't ask again.
+#[test]
+fn a_paste_keeps_its_marks_in_a_tab_moved_to_a_task_and_back() {
+    let asked = b"\x1b[?2004hready";
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        let mut jar = taken_back(&mut app, 0);
+        jar.send(&Msg::Output {
+            offset: 0,
+            bytes: asked.to_vec(),
+        });
+        shows(&mut app, "ready");
+        app.demote_pane_to_task();
+        app.promote_task_to_pane(None);
+        eventually("the pane to know that it has no replay to read", || {
+            app.drain_pane_output();
+            tabs(&mut app).active().host.replay_ended()
+        });
+        paste(&mut app, "one\ntwo\n");
+        type_into(&mut app, b"k");
+        assert_eq!(sent_up_to_k(&jar), "\x1b[200~one\ntwo\n\x1b[201~k");
+        jar.vanish();
+    });
+}
