@@ -32,6 +32,9 @@ pub(super) struct CaptureStart {
     /// The start's id, which its capture or task keeps until it lands.
     id: u64,
     host: anyhow::Result<PtyHost>,
+    /// Whether the program had asked for pastes to be marked by its jar's
+    /// snapshot, where the replay starts ([`PtyHost::snapshot_marks_pastes`]).
+    marked: bool,
     /// The jar a restored task takes back.
     socket: Option<std::path::PathBuf>,
     /// The same, whose program ends with a task or capture that wants the
@@ -146,15 +149,20 @@ impl App {
         let left_again = left.clone();
         spawn_worker(
             results,
-            move || CaptureStart {
-                id,
+            move || {
                 // What the start waits for is no part of the output.
-                host: start(watch.unsaid()),
-                socket,
-                left,
+                let host = start(watch.unsaid());
+                CaptureStart {
+                    id,
+                    marked: host.as_ref().is_ok_and(PtyHost::snapshot_marks_pastes),
+                    host,
+                    socket,
+                    left,
+                }
             },
             move |panic| CaptureStart {
                 id,
+                marked: false,
                 host: Err(anyhow::anyhow!("the start stopped: {panic}")),
                 socket: again,
                 left: left_again,
@@ -185,7 +193,11 @@ impl App {
             return;
         }
         let CaptureStart {
-            id, host, socket, ..
+            id,
+            host,
+            marked,
+            socket,
+            ..
         } = start;
         let size = capture_size();
         let host = match host {
@@ -246,7 +258,7 @@ impl App {
         let slot = match runtime.pending_capture.as_mut() {
             Some(c) if c.jar_start == Some(id) => {
                 c.jar_start = None;
-                Some(&mut c.host)
+                Some((&mut c.host, &mut c.buffer))
             }
             _ => runtime
                 .background_tasks
@@ -255,13 +267,18 @@ impl App {
                 .find(|t| t.jar_start == Some(id))
                 .map(|t| {
                     t.jar_start = None;
-                    &mut t.host
+                    (&mut t.host, &mut t.buffer)
                 }),
         };
-        let Some(slot) = slot else {
+        let Some((slot, buffer)) = slot else {
             self.end_capture(host);
             return;
         };
+        // A program asks once, and a tab made of the task starts from its
+        // buffer, which the replay fills from the snapshot on.
+        if marked {
+            buffer.extend_from_slice(crate::pane::paste::mode(true));
+        }
         if runtime.capture_start_ids.interrupts.remove(&id) {
             let _ = host.signal_foreground(spyc_jar::proto::JarSignal::Interrupt);
         }

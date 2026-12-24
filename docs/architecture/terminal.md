@@ -238,8 +238,9 @@ shell content bleeds through below the list until the buffer is wiped.
   `SIGCONT` (`App::watch_continues`), and the loop's top
   (`settle_continued`) takes the terminal back once spyc's process group
   holds its foreground: raw mode set again (crossterm's `enable_raw_mode`
-  does nothing while it believes raw mode is on, so it is turned off first),
-  the mode set as `resume_tui` sends it, and a full repaint
+  does nothing while it believes raw mode is on, so spyc sets it itself, and
+  not by turning it off first: in line mode the terminal drops what is typed
+  past the 4095 bytes a line holds, #2620), the mode set as `resume_tui` sends it, and a full repaint
   (`terminal::continued`). Continued in the background, spyc waits for the
   `fg`, which continues it again.
 - Pane subprocesses run under their own slave PTY (allocated via

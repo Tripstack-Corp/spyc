@@ -76,7 +76,9 @@ impl App {
     pub(in crate::app) fn accept_upgrade(&mut self) -> crate::mcp_cmd::McpResponse {
         use crate::mcp_cmd::McpResponse;
         // A question would go unanswered: no terminal need be attached.
-        let refused = self.upgrade_refusal().or_else(|| self.unwritten_archives());
+        let refused = (self.upgrade_refusal())
+            .or_else(|| self.unwritten_archives())
+            .or_else(|| self.unread_input());
         if let Some(why) = refused {
             let said = format!("upgrade: {why}");
             self.state

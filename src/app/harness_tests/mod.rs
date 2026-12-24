@@ -548,6 +548,7 @@ mod jar_queue;
 mod jar_signals;
 mod jar_silence;
 mod jar_start;
+mod jar_unread;
 mod jar_unwelcomed;
 mod jar_upgrade_silent;
 mod jar_upgrade_which;

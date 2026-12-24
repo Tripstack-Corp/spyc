@@ -34,10 +34,14 @@
 mod adopted_name;
 mod argv;
 mod unjarred;
+mod unread;
 mod unwritten;
 pub(super) use argv::handover_argv;
 use argv::{HANDED_OVER_BY, HANDED_OVER_SESSION};
 pub(super) use unjarred::Unjarred;
+#[cfg(test)]
+pub(super) use unread::READ_WAIT;
+pub(super) use unread::unread_tab;
 pub use unwritten::Leaving;
 
 use anyhow::Context;
@@ -172,12 +176,14 @@ impl App {
     /// warning may promise (#1846). In spyc's own jar it only frees the
     /// terminal. A plain spyc's handover keeps every program, but drops
     /// unwritten archive changes: `release_jars` cleans every mount's
-    /// staging, and a saved session carries no mount.
+    /// staging, and a saved session carries no mount. Each jar drops input its
+    /// program hasn't read.
     pub(super) fn detach_keeps_everything(&mut self) -> bool {
         self.runtime.own_jar.is_some()
             || (self.handover_refusal().is_none()
                 && self.dirty_mounts().is_empty()
-                && self.runtime.archive_held.is_empty())
+                && self.runtime.archive_held.is_empty()
+                && self.unread_input().is_none())
     }
 
     /// `^d`'s handover in a plain spyc, in the loop: save the session as no
@@ -478,7 +484,7 @@ impl App {
     /// started, in place in spyc's own jar, else by `^d`'s handover. Either
     /// is refused for what it would end. To an older one it goes only once the
     /// user agreed (`upgrade_ask`), and either drops an archive's unwritten
-    /// changes, so it asks about those next.
+    /// changes and what a program hasn't read, so it asks about those next.
     pub(super) fn upgrade(&mut self) {
         let answered = std::mem::take(&mut self.runtime.handover_state.drop_unwritten);
         let (newer, now) = self.newer_install();
@@ -640,6 +646,7 @@ impl App {
             // after it, which must end a debug build here.
             let _ = crate::state::sessions::save_session_durably(&self.build_manifest());
         }
+        self.wait_for_reads(&mut std::io::stderr());
         // One jar at a time, its queue sent and its connection ended before
         // the next's, under one deadline: each `released` point has let one
         // more jar go. A capture's jar goes with the others, and the

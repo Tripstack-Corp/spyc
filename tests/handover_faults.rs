@@ -66,6 +66,8 @@ mod typed_with_a_resize;
 
 #[path = "handover_faults/window_changed.rs"]
 mod window_changed;
+#[path = "handover_faults/typed_as_continued.rs"]
+mod typed_as_continued;
 
 #[path = "handover_faults/close_while_starting.rs"]
 mod close_while_starting;

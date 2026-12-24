@@ -156,6 +156,29 @@ impl PtyHost {
         self.adopted
     }
 
+    /// Whether its jar was given more input than a terminal surely holds,
+    /// since it was last known to hold none: some may wait there, and the jar
+    /// drops it as spyc goes (`pane::unread`).
+    pub(crate) fn input_outran_terminal(&self) -> bool {
+        self.jar.is_some() && self.input.given() > crate::pane::unread::SURE
+    }
+
+    /// A look at its program's terminal and at its jar.
+    pub(crate) fn input_look(&self) -> crate::pane::unread::Look {
+        crate::pane::unread::Look::at(self.jar_facts)
+    }
+
+    /// Whether input sent here may not have reached the program: spyc is still
+    /// sending it to the jar, or the jar may hold some.
+    pub(crate) fn input_on_its_way(&self) -> bool {
+        self.input_writing() || !crate::pane::unread::unread([((), self)].into_iter()).is_empty()
+    }
+
+    /// Whether spyc is still sending the jar input.
+    pub(crate) fn input_writing(&self) -> bool {
+        self.jar.is_some() && self.input.writing()
+    }
+
     /// End the jar's connection once what spyc queued for it is written, or
     /// at `until`: the program and its jar run on. What was lost with it, by
     /// kind (`Unsent::lost`); `None` without a jar.
