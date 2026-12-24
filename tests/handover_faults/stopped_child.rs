@@ -14,7 +14,11 @@ fn shown_since(at: &Spyc, from: usize) -> String {
 
 /// spyc with `X` bound to run `command` on its screen.
 fn spyc_binding_x(world: &World, command: &str) -> Spyc {
-    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    started_binding_x(world, Path::new(env!("CARGO_BIN_EXE_spyc")), command)
+}
+
+/// [`spyc_binding_x`], spyc started by `spyc`.
+fn started_binding_x(world: &World, spyc: &Path, command: &str) -> Spyc {
     // macOS scans a new executable on its first run: not inside the waits.
     let _ = std::process::Command::new(spyc)
         .arg("--version")
@@ -99,4 +103,58 @@ fn ctrl_z_to_a_program_on_spycs_screen_leaves_it_running() {
 #[test]
 fn a_program_on_spycs_screen_that_stops_itself_runs_on() {
     runs_on_after_a_stop("kill -TSTP 0 && tr a-z A-Z", None);
+}
+
+/// spyc started with a standard input that is no terminal (`spyc <
+/// /dev/null`) can't give a command on its screen the terminal. The command
+/// sets the terminal's modes all the same, as `stty` does, and ends: stopped
+/// for it (`SIGTTOU`), it would keep spyc waiting for good (#1718).
+#[test]
+fn a_command_sets_the_terminals_modes_though_spycs_input_is_no_terminal() {
+    let _turn = Turn::take();
+    let world = World::new();
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let spyc = world.root.join("spyc-with-no-input");
+    write_program(
+        &spyc,
+        format!(
+            "#!/bin/sh\nexec '{}' \"$@\" < /dev/null\n",
+            env!("CARGO_BIN_EXE_spyc")
+        ),
+    )
+    .unwrap();
+    let command = world.root.join("sets-modes.sh");
+    std::fs::write(&command, "stty sane < /dev/tty\necho end-$((6*7))\n").unwrap();
+    let a = started_binding_x(&world, &spyc, &format!("sh {}", command.display()));
+    let from = mark(&a);
+    a.type_keys(b"X");
+    let mut stopped = None;
+    eventually(
+        "the command ends, or is stopped",
+        || {
+            stopped = descendants(a.pid())
+                .into_iter()
+                .find(|d| matches!(d.2, 'T' | 't'));
+            stopped.is_some() || shown_since(&a, from).contains("end-42")
+        },
+        || format!("under spyc: {:?}; {}", descendants(a.pid()), a.tail()),
+    );
+    if let Some(stopped) = stopped {
+        let _ = rustix::process::kill_process(
+            rustix::process::Pid::from_raw(stopped.0).unwrap(),
+            rustix::process::Signal::KILL,
+        );
+        panic!("the command was stopped as it set the terminal's modes: {stopped:?}");
+    }
+    eventually(
+        "spyc draws its listing again once the command ends",
+        || {
+            let shown = shown_since(&a, from);
+            shown
+                .rfind("end-42")
+                .is_some_and(|i| shown[i..].contains("alpha-files.txt"))
+        },
+        || a.tail(),
+    );
+    no_check_fired(&world, "after the command");
 }
