@@ -245,12 +245,29 @@ impl Journal {
     ///
     /// Renames of the addition go with it: they name a path that no longer
     /// exists, and leaving one behind keeps the listing on its slow path forever.
+    /// Those of a member that had one of its names before or after it are kept, as
+    /// is a folder's.
     /// Returns whether anything was pending.
     pub fn forget_addition(&mut self, inner: &str) -> bool {
         let before = self.changes.len();
+        // The name it has at each change, from its own addition on.
+        let mut current: Option<String> = None;
         self.changes.retain(|change| match change {
-            Change::Added { inner: added } => added != inner,
-            Change::Renamed { from, .. } => from != inner,
+            Change::Added { inner: added } if added == inner => {
+                current = Some(added.clone());
+                false
+            }
+            Change::Renamed { from, to } => {
+                let Some(name) = current.as_mut() else {
+                    return true;
+                };
+                let Some(rest) = strip_path_prefix(name, from) else {
+                    return true;
+                };
+                let of_a_folder = !rest.is_empty();
+                *name = join_rest(to, rest);
+                of_a_folder
+            }
             _ => true,
         });
         self.changes.len() != before
@@ -452,6 +469,36 @@ mod tests {
         assert!(j.forget_addition("brought.txt"));
         assert!(!j.is_dirty(), "nothing is left pending");
         assert!(!j.has_renames());
+    }
+
+    /// A member renamed through one of its names before or after, and a folder it
+    /// was in, keep theirs.
+    #[test]
+    fn un_adding_takes_no_others_rename_with_it() {
+        let mut j = Journal::default();
+        let renames = |j: &mut Journal, all: &[(&str, &str)]| {
+            for (from, to) in all {
+                j.rename(*from, *to);
+            }
+        };
+        renames(&mut j, &[("d/k", "d/a")]);
+        j.add("d/k");
+        renames(
+            &mut j,
+            &[("d/k", "d/m"), ("d", "e"), ("e/m", "e/n"), ("b", "e/m")],
+        );
+        renames(&mut j, &[("e/m", "e/k"), ("c", "d/k"), ("d/k", "y")]);
+
+        assert!(j.forget_addition("d/k"));
+        for (inner, shown) in [("d/k", "e/a"), ("d/x", "e/x"), ("b", "e/k"), ("c", "y")] {
+            assert_eq!(j.effective(inner), shown, "{inner}");
+        }
+        let kept = ["d/k>d/a", "d>e", "b>e/m", "e/m>e/k", "c>d/k", "d/k>y"];
+        let found = j.changes().iter().map(|change| match change {
+            Change::Renamed { from, to } => format!("{from}>{to}"),
+            other => format!("{other:?}"),
+        });
+        assert_eq!(found.collect::<Vec<_>>(), kept);
     }
 
     /// An archived member is untouched by the addition path: deleting one is
