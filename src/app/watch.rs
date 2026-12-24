@@ -13,9 +13,10 @@
 //! is watched at its top alone and the user is told once: what is in view
 //! still refreshes, and changes further down aren't followed. The worker says
 //! how far down it hears ([`WatchReach`]), so the git markers are walked again
-//! where a change may have gone unheard: on entering a folder, at `^L`, and as
-//! an agent stops working. Events arrive on the unified channel as
-//! [`Message::FsEvent`].
+//! where a change may have gone unheard: on entering a folder, and as an agent
+//! stops working. In any tree what changes beside the listing goes unheard, so
+//! they are walked again on a step out of it too, and at `^L`. Events arrive on
+//! the unified channel as [`Message::FsEvent`].
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
@@ -187,7 +188,7 @@ impl App {
     /// watcher may have missed.
     pub(super) fn redraw(&mut self) {
         self.view.needs_full_repaint = true;
-        self.state.walk_unheard();
+        self.state.walk_all();
     }
 }
 

@@ -10,7 +10,7 @@
 
 use std::path::Path;
 
-use super::{AppState, GitCache, GitStatusCache, Side, WatchReach};
+use super::{AppState, GitStatusCache, Side, WatchReach};
 
 use super::find_repo_root;
 
@@ -69,21 +69,35 @@ impl AppState {
     /// Whether a column's git changed.
     pub fn note_watch_reach(&mut self, reach: WatchReach) -> bool {
         self.watch_reach = reach;
-        self.walk_where(|cache| !cache.walked_here)
+        self.walk_where(|state, side| {
+            state.misses_beneath(side) && !state.col(side).git_cache.walked_here
+        })
     }
 
-    /// Walk each column that may have missed a change: the user, or something
-    /// that has just happened, asks. Whether a column's git changed.
+    /// Walk each column that may have missed a change beneath its listing, as
+    /// something that has just happened asks. A folder the watcher has yet to
+    /// speak of is walked at its word ([`Self::note_watch_reach`]), if that is
+    /// that it misses some. Whether a column's git changed.
     pub fn walk_unheard(&mut self) -> bool {
-        self.walk_where(|_| true)
+        for side in self.active_sides() {
+            if !self.watch_reach.speaks_of(&self.col(side).listing.dir) {
+                self.col_mut(side).git_cache.walked_here = false;
+            }
+        }
+        self.walk_where(Self::misses_beneath)
     }
 
-    /// Walk the columns that may have missed a change and that `wanted` picks,
-    /// each at once, or at the first poll after the walk it has under way.
-    fn walk_where(&mut self, wanted: impl Fn(&GitCache) -> bool) -> bool {
+    /// Walk every column, as the user asks. Whether a column's git changed.
+    pub fn walk_all(&mut self) -> bool {
+        self.walk_where(|_, _| true)
+    }
+
+    /// Walk the columns that `wanted` picks, each at once, or at the first poll
+    /// after the walk it has under way.
+    fn walk_where(&mut self, wanted: impl Fn(&Self, Side) -> bool) -> bool {
         let mut any = false;
         for side in self.active_sides() {
-            if !self.misses_beneath(side) || !wanted(&self.col(side).git_cache) {
+            if !wanted(self, side) {
                 continue;
             }
             self.col_mut(side).git_cache.pending_worktree_rewalk = true;

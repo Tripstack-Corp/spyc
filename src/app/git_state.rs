@@ -8,8 +8,9 @@ use std::path::{Path, PathBuf};
 use super::git_view_session::{DiffScope, GitViewKind};
 use super::{App, Effect, state};
 
-/// The git worker's answer to `req`; none to a look that finds the exclude
-/// files as they were, so it wakes nothing.
+/// The git worker's answer to `req`; none to a walk the column no longer waits
+/// for, nor to a look that finds the exclude files as they were, so it wakes
+/// nothing.
 ///
 /// The walk has the stat-before-AND-after consistency guard
 /// (`repo_status_stable`): the cache-key mtimes are re-checked across the walk
@@ -19,6 +20,9 @@ use super::{App, Effect, state};
 /// committed/staged changes until an unrelated later write moved the mtime (the
 /// stale-marker bug this guards against).
 pub(super) fn answer(req: state::GitWorkerRequest) -> Option<state::GitWorkerResult> {
+    if req.is_superseded() {
+        return None;
+    }
     // Borrowed: the look is out until the walk it asks for is done too.
     if req.look.as_ref().is_some_and(|look| !look.finds_a_change()) {
         return None;

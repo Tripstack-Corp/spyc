@@ -22,6 +22,12 @@ impl WatchReach {
         self.0.iter().any(|(_, whole)| !whole)
     }
 
+    /// Whether the watcher has come to `dir`, so far as its last word tells: it
+    /// says nothing of a tree it hears whole, unless it heard the last in part.
+    pub(super) fn speaks_of(&self, dir: &Path) -> bool {
+        self.0.iter().any(|(listed, _)| listed == dir)
+    }
+
     /// Whether a change beneath `dir` may have gone unheard. Of a dir the
     /// watcher hasn't come to, so while any listing is heard at its top alone.
     pub(super) fn misses_beneath(&self, dir: &Path) -> bool {
@@ -47,9 +53,17 @@ pub struct GitWorkerRequest {
     pub side: Side,
     /// Dropped with the request, once the walk is over
     /// ([`GitCache::is_walking`]).
-    _out: Arc<()>,
+    out: Arc<()>,
     /// The walk is wanted only if this look finds an exclude file changed.
     pub look: Option<ExcludesLook>,
+}
+
+impl GitWorkerRequest {
+    /// Whether the column has asked for another walk since, or is gone: this
+    /// one's result would be dropped, so the worker leaves it out.
+    pub fn is_superseded(&self) -> bool {
+        self.look.is_none() && Arc::weak_count(&self.out) == 0
+    }
 }
 
 /// A look, on the worker, at whether the exclude files changed since the walk
@@ -249,7 +263,8 @@ pub struct GitCache {
     pub pending_worktree_rewalk: bool,
     /// The last walk asked of the worker, while it is queued or under way.
     pub walk_out: Weak<()>,
-    /// A walk was asked for since the column came to its folder.
+    /// A walk was asked for since the column came to its folder, and nothing has
+    /// asked again before the watcher's word on it.
     pub walked_here: bool,
 }
 
@@ -271,7 +286,7 @@ impl GitCache {
             repo_root,
             project,
             side,
-            _out: out,
+            out,
             look: None,
         });
         self.last_git_request_at = Some(std::time::Instant::now());
@@ -289,7 +304,7 @@ impl GitCache {
                 repo_root,
                 project,
                 side,
-                _out: Arc::new(()),
+                out: Arc::new(()),
                 look: Some(look),
             });
         }
