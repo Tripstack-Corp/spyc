@@ -284,6 +284,43 @@ fn a_held_look_at_the_excludes_file_holds_up_no_key_and_no_quit() {
         std::thread::sleep(Duration::from_millis(20));
     };
 
+    takes_a_key_and_quits(&mut spyc);
+    drop(gate);
+}
+
+/// #2614: files change in a repository whose `core.excludesFile` no read
+/// comes back from, as on a mount that has gone. spyc still shows them, takes
+/// a key and quits.
+#[test]
+fn a_change_beside_an_excludes_file_that_never_answers_holds_up_nothing() {
+    let (_dir, root) = scratch();
+    let repo = root.join("repo");
+    std::fs::create_dir_all(repo.join("sub/below")).unwrap();
+    std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+    git(&repo, &["init", "-q"]);
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-qm", "c"]);
+    // A FIFO nobody writes to: opening it to read waits for ever.
+    let (never, _) = pause_at(&root, "own-excludes");
+    let never = never.to_str().unwrap();
+    git(&repo, &["config", "core.excludesFile", never]);
+
+    let mut spyc = Spyc::start_in(&repo, &root, &[]);
+    spyc.wait_drawn();
+    let mut waiting = patience::Patience::new("spyc to show a file made");
+    while !spyc.text().contains("made.txt") {
+        waiting.tick(|| format!("{:?}", spyc.text()));
+        // Each time round, as spyc may not watch the directory yet. The one
+        // below first, so spyc has heard of it once it shows the other.
+        std::fs::write(repo.join("sub/below/deep.txt"), "x\n").unwrap();
+        std::fs::write(repo.join("made.txt"), "x\n").unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    takes_a_key_and_quits(&mut spyc);
+}
+
+/// Type `?`, wait for the help it opens, then leave with `:q`.
+fn takes_a_key_and_quits(spyc: &mut Spyc) {
     spyc.type_keys(b"?");
     spyc.wait_shown("Key tiers");
     spyc.type_keys(b"q:q\r");
@@ -292,7 +329,6 @@ fn a_held_look_at_the_excludes_file_holds_up_no_key_and_no_quit() {
         waiting.tick(|| format!("{:?}", spyc.text()));
         std::thread::sleep(Duration::from_millis(50));
     }
-    drop(gate);
 }
 
 /// Run `git` in `dir`, with no configuration but the repository's.
