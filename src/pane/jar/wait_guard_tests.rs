@@ -190,7 +190,7 @@ mod checks {
         (
             "src/pane/jar/shutdown.rs",
             "COLLECT_WAIT",
-            "how long `spyc shutdown` gives an ended session's jar to hand its exit over and end: running out says the jar still holds the name, as its lock does",
+            "how long `spyc shutdown` gives an ended session's jar to hand its exit over and end: running out says the jar still holds the name, as its lock does; and a tab's jar to say whether its program runs: running out says that it may",
         ),
         (
             "src/pane/jar/shutdown.rs",

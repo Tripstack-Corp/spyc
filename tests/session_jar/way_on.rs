@@ -98,6 +98,27 @@ fn a_running_session_whose_token_was_deleted_has_a_way_on() {
     });
 }
 
+/// A session shut down with a tab's jar that doesn't answer: nothing tells
+/// whether that tab's program runs on, so `spyc shutdown` says that it may,
+/// and fails.
+#[test]
+fn a_shutdown_that_cant_tell_whether_a_program_runs_on_fails() {
+    let dirs = Dirs::new();
+    let jar = session(&dirs, NAME);
+    let (mut desk, tab) = with_a_tab(&dirs);
+    let tabs_jar: u32 = described(&tab.0, "pid").unwrap().parse().unwrap();
+    let spyc = spyc_of(&jar);
+    send_signal(tabs_jar, rustix::process::Signal::STOP);
+    let said = refused(&dirs, &["shutdown", NAME, "-y"]);
+    send_signal(tabs_jar, rustix::process::Signal::CONT);
+    assert!(!runs(spyc), "premise: the session's spyc has ended");
+    assert!(
+        said.contains("may still run") && !said.contains("has shut down"),
+        "{said}"
+    );
+    let _ = desk.exit();
+}
+
 /// The session asked for, open in another terminal, is said to be, and no
 /// other is named for `spyc -r`.
 #[test]

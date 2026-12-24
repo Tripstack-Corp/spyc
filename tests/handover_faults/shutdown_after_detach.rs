@@ -104,7 +104,8 @@ fn states(world: &World) -> Vec<String> {
         .collect()
 }
 
-/// `spyc shutdown -y` until it says the session has shut down, on a thread.
+/// `spyc shutdown -y` until it says how the session ended, on a thread. It
+/// exits with an error where a program of it runs on, and only there.
 fn shutting_down(world: &World) -> std::sync::mpsc::Receiver<String> {
     let (tx, said) = std::sync::mpsc::channel();
     let (home, vars) = (world.root.join("ha"), world.env(&world.root.join("ha")));
@@ -112,7 +113,9 @@ fn shutting_down(world: &World) -> std::sync::mpsc::Receiver<String> {
         let mut patience = patience::Patience::new("spyc shutdown says so");
         loop {
             let (ok, text) = shutdown_as(&home, vars.clone());
-            if ok {
+            let runs_on = text.contains("still has programs running");
+            if ok || runs_on {
+                assert_ne!(ok, runs_on, "its exit status: {text}");
                 let _ = tx.send(text);
                 return;
             }

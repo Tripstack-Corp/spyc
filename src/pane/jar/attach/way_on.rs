@@ -129,7 +129,7 @@ fn to_restore_by(
 /// Whether the jar at `socket` may still run its program: no evidence says
 /// that it has gone (`place::socket_state`), or that it holds its program's
 /// exit.
-fn may_run(socket: &Path) -> bool {
+pub(super) fn may_run(socket: &Path) -> bool {
     match socket_state(socket) {
         SocketState::Stale | SocketState::Missing => false,
         SocketState::Live | SocketState::Unknown => {

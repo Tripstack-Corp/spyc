@@ -769,6 +769,18 @@ pub(super) fn ended_hint(name: &str) -> Option<String> {
     ended_hint_in(&crate::state::sessions::load_manifests(), name)
 }
 
+/// Whether a jar the saved session `name` lists, that no spyc runs, may still
+/// run its program and doesn't say, so [`ended_hint`] can't: one that is
+/// stopped, or about to end.
+pub(super) fn cant_tell(name: &str) -> bool {
+    let saved = crate::state::sessions::load_manifests();
+    let named = saved.iter().filter(|m| m.name == name);
+    let silent = |socket: &Path| {
+        super::token_known(None, socket) && way_on::may_run(socket) && jar_said(socket).is_none()
+    };
+    !holding(named, Manifest::running, silent).is_empty()
+}
+
 /// [`ended_hint`], the saved sessions `manifests`.
 pub fn ended_hint_in(manifests: &[Manifest], name: &str) -> Option<String> {
     restore_hint(&left_running(manifests, name, Manifest::running, jar_said))

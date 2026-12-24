@@ -40,7 +40,7 @@ const SHUTDOWN_WAIT: Duration = Duration::from_secs(30);
 const SHUTDOWN_POLL: Duration = Duration::from_millis(50);
 
 /// How long it gives the ended session's jar to hand its exit over, and then
-/// to end.
+/// to end, and a tab's jar to say whether its program runs ([`left_of`]).
 const COLLECT_WAIT: Duration = Duration::from_secs(5);
 
 /// How long [`free_ended`] waits for a jar to say whether it holds only its
@@ -111,10 +111,11 @@ pub fn run(name: Option<&str>, yes: bool) -> anyhow::Result<()> {
     }
     super::session::forget_this_token(&chosen.socket, &token);
     let free = asked.lets_name_go(&chosen.socket, &token);
-    // Its spyc may have been killed as it ended them (#2605), and right after
-    // a `^d` the spyc that detached may still hold them (#2583).
-    let left = super::attach::ended_hint(&chosen.name);
-    eprintln!("spyc: {}", ended_as(&chosen.name, free, left.as_deref()));
+    let left = left_of(&chosen.name);
+    let ended = ended_as(&chosen.name, free, left.as_deref());
+    if left.is_none() {
+        eprintln!("spyc: {ended}");
+    }
     if !unwritten.named().is_empty() {
         eprint!(
             "spyc: the unwritten changes listed for these archives were dropped:\n{}\
@@ -123,7 +124,32 @@ pub fn run(name: Option<&str>, yes: bool) -> anyhow::Result<()> {
             listed(unwritten.named())
         );
     }
+    anyhow::ensure!(left.is_none(), ended);
     Ok(())
+}
+
+/// What may still run of the session `name`, its spyc gone, and what to do;
+/// `None` once nothing says that anything does. Its spyc may have been killed
+/// as it ended its programs (#2605), and right after a `^d` the spyc that
+/// detached may still hold them (#2583). A jar that is ending may not answer:
+/// one that doesn't is asked again, and at last said not to have.
+fn left_of(name: &str) -> Option<String> {
+    let until = Instant::now() + COLLECT_WAIT;
+    loop {
+        if let Some(hint) = super::attach::ended_hint(name) {
+            return Some(hint);
+        }
+        if !super::attach::cant_tell(name) {
+            return None;
+        }
+        if Instant::now() >= until {
+            return Some(
+                "a program of it may still run, as its jar doesn't answer: `spyc --jars` lists it"
+                    .into(),
+            );
+        }
+        std::thread::sleep(SHUTDOWN_POLL);
+    }
 }
 
 /// How the session `name` ended, its jar having let the name go or not

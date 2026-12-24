@@ -574,7 +574,8 @@ from inside spyc, a pane or a shell spyc started; run it from a terminal outside
 session's spyc restarts for an `:upgrade`, it can't be reached: `spyc shutdown` says so and ends
 nothing; run it again a moment later. When a program runs on all the same, as one can when the spyc that a `^d` just detached still holds its
 tab, or when the session's spyc is killed as it ends them, the shutdown says so, and that `spyc -r`
-brings the session back. The session is saved, so `spyc -r`
+brings the session back; when a tab's jar doesn't answer, it says that its program may still run.
+Either way it exits with an error. The session is saved, so `spyc -r`
 can bring it back, its programs started afresh, and its name is free for it as soon as
 `spyc shutdown` returns, which says so in the rare case that the jar holds the name a while longer. `^D` detaches too: most
 terminals send it as `^d`. A session renamed with `:name` while it runs in its own jar
