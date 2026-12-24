@@ -215,8 +215,14 @@ pub fn waits_then_prints_and_copies_to(go: &Path, n: u64, out: &Path) -> String 
 /// that works on what it reads does, adding them to `out`, the terminal raw
 /// and silent.
 pub fn reads_slowly_to(out: &Path) -> String {
+    reads_in_steps_to(out, 500, "0.02")
+}
+
+/// Prints `READY` and reads `step` bytes at most, then sleeps `rest` seconds,
+/// and again, adding what it reads to `out`, the terminal raw and silent.
+pub fn reads_in_steps_to(out: &Path, step: u32, rest: &str) -> String {
     capped(&format!(
-        "stty raw -echo; echo READY || exit 1; while [ $(dd bs=500 count=1 2>/dev/null | tee -a {} | wc -c) -gt 0 ]; do sleep 0.02; done",
+        "stty raw -echo; echo READY || exit 1; while [ $(dd bs={step} count=1 2>/dev/null | tee -a {} | wc -c) -gt 0 ]; do sleep {rest}; done",
         out.display()
     ))
 }
@@ -684,6 +690,11 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
             Term,
         ),
         p("reads_slowly_to", reads_slowly_to(&file), Term),
+        p(
+            "reads_in_steps_to",
+            reads_in_steps_to(&file, 4096, "0.2"),
+            Term,
+        ),
         p(
             "names_the_terminals_it_inherited",
             names_the_terminals_it_inherited(),

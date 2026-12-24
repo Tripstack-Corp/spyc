@@ -202,9 +202,14 @@ fn a_jar_is_let_go_once_its_program_has_read_the_paste_on_its_way() {
 /// A tab whose program reads 500 bytes at a time, as a shell does its
 /// commands, and adds them to `got`.
 fn slow_tab(app: &mut App, dir: &std::path::Path) -> std::path::PathBuf {
+    stepping_tab(app, dir, 500, "0.02")
+}
+
+/// A tab whose program reads `step` bytes at most, then sleeps `rest` seconds.
+fn stepping_tab(app: &mut App, dir: &std::path::Path, step: u32, rest: &str) -> std::path::PathBuf {
     app.state.session_name = Some("ANISE".into());
     let got = dir.join("got");
-    let program = crate::test_programs::reads_slowly_to(&got);
+    let program = crate::test_programs::reads_in_steps_to(&got, step, rest);
     assert!(app.open_pane_tab_in(&crate::test_programs::sh_c(&program), dir));
     land(app);
     shows(app, "READY");
@@ -299,6 +304,61 @@ fn a_slow_reader_is_waited_for_until_it_has_read_it_all() {
             paste.len()
         );
         assert!(!said.contains("hadn't read"), "{said:?}");
+    });
+}
+
+/// A program that takes all its terminal holds at each read has it full again
+/// at every look, its jar filling it at once: a count that doesn't change
+/// isn't a program that reads nothing.
+#[test]
+fn a_reader_whose_terminal_always_looks_full_is_waited_for() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let got = stepping_tab(&mut app, dir.path(), 4096, "0.2");
+        let paste = &long_paste()[..60_000];
+        type_into(&mut app, paste);
+        eventually("it reads", || read_so_far(&got) > 0);
+        let mut said = Vec::new();
+        app.wait_for_reads(&mut said);
+        let read = read_so_far(&got);
+        end(&mut app);
+        let said = String::from_utf8(said).unwrap();
+        assert!(
+            paste.len() - read <= 4096,
+            "left with {read} of {} bytes read: {said:?}",
+            paste.len()
+        );
+        assert!(!said.contains("hadn't read"), "{said:?}");
+    });
+}
+
+/// A jar that isn't running fills no terminal: one its program has read empty
+/// meanwhile says nothing of what the jar holds, however long it stays so.
+#[test]
+fn a_detach_asks_while_a_stopped_jar_holds_a_paste() {
+    use rustix::process::{Pid, Signal, kill_process};
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let got = stepping_tab(&mut app, dir.path(), 4096, "0.02");
+        let paste = &long_paste()[..800_000];
+        type_into(&mut app, paste);
+        eventually("the jar has the paste, and it is read", || {
+            let host = &super::jar_start::tabs(&mut app).active().host;
+            !host.input_writing() && read_so_far(&got) > 0
+        });
+        let facts = super::jar_start::tabs(&mut app).active().host.jar_facts();
+        let jar = Pid::from_raw(i32::try_from(facts.process.unwrap().pid).unwrap()).unwrap();
+        kill_process(jar, Signal::STOP).unwrap();
+        // Long enough for spyc to look by itself whether it was all read.
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let stopped = app.unread_input();
+        kill_process(jar, Signal::CONT).unwrap();
+        let read = read_so_far(&got);
+        end(&mut app);
+        assert!(read < paste.len() - 20_000, "premise: {read} read");
+        assert!(stopped.is_some(), "{read} read, and nothing is unread");
     });
 }
 
