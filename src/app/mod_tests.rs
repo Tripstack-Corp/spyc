@@ -910,6 +910,7 @@ mod guard_tests {
             "project_move",
             "render",
             "session",
+            "sources",
             "state",
             "key_dispatch",
             "pager_handler",

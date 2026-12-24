@@ -417,6 +417,9 @@ pub(super) struct Runtime {
     pub(super) jarless: super::jarless::Jarless,
     /// The newest `J` default request; an answer to any other is stale.
     pub(super) jump_default_seq: u64,
+    /// The watcher's events a worker judges by the exclude files, and those
+    /// it kept. Drained by `drop_gitignored_fs_events`.
+    pub(super) ignored_events: super::sources::IgnoredEvents,
     /// Where the switcher's closed rows land (`spawn_closed_rows`).
     /// Drained by `apply_closed_rows`, which keeps only the rows for
     /// `closed_rows_seq`, the switcher opened last.
@@ -606,6 +609,7 @@ impl Runtime {
             jar_place: None,
             jarless: super::jarless::Jarless::default(),
             jump_default_seq: 0,
+            ignored_events: super::sources::IgnoredEvents::default(),
             closed_rows_results: Landing::default(),
             make_results: Landing::default(),
             make_request: 0,
