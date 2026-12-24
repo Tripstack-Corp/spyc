@@ -139,8 +139,10 @@ impl ArchiveMount {
     /// rename — a row the user is looking at may be displayed somewhere other
     /// than where the archive stores it.
     pub fn entry_at(&self, path: &Path) -> Option<&IndexEntry> {
-        let shown = self.index.inner_of(path)?;
-        self.index.get(&self.journal.original_of(&shown))
+        let MemberRef::Archived(entry) = self.member_at(path)? else {
+            return None;
+        };
+        Some(entry)
     }
 
     /// The member behind an absolute mount path, archived **or** merely added.
@@ -156,18 +158,24 @@ impl ArchiveMount {
             return None;
         }
         let inner = self.journal.original_of(&shown);
-        if let Some(entry) = self.index.get(&inner) {
+        let stored = self.index.get(&inner);
+        if let Some(entry) = stored.filter(|_| !self.journal.is_deleted(&inner)) {
             return Some(MemberRef::Archived(entry));
         }
-        // An addition's bytes were staged under the path it was added at, and a
+        // The name of a removed member can be that of a file brought in since. An
+        // addition's bytes were staged under the path it was added at, and a
         // later rename moves no bytes — the same path `plan_repack` reads from.
-        self.journal
-            .additions()
-            .any(|added| added == inner)
-            .then(|| MemberRef::Added {
-                rel: PathBuf::from(&inner),
-                inner,
-            })
+        let mut added = self.journal.additions();
+        let added = added.find(|added| self.journal.effective(added) == shown);
+        added.map_or_else(
+            || stored.map(MemberRef::Archived),
+            |added| {
+                Some(MemberRef::Added {
+                    rel: PathBuf::from(added),
+                    inner: added.to_string(),
+                })
+            },
+        )
     }
 
     /// Absolute path of a member's bytes, staged or not yet.
