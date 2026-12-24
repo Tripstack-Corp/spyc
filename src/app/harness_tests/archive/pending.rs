@@ -1432,3 +1432,64 @@ fn a_member_spyc_extracts_is_not_an_edit_when_the_watch_sees_it_first() {
         assert!(!app.mount_is_dirty(&archive), "the extraction is pending");
     });
 }
+
+/// The gutter drawn left of the row that lists `name`.
+fn gutter(app: &mut App, name: &str) -> String {
+    let buf = super::super::clicks::drawn(app);
+    // From the second line on: the first is the status bar.
+    (1..buf.area.height)
+        .find_map(|y| {
+            let line: String = (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect();
+            line.split_once(name).map(|(before, _)| before.to_string())
+        })
+        .unwrap_or_else(|| panic!("{name} is not listed"))
+}
+
+/// A file copied in, or put in from the inventory, has the `+` of a new
+/// member on its row, and keeps it under another name (#2651).
+#[test]
+fn a_file_brought_into_an_archive_has_a_plus_on_its_row() {
+    use super::put_again::{copy_in, outside, rename};
+    use crate::app::inventory_ops::{InventoryOp, YankSource};
+    for format in super::replaced::NAMES {
+        super::replaced::entered(format, false, |app, archive, _| {
+            app.view.term_size = (100, 24);
+            copy_in(
+                app,
+                outside(archive, "copied.txt"),
+                archive.join("copied.txt"),
+            );
+            assert!(gutter(app, "copied.txt").contains('+'), "{format}, copied");
+
+            let sources = vec![YankSource::plain(outside(archive, "put.txt"))];
+            settle(app, vec![Effect::Inventory(InventoryOp::Yank { sources })]);
+            let ids = app.state.inventory.items().map(|i| i.id.clone()).collect();
+            let dest_dir = archive.to_path_buf();
+            let put = InventoryOp::Put { dest_dir, ids };
+            settle(app, vec![Effect::Inventory(put)]);
+            assert!(gutter(app, "put.txt").contains('+'), "{format}, put");
+
+            rename(app, archive, "put.txt", "later.txt");
+            assert!(gutter(app, "later.txt").contains('+'), "{format}, renamed");
+            assert!(!gutter(app, "c.txt").contains('+'), "{format}, a member");
+        });
+    }
+}
+
+/// The status bar counts the hidden members, and one that was removed has no
+/// row and takes none off them (#2651).
+#[test]
+fn a_removed_member_takes_nothing_off_the_hidden_count() {
+    use super::super::per_column::hidden_shown;
+    use super::put_again::{copy_in, outside, remove};
+    use super::replaced::{NAMES, entered};
+    for format in NAMES {
+        entered(format, false, |app, archive, _| {
+            app.view.term_size = (160, 24);
+            copy_in(app, outside(archive, ".dot"), archive.join(".dot"));
+            assert_eq!(hidden_shown(app), 1, "{format}");
+            remove(app, archive, "a.txt");
+            assert_eq!(hidden_shown(app), 1, "{format}, one removed");
+        });
+    }
+}
