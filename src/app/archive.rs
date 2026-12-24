@@ -305,6 +305,8 @@ impl App {
         if landed.is_empty() {
             return (false, Vec::new());
         }
+        // No key follows it: an archive entered now moves the cursor itself.
+        self.view.project_mut().context_dirty = true;
         let mut effects = Vec::new();
         for (origin, outcome) in landed {
             let reread = match &outcome {
