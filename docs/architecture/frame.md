@@ -218,8 +218,11 @@ same files, so it runs on a worker too (`sources/ignored.rs`, #2614): on the
 first thread, a file made in the listing was enough to freeze spyc while the
 mount was gone. The loop takes at once every path kept whatever the files say,
 at a listing's level or outside its tree, and the worker judges the rest, one
-batch at a time. Behind a batch that never comes back a bounded number of
-events wait, and the ones past it are taken unjudged.
+batch at a time. A build writes thousands of files while one is judged, so what
+waits is a set of paths, and past a bound the folders they are in, which are
+judged as the paths would be. Nothing is taken unjudged: that let a build's
+events through, and each few thousand of them cost a walk. A kept folder counts
+as changed, a refresh too many at worst.
 
 ## Mouse routing
 

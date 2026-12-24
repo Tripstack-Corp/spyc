@@ -8,28 +8,90 @@
 //! `core.excludesFile` names any path, one on a mount that doesn't answer too
 //! (#2614). So the loop reads none: it takes at once every path that is kept
 //! whatever they say, and a worker judges the rest, one batch at a time, what
-//! it keeps being taken on a later pass. While a batch never comes back, the
-//! paths behind it wait, and past [`MAX_WAITING`] events are taken unjudged:
-//! a refresh too many is better than a change unseen.
+//! it keeps being taken on a later pass.
+//!
+//! While a batch is out, the paths behind it wait, each once however often it
+//! changes. Past [`MAX_WAITING`] paths their folders wait in their place, as
+//! high up as it takes: a build's thousands of files are then still judged,
+//! as one ignored folder, and a change in any other is a refresh too many
+//! rather than one unseen.
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use notify::Event;
+use notify::{Event, EventKind};
 
 use crate::app::landing::{Landing, spawn_worker};
 use crate::app::{App, Wake};
 
-/// The most events held behind a batch that is out.
+/// The most paths held behind a batch that is out.
 const MAX_WAITING: usize = 4096;
 
-/// The events a worker is judging, and those waiting for the next.
+/// The paths a worker is judging, and those waiting for the next.
 #[derive(Default)]
 pub struct IgnoredEvents {
-    waiting: Vec<Event>,
+    /// By how each is to be judged: a column may move while a batch is out.
+    waiting: Vec<(Judge, Waiting)>,
     /// A batch is with a worker.
     out: bool,
     /// What a batch kept.
-    kept: Landing<Vec<Event>>,
+    kept: Landing<Kept>,
+    /// A test's word that the next batch's worker panics.
+    #[cfg(test)]
+    panics: bool,
+}
+
+/// What a batch kept: paths, each with what happened to it, and folders
+/// something changed in.
+#[derive(Default)]
+struct Kept {
+    paths: Vec<(PathBuf, EventKind)>,
+    folders: Vec<PathBuf>,
+}
+
+/// The paths to judge, and the folders that stand for more of them.
+#[derive(Default)]
+struct Waiting {
+    paths: HashMap<PathBuf, EventKind>,
+    folders: HashSet<PathBuf>,
+}
+
+impl Waiting {
+    fn add(&mut self, path: PathBuf, kind: EventKind, judge: &Judge) {
+        if !self.folders.is_empty() && path.ancestors().any(|up| self.folders.contains(up)) {
+            return;
+        }
+        // An arrival isn't lost to what happened to the path after it.
+        let was = self.paths.entry(path).or_insert(kind);
+        if !super::is_arrival(*was) {
+            *was = kind;
+        }
+        if self.paths.len() > MAX_WAITING {
+            self.fold(judge);
+        }
+    }
+
+    /// Put each path's folder in its place, then the folders above those while
+    /// there are still many, but never a listing or what is above one.
+    fn fold(&mut self, judge: &Judge) {
+        let paths = std::mem::take(&mut self.paths);
+        let parents = paths.keys().filter_map(|path| path.parent());
+        self.folders.extend(parents.map(Path::to_path_buf));
+        let mut higher = true;
+        while higher && self.folders.len() > MAX_WAITING / 2 {
+            higher = false;
+            self.folders = std::mem::take(&mut self.folders)
+                .into_iter()
+                .map(|folder| match folder.parent() {
+                    Some(up) if judge.may_wait(up) => {
+                        higher = true;
+                        up.to_path_buf()
+                    }
+                    _ => folder,
+                })
+                .collect();
+        }
+    }
 }
 
 /// True when `path` is at the listing level — the dir itself (macOS FSEvents
@@ -42,7 +104,8 @@ fn is_cwd_level(path: &Path, listing_dir: &Path) -> bool {
     path == listing_dir || path.parent() == Some(listing_dir)
 }
 
-/// What decides whether a path is dropped, as the columns are now.
+/// What decides whether a path is dropped, as the columns were when it came.
+#[derive(Clone, PartialEq, Eq)]
 struct Judge {
     /// Each active column that is in a repo: its root, and its listing.
     columns: Vec<(PathBuf, PathBuf)>,
@@ -60,30 +123,68 @@ impl Judge {
                 .any(|(_, listing)| path.starts_with(listing) && !is_cwd_level(path, listing))
     }
 
-    /// Drop the ignored paths, and the events left with none. Fails open: with
-    /// no repo or no matcher, everything stays. Each column's checker judges
-    /// only paths under its own tree.
+    /// Whether `dir` may wait in place of what is in it: below a listing, and
+    /// neither one nor above one, whose column would miss the change.
+    fn may_wait(&self, dir: &Path) -> bool {
+        let mut listings = self.columns.iter().map(|(_, listing)| listing);
+        listings.clone().any(|listing| dir.starts_with(listing))
+            && !listings.any(|listing| listing.starts_with(dir))
+    }
+
+    /// What of `waiting` isn't ignored. Fails open: with no matcher,
+    /// everything stays. Each column's checker judges only paths under its own
+    /// tree.
     ///
     /// Reads the exclude files, so off spyc's first thread.
-    fn drop_ignored(&self, events: &mut Vec<Event>) {
+    fn keep(&self, waiting: Waiting, kept: &mut Kept) {
+        let mut paths: Vec<_> = waiting.paths.into_iter().collect();
+        let mut folders: Vec<_> = waiting.folders.into_iter().collect();
+        // A folder's paths side by side, so one look at it serves them all.
+        paths.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+        folders.sort_unstable();
         for (root, listing) in &self.columns {
             // Building a checker reopens the repo and SHA-1s the whole index.
-            if events.is_empty() {
+            if paths.is_empty() && folders.is_empty() {
                 return;
             }
             crate::git::excludes::with_checker(root, |is_excluded| {
-                events.retain_mut(|ev| {
-                    ev.paths.retain(|p| {
-                        !p.starts_with(listing)
-                            || is_cwd_level(p, listing)
-                            || self.preview.as_deref() == Some(p.as_path())
-                            || !is_excluded(p)
-                    });
-                    !ev.paths.is_empty()
+                let mut ignored_folder: Option<PathBuf> = None;
+                let mut is_ignored = |path: &Path| {
+                    if (ignored_folder.as_ref()).is_some_and(|dir| path.starts_with(dir)) {
+                        return true;
+                    }
+                    if !is_excluded(path) {
+                        return false;
+                    }
+                    for up in path.ancestors().skip(1) {
+                        if up == listing || !is_excluded(up) {
+                            break;
+                        }
+                        ignored_folder = Some(up.to_path_buf());
+                    }
+                    true
+                };
+                paths.retain(|(path, _)| {
+                    !path.starts_with(listing)
+                        || is_cwd_level(path, listing)
+                        || self.preview.as_ref() == Some(path)
+                        || !is_ignored(path)
                 });
+                folders
+                    .retain(|dir| dir == listing || !dir.starts_with(listing) || !is_ignored(dir));
             });
         }
+        kept.paths.append(&mut paths);
+        kept.folders.append(&mut folders);
     }
+}
+
+fn judge_all(batch: Vec<(Judge, Waiting)>) -> Kept {
+    let mut kept = Kept::default();
+    for (judge, waiting) in batch {
+        judge.keep(waiting, &mut kept);
+    }
+    kept
 }
 
 impl App {
@@ -92,56 +193,83 @@ impl App {
     /// `pending`. With no worker (the test harness) they are judged here, as
     /// the status walk is made there.
     pub(crate) fn drop_gitignored_fs_events(&mut self, pending: &mut Vec<Event>) {
-        if !self.state.git_worker_available {
-            self.judge().drop_ignored(pending);
+        let landed = self.runtime.ignored_events.kept.drain();
+        self.runtime.ignored_events.out &= landed.is_empty();
+        // Runs every loop iteration, most of which carry no event.
+        if pending.is_empty() && landed.is_empty() && self.runtime.ignored_events.waiting.is_empty()
+        {
             return;
         }
-        let held = &mut self.runtime.ignored_events;
-        let landed = held.kept.drain();
-        held.out &= landed.is_empty();
-        // Runs every loop iteration, most of which carry no event.
-        if pending.is_empty() && landed.is_empty() && held.waiting.is_empty() {
-            return;
+        let mut taken = Vec::new();
+        for kept in landed {
+            self.take_kept(kept, &mut taken);
         }
         let judge = self.judge();
-        let mut taken: Vec<Event> = landed.into_iter().flatten().collect();
+        let mut waiting = std::mem::take(&mut self.runtime.ignored_events.waiting);
+        let alike = waiting.iter().position(|(other, _)| *other == judge);
+        let at = alike.unwrap_or(waiting.len());
         for mut ev in pending.drain(..) {
             // A commit's own files are never ignored, and are taken at once.
             let (look, take): (Vec<PathBuf>, Vec<PathBuf>) = std::mem::take(&mut ev.paths)
                 .into_iter()
                 .partition(|p| judge.must_look(p) && !self.is_gitdir_status_path(p));
-            if !look.is_empty() {
-                let mut ev = ev.clone();
-                ev.paths = look;
-                self.runtime.ignored_events.waiting.push(ev);
+            for path in look {
+                if at == waiting.len() {
+                    waiting.push((judge.clone(), Waiting::default()));
+                }
+                waiting[at].1.add(path, ev.kind, &judge);
             }
             if !take.is_empty() {
                 ev.paths = take;
                 taken.push(ev);
             }
         }
-        let held = &mut self.runtime.ignored_events;
-        if held.waiting.len() > MAX_WAITING {
-            taken.append(&mut held.waiting);
-        }
         *pending = taken;
-        if held.out || held.waiting.is_empty() {
-            return;
+        if !self.state.git_worker_available {
+            self.take_kept(judge_all(waiting), pending);
+        } else if self.runtime.ignored_events.out || waiting.is_empty() {
+            self.runtime.ignored_events.waiting = waiting;
+        } else {
+            self.send_to_a_worker(waiting);
         }
+    }
+
+    fn send_to_a_worker(&mut self, batch: Vec<(Judge, Waiting)>) {
+        let held = &mut self.runtime.ignored_events;
         held.out = true;
-        let mut events = std::mem::take(&mut held.waiting);
-        let unjudged = events.clone();
-        let kept = held
-            .kept
-            .sender(self.runtime.pane_wake_tx.clone(), Wake::IgnoredEvents);
+        let kept = (held.kept).sender(self.runtime.pane_wake_tx.clone(), Wake::IgnoredEvents);
+        // What a worker that panics lands: that each listing changed.
+        let listings = (batch.iter().flat_map(|(judge, _)| &judge.columns))
+            .map(|(_, listing)| listing.clone())
+            .collect();
+        #[cfg(test)]
+        let panics = std::mem::take(&mut held.panics);
         spawn_worker(
             kept,
             move || {
-                judge.drop_ignored(&mut events);
-                events
+                #[cfg(test)]
+                assert!(!panics, "a test asked for it");
+                judge_all(batch)
             },
-            move |_| unjudged,
+            move |_| Kept {
+                paths: Vec::new(),
+                folders: listings,
+            },
         );
+    }
+
+    /// Put what a batch kept in `taken`. A folder stands for the config files
+    /// in it too, which only their own paths reload.
+    fn take_kept(&self, kept: Kept, taken: &mut Vec<Event>) {
+        let event = |path, kind| Event::new(kind).add_path(path);
+        taken.extend(kept.paths.into_iter().map(|(path, kind)| event(path, kind)));
+        if kept.folders.is_empty() {
+            return;
+        }
+        let mut configs = self.candidate_config_paths();
+        configs.retain(|file| kept.folders.iter().any(|dir| file.starts_with(dir)));
+        let changed = kept.folders.into_iter().chain(configs);
+        taken.extend(changed.map(|path| event(path, EventKind::Any)));
     }
 
     fn judge(&self) -> Judge {
@@ -235,27 +363,19 @@ mod tests {
     }
 
     /// While a batch is out, as one whose excludes file never answers stays,
-    /// no other is asked for; what waits is judged after it, and is taken
-    /// unjudged rather than held without end.
+    /// no other is asked for, and what waits is judged after it.
     #[test]
-    fn one_batch_is_out_at_a_time_and_few_events_wait_behind_it() {
+    fn one_batch_is_out_at_a_time() {
         in_a_repo(|app, repo| {
             let (source, built) = (repo.join("src/main.rs"), repo.join("target/x.o"));
             app.runtime.ignored_events.out = true;
-            for _ in 0..MAX_WAITING {
-                let mut pending = vec![event(&built)];
-                app.drop_gitignored_fs_events(&mut pending);
-                assert_eq!(paths(&pending), [] as [PathBuf; 0]);
-            }
-            assert_eq!(app.runtime.ignored_events.waiting.len(), MAX_WAITING);
-            let mut pending = vec![event(&source)];
+            let mut pending = vec![event(&built), event(&source), event(&built)];
             app.drop_gitignored_fs_events(&mut pending);
-            assert_eq!(pending.len(), MAX_WAITING + 1, "taken unjudged");
+            assert_eq!(paths(&pending), [] as [PathBuf; 0]);
             assert!(app.runtime.ignored_events.kept.is_empty(), "a second batch");
+            assert_eq!(app.runtime.ignored_events.waiting[0].1.paths.len(), 2);
 
-            let mut pending = vec![event(&built), event(&source)];
-            app.drop_gitignored_fs_events(&mut pending);
-            app.runtime.ignored_events.kept.land(Vec::new());
+            app.runtime.ignored_events.kept.land(Kept::default());
             app.drop_gitignored_fs_events(&mut pending);
             assert!(
                 (app.runtime.ignored_events.kept).wait(std::time::Duration::from_secs(60)),
@@ -286,7 +406,7 @@ mod tests {
                 );
             }
             let mut pending = Vec::new();
-            app.runtime.ignored_events.kept.land(Vec::new());
+            app.runtime.ignored_events.kept.land(Kept::default());
             app.drop_gitignored_fs_events(&mut pending);
             assert!(
                 (app.runtime.ignored_events.kept).wait(std::time::Duration::from_secs(60)),
@@ -294,6 +414,79 @@ mod tests {
             );
             app.drop_gitignored_fs_events(&mut pending);
             assert_eq!(paths(&pending), [repo.join("src")], "a change unseen");
+        });
+    }
+
+    /// However many folders a build makes, few wait, and none as high as a
+    /// listing, which would hide what else is in it.
+    #[test]
+    fn what_waits_is_bounded_and_never_a_listing() {
+        let judge = Judge {
+            columns: vec![("/r".into(), "/r".into()), ("/r".into(), "/r/a/b".into())],
+            preview: None,
+        };
+        let mut waiting = Waiting::default();
+        for n in 0..5 * MAX_WAITING {
+            for path in [
+                format!("/r/target/{n}/x/y.o"),
+                format!("/r/a/b/c{}/{n}", n % 3),
+            ] {
+                waiting.add(path.into(), EventKind::Any, &judge);
+            }
+            assert!(waiting.paths.len() <= MAX_WAITING);
+            assert!(waiting.folders.len() <= MAX_WAITING, "{n}");
+        }
+        assert!(waiting.folders.contains(Path::new("/r/target")));
+        assert!((waiting.folders.iter()).all(|dir| judge.may_wait(dir)));
+    }
+
+    /// The projects' directory being made is told from a change in it.
+    #[test]
+    fn a_path_made_then_changed_still_arrives() {
+        let judge = Judge {
+            columns: vec![("/r".into(), "/r".into())],
+            preview: None,
+        };
+        let made = EventKind::Create(notify::event::CreateKind::Any);
+        for kinds in [[made, EventKind::Any], [EventKind::Any, made]] {
+            let mut waiting = Waiting::default();
+            for kind in kinds {
+                waiting.add("/r/a/b".into(), kind, &judge);
+            }
+            assert_eq!(waiting.paths[Path::new("/r/a/b")], made);
+        }
+    }
+
+    /// What waited is judged as the column stood when it came.
+    #[test]
+    fn a_build_that_waited_is_judged_after_the_column_has_moved() {
+        in_a_repo(|app, repo| {
+            std::fs::create_dir(repo.join("src")).unwrap();
+            app.runtime.ignored_events.out = true;
+            let mut pending = vec![event(&repo.join("target/debug/x.o"))];
+            app.drop_gitignored_fs_events(&mut pending);
+            app.state.chdir(&repo.join("src")).unwrap();
+            app.runtime.ignored_events.kept.land(Kept::default());
+            app.drop_gitignored_fs_events(&mut pending);
+            assert!((app.runtime.ignored_events.kept).wait(std::time::Duration::from_secs(60)));
+            app.drop_gitignored_fs_events(&mut pending);
+            assert_eq!(paths(&pending), [] as [PathBuf; 0]);
+        });
+    }
+
+    /// A kept folder stands for a config file in it, which is reloaded by its
+    /// own path.
+    #[test]
+    fn a_kept_folder_brings_the_config_file_in_it() {
+        in_a_repo(|app, repo| {
+            app.runtime.ignored_events.kept.land(Kept {
+                paths: Vec::new(),
+                folders: vec![repo.to_path_buf()],
+            });
+            let mut pending = Vec::new();
+            app.drop_gitignored_fs_events(&mut pending);
+            let config = repo.join(".spycrc.toml");
+            assert!(paths(&pending).contains(&config), "{:?}", paths(&pending));
         });
     }
 }
