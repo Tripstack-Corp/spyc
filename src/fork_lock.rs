@@ -15,6 +15,15 @@
 //! one by a bare name on macOS, so an integration test finds a program's full
 //! path with [`tool`] (#2561).
 //!
+//! On macOS a start in a test takes the lock for writing too, so no two
+//! overlap: std makes a start's pipes and marks them close-on-exec a moment
+//! later, and a program started in between holds them for its life. A test's
+//! jar held the pipe on which std waits for another start's `exec`, and that
+//! start, and every test behind it, waited until the jar ended. spyc itself
+//! holds nothing there: a jar, a tab's program, the editor and `$` keep no
+//! descriptor they weren't handed (`spyc_jar::spawn`, `pty_host::native`,
+//! `pty_host::own_fds`). A clipboard command that stays running can.
+//!
 //! The write side also covers a test's accept of a connection, so no process
 //! started meanwhile keeps the new end open ([`accept_unforked`], #2187).
 //!
@@ -46,7 +55,7 @@ use std::io;
 use std::path::Path;
 
 /// Held for writing while a test's program is open for writing, and for
-/// reading while a process is started.
+/// reading while a process is started; on macOS for writing then too.
 #[cfg(test)]
 static PROGRAMS: std::sync::RwLock<()> = std::sync::RwLock::new(());
 
@@ -99,9 +108,13 @@ pub fn writing<T>(write: impl FnOnce() -> T) -> T {
 }
 
 /// Run `start`, which starts a process and does nothing else: in tests,
-/// while no program is open for writing. spyc's own code only.
+/// while no program is open for writing, and on macOS while no other process
+/// is started. spyc's own code only.
 #[cfg(test)]
 pub fn forking<T>(start: impl FnOnce() -> T) -> T {
+    if cfg!(target_os = "macos") {
+        return writing(start);
+    }
     held(
         || {
             PROGRAMS
@@ -306,5 +319,40 @@ mod nesting_tests {
     #[should_panic(expected = "taken again")]
     fn the_lock_taken_again_by_its_holder_panics_rather_than_waits() {
         super::writing(|| super::forking(|| ()));
+    }
+}
+
+#[cfg(test)]
+#[cfg(target_os = "macos")]
+mod overlap_tests {
+    use std::sync::Barrier;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// No two starts overlap on macOS. std makes a start's pipes and marks
+    /// them close-on-exec a moment later, so a program started in between
+    /// holds them for its life: a jar held the pipe std reads for another
+    /// start's `exec`, and that start waited until the jar ended.
+    #[test]
+    fn no_start_begins_inside_another() {
+        const THREADS: usize = 8;
+        let (inside, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let together = Barrier::new(THREADS);
+        std::thread::scope(|s| {
+            for _ in 0..THREADS {
+                s.spawn(|| {
+                    together.wait();
+                    for _ in 0..10 {
+                        super::forking(|| {
+                            let now = inside.fetch_add(1, Ordering::SeqCst) + 1;
+                            most.fetch_max(now, Ordering::SeqCst);
+                            // Long enough for a start let in to be seen.
+                            std::thread::sleep(std::time::Duration::from_millis(1));
+                            inside.fetch_sub(1, Ordering::SeqCst);
+                        });
+                    }
+                });
+            }
+        });
+        assert_eq!(most.load(Ordering::SeqCst), 1, "starts at once");
     }
 }

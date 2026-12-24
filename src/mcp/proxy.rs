@@ -10,6 +10,8 @@
 //! its reply is dropped, but it stays before the requests after it until
 //! that reply comes or its own wait runs out: a spyc that reads nothing while
 //! a call runs reaches the next request only when the cancelled call ends.
+//! One whose cancel was read while the loop was in a follow is never sent
+//! ([`Proxy::held_back`]).
 //! What goes to the spyc is written on a thread of its own
 //! ([`Upstream::listen`]), so a spyc busy with a call holds up nothing else,
 //! and the spyc counts as gone only when its side of the connection ends or
@@ -114,7 +116,8 @@ fn read_agent<R: BufRead + Send + 'static>(mut stdin: R, tx: Sender<Event>, canc
 /// `stream`, naming `pane_id` and `cwd` in the `initialize` it forwards,
 /// waiting at least `io_timeout` on the spyc, and following the pane's `jar`
 /// to the spyc that owns it when the one it reaches goes. It ends once the
-/// agent's input has ended and every request is answered. A request the spyc
+/// agent's input has ended, every request is answered and what the agent sent
+/// is written ([`Upstream::finish`]). A request the spyc
 /// doesn't answer within its wait ends nothing but that wait (#2076).
 pub(super) fn proxy_following(
     stdin_reader: impl BufRead + Send + 'static,
@@ -141,9 +144,11 @@ pub(super) fn proxy_following(
         io_timeout,
         pending: VecDeque::new(),
         cancels,
+        held_back: Vec::new(),
     };
     mcp_log("proxy: ready, waiting for stdin");
     let mut agent_open = true;
+    let mut failed = None;
     while agent_open || proxy.waits() {
         // A queued event comes back from `recv_timeout` past its deadline, so
         // the clock is checked first: a backlog lengthens no wait.
@@ -178,14 +183,20 @@ pub(super) fn proxy_following(
                 }
             }
             Event::AgentEnded(None) => agent_open = false,
-            Event::AgentEnded(Some(e)) => return Err(e.into()),
+            Event::AgentEnded(Some(e)) => {
+                failed = Some(e);
+                break;
+            }
             Event::Spyc { conn, msg } if conn == proxy.conn => proxy.on_spyc(&msg)?,
             Event::SpycGone { conn, error } if conn == proxy.conn => proxy.gone(&error)?,
             // From a connection the proxy has left.
             Event::Spyc { .. } | Event::SpycGone { .. } => {}
         }
     }
-    Ok(())
+    if let Some(upstream) = proxy.upstream.take() {
+        upstream.finish();
+    }
+    failed.map_or(Ok(()), |e| Err(e.into()))
 }
 
 /// What a follow reached.
@@ -211,12 +222,21 @@ struct Proxy<'a, W: Write> {
     /// The agent's requests waiting for replies, in the order sent.
     pending: VecDeque<Pending>,
     cancels: Cancels,
+    /// The ids on `cancels` as the last follow ended: a request with one of
+    /// them, reached before its cancel's line is, was cancelled in the follow,
+    /// and is never sent (#2144). The rest of `cancels` holds nothing back: a
+    /// call and its cancel both go to a spyc that stayed.
+    held_back: Vec<Value>,
 }
 
 impl<W: Write> Proxy<'_, W> {
     /// Pass `msg` from the agent to the spyc. A request that waits for a
     /// follow, with no spyc there, and that the agent cancels in that wait is
-    /// never sent (#2132).
+    /// never sent (#2132), nor is one it cancelled while the proxy followed
+    /// for an earlier one ([`Self::held_back`]), but for an `initialize`,
+    /// which MCP lets no client cancel and which binds the session. An
+    /// `initialize` given up here is still the session's bind
+    /// ([`Binding::let_go`]).
     fn on_agent(&mut self, msg: &str) -> io::Result<()> {
         if log_bodies() {
             mcp_log(&format!(
@@ -238,7 +258,9 @@ impl<W: Write> Proxy<'_, W> {
                 for p in self.pending.iter_mut().filter(|p| &p.id == cancelled) {
                     p.cancelled = true;
                 }
-                lock(&self.cancels).retain(|id| id != cancelled);
+                // Its line is reached: one cancel fewer to come.
+                take_one(&mut lock(&self.cancels), cancelled);
+                take_one(&mut self.held_back, cancelled);
             }
             self.binding.sent(msg, parsed.as_ref());
             return self.send_once(msg);
@@ -247,10 +269,17 @@ impl<W: Write> Proxy<'_, W> {
             .as_ref()
             .and_then(|p| p.get("id").cloned())
             .unwrap_or(Value::Null);
+        if !out.is_initialize() && self.held_back.contains(&id) {
+            mcp_log("proxy: a request the agent cancelled in a follow before it isn't sent on");
+            return Ok(());
+        }
         let mut answered = None;
         let followed = if self.upstream.is_none() {
             let until = Instant::now() + self.wait_for(parsed.as_ref());
             let reached = self.follow(true, until, out.is_initialize().then_some(msg))?;
+            if out.is_initialize() && !matches!(reached, Reached::Answered(_)) {
+                self.binding.let_go(msg);
+            }
             if !matches!(reached, Reached::Answered(_)) && self.cancelled_in_follow(&id) {
                 return Ok(());
             }
@@ -363,37 +392,40 @@ impl<W: Write> Proxy<'_, W> {
         to_agent(&mut self.out, msg)
     }
 
-    /// The spyc went: follow the pane's jar to the spyc that owns it now, for
-    /// the requests to come. A request sent to the spyc that went is never
-    /// sent again, to it or to another (#1989): that spyc may have read it and
-    /// run it, and a call sent twice runs twice. The agent hears that its
-    /// outcome is unknown, but for `initialize`, which a follow replays to
-    /// every spyc it reaches; so does an `initialize` sent after a follow, or
-    /// with no jar to follow, or that no spyc takes back within its wait. One
-    /// the spyc answered "not run", by its id, before it went, as its pane
-    /// had moved, goes on once to the spyc followed to (#2107); with none to
-    /// go to, that answer is the agent's. An `initialize` no spyc has
-    /// answered goes on as the follow's bind, so a spyc that refuses it is
-    /// passed by within its wait. One the agent cancelled is let go, and so
-    /// is one it cancels as the proxy follows, never sent on nor answered.
+    /// The spyc went. A request sent to it is never sent again, to it or to
+    /// another (#1989): that spyc may have read it and run it, and a call
+    /// sent twice runs twice. The agent hears at once, before any follow, that
+    /// its outcome is unknown (#2063). Two kinds go on, and for those alone
+    /// the proxy follows the pane's jar here to the spyc that owns it now;
+    /// with neither, the agent's next message has it follow. An `initialize`
+    /// goes on, as a follow replays it to every spyc it reaches, but not one
+    /// sent after a follow, or with no jar to follow; one no spyc has answered
+    /// is the follow's bind, so a spyc that refuses it is passed by within its
+    /// wait. A request the spyc answered "not run", by its id, before it went,
+    /// as its pane had moved, goes on once to the spyc followed to (#2107);
+    /// with none to go to, that answer is the agent's. One the agent cancelled
+    /// is let go, and so is one it cancels as the proxy follows, never sent on
+    /// nor answered. An `initialize` given up any of these ways is still the
+    /// session's bind ([`Binding::let_go`]).
     fn gone(&mut self, error: &io::Error) -> io::Result<()> {
         mcp_log(&format!("proxy: the spyc went: {error}"));
         self.upstream = None;
         let mut chased = VecDeque::new();
         for p in std::mem::take(&mut self.pending) {
+            let goes_on = p.not_run.is_some() || (p.is_initialize() && !p.followed);
+            if goes_on && !p.cancelled && self.jar.is_some() {
+                chased.push_back(p);
+                continue;
+            }
+            if p.is_initialize() {
+                self.binding.let_go(&p.text);
+            }
             if p.cancelled {
                 continue;
             }
-            if let Some(answer) = p.not_run.as_deref()
-                && self.jar.is_none()
-            {
-                to_agent(&mut self.out, answer)?;
-                continue;
-            }
-            if p.not_run.is_none() && (p.followed || self.jar.is_none()) {
-                self.unanswered(&p.id, &outcome_unknown(ENDED))?;
-            } else {
-                chased.push_back(p);
+            match p.not_run {
+                Some(answer) => to_agent(&mut self.out, &answer)?,
+                None => self.unanswered(&p.id, &outcome_unknown(ENDED))?,
             }
         }
         let mut answered = None;
@@ -409,6 +441,9 @@ impl<W: Write> Proxy<'_, W> {
                 }
             }
             if let Some(p) = chased.pop_front() {
+                if p.is_initialize() {
+                    self.binding.let_go(&p.text);
+                }
                 if self.cancelled_in_follow(&p.id) {
                     continue;
                 }
@@ -434,10 +469,6 @@ impl<W: Write> Proxy<'_, W> {
             }
             if p.not_run.take().is_some() {
                 mcp_log("proxy: a request the spyc that went didn't run goes on, once");
-            } else if !p.is_initialize() {
-                mcp_log("proxy: a request the spyc that went may have read isn't sent again");
-                self.unanswered(&p.id, &outcome_unknown(ENDED))?;
-                continue;
             }
             p.followed = true;
             p.until = None;
@@ -466,7 +497,8 @@ impl<W: Write> Proxy<'_, W> {
     /// `until`; `needed` for a request that can't be served without one.
     /// `opening` is the agent's `initialize` when it waits on this follow:
     /// with none answered to replay, it is the bind ([`PaneJar::follow`]).
-    /// What the spyc sends unasked as it binds goes to the agent.
+    /// What the spyc sends unasked as it binds goes to the agent. The cancels
+    /// read by its end are [`Self::held_back`].
     fn follow(
         &mut self,
         needed: bool,
@@ -484,6 +516,7 @@ impl<W: Write> Proxy<'_, W> {
                 &mut unasked,
             )
         });
+        self.held_back.clone_from(&lock(&self.cancels));
         for msg in &unasked {
             to_agent(&mut self.out, msg)?;
         }
@@ -570,7 +603,7 @@ fn outcome_unknown(lost: &str) -> String {
 
 /// The request was sent to the spyc that went.
 const ENDED: &str = "spyc's connection ended during this call";
-/// No spyc took the pane back within the request's wait.
+/// No spyc took the pane back within the wait of an `initialize`.
 const NO_SPYC: &str =
     "spyc's connection ended during this call and no spyc took this pane back in time";
 /// The spyc didn't answer within the request's wait.
@@ -581,9 +614,18 @@ fn lock(cancels: &Cancels) -> std::sync::MutexGuard<'_, Vec<Value>> {
     cancels.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The request `msg` cancels, when it is `notifications/cancelled`.
+/// Take one `id` off `ids`, if it is there: an id is on a list of cancels
+/// once for each line that cancels it.
+fn take_one(ids: &mut Vec<Value>, id: &Value) {
+    if let Some(at) = ids.iter().position(|on| on == id) {
+        ids.remove(at);
+    }
+}
+
+/// The request `msg` cancels, when it is `notifications/cancelled`. One with
+/// an id of its own is no notification, and cancels nothing.
 fn cancelled_id(msg: &Value) -> Option<&Value> {
-    (msg["method"] == "notifications/cancelled")
+    (msg["method"] == "notifications/cancelled" && msg.get("id").is_none())
         .then(|| msg["params"].get("requestId"))
         .flatten()
 }

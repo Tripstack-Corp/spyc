@@ -14,7 +14,8 @@
 //! reordered, so ratatui's last frame stays what the terminal was sent.
 //!
 //! [`drain`] waits for the writer, where spyc writes to or reads from its
-//! terminal some other way: a probe, a foreground program, the way out.
+//! terminal some other way: a probe, a foreground program, the way out. A panic
+//! that ends spyc puts the terminal back through the writer too ([`last`]).
 
 use std::io::{self, Write};
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -40,7 +41,7 @@ impl Write for TermOut {
         let w = writer();
         let failed = {
             let mut queue = w.lock();
-            if !bytes.is_empty() {
+            if !bytes.is_empty() && !queue.over {
                 queue.bytes.extend_from_slice(&bytes);
             }
             queue.failed.take()
@@ -72,6 +73,8 @@ struct Queue {
     then: Option<Box<dyn FnOnce() + Send>>,
     /// A write the terminal refused, for the next flush to report.
     failed: Option<io::ErrorKind>,
+    /// [`last`] was handed over: nothing goes after it.
+    over: bool,
 }
 
 impl Queue {
@@ -124,6 +127,7 @@ fn write_on(w: &Writer) {
             queue.writing = true;
             std::mem::take(&mut queue.bytes)
         };
+        crate::pause::at_once_made("terminal.writes");
         let wrote = write_all(&batch);
         let then = {
             let mut queue = w.lock();
@@ -195,6 +199,20 @@ pub fn drain() {
             .wait_while(w.lock(), |queue| !queue.idle())
             .unwrap_or_else(PoisonError::into_inner),
     );
+}
+
+/// spyc's last write, for a panic that ends it (#2209): `bytes` behind all the
+/// writer holds, and nothing after them, as a frame the unwinding still
+/// flushes would draw on the terminal just put back. Waits as [`drain`] does.
+pub fn last(bytes: &[u8]) {
+    let w = writer();
+    {
+        let mut queue = w.lock();
+        queue.bytes.extend_from_slice(bytes);
+        queue.over = true;
+    }
+    w.more.notify_all();
+    drain();
 }
 
 #[cfg(test)]

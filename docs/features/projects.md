@@ -428,8 +428,9 @@ nothing saved, it says to start `spyc`.
 If an attached session's spyc crashes, `spyc attach` gives your terminal back and says
 `spyc -r`, which brings the session back with its tabs' programs still running.
 For a session that last ran on another machine sharing your home, it says which.
-A session attached somewhere else moves to the terminal you attach from. Over SSH,
-`ServerAliveInterval 30` for that host in your `~/.ssh/config` keeps an idle connection from
+A session attached somewhere else moves to the terminal you attach from, and the terminal it
+left says so. `spyc attach` needs a terminal: `ssh HOST spyc attach` gives it none, so use
+`ssh -t HOST spyc attach`. Over SSH, `ServerAliveInterval 30` for that host in your `~/.ssh/config` keeps an idle connection from
 being dropped. From inside spyc,
 a pane or a shell spyc started, `spyc attach` refuses, since the session would show inside
 one of its own panes; `spyc attach --force` attaches anyway. Your tabs reach the SSH agent
@@ -518,7 +519,7 @@ starting, or an editor open.
 `:attach` lists the other sessions running, each with its projects and whether a terminal is
 attached to it. `:attach project NAME` brings that session's projects into this spyc, beside
 yours, their tabs running on and their claims and waiting agents with them, and that session
-ends: a terminal attached to it is let go. It's refused while one of its projects is open here
+ends: a terminal attached to it is let go, told where the session went. It's refused while one of its projects is open here
 too, or while it has a tab outside a jar, a tab still starting, an editor open or an archive
 with unwritten changes (`:archive write` or `:archive discard` there first). When that
 session's spyc can't confirm that its answer reached yours, it keeps its session, every tab

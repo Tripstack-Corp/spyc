@@ -16,6 +16,11 @@ use crate::{Tui, resume_tui, suspend_tui};
 use super::subshell_banner;
 use super::{Message, Wake};
 
+mod endings;
+
+use endings::ReaderPanicked;
+pub(super) use endings::{Ending, ending, lost_on_write, reader_error};
+
 /// `tui.input`: in a debug build, the reader's panic at the first F12 it
 /// reads, when `SPYC_PANIC_AT` asks.
 fn f12_panic_point(ev: &Event) {
@@ -57,99 +62,21 @@ impl ReaderHandle {
 
 impl Drop for ReaderHandle {
     fn drop(&mut self) {
+        crate::pause::at("reader.stops");
         self.stop.store(true, std::sync::atomic::Ordering::Release);
         if let Some(h) = self.handle.take() {
             h.thread().unpark(); // in case it's parked
+            // It comes back within its poll, unless its terminal has closed:
+            // crossterm then holds it for ever (#2530), and the watch says so.
+            while !h.is_finished() {
+                if self.reader_done.load(std::sync::atomic::Ordering::Acquire) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
             let _ = h.join();
         }
     }
-}
-
-/// The error a panic of the input reader ends the loop with. A panic is a
-/// crash, not a quit, so spyc then leaves every tab's jar running
-/// ([`App::end_loop`]).
-#[derive(Debug)]
-struct ReaderPanicked;
-
-/// An error of the terminal itself, which ends the loop: a read of it failed,
-/// or it refused a frame. Its text is the error's own. A closed terminal is a
-/// crash, not a quit (#2075), so spyc then leaves every tab's jar running.
-#[derive(Debug)]
-pub(super) struct TerminalLost(anyhow::Error);
-
-impl std::fmt::Display for TerminalLost {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        std::fmt::Display::fmt(&self.0, f)
-    }
-}
-
-impl std::error::Error for TerminalLost {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        self.0.source()
-    }
-}
-
-/// `e`, a failed write of a frame, as the terminal's loss.
-pub(super) fn lost_on_write(e: anyhow::Error) -> anyhow::Error {
-    TerminalLost(e).into()
-}
-
-/// What the input reader ended on, as the loop's error: its panic, or else
-/// a read of the terminal that failed, the terminal's loss.
-pub(super) fn reader_error(e: std::io::Error) -> anyhow::Error {
-    let panicked = e
-        .get_ref()
-        .is_some_and(<dyn std::error::Error + Send + Sync>::is::<ReaderPanicked>);
-    if panicked {
-        e.into()
-    } else {
-        TerminalLost(e.into()).into()
-    }
-}
-
-/// How the loop ended, for what becomes of the tabs' programs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Ending {
-    /// A quit, or an error of spyc's own: every tab's program is ended.
-    Quit,
-    /// The input reader panicked: a crash, every jar left running.
-    ReaderPanicked,
-    /// The terminal was lost, closed or hung up: a crash, every jar left
-    /// running.
-    TerminalLost,
-}
-
-/// How the loop that ended with `result` ended.
-pub(super) fn ending(result: &anyhow::Result<()>) -> Ending {
-    let Err(e) = result else {
-        return Ending::Quit;
-    };
-    if reader_panicked(result) {
-        Ending::ReaderPanicked
-    } else if e.downcast_ref::<TerminalLost>().is_some() {
-        Ending::TerminalLost
-    } else {
-        Ending::Quit
-    }
-}
-
-impl std::fmt::Display for ReaderPanicked {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("the input reader panicked")
-    }
-}
-
-impl std::error::Error for ReaderPanicked {}
-
-/// Whether the loop ended on the input reader's panic rather than a read
-/// error or a quit.
-pub(super) fn reader_panicked(result: &anyhow::Result<()>) -> bool {
-    result
-        .as_ref()
-        .err()
-        .and_then(|e| e.downcast_ref::<std::io::Error>())
-        .and_then(std::io::Error::get_ref)
-        .is_some_and(<dyn std::error::Error + Send + Sync>::is::<ReaderPanicked>)
 }
 
 /// Ends the input reader as a read error would, if its thread panics: the loop
@@ -278,6 +205,8 @@ impl Reader {
         let mut last = began;
         let mut posted = 0;
         let mut owed = reply_strings::Wait::default();
+        // An event was read since the terminal was last asked for more (#2574).
+        let mut heard = false;
         loop {
             if self.stop.load(Acquire) {
                 self.done.store(true, Release);
@@ -305,9 +234,11 @@ impl Reader {
             let wait = strings.hold_for().map_or(READER_POLL, |w| {
                 w.saturating_sub(last.elapsed()).min(READER_POLL)
             });
+            crate::pause::at_once_made("input.looks");
             let taken = match event::poll(wait) {
                 Ok(true) => event::read().map(|ev| {
                     f12_panic_point(&ev);
+                    heard = true;
                     last = std::time::Instant::now();
                     // Whether the next event has come already: a reply's
                     // string came with its start, or a key was typed later.
@@ -319,7 +250,12 @@ impl Reader {
                 Ok(false) if strings.hold_for().is_some_and(|w| last.elapsed() >= w) => {
                     Ok(strings.quiet())
                 }
-                Ok(false) => Ok(Vec::new()),
+                Ok(false) => {
+                    if std::mem::take(&mut heard) {
+                        crate::terminal::stranded::tell_again();
+                    }
+                    Ok(Vec::new())
+                }
                 Err(e) => Err(e),
             };
             match taken {
@@ -496,17 +432,29 @@ fn foreground_command(
 /// signal would stop it as it sets the terminal's modes, spyc waiting on it
 /// for good.
 ///
+/// On macOS the program is also handed its standard input, output and error
+/// alone (`pty_host::own_fds`).
+///
 /// A start with a step before `exec` is a fork, never a spawn: on macOS
 /// [`run_child_in_foreground`] settles libnotify before it (#1610).
 #[cfg(unix)]
 fn take_terminal_in_child(cmd: &mut std::process::Command) {
     use std::os::unix::process::CommandExt;
+    #[cfg(target_os = "macos")]
+    let mut own = crate::pane::pty_host::own_fds::OwnFds::with_room_for(4096);
     // SAFETY: the closure runs in the forked child before `exec`, where only
     // async-signal-safe calls may run: `signal`, `setpgid`, `getpid` and
-    // `tcsetpgrp`, each on POSIX's list. It allocates nothing, takes no lock
-    // and touches nothing but its own stack.
+    // `tcsetpgrp`, each on POSIX's list, and on macOS what
+    // `OwnFds::close_on_exec` calls. It allocates nothing, takes no lock and
+    // touches nothing but its own stack and its own copy of `own`.
     unsafe {
-        cmd.pre_exec(|| {
+        cmd.pre_exec(move || {
+            // SPYC-TRAP(foreground-child-fds): macOS marks a new pipe or
+            // socket close-on-exec a moment after making it; one another
+            // thread was making as spyc forked would stay open here for as
+            // long as the program runs.
+            #[cfg(target_os = "macos")]
+            own.close_on_exec();
             let before = libc::signal(libc::SIGTTOU, libc::SIG_IGN);
             libc::setpgid(0, 0);
             let took = libc::tcsetpgrp(libc::STDIN_FILENO, libc::getpid()) == 0;
@@ -648,32 +596,68 @@ fn run_child_in_foreground(
     Ok(())
 }
 
-/// Wait for the foreground child `pid` to end, continuing it each time its
-/// terminal stops it: `^Z` (`SIGTSTP`, which vim also sends its own group on
-/// `^Z`), or a read or write from outside the foreground group (`SIGTTIN`,
-/// `SIGTTOU`). Its group gets the terminal first, then `SIGCONT`, as a
-/// shell's `fg` does. spyc keeps no stopped program, and one left stopped
-/// holds the terminal while spyc waits on it, so nothing on the screen answers
-/// (#2146). A `SIGSTOP` from outside is left to whoever sent it.
+/// Wait for the foreground child `pid` to end, continuing it each time it
+/// stops on spyc's terminal: `^Z` (`SIGTSTP`, which vim also sends its own
+/// group on `^Z`), a read or write from outside the foreground group
+/// (`SIGTTIN`, `SIGTTOU`), or, while its group holds the terminal, `SIGSTOP`,
+/// which helix sends its group on `^Z` (#2174). Its group gets the terminal
+/// first, then `SIGCONT`, as a shell's `fg` does. spyc keeps no stopped
+/// program, and one left stopped holds the terminal while spyc waits on it, so
+/// nothing on the screen answers (#2146).
+///
+/// The kernel tells spyc of its own child's stops alone. Once the child has
+/// stopped, a program it runs may still stop itself a moment later, its screen
+/// put away first, as GNU `less` does behind `git` or a pipeline (#2173): so
+/// from then on spyc looks at the group too, often at first.
 #[cfg(unix)]
 fn wait_continuing_terminal_stops(pid: rustix::process::Pid) {
     use rustix::process::{Signal, WaitOptions};
+    /// How often spyc looks, once the child has stopped, whether it ended.
+    const LOOK: Duration = Duration::from_millis(50);
+    /// How many looks also look at the group each time; after them, one in as
+    /// many does.
+    const OFTEN: u32 = 100;
     let from_terminal = [Signal::TSTP, Signal::TTIN, Signal::TTOU].map(Signal::as_raw);
+    let run_on = || {
+        give_terminal_to(pid);
+        let _ = rustix::process::kill_process_group(pid, Signal::CONT);
+    };
+    // How many looks since the child last stopped; none before it has.
+    let mut looks: Option<u32> = None;
     loop {
-        match rustix::process::waitpid(Some(pid), WaitOptions::UNTRACED) {
+        let mut how = WaitOptions::UNTRACED;
+        how.set(WaitOptions::NOHANG, looks.is_some());
+        match rustix::process::waitpid(Some(pid), how) {
             Ok(Some((_, status))) if status.stopped() => {
-                if status
+                let from_terminal = status
                     .stopping_signal()
-                    .is_some_and(|s| from_terminal.contains(&s))
+                    .is_some_and(|s| from_terminal.contains(&s));
+                if from_terminal || holds_terminal(pid) {
+                    run_on();
+                    looks = Some(0);
+                }
+            }
+            Ok(None) => {
+                std::thread::sleep(LOOK);
+                let n = looks.map_or(0, |n| n.saturating_add(1));
+                looks = Some(n);
+                if (n <= OFTEN || n.is_multiple_of(OFTEN))
+                    && holds_terminal(pid)
+                    && crate::proc_group::any_stopped(pid.as_raw_nonzero().get().unsigned_abs())
                 {
-                    give_terminal_to(pid);
-                    let _ = rustix::process::kill_process_group(pid, Signal::CONT);
+                    run_on();
                 }
             }
             Err(rustix::io::Errno::INTR) => {}
             _ => return,
         }
     }
+}
+
+/// Whether `pgid` is the foreground group of spyc's terminal.
+#[cfg(unix)]
+fn holds_terminal(pgid: rustix::process::Pid) -> bool {
+    rustix::termios::tcgetpgrp(rustix::stdio::stdin()).is_ok_and(|held| held == pgid)
 }
 
 /// Make `pgid` the foreground group of spyc's terminal (its standard input).
@@ -991,6 +975,68 @@ mod reader_tests {
     }
 }
 
+/// What a foreground program is handed on macOS, where a new pipe or socket is
+/// marked close-on-exec only a moment after it is made: a program started in
+/// that moment by another thread holds it for its life.
+#[cfg(test)]
+#[cfg(target_os = "macos")]
+mod foreground_fd_tests {
+    use super::{ChildPlace, foreground_command};
+    use crate::fork_lock::Fork;
+    use rustix::io::{FdFlags, fcntl_setfd};
+    use std::os::fd::AsRawFd;
+
+    fn foreground(program: &str, args: &[String]) -> std::process::Command {
+        let place = ChildPlace {
+            cwd: None,
+            env: &[],
+        };
+        foreground_command(program, args, false, place)
+    }
+
+    /// What the program of the command `build` makes from `sh`'s arguments
+    /// says it holds, of a pipe's end and a socket that aren't close-on-exec
+    /// yet: the moment, made to last.
+    fn held(build: impl FnOnce(&[String]) -> std::process::Command) -> String {
+        let (_read, pipe) = std::io::pipe().unwrap();
+        let (_peer, socket) = std::os::unix::net::UnixStream::pair().unwrap();
+        fcntl_setfd(&pipe, FdFlags::empty()).unwrap();
+        fcntl_setfd(&socket, FdFlags::empty()).unwrap();
+        let check =
+            crate::test_programs::says_which_it_holds([pipe.as_raw_fd(), socket.as_raw_fd()]);
+        let out = build(&["-c".to_string(), check]).fork_output().unwrap();
+        let said = String::from_utf8_lossy_owned(out.stdout);
+        assert!(said.contains("checked"), "premise: the check ran: {said:?}");
+        said
+    }
+
+    /// The editor, or `$`'s shell, holds neither end: a tab's start would wait
+    /// on that pipe, and a connection stay open, until the program ends.
+    #[test]
+    fn a_foreground_program_holds_no_descriptor_spyc_held() {
+        let plain = held(|args| {
+            let mut plain = std::process::Command::new("/bin/sh");
+            plain.args(args);
+            plain
+        });
+        assert_eq!(
+            plain.matches("held").count(),
+            2,
+            "premise: a program std starts holds both: {plain:?}"
+        );
+        let said = held(|args| foreground("/bin/sh", args));
+        assert!(!said.contains("held"), "a foreground program: {said:?}");
+    }
+
+    /// A program that isn't there is still an error, not a start that seems
+    /// to have worked: std's own pipe says so.
+    #[test]
+    fn a_foreground_program_that_isnt_there_says_so() {
+        let error = foreground("/no/such/editor", &[]).fork_spawn().unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+    }
+}
+
 #[cfg(test)]
 mod foreground_path_tests {
     use super::{ChildPlace, foreground_command};
@@ -1173,7 +1219,7 @@ mod foreground_exec_tests {
         })
         .join();
         let panicked = crate::app::sources::take_reader_result(&read_err);
-        assert!(super::reader_panicked(&panicked), "{panicked:?}");
+        assert!(super::endings::reader_panicked(&panicked), "{panicked:?}");
         assert_eq!(
             panicked.as_ref().map_err(ToString::to_string),
             Err("the input reader panicked".to_string())
@@ -1184,9 +1230,9 @@ mod foreground_exec_tests {
         ] {
             err_tx.send(error).unwrap();
             let ended = crate::app::sources::take_reader_result(&read_err);
-            assert!(!super::reader_panicked(&ended), "{ended:?}");
+            assert!(!super::endings::reader_panicked(&ended), "{ended:?}");
         }
-        assert!(!super::reader_panicked(&Ok(())));
+        assert!(!super::endings::reader_panicked(&Ok(())));
     }
 
     /// #2075, the owner's ruling: a closed terminal is a crash, not a quit,

@@ -14,9 +14,8 @@
 //!   error, as those are always reported.
 
 use std::io;
-use std::io::IsTerminal as _;
 use std::net::Shutdown;
-use std::os::fd::{AsFd as _, OwnedFd};
+use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 
 use back::Watching;
@@ -33,19 +32,17 @@ impl Drop for CloseWatch {
     }
 }
 
-/// Watch the terminal crossterm reads, standard input, calling `closed` once
-/// it closes. With no terminal on standard input there is no watch, on Linux
-/// as on macOS: crossterm then reads `/dev/tty`, which macOS's kqueue
-/// refuses, so there spyc never reads a key, and never idles on a terminal
-/// that could close under it. On Linux crossterm reads keys from
-/// `/dev/tty`, and that terminal's close is left to a refused frame or a
-/// `SIGHUP`.
+/// Watch the terminal crossterm reads, calling `closed` once it closes:
+/// standard input, or `/dev/tty` when that is no terminal (#2530). On macOS
+/// there is no watch then: its kqueue refuses `/dev/tty`, crossterm's too, so
+/// spyc never reads a key there, and never idles on a terminal that could
+/// close under it.
 pub fn watch(closed: impl FnOnce() + Send + 'static) -> io::Result<CloseWatch> {
-    let stdin = io::stdin();
-    if !stdin.is_terminal() {
+    #[cfg(target_os = "macos")]
+    if !rustix::termios::isatty(rustix::stdio::stdin()) {
         return Err(io::Error::other("standard input is not a terminal"));
     }
-    watch_fd(stdin.as_fd().try_clone_to_owned()?, closed)
+    watch_fd(super::crossterm_tty()?, closed)
 }
 
 /// Watch `tty`, calling `closed` once it reads as its end of file.

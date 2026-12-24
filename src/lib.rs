@@ -653,8 +653,14 @@ fn finish(app: &mut App, terminal: &mut Tui, result: Result<()>) -> Result<()> {
     // lines land on the normal screen instead of behind the alt-screen. A
     // restore error is deferred so teardown still runs unconditionally (the
     // PR8b guarantee that pane children are always SIGTERM-graced on exit).
-    let restore = restore_terminal(terminal);
-    if App::lost_its_terminal(&result) {
+    let lost = App::lost_its_terminal(&result);
+    let restore = if lost {
+        terminal::restore_screen(terminal)
+    } else {
+        restore_terminal(terminal)
+    };
+    crate::pause::at("terminal.restored");
+    if lost {
         // The restore's error is the lost terminal's own.
         end_without_terminal(app, &result);
         return result;

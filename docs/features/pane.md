@@ -110,8 +110,8 @@ clipboard writes. How it answers:
   (`INSTALL.md`).
 
   **`:why-status`** opens the active tab's diagnosis in the pager: its state,
-  where that came from (self-reported, scrape-fallback or output-timing), the
-  seconds since its last output, and its hook setup. **`:activity dump`** has
+  where that came from (self-reported, program-reported, scrape-fallback or
+  output-timing), the seconds since its last output, and its hook setup. **`:activity dump`** has
   the same for every pane, with the last report each one received and its
   recent hook events. It keeps an event's name, tool and ids, never its
   arguments, prompts or responses, and treats them as what the agent claimed,
@@ -629,10 +629,12 @@ background, it attaches again by itself once it runs, and spyc redraws. Keys typ
 meanwhile are dropped. `^d`, `^\`, and the session ending still end it.
 
 `^\` ends `spyc attach` only when it arrives alone, as a key press does: a paste that holds
-the byte reaches the program whole. A terminal with the kitty keyboard protocol (Ghostty,
-kitty) sends spyc its own `^\`, which toggles the pane as it does anywhere. On a terminal
-without it (Terminal.app, for one) `^\` in an attached session detaches; `F10` toggles the
-pane there.
+the byte reaches the program whole. If you leave while a very large paste (tens of MB) is
+still waiting to be sent, because the program isn't reading, the last line says how much was
+left. It says nothing of what was sent and not yet read. A terminal with the kitty keyboard
+protocol (Ghostty, kitty) sends spyc its own `^\`, which toggles the pane as it does anywhere.
+On a terminal without it (Terminal.app, for one) `^\` in an attached session detaches; `F10`
+toggles the pane there.
 
 ## Quick Select — labelled overlay picker
 

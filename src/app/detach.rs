@@ -404,6 +404,11 @@ impl App {
             return false;
         }
         drop(answer);
+        // For a terminal attached here, which sees only that spyc ended (#2192).
+        self.exit_summary = Some(format!(
+            "session {} moved into another spyc",
+            self.state.session_display()
+        ));
         // Its own jar ends as this spyc quits: the token opens nothing any
         // more. The spyc that takes the session takes its tabs' jars only.
         if let Some(jar) = &self.runtime.own_jar {
@@ -546,6 +551,7 @@ impl App {
     /// so the jar, and restores the session. Says what runs on when the `exec`
     /// fails.
     pub fn hand_over(&mut self, handover: &Handover) -> anyhow::Result<()> {
+        use std::io::Write as _;
         use std::os::unix::process::CommandExt;
         let Handover {
             name,
@@ -582,7 +588,12 @@ impl App {
                 )
             });
         }
-        println!("[detached from {name}: `spyc attach {name}` brings it back]");
+        crate::pause::at("detach.says");
+        // A terminal closed since has nowhere to show it: `println!` panics.
+        let _ = writeln!(
+            std::io::stdout(),
+            "[detached from {name}: `spyc attach {name}` brings it back]"
+        );
         Ok(())
     }
 

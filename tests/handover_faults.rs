@@ -56,6 +56,11 @@ mod upgrade;
 
 #[path = "handover_faults/terminal_close.rs"]
 mod terminal_close;
+#[path = "handover_faults/terminal_gone_as_spyc_ends.rs"]
+mod terminal_gone_as_spyc_ends;
+#[cfg(target_os = "linux")]
+#[path = "handover_faults/typed_with_a_resize.rs"]
+mod typed_with_a_resize;
 
 #[path = "handover_faults/close_while_starting.rs"]
 mod close_while_starting;
@@ -304,17 +309,19 @@ impl World {
     /// once the FIFO can be opened to write, and goes on once its [`Gate`]
     /// drops.
     fn pausing_spyc_at(point: &str) -> (Self, PathBuf) {
+        let (world, fifo) = Self::pausing_spyc_later(point);
+        make_fifo(&fifo);
+        (world, fifo)
+    }
+
+    /// [`Self::pausing_spyc_at`], the FIFO still to be made
+    /// ([`make_fifo`]): a spyc that reaches `point` sooner goes on.
+    fn pausing_spyc_later(point: &str) -> (Self, PathBuf) {
         let mut world = Self::new();
         let dir = world.root.join("sp");
         std::fs::create_dir(&dir).unwrap();
-        let fifo = dir.join(point);
-        let made = std::process::Command::new(crate::fork_lock::tool("mkfifo"))
-            .arg(&fifo)
-            .fork_status()
-            .unwrap();
-        assert!(made.success(), "mkfifo {}", fifo.display());
         world.spyc_pausing = Some(point.to_string());
-        (world, fifo)
+        (world, dir.join(point))
     }
 
     /// A world whose jars stop at `point` once the test makes its FIFO
@@ -885,6 +892,21 @@ impl Spyc {
         let mut w = self.keys.lock().unwrap();
         // A key racing an exit meets a closed PTY: nothing to tell.
         let _ = w.write_all(keys).and_then(|()| w.flush());
+    }
+
+    /// Resize its terminal, as a window resized.
+    // `_master` is named for keeping the PTY open; this uses it too.
+    #[allow(clippy::used_underscore_binding)]
+    #[cfg(target_os = "linux")]
+    fn resize(&self, rows: u16, cols: u16) {
+        let size = PtySize {
+            rows,
+            cols,
+            pixel_width: 0,
+            pixel_height: 0,
+        };
+        let master = self._master.lock().unwrap();
+        master.as_ref().unwrap().resize(size).unwrap();
     }
 
     /// Wait for it to draw `needle` after it last took the screen.
@@ -2168,6 +2190,15 @@ fn an_attach_takes_back_tabs_whose_jars_still_name_the_giver() {
 fn log_of(world: &World, pid: i32) -> String {
     std::fs::read_to_string(world.state().join(format!("spyc/stderr/{pid}.log")))
         .unwrap_or_default()
+}
+
+/// Make the FIFO a process stops at.
+fn make_fifo(fifo: &Path) {
+    let made = std::process::Command::new(crate::fork_lock::tool("mkfifo"))
+        .arg(fifo)
+        .fork_status()
+        .unwrap();
+    assert!(made.success(), "mkfifo {}", fifo.display());
 }
 
 /// Open `fifo` to write without waiting: `Some` once a spyc stands at its

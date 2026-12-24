@@ -18,6 +18,7 @@
 use std::os::fd::OwnedFd;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use rustix::fs::{Mode, OFlags};
 use rustix::io::Errno;
@@ -61,8 +62,11 @@ pub(super) fn watch(shared: &Arc<Shared>, tie: Tie) {
     });
 }
 
-/// The FIFO at `path`, opened without waiting for a writer and then made
-/// blocking, or `None` when it can't be.
+/// How often the FIFO is looked at on macOS.
+const LOOK: Duration = Duration::from_millis(200);
+
+/// The FIFO at `path`, opened without waiting for a writer and then, but on
+/// macOS, made blocking, or `None` when it can't be.
 fn open(path: &Path) -> Option<OwnedFd> {
     let fifo = rustix::fs::open(
         path,
@@ -70,22 +74,29 @@ fn open(path: &Path) -> Option<OwnedFd> {
         Mode::empty(),
     )
     .ok()?;
-    let flags = rustix::fs::fcntl_getfl(&fifo).ok()?;
-    rustix::fs::fcntl_setfl(&fifo, flags.difference(OFlags::NONBLOCK)).ok()?;
+    if cfg!(not(target_os = "macos")) {
+        let flags = rustix::fs::fcntl_getfl(&fifo).ok()?;
+        rustix::fs::fcntl_setfl(&fifo, flags.difference(OFlags::NONBLOCK)).ok()?;
+    }
     Some(fifo)
 }
 
 /// Return once nothing holds `fifo` open for writing, or it can't be read.
-/// It is read blocking: a FIFO's read returns its end once no writer holds
-/// it, whether one ever did. No poll waits on it: macOS's `poll` and
-/// `kqueue` report nothing when a FIFO's last writer goes, and Linux reports
-/// no hangup for a writer that was never there.
+/// A FIFO's read returns its end once no writer holds it, whether one ever
+/// did. On Linux the read waits for that. On macOS it doesn't, and is made
+/// again every [`LOOK`]: of the reads that wait on one FIFO, and a test run's
+/// jars all share one, macOS wakes about one at its end, and the other jars
+/// outlived their test. No poll waits on it: macOS's `poll` and `kqueue`
+/// report nothing when a FIFO's last writer goes, and Linux reports no hangup
+/// for a writer that was never there.
 fn its_test_went(fifo: &OwnedFd) {
     let mut buf = [0u8; 64];
     loop {
         match rustix::io::read(fifo, &mut buf) {
             Ok(0) => return,
             Ok(_) | Err(Errno::INTR) => {}
+            // Still held.
+            Err(Errno::AGAIN) => std::thread::sleep(LOOK),
             Err(_) => return,
         }
     }

@@ -178,14 +178,19 @@ impl Dirs {
     }
 }
 
-/// The command of a session's spyc given `args`, its pause points from `extra`:
-/// the jar passes none of its environment's knobs on to its program.
+/// The command of a session's spyc given `args`, with the knobs the jar passes
+/// none of on to its program: its pause points from `extra`, and the lifeline
+/// for the jars it starts.
 fn spyc_argv(extra: &[(&str, &Path)], args: &[&str]) -> Vec<String> {
-    let pauses = (extra.iter())
+    let lifeline = (extra.iter().copied())
+        .find(|(k, _)| *k == test_jars::LIFELINE)
+        .unwrap_or_else(|| (test_jars::LIFELINE, test_jars::lifeline()));
+    let knobs = (extra.iter().copied())
         .filter(|(k, _)| k.starts_with("SPYC_PAUSE"))
+        .chain([lifeline])
         .map(|(k, v)| format!("--spyc-debug-knob={k}={}", v.display()));
     std::iter::once(env!("CARGO_BIN_EXE_spyc").to_string())
-        .chain(pauses)
+        .chain(knobs)
         .chain(args.iter().map(ToString::to_string))
         .collect()
 }
@@ -960,11 +965,15 @@ fn spyc_attach_shows_the_session_and_a_second_attach_takes_it_over() {
     let ended = first.exit();
     assert_eq!(ended.exit_code(), 128 + 15, "the first ended by SIGTERM");
     let shown = first.text();
-    let last_frame = shown.rfind(NAME).unwrap();
+    let (drawn, left) = shown.rsplit_once("\x1b[?1049l").unwrap_or((&shown, ""));
     assert!(
-        shown[last_frame..].contains("\x1b[?1049l"),
-        "the first terminal left on spyc's screen: {:?}",
-        &shown[last_frame..]
+        drawn.contains(NAME) && !left.is_empty() && !left.contains(ALT_SCREEN),
+        "the first terminal left on spyc's screen: {shown:?}"
+    );
+    assert!(
+        left.contains(&format!("{NAME} was detached here by SIGTERM"))
+            && left.contains(&format!("`spyc attach {NAME}` takes it back\r\n")),
+        "the first terminal isn't told what took its session (#2191): {left:?}"
     );
 
     second.quit_spyc();
@@ -1026,7 +1035,9 @@ fn a_detach_in_spyc_ends_spyc_attach() {
 }
 
 /// Every session jar under `Dirs`, shut down when the test ends however it
-/// ended: one a test made by detaching has no handle of its own.
+/// ended: one a test made by detaching has no handle of its own. Its jar is
+/// ended after: it stays a minute for someone to read its spyc's exit, and a
+/// spyc still starting there refuses the shutdown.
 struct EndSessions<'a>(&'a Dirs);
 
 impl Drop for EndSessions<'_> {
@@ -1044,6 +1055,7 @@ impl Drop for EndSessions<'_> {
                     .envs(self.0.env())
                     .stdin(Stdio::null())
                     .fork_output();
+                EndTabJar(path).end();
             }
         }
     }
@@ -1440,8 +1452,8 @@ fn described(socket: &Path, key: &str) -> Option<String> {
         .map(|(_, v)| v)
 }
 
-/// A tab's jar, ended with its program however the test ended: a pane's jar
-/// waits for an owner for ever, holding a PTY.
+/// A jar known by its socket, ended with its program however the test ended: a
+/// pane's jar waits for an owner for ever, holding a PTY.
 struct EndTabJar(PathBuf);
 
 impl EndTabJar {
@@ -1449,7 +1461,9 @@ impl EndTabJar {
         let pid = |key| described(&self.0, key).and_then(|p| p.parse().ok());
         // By its pid as well as its group: a program its `pty-child` hasn't
         // yet made lead a group is in the jar's (#2201).
-        if let Some(p) = pid("program_pid").and_then(rustix::process::Pid::from_raw) {
+        if described(&self.0, "exit").is_none()
+            && let Some(p) = pid("program_pid").and_then(rustix::process::Pid::from_raw)
+        {
             let _ = rustix::process::kill_process_group(p, rustix::process::Signal::KILL);
             let _ = rustix::process::kill_process(p, rustix::process::Signal::KILL);
         }
@@ -1604,32 +1618,6 @@ fn spyc_attach_names_spyc_r_while_a_saved_sessions_tab_still_runs() {
     assert!(
         restores(&said),
         "with the tab's jar gone it didn't say `spyc -r` restores the session: {said}"
-    );
-}
-
-/// A session whose token is gone while it runs, as one that quits deletes it
-/// before it ends: `spyc attach` says it may be quitting and what to do.
-#[test]
-fn spyc_attach_says_a_session_without_a_token_may_be_quitting() {
-    let dirs = Dirs::new();
-    let _jar = session(&dirs, NAME);
-    let socket = session_socket(&dirs, NAME);
-    let token = (dirs.state.join("spyc/jar-tokens")).join(socket.file_stem().unwrap());
-    std::fs::remove_file(&token).expect("premise: the session's token is kept there");
-    let out = Command::new(env!("CARGO_BIN_EXE_spyc"))
-        .arg("attach")
-        .env_clear()
-        .env(test_jars::LIFELINE, test_jars::lifeline())
-        .envs(dirs.env())
-        .stdin(Stdio::null())
-        .fork_output()
-        .unwrap();
-    let said = String::from_utf8_lossy(&out.stderr);
-    assert!(!out.status.success(), "{out:?}");
-    assert!(
-        said.contains("is quitting, or its token was deleted")
-            && said.contains("again in a moment"),
-        "{said}"
     );
 }
 
@@ -2975,3 +2963,7 @@ mod rebuilt;
 mod shut_down;
 #[path = "session_jar/stalled.rs"]
 mod stalled;
+#[path = "session_jar/tied.rs"]
+mod tied;
+#[path = "session_jar/unattached.rs"]
+mod unattached;

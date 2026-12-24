@@ -178,14 +178,15 @@ fn a_new_image_holds_what_crossed_whatever_fails() {
 /// is handed the guard of a lock already held: a waiter looks at what it
 /// waits for under that lock and then waits, so a change made outside it and
 /// notified in between wakes nobody (a `replay` once waited out the writer's
-/// tick so). Found by `grep -rn notify_ crates/spyc-jar/src`. The two other
+/// tick so). Found by `grep -rn notify_ crates/spyc-jar/src`. The other
 /// condition variables are notified only after a change made under their
 /// own lock: the start's gate (`Gate::settle`), the held mode's
 /// `childless` (`held.rs`'s `reap`) and a bounded step's slot
-/// (`threads::within`).
+/// (`threads::within`), and so is what is typed into an attach client
+/// (`Typed::change`).
 #[test]
 fn every_wake_in_the_jar_takes_its_waiters_lock() {
-    const ALLOWED: [(&str, &str); 8] = [
+    const ALLOWED: [(&str, &str); 9] = [
         ("jar/mod.rs", "wake"),
         ("jar/mod.rs", "wake_held"),
         ("jar/mod.rs", "wake_parked"),
@@ -194,6 +195,7 @@ fn every_wake_in_the_jar_takes_its_waiters_lock() {
         ("jar/mod.rs", "settle"),
         ("held.rs", "reap"),
         ("threads.rs", "within"),
+        ("attach/typed.rs", "change"),
     ];
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/spyc-jar/src");
     let mut notifies = Vec::new();
@@ -844,12 +846,13 @@ fn every_timer_in_the_jar_is_classified_by_what_running_out_costs() {
         Command, DebugStretch, Ending, Floor, Keep, Limit, Parked, Peer, Poll, Served, Start,
         TestWait, Unbounded,
     };
-    const TIMERS: [(&str, Kind); 54] = [
+    const TIMERS: [(&str, Kind); 56] = [
         ("ATTACH_WAIT", Command),
         ("ATTACH_PING", Poll),
         ("SIZE_POLL", Poll),
         ("WRITE_STALL", Peer),
         ("RECONNECT_RETRY", Poll),
+        ("INPUT_RETRY", Poll),
         ("HOLD_LOOK", Poll),
         ("SHORTEST_WAIT", Floor),
         ("PARK_POLL", Poll),
@@ -892,6 +895,7 @@ fn every_timer_in_the_jar_is_classified_by_what_running_out_costs() {
         ("SOCKET_RETRY", Poll),
         ("GAP_POLL", Poll),
         ("STOPPED_POLL", Poll),
+        ("LOOK", Poll),
         ("PARKED_AT_MOST", Limit),
         ("UPGRADE_AT_MOST", Limit),
         ("STRETCHED", DebugStretch),

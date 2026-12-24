@@ -102,6 +102,40 @@ fn a_restart_that_failed_leaves_no_mark_and_the_saved_id_known() {
     });
 }
 
+/// A restarted tab whose jar ended its lease before a save lists the tab:
+/// taken back, it knows still what the save on disk calls it, though no mark
+/// says so, as none does after a restart that failed.
+#[test]
+fn a_tab_taken_back_knows_still_the_id_its_save_has() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let first = saved_tab_running(&mut app, dir.path());
+        restart_shows(&mut app, dir.path(), 1);
+        let _ends = Ends(starts(dir.path()));
+        for entry in std::fs::read_dir(dir.path().join("tokens")).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|x| x == "starting") {
+                std::fs::remove_file(path).unwrap();
+            }
+        }
+        assert_eq!(marked(dir.path()), [], "premise: no mark is left");
+        tabs(&mut app).active().host.sever_jar();
+        eventually("the tab's lease lapsed", || {
+            app.drain_pane_output();
+            tabs(&mut app).active().lease_lapsed()
+        });
+        assert!(app.retake_lapsed_tabs(), "premise: the tab is taken back");
+        eventually("the tab was taken back", || {
+            app.apply_pane_starts();
+            app.drain_pane_output();
+            tabs(&mut app).active().adopted()
+        });
+        let known = tabs(&mut app).active().host.forget.replaced();
+        assert_eq!(known, [first]);
+    });
+}
+
 /// `:hooks on!`'s restart gives the tab a new id by a path of its own: its
 /// mark says the id a save knows too.
 #[test]

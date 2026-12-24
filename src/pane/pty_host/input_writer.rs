@@ -12,7 +12,8 @@
 use std::borrow::Cow;
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
+use std::time::{Duration, Instant};
 
 const MAX_BATCHES: usize = 512;
 pub const MAX_BYTES: usize = 8 * 1_048_576;
@@ -20,9 +21,22 @@ pub const MAX_BYTES: usize = 8 * 1_048_576;
 /// the jar takes whole or not at all.
 const MAX_TOGETHER: usize = 64 << 10;
 
+/// How long [`InputWriter::take_unsent`] waits for the worker, whose jar's
+/// connection has ended, so that no write waits for an answer.
+const UNSENT_WAIT: Duration = Duration::from_secs(1);
+
 pub(super) struct InputWriter {
     tx: mpsc::SyncSender<Batch>,
     outstanding: Arc<AtomicUsize>,
+    /// Input none of which went, its jar's connection ended
+    /// ([`never_went`]), in the order it was typed.
+    unsent: Arc<Mutex<Vec<Vec<u8>>>>,
+}
+
+/// The error of a write to a jar whose connection had ended, none of it
+/// taken: it can go to the jar again once the tab is taken back (#2535).
+pub fn never_went(why: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::NotConnected, why)
 }
 
 /// The terminal's answers to the child's queries, queued behind the same limit
@@ -42,6 +56,8 @@ struct Batch {
     bytes: Vec<u8>,
     /// An answer to one of the child's queries, not a keystroke.
     reply: bool,
+    /// Closes once the batch is done with, for whoever waits for that.
+    _done: Option<mpsc::Sender<()>>,
     /// A confirmed file pipe.
     confirmed: bool,
     outstanding: Arc<AtomicUsize>,
@@ -106,6 +122,8 @@ impl InputWriter {
         mut replies: Option<Box<dyn Write + Send>>,
     ) -> io::Result<Self> {
         let (tx, rx) = mpsc::sync_channel::<Batch>(MAX_BATCHES);
+        let unsent = Arc::new(Mutex::new(Vec::new()));
+        let kept = Arc::clone(&unsent);
         // Only this worker owns the OS writer, including its destructor, which
         // may write EOF, as the native PTY's does. Dropping a host never joins
         // a worker waiting for a non-reading child. Descendants in other process
@@ -136,13 +154,47 @@ impl InputWriter {
                     // written, or fails on its own.
                     if let Err(error) = out.write_all(&bytes).and_then(|()| out.flush()) {
                         crate::spyc_debug!("pty input write failed: {error}");
+                        if !batch.reply && error.kind() == io::ErrorKind::NotConnected {
+                            kept.lock()
+                                .unwrap_or_else(PoisonError::into_inner)
+                                .push(bytes.into_owned());
+                        }
                     }
                 }
             })?;
         Ok(Self {
             tx,
             outstanding: Arc::new(AtomicUsize::new(0)),
+            unsent,
         })
+    }
+
+    /// The input queued since its jar's connection ended, which never went,
+    /// once the worker has tried it all: whole and in order, or, should the
+    /// worker not get to its end, none.
+    pub(super) fn take_unsent(&self) -> Vec<Vec<u8>> {
+        let until = Instant::now() + UNSENT_WAIT;
+        let (done, tried) = mpsc::channel();
+        let mut last = Batch {
+            bytes: Vec::new(),
+            reply: false,
+            confirmed: false,
+            _done: Some(done),
+            outstanding: Arc::clone(&self.outstanding),
+        };
+        while let Err(mpsc::TrySendError::Full(again)) = self.tx.try_send(last) {
+            if Instant::now() >= until {
+                return Vec::new();
+            }
+            last = again;
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let left = until.saturating_duration_since(Instant::now());
+        if tried.recv_timeout(left) == Err(mpsc::RecvTimeoutError::Timeout) {
+            crate::spyc_debug!("input typed as the jar's connection ended was dropped");
+            return Vec::new();
+        }
+        std::mem::take(&mut self.unsent.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     // SPYC-TRAP(pty-input-never-waits): enqueue and drop must not wait for the child.
@@ -201,6 +253,7 @@ fn send(
     let batch = Batch {
         bytes,
         reply,
+        _done: None,
         confirmed,
         outstanding: Arc::clone(outstanding),
     };
@@ -504,6 +557,37 @@ mod tests {
                 "{key:?} was held for a write of its own"
             );
         }
+    }
+
+    /// #2535 with #2349: keys that went together in a write the jar never took
+    /// all come back, in order, not the first alone.
+    #[test]
+    fn keys_joined_in_a_write_that_never_went_all_come_back() {
+        struct Gone(mpsc::Sender<()>, mpsc::Receiver<()>);
+        impl Write for Gone {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                let _ = self.0.send(());
+                // Closed once let go, so later writes don't wait.
+                let _ = self.1.recv();
+                Err(io::ErrorKind::NotConnected.into())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let (entered, writes) = mpsc::channel();
+        let (go, wait) = mpsc::channel();
+        let mut input =
+            InputWriter::with_replies(Box::new(Gone(entered, wait)), Some(Box::new(io::sink())))
+                .unwrap();
+        input.enqueue(b"a").unwrap();
+        let written = || writes.try_recv().is_ok();
+        crate::patience::until("the first key's write", Duration::from_millis(5), written);
+        input.enqueue(b"b").unwrap();
+        input.enqueue(b"c").unwrap();
+        drop(go);
+        let back = input.take_unsent();
+        assert_eq!(back, [b"a".to_vec(), b"bc".to_vec()]);
     }
 
     /// R15: a jarred pane's answers to its program's queries reach their own

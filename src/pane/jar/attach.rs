@@ -70,7 +70,7 @@
 //! `--force` attaches anyway, as `^d`'s handover does in the terminal spyc
 //! already holds.
 
-use std::io::{BufRead, Write};
+use std::io::{BufRead, IsTerminal as _, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -144,6 +144,12 @@ pub fn run(name: Option<&str>, force: bool) -> anyhow::Result<()> {
     };
     let token = super::tokens::load_in(&tokens_dir()?, &chosen.socket)
         .ok_or_else(|| anyhow::Error::msg(way_on::no_token(&chosen.name)))?;
+    // Before the takeover, which would end another terminal's client for one
+    // that can't attach (#2194).
+    anyhow::ensure!(
+        std::io::stdin().is_terminal(),
+        "`spyc attach` needs a terminal to attach: over SSH, `ssh -t HOST spyc attach` gives it one"
+    );
     follow_this_agent(&chosen.address);
     // Before the takeover: an attach that ends here leaves the attached
     // client be, and a client attached during the wait is taken over.
@@ -174,7 +180,7 @@ pub fn run(name: Option<&str>, force: bool) -> anyhow::Result<()> {
         take_over_or_say(&chosen)?;
     }
     name_this_terminal(&chosen.socket);
-    crate::terminal::restore_on_signal();
+    crate::terminal::restore_on_signal(&displaced(&chosen.name));
     let spyc = session_spyc(&chosen.socket);
     let attached = super::place::attach(&chosen.socket, &token);
     crate::pause::at("attach.ended");
@@ -188,6 +194,16 @@ pub fn run(name: Option<&str>, force: bool) -> anyhow::Result<()> {
         }
     }
     attached
+}
+
+/// What a terminal attached to the session `name` is left saying as SIGTERM
+/// ends its client, which a takeover sends and so may anyone (#2191).
+fn displaced(name: &str) -> String {
+    let name = spyc_jar::clean::shown_name(name);
+    format!(
+        "spyc: {name} was detached here by SIGTERM, as when another terminal attaches to it; \
+         `spyc attach {name}` takes it back"
+    )
 }
 
 /// `e`, why `spyc attach` of the session `name` ends before it attaches,

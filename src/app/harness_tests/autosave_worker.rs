@@ -186,3 +186,47 @@ fn a_burst_of_starts_is_saved_once_as_its_last_lands() {
         }
     });
 }
+
+/// #2539: a `!` capture's start is saved as it lands, not at the debounce,
+/// and so is a background task's: a crash in between would leave its program
+/// running in a jar no save names.
+#[test]
+fn a_capture_or_task_is_saved_as_its_start_lands() {
+    for background in [false, true] {
+        let dir = super::jar_start::short_dir();
+        crate::state::with_state_root(dir.path(), || {
+            let hold = crate::pane::jar::place::HOLD;
+            let mut app =
+                super::jar_start::jar_app(dir.path(), super::jar_start::built_jar(), hold);
+            let mut ctx = RunCtx::for_test();
+            let at = app.view.started_at;
+            app.start_capture("exec cat", "cat", "cat");
+            if background {
+                app.background_capture();
+            }
+            app.settle_autosave(at, &mut ctx);
+            assert_eq!(app.runtime.autosaves.awaited(), 0, "premise: no jar yet");
+            super::jar_start::eventually("the capture's start to finish", || {
+                app.runtime.capture_starts.len() == 1
+            });
+            assert!(app.apply_capture_starts());
+            app.settle_autosave(at, &mut ctx);
+            let saves = app.runtime.autosaves.awaited();
+            assert_eq!(saves, 1, "it waits for the debounce (a task: {background})");
+            app.finish_autosave();
+            let runtime = &mut app.runtime;
+            let host = if background {
+                &mut runtime.background_tasks.tasks[0].host
+            } else {
+                &mut runtime.pending_capture.as_mut().unwrap().host
+            };
+            let jar = host.jar_socket().expect("premise: it runs in a jar");
+            let saved = crate::state::sessions::load_manifests();
+            let named: Vec<_> = (saved.iter().flat_map(|m| &m.tasks))
+                .map(|task| task.jar_socket.as_path())
+                .collect();
+            assert_eq!(named, [jar], "(a task: {background})");
+            host.shutdown(Duration::from_millis(500));
+        });
+    }
+}
