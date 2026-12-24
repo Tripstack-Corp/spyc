@@ -445,11 +445,10 @@ pub fn materialize_telling(
         Locator::TarData { offset } => {
             from.read(|file| read_tar_member(file, offset, entry.size))?
         }
-        // Already on disk (a streamed mount, or the user's own file) — if it
-        // isn't there, it was removed behind our back.
-        Locator::Staged | Locator::Implied => {
-            bail!("{}: staged bytes are missing", entry.inner)
-        }
+        // The mount's read extracted it, and its copy went since, as a
+        // discarded change's does.
+        Locator::Staged => read_streamed_member(from, entry, u64::MAX)?,
+        Locator::Implied => bail!("{}: staged bytes are missing", entry.inner),
     };
     if entry.kind == ArchiveEntryKind::Symlink {
         let target = entry
@@ -510,11 +509,8 @@ pub fn member_bytes_within(from: &mut Origin, entry: &IndexEntry, cap: u64) -> R
         Locator::TarData { offset } => {
             from.read(|file| read_tar_member(file, offset, entry.size.min(probe)))
         }
-        // Only a streamed mount produces these, and its bytes are already on
-        // disk — there is nothing in the container to re-read them from.
-        Locator::Staged | Locator::Implied => {
-            bail!("{}: staged bytes are missing", entry.inner)
-        }
+        Locator::Staged => read_streamed_member(from, entry, probe),
+        Locator::Implied => bail!("{}: staged bytes are missing", entry.inner),
     }?;
     if bytes.len() as u64 > cap {
         bail!(
@@ -559,6 +555,30 @@ fn read_tar_member(mut file: &File, offset: u64, size: u64) -> Result<Vec<u8>> {
     // EOF, and one claiming less can't over-read.
     file.take(size).read_to_end(&mut bytes)?;
     Ok(bytes)
+}
+
+/// At most `limit` bytes of the member `entry` of a compressed tar, which has to
+/// be read from its start. All of it is read: of several members with one name
+/// the last is the one the index has.
+fn read_streamed_member(from: &mut Origin, entry: &IndexEntry, limit: u64) -> Result<Vec<u8>> {
+    let format = from.format();
+    let found = from.read(|mut file| {
+        file.seek(SeekFrom::Start(0))?;
+        let mut tar = tar::Archive::new(decompressed(BufReader::new(file), format)?);
+        let mut found = None;
+        for member in tar.entries()? {
+            let member = member?;
+            let (name, draft) = tar_draft(&member, Locator::Staged, &mut IndexFacts::default());
+            if draft.is_none() || normalize(&name).map_or(true, |name| name.inner != entry.inner) {
+                continue;
+            }
+            let mut bytes = Vec::new();
+            member.take(limit).read_to_end(&mut bytes)?;
+            found = Some(bytes);
+        }
+        Ok(found)
+    })?;
+    found.with_context(|| format!("{}: not in the archive", entry.inner))
 }
 
 /// Read one tar header into a [`Draft`]. `None` for members whose shape spyc
