@@ -156,3 +156,25 @@ fn a_terminal_closed_just_after_a_tab_leaves_that_tabs_program_to_end() {
     );
     ended_without_a_crash(&world, &mut a);
 }
+
+/// #2355: the terminal closes in spyc's first moments, before it reads a key:
+/// nothing it does then reads the end of file again and again.
+#[test]
+fn a_terminal_closed_before_spyc_reads_a_key_ends_it() {
+    let _turn = Turn::take();
+    let (world, fifo) = World::pausing_spyc_at("app.new");
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let home = world.home("ha", 0);
+    let mut a = Spyc::start_closable(&world, spyc, (&home, &world.project("alpha")));
+    let gate = hold(&fifo, "spyc stands before it builds its app");
+    let pid = a.spyc_pid();
+    a.close_terminal();
+    drop(gate);
+    eventually(
+        "spyc ends, its terminal closed as it started",
+        || !alive(pid),
+        || format!("spyc {pid} still runs, CPU time {}", cpu_time(pid)),
+    );
+    ended_without_a_crash(&world, &mut a);
+}
