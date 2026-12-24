@@ -402,4 +402,53 @@ mod config_key_tests {
              on a stale status answer and markers never come back"
         );
     }
+
+    /// #2558: a line added to or taken from an exclude file, or the file's own
+    /// removal, shows in the markers at the next poll, though no file in the
+    /// worktree changed. In a linked worktree the file is the shared one.
+    #[test]
+    fn a_change_to_the_exclude_file_reaches_the_markers() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let base = std::fs::canonicalize(tmp.path()).expect("canonical");
+        let (repo, linked) = (base.join("r"), base.join("linked"));
+        std::fs::create_dir(&repo).expect("mkdir");
+        run_git(&repo, &["init", "-q", "--initial-branch=main"]);
+        std::fs::write(repo.join("a.txt"), "one\n").expect("write");
+        run_git(&repo, &["add", "."]);
+        run_git(&repo, &["commit", "-q", "-m", "c1"]);
+        let linked_arg = linked.to_str().expect("utf-8");
+        run_git(&repo, &["worktree", "add", "-q", "-b", "side", linked_arg]);
+
+        let own = base.join("own-excludes");
+        let named = own.to_str().expect("utf-8").to_owned();
+        for (tree, file) in [
+            (&repo, repo.join(".git/info/exclude")),
+            (&linked, repo.join(".git/info/exclude")),
+            (&repo, own),
+        ] {
+            if file.ends_with("own-excludes") {
+                run_git(&repo, &["config", "core.excludesFile", &named]);
+            }
+            std::fs::write(tree.join("scratch.txt"), "x\n").expect("write");
+            let mut app = App::test_app(tree.clone());
+            app.state.update_repo_root(Side::Left, tree);
+            let marked = |app: &mut App| {
+                // Past the file times' granularity.
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                app.state.refresh_git_state();
+                app.state.cur().git.files.contains_key("scratch.txt")
+            };
+            assert!(marked(&mut app), "premise: {} is new", tree.display());
+            std::fs::write(&file, "scratch.txt\n").expect("write");
+            assert!(!marked(&mut app), "excluded in {}", file.display());
+            std::fs::write(&file, "# nothing\n").expect("write");
+            assert!(marked(&mut app), "let go in {}", file.display());
+            std::fs::write(&file, "scratch.txt\n").expect("write");
+            assert!(!marked(&mut app), "excluded again in {}", file.display());
+            std::fs::remove_file(&file).expect("remove");
+            if !file.ends_with("own-excludes") {
+                assert!(marked(&mut app), "{} removed", file.display());
+            }
+        }
+    }
 }
