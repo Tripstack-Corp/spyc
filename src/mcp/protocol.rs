@@ -68,6 +68,12 @@ where
         .map_err(|_| "timed out".to_string())
 }
 
+/// Why a call that would change something isn't run where only the context
+/// file answers, and what gives the agent its spyc back.
+const NO_SPYC_HERE: &str = "not run: no spyc has this agent's tab, so spyc's tools only read for now. \
+     Its spyc has ended, or hasn't taken the tab back yet. Ask the user to take it back, with \
+     `spyc -r` or from the list of tabs a newly started spyc shows, then try again";
+
 /// The `initialize` `_meta` key the `spyc --mcp` proxy puts its
 /// `$SPYC_PANE_ID` under.
 pub(super) const PANE_ID_META: &str = "spyc/paneId";
@@ -738,7 +744,7 @@ fn handle_tools_call(
         | "release_scope"
         | "wait_for_scope_clear" => {
             let Some(tx) = cmd_tx else {
-                return send_tool_error(w, id, "writable actions not available in stdio mode");
+                return send_tool_error(w, id, NO_SPYC_HERE);
             };
             let command = match name {
                 "report_status" => match report_status_command(args, caller, tx) {

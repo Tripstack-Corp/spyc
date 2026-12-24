@@ -1,7 +1,9 @@
 //! #2066: an agent whose spyc has ended starts a new MCP proxy while another
 //! spyc runs in a folder above, each folder a repo of its own. No call of its
 //! that changes something runs in the other project, before `spyc -r` or
-//! after, and once the tab is back the same proxy reaches its own spyc.
+//! after, and once the tab is back the same proxy reaches its own spyc. Nor
+//! does one of an agent whose spyc runs in another spyc's pane, whose
+//! environment may name that pane's jar, or that pane, beside its own.
 
 use rustix::process::Signal;
 
@@ -123,6 +125,10 @@ fn the_agents_calls_stay_in_its_own_project(end: Signal, given: Env) {
         "with no spyc on its tab, the agent's call ran: {reply}"
     );
     assert!(!made, "{reply}");
+    let said = reply["result"]["content"][0]["text"].as_str();
+    for told in ["no spyc has this agent's tab", "`spyc -r`", "try again"] {
+        assert!(said.is_some_and(|s| s.contains(told)), "{told:?}: {reply}");
+    }
     let read = asked(&mut agents, 3);
     let pid = context_of(&read).and_then(|c| c["pid"].as_i64());
     assert_ne!(
@@ -197,6 +203,8 @@ fn a_new_proxy_of_a_moved_tab_never_acts_through_the_spyc_it_left() {
     let moved = detach_tab(&first, &dirs, &socket, &mut left);
     let mut after = proxy(&dirs, &env);
     assert_eq!(after.answering_spyc(2), Ok(moved));
+    let mut unnamed = proxy(&dirs, &with(&env, "SPYC_PANE_ID", None));
+    assert_eq!(unnamed.answering_spyc(2), Ok(moved), "told no pane");
     kill(i32::try_from(moved).unwrap());
     first.eventually("the moved tab's jar has no owner", || {
         described(&socket, "owner_pid").is_none_or(|p| p.is_empty())
@@ -205,4 +213,181 @@ fn a_new_proxy_of_a_moved_tab_never_acts_through_the_spyc_it_left() {
     let (made, reply) = create(&mut again, 2, "after");
     assert!(!made, "{reply}");
     assert_eq!(branches(&dirs.project), ["main"]);
+}
+
+/// A spyc run from a shell in another spyc's jarred tab, in a repo of its
+/// own, with two tabs: an agent's, and one of a script spyc knows for neither
+/// an agent nor a shell.
+struct InAPane {
+    outer: Spyc,
+    _left: Leftovers,
+    dirs: Dirs,
+    outer_dir: PathBuf,
+    /// The jar of the outer spyc's tab.
+    outer_jar: PathBuf,
+    /// The `SPYC_*` variables the inner spyc's two tabs see.
+    agent: Vec<(String, String)>,
+    script: Vec<(String, String)>,
+}
+
+/// The variable `name` in `env`.
+fn given(env: &[(String, String)], name: &str) -> Option<PathBuf> {
+    let found = env.iter().find(|(k, _)| k == name);
+    found.map(|(_, v)| PathBuf::from(v))
+}
+
+fn spyc_in_a_pane(jars: bool) -> InAPane {
+    use std::os::unix::fs::PermissionsExt;
+    let mut dirs = dirs();
+    let at = |name: &str| dirs.root.path().join(name);
+    let (home, inner_dir) = (at("h2"), at("p2"));
+    std::fs::create_dir(&home).unwrap();
+    std::fs::create_dir(&inner_dir).unwrap();
+    repo_at(&dirs.project);
+    repo_at(&inner_dir);
+    let notes = |name: &str| {
+        let file = at(name).display().to_string();
+        format!("env > {file}.part; mv {file}.part {file}; exec cat")
+    };
+    let script = at("script");
+    fork_lock::write_file(&script, format!("#!/bin/sh\n{}\n", notes("script.env"))).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(
+        home.join(".spycrc.toml"),
+        format!(
+            "[pane]\njars = {jars}\n\n[[pane.tab]]\ncommand = \"{}\"\n\n\
+             [[pane.tab]]\ncommand = \"sh -c '{}'\"\nagent = \"claude\"\n",
+            script.display(),
+            notes("agent.env")
+        ),
+    )
+    .unwrap();
+    let start = at("inner.sh");
+    std::fs::write(
+        &start,
+        format!(
+            "cd {}\nHOME={} {}\nexec cat\n",
+            inner_dir.display(),
+            home.display(),
+            env!("CARGO_BIN_EXE_spyc")
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        dirs.home.join(".spycrc.toml"),
+        format!("[pane]\njars = true\ntabs = [\"sh {}\"]\n", start.display()),
+    )
+    .unwrap();
+    let mut left = Leftovers(Vec::new());
+    let outer = Spyc::start(&dirs, &[]);
+    left.0.push(outer.pid());
+    let seen = |name: &str| {
+        let file = at(name);
+        outer.eventually("the inner spyc's tab runs", || file.exists());
+        let text = std::fs::read_to_string(&file).unwrap();
+        let vars = text.lines().filter_map(|l| l.split_once('='));
+        vars.filter(|(k, _)| k.starts_with("SPYC_"))
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect::<Vec<_>>()
+    };
+    let (agent, script) = (seen("agent.env"), seen("script.env"));
+    let outer_socket = dirs.state.join(format!("spyc/mcp-{}.sock", outer.pid()));
+    let own = given(&agent, "SPYC_MCP_SOCK").expect("the inner agent is told its spyc");
+    assert_ne!(own, outer_socket, "premise: that spyc is the inner one");
+    let owner = outer.pid().to_string();
+    let mut outer_jar = None;
+    outer.eventually("the outer spyc owns its tab's jar", || {
+        let jars = sockets_under(&dirs.runtime);
+        outer_jar = (jars.into_iter()).find(|s| described(s, "owner_pid").as_ref() == Some(&owner));
+        outer_jar.is_some()
+    });
+    let outer_dir = std::mem::replace(&mut dirs.project, inner_dir);
+    InAPane {
+        outer,
+        _left: left,
+        dirs,
+        outer_dir,
+        outer_jar: outer_jar.expect("the wait saw it"),
+        agent,
+        script,
+    }
+}
+
+impl InAPane {
+    /// A new proxy given `env` makes its worktree in the inner spyc's repo.
+    fn acts_in_its_own_project(&self, env: &[(String, String)]) {
+        let mut agents = proxy(&self.dirs, env);
+        let (made, reply) = create(&mut agents, 2, "own");
+        assert_eq!(
+            (branches(&self.outer_dir), branches(&self.dirs.project)),
+            (
+                vec!["main".to_string()],
+                vec!["main".to_string(), "own".to_string()]
+            ),
+            "the outer repo's branches, then the agent's own; {env:?}: {reply}"
+        );
+        assert!(made, "{reply}");
+    }
+}
+
+#[test]
+fn an_agent_of_a_spyc_in_a_pane_with_no_jars_acts_in_its_own_project() {
+    let nested = spyc_in_a_pane(false);
+    assert_eq!(given(&nested.agent, "SPYC_JAR_SOCKET"), None);
+    nested.acts_in_its_own_project(&nested.agent);
+}
+
+/// A tab an earlier spyc started, which passed the outer pane's jar on.
+#[test]
+fn an_agent_told_the_outer_panes_jar_acts_in_its_own_project() {
+    let nested = spyc_in_a_pane(false);
+    let env = with(&nested.agent, "SPYC_JAR_SOCKET", Some(&nested.outer_jar));
+    nested.acts_in_its_own_project(&env);
+}
+
+/// The same tab, its spyc gone and its agent alive still: the outer spyc,
+/// which owns the jar the agent is told of, never had its pane.
+#[test]
+fn an_agent_told_the_outer_panes_jar_whose_spyc_ended_acts_nowhere() {
+    let nested = spyc_in_a_pane(false);
+    let env = with(&nested.agent, "SPYC_JAR_SOCKET", Some(&nested.outer_jar));
+    let sock = given(&env, "SPYC_MCP_SOCK").unwrap();
+    let pid = sock
+        .file_stem()
+        .and_then(|s| s.to_str()?.strip_prefix("mcp-"));
+    let inner: i32 = pid.unwrap().parse().unwrap();
+    kill(inner);
+    let ended = || !alive(inner);
+    nested.outer.eventually("the inner spyc ends", ended);
+    let mut agents = proxy(&nested.dirs, &env);
+    let (made, reply) = create(&mut agents, 2, "own");
+    assert_eq!(branches(&nested.outer_dir), ["main"], "{reply}");
+    assert!(!made, "{reply}");
+}
+
+/// A jarred tab spyc gives no pane's id names the outer pane still, and that
+/// pane's spyc; its own jar says whose tab it is.
+#[test]
+fn a_script_in_a_jar_of_a_spyc_in_a_pane_acts_in_its_own_project() {
+    let nested = spyc_in_a_pane(true);
+    let jar = given(&nested.script, "SPYC_JAR_SOCKET").expect("a jarred tab");
+    assert_ne!(jar, nested.outer_jar, "premise: a jar of its own");
+    nested.acts_in_its_own_project(&nested.script);
+}
+
+/// Without a jar, such a tab is told of no pane, as in a spyc that runs in
+/// none, but of the jar it is in at last, by which `spyc attach` refuses.
+#[test]
+fn a_script_of_a_spyc_in_a_pane_with_no_jars_is_not_taken_for_the_outer_pane() {
+    let nested = spyc_in_a_pane(false);
+    let mut agents = proxy(&nested.dirs, &nested.script);
+    let (made, reply) = create(&mut agents, 2, "own");
+    assert_eq!(branches(&nested.outer_dir), ["main"], "{reply}");
+    assert!(!made, "{reply}");
+    let env = &nested.script;
+    for name in ["SPYC_MCP_SOCK", "SPYC_PANE_ID"] {
+        assert_eq!(given(env, name), None, "{name}");
+    }
+    let jar = given(env, "SPYC_JAR_SOCKET");
+    assert_eq!(jar.as_ref(), Some(&nested.outer_jar));
 }

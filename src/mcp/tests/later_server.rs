@@ -862,3 +862,52 @@ fn a_backlog_doesnt_lengthen_a_cancelled_requests_hold() {
         "the agent read {before} of the spyc's {BURST} messages before the error for two 0.3 s waits: the backlog lengthened the cancelled request's hold"
     );
 }
+
+/// A proxy that starts with no spyc on its pane and finds one at a later
+/// request (#2066) has told it all the agent said that binds the session, and
+/// passes on each notice from then: an agent's cancel reaches the spyc.
+#[test]
+fn a_spyc_found_late_hears_the_session_opened_and_each_notice_after() {
+    use crate::mcp::proxy::{Alone, Start, proxy_from};
+    let (proxy_side, server_side) = UnixStream::pair().unwrap();
+    let later = later_spyc(server_side);
+    let looks = std::cell::RefCell::new(vec![Some(proxy_side), None]);
+    let look = || looks.borrow_mut().pop().flatten();
+    let dir = tempfile::tempdir().unwrap();
+    let alone = Alone {
+        look: &look,
+        context: &dir.path().join("context.json"),
+    };
+    let stdin = [
+        json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}}),
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+        json!({"jsonrpc": "2.0", "method": "notifications/cancelled",
+            "params": {"requestId": 7}}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "ping"}),
+    ]
+    .map(|m| m.to_string() + "\n")
+    .concat();
+    let mut stdout = Vec::new();
+    let start = Start::Alone(alone);
+    let ids = (None, None, None);
+    proxy_from(
+        Cursor::new(stdin),
+        &mut stdout,
+        start,
+        ids,
+        PROXY_IO_TIMEOUT,
+    )
+    .unwrap();
+    let heard = later.join().expect("the stand-in ends");
+    assert_eq!(
+        heard.iter().map(|m| &m["method"]).collect::<Vec<_>>(),
+        [
+            "initialize",
+            "notifications/initialized",
+            "tools/list",
+            "notifications/cancelled",
+            "ping"
+        ]
+    );
+}
