@@ -96,14 +96,28 @@ fn described(id: &str, socket: &Path, fields: &[(String, String)], now: u64) -> 
     };
     let get = |key: &str| spyc_jar::clean::shown(field(key), spyc_jar::client::SHOWN_AT_MOST);
     let path = |key: &str| spyc_jar::clean::shown_path(field(key), spyc_jar::client::SHOWN_AT_MOST);
-    let what = match get("label").as_str() {
-        "" => get("program"),
-        label => format!(
+    // As the leftover offer names it (`app::orphan_jars`), a name's width: by
+    // what it was told, else by where its program ran, else by its id alone.
+    // Never by its program, which for a tab is spyc's launch wrapper.
+    let name = |key: &str| spyc_jar::clean::shown_name(field(key));
+    let what = match (name("label"), name("command"), field("cwd")) {
+        (label, _, _) if !label.is_empty() => format!(
             "{label} ({}, {} in {})",
             get("is"),
             get("agent"),
-            get("project")
+            name("project")
         ),
+        (_, command, _) if !command.is_empty() => command,
+        (_, _, "") => id.to_owned(),
+        (_, _, cwd) => {
+            let gone = if Path::new(cwd).is_dir() {
+                ""
+            } else {
+                " (gone)"
+            };
+            let cwd = spyc_jar::clean::shown_path(cwd, spyc_jar::clean::NAME_AT_MOST);
+            format!("{cwd}{gone}")
+        }
     };
     let up = get("created").parse::<u64>().map_or_else(
         |_| String::new(),
