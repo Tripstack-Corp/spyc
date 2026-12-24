@@ -824,6 +824,27 @@ fn a_client_back_while_its_jar_is_parked_attaches_once_the_park_ends() {
     assert!(term.running(), "the client ended: {}", term.shown());
 }
 
+/// Keys typed once the jar has the client as its owner, and before the client
+/// can send them, reach the program: the first `exit` typed at a session taken
+/// over in its subshell was lost there.
+#[test]
+fn keys_typed_as_the_client_takes_its_connection_into_use_reach_the_program() {
+    let jar = Jar::start();
+    let pauses = Pauses::new(&["attach-linking"]);
+    let mut term = Attached::owning(&jar, &pauses.env("attach-linking"));
+    let linking = pauses.reached("attach-linking");
+    term.type_keys(b"first\r");
+    // Time for a client that reads them now to do so.
+    std::thread::sleep(Duration::from_millis(500));
+    drop(linking);
+    term.type_until_shown("later");
+    assert!(
+        term.shown().contains("got=first"),
+        "keys typed as the client attached never reached the program: {}",
+        term.shown()
+    );
+}
+
 /// Keys the client read while it was dropped, still to go out as it attaches
 /// again, were typed blind too, and never reach the new connection. A debug
 /// client holds the terminal's keys until the file `SPYC_ATTACH_HOLD_INPUT` names

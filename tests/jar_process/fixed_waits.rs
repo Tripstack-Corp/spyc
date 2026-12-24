@@ -519,6 +519,14 @@ const KEPT: &[Kept] = &[
         "a terminal that reads nothing for longer than the attach client's ping: the clock is the case",
     ),
     kept(
+        "tests/jar_attach.rs",
+        "keys_typed_as_the_client_takes_its_connection_into_use_reach_the_program",
+        Shape::SleepThenAssert,
+        "std::thread::sleep(Duration::from_millis(500));",
+        1,
+        ABSENCE,
+    ),
+    kept(
         "src/pane/jar/tests.rs",
         "a_jar_that_wont_run_fails_the_tab_and_runs_nothing",
         Shape::SleepThenAssert,
