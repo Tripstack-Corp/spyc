@@ -255,6 +255,10 @@ impl Harpoon {
             return Ok(());
         };
         let text = toml::to_string(self).unwrap_or_default();
+        #[cfg(test)]
+        if let Some(look) = tests::SAVING.take() {
+            look();
+        }
         crate::state::private::write(&path, text.as_bytes())
     }
 }
@@ -344,7 +348,16 @@ fn sanitize(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
     use tempfile::tempdir;
+
+    type Look = RefCell<Option<Box<dyn FnOnce()>>>;
+
+    thread_local! {
+        /// Run once, on this thread, as a list is about to be written.
+        pub(super) static SAVING: Look = const { RefCell::new(None) };
+    }
 
     /// Returns a tempdir that callers pass to `with_state_root` to
     /// isolate persistence to a per-test directory. The tempdir's
@@ -524,6 +537,63 @@ mod tests {
             assert!(matches!(asked(e), Ok(None)), "{e:?}: {:?}", asked(e));
         }
         assert!(asked(Errno::IO).is_err(), "a real failure is still one");
+    }
+
+    /// The lock is held until the changed list is written, or a second spyc
+    /// reads the old one in between and writes over the change.
+    #[test]
+    fn the_lock_is_held_as_the_change_is_saved() {
+        use rustix::fs::{FlockOperation, flock};
+        let root = fresh_root();
+        crate::state::with_state_root(root.path(), || {
+            let mut h = Harpoon::load(Path::new("/tmp/myproj"));
+            let lock = root.path().join("harpoon/changing.lock");
+            let free = Rc::new(Cell::new(None));
+            let seen = Rc::clone(&free);
+            SAVING.set(Some(Box::new(move || {
+                let file = std::fs::File::open(lock).expect("the lists' lock");
+                seen.set(Some(
+                    flock(&file, FlockOperation::NonBlockingLockExclusive).is_ok(),
+                ));
+            })));
+            h.change(|h| h.append(PathBuf::from("/a"))).unwrap();
+            assert_eq!(free.get(), Some(false), "whether another could lock it");
+        });
+    }
+
+    /// A lock that can't be made at all is a save that failed: this copy keeps
+    /// the change, and the next one saves it.
+    #[test]
+    fn a_change_whose_lock_could_not_be_made_is_saved_with_the_next() {
+        let root = fresh_root();
+        crate::state::with_state_root(root.path(), || {
+            let project = Path::new("/tmp/myproj");
+            let mut h = Harpoon::load(project);
+            let lock = root.path().join("harpoon/changing.lock");
+            std::fs::create_dir_all(&lock).unwrap();
+            h.change(|h| h.append(PathBuf::from("/a"))).unwrap_err();
+            assert!(h.contains(Path::new("/a")), "kept in this copy");
+            std::fs::remove_dir(&lock).unwrap();
+            h.change(|h| h.append(PathBuf::from("/b"))).unwrap();
+            assert_eq!(
+                Harpoon::load(project).slots,
+                ["/a", "/b"].map(PathBuf::from)
+            );
+        });
+    }
+
+    /// A list read again brings its `=h` set with it.
+    #[test]
+    fn a_refreshed_lists_ancestors_are_the_saved_lists() {
+        let root = fresh_root();
+        crate::state::with_state_root(root.path(), || {
+            let project = Path::new("/tmp/myproj");
+            let (mut here, mut there) = (Harpoon::load(project), Harpoon::load(project));
+            there.change(|h| h.append(PathBuf::from("/a/b/c"))).unwrap();
+            here.refresh();
+            assert_eq!(here.slots, [PathBuf::from("/a/b/c")], "premise");
+            assert_eq!(here.ancestor_set(), there.ancestor_set());
+        });
     }
 
     /// The menu's reorder says which goes ahead, so one a second spyc already
