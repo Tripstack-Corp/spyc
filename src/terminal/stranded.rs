@@ -76,4 +76,33 @@ mod tests {
             assert_eq!(format!("{:?}", tcgetattr(&tty).unwrap()), before);
         }
     }
+
+    /// Nothing is set in a terminal in line mode, which another program has.
+    /// Linux: its readers are woken by each setting, which epoll tells.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_terminal_in_line_mode_is_left_alone() {
+        use rustix::event::{Timespec, epoll};
+        let (master, tty) = pty();
+        let ep = epoll::create(epoll::CreateFlags::CLOEXEC).unwrap();
+        let edges = epoll::EventFlags::IN | epoll::EventFlags::ET;
+        epoll::add(&ep, &tty, epoll::EventData::new_u64(0), edges).unwrap();
+        let woken = |tv_sec: i64| {
+            let mut told = Vec::with_capacity(1);
+            let wait = Timespec { tv_sec, tv_nsec: 0 };
+            epoll::wait(&ep, rustix::buffer::spare_capacity(&mut told), Some(&wait)).unwrap();
+            !told.is_empty()
+        };
+        rustix::io::write(&master, b"line\n").unwrap();
+        assert!(woken(60), "premise: the line came");
+        wake_readers(&tty);
+        assert!(!woken(0), "set, though in line mode");
+
+        let mut raw = tcgetattr(&tty).unwrap();
+        raw.make_raw();
+        tcsetattr(&tty, OptionalActions::Now, &raw).unwrap();
+        assert!(woken(0), "premise: a setting is told");
+        wake_readers(&tty);
+        assert!(woken(0), "a raw terminal's readers aren't woken");
+    }
 }
