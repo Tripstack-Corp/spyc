@@ -176,7 +176,8 @@ fn a_woken_turn_that_fails_at_once_needs_the_user_rather_than_waiting_on() {
             ),
         ] {
             hook(&mut app, status, &event);
-            assert_eq!(settle(&mut app, Instant::now()), shows, "{event}");
+            let at = reported(&app).unwrap().at;
+            assert_eq!(settle(&mut app, at), shows, "{event}");
         }
         assert!(
             reported(&app)

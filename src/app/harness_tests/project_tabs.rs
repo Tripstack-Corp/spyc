@@ -433,7 +433,7 @@ fn a_quiet_turn_past_its_reports_expiry_keeps_its_dot_and_chip_until_it_ends() {
             });
         };
         says(app, "working", AgentActivity::Working);
-        let prompted = Instant::now();
+        let prompted = first_tab(app, x, |tab| tab.info.spawn_at);
         let shows = |app: &mut App, secs| {
             let now = prompted + Duration::from_secs(secs);
             app.settle_agent_activity(now, &mut RunCtx::for_test());

@@ -7,20 +7,16 @@ use crate::pane::engine::{ProgramEvent, ProgramState, ProgramStatus};
 
 /// The active tab's program says `state` about itself, and the dot settles.
 fn says(app: &mut App, state: ProgramState) {
-    app.runtime
-        .project_mut()
-        .pane_tabs
-        .as_mut()
-        .unwrap()
-        .active_info_mut()
-        .program
-        .apply(&ProgramEvent::Status(ProgramStatus {
-            id: String::new(),
-            state,
-            blocked_on: None,
-            app: "claude-code".into(),
-        }));
-    app.settle_agent_activity(std::time::Instant::now(), &mut RunCtx::for_test());
+    let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+    let info = tabs.active_info_mut();
+    info.program.apply(&ProgramEvent::Status(ProgramStatus {
+        id: String::new(),
+        state,
+        blocked_on: None,
+        app: "claude-code".into(),
+    }));
+    let now = info.spawn_at;
+    app.settle_agent_activity(now, &mut RunCtx::for_test());
 }
 
 /// The verdict comes first, then the tab's evidence, with each hook fact on a
