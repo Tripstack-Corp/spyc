@@ -371,6 +371,33 @@ mod tests {
         assert_eq!(ended, vec!["make (in alpha)".to_owned()]);
     }
 
+    /// #2380: a background task whose jar has gone since it was asked is named
+    /// as ended, by its title, or by its command where it has none.
+    #[test]
+    fn a_task_whose_jar_has_gone_since_it_was_asked_is_named_ended() {
+        let dir = tempfile::tempdir().expect("a directory for the jars");
+        let [titled, bare, live] =
+            ["titled", "bare", "live"].map(|n| dir.path().join(format!("{n}.sock")));
+        let _listening = std::os::unix::net::UnixListener::bind(&live).expect("bind a jar");
+        let task = |title: &str, command: &str, socket: &Path| crate::state::sessions::SavedTask {
+            title: title.into(),
+            cmd_display: command.into(),
+            jar_socket: socket.to_path_buf(),
+        };
+        let mut manifest = Manifest::one_project(1, 0, "SAGE", "/work/alpha", Vec::new());
+        manifest.tasks = vec![
+            task("! make", "make", &titled),
+            task("", "cargo test", &bare),
+            task("! top", "top", &live),
+        ];
+        let judged = Judged {
+            answered: [titled, bare, live].into_iter().collect(),
+            ..Judged::default()
+        };
+        let (_, ended) = ended_since_asked(&manifest, &judged, &HashSet::new());
+        assert_eq!(ended, ["! make (task)", "cargo test (task)"]);
+    }
+
     /// #2380: a verdict that asked no jar leaves every one unanswered, those
     /// already gone too (`Judged::not_there`). Neither is kept once gone, and
     /// only the one that was still there is named as ended.

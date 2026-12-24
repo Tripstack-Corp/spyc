@@ -498,6 +498,31 @@ fn a_pick_asks_again_of_a_task_a_running_spyc_names() {
     });
 }
 
+/// #2226: the picker's answer that another spyc was letting a jar go is from
+/// before the pick, and the jar may be free by then: a pick asks again
+/// rather than leave the tab detached for a spyc that has let it go.
+#[test]
+fn a_pick_asks_again_of_a_jar_that_was_on_its_way_to_another_spyc() {
+    in_a_home(|dir| {
+        let jar = silent_jar(dir, "theirs");
+        let tab = elsewhere::tab("cat", crate_root(), "let-go-pane", &jar);
+        elsewhere::save_here(1, "LET_GO", crate_root(), vec![tab]);
+        let judged = crate::state::sessions::Judged {
+            on_its_way: std::iter::once(jar).collect(),
+            ..Default::default()
+        };
+        let mut app = App::test_app(dir.to_path_buf());
+        app.open_session_picker("sessions", vec![record(1)], vec![Some(judged)]);
+        let _ = app.pick_session(0);
+        assert_eq!(
+            (restored(&app), app.state.session_pick.is_some()),
+            (false, true),
+            "restored on the picker's answer, and asking again"
+        );
+        settle_pick(&mut app);
+    });
+}
+
 /// #2339: the spyc that takes that session on holds the closed project's jar
 /// too: no look offers it, to be ended there.
 #[test]
@@ -535,5 +560,66 @@ fn reopening_a_closed_project_takes_its_kept_jar_back() {
         let tabs = super::super::jar_start::tabs(&mut app).tabs();
         let taken: Vec<_> = tabs.iter().filter_map(|t| t.pane.jar_socket()).collect();
         assert_eq!(taken, [jars[1].as_path()]);
+    });
+}
+
+/// #2380: the jar of a tab was a running spyc's as the pick asked, and that
+/// spyc and its jar have gone by the time the restore has claimed the
+/// session. What the pick found there still counts, so the restore names the
+/// tab's program as ended.
+#[test]
+fn a_jar_found_as_the_pick_asked_and_gone_by_its_claim_is_named_ended() {
+    in_a_home(|dir| {
+        let jar = dir.join("theirs.sock");
+        let theirs = elsewhere::tab("cat", crate_root(), "their-pane", &jar);
+        let tabs = vec![elsewhere::plain_tab("cat", crate_root()), theirs];
+        elsewhere::save_here(1, "LEFT_FOR_LATER", crate_root(), tabs);
+        let judged = crate::state::sessions::Judged {
+            held: std::iter::once(jar).collect(),
+            ..Default::default()
+        };
+        let mut app = App::test_app(dir.to_path_buf());
+        app.state.session_id = Some(COPY);
+        let _ = app.restore_session_judged(&record(1), &judged, &std::collections::HashSet::new());
+        assert!(restored(&app), "premise: the session was restored");
+        let flash = app.flash_text().unwrap_or_default();
+        assert!(
+            flash.contains("ended, not by this spyc"),
+            "the restore names no program as ended: {flash}"
+        );
+    });
+}
+
+/// #2380: a worker that stops before it has asked a session's jars found
+/// nothing out about them. Its row says so, and a pick of it takes back or
+/// starts nothing of theirs: each is kept for a later restore.
+#[test]
+fn a_session_whose_asking_stopped_keeps_its_jars_for_a_later_restore() {
+    in_a_home(|dir| {
+        let jar = silent_jar(dir, "unasked");
+        let unasked = elsewhere::tab("cat", crate_root(), "unasked-pane", &jar);
+        let tabs = vec![elsewhere::plain_tab("cat", crate_root()), unasked];
+        elsewhere::save_here(1, "LEFT_FOR_LATER", crate_root(), tabs);
+        let mut app = App::test_app(dir.to_path_buf());
+        app.state.session_id = Some(COPY);
+        app.runtime.sessions_judged.workers_stop = true;
+        let judged = app.judge_sessions(&[record(1)]);
+        assert_eq!(judged, [None], "premise: a worker asks its jars");
+        app.open_session_picker("sessions", vec![record(1)], judged);
+        super::super::jar_start::eventually("the stopped worker's answer to land", || {
+            app.wait_for_judged_sessions(std::time::Duration::from_millis(50));
+            app.apply_sessions_judged().0
+        });
+        let row = crate::app::session_picker::row_status(app.state.session_verdicts[0].as_ref());
+        assert_eq!(row, "no answer", "the picker's row");
+        let _ = app.pick_session(0);
+        settle_pick(&mut app);
+        assert!(restored(&app), "premise: the session was restored");
+        let flash = app.flash_text().unwrap_or_default();
+        assert!(
+            flash.contains("1 jar(s) didn't answer"),
+            "the restore left no jar alone: {flash}"
+        );
+        assert!(record(1).jar_sockets().any(|s| s == jar), "its record");
     });
 }

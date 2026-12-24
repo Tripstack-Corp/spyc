@@ -144,7 +144,9 @@ fn clean_line_of_view(line: &mut Value) {
 #[cfg(any(test, debug_assertions))]
 pub(super) fn uncleaned(answer: &Value) -> Option<String> {
     fn raw(text: &str) -> Option<String> {
-        let clean = text.split(['\t', '\n']).all(|part| seen_joined(part) == part);
+        let clean = text
+            .split(['\t', '\n'])
+            .all(|part| seen_joined(part) == part);
         (!clean).then(|| text.to_owned())
     }
     fn look(data: &Value, texts: bool) -> Option<String> {
