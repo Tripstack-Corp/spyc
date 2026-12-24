@@ -559,6 +559,39 @@ mod tests {
         }
     }
 
+    /// #2535 with #2349: keys that went together in a write the jar never took
+    /// all come back, in order, not the first alone.
+    #[test]
+    fn keys_joined_in_a_write_that_never_went_all_come_back() {
+        struct Gone(mpsc::Sender<()>, mpsc::Receiver<()>);
+        impl Write for Gone {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                let _ = self.0.send(());
+                // Closed once let go, so later writes don't wait.
+                let _ = self.1.recv_timeout(crate::patience::HANG_GUARD);
+                Err(io::ErrorKind::NotConnected.into())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let (entered, writes) = mpsc::channel();
+        let (go, wait) = mpsc::channel();
+        let mut input =
+            InputWriter::with_replies(Box::new(Gone(entered, wait)), Some(Box::new(io::sink())))
+                .unwrap();
+        spyc_jar::patience::install_hang_sampler();
+        input.enqueue(b"a").unwrap();
+        writes
+            .recv_timeout(crate::patience::HANG_GUARD)
+            .expect("hang guard, not a verdict: the first key was never written");
+        input.enqueue(b"b").unwrap();
+        input.enqueue(b"c").unwrap();
+        drop(go);
+        let back = input.take_unsent();
+        assert_eq!(back, [b"a".to_vec(), b"bc".to_vec()]);
+    }
+
     /// R15: a jarred pane's answers to its program's queries reach their own
     /// writer, its keystrokes the input's, each in order.
     #[test]
