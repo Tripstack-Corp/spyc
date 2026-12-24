@@ -296,7 +296,8 @@ fn why_git_lines(app: &App) -> Vec<String> {
                     .and_then(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok())
             ),
         ));
-        // As the last walk found them: they are read on the git worker alone.
+        // As the git worker's last walk found them: a look here could wait on
+        // a lost mount.
         for (file, time) in gc.excludes.files() {
             let time = epoch_secs(*time);
             out.push(format!("    excludes:   {} mtime={time}", file.display()));
