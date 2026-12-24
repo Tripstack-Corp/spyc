@@ -429,6 +429,27 @@ fn codex_in_a_script_of_a_spyc_in_a_pane_acts_in_its_own_project() {
     nested.acts_in_its_own_project(&env);
 }
 
+/// Once the outer spyc has left by `^d`, that codex's calls run nowhere: its
+/// entry passes no context file, by which a script's tab names its own spyc.
+#[test]
+fn codex_in_a_script_whose_outer_spyc_left_never_acts_in_the_outer_project() {
+    let mut nested = nested(Starts::Tabs { jars: true }, true);
+    let env = codex_entry::passed_by_codex(&nested.dirs, &nested.script);
+    nested.outer_leaves();
+    nested.acts_nowhere(&env, "later");
+}
+
+/// Codex run by a `!` capture, the same: in its own project while the outer
+/// spyc runs, and nowhere once it has left.
+#[test]
+fn codex_in_a_capture_of_a_spyc_in_a_pane_never_acts_in_the_outer_project() {
+    let mut nested = nested(Starts::Capture { jars: true }, true);
+    let env = codex_entry::passed_by_codex(&nested.dirs, &nested.script);
+    nested.acts_in_its_own_project(&env);
+    nested.outer_leaves();
+    nested.acts_nowhere(&env, "later");
+}
+
 /// A tab an earlier spyc started, which passed the outer pane's jar on.
 #[test]
 fn an_agent_told_the_outer_panes_jar_acts_in_its_own_project() {

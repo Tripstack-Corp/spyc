@@ -100,19 +100,20 @@ launching spyc runs in it, which is what decides (`pane_spyc::has_pane`).
 Once the outer spyc has left, by `^d` say, no launching spyc is there to
 decide by, and its session's spyc holds the pane. A script's tab still names
 the spyc that started it, by its context file, and its agent goes on in that
-spyc's project. A capture's names nothing of its own spyc but the jar, so its
-agent's calls that would change something are refused, as a script's are once
-its own spyc has ended or left too. So are those of an agent a 3.0.0 spyc
-without jars started in another's pane, when a spyc outside that pane has taken
-its tab back: to a proxy it looks as a capture does, and a call refused is
+spyc's project. A capture's names nothing of its own spyc but the jar, and
+codex's entry in a script's tab passes nothing else of it. The calls of an agent
+in either that would change something are refused, as a script's are once its own
+spyc has ended or left too. So are those of an agent a 3.0.0 spyc without jars
+started in another's pane, when a spyc outside that pane has taken its tab back: to a proxy it looks as a capture does, and a call refused is
 better than one run in the wrong repository.
 
 Three programs of a spyc run in another's pane still act in the outer spyc's
 project, their environment being the outer pane's as far as a proxy is told:
 a script's tab or a capture a 3.0.0 spyc started with no jar; an agent of a
 3.0.0 spyc without jars that was started through tmux, so that it doesn't run
-in the jar it passed on; and codex in a script's tab or a capture, whose entry
-passes its proxy the outer pane's id and spyc and not the jar.
+in the jar it passed on; and codex in a script's tab or a capture, started
+while its entry, a 3.0.0 spyc's, passed its proxy the outer pane's id and spyc
+and not the jar (#2611).
 
 ## MCP server
 
