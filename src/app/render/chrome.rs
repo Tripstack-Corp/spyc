@@ -29,8 +29,8 @@ fn archive_change(
         return mount.journal.is_dirty().then_some(GitChange::Modified);
     }
     let (mount, _) = mounts.member_of(path)?;
-    let entry = mount.entry_at(path)?;
-    Some(match mount.journal.state_of(&entry.inner)? {
+    let member = mount.member_at(path)?;
+    Some(match mount.journal.state_of(member.inner())? {
         MemberChange::Added => GitChange::Added,
         MemberChange::Replaced => GitChange::Modified,
         MemberChange::Renamed => GitChange::Renamed,
