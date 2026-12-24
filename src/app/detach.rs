@@ -430,6 +430,8 @@ impl App {
         let _step = crate::handover_fault::step();
         self.runtime.released = false;
         self.state.should_quit = false;
+        // An `:upgrade` in place the same quit was for: the next quit is one.
+        self.runtime.handover_state.handover = None;
         crate::mcp::leaving_for_upgrade(false);
         self.autosave_now();
         handover_fault::reached(Point::ReleaseKept);
@@ -869,7 +871,9 @@ impl App {
                 message: serde_json::json!({ "archives": self.unwritten_named() }).to_string(),
             },
             McpCommand::Upgrade => self.accept_upgrade(),
-            _ => unreachable!("answer_attach is given only what another spyc asks"),
+            _ => McpResponse::Error {
+                message: "no spyc asks another for this".into(),
+            },
         }
     }
 
