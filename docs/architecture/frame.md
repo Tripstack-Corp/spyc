@@ -182,9 +182,9 @@ chdir into a new repo and on HEAD change.
 `git::status::poll_key` is the *only* place the 1 Hz marker poll's
 freshness key is computed — `index`'s mtime plus the latest of
 `head_ref_mtime` (the HEAD file **and** the resolved branch ref, since a
-commit moves only the ref) and the shared `config` (which decides what
-`status` reports — `core.bare = true` makes a dirty tree read clean —
-while moving neither).
+commit moves only the ref), the shared `config` and the exclude files
+(`info/exclude` and the user's own), which decide what `status` reports —
+`core.bare = true` makes a dirty tree read clean — while moving neither.
 
 Both ends of the cache must use it: `refresh_git_state_for` compares the
 live key against `git_poll_cache`, and the status walk that fills the

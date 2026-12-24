@@ -43,6 +43,22 @@ pub fn shared_config_path(gitdir: &Path) -> Option<PathBuf> {
     Some(common.join("config"))
 }
 
+/// Path of the user's own exclude file, which `status` heeds in every repo:
+/// `core.excludesFile`, else git's default place for one. It need not exist.
+pub fn own_excludes_path(repo_root: &Path) -> Option<PathBuf> {
+    let repo = gix::open(repo_root).ok()?;
+    let named = repo
+        .config_snapshot()
+        .trusted_path("core.excludesFile")
+        .ok()?;
+    named.or_else(|| {
+        let config = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| Some(crate::config::home_dir()?.join(".config")))?;
+        Some(config.join("git/ignore"))
+    })
+}
+
 /// Branch display string for the repo at `repo_root`: the short branch
 /// name for an attached HEAD (`refs/heads/main` → `main`), or a 7-char
 /// commit prefix for a detached HEAD (matching git's `--short` default and

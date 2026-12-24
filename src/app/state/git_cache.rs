@@ -147,6 +147,10 @@ pub struct GitCache {
     /// bare reports clean with no worktree, and nothing about that moves
     /// `index` or `HEAD`.
     pub current_config_path: Option<std::path::PathBuf>,
+    /// The user's own exclude file (`git::discovery::own_excludes_path`), in
+    /// the status cache key as the config is. Found again at every walk the key
+    /// asks for, since a config names it. `None` until the first.
+    pub own_excludes_path: Option<std::path::PathBuf>,
     /// The worktree at `current_gitdir` is locked, as `claim_worktree` and
     /// `git worktree lock` leave it, so `Space w d` would refuse it. Read with
     /// the gitdir and again on every git poll, so a menu opening reads no disk.

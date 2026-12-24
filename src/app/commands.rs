@@ -210,6 +210,10 @@ pub(super) fn cmd_why_git(app: &mut App, _args: &str) -> Vec<Effect> {
     Vec::new()
 }
 
+/// What `:why-git` says of a file with no marker because git ignores it.
+const IGNORED_SHOW_NOTHING: &str =
+    "An ignored file shows no marker: `git check-ignore -v FILE` names the rule that ignores it.";
+
 /// Build the `:why-git` report (see [`cmd_why_git`]). Reads per-column git
 /// state plus a couple of `stat`s on each column's live gitdir to compare
 /// against its poll cache — the `→ next poll` verdict mirrors
@@ -225,6 +229,8 @@ fn why_git_lines(app: &App) -> Vec<String> {
         ),
         String::new(),
     ];
+    out.push(IGNORED_SHOW_NOTHING.to_string());
+    out.push(String::new());
     for side in app.state.active_sides() {
         let c = app.state.col(side);
         let gc = &c.git_cache;
@@ -263,10 +269,13 @@ fn why_git_lines(app: &App) -> Vec<String> {
         // and the config fold), which reads as an impossible cache-newer-than-
         // disk line and makes the verdict below lie.
         let cache_key = gc.git_poll_cache;
-        let live = gc
-            .current_gitdir
-            .as_deref()
-            .and_then(|gd| crate::git::status::poll_key(gd, gc.current_config_path.as_deref()));
+        let live = gc.current_gitdir.as_deref().and_then(|gd| {
+            crate::git::status::poll_key(
+                gd,
+                gc.current_config_path.as_deref(),
+                gc.own_excludes_path.as_deref(),
+            )
+        });
         let (live_idx, live_head) = (live.map(|(i, _)| i), live.map(|(_, h)| h));
         out.push(format!(
             "    poll_cache: index={} head={}",
@@ -274,7 +283,7 @@ fn why_git_lines(app: &App) -> Vec<String> {
             epoch_secs(cache_key.map(|(_, h)| h)),
         ));
         out.push(format!(
-            "    on-disk:    index={} head={}  (head = latest of HEAD/ref + config)",
+            "    on-disk:    index={} head={}  (head = latest of HEAD/ref, config, excludes)",
             epoch_secs(live_idx),
             epoch_secs(live_head)
         ));

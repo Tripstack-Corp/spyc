@@ -102,6 +102,15 @@ impl AppState {
         true
     }
 
+    /// Whether `side`'s cached statuses are `repo_root`'s, walked at the key its
+    /// files have now.
+    fn git_status_cache_is_current(&self, side: Side, repo_root: &Path) -> bool {
+        let key = self.compute_git_mtime_key_fast(side);
+        let cached = self.col(side).git_cache.git_status_cache.as_ref();
+        cached
+            .is_some_and(|c| c.repo_root == repo_root && key == Some((c.index_mtime, c.head_mtime)))
+    }
+
     /// Get the file-status map for `canonical` in `side`'s column, using that
     /// column's raw-status cache when valid. The cache hit path skips the
     /// `git status` subprocess and just re-parses the previously-captured
@@ -130,19 +139,16 @@ impl AppState {
             // Not in a repo — nothing to do, no cache to maintain.
             return std::collections::HashMap::new();
         };
-        let mtimes = self.compute_git_mtime_key_fast(side);
         // Decide whether to reuse the cached raw output.
-        let reuse = self
-            .col(side)
-            .git_cache
-            .git_status_cache
-            .as_ref()
-            .is_some_and(|c| {
-                c.repo_root == repo_root
-                    && mtimes
-                        .is_some_and(|(idx, head)| idx == c.index_mtime && head == c.head_mtime)
-            });
+        let reuse = self.git_status_cache_is_current(side, &repo_root);
+        if !reuse {
+            // SPYC-TRAP(git-poll-key-single-source): the walk stamps its result
+            // with the exclude file it finds, so the poll looks at the same one.
+            self.col_mut(side).git_cache.own_excludes_path =
+                crate::git::discovery::own_excludes_path(&repo_root);
+        }
         if force || !reuse {
+            let mtimes = self.compute_git_mtime_key_fast(side);
             // A walk is needed. The `git status` spawn walks the entire index
             // (200-500 ms on a ~110k-file repo) and would block the UI thread,
             // so hand it to the background worker (stamped with this column's
@@ -251,8 +257,9 @@ impl AppState {
 
     /// The hot-path (1 Hz poll) freshness key for `side` —
     /// [`crate::git::status::poll_key`] over the `current_gitdir` /
-    /// `current_config_path` resolved once at chdir, so this never opens gix;
-    /// it's pure `lstat` + `modified()`.
+    /// `current_config_path` resolved once at chdir and the `own_excludes_path`
+    /// found when a walk was last asked for, so this never opens gix; it's pure
+    /// `lstat` + `modified()`.
     ///
     /// SPYC-TRAP(git-poll-key-single-source): the walk that fills the cache
     /// stamps its result with the same fn — keep them one function.
@@ -264,6 +271,7 @@ impl AppState {
         crate::git::status::poll_key(
             gc.current_gitdir.as_deref()?,
             gc.current_config_path.as_deref(),
+            gc.own_excludes_path.as_deref(),
         )
     }
 
@@ -283,6 +291,7 @@ impl AppState {
             .and_then(crate::git::discovery::shared_config_path);
         let c = self.col_mut(side);
         c.git_cache.current_config_path = config_path;
+        c.git_cache.own_excludes_path = None;
         c.git_cache.current_gitdir = gitdir;
         c.git_cache.current_repo_root = repo_root;
         self.read_worktree_lock(side);
