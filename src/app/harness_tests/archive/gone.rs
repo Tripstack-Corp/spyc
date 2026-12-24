@@ -4,7 +4,7 @@
 
 use super::put_again::{NEW, copy_in, members, outside, remove, rename};
 use super::replaced::{NAMES, entered, opened};
-use super::resaved::{SAVED, badge, noticed, save, write_back};
+use super::resaved::{SAVED, badge, noticed, save, save_in_a_new_folder, write_back};
 use super::unsaid::each_way;
 use super::*;
 use crate::app::file_ops::FileOp;
@@ -264,8 +264,7 @@ fn a_member_with_the_name_of_one_that_went_is_changed_as_itself() {
         rename(app, archive, "b.txt", "a.txt");
         write_back(app);
         let new = opened(app, archive, "a.txt");
-        save(&new, SAVED, false);
-        noticed(app, archive, how);
+        save_in_a_new_folder(app, archive, &new, how);
         write_back(app);
         let all = [("a.txt", SAVED), ("c.txt", C)];
         let all = all.map(|(name, text)| (name.to_string(), text.to_string()));
