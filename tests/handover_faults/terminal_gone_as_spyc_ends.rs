@@ -178,3 +178,29 @@ fn a_terminal_closed_before_spyc_reads_a_key_ends_it() {
     );
     ended_without_a_crash(&world, &mut a);
 }
+
+/// #2268: spyc has put a closed terminal back as it found it, and its
+/// standard error still goes to the run's log: at the closed terminal, any
+/// thread's `eprintln!` would panic. Linux: the test reads `/proc`.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_closed_terminal_never_gets_standard_error_back() {
+    let _turn = Turn::take();
+    let (world, fifo) = World::pausing_spyc_at("terminal.restored");
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let home = world.home("ha", 0);
+    let mut a = Spyc::start_closable(&world, spyc, (&home, &world.project("alpha")));
+    a.wait_drawn("alpha-files.txt");
+    let pid = a.spyc_pid();
+    a.close_terminal();
+    let gate = hold(&fifo, "spyc has restored its closed terminal");
+    let stderr = std::fs::read_link(format!("/proc/{pid}/fd/2")).unwrap();
+    drop(gate);
+    assert!(
+        stderr.starts_with(world.state().join("spyc/stderr")),
+        "standard error went to {}",
+        stderr.display()
+    );
+    ended_without_a_crash(&world, &mut a);
+}
