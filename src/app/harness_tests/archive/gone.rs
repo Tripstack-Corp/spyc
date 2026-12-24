@@ -334,6 +334,33 @@ fn a_late_save_where_a_folder_is_now_is_the_members() {
     is_added(gone, &[("c.txt", C), ("notes/b.txt", B)], "notes-2");
 }
 
+/// Two files copied in at once, one over a member whose copy is not at its name:
+/// the other is listed with its size, and known by its path from then on.
+#[test]
+fn a_file_copied_in_beside_one_over_a_member_is_known_by_its_path() {
+    each_way(|app, archive, how| {
+        let _ = a_gone(app, archive);
+        rename(app, archive, "b.txt", "a.txt");
+        write_back(app);
+        let paths = ["a.txt", "k.txt"]
+            .map(|file| outside(archive, file))
+            .to_vec();
+        let dest = archive.to_path_buf();
+        settle(app, vec![Effect::FileOp(FileOp::Copy { paths, dest })]);
+        let size = size_shown(app, "k.txt");
+        assert_eq!(size, Some(NEW.len() as u64), "{how}");
+        let k = opened(app, archive, "k.txt");
+        rename(app, archive, "k.txt", "z.txt");
+        write_back(app);
+        save(&k, SAVED, false);
+        noticed(app, archive, how);
+        write_back(app);
+        let all = [("a.txt", NEW), ("c.txt", C), ("z.txt", SAVED)];
+        let all = all.map(|(name, text)| (name.to_string(), text.to_string()));
+        assert_eq!(members(app, archive), all, "{how}");
+    });
+}
+
 /// A member whose name and path were another's is changed like any other: read,
 /// saved and copied over.
 #[test]
