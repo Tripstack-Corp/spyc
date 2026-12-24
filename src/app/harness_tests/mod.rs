@@ -560,6 +560,7 @@ mod mcp_answers;
 mod mcp_bind;
 mod never_twice;
 mod pager_click_away;
+mod pager_resize;
 mod pager_tail;
 mod pane;
 mod pane_fork;
