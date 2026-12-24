@@ -504,8 +504,9 @@ pub fn run() -> Result<()> {
     // `exec`s itself without it (`spyc_jar::knobs`).
     let args = spyc_jar::knobs::take(std::env::args_os().collect())
         .map_err(|e| anyhow::anyhow!("restart without the debug knobs: {e}"))?;
-    // Read before anything changes directory, as it may be relative.
-    let _ = spyc_jar::started_by::path();
+    // Read before anything changes directory, as the path may be relative, or
+    // is installed over it.
+    let _ = app::detach::BinaryStamp::running();
     install_panic_hook();
 
     let cli = Cli::parse_from(args);
