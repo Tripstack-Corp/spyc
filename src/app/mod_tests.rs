@@ -920,6 +920,7 @@ mod guard_tests {
             "orphan_jars",
             "proc",
             "tasks",
+            "watch",
         ];
 
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));

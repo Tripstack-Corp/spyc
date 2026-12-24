@@ -1,0 +1,255 @@
+//! What the listing watches take of the user's inotify budget (#888): on a
+//! real inotify where one is to be had, and against a stand-in that runs out.
+
+use super::{Slots, Watches};
+use notify::RecursiveMode;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+/// `dir` and every directory beneath it.
+fn dirs(dir: &Path) -> Vec<PathBuf> {
+    let mut all = vec![dir.to_path_buf()];
+    let mut next = 0;
+    while next < all.len() {
+        for entry in std::fs::read_dir(&all[next]).unwrap() {
+            let entry = entry.unwrap();
+            if entry.file_type().unwrap().is_dir() {
+                all.push(entry.path());
+            }
+        }
+        next += 1;
+    }
+    all
+}
+
+/// An inotify with `room` watches left, as `notify` drives it: a recursive
+/// watch takes one for each directory, and one that runs out keeps those it
+/// took.
+struct Tight {
+    room: usize,
+    held: BTreeSet<PathBuf>,
+}
+
+impl Watches for Tight {
+    fn watch(&mut self, dir: &Path, mode: RecursiveMode) -> bool {
+        let wanted = match mode {
+            RecursiveMode::Recursive => dirs(dir),
+            RecursiveMode::NonRecursive => vec![dir.to_path_buf()],
+        };
+        for dir in wanted {
+            if !self.held.contains(&dir) && self.held.len() == self.room {
+                return false;
+            }
+            self.held.insert(dir);
+        }
+        true
+    }
+
+    fn unwatch(&mut self, dir: &Path) {
+        self.held.retain(|held| !held.starts_with(dir));
+    }
+}
+
+/// A watch that runs out of budget partway gives back what it took. The
+/// listing itself is still watched, and so are the config dirs beneath it.
+#[test]
+fn a_listing_watch_that_runs_out_gives_back_what_it_took() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (home, elsewhere) = (tmp.path().join("home"), tmp.path().join("elsewhere"));
+    let config = home.join("config");
+    for d in [&config, &elsewhere] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    for i in 0..20 {
+        std::fs::create_dir(home.join(format!("d{i}"))).unwrap();
+    }
+    let (mut slots, mut w) = (
+        Slots::default(),
+        Tight {
+            room: 10,
+            held: BTreeSet::new(),
+        },
+    );
+    slots.sync_config(&mut w, vec![config.clone()]);
+    slots.sync_listing(&mut w, &home, None, None, None, None);
+    assert_eq!(w.held, BTreeSet::from([home, config.clone()]));
+
+    slots.sync_listing(&mut w, &elsewhere, None, None, None, None);
+    assert_eq!(w.held, BTreeSet::from([config, elsewhere]));
+}
+
+#[cfg(target_os = "linux")]
+mod real {
+    use super::super::{WatchCommand, spawn_watch_worker};
+    use crate::app::Message;
+    use crate::patience;
+    use std::collections::HashSet;
+    use std::os::unix::fs::MetadataExt;
+    use std::path::{Path, PathBuf};
+    use std::sync::mpsc::{Receiver, Sender};
+    use std::time::Duration;
+
+    /// The most one listing may hold, and what it may grow past that before
+    /// it is counted again.
+    const MOST: usize = 16_384;
+    const SLACK: usize = MOST / 8;
+
+    /// The inodes of `dir` and of every directory beneath it.
+    fn inodes(dir: &Path) -> HashSet<u64> {
+        super::dirs(dir)
+            .iter()
+            .map(|d| std::fs::metadata(d).unwrap().ino())
+            .collect()
+    }
+
+    /// How many of `inodes` this process watches, by `/proc/self/fdinfo`.
+    fn held(inodes: &HashSet<u64>) -> usize {
+        std::fs::read_dir("/proc/self/fdinfo")
+            .unwrap()
+            // Another test's descriptor may close meanwhile.
+            .filter_map(|fd| std::fs::read_to_string(fd.unwrap().path()).ok())
+            .map(|info| {
+                info.lines()
+                    .filter(|line| line.starts_with("inotify "))
+                    .filter_map(|line| line.split_once(" ino:")?.1.split(' ').next())
+                    .filter_map(|ino| u64::from_str_radix(ino, 16).ok())
+                    .filter(|ino| inodes.contains(ino))
+                    .count()
+            })
+            .sum()
+    }
+
+    /// A watch worker, and what it hears.
+    struct Worker {
+        tx: Sender<WatchCommand>,
+        heard: Receiver<Message>,
+        barriers: tempfile::TempDir,
+        settled: usize,
+    }
+
+    impl Worker {
+        fn start() -> Self {
+            let (msg_tx, heard) = std::sync::mpsc::channel();
+            Self {
+                tx: spawn_watch_worker(&msg_tx, Vec::new()).expect("a watcher"),
+                heard,
+                barriers: tempfile::tempdir().unwrap(),
+                settled: 0,
+            }
+        }
+
+        /// Watch `dir` as the listing, and wait until the worker has.
+        fn show(&mut self, dir: &Path) {
+            let _ = self.tx.send(WatchCommand::SyncListing {
+                dir: dir.to_path_buf(),
+                gitdir: None,
+                dir_right: None,
+                gitdir_right: None,
+                preview: None,
+            });
+            self.settle();
+        }
+
+        /// Wait until the worker has done everything asked of it so far: it
+        /// takes its commands in order, so once a last one shows, it has.
+        fn settle(&mut self) {
+            self.settled += 1;
+            let barrier = self.barriers.path().join(self.settled.to_string());
+            std::fs::create_dir(&barrier).unwrap();
+            let inode = inodes(&barrier);
+            let _ = self.tx.send(WatchCommand::SyncConfigParents(vec![barrier]));
+            patience::until("the worker's last command", Duration::from_millis(5), || {
+                held(&inode) == 1
+            });
+        }
+
+        /// Wait until the watcher reports `path`.
+        fn hears(&self, path: &Path) {
+            patience::until("the watcher's event", Duration::from_millis(5), || {
+                self.heard.try_iter().any(
+                    |m| matches!(m, Message::FsEvent(ev) if ev.paths.iter().any(|p| p == path)),
+                )
+            });
+        }
+    }
+
+    fn canonical(tmp: &tempfile::TempDir) -> PathBuf {
+        std::fs::canonicalize(tmp.path()).unwrap()
+    }
+
+    /// Make `n` directories in `dir`; the last one made.
+    fn fill(dir: &Path, n: usize) -> PathBuf {
+        for i in 0..n {
+            std::fs::create_dir(dir.join(i.to_string())).unwrap();
+        }
+        dir.join((n - 1).to_string())
+    }
+
+    /// A tree past the bound is watched at its top alone, where changes are
+    /// still heard, and leaving it holds none of it.
+    #[test]
+    fn a_large_tree_takes_no_more_than_the_bound() {
+        let (tree, small) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let root = canonical(&tree);
+        let below = root.join("below");
+        std::fs::create_dir(&below).unwrap();
+        fill(&below, MOST + 100);
+        let all = inodes(&root);
+
+        let mut worker = Worker::start();
+        worker.show(&root);
+        assert!(held(&all) <= MOST, "holds {} of {}", held(&all), all.len());
+        std::fs::write(root.join("new"), "").unwrap();
+        worker.hears(&root.join("new"));
+
+        worker.show(small.path());
+        assert_eq!(held(&all), 0, "left, and still held");
+    }
+
+    /// A small tree is watched whole: a change far down is heard.
+    #[test]
+    fn a_small_tree_is_watched_whole() {
+        let tree = tempfile::tempdir().unwrap();
+        let root = canonical(&tree);
+        let deep = root.join("a/b/c");
+        std::fs::create_dir_all(&deep).unwrap();
+        let mut worker = Worker::start();
+        worker.show(&root);
+        std::fs::write(deep.join("new"), "").unwrap();
+        worker.hears(&deep.join("new"));
+        assert_eq!(held(&inodes(&root)), 4);
+    }
+
+    /// A tree that grows past the bound under its watch is let go of too.
+    #[test]
+    fn a_tree_that_grows_past_the_bound_is_let_go_of() {
+        let tree = tempfile::tempdir().unwrap();
+        let root = canonical(&tree);
+        let mut worker = Worker::start();
+        worker.show(&root);
+        let last = fill(&root, MOST + 2 * SLACK);
+        worker.hears(&last);
+        worker.settle();
+        let held = held(&inodes(&root));
+        assert!(held <= MOST + SLACK, "holds {held}");
+        std::fs::write(root.join("new"), "").unwrap();
+        worker.hears(&root.join("new"));
+    }
+
+    /// A whole tree moved in under the watch is one event, and counts whole.
+    #[test]
+    fn a_large_tree_moved_in_is_let_go_of() {
+        let (tree, from) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let root = canonical(&tree);
+        let big = from.path().join("big");
+        std::fs::create_dir(&big).unwrap();
+        fill(&big, MOST + 100);
+        let mut worker = Worker::start();
+        worker.show(&root);
+        std::fs::rename(&big, root.join("big")).unwrap();
+        worker.hears(&root.join("big"));
+        worker.settle();
+        let held = held(&inodes(&root));
+        assert!(held <= MOST, "holds {held}");
+    }
+}
