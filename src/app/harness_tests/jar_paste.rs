@@ -137,17 +137,23 @@ fn sent_before_the_replay(replay: &[u8], text: &str) -> String {
         });
         // The end may be noted just after that look.
         app.drain_pane_output();
-        let mut sent = Vec::new();
-        while !sent.ends_with(b"k") {
-            match jar.heard_for("the paste, then the key") {
-                Heard::Frame(Msg::Input { bytes }) => sent.extend(bytes),
-                Heard::Frame(_) => {}
-                Heard::Closed => panic!("the connection closed after {sent:?}"),
-            }
-        }
+        let sent = sent_up_to_k(&jar);
         jar.vanish();
-        String::from_utf8(sent).expect("text")
+        sent
     })
+}
+
+/// What the program is sent, up to the key `k`.
+fn sent_up_to_k(jar: &FakeJar) -> String {
+    let mut sent = Vec::new();
+    while !sent.ends_with(b"k") {
+        match jar.heard_for("the paste, then the key") {
+            Heard::Frame(Msg::Input { bytes }) => sent.extend(bytes),
+            Heard::Frame(_) => {}
+            Heard::Closed => panic!("the connection closed after {sent:?}"),
+        }
+    }
+    String::from_utf8(sent).expect("text")
 }
 
 /// The replay says the program takes marked pastes.
@@ -198,5 +204,54 @@ fn a_key_that_may_be_lost_is_said_as_the_tab_is_taken_back() {
             said.contains("may not have reached the program"),
             "spyc said: {said:?}"
         );
+    });
+}
+
+/// A task taken back from its jar reads the replay itself. Moved to a tab, it
+/// leaves its pane none to wait for: a paste there goes at once, marked as
+/// what the task read says.
+#[test]
+fn a_paste_goes_in_a_tab_made_of_a_task_taken_back() {
+    let replay = b"\x1b[?2004hready";
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        let (mut jar, host) = host_in_fake_jar_at(std::process::id(), replay.len() as u64);
+        let id = app.runtime.background_tasks.allocate_id();
+        let task = crate::app::tasks::BackgroundTask {
+            id,
+            title: "sh".into(),
+            cmd_display: "sh".into(),
+            host,
+            buffer: Vec::new(),
+            status: crate::app::TaskStatus::Running,
+            started: std::time::Instant::now(),
+            finished_at: None,
+            has_unread_output: false,
+            viewed_in_task_viewer: false,
+            paused: false,
+            jar_start: None,
+            why: None,
+        };
+        app.runtime.background_tasks.tasks.push(task);
+        jar.send(&Msg::Output {
+            offset: 0,
+            bytes: replay.to_vec(),
+        });
+        eventually("the task has read the replay", || {
+            app.drain_background_tasks();
+            app.runtime.background_tasks.tasks[0].buffer == replay
+        });
+        app.promote_task_to_pane(None);
+        paste(&mut app, "one\ntwo\n");
+        type_into(&mut app, b"k");
+        // What was pasted is let go as the loop drains the pane.
+        eventually("the pane to know that it has no replay to read", || {
+            app.drain_pane_output();
+            tabs(&mut app).active().host.replay_ended()
+        });
+        app.drain_pane_output();
+        assert_eq!(sent_up_to_k(&jar), "\x1b[200~one\ntwo\n\x1b[201~k");
+        jar.vanish();
     });
 }
