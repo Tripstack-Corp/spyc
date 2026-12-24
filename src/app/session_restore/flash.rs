@@ -194,6 +194,9 @@ impl App {
         if let Some(ended) = ended {
             parts.insert(1, ended);
         }
+        if let Some(left) = &others.left_with {
+            parts.insert(1, left.clone());
+        }
         if let Some(unanswered) = unanswered.filter(|_| !others.unopened.is_empty()) {
             parts.push(unanswered);
         }

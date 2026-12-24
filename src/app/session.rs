@@ -242,6 +242,9 @@ impl App {
         if save_result.is_ok() {
             self.note_session_saved();
             self.listed_in_a_save(&manifest);
+        } else {
+            // The file there is an older save, all there is to restore.
+            self.state.keeps_session = true;
         }
         self.build_exit_summary(&manifest, &save_result);
     }
@@ -277,7 +280,7 @@ impl App {
         for project in self.open_project_ids() {
             projects.push(self.in_project(project, |app| app.saved_project(&mut claims)));
         }
-        Manifest {
+        let manifest = Manifest {
             version: crate::state::sessions::MANIFEST_VERSION,
             id,
             epoch_secs: crate::sysinfo::epoch_secs(),
@@ -292,7 +295,9 @@ impl App {
             scope_claims: self.state.scope_registry.clone(),
             closed_projects: self.state.closed_projects.clone(),
             tasks: self.saved_tasks(),
-        }
+        };
+        self.state.keeps_session |= manifest.holds_more_than_tasks();
+        manifest
     }
 
     /// Project `id` as closing it keeps it, saved as [`Self::build_manifest`]
@@ -479,6 +484,7 @@ impl App {
             self.in_project(project, |app| app.hash_project(&mut h));
         }
         self.state.active.hash(&mut h);
+        self.state.session_name.hash(&mut h);
         // P2: a scope-registry mutation (register/release) is session-relevant
         // — it's exactly what must survive a crash mid-merge-train.
         self.state.scope_registry.hash(&mut h);
@@ -501,7 +507,9 @@ impl App {
             pt.active_index().hash(h);
             for t in pt.tabs() {
                 t.info.command.hash(h);
+                t.info.label.hash(h);
                 t.info.cwd.hash(h);
+                t.pane.program_state().hash(h);
                 // A pin usually lands after the tab's first save, which then
                 // recorded no conversation, or a guessed one (#584).
                 t.info.pinned_session_id().hash(h);
@@ -520,6 +528,7 @@ impl App {
         let project = self.state.active_project();
         super::state::restore::hash_deferred_tabs(&project.deferred_tabs, h);
         project.home.hash(h);
+        project.label().hash(h);
         project.start_dir.hash(h);
         project.pane.pane_height_pct.hash(h);
         self.state.pane_focused().hash(h);
@@ -527,6 +536,8 @@ impl App {
             v.width_pct.hash(h);
             matches!(v.mode, VsplitMode::FullHeight).hash(h);
             matches!(v.focus, Side::Right).hash(h);
+            let preview = self.view.project().right_pager.as_ref();
+            preview.and_then(|p| p.source_path.as_ref()).hash(h);
         }
         self.state.col(Side::Left).listing.dir.hash(h);
         self.state.hash_column(Side::Left, h);

@@ -286,7 +286,9 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   session, so `zot -s NAME` starts as `zot`. A copy of a session saved on another machine (below)
   holds the agents you opened back as well. A session whose spyc died while it moved a project
   or tab out comes back without what moved, which the new session's spyc
-  has. A `running` row is checked again when you pick it: if the spyc that
+  has, and the restore's message says how many tabs it left and names the
+  session and pid of the spyc running them. A `running` row is checked again
+  when you pick it: if the spyc that
   had the session has ended since the picker opened, the session comes back
   whole and takes its jars back. A jar that still names a spyc that has
   ended as its owner is taken back once it says that spyc has gone; its tab
@@ -394,7 +396,14 @@ spyc auto-saves your workspace on quit and can restore it on startup.
 - **j/k navigation** — browse sessions with highlighted cursor row.
   Enter to restore, n for a new session, 1-9 for direct selection.
 - Capped at the 20 most recently saved sessions. A session you restore
-  keeps its place by when it was last saved, not when it was created.
+  keeps its place by when it was last saved, not when it was created, and
+  one restored only in part keeps what was left in it. A session whose file
+  is dated more than an hour ahead of the clock is the first to go.
+- A quit leaves no session in the list when the background tasks it ends are
+  all that session ever had to bring back. One you named or restored, or with
+  a second project, a closed one, a tab, a split, picks, a filter or anything
+  else of yours, stays in the list, and the last line says it is saved. A session
+  you detached with `^d` stays too, whatever it had.
 - **A session a later spyc saved** — back on an older spyc, a session
   holding a value this spyc doesn't know still lists and restores: an
   `:agent hud` mode it doesn't know leaves your config's, a scope claim's
@@ -468,7 +477,9 @@ project.
 
 A session's spyc starting in its jar (as `^d` or `:upgrade` hands the session over) waits for
 that jar to answer for as long as the jar runs. After 20 s with no answer it says so on the
-terminal, naming the jar and its pid, and that `^C` stops waiting. `^C`, or a terminate signal,
+terminal, naming the jar and its pid, and that `^C` stops waiting; when the folder the
+jar's socket is in is open to other users, which spyc won't connect through, it says that
+instead, and goes on once you close it. `^C`, or a terminate signal,
 stops the wait: spyc says the jar still runs, or that it can't tell, and that `spyc attach NAME`
 reaches it, and exits having started nothing, the jar left as it was. When the jar answers but won't
 take its spyc, or another session has the name by then, spyc says so and exits having started
@@ -495,8 +506,9 @@ A plain `^d` doesn't ask about an older one: the session goes to it. From
 the one installed where it runs from, and asks whether to upgrade it before you attach. When the
 one installed is the older of the two, it says so, and no is the default; otherwise yes,
 the default, is an `:upgrade`. When that spyc can't upgrade (no newer spyc where it runs from,
-a tab outside a jar, or an archive with unwritten changes), `spyc attach`
-says why and attaches to it as it is. When that spyc doesn't answer in time, it may be upgrading
+a tab outside a jar, a tab just moved there and still being taken back from its jar, or an
+archive with unwritten changes), `spyc attach` says why and attaches to it as it is; `:upgrade`
+there refuses for such a tab too, and works once it is back. When that spyc doesn't answer in time, it may be upgrading
 all the same: `spyc attach` says so and leaves without attaching, and `spyc attach NAME` a moment
 later reaches it. When it can't reach the session's spyc while the session runs it, or that spyc
 doesn't answer, which happens as it restarts, it says so and waits for it before it attaches, whatever spyc you attach from.

@@ -189,7 +189,7 @@ pub(super) struct Runtime {
     pub(super) handover_state: HandoverState,
     /// Where that worker's start lands.
     pub(super) handover_starts: Landing<super::landing::Progress<super::detach::HandoverStart>>,
-    /// The id of the save the `^d` that started this spyc made.
+    /// The id of the save the `^d` or `:detach` that started this spyc made.
     pub(super) handed_save: Option<u64>,
     /// `:upgrade`, for the loop to look for the new binary.
     pub(super) upgrade_pending: bool,
@@ -400,7 +400,7 @@ pub(super) struct Runtime {
     /// Those starts still waited for, each with its stop.
     pub(super) moved_waits: Vec<super::project_move::MovedWait>,
     /// Another session's spyc, asked to let its session go (`:attach project`).
-    pub(super) attach_releases: Landing<super::project_move::Released>,
+    pub(super) attach_releases: super::project_move::Releases,
     /// This spyc let its session go to another (`spyc/release`): it saves
     /// nothing more and signals no tab on its way out.
     pub(super) released: bool,
@@ -600,7 +600,7 @@ impl Runtime {
             jar_upgrade_results: Landing::default(),
             moved_starts: Landing::default(),
             moved_waits: Vec::new(),
-            attach_releases: Landing::default(),
+            attach_releases: super::project_move::Releases::default(),
             released: false,
             release_on_quit: None,
             jar_place: None,

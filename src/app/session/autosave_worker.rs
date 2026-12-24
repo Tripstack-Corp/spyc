@@ -9,6 +9,8 @@
 //! ([`App::finish_autosave`]). It syncs off the loop's thread too
 //! (`sessions::save_aside`, #2549).
 
+use std::time::{Duration, Instant};
+
 use crate::app::landing::spawn_worker;
 use crate::app::{App, Wake};
 use crate::state::sessions::Manifest;
@@ -72,6 +74,22 @@ impl App {
     pub(in crate::app) fn finish_autosave(&mut self) {
         while self.autosave_in_flight() {
             self.runtime.autosaves.wait_for_one();
+            self.apply_autosaves();
+        }
+    }
+
+    /// [`Self::finish_autosave`], for a crash's end (#2534), given up after
+    /// `most`: spyc has no terminal left to say that it waits, and one held by
+    /// a disk that never answers would read as running its session.
+    pub(in crate::app) fn finish_autosave_within(&mut self, most: Duration) {
+        let until = Instant::now() + most;
+        while self.autosave_in_flight() {
+            let left = until.saturating_duration_since(Instant::now());
+            if !self.runtime.autosaves.wait(left) {
+                self.state
+                    .note_event("the last autosave hadn't reached the disk as spyc ended");
+                return;
+            }
             self.apply_autosaves();
         }
     }
