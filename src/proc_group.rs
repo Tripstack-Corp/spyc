@@ -88,6 +88,35 @@ pub fn members(pgid: u32) -> Vec<Member> {
         .collect()
 }
 
+/// Whether a process in group `pgid` is stopped by a signal.
+pub fn any_stopped(pgid: u32) -> bool {
+    group_pids(pgid).into_iter().any(stopped)
+}
+
+/// `T` in `/proc/<pid>/stat`: stopped by a signal. A debugger's stop is `t`.
+#[cfg(target_os = "linux")]
+fn stopped(pid: u32) -> bool {
+    read_stat(pid).is_ok_and(|stat| {
+        stat.rfind(')')
+            .is_some_and(|end| stat[end + 1..].trim_start().starts_with('T'))
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn stopped(pid: u32) -> bool {
+    /// `SSTOP` in `sys/proc.h`.
+    const SSTOP: u32 = 4;
+    i32::try_from(pid).is_ok_and(|pid| {
+        libproc::proc_pid::pidinfo::<libproc::bsd_info::BSDInfo>(pid, 0)
+            .is_ok_and(|info| info.pbi_status == SSTOP)
+    })
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+const fn stopped(_pid: u32) -> bool {
+    false
+}
+
 /// The argv `process` was last read with.
 fn read_argv(process: &sysinfo_crate::Process) -> Vec<String> {
     process

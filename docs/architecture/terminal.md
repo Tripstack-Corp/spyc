@@ -319,11 +319,13 @@ stops on `SIGTSTP` (`^Z`, or vim's own `^Z`, which signals its group),
 `SIGCONT`, as a shell's `fg` does. A plain `wait` never returns for a
 stopped child: the child holds the terminal, spyc waits, and nothing on the
 screen answers until something outside continues or kills it (#2146). A
-`SIGSTOP` is someone's deliberate stop and is left alone. spyc hears only of
-its own child's stops: a member of the child's group that stops itself after
-the `SIGCONT` (GNU `less` behind `git` or a pipeline tidies its screen first)
-stays stopped, and an editor that stops itself with `SIGSTOP` (helix) is left
-alone like any other (#2173, #2174). A pane's `^z` is
+`SIGSTOP` is continued too while the child's group holds the terminal: helix
+sends its group one on `^Z` (#2174), and a deliberate one from outside would
+leave spyc waiting all the same. The kernel tells spyc only of its own child's
+stops, and a member of the child's group may stop itself after the `SIGCONT`
+(GNU `less` behind `git` or a pipeline puts its screen away first, #2173). So
+once the child has stopped, and never before, spyc also looks at the group: every
+50 ms for 5 s, then every 5 s, until the child ends. A pane's `^z` is
 different: there the stopped program keeps its tab (💤) and `^z` continues
 it, and `$`'s subshell puts its own jobs aside itself.
 

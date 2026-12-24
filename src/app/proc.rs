@@ -678,32 +678,68 @@ fn run_child_in_foreground(
     Ok(())
 }
 
-/// Wait for the foreground child `pid` to end, continuing it each time its
-/// terminal stops it: `^Z` (`SIGTSTP`, which vim also sends its own group on
-/// `^Z`), or a read or write from outside the foreground group (`SIGTTIN`,
-/// `SIGTTOU`). Its group gets the terminal first, then `SIGCONT`, as a
-/// shell's `fg` does. spyc keeps no stopped program, and one left stopped
-/// holds the terminal while spyc waits on it, so nothing on the screen answers
-/// (#2146). A `SIGSTOP` from outside is left to whoever sent it.
+/// Wait for the foreground child `pid` to end, continuing it each time it
+/// stops on spyc's terminal: `^Z` (`SIGTSTP`, which vim also sends its own
+/// group on `^Z`), a read or write from outside the foreground group
+/// (`SIGTTIN`, `SIGTTOU`), or, while its group holds the terminal, `SIGSTOP`,
+/// which helix sends its group on `^Z` (#2174). Its group gets the terminal
+/// first, then `SIGCONT`, as a shell's `fg` does. spyc keeps no stopped
+/// program, and one left stopped holds the terminal while spyc waits on it, so
+/// nothing on the screen answers (#2146).
+///
+/// The kernel tells spyc of its own child's stops alone. Once the child has
+/// stopped, a program it runs may still stop itself a moment later, its screen
+/// put away first, as GNU `less` does behind `git` or a pipeline (#2173): so
+/// from then on spyc looks at the group too, often at first.
 #[cfg(unix)]
 fn wait_continuing_terminal_stops(pid: rustix::process::Pid) {
     use rustix::process::{Signal, WaitOptions};
+    /// How often spyc looks, once the child has stopped, whether it ended.
+    const LOOK: Duration = Duration::from_millis(50);
+    /// How many looks also look at the group each time; after them, one in as
+    /// many does.
+    const OFTEN: u32 = 100;
     let from_terminal = [Signal::TSTP, Signal::TTIN, Signal::TTOU].map(Signal::as_raw);
+    let run_on = || {
+        give_terminal_to(pid);
+        let _ = rustix::process::kill_process_group(pid, Signal::CONT);
+    };
+    // How many looks since the child last stopped; none before it has.
+    let mut looks: Option<u32> = None;
     loop {
-        match rustix::process::waitpid(Some(pid), WaitOptions::UNTRACED) {
+        let mut how = WaitOptions::UNTRACED;
+        how.set(WaitOptions::NOHANG, looks.is_some());
+        match rustix::process::waitpid(Some(pid), how) {
             Ok(Some((_, status))) if status.stopped() => {
-                if status
+                let from_terminal = status
                     .stopping_signal()
-                    .is_some_and(|s| from_terminal.contains(&s))
+                    .is_some_and(|s| from_terminal.contains(&s));
+                if from_terminal || holds_terminal(pid) {
+                    run_on();
+                    looks = Some(0);
+                }
+            }
+            Ok(None) => {
+                std::thread::sleep(LOOK);
+                let n = looks.map_or(0, |n| n.saturating_add(1));
+                looks = Some(n);
+                if (n <= OFTEN || n.is_multiple_of(OFTEN))
+                    && holds_terminal(pid)
+                    && crate::proc_group::any_stopped(pid.as_raw_nonzero().get().unsigned_abs())
                 {
-                    give_terminal_to(pid);
-                    let _ = rustix::process::kill_process_group(pid, Signal::CONT);
+                    run_on();
                 }
             }
             Err(rustix::io::Errno::INTR) => {}
             _ => return,
         }
     }
+}
+
+/// Whether `pgid` is the foreground group of spyc's terminal.
+#[cfg(unix)]
+fn holds_terminal(pgid: rustix::process::Pid) -> bool {
+    rustix::termios::tcgetpgrp(rustix::stdio::stdin()).is_ok_and(|held| held == pgid)
 }
 
 /// Make `pgid` the foreground group of spyc's terminal (its standard input).
