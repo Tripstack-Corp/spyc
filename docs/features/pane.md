@@ -625,9 +625,11 @@ it was before spyc. `^d` detaches (see [Projects and sessions](projects.md)).
 
 A terminal stays attached while the computer sleeps. If the session drops it because `spyc
 attach` couldn't run for a while, as can happen when the computer briefly wakes in the
-background, it attaches again by itself once it runs, and spyc redraws. A session that is there
-but doesn't answer, as on a computer just woken, is waited for: `spyc attach` says so after 20 s,
-and `^\` leaves. Keys typed meanwhile are dropped. `^d`, `^\`, and the session ending still end it.
+background, it attaches again by itself once it runs, and spyc redraws. When the session is there
+but doesn't answer it then, as on a computer just woken, `spyc attach` waits for it, and says so
+after 20 s. Keys typed meanwhile are dropped. A session that stops answering a terminal it hasn't
+dropped leaves the screen still, with no word of it, until it goes on. `^\` ends either wait.
+`^d`, `^\`, and the session ending still end the attach.
 
 `^\` ends `spyc attach` only when it arrives alone, as a key press does: a paste that holds
 the byte reaches the program whole. If you leave while a very large paste (tens of MB) is
