@@ -169,7 +169,14 @@ fn a_quit_at_the_end_of_a_long_burst_is_read_with_no_other_key() {
     let gate = hold_the_reader(&a, &looks);
     let mut keys = vec![b'j'; 1100];
     keys.extend(b":q\r");
+    // macOS's terminal holds 1,022 bytes unread and has its writer wait for
+    // the rest, so the reader is let go on beside the typing. A rest too short
+    // misses the fault, and fails nothing.
+    let lets_go = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        drop(gate);
+    });
     a.type_keys(&keys);
-    drop(gate);
+    lets_go.join().unwrap();
     assert!(a.exit().success(), "the quit failed: {}", a.tail());
 }
