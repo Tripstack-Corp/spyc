@@ -706,15 +706,18 @@ mod tests {
         assert!(matches!(told, Ok(Some(Msg::Refused { .. }))), "{told:?}");
         same.set_nonblocking(true).expect("a read never waits");
         let ping = proto::encode(&Msg::Ping { n: 7 });
-        let (first, second) = ping.split_at(2);
-        client.write_all(first).expect("half a length");
-        let mut patience = crate::patience::Patience::new("half a length to be read");
-        while rustix::io::ioctl_fionread(&same).expect("what is unread") > 0 {
-            patience.tick(String::new);
-            std::thread::sleep(Duration::from_millis(5));
+        // A byte at a time, each once the last was read: a read made straight
+        // after one finds nothing.
+        for byte in &ping {
+            let _ = client.write_all(std::slice::from_ref(byte));
+            let mut patience = crate::patience::Patience::new("a byte to be read");
+            while rustix::io::ioctl_fionread(&same).expect("what is unread") > 0
+                && !answering.is_finished()
+            {
+                patience.tick(String::new);
+                std::thread::sleep(Duration::from_millis(5));
+            }
         }
-        std::thread::sleep(Duration::from_millis(200));
-        let _ = client.write_all(second);
         let answer = proto::read_msg(&mut client);
         drop(client);
         answering.join().expect("the connection's thread");
