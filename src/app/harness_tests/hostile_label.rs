@@ -470,3 +470,68 @@ fn an_mcp_connection_is_noted_with_its_tab_cleaned() {
         shown_cleaned(&noted);
     });
 }
+
+/// [`HOSTILE`] and 100 more columns, short enough to name a file.
+fn hostile_file() -> String {
+    format!("{HOSTILE}{}", "x".repeat(100))
+}
+
+/// The title of the menu open in `app`.
+fn menu_title(app: &App) -> String {
+    app.view
+        .chord_hint
+        .as_ref()
+        .map_or_default(|hint| hint.title.clone())
+}
+
+/// #1976: `.` titles a file's menu with its name cleaned and cut, and a click
+/// on the bar's project its menu with the project's.
+#[test]
+fn a_files_and_a_projects_menu_are_titled_with_their_names_cleaned() {
+    use crate::ui::status_segments::StatusSegment;
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path())
+            .unwrap()
+            .join(hostile_file());
+        std::fs::create_dir(&dir).unwrap();
+        // A file's name is cut to its end, where the extension is.
+        let file = format!("{}\u{1b}]0;pwn\u{202e}", "x".repeat(100));
+        std::fs::write(dir.join(file), "").unwrap();
+        let mut app = App::test_app(dir);
+        app.view.term_size = (200, 50);
+        app.state.refresh_listing();
+        app.open_entry_menu();
+        shown_cleaned(&menu_title(&app));
+        app.open_status_menu(StatusSegment::Project);
+        shown_cleaned(&menu_title(&app));
+    });
+}
+
+/// #1978: a flash from a project out of view leads with that project's name
+/// cleaned and cut: a worker's result, one for a project closed since, and a
+/// result dropped.
+#[test]
+fn a_flash_from_another_project_names_it_cleaned() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let base = std::fs::canonicalize(tmp.path()).unwrap();
+        let home = base.join(hostile_file());
+        std::fs::create_dir(&home).unwrap();
+        let mut app = App::test_app(base);
+        let other = app.add_test_project(&home);
+        let flash = |app: &App| app.flash_text().unwrap_or_default().to_owned();
+
+        app.land_in(other, |app| app.state.flash_info("done"));
+        assert!(flash(&app).ends_with(": done"), "premise: {}", flash(&app));
+        shown_cleaned(&flash(&app));
+
+        app.drop_landing(other, "pipe dropped");
+        shown_cleaned(&flash(&app));
+
+        app.remove_test_project(other);
+        app.land_closed(other, |app| app.state.flash_info("done"));
+        assert!(flash(&app).ends_with(": done"), "premise: {}", flash(&app));
+        shown_cleaned(&flash(&app));
+    });
+}
