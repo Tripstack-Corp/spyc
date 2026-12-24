@@ -76,6 +76,41 @@ fn every_signal_for_the_programs_group_reaches_its_first_instant() {
     );
 }
 
+/// Issue #2083: an owner's signal goes under the very hold of the state's lock
+/// that looked at the exit. Let go in between, the lock lets the exit be kept
+/// and the program reaped, and the signal reaches whoever has its pid by then.
+/// No run can hold a jar there, so its source is read. SPYC-TRAP
+/// `jar-pid-held-until-exit-kept`.
+#[test]
+fn an_owners_signal_goes_under_the_hold_that_looked_at_the_exit() {
+    const LOCK: &str = ".lock()";
+    let life = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/spyc-jar/src/jar/life.rs");
+    let text = std::fs::read_to_string(life).unwrap();
+    let code =
+        crate::guard_support::without_comments(&crate::guard_support::production_half(&text));
+    let body = code
+        .split_once("fn deliver_for(")
+        .and_then(|(_, rest)| rest.split_once("\n}\n"))
+        .map(|(body, _)| body)
+        .expect("premise: `deliver_for` is in life.rs");
+    // Its first look, for what a program that ended left, sends nothing.
+    let (before, held) = body
+        .rsplit_once(LOCK)
+        .expect("premise: it takes the state's lock");
+    assert_eq!(
+        before.matches(LOCK).count(),
+        1,
+        "the state's lock is taken again between the look and the signal"
+    );
+    let look = held.find("st.exit.is_some()").expect("a look at the exit");
+    let send = held.find("deliver(").expect("the signal's send");
+    let done = held.find("drop(st)").unwrap_or(held.len());
+    assert!(
+        look < send && send < done,
+        "the signal goes outside the hold that looked at the exit"
+    );
+}
+
 /// Issue #1338, every site: the jar calls `accept` only through
 /// `Room::accept`, which gives up its reserve descriptor first; an accept at
 /// the descriptors' limit loses the connection it would have taken, on
@@ -178,14 +213,15 @@ fn a_new_image_holds_what_crossed_whatever_fails() {
 /// is handed the guard of a lock already held: a waiter looks at what it
 /// waits for under that lock and then waits, so a change made outside it and
 /// notified in between wakes nobody (a `replay` once waited out the writer's
-/// tick so). Found by `grep -rn notify_ crates/spyc-jar/src`. The two other
+/// tick so). Found by `grep -rn notify_ crates/spyc-jar/src`. The other
 /// condition variables are notified only after a change made under their
 /// own lock: the start's gate (`Gate::settle`), the held mode's
 /// `childless` (`held.rs`'s `reap`) and a bounded step's slot
-/// (`threads::within`).
+/// (`threads::within`), and so is what is typed into an attach client
+/// (`Typed::change`).
 #[test]
 fn every_wake_in_the_jar_takes_its_waiters_lock() {
-    const ALLOWED: [(&str, &str); 8] = [
+    const ALLOWED: [(&str, &str); 9] = [
         ("jar/mod.rs", "wake"),
         ("jar/mod.rs", "wake_held"),
         ("jar/mod.rs", "wake_parked"),
@@ -194,6 +230,7 @@ fn every_wake_in_the_jar_takes_its_waiters_lock() {
         ("jar/mod.rs", "settle"),
         ("held.rs", "reap"),
         ("threads.rs", "within"),
+        ("attach/typed.rs", "change"),
     ];
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/spyc-jar/src");
     let mut notifies = Vec::new();
@@ -822,7 +859,7 @@ fn every_timer_in_the_jar_is_classified_by_what_running_out_costs() {
         /// A limit published for clients, made from the others.
         Limit,
         /// Never runs out: what it keeps ends on an event (a capture's exit
-        /// collected by its owner).
+        /// collected by its owner), or it only says that a wait goes on.
         Unbounded,
         /// A command-line client's own wait (`attach`, `upgrade`, a lookup):
         /// running out ends that command with an error; nothing in a jar is lost.
@@ -844,23 +881,26 @@ fn every_timer_in_the_jar_is_classified_by_what_running_out_costs() {
         Command, DebugStretch, Ending, Floor, Keep, Limit, Parked, Peer, Poll, Served, Start,
         TestWait, Unbounded,
     };
-    const TIMERS: [(&str, Kind); 54] = [
+    const TIMERS: [(&str, Kind); 58] = [
         ("ATTACH_WAIT", Command),
         ("ATTACH_PING", Poll),
         ("SIZE_POLL", Poll),
         ("WRITE_STALL", Peer),
         ("RECONNECT_RETRY", Poll),
+        ("INPUT_RETRY", Poll),
         ("HOLD_LOOK", Poll),
         ("SHORTEST_WAIT", Floor),
         ("PARK_POLL", Poll),
         ("VALIDATOR_POLL", Poll),
         ("SILENCE", Poll),
+        ("LOOK", Poll),
         ("CONNECT_RETRY", Poll),
         ("DESCRIBE_WAIT", Command),
-        ("DESCRIBE_PATIENCE", Command),
+        ("DESCRIBE_PATIENCE", Unbounded),
         ("DESCRIBE_POLL", Poll),
         ("ACCEPT_RETRY", Poll),
         ("LOCK_RETRY", Poll),
+        ("ASK_EVERY", Poll),
         ("EXIT_LINGER", Keep),
         ("COMMAND_WAIT", Command),
         ("UPGRADE_ANSWER_WAIT", Command),
@@ -892,6 +932,7 @@ fn every_timer_in_the_jar_is_classified_by_what_running_out_costs() {
         ("SOCKET_RETRY", Poll),
         ("GAP_POLL", Poll),
         ("STOPPED_POLL", Poll),
+        ("LOOK", Poll),
         ("PARKED_AT_MOST", Limit),
         ("UPGRADE_AT_MOST", Limit),
         ("STRETCHED", DebugStretch),

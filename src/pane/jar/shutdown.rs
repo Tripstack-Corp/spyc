@@ -70,7 +70,10 @@ pub fn run(name: Option<&str>, yes: bool) -> anyhow::Result<()> {
     let tabs = tabs_of(pid);
     let token = super::session::token_of(&chosen.socket)
         .with_context(|| format!("no token kept for {}", chosen.name))?;
-    let unwritten = Unwritten::from(crate::mcp::ask_unwritten(pid, &token));
+    let unwritten = match crate::mcp::ask_unwritten(pid, &token) {
+        Err(e) if may_be_restarting(&e, &chosen, pid) => return Err(restarting(&chosen)),
+        answer => Unwritten::from(answer),
+    };
     if yes {
         eprint!("{}", unwritten.unsaid());
     } else if !confirmed(
@@ -83,8 +86,12 @@ pub fn run(name: Option<&str>, yes: bool) -> anyhow::Result<()> {
         eprintln!("spyc: {} runs on", chosen.name);
         return Ok(());
     }
-    crate::mcp::ask_shutdown(pid, &token, unwritten.named())
-        .with_context(|| format!("shut down {}", chosen.name))?;
+    crate::mcp::ask_shutdown(pid, &token, unwritten.named()).map_err(|e| {
+        if may_be_restarting(&e, &chosen, pid) {
+            return restarting(&chosen);
+        }
+        e.context(format!("shut down {}", chosen.name))
+    })?;
     crate::pause::at("shutdown.asked");
     let until = Instant::now() + SHUTDOWN_WAIT;
     while !asked.spyc_gone() || asked.jar_awaits_the_exit(&chosen.socket) {
@@ -107,6 +114,10 @@ pub fn run(name: Option<&str>, yes: bool) -> anyhow::Result<()> {
             chosen.name
         );
     }
+    // Right after a `^d` the spyc that detached may still hold them (#2583).
+    if let Some(hint) = super::attach::ended_hint(&chosen.name) {
+        eprintln!("spyc: {hint}");
+    }
     if !unwritten.named().is_empty() {
         eprint!(
             "spyc: the unwritten changes listed for these archives were dropped:\n{}\
@@ -116,6 +127,22 @@ pub fn run(name: Option<&str>, yes: bool) -> anyhow::Result<()> {
         );
     }
     Ok(())
+}
+
+/// Whether `session`'s spyc `pid`, a request to it having failed with `e`,
+/// can't be reached while its jar runs it: it may be between its images, and
+/// has been asked nothing (#2496).
+fn may_be_restarting(e: &anyhow::Error, session: &Running, pid: i32) -> bool {
+    u32::try_from(pid).is_ok_and(|pid| super::attach::between_images(e, &session.socket, pid))
+}
+
+/// What a shutdown that found `session`'s spyc restarting says.
+fn restarting(session: &Running) -> anyhow::Error {
+    let name = &session.name;
+    anyhow::anyhow!(
+        "{name} runs on: its spyc can't be reached, and may be restarting; `spyc shutdown {name}` \
+         in a moment tries again"
+    )
 }
 
 /// What the session's spyc said of its archives' unwritten changes.
@@ -394,6 +421,52 @@ mod tests {
             before.lets_name_go(&socket, token),
             "the name was said to be held by the jar that is gone (#2195)"
         );
+    }
+
+    /// #2195: a jar that ends a moment later isn't said to hold the name, also
+    /// one that wouldn't hand its exit over, as a jar whose attached terminal
+    /// collects it doesn't.
+    #[test]
+    fn a_jar_about_to_end_is_waited_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("CORIANDER_CLOVE.sock");
+        let jar = super::super::client_rule_tests::HeldLock::of(&socket);
+        let asked = Asked::at(&socket, 1);
+        assert!(asked.jar_holds_name(&socket), "premise: it holds the name");
+        assert!(
+            collect_exit(&socket, b"a token").is_err(),
+            "premise: it hands no exit over"
+        );
+        let ends = std::thread::spawn(move || {
+            // A hold, not a verdict: the look that finds the name held comes
+            // first.
+            std::thread::sleep(Duration::from_millis(500));
+            drop(jar);
+        });
+        let free = asked.lets_name_go(&socket, b"a token");
+        ends.join().unwrap();
+        assert!(free, "the jar was said to hold a name it was letting go");
+    }
+
+    /// A pid that is another user's process by now is no spyc of this user's:
+    /// the shutdown doesn't wait for that process to end, nor fail for it.
+    #[test]
+    fn a_pid_another_user_has_since_is_a_spyc_that_has_ended() {
+        use crate::running::{Signalable, signalable};
+        // The first process, root's, unless this runs as root or in a
+        // container whose first process is this user's.
+        if signalable(1) != Signalable::NotPermitted {
+            return;
+        }
+        let asked = Asked {
+            spyc: 1,
+            was: crate::proc_group::Read {
+                start: crate::proc_group::Start::At(1),
+                exact: crate::proc_group::Exact::NONE,
+            },
+            jar: None,
+        };
+        assert!(asked.spyc_gone(), "another user's process was awaited");
     }
 
     /// A spyc that runs hasn't shut down, though nothing is left of its jar's

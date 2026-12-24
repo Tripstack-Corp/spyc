@@ -9,6 +9,7 @@ use super::{archive_ancestor_of, display_name};
 use crate::app::archive_ops::{ArchiveOp, MaterializeThen};
 use crate::app::archive_route::PendingChange;
 use crate::app::{App, Effect};
+use crate::archive::mount::Given;
 use crate::archive::read::print::Origin;
 
 impl App {
@@ -93,6 +94,7 @@ impl App {
             // but not its unwritten changes: those would vanish with nothing to
             // put them back into, so say so instead.
             ArchiveSink::UnmountFirst { archives, effect } => {
+                self.scan_archive_edits();
                 if let Some(dirty) = archives.iter().find(|a| self.mount_is_dirty(a)) {
                     self.state.flash_error(format!(
                         "{}: unwritten changes — :archive write or :archive discard first",
@@ -111,6 +113,8 @@ impl App {
             }
             ArchiveSink::Record(changes) => {
                 if !self.refuse_changes_while_written(&changes) {
+                    // An edit from before a removal goes with the member.
+                    self.scan_archive_edits();
                     self.record_pending(changes);
                 }
                 None
@@ -157,6 +161,7 @@ impl App {
             entries,
             staging_root,
             then,
+            placed: self.runtime.archive_shared.placed.clone(),
         }))
     }
 
@@ -205,6 +210,9 @@ impl App {
                         match &staged {
                             Some(_) => {
                                 mount.journal.forget_addition(&inner);
+                                // Its path may be known to who is saving it.
+                                let given = Given::of(inner.clone());
+                                mount.given.insert(PathBuf::from(&inner), given);
                             }
                             None => mount.journal.delete(inner),
                         }

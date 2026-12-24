@@ -7,9 +7,10 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender};
 
+use super::given::{Placed, unrecorded_save};
 use crate::app::file_ops::PagerDest;
 use crate::app::{App, Message, Wake};
-use crate::archive::journal::StagedStats;
+use crate::archive::journal::{StagedStat, StagedStats};
 use crate::archive::mount::ArchiveMount;
 
 /// A watch on a mount's staging folder, started on the mount's worker before
@@ -24,6 +25,8 @@ pub struct StagingWatch {
     seen: Receiver<Seen>,
     /// Members the watch named that no check has looked at yet.
     touched: HashSet<String>,
+    /// The same of paths a member had before (`ArchiveMount::given`).
+    pub(super) old_paths: HashSet<PathBuf>,
     #[cfg(test)]
     tx: Sender<Seen>,
 }
@@ -99,6 +102,7 @@ impl StagingWatch {
             root,
             seen,
             touched: HashSet::new(),
+            old_paths: HashSet::new(),
             #[cfg(test)]
             tx: inject,
         })
@@ -144,14 +148,26 @@ impl App {
     /// members handed to an editor and the ones the watch named since the
     /// last check; without one, every member spyc recorded. Either way, the
     /// ones whose change is already pending too: noticing an edit ends the
-    /// watch for it, and a write is planned from these.
+    /// watch for it, and a write is planned from these. A file no record is of
+    /// is there only as another program's save (`given`).
     pub(super) fn staged_now(&self, mount: &ArchiveMount) -> StagedStats {
+        let mut now = self.staged_candidates_now(mount);
+        now.retain(|inner, stat| {
+            mount.staged.contains_key(inner)
+                || mount.journal.is_replaced(inner)
+                || unrecorded_save(mount, inner, stat, &self.runtime.archive_shared.placed)
+        });
+        now
+    }
+
+    fn staged_candidates_now(&self, mount: &ArchiveMount) -> StagedStats {
         let pending = mount.journal.changes().iter().filter_map(|c| match c {
             crate::archive::Change::Replaced { inner } => mount.index.get(inner),
             _ => None,
         });
         let Some(watch) = self.runtime.staging_watches.get(mount.archive()) else {
-            return stats_of(&mount.staging_root, recorded_members(mount).chain(pending));
+            let known = recorded_members(mount).chain(mount.unrecorded());
+            return stats_of(&mount.staging_root, known.chain(pending));
         };
         stats_of(
             &mount.staging_root,
@@ -159,7 +175,6 @@ impl App {
                 .editing
                 .iter()
                 .chain(&watch.touched)
-                .filter(|inner| mount.staged.contains_key(*inner))
                 .filter_map(|inner| mount.index.get(inner))
                 .chain(pending),
         )
@@ -387,7 +402,7 @@ impl App {
     }
 
     /// The mount and journal path a staged file stands for.
-    fn staged_owner(&self, real: &Path) -> Option<(PathBuf, String)> {
+    pub(super) fn staged_owner(&self, real: &Path) -> Option<(PathBuf, String)> {
         let at = self.mount_path_for_staged(real)?;
         let (mount, _) = self.state.mounts.member_of(&at)?;
         let entry = mount.entry_at(&at)?;
@@ -433,32 +448,6 @@ impl App {
         if let Some(op) = op {
             self.spawn_file_op(op);
         }
-    }
-
-    /// Remember what a freshly staged file looked like, so an edit spyc didn't
-    /// make is visible later as a size/mtime that no longer matches.
-    pub(super) fn record_staged(&mut self, real: &Path) {
-        let Ok(md) = std::fs::metadata(real) else {
-            return;
-        };
-        // Keyed by **journal path**, which is what every reader of this map uses.
-        // The staging-relative path is not the same string: a case-colliding member
-        // stages under the reserved directory, so recording its location gave one
-        // member two names and its edits were never noticed.
-        let Some((archive, inner)) = self.staged_owner(real) else {
-            return;
-        };
-        let Some(mount) = self.state.mounts.get_mut(&archive) else {
-            return;
-        };
-        mount.staged.insert(
-            inner,
-            crate::archive::journal::StagedStat {
-                size: md.len(),
-                mtime: md.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH),
-                is_dir: md.is_dir(),
-            },
-        );
     }
 
     /// Stat every pending addition into its mount's `staged` map.
@@ -517,6 +506,7 @@ impl App {
             return;
         }
         let mut named: Vec<(PathBuf, String)> = Vec::new();
+        let mut old: Vec<(PathBuf, PathBuf)> = Vec::new();
         let mut dropped: Vec<PathBuf> = Vec::new();
         for (archive, watch) in &self.runtime.staging_watches {
             let Some(mount) = self.state.mounts.get(archive) else {
@@ -532,6 +522,9 @@ impl App {
                     let Ok(rel) = path.strip_prefix(&watch.root) else {
                         continue;
                     };
+                    if mount.given.contains_key(rel) {
+                        old.push((archive.clone(), rel.to_path_buf()));
+                    }
                     if let Some((owner, inner)) = self.staged_owner(&mount.staging_root.join(rel))
                         && owner == *archive
                     {
@@ -548,13 +541,18 @@ impl App {
                 watch.touched.insert(inner);
             }
         }
+        for (archive, rel) in old {
+            if let Some(watch) = self.runtime.staging_watches.get_mut(&archive) {
+                watch.old_paths.insert(rel);
+            }
+        }
     }
 
     /// Each mount's members worth a stat, by archive: those handed to an
     /// editor, and, for a mount whose staging folder is watched, those the
     /// watch named, which this takes. A mount that isn't watched adds every
-    /// member it recorded when `every` is set, or it recorded at most
-    /// [`AUTO_SCAN_MAX`].
+    /// member it recorded, and those at a path given out before, when `every`
+    /// is set, or there are at most [`AUTO_SCAN_MAX`].
     fn edit_candidates(&mut self, every: bool) -> Vec<(PathBuf, Vec<String>)> {
         self.note_staging_edits();
         let mut out = Vec::new();
@@ -562,8 +560,9 @@ impl App {
             let mut candidates: Vec<String> = m.editing.clone();
             let more: Vec<String> = match self.runtime.staging_watches.get_mut(m.archive()) {
                 Some(watch) => watch.touched.drain().collect(),
-                None if every || m.staged.len() <= AUTO_SCAN_MAX => {
-                    m.staged.keys().cloned().collect()
+                None if every || m.staged.len() + m.given.len() <= AUTO_SCAN_MAX => {
+                    let unrecorded = m.unrecorded().map(|entry| &entry.inner);
+                    m.staged.keys().chain(unrecorded).cloned().collect()
                 }
                 None => Vec::new(),
             };
@@ -602,9 +601,7 @@ impl App {
         if self.state.mounts.is_empty() {
             return false;
         }
-        let taken_back = self.put_back_edits();
-        let candidates = self.edit_candidates(false);
-        self.record_changed(candidates) || taken_back
+        self.look_for_edits(false)
     }
 
     /// The same over every staged member of a mount that isn't watched — for
@@ -617,9 +614,15 @@ impl App {
         if self.state.mounts.is_empty() {
             return false;
         }
+        self.look_for_edits(true)
+    }
+
+    fn look_for_edits(&mut self, every: bool) -> bool {
         let taken_back = self.put_back_edits();
-        let candidates = self.edit_candidates(true);
-        self.record_changed(candidates) || taken_back
+        let candidates = self.edit_candidates(every);
+        let changed = self.record_changed(candidates);
+        let old = self.take_old_path_saves(every);
+        taken_back || changed || old
     }
 
     /// Record which of each mount's `candidates` changed.
@@ -628,7 +631,8 @@ impl App {
             .into_iter()
             .filter_map(|(archive, candidates)| {
                 let mount = self.state.mounts.get(&archive)?;
-                let changed = changed_among(mount, &candidates);
+                let changed =
+                    changed_among(mount, &candidates, &self.runtime.archive_shared.placed);
                 (!changed.is_empty()).then_some((archive, changed))
             })
             .collect();
@@ -638,7 +642,7 @@ impl App {
     /// Enter the detected changes into each journal, and stop watching them.
     /// One already there isn't entered twice, and a member the archive no
     /// longer holds, removed while an editor had it open, is one to add.
-    fn record_replacements(&mut self, found: Vec<(PathBuf, Vec<String>)>) -> bool {
+    pub(super) fn record_replacements(&mut self, found: Vec<(PathBuf, Vec<String>)>) -> bool {
         let any = !found.is_empty();
         for (archive, changed) in found {
             let Some(mount) = self.state.mounts.get_mut(&archive) else {
@@ -738,6 +742,16 @@ fn stat_staged(path: &Path) -> std::io::Result<std::fs::Metadata> {
     std::fs::metadata(path)
 }
 
+/// The same as a record of it has it; `None` with nothing there.
+pub(super) fn stat_file(path: &Path) -> Option<StagedStat> {
+    let md = stat_staged(path).ok()?;
+    Some(StagedStat {
+        size: md.len(),
+        mtime: md.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH),
+        is_dir: md.is_dir(),
+    })
+}
+
 #[cfg(test)]
 thread_local! {
     static STAGED_STATS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -753,34 +767,26 @@ pub(in crate::app) fn staged_stats_taken() -> usize {
 ///
 /// A handful of reads costs nothing; a streamed tarball's whole member list would
 /// cost tens of milliseconds per keypress.
-const AUTO_SCAN_MAX: usize = 256;
+pub(super) const AUTO_SCAN_MAX: usize = 256;
 
 /// Which of `candidates` has a staged copy that no longer matches what spyc
-/// recorded — skipping any already recorded as replaced, and any spyc never
-/// recorded: a copy it is still extracting is not an edit.
-fn changed_among(mount: &ArchiveMount, candidates: &[String]) -> Vec<String> {
+/// recorded, or that no record is of and isn't spyc's own ([`unrecorded_save`])
+/// — skipping any already recorded as replaced.
+fn changed_among(mount: &ArchiveMount, candidates: &[String], placed: &Placed) -> Vec<String> {
     candidates
         .iter()
         .filter(|inner| !mount.journal.is_replaced(inner))
         .filter(|inner| {
-            let Some(recorded) = mount.staged.get(inner.as_str()) else {
-                return false;
-            };
             let Some(entry) = mount.index.get(inner) else {
                 return false;
             };
-            let Ok(md) = stat_staged(&mount.staging_path(entry)) else {
+            let Some(now) = stat_file(&mount.staging_path(entry)).filter(|now| !now.is_dir) else {
                 return false;
             };
-            if md.is_dir() {
-                return false;
-            }
-            let now = crate::archive::journal::StagedStat {
-                size: md.len(),
-                mtime: md.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH),
-                is_dir: false,
-            };
-            *recorded != now
+            mount.staged.get(inner.as_str()).map_or_else(
+                || unrecorded_save(mount, inner, &now, placed),
+                |recorded| *recorded != now,
+            )
         })
         .cloned()
         .collect()

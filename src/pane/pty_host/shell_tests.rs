@@ -25,6 +25,11 @@ const STARTS: usize = if cfg!(target_os = "macos") { 2 } else { 100 };
 /// Run `case`, an ignored test of this module, in a copy of the test binary
 /// with no `SHELL`, so no other test's environment changes.
 fn without_shell(case: &str) -> (Output, String) {
+    with_shell(case, None)
+}
+
+/// [`without_shell`], with `SHELL` set to `shell` where there is one.
+fn with_shell(case: &str, shell: Option<&str>) -> (Output, String) {
     let out = Command::new(std::env::current_exe().expect("the test binary"))
         .args([
             "--exact",
@@ -34,6 +39,7 @@ fn without_shell(case: &str) -> (Output, String) {
             "--test-threads=1",
         ])
         .env_remove("SHELL")
+        .envs(shell.map(|shell| ("SHELL", shell)))
         .env(ALONE, "1")
         .fork_output()
         .expect("run the case in a process of its own");
@@ -138,12 +144,13 @@ fn the_tests_own_commands_look_the_user_up_one_at_a_time() {
     );
 }
 
-/// Run by [`a_program_started_without_shell_gets_the_password_databases`].
+/// Run by [`a_program_started_without_shell_gets_the_password_databases`] and
+/// [`a_program_started_with_shell_set_keeps_it`].
 #[test]
-#[ignore = "run in a process of its own, without SHELL"]
+#[ignore = "run in a process of its own, for the SHELL it is given"]
 fn says_the_shell_it_got() {
     use std::io::Read;
-    if !alone() {
+    if std::env::var_os(ALONE).is_none() {
         return;
     }
     let argv = ["/bin/sh", "-c", "echo \"got=$SHELL=\""].map(str::to_string);
@@ -173,6 +180,13 @@ fn a_program_started_without_shell_gets_the_password_databases() {
         .unwrap_or("/bin/sh");
     let (_, said) = without_shell("says_the_shell_it_got");
     assert!(said.contains(&format!("got={listed}=")), "{listed}: {said}");
+}
+
+/// A `SHELL` spyc has is its programs' too, one that can't run included.
+#[test]
+fn a_program_started_with_shell_set_keeps_it() {
+    let (_, said) = with_shell("says_the_shell_it_got", Some("/a/shell/of/mine"));
+    assert!(said.contains("got=/a/shell/of/mine="), "{said}");
 }
 
 /// #1325's sites, all of them: no code of spyc's calls a user or group lookup

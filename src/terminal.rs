@@ -300,6 +300,10 @@ static ORIGINAL_TERMIOS: std::sync::OnceLock<libc::termios> = std::sync::OnceLoc
 /// had stalled (#2189).
 static RESTORE_OUT: std::sync::OnceLock<std::os::fd::OwnedFd> = std::sync::OnceLock::new();
 
+/// The line [`signal_terminate`] leaves on the terminal for a SIGTERM, built
+/// with [`RESTORE_SEQ`]: `spyc attach`'s, which says why it ended (#2191).
+static TERMINATED_SAYS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
 /// Standard output's terminal opened again, non-blocking: a description of its
 /// own, so the flag leaves standard output's, which the shell shares, as it
 /// was. `None` when standard output is no terminal or its path can't be read.
@@ -386,7 +390,7 @@ extern "C" fn signal_noop(_: libc::c_int) {}
 /// defaults on — with `?1000h` still armed, so every pointer move and click
 /// emits escape garbage into the shell for the rest of the session.
 ///
-/// Async-signal-safe by construction: two atomic reads, one `write` of a string built at startup
+/// Async-signal-safe by construction: two atomic reads, a `write` each of at most two strings built at startup
 /// to a descriptor that never waits (`RESTORE_OUT`), one `tcsetattr`, then `_exit`. No allocation, no locks, no stdio (`exit`
 /// would run atexit handlers and flush buffers — neither is safe here).
 extern "C" fn signal_terminate(sig: libc::c_int) {
@@ -400,13 +404,16 @@ extern "C" fn signal_terminate(sig: libc::c_int) {
     // uninitialized one (signal before `setup_terminal`) just skips its step.
     unsafe {
         let in_tmux = RESTORE_IN_TMUX.load(Ordering::SeqCst);
+        let out = RESTORE_OUT
+            .get()
+            .map_or(libc::STDOUT_FILENO, std::os::fd::AsRawFd::as_raw_fd);
+        // Best-effort: a partial or failed write can't be retried safely, and
+        // we're about to exit regardless.
         if let Some(seq) = RESTORE_SEQ[usize::from(in_tmux)].get() {
-            // Best-effort: a partial or failed write can't be retried safely,
-            // and we're about to exit regardless.
-            let out = RESTORE_OUT
-                .get()
-                .map_or(libc::STDOUT_FILENO, std::os::fd::AsRawFd::as_raw_fd);
             libc::write(out, seq.as_ptr().cast::<libc::c_void>(), seq.len());
+        }
+        if let Some(said) = TERMINATED_SAYS.get().filter(|_| sig == libc::SIGTERM) {
+            libc::write(out, said.as_ptr().cast::<libc::c_void>(), said.len());
         }
         if let Some(termios) = ORIGINAL_TERMIOS.get() {
             libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, termios);
@@ -554,8 +561,9 @@ pub fn detach_reset(terminal: &mut Tui) -> Result<()> {
 
 /// `spyc attach`: a terminal showing a spyc through its jar is restored as
 /// spyc restores its own when a signal ends it. A takeover ends the old client
-/// with SIGTERM, and that terminal is then left as it was before.
-pub fn restore_on_signal() {
+/// with SIGTERM, and that terminal is then left as it was before, `said` on it.
+pub fn restore_on_signal(said: &str) {
+    let _ = TERMINATED_SAYS.set(format!("{said}\r\n"));
     stash_restore();
     install_signal_handlers();
 }
@@ -1081,6 +1089,35 @@ mod mouse_reporting_tests {
             .expect("RESET ends")
             .0;
         literal.replace("\\x1b", "\x1b")
+    }
+
+    /// What a spyc prints once it has left its screen stays, the attach
+    /// client's own reset and last line after it: a terminal puts the cursor
+    /// back where it was before the alternate screen each time that is left,
+    /// though it was left already (#2192). A spyc that died on it leaves the
+    /// client to do so, and the line goes where the shell was.
+    #[test]
+    fn the_attach_clients_last_line_goes_below_what_spyc_printed_last() {
+        use crate::pane::engine::{Engine as _, TerminalScreen as _};
+        let last = "[the program exited]\r\n";
+        let shown = |ended: &str| {
+            let mut screen = crate::pane::PaneEngine::new(6, 60, 100);
+            screen.process(b"$ spyc attach\r\n\x1b[?1049h\x1b[4;9Hspyc's screen");
+            screen.process(ended.as_bytes());
+            screen.process(attach_client_reset().as_bytes());
+            screen.process(last.as_bytes());
+            screen.screen().contents()
+        };
+        let quit = format!("{}session SAGE moved\r\n", super::terminal_restore_seq());
+        assert_eq!(
+            shown(&quit).trim_end(),
+            "$ spyc attach\nsession SAGE moved\n[the program exited]"
+        );
+        assert_eq!(
+            shown("").trim_end(),
+            "$ spyc attach\n[the program exited]",
+            "a spyc that died on its screen"
+        );
     }
 
     /// Every mode spyc sets on its terminal, each as the bytes that set it:

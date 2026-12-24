@@ -278,12 +278,17 @@ impl Attached {
 
     /// A client the jar has as its owner, whatever its program answers.
     fn owning(jar: &Jar, env: &[(&str, &std::ffi::OsStr)]) -> Self {
+        Self::owning_sized(jar, env, (24, 80))
+    }
+
+    /// [`Self::owning`], on a terminal that reads as `rows` and `cols`.
+    fn owning_sized(jar: &Jar, env: &[(&str, &std::ffi::OsStr)], (rows, cols): (u16, u16)) -> Self {
         let token_file = jar.dir.path().join("token");
         std::fs::write(&token_file, TOKEN).unwrap();
         let pair = native_pty_system()
             .openpty(PtySize {
-                rows: 24,
-                cols: 80,
+                rows,
+                cols,
                 pixel_width: 0,
                 pixel_height: 0,
             })
@@ -362,8 +367,8 @@ impl Attached {
     }
 
     /// Type `line` until the program answers it. The jar names its owner as
-    /// the client connects, a moment before the client relays keys, and keys
-    /// typed before then go nowhere.
+    /// the client connects again, a moment before the client relays keys, and
+    /// keys typed before then go nowhere.
     fn type_until_shown(&mut self, line: &str) {
         let answer = format!("got={line}");
         let mut patience = patience::Patience::new(format!("the program to answer {line}"));
@@ -384,6 +389,22 @@ impl Attached {
         let mut patience = patience::Patience::new("the client to attach");
         while jar.described("owner_pid") != Some(self.pid().to_string()) {
             patience.tick(|| format!("the client never attached: {}", self.shown()));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Wait for the jar to have `rows` and `cols` as its size.
+    fn wait_size_heard(&self, jar: &Jar, (rows, cols): (u16, u16)) {
+        let want = format!("{rows}x{cols}");
+        let mut patience = patience::Patience::new(format!("the jar to hear the window's {want}"));
+        while jar.described("size").as_deref() != Some(want.as_str()) {
+            patience.tick(|| {
+                format!(
+                    "the jar still has {:?}; the terminal showed: {}",
+                    jar.described("size"),
+                    self.shown()
+                )
+            });
             std::thread::sleep(Duration::from_millis(20));
         }
     }
@@ -803,6 +824,86 @@ fn a_client_back_while_its_jar_is_parked_attaches_once_the_park_ends() {
     assert!(term.running(), "the client ended: {}", term.shown());
 }
 
+/// Keys typed once the jar has the client as its owner, and before the client
+/// can send them, reach the program: the first `exit` typed at a session taken
+/// over in its subshell was lost there.
+#[test]
+fn keys_typed_as_the_client_takes_its_connection_into_use_reach_the_program() {
+    let jar = Jar::start();
+    let pauses = Pauses::new(&["attach-linking"]);
+    let mut term = Attached::owning(&jar, &pauses.env("attach-linking"));
+    let linking = pauses.reached("attach-linking");
+    term.type_keys(b"first\r");
+    // Time for a client that reads them now to do so.
+    std::thread::sleep(Duration::from_millis(500));
+    drop(linking);
+    term.type_until_shown("later");
+    assert!(
+        term.shown().contains("got=first"),
+        "keys typed as the client attached never reached the program: {}",
+        term.shown()
+    );
+}
+
+/// A jar, stopped, that dropped this client for silence before that: the
+/// client has asked it why, and got no answer (its pause
+/// `describe-unanswered`). With what lets the jar go on.
+fn asking_a_stopped_jar() -> (Jar, Attached, impl Fn()) {
+    use rustix::process::{Pid, Signal, kill_process};
+    let pauses = Pauses::new(&["describe-unanswered"]);
+    let jar = Jar::start_with(&["--deadline-ms", "3000"]);
+    let term = Attached::start_env(&jar, &pauses.env("describe-unanswered"));
+    let of = |pid: u32| Pid::from_raw(i32::try_from(pid).unwrap()).unwrap();
+    let (client, stopped) = (of(term.pid()), of(jar.process.id()));
+    kill_process(client, Signal::STOP).unwrap();
+    let mut patience = patience::Patience::new("the jar to drop the stopped client");
+    while jar.described("owner_left").as_deref() != Some("silent") {
+        patience.tick(String::new);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    kill_process(stopped, Signal::STOP).unwrap();
+    kill_process(client, Signal::CONT).unwrap();
+    drop(pauses.reached("describe-unanswered"));
+    (jar, term, move || {
+        kill_process(stopped, Signal::CONT).unwrap();
+    })
+}
+
+/// #1925: a jar that answers nothing for longer than any park, as on a
+/// computer just woken, still runs by its lock, so the client dropped for
+/// silence waits for it, and attaches again once it answers.
+#[test]
+fn a_client_outwaits_a_jar_stopped_for_long() {
+    let (jar, mut term, go_on) = asking_a_stopped_jar();
+    let mut patience = patience::Patience::new("the client to say that it waits, or to end");
+    while term.running() && !term.shown().contains("waiting for it") {
+        patience.tick(|| term.shown());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    go_on();
+    assert!(
+        term.running(),
+        "the client gave up on a jar that runs: {:?}",
+        term.shown()
+    );
+    term.wait_attached(&jar);
+    term.type_until_shown("back");
+}
+
+/// #1925: `^\` leaves a client that waits for a jar that answers nothing.
+#[test]
+fn ctrl_backslash_leaves_the_wait_for_a_stopped_jar() {
+    let (_jar, mut term, go_on) = asking_a_stopped_jar();
+    let mut patience = patience::Patience::new("the client to leave");
+    while term.running() {
+        term.type_keys(&[0x1c]);
+        patience.tick(|| term.shown());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    go_on();
+    term.wait_shown("[detached]");
+}
+
 /// Keys the client read while it was dropped, still to go out as it attaches
 /// again, were typed blind too, and never reach the new connection. A debug
 /// client holds the terminal's keys until the file `SPYC_ATTACH_HOLD_INPUT` names
@@ -943,6 +1044,202 @@ fn a_client_dropped_again_after_dropping_blind_keys_attaches_with_nothing_typed(
         });
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// A client dropped for silence attaches again, its window at `started` as it
+/// sends the size, and at `resized` before the relay takes the new connection
+/// into use: the jar hears `resized` (#2525). The client looks at its window
+/// once in between, with no connection to send on.
+fn a_resize_as_the_client_attaches_again_reaches_the_jar(started: (u16, u16), resized: (u16, u16)) {
+    use rustix::process::{Pid, Signal, kill_process};
+    let pauses = Pauses::new(&[]);
+    let jar = Jar::start_with(&["--deadline-ms", "3000"]);
+    let points = "attach-starting,attach-linking,attach-size-look,attach-size-looked";
+    let term = Attached::start_env(&jar, &pauses.env(points));
+    let pid = Pid::from_raw(i32::try_from(term.pid()).unwrap()).unwrap();
+    kill_process(pid, Signal::STOP).unwrap();
+    let mut patience = patience::Patience::new("the jar to drop the stopped client");
+    while jar.described("owner_left").as_deref() != Some("silent") {
+        patience.tick(String::new);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    pauses.make("attach-starting");
+    pauses.make("attach-linking");
+    kill_process(pid, Signal::CONT).unwrap();
+    let starting = pauses.reached("attach-starting");
+    term.resize(started.0, started.1);
+    drop(starting);
+    let linking = pauses.reached("attach-linking");
+    term.resize(resized.0, resized.1);
+    // A whole look at the window, begun after the resize.
+    pauses.make("attach-size-look");
+    let look = pauses.reached("attach-size-look");
+    pauses.make("attach-size-looked");
+    drop(look);
+    drop(pauses.reached("attach-size-looked"));
+    drop(linking);
+    term.wait_size_heard(&jar, resized);
+}
+
+#[test]
+fn a_window_resized_as_the_client_attaches_again_reaches_the_jar() {
+    a_resize_as_the_client_attaches_again_reaches_the_jar((24, 80), (30, 90));
+}
+
+/// Back at the size the client had before it was dropped, which the jar has
+/// been told it left.
+#[test]
+fn a_window_resized_back_as_the_client_attaches_again_reaches_the_jar() {
+    a_resize_as_the_client_attaches_again_reaches_the_jar((30, 90), (24, 80));
+}
+
+/// A terminal that has never been given a size (a serial console, a
+/// container's before its first resize) reads as 0 there: the jar hears 24
+/// rows or 80 columns for that side, and the real size once the terminal has
+/// one (#1866).
+#[test]
+fn an_attach_from_a_terminal_with_no_size_gets_a_usable_one() {
+    let jar = Jar::start_running(&[], &test_programs::echoes_lines_and_size());
+    let mut term = Attached::owning_sized(&jar, &[], (0, 0));
+    term.type_until_shown("size");
+    assert!(
+        term.shown().contains("size=24 80"),
+        "the program's terminal at an attach from one of 0x0: {}",
+        term.shown()
+    );
+    term.resize(30, 100);
+    term.wait_size_heard(&jar, (30, 100));
+    drop(term);
+    for (reads, heard) in [
+        ((0, 100), (24, 100)),
+        ((40, 0), (40, 80)),
+        ((0, 0), (24, 80)),
+    ] {
+        let mut patience = patience::Patience::new("the last client to leave the jar");
+        while !jar
+            .described("owner")
+            .is_some_and(|o| o.starts_with("none"))
+        {
+            patience.tick(|| format!("the jar's owner: {:?}", jar.described("owner")));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let term = Attached::owning_sized(&jar, &[], reads);
+        term.wait_size_heard(&jar, heard);
+    }
+}
+
+/// Text of `len` bytes in numbered lines, no two alike.
+fn numbered(len: usize) -> Vec<u8> {
+    (0u32..)
+        .flat_map(|n| format!("{n:09}\n").into_bytes())
+        .take(len)
+        .collect()
+}
+
+/// A client that relays keys to a program that reads none until `go` exists,
+/// prints `n` bytes then, and copies what it reads to the file returned.
+fn typing_at_a_program_that_waits(go: &std::path::Path, n: u64) -> (Jar, Attached, PathBuf) {
+    let out = go.with_file_name("read");
+    let jar = Jar::start_running(
+        &[],
+        &test_programs::waits_then_prints_and_copies_to(go, n, &out),
+    );
+    let term = Attached::owning(&jar, &[]);
+    // A size goes only once keys do.
+    term.resize(30, 90);
+    term.wait_size_heard(&jar, (30, 90));
+    (jar, term, out)
+}
+
+/// Type more than the jar holds for its program, all of it sent on: the size
+/// goes after what was typed before it, but for what the terminal still held.
+fn paste_past_the_inbox(jar: &Jar, term: &mut Attached) -> Vec<u8> {
+    let typed = numbered(spyc_jar::limits::INBOX_CAP + (1 << 20));
+    term.type_keys(&typed);
+    term.resize(31, 91);
+    term.wait_size_heard(jar, (31, 91));
+    typed
+}
+
+/// #2118: a paste past what the jar holds, typed while the program reads
+/// nothing, reaches it whole once it reads, and what is typed after it comes
+/// after it: never a paste with a hole in it.
+#[test]
+fn a_paste_past_the_jars_inbox_reaches_the_program_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let go = dir.path().join("go");
+    let (jar, mut term, out) = typing_at_a_program_that_waits(&go, 0);
+    let mut typed = paste_past_the_inbox(&jar, &mut term);
+    std::fs::write(&go, "").unwrap();
+    let read = |what: &str, until: &dyn Fn(&[u8]) -> bool| {
+        let mut patience = patience::Patience::new(format!("the program to read {what}"));
+        loop {
+            let read = std::fs::read(&out).unwrap_or_default();
+            if until(&read) {
+                return read;
+            }
+            patience.tick(|| format!("{} bytes read", read.len()));
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    // Once it has read this much the jar takes input again.
+    read("some of the paste", &|read| read.len() > 1 << 20);
+    term.type_keys(b"after\n");
+    typed.extend(b"after\n");
+    let read = read("what came after", &|read| read.ends_with(b"after\n"));
+    let same = read.iter().zip(&typed).take_while(|(r, t)| r == t).count();
+    assert!(
+        read == typed,
+        "{} bytes typed, {} read, the first {same} of them as typed",
+        typed.len(),
+        read.len()
+    );
+}
+
+/// #2118: `^\` detaches from a program that reads nothing, however much waits
+/// for it, and the client says that what waited may not have been read.
+#[test]
+fn a_detach_with_a_paste_waiting_says_it_may_not_have_been_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let (jar, mut term, _) = typing_at_a_program_that_waits(&dir.path().join("go"), 0);
+    paste_past_the_inbox(&jar, &mut term);
+    let mut patience = patience::Patience::new("the client to detach");
+    while term.running() {
+        patience.tick(|| "the client never detached".to_string());
+        term.type_keys(b"\x1c");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    term.wait_shown("[detached");
+    term.wait_shown("]\r\n");
+    assert!(
+        term.shown()
+            .contains(" bytes typed may not have been read]"),
+        "the client didn't say what it left: {:?}",
+        term.shown()
+    );
+}
+
+/// Keys go to the program at once though the terminal has stopped reading what
+/// it prints: none waits for the jar's answer to the one before, which comes
+/// behind that output.
+#[test]
+fn keys_typed_at_a_flood_the_terminal_doesnt_read_reach_the_program() {
+    let dir = tempfile::tempdir().unwrap();
+    let go = dir.path().join("go");
+    let (_jar, mut term, out) = typing_at_a_program_that_waits(&go, 1_000_000);
+    term.pause(true);
+    std::fs::write(&go, "").unwrap();
+    let mut typed = String::new();
+    for line in ["one\n", "two\n", "three\n"] {
+        term.type_keys(line.as_bytes());
+        typed.push_str(line);
+        let mut patience = patience::Patience::new(format!("the program to read {line:?}"));
+        while std::fs::read_to_string(&out).unwrap_or_default() != typed {
+            patience.tick(|| format!("read: {:?}", std::fs::read_to_string(&out)));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    term.pause(false);
 }
 
 /// What a PTY showed, the shell on it (to wait on) and its keys.

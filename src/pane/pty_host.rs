@@ -41,6 +41,8 @@ mod jarred;
 #[cfg(test)]
 mod late_end_tests;
 pub(super) mod native;
+#[cfg(target_os = "macos")]
+pub mod own_fds;
 mod program_end;
 mod reader;
 mod reap;

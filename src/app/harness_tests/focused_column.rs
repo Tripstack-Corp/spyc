@@ -400,9 +400,8 @@ fn an_undo_in_a_leaves_bs_graveyard_cursor_on_its_version() {
     });
 }
 
-/// Both columns show the graveyard, and `a` restores its newest version. `b`
-/// still draws the rows it had, so its row numbers are one off the graveyard's:
-/// `P` restores the version `b` shows under its cursor.
+/// Both columns show the graveyard, and `a` restores its newest version, a row
+/// above `b`'s cursor. `P` restores the version `b` shows under its cursor.
 #[test]
 fn a_restore_in_a_leaves_b_restoring_the_version_it_shows() {
     let tmp = tempfile::tempdir().unwrap();
@@ -558,4 +557,71 @@ fn the_inventorys_keys_take_the_item_drawn_after_a_project_switch() {
             "x takes another item than the one drawn"
         );
     });
+}
+
+/// `b` still shows the graveyard when `a` leaves its own, by `:graveyard`
+/// again or for the inventory: `p` there restores the entry it draws.
+#[test]
+fn leaving_the_graveyard_in_a_leaves_bs_its_entries() {
+    for how in ["closed", "inventory"] {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let (mut app, _a, b) = two_columns(tmp.path(), &[], &[]);
+            bury(tmp.path(), &["x", "y"]);
+            app.state.open_graveyard_view();
+            keyboard_in(&mut app, state::Side::Left);
+            app.state.open_graveyard_view();
+            if how == "closed" {
+                app.state.open_graveyard_view();
+            } else {
+                app.state.toggle_inventory_view();
+            }
+
+            keyboard_in(&mut app, state::Side::Right);
+            app.state.rebuild_rows();
+            assert_eq!(b_col(&app).rows.len(), 2, "{how}: b's rows");
+            app.handle_key(key('p')).unwrap();
+            let restored = ["x", "y"].iter().filter(|n| b.join(n).exists()).count();
+            assert_eq!(restored, 1, "{how}: {:?}", app.flash_text());
+        });
+    }
+}
+
+/// A file removed in `a` is listed at once in the graveyard `b` shows.
+#[test]
+fn a_delete_in_a_is_listed_in_bs_graveyard() {
+    use crate::app::graveyard_ops::{GraveyardOp, run_graveyard_op};
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let (mut app, a, _b) = two_columns(tmp.path(), &["gone.txt"], &[]);
+        bury(tmp.path(), &["x"]);
+        app.state.open_graveyard_view();
+        keyboard_in(&mut app, state::Side::Left);
+        app.file_graveyard_outcome(run_graveyard_op(GraveyardOp::Archive {
+            paths: vec![a.join("gone.txt")],
+        }));
+        app.apply_graveyard_outcomes();
+        assert_eq!(b_col(&app).rows.len(), 2, "b lists the file just removed");
+    });
+}
+
+/// Both columns show the graveyard. An entry `a` restores or purges leaves
+/// `b`'s rows with it.
+#[test]
+fn an_entry_taken_in_a_leaves_bs_graveyard_rows() {
+    for k in ["p", "P", "x", "dd"] {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let (mut app, _a, _b) = two_columns(tmp.path(), &[], &[]);
+            bury_versions(tmp.path(), &["older", "newer"]);
+            app.state.open_graveyard_view();
+            keyboard_in(&mut app, state::Side::Left);
+            app.state.open_graveyard_view();
+            for c in k.chars() {
+                app.handle_key(key(c)).unwrap();
+            }
+            assert_eq!(app.state.graveyard.len(), 1, "premise: {k} took one");
+            assert_eq!(b_col(&app).rows.len(), 1, "{k}: b's rows");
+        });
+    }
 }

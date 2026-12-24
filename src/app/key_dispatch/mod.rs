@@ -214,8 +214,7 @@ impl App {
             route::InputSink::PagerKey => return Ok(self.handle_pager_key(key)),
             route::InputSink::PaneScroll => return Ok(self.handle_pane_scroll_key(key)),
             route::InputSink::PaneExitedFlash => {
-                self.state
-                    .flash_info("pane exited — `^a-R` to restart, `^a-x` to close");
+                self.state.flash_info(self.exited_hint());
                 return Ok(Vec::new());
             }
             route::InputSink::BottomPane => {
@@ -535,8 +534,7 @@ impl App {
             route::InputSink::PaneExitedFlash => {
                 // An exited tab has no live pty — flash, never write bytes to a
                 // dead pane (the former leak).
-                self.state
-                    .flash_info("pane exited — `^a-R` to restart, `^a-x` to close");
+                self.state.flash_info(self.exited_hint());
                 Vec::new()
             }
             route::InputSink::Resolver => {

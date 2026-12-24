@@ -191,3 +191,37 @@ fn a_put_into_the_archive_shows_its_size_in_the_other_column() {
         assert_eq!(added.map(|e| e.size), Some(11));
     });
 }
+
+/// Column `a`, in a folder of the archive and sorted its own way, lists that
+/// folder in that order after a change made there from `b`.
+#[test]
+fn a_column_in_a_folder_of_the_archive_keeps_its_folder_and_its_sort() {
+    beside(|t| {
+        let (app, src) = (&mut t.app, t.archive.join("src"));
+        send_a_inside(app, &src);
+        app.state.col_mut(Side::Left).sort_reversed = true;
+        assert_eq!(listed_in_a(app), ["deep/", "main.rs"], "premise");
+
+        copy_in(app, &t.dir, &src, "aaa.rs", "// brought in\n");
+
+        assert_eq!(app.state.col(Side::Left).listing.dir, src);
+        assert_eq!(listed_in_a(app), ["deep/", "main.rs", "aaa.rs"]);
+    });
+}
+
+/// The other way round: a change made from column `a`, which has the
+/// keyboard, shows in `b`, inside the archive.
+#[test]
+fn a_change_made_from_a_shows_in_b_inside_the_archive() {
+    beside(|t| {
+        let (app, archive) = (&mut t.app, &t.archive);
+        app.apply(&Action::VsplitFocusLeft).unwrap();
+        assert_eq!(app.state.focused_side(), Side::Left, "premise");
+
+        copy_in(app, &t.dir, archive, "AAA.txt", "brought in\n");
+
+        let rows = &app.state.col(Side::Right).rows;
+        let listed: Vec<&str> = rows.iter().map(|r| r.display.as_str()).collect();
+        assert_eq!(listed, ["src/", "AAA.txt", "README.md"]);
+    });
+}

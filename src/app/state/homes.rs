@@ -65,6 +65,7 @@ impl AppState {
         }
         self.flash_info(format!("PROJECT_HOME: {}", dir.display()));
         self.active_project_mut().home = Some(dir);
+        self.keeps_session = true;
     }
 
     /// Clear the active project's home, leaving it anchored at its start
@@ -80,6 +81,7 @@ impl AppState {
             return;
         }
         self.active_project_mut().home = None;
+        self.keeps_session = true;
         self.flash_info("PROJECT_HOME cleared");
     }
 
@@ -101,6 +103,7 @@ impl AppState {
         }
         self.flash_info(format!("start dir: {}", dir.display()));
         self.active_project_mut().start_dir = dir;
+        self.keeps_session = true;
     }
 
     /// `Space n`: ask for a directory to open as a project, pre-filled with

@@ -288,6 +288,27 @@ other signal spyc inherited ignored and sets no handler for (`SIGTSTP`, say)
 still reaches a foreground child ignored; `SIGHUP` under `nohup` doesn't, since
 spyc handles it.
 
+<!-- SPYC-TRAP: foreground-child-fds -->
+**On macOS a foreground child is handed its standard input, output and error
+alone.** macOS has no `pipe2` and no `accept4`: std marks a new pipe or socket
+close-on-exec a moment after making it, and a process another thread forks in
+that moment keeps it. The editor, or a job left running from `$`, can live for
+hours. Holding the pipe on which std waits for the `exec` of a tab without a
+jar, it would keep that tab from starting for as long; holding a connection,
+it would keep the other side from seeing it close. So the child marks every descriptor above 2
+close-on-exec before its program runs (`src/pane/pty_host/own_fds.rs`). It marks
+and doesn't close them, since one is the pipe on which std reports a program
+that isn't there. It lists the ones it has (`proc_pidinfo`): going through
+every number took 20 ms with a limit of 92,160 open files, and that limit can
+be a million. A jar and a program on a PTY of spyc's were safe already: a jar
+starts with `POSIX_SPAWN_CLOEXEC_DEFAULT` (`jar-program-fds`), and the other
+marks everything above 2 the same way. A clipboard command that stays running is not: it
+keeps what it was forked with (`src/clipboard.rs`). `pbcopy` ends once it has
+the text, so this takes a command of the user's own (`SPYC_CLIPBOARD`). A lock around every start would hold each
+one up behind the slowest (macOS checks a new program for seconds before its
+first run) and wouldn't cover a connection being accepted. The tests do take
+one (`src/fork_lock.rs`), since they start jars with std's `Command`.
+
 <!-- SPYC-TRAP: foreground-child-stop-continued -->
 **A foreground child stopped from its terminal is continued at once.** spyc
 has no list of stopped programs for its screen and no way back to one, so

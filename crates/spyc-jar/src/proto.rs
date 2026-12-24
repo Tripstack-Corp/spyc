@@ -333,6 +333,12 @@ pub(crate) const fn is_input(kind: u8) -> bool {
     kind == INPUT
 }
 
+/// Whether a jar that never took a frame of `kind` from its owner missed
+/// nothing by it.
+pub(crate) const fn spared(kind: u8) -> bool {
+    matches!(kind, ACK | PING | UPGRADE)
+}
+
 /// Every kind this version knows is critical: a reader that doesn't know one
 /// can't safely carry on without it.
 fn kind_and_payload(msg: &Msg) -> (u8, Vec<u8>) {

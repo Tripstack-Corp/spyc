@@ -37,7 +37,10 @@ four tiers, with a visible-approval override for Codex and agy:
    and pings "needs you: permission". A new shell prompt (OSC 133) ends
    `working` and `blocked`, and so does the shell coming back in front of a job
    that reported them (it ended, `^C` stopped it, or `^Z` put it aside); `done` and `error` stay
-   until you settle the tab.
+   until you settle the tab. Claude Code says `working` once as a turn starts and
+   nothing more until it ends, on an interrupt too, so a long turn keeps its dot
+   and its project's chip after the `working` report from its hook runs out,
+   whether or not its project is in view.
 3. **Scrape fallback** — for a state an agent's hooks can't report, spyc reads
    its *visible screen* for a known prompt: agy's tool approval or Codex's
    complete command, file-edit, MCP-tool and network approval forms. Codex scans
@@ -51,7 +54,8 @@ Codex, Claude and agy retain semantic reports (`working`, `waiting`, `done`,
 `blocked`) through output and footer redraws. Silent tool waits do not erase
 Codex or Claude `working`, and TUI redraws after a `Stop` hook do not erase
 `done` or `waiting`; the default five-minute TTL (one hour for `waiting`)
-remains a backstop, and newer reports replace older ones. Because agy ends a
+remains a backstop, past which the program's own report decides, and newer
+reports replace older ones. Because agy ends a
 turn only through `Stop` (missing on agy `< 1.1.10` or if the hook is dropped),
 an agy `working` report yields to output timing once the pane has been quiet
 for 15 seconds after the report, the pane's last output, or the answer to an
@@ -64,7 +68,9 @@ that ends on an API error fires `StopFailure` instead of `Stop`; its hook
 reports `blocked`, which pings, with a note naming the error (`stopped: rate
 limit`), since that turn won't resume by itself. A `StopFailure` that arrives
 after the turn already ended, from a request outside any turn, is recorded but
-not applied, so an idle tab stays `done`.
+not applied, so an idle tab stays `done`. A turn that finished background work
+starts is a turn like any other: Claude fires `UserPromptSubmit` as it wakes, so
+one that fails on its first request turns the tab from `waiting` to `blocked`.
 
 **Glyphs** (shape = liveness, colour = urgency):
 
@@ -183,7 +189,8 @@ next launch) and goes to the agent, rather than being eaten by a dialogue the
 user was not typing at.
 
 **Debug:** **`:why-status`** opens a pager with the active tab's state + source,
-then its full derivation; **`:activity dump`** opens one with every pane's, in
+then its full derivation (the source is `self-reported`, `program-reported` for
+OSC 7501, `scrape-fallback` or `output-timing`); **`:activity dump`** opens one with every pane's, in
 every open project. While several are open, each project's tabs are under its
 heading (`project web`, the one in view marked `(in view)`), and each MCP
 connection names the project it acts on, `(closed)` once that has closed. A

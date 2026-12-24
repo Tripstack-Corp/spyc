@@ -78,4 +78,5 @@ interpreter is off the main thread). The prompt waits while an editor or a `D`
 pager has the keyboard, so a key typed there can't answer it. Lua is `$HOME`-only:
 a project config can never run it, and `init.lua` loads only from
 `~/.config/spyc/`. Disable Lua entirely with `:lua off` or the `--no-lua` launch
-flag. Full charter: `docs/archive/LUA_SCRIPTING_PLAN.md`.
+flag. `:lua on` turns it back on and runs `init.lua`; while Lua is on it does
+nothing, and `:lua reload` runs `init.lua` again. Full charter: `docs/archive/LUA_SCRIPTING_PLAN.md`.

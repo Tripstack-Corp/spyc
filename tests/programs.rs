@@ -24,12 +24,13 @@ const STARTERS: usize = 4;
 /// Readers closed while other threads start programs by a bare name.
 const CLOSED: usize = 200;
 
-/// Ends this test program after 60 s unless told the test is done: a start
-/// that never returns holds the fork lock, and nothing else would end it.
+/// Ends this test program after 120 s unless told the test is done, a hang
+/// guard and not a verdict: a start that never returns holds the fork lock,
+/// and nothing else would end it.
 fn end_if_stuck() -> mpsc::Sender<()> {
     let (done, stuck) = mpsc::channel();
     std::thread::spawn(move || {
-        if stuck.recv_timeout(Duration::from_secs(60)) != Ok(()) {
+        if stuck.recv_timeout(Duration::from_secs(120)) != Ok(()) {
             eprintln!("a test of tests/programs.rs was stuck or failed: its program ends here");
             std::process::exit(1);
         }

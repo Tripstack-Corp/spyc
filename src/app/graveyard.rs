@@ -166,9 +166,8 @@ impl App {
                 let where_ = if to_original { "original" } else { "cwd" };
                 self.state
                     .flash_info(format!("restored {} ({where_})", entry.filename));
-                self.state.graveyard = crate::state::graveyard::Graveyard::load().entries;
                 self.state.refresh_listing(); // dest may be cwd
-                self.state.rebuild_rows();
+                self.reload_graveyard_rows();
             }
             Err(e) => {
                 self.state
@@ -187,8 +186,7 @@ impl App {
             Ok(()) => {
                 self.state
                     .flash_info(format!("→ system trash: {}", entry.filename));
-                self.state.graveyard = crate::state::graveyard::Graveyard::load().entries;
-                self.state.rebuild_rows();
+                self.reload_graveyard_rows();
             }
             Err(e) => self.state.flash_error(format!("purge failed: {e:#}")),
         }

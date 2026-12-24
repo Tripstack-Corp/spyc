@@ -127,7 +127,7 @@ fn a_listing_refresh_from_x_never_replaces_ys() {
             "X's listing replaced Y's column"
         );
         assert!(
-            !app.runtime.listing_refresh_inflight,
+            !app.runtime.listing_refresh.inflight,
             "the read is no longer in flight"
         );
     });
@@ -302,7 +302,7 @@ fn an_archive_entered_from_x_lands_in_xs_column() {
 }
 
 /// A write-back in X lands after the user moved to Y. The write re-reads the
-/// archive, and that re-read enters the archive's column: X's, not Y's.
+/// archive, and X's column, not Y's, is in it afterwards.
 #[test]
 fn a_reread_after_a_write_from_x_lands_in_xs_column() {
     with_two(|t| {
@@ -311,9 +311,6 @@ fn a_reread_after_a_write_from_x_lands_in_xs_column() {
         build_zip(&zip);
         kick_mount(app, &zip);
         settle_archive(app);
-        // Back out of the archive without `chdir`, which would move the
-        // process cwd into a temp dir this test deletes.
-        app.state.cur_mut().listing = crate::fs::listing::Listing::read(&t.x_home).unwrap();
         app.file_archive_outcome(ArchiveOutcome::Written {
             archive: zip.clone(),
             report: crate::archive::write::RepackReport {
@@ -333,8 +330,9 @@ fn a_reread_after_a_write_from_x_lands_in_xs_column() {
         assert_eq!(
             app.as_project(t.x, |app| app.state.cur().listing.dir.clone()),
             zip,
-            "the re-read entered X's column"
+            "X's column stayed in it"
         );
+        assert!(app.state.mounts.get(&zip).is_some(), "it is read again");
         assert!(
             app.flash_text()
                 .is_some_and(|f| f.starts_with("xproj: wrote")),
@@ -487,12 +485,10 @@ fn a_member_extracted_after_its_project_closed_is_not_an_edit() {
             .unwrap()
             .staging_root
             .join("README.md");
-        std::fs::create_dir_all(real.parent().unwrap()).unwrap();
-        std::fs::write(&real, "# pkg\n").unwrap();
-        app.file_archive_outcome(ArchiveOutcome::Materialized {
-            real: real.clone(),
-            then: MaterializeThen::OpenPager(PagerDest::Overlay { scroll: None }),
-        });
+        let then = MaterializeThen::OpenPager(PagerDest::Overlay { scroll: None });
+        let extraction = app.open_member(&zip.join("README.md"), then);
+        app.file_archive_outcome(run_unfiled(extraction));
+        assert!(real.exists(), "premise: it was extracted there");
         app.make_active(t.y);
         app.remove_test_project(t.x);
         settle_archive(app);

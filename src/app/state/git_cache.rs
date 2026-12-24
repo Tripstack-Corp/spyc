@@ -6,8 +6,10 @@
 //! pushed it over), so the Model field block there stays legible.
 
 use std::path::PathBuf;
+use std::sync::{Arc, Weak};
 
 use super::{ProjectId, Side};
+use crate::git::excludes::Stamp;
 
 /// Off-main-thread git-status work item. The chdir hot path sends
 /// these to a background worker on cache miss so the UI returns
@@ -24,6 +26,26 @@ pub struct GitWorkerRequest {
     /// columns apart.
     pub project: ProjectId,
     pub side: Side,
+    /// The walk is wanted only if this look finds an exclude file changed.
+    pub look: Option<ExcludesLook>,
+}
+
+/// A look, on the worker, at whether the exclude files changed since the walk
+/// a column shows. A column has one out at a time ([`GitCache::excludes_look`]),
+/// so one that never comes back is followed by no other.
+#[derive(Debug)]
+pub struct ExcludesLook {
+    seen: Stamp,
+    /// Dropped with the look, which tells the column it is over.
+    _out: Arc<()>,
+}
+
+impl ExcludesLook {
+    /// Whether an exclude file changed. Reads them, so never on the first
+    /// thread.
+    pub fn finds_a_change(&self) -> bool {
+        !self.seen.is_current()
+    }
 }
 
 /// Worker reply. `generation` lets the main thread discard results
@@ -42,6 +64,8 @@ pub struct GitWorkerResult {
     pub entries: Option<Vec<crate::git::status::StatusEntry>>,
     pub index_mtime: Option<std::time::SystemTime>,
     pub head_mtime: Option<std::time::SystemTime>,
+    /// The exclude files as they were before the walk.
+    pub excludes: Stamp,
 }
 
 /// Cached repo status (structured `StatusEntry`s), keyed by repo root +
@@ -147,6 +171,10 @@ pub struct GitCache {
     /// bare reports clean with no worktree, and nothing about that moves
     /// `index` or `HEAD`.
     pub current_config_path: Option<std::path::PathBuf>,
+    /// The exclude files as the last walk found them; empty until one lands.
+    pub excludes: Stamp,
+    /// The look at them the worker has yet to finish, if it still lives.
+    pub excludes_look: Weak<()>,
     /// The worktree at `current_gitdir` is locked, as `claim_worktree` and
     /// `git worktree lock` leave it, so `Space w d` would refuse it. Read with
     /// the gitdir and again on every git poll, so a menu opening reads no disk.
@@ -197,4 +225,20 @@ pub struct GitCache {
     /// honours it with a forced re-walk and clears it, bounding staleness to one
     /// poll interval instead of forever.
     pub pending_worktree_rewalk: bool,
+}
+
+impl GitCache {
+    /// The next look at the exclude files: none while one is out, or before a
+    /// walk has said which files they are.
+    pub fn next_excludes_look(&mut self) -> Option<ExcludesLook> {
+        if self.excludes.files().is_empty() || self.excludes_look.strong_count() > 0 {
+            return None;
+        }
+        let out = Arc::new(());
+        self.excludes_look = Arc::downgrade(&out);
+        Some(ExcludesLook {
+            seen: self.excludes.clone(),
+            _out: out,
+        })
+    }
 }

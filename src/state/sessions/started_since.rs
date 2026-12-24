@@ -244,4 +244,54 @@ mod tests {
         let both = ["/j/a.sock", "/j/b.sock"].map(std::path::PathBuf::from);
         assert_eq!(named.into_iter().collect::<Vec<_>>(), both);
     }
+
+    /// SPYC-TRAP `restart-read-with-marks`: the save that names the restarted
+    /// tab lands, and takes its mark, as another spyc has just read the save
+    /// before it. The marks were read first, so the tab is the restarted one.
+    #[test]
+    fn a_save_that_lands_mid_read_doesnt_bring_the_ended_program_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (sessions, marks) = (tmp.path().join("sessions"), tmp.path().join("jar-tokens"));
+        for dir in [&sessions, &marks] {
+            crate::state::private::make_dir(dir).unwrap();
+        }
+        let write = |path: &Path, said: &serde_json::Value| {
+            crate::state::private::write(path, said.to_string().as_bytes()).unwrap();
+        };
+        let file = sessions.join("7.json");
+        let mark = marks.join(".0123456789abcdef.starting");
+        write(&file, &serde_json::to_value(session(ran("a"))).unwrap());
+        write(
+            &mark,
+            &serde_json::json!({"pid": 1, "started": 5, "start": start("b", &["a"], Some(20))}),
+        );
+        let gone = mark.clone();
+        crate::state::sessions::mid_read::after_read_for_test(move || {
+            write(&file, &serde_json::to_value(session(ran("b"))).unwrap());
+            std::fs::remove_file(gone).unwrap();
+        });
+        let read = crate::state::sessions::load_manifests_in(&sessions);
+        assert!(!mark.exists(), "premise: the save landed mid-read");
+        assert_eq!(read[0].projects[0].tabs[0].pane_id, "b");
+    }
+
+    /// A closed project's tab restarted since the save is the restarted one
+    /// too: reopened, the project takes its program back and starts none.
+    #[test]
+    fn a_closed_projects_tab_is_read_as_its_last_restart() {
+        let mut session = session(ran("a"));
+        let project = session.projects.remove(0);
+        session
+            .closed_projects
+            .push(crate::state::sessions::ClosedProject {
+                closed_secs: 100,
+                project,
+            });
+        follow(&mut session, &[start("b", &["a"], Some(20))]);
+        let tab = &session.closed_projects[0].project.tabs[0];
+        assert_eq!(
+            (tab.pane_id.as_str(), tab.jar_program.map(|p| p.pid)),
+            ("b", Some(20))
+        );
+    }
 }

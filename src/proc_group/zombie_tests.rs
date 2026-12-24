@@ -163,3 +163,46 @@ fn a_zombie_has_ended_whoever_asks() {
         .collect();
     assert!(wrong.is_empty(), "these say a zombie runs: {wrong:?}");
 }
+
+/// `cat`, reading until its input's end, in `group` (0: one of its own).
+fn cat_in(group: u32) -> std::process::Child {
+    std::process::Command::new("cat")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .process_group(i32::try_from(group).expect("a group"))
+        .fork_spawn()
+        .expect("a child starts")
+}
+
+/// A zombie elsewhere in a program's group is nothing the program left,
+/// while the program runs or after. Counted, it would block `^a R` for as
+/// long as nothing reaps it.
+#[test]
+fn a_zombie_in_its_group_is_nothing_a_program_left() {
+    let mut leader = cat_in(0);
+    let pid = leader.id();
+    let mut member = cat_in(pid);
+    let read = read_of(pid);
+    let super::Start::At(started) = read.start else {
+        panic!("premise: a running child's start reads: {read:?}");
+    };
+    let left = || left_of_exactly(pid, started, read.exact).pids;
+    let both = left();
+    drop(member.stdin.take());
+    let ended = waitid(
+        WaitId::Pid(Pid::from_child(&member)),
+        WaitIdOptions::EXITED | WaitIdOptions::NOWAIT,
+    );
+    let beside_it = left();
+    drop(leader.stdin.take());
+    leader.wait().expect("reap the program");
+    let after_it = left();
+    let member_pid = member.id();
+    member.wait().expect("reap the member");
+    let mut running = vec![pid, member_pid];
+    running.sort_unstable();
+    assert_eq!(both, running, "premise: a running member counts");
+    assert!(matches!(ended, Ok(Some(_))), "premise: it ended: {ended:?}");
+    assert_eq!(beside_it, [pid], "the zombie counts while the program runs");
+    assert_eq!(after_it, [0_u32; 0], "the zombie counts after the program");
+}

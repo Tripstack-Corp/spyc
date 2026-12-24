@@ -21,6 +21,7 @@ use super::{App, Effect, Mode, Prompt, PromptKind};
 mod command;
 mod edits;
 mod extracted;
+mod given;
 mod held;
 mod kept;
 mod reads;
@@ -28,6 +29,7 @@ mod screen;
 mod writes;
 
 pub(super) use extracted::Extracted;
+pub(super) use given::{Placed, Shared};
 pub(super) use held::ReadBack;
 
 use edits::differs;
@@ -228,7 +230,7 @@ impl App {
     fn mount_cancel(&mut self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         if !self.state.in_background {
-            self.runtime.archive_cancel = std::sync::Arc::clone(&cancel);
+            self.runtime.archive_shared.cancel = std::sync::Arc::clone(&cancel);
         }
         cancel
     }
@@ -236,7 +238,10 @@ impl App {
     /// Ask the in-flight streamed mount to stop. No-op when nothing is running —
     /// the flag is only read by a live extraction pass.
     pub(super) fn cancel_archive_mount(&self) {
-        self.runtime.archive_cancel.store(true, Ordering::Relaxed);
+        self.runtime
+            .archive_shared
+            .cancel
+            .store(true, Ordering::Relaxed);
     }
 
     /// Get a member's bytes onto disk, then do `then`.
@@ -295,6 +300,7 @@ impl App {
             entry: Box::new(entry),
             staging_root: mount.staging_root.clone(),
             then,
+            placed: self.runtime.archive_shared.placed.clone(),
         })]
     }
 
@@ -305,6 +311,8 @@ impl App {
         if landed.is_empty() {
             return (false, Vec::new());
         }
+        // No key follows it: an archive entered now moves the cursor itself.
+        self.view.project_mut().context_dirty = true;
         let mut effects = Vec::new();
         for (origin, outcome) in landed {
             let reread = match &outcome {
@@ -326,13 +334,16 @@ impl App {
             } else {
                 self.apply_archive_outcome_elsewhere(origin, outcome);
             }
-            if let Some(reading) = reread {
-                self.end_new_tree(&reading);
+            if let Some(reading) = &reread {
+                self.end_new_tree(reading);
             }
             // A re-read after a write is where the changes stop being pending,
             // and the mount table is everyone's: whichever project's it was,
             // the columns in view may list the archive or be inside it.
-            if mounted.is_some() {
+            if let Some(archive) = &mounted {
+                if reread.is_some() {
+                    self.state.keep_columns_in(archive);
+                }
                 self.state.show_mounts();
             }
             if let Some(joined) = joined {
@@ -593,7 +604,8 @@ impl App {
     }
 
     /// A mount landed: record it in the (global) mount table, then enter it,
-    /// or hand back the effect that was waiting for it.
+    /// or hand back the effect that was waiting for it. One read again after a
+    /// write moves no column that has a folder to stay in.
     fn apply_mounted(
         &mut self,
         mount: ArchiveMount,
@@ -602,6 +614,7 @@ impl App {
     ) -> Vec<Effect> {
         let archive = mount.archive().to_path_buf();
         let notes = mount_notes(&mount.capability, &mount.warnings);
+        let again = self.state.mounts.is_reading_again(&archive);
         let mut effects = self.record_mount(mount, watch);
         // Enter it, then say what was odd about it — the flash outlives
         // the chdir, so the note is what the user is left reading. A
@@ -612,6 +625,7 @@ impl App {
                 self.state.mounts.touch(&archive);
                 effects.push(*effect);
             }
+            None if again => self.state.keep_columns_in(&archive),
             None => self.enter_mount(&archive),
         }
         if let Some(note) = notes.first() {
@@ -948,6 +962,7 @@ fn landed_mount(
         last_used: 0,
         depth,
         editing: Vec::new(),
+        given: crate::archive::mount::GivenOut::new(),
     }
 }
 
@@ -1067,6 +1082,7 @@ mod tests {
                     last_used: 0,
                     depth: 0,
                     editing: Vec::new(),
+                    given: crate::archive::mount::GivenOut::new(),
                 },
                 &[],
             );

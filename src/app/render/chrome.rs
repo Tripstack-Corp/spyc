@@ -214,10 +214,13 @@ impl App {
                 TaskTone::Failed => ratatui::style::Color::Rgb(0xf7, 0x76, 0x8e), // tokyo red
                 TaskTone::Unknown => self.view.theme.symlink, // lavender -- no exit to judge by
             };
-            spans.push(Span::styled(
-                text,
-                Style::default().fg(color).add_modifier(Modifier::BOLD),
-            ));
+            // The glyph says the same in mono.
+            let style = if self.view.theme.mono {
+                Style::default()
+            } else {
+                Style::default().fg(color)
+            };
+            spans.push(Span::styled(text, style.add_modifier(Modifier::BOLD)));
         }
         if zoomed {
             spans.push(Span::styled(

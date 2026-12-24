@@ -9,7 +9,7 @@ use super::*;
 
 /// What spyc draws when a `^d` meets a tab whose jar is still starting,
 /// words run together: each startup tab runs `sh`.
-const STILL_STARTING: &str = "can'tdetach:thetabsh'sjarisstillstarting;press^dagaininamoment";
+const STILL_STARTING: &str = "can'tdetach:thetabsh'sjarisstillstarting;tryagaininamoment";
 
 /// What spyc drew after its first `at` bytes (`seen`, all it drew), words
 /// run together.
@@ -91,8 +91,8 @@ fn one_tab_starting_in(world: &World, landing: &Path, home: &Path) -> (Spyc, Gat
 }
 
 /// Ruling 89: a `^d` that meets a tab whose jar is still starting is
-/// refused, and the refusal says so and to press `^d` again, never that the
-/// tab runs outside a jar. A second `^d`, once the tab has landed,
+/// refused, and the refusal says so and to try again, never that the tab
+/// runs outside a jar. A second `^d`, once the tab has landed,
 /// detaches: the session's own jar runs its spyc, which takes back both
 /// tabs' jars, each program the one that ran before.
 #[test]

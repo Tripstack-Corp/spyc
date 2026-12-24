@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::{JarProcess, Place, Watch, held};
+use super::{JarProcess, NoJarToTake, Place, Watch, held};
 use crate::pane::earlier::Earlier;
 
 /// The jar for the tab `tab`, for a worker: the store's check of the first
@@ -41,6 +41,15 @@ fn spec_in(place: Place, tab: &str, restoring: Option<&crate::state::sessions::S
     match restoring {
         Some(saved) => spec.restoring(saved),
         None => spec,
+    }
+}
+
+/// Why a take-back found no jar where `spec` names one: [`NoJarToTake`], read
+/// on the start's worker from what its record names.
+pub(super) fn no_jar_to_take(spec: &Spec) -> anyhow::Error {
+    match spec.adopt.as_deref() {
+        Some(socket) => NoJarToTake::found(socket, spec.adopt_process).into(),
+        None => anyhow::anyhow!("a take-back named no jar to take"),
     }
 }
 

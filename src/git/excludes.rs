@@ -8,8 +8,78 @@
 //! `.gitignore`, `.git/info/exclude`, and `core.excludesFile`. Built once per
 //! event batch (the exclude stack borrows the opened repo, so it can't be
 //! cached across calls).
+//!
+//! [`Stamp`] is the times of the two exclude files outside the worktree, by
+//! which the git worker tells that one changed.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+/// The exclude files outside a repo's worktree, `info/exclude` and the user's
+/// own, each with its time when a status walk was about to read it. A change
+/// to one changes what `status` reports, and moves nothing in the marker
+/// poll's key (`git::status::poll_key`).
+///
+/// Read off spyc's first thread: `core.excludesFile` names any path, one on a
+/// mount that doesn't answer too (#2558).
+#[derive(Clone, Debug, Default)]
+pub struct Stamp(Vec<(PathBuf, Option<SystemTime>)>);
+
+impl Stamp {
+    /// The exclude files of the repo at `repo_root`, as they are now. Neither
+    /// need exist.
+    pub fn of(repo_root: &Path) -> Self {
+        let Ok(repo) = gix::open(repo_root) else {
+            return Self::default();
+        };
+        let shared = repo.common_dir().join("info/exclude");
+        let files = [Some(shared), own_excludes_path(&repo)];
+        Self(
+            files
+                .into_iter()
+                .flatten()
+                .map(|file| {
+                    let time = changed_at(&file);
+                    (file, time)
+                })
+                .collect(),
+        )
+    }
+
+    /// Whether each file still has the time it had.
+    pub fn is_current(&self) -> bool {
+        self.0.iter().all(|(file, time)| changed_at(file) == *time)
+    }
+
+    pub fn files(&self) -> &[(PathBuf, Option<SystemTime>)] {
+        &self.0
+    }
+}
+
+/// When `file` was last changed; none for one that isn't there, nor for a
+/// device: `/dev/null`'s time moves on macOS as anything writes to it.
+fn changed_at(file: &Path) -> Option<SystemTime> {
+    crate::pause::at_once_made("git.excludes");
+    let found = std::fs::metadata(file)
+        .ok()
+        .filter(std::fs::Metadata::is_file)?;
+    found.modified().ok()
+}
+
+/// The user's own exclude file, which `status` heeds in every repo:
+/// `core.excludesFile`, else git's default place for one.
+fn own_excludes_path(repo: &gix::Repository) -> Option<PathBuf> {
+    let named = repo
+        .config_snapshot()
+        .trusted_path("core.excludesFile")
+        .ok()?;
+    named.or_else(|| {
+        let config = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| Some(crate::config::home_dir()?.join(".config")))?;
+        Some(config.join("git/ignore"))
+    })
+}
 
 // Counts `with_checker` calls so tests can assert how often a code path pays
 // for one: each opens the repo and reads and SHA-1-verifies the whole index.
@@ -82,6 +152,23 @@ pub fn with_checker<R>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A `core.excludesFile` of `/dev/null`, which turns the user's own file
+    /// off, has no time: on macOS the device's moves by itself, and each move
+    /// would be taken for a change.
+    #[test]
+    fn a_device_named_as_the_exclude_file_has_no_time() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        gix::init(root).unwrap();
+        crate::git::test_support::run_git(root, &["config", "core.excludesFile", "/dev/null"]);
+        let stamp = Stamp::of(root);
+        assert!(
+            stamp.files().contains(&("/dev/null".into(), None)),
+            "{stamp:?}"
+        );
+        assert!(stamp.is_current());
+    }
 
     #[test]
     fn excludes_top_level_and_nested_gitignored_paths() {

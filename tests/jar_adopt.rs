@@ -1783,6 +1783,15 @@ fn detach_project_moves_a_project_and_its_agent_into_a_session_of_its_own() {
     });
     let moved_pid: i32 = moved_spyc.parse().unwrap();
     eventually("the session's spyc has gone", || !alive(moved_pid));
+    // The terminal attached to that session says where it went (#2192).
+    let moved_on = squeezed(&format!("session {name} moved into another spyc"));
+    back.eventually("the client says that the spyc it showed has ended", || {
+        squeezed(&back.since_last_screen()).ends_with("[theprogramexited]")
+    });
+    assert!(
+        squeezed(&back.since_last_screen()).contains(&moved_on),
+        "the attached terminal wasn't told its session moved"
+    );
     assert_eq!(
         described(&tab_socket, "program_pid"),
         Some(agent.to_string()),

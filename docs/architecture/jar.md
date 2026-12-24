@@ -264,7 +264,10 @@ zero timeout, and macOS refuses a new one on a socket its peer has closed, so
 the longer timeout is best effort: the rest of the frame is already buffered
 or never coming. Only a client that lets go of the connection when a frame is
 cut short bounds its rest too (`Client::rest_by`): the end of a program still
-being taken back, which a quit waits for (`jar/end_left.rs`).
+being taken back, which a quit waits for (`jar/end_left.rs`). A tab's start
+gives the rest of a frame up too, and the connection with it, once its tab has
+closed (`client/rest.rs`): a jar that stopped partway through one held the
+quit that waits for the start.
 
 ## A pane in a jar
 

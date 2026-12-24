@@ -16,19 +16,50 @@ fn is_agent(info: &TabInfo) -> bool {
     info.agent().kind() != AgentKind::Other
 }
 
-/// The self-report the dot follows, as `effective_activity` decides it: none
-/// once the process has exited, and none while Codex's or agy's visible
-/// approval prompt overrides it.
-fn live_report(e: &TabEntry) -> Option<&ReportedStatus> {
+/// What sets a tab's dot.
+enum Source<'a> {
+    /// The process has exited.
+    Exited,
+    /// The live self-report.
+    Report(&'a ReportedStatus),
+    /// What the program said about itself (OSC 7501).
+    Program(AgentActivity),
+    /// What its screen shows, and the prompt it was known by.
+    Scrape(AgentActivity, Option<&'static str>),
+    Timing,
+}
+
+/// What the dot follows, asked in `effective_activity`'s order: Codex's or
+/// agy's visible approval prompt outranks the report and the program's word.
+fn dot_source(e: &TabEntry) -> Source<'_> {
     let info = &e.info;
-    info.reported.as_ref().filter(|_| {
-        !e.pane.is_closed()
-            && !crate::agent::codex_approval::overrides_report(
-                info.reported.as_ref(),
-                info.scrape_status.map(|(status, _)| status),
-                info.agent().kind(),
-            )
+    if e.pane.is_closed() {
+        return Source::Exited;
+    }
+    let approval_shows = crate::agent::codex_approval::overrides_report(
+        info.reported.as_ref(),
+        info.scrape_status.map(|(status, _)| status),
+        info.agent().kind(),
+    );
+    if !approval_shows {
+        if let Some(report) = &info.reported {
+            return Source::Report(report);
+        }
+        if let Some(status) = info.program.activity() {
+            return Source::Program(status);
+        }
+    }
+    info.scrape_status.map_or(Source::Timing, |(status, hint)| {
+        Source::Scrape(status, hint)
     })
+}
+
+/// The self-report the dot follows, if it follows one.
+fn live_report(e: &TabEntry) -> Option<&ReportedStatus> {
+    match dot_source(e) {
+        Source::Report(report) => Some(report),
+        _ => None,
+    }
 }
 
 /// `:why-status` — the active tab's dot explained in the pager, as `:why-git`
@@ -59,26 +90,23 @@ fn why_status_lines(tabs: &PaneTabs) -> Vec<String> {
 }
 
 /// The answer, before the evidence: the dot's state, what it follows, and how
-/// long the pane has been quiet. A tab that isn't an agent has no dot.
+/// long the pane has been quiet. A tab that isn't an agent has no dot, unless
+/// its program reports its own status.
 fn verdict(e: &TabEntry) -> Vec<String> {
     let info = &e.info;
-    if !is_agent(info) {
+    if !is_agent(info) && info.program.activity().is_none() {
         return vec![format!(
             "\"{}\" is not a known agent, so it has no dot",
             info.shown_label()
         )];
     }
-    let source = if e.pane.is_closed() {
-        "process-exit".to_string()
-    } else if live_report(e).is_some() {
-        "self-reported".to_string()
-    } else if let Some((_, hint)) = info.scrape_status {
-        hint.map_or_else(
-            || "scrape-fallback".to_string(),
-            |h| format!("scrape-fallback: {h}"),
-        )
-    } else {
-        "output-timing".to_string()
+    let source = match dot_source(e) {
+        Source::Exited => "process-exit".to_string(),
+        Source::Report(_) => "self-reported".to_string(),
+        Source::Program(_) => "program-reported".to_string(),
+        Source::Scrape(_, Some(hint)) => format!("scrape-fallback: {hint}"),
+        Source::Scrape(_, None) => "scrape-fallback".to_string(),
+        Source::Timing => "output-timing".to_string(),
     };
     let age = match info.last_output_at {
         Some(at) => format!("{:.1}s since last output", at.elapsed().as_secs_f32()),
@@ -276,23 +304,24 @@ fn source_lines(e: &TabEntry, now: Instant) -> Vec<String> {
     let info = &e.info;
     let closed = e.pane.is_closed();
     let reported = live_report(e);
-    let mut out = vec![match (closed, reported, info.scrape_status) {
-        (true, _, _) => "    source: process-exit (no live agent)".to_string(),
-        (false, Some(r), _) => format!(
+    let mut out = vec![match dot_source(e) {
+        Source::Exited => "    source: process-exit (no live agent)".to_string(),
+        Source::Report(r) => format!(
             "    source: SELF-REPORT status={} set {:.1}s ago, {}",
             r.status.name(),
             r.at.elapsed().as_secs_f32(),
             report_expiry(r, info, now),
         ),
-        (false, None, Some((s, hint))) => format!(
+        Source::Program(s) => format!(
+            "    source: PROGRAM-REPORT status={} (OSC 7501, no live report)",
+            s.name(),
+        ),
+        Source::Scrape(s, hint) => format!(
             "    source: SCRAPE-FALLBACK status={}{}",
             s.name(),
-            match hint {
-                Some(h) => format!(" ({h})"),
-                None => String::new(),
-            },
+            hint.map_or_else(String::new, |h| format!(" ({h})")),
         ),
-        (false, None, None) => "    source: output-timing (no live report)".to_string(),
+        Source::Timing => "    source: output-timing (no live report)".to_string(),
     }];
     if let Some(note) = reported.and_then(|r| r.note.as_deref()) {
         out.push(format!("    note: {note}"));

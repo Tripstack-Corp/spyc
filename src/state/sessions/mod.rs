@@ -12,6 +12,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 pub mod claim;
+mod forget;
 mod judged;
 mod manifest;
 #[cfg(test)]
@@ -23,6 +24,7 @@ mod saved_path;
 mod spared;
 mod started_since;
 mod words;
+pub use forget::forget_tasks;
 pub use judged::{Around, Judged, Taken};
 pub use manifest::{
     ClosedProject, Held, MANIFEST_VERSION, Manifest, ProcessExact, SavedLive, SavedProject,
@@ -370,28 +372,6 @@ fn save_in(
     Ok(())
 }
 
-/// Take the tasks whose jars are `gone` out of the session saved under
-/// `id`, the rest of it as saved: a quit saves before it ends them.
-pub fn forget_tasks(id: u64, gone: &[PathBuf]) -> std::io::Result<()> {
-    let Some(path) = sessions_dir().map(|d| d.join(session_file_name(id))) else {
-        return Ok(());
-    };
-    let text = match crate::state::private::read_to_string(&path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        text => text?,
-    };
-    let saved = serde_json::from_str(&text).map_err(std::io::Error::other)?;
-    let Some(mut manifest) = parse_manifest(saved) else {
-        return Err(std::io::Error::other("not a session this spyc reads"));
-    };
-    let listed = manifest.tasks.len();
-    manifest.tasks.retain(|t| !gone.contains(&t.jar_socket));
-    if manifest.tasks.len() == listed {
-        return Ok(());
-    }
-    save_session(&manifest)
-}
-
 /// A new session's id, which names its file: 52 bits of the system's random
 /// source, so spycs started at one moment each have their own (#2488). Bit 52
 /// is always set, which keeps it apart from the ids of builds before, the
@@ -426,6 +406,15 @@ pub fn saved_for_2x(id: u64) -> Option<u32> {
     manifest::version_2x_restores(&serde_json::from_str(&text).ok()?)
 }
 
+/// Count the session saved under `id` as just saved, its file as it is: the
+/// next save's prune then takes an older one.
+// SPYC-TRAP(session-prune-by-last-save): a restore of part of a session, long
+// unsaved, would lose the rest to the copy's own save (#2540).
+pub fn touch_session(id: u64) -> std::io::Result<()> {
+    let dir = sessions_dir().ok_or(std::io::ErrorKind::NotFound)?;
+    crate::state::private::touch(&dir.join(session_file_name(id)))
+}
+
 /// Whether a restore point is already saved under `id`.
 pub fn session_exists(id: u64) -> bool {
     sessions_dir().is_some_and(|dir| {
@@ -450,6 +439,8 @@ pub fn names_saved(except: Option<u64>) -> std::collections::BTreeSet<String> {
 /// [`load_manifests`] from `dir`, a [`sessions_dir`], each tab a spyc started
 /// again since its save named as that start left it ([`started_since`]).
 pub fn load_manifests_in(dir: &std::path::Path) -> Vec<Manifest> {
+    #[cfg(test)]
+    mid_read::loading();
     let Ok(entries) = crate::state::private::list(dir) else {
         return Vec::new();
     };
@@ -461,6 +452,8 @@ pub fn load_manifests_in(dir: &std::path::Path) -> Vec<Manifest> {
         .filter(|e| e.path.extension().is_some_and(|ext| ext == "json"))
         .filter_map(|e| {
             let text = crate::state::private::read_to_string(&e.path).ok()?;
+            #[cfg(test)]
+            mid_read::after_read();
             parse_manifest(serde_json::from_str(&text).ok()?)
         })
         .collect();
@@ -491,7 +484,8 @@ fn prune_old(dir: &std::path::Path, just_saved: &std::path::Path) {
             (e.path, saved)
         })
         .collect();
-    for path in prune_sparing(files, just_saved, MAX_SESSIONS, kept_from_the_prune) {
+    let now = std::time::SystemTime::now();
+    for path in prune_sparing(files, just_saved, (MAX_SESSIONS, now), kept_from_the_prune) {
         let _ = crate::state::private::remove(&path);
     }
 }
@@ -503,26 +497,33 @@ fn prune_victims(
     keep: &std::path::Path,
     max: usize,
 ) -> Vec<PathBuf> {
-    prune_sparing(files, keep, max, |_| false)
+    let now = std::time::SystemTime::now();
+    prune_sparing(files, keep, (max, now), |_| false)
 }
 
-/// The session files to delete to get back down to `max`: the least recently
-/// written, never `keep`, the file the current save just wrote, and none
-/// `spared` says so of: a session whose spyc runs keeps its file however long
-/// it has sat idle (H8 of the 3.0 review). The directory holds more than
-/// `max` only while more than that many are spared. `spared` is asked only
-/// of a file that would go.
+/// How far ahead of the clock a session file may be dated and still rank by
+/// its date: two machines that share a home differ by less.
+const AHEAD_AT_MOST: std::time::Duration = std::time::Duration::from_hours(1);
+
+/// The session files to delete to get back down to `max`: those dated more
+/// than [`AHEAD_AT_MOST`] ahead of `now`, whose dates say nothing of when
+/// they were written (#2116), then the least recently written, never `keep`,
+/// the file the current save just wrote, and none `spared` says so of: a
+/// session whose spyc runs keeps its file however long it has sat idle (H8 of
+/// the 3.0 review). The directory holds more than `max` only while more than
+/// that many are spared. `spared` is asked only of a file that would go.
 ///
 /// SPYC-TRAP(session-prune-by-last-save): rank by write time, never by name.
 fn prune_sparing(
     mut files: Vec<(PathBuf, std::time::SystemTime)>,
     keep: &std::path::Path,
-    max: usize,
+    (max, now): (usize, std::time::SystemTime),
     spared: impl Fn(&std::path::Path) -> bool,
 ) -> Vec<PathBuf> {
     let excess = files.len().saturating_sub(max);
     files.retain(|(path, _)| path != keep);
-    files.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+    let ahead = |written: std::time::SystemTime| written > now + AHEAD_AT_MOST;
+    files.sort_by_cached_key(|(path, written)| (!ahead(*written), *written, path.clone()));
     files
         .into_iter()
         .map(|(path, _)| path)
