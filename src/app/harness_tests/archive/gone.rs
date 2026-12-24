@@ -334,6 +334,29 @@ fn a_late_save_where_a_folder_is_now_is_the_members() {
     is_added(gone, &[("c.txt", C), ("notes/b.txt", B)], "notes-2");
 }
 
+/// The same, saved in the moment the archive is written.
+#[test]
+fn a_save_during_a_write_where_a_folder_is_now_is_the_members() {
+    for name in NAMES {
+        entered(name, false, |app, archive, _| {
+            let at = notes(app, archive);
+            rename(app, archive, "notes", "n.txt");
+            write_back(app);
+            rename(app, archive, "b.txt", "notes/b.txt");
+            write_back(app);
+            rename(app, archive, "c.txt", "d.txt");
+            crate::archive::write::once_packed(move || save(&at, SAVED, false));
+            write_back(app);
+            let said = app.flash_text().unwrap_or_default().to_string();
+            assert_eq!(badge(app, archive), "~1", "{name}: {said}");
+            write_back(app);
+            let all = [("d.txt", C), ("n.txt", SAVED), ("notes/b.txt", B)];
+            let all = all.map(|(name, text)| (name.to_string(), text.to_string()));
+            assert_eq!(members(app, archive), all, "{name}: {said}");
+        });
+    }
+}
+
 /// Two files copied in at once, one over a member whose copy is not at its name:
 /// the other is listed with its size, and known by its path from then on.
 #[test]
