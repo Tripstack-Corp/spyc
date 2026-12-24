@@ -127,6 +127,23 @@ fn shutting_down(world: &World) -> std::sync::mpsc::Receiver<String> {
 /// tab's program ends once it goes on, or the shutdown says that some run on.
 fn shut_down_with_a_spyc_held_at(point: &str, held: fn(&World, i32) -> bool) {
     let _turn = Turn::take();
+    let (world, before, said) = shut_down_past(point, held, |_, gate| drop(gate));
+    eventually(
+        "every program ends, where the shutdown didn't say that some run on",
+        || said.contains("still has programs running") || !before.jars.values().any(|p| alive(*p)),
+        || format!("the shutdown said: {said}; the logs: {:?}", logs(&world)),
+    );
+    comes_back_whole(&world, "a shutdown with a spyc held");
+}
+
+/// A `^d`, and a shutdown asked for with one spyc standing at `point`, until
+/// the session's spyc is `held`; `then` lets it go on, or ends it (its pid).
+/// What ran before, and what the shutdown said.
+fn shut_down_past(
+    point: &str,
+    held: fn(&World, i32) -> bool,
+    then: fn(i32, spyc_jar::pause::Gate),
+) -> (World, Before, String) {
     let (world, go) = World::pausing_spyc_at(point);
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
     let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
@@ -155,7 +172,7 @@ fn shut_down_with_a_spyc_held_at(point: &str, held: fn(&World, i32) -> bool) {
         || held(&world, own),
         || format!("{:?}", logs(&world)),
     );
-    drop(gate);
+    then(own, gate);
     let mut answer = None;
     eventually(
         "spyc shutdown says the session has shut down",
@@ -165,14 +182,34 @@ fn shut_down_with_a_spyc_held_at(point: &str, held: fn(&World, i32) -> bool) {
         },
         || format!("{:?}", logs(&world)),
     );
-    let said = answer.unwrap();
     assert!(a.exit().success(), "the ^d failed: {}", a.tail());
-    eventually(
-        "every program ends, where the shutdown didn't say that some run on",
-        || said.contains("still has programs running") || !before.jars.values().any(|p| alive(*p)),
-        || format!("the shutdown said: {said}; the logs: {:?}", logs(&world)),
+    (world, before, answer.unwrap())
+}
+
+/// The session's spyc is killed while it ends its tabs: the shutdown doesn't
+/// say that the session has shut down, a program of it running on, and
+/// `spyc -r` brings it back whole (#2605).
+#[test]
+fn a_shutdown_whose_spyc_is_killed_doesnt_say_the_session_has_shut_down() {
+    let _turn = Turn::take();
+    let waits = |world: &World, own| {
+        let said = "quit: waiting for";
+        noted_by(world, own).iter().any(|l| l.contains(said))
+    };
+    let (world, before, said) = shut_down_past("tab.jar-started", waits, |own, gate| {
+        let own = rustix::process::Pid::from_raw(own).unwrap();
+        rustix::process::kill_process(own, rustix::process::Signal::KILL).unwrap();
+        drop(gate);
+    });
+    assert!(
+        before.jars.values().any(|p| alive(*p)),
+        "premise: a program of the session runs on"
     );
-    comes_back_whole(&world, "a shutdown with a spyc held");
+    assert!(
+        !said.contains("has shut down") && said.contains("still has programs running"),
+        "{said}"
+    );
+    comes_back_whole(&world, "a shutdown whose spyc was killed");
 }
 
 /// The session's spyc is asked while a tab it took back hasn't landed on its
