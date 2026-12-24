@@ -314,12 +314,13 @@ impl Jar {
         head.rsplit(' ').next().unwrap().parse().unwrap()
     }
 
-    /// Wait for spyc to have written to its terminal: it links to its own
-    /// jar before it touches the terminal, so it has linked by then.
+    /// Wait for spyc to have taken its terminal. It has linked to its own jar
+    /// by then, so a terminal that attaches next is a new one to it, set up as
+    /// such; one there as it links is asked by spyc's start, which drops what
+    /// was typed. Any print won't do: where its key trace goes comes first.
     fn wait_for_spyc(&self) {
-        eventually("spyc writes to its terminal", || {
-            self.described("log")
-                .is_some_and(|log| !log.contains(" 0 printed"))
+        eventually("spyc to take its terminal", || {
+            self.log_text().contains(ALT_SCREEN)
         });
     }
 
