@@ -242,18 +242,16 @@ fn a_paste_goes_in_a_tab_made_of_a_task_taken_back() {
     });
 }
 
-/// A tab moved to a task and back starts on a fresh screen. Its program asked
-/// for marks before, and doesn't ask again.
-#[test]
-fn a_paste_keeps_its_marks_in_a_tab_moved_to_a_task_and_back() {
-    let asked = b"\x1b[?2004hready";
+/// What is sent of two pasted lines and `k` in a tab moved to a task and back,
+/// which starts on a fresh screen; its program printed `printed` before.
+fn sent_after_a_move_to_a_task_and_back(printed: &[u8]) -> String {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(tmp.path(), || {
         let mut app = App::test_app(tmp.path().to_path_buf());
         let mut jar = taken_back(&mut app, 0);
         jar.send(&Msg::Output {
             offset: 0,
-            bytes: asked.to_vec(),
+            bytes: printed.to_vec(),
         });
         shows(&mut app, "ready");
         app.demote_pane_to_task();
@@ -264,9 +262,28 @@ fn a_paste_keeps_its_marks_in_a_tab_moved_to_a_task_and_back() {
         });
         paste(&mut app, "one\ntwo\n");
         type_into(&mut app, b"k");
-        assert_eq!(sent_up_to_k(&jar), "\x1b[200~one\ntwo\n\x1b[201~k");
+        let sent = sent_up_to_k(&jar);
         jar.vanish();
-    });
+        sent
+    })
+}
+
+/// The program asked for marks before the move, and doesn't ask again.
+#[test]
+fn a_paste_keeps_its_marks_in_a_tab_moved_to_a_task_and_back() {
+    assert_eq!(
+        sent_after_a_move_to_a_task_and_back(b"\x1b[?2004hready"),
+        "\x1b[200~one\ntwo\n\x1b[201~k"
+    );
+}
+
+/// One that never asked would have the marks typed at it.
+#[test]
+fn a_paste_gets_no_marks_from_a_move_to_a_task_and_back() {
+    assert_eq!(
+        sent_after_a_move_to_a_task_and_back(b"ready"),
+        "one\ntwo\nk"
+    );
 }
 
 /// What the program reads of two pasted lines and `k`, its tab moved to a
@@ -387,4 +404,25 @@ fn a_pane_says_whether_pastes_are_marked_only_once_it_knows() {
             jar.vanish();
         });
     }
+}
+
+/// A replay that has asked for marks but isn't read to its end is known to
+/// have: the pane that takes this one's place starts with them on.
+#[test]
+fn a_pane_that_read_the_asking_says_so_before_its_replay_ends() {
+    let asked = b"\x1b[?2004hready";
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        let mut jar = taken_back(&mut app, asked.len() + 1);
+        jar.send(&Msg::Output {
+            offset: 0,
+            bytes: asked.to_vec(),
+        });
+        shows(&mut app, "ready");
+        let tab = tabs(&mut app).active();
+        assert!(!tab.host.replay_ended(), "premise: a byte is still to come");
+        assert_eq!(tab.known_paste_mode(), Some(true));
+        jar.vanish();
+    });
 }
