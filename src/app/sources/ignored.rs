@@ -265,4 +265,35 @@ mod tests {
             assert_eq!(paths(&pending), [source]);
         });
     }
+
+    /// A build writes thousands of files while a batch is judged. None is taken
+    /// unjudged, and the change of the user's among them is.
+    #[test]
+    fn a_builds_files_are_judged_however_many_wait() {
+        in_a_repo(|app, repo| {
+            app.runtime.ignored_events.out = true;
+            let built = |n: usize| repo.join(format!("target/debug/deps/c{}/{n}.o", n % 300));
+            for part in 0..24 {
+                let mut pending: Vec<_> = (part * 500..(part + 1) * 500)
+                    .map(|n| event(&built(n)))
+                    .collect();
+                pending.push(event(&repo.join("src/main.rs")));
+                app.drop_gitignored_fs_events(&mut pending);
+                assert_eq!(
+                    pending.len(),
+                    0,
+                    "taken unjudged, with {part} parts waiting"
+                );
+            }
+            let mut pending = Vec::new();
+            app.runtime.ignored_events.kept.land(Vec::new());
+            app.drop_gitignored_fs_events(&mut pending);
+            assert!(
+                (app.runtime.ignored_events.kept).wait(std::time::Duration::from_secs(60)),
+                "the worker answered nothing"
+            );
+            app.drop_gitignored_fs_events(&mut pending);
+            assert_eq!(paths(&pending), [repo.join("src")], "a change unseen");
+        });
+    }
 }
