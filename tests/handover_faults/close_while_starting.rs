@@ -488,6 +488,58 @@ fn a_starting_capture_is_kept_as_the_terminal_closes() {
     );
     let before = every_program(&world);
     let jars: Vec<PathBuf> = before.jars.keys().cloned().collect();
+    let pid = a.spyc_pid();
     goes_while(&world, &mut a, held, Goes::Closed, &jars);
     nothing_lost(&world, &before, "a spyc that ended as a capture started");
+    noted_its_end(&world, pid, 1);
+}
+
+/// A tab closed while it starts, its pane landing on a loop that has ended
+/// with its terminal: its program ends, as one that lands sooner does, and the
+/// other tab's runs on.
+#[test]
+fn a_tab_closed_as_it_started_ends_though_the_terminal_closed() {
+    let _turn = Turn::take();
+    let world = world();
+    let mut a = closable(&world, Goes::ClosedThenLanded);
+    let pid = a.spyc_pid();
+    let first = running(&world, &[(pid, TABS)]);
+    let landing = stop_at(&world, TAB_STARTED);
+    let mut held = None;
+    restart_tab(&a, || {
+        held = held.take().or_else(|| opened_to_write(&landing));
+        held.is_some()
+    });
+    eventually(
+        "the restarted tab's program runs, its pane still to land",
+        || world.starts().len() == TABS + 1 && world.jars().len() == TABS,
+        || format!("jars {:?}, starts {:?}", world.jars(), world.starts()),
+    );
+    let (kept, closed): (Vec<_>, Vec<_>) = (every_program(&world).jars.into_iter())
+        .partition(|(jar, program)| first.jars.get(jar) == Some(program));
+    let ([(jar, kept)], [(_, closed)]) = (kept.as_slice(), closed.as_slice()) else {
+        panic!("premise: one tab restarted: {kept:?}, {closed:?}");
+    };
+    let from = a.text().len();
+    a.type_keys(b"\x01x");
+    eventually(
+        "spyc asks whether to close the tab",
+        || squeezed(&a.text()[from..]).contains("closerunningtab"),
+        || a.tail(),
+    );
+    a.type_keys(b"y");
+    eventually(
+        "the session is saved without the closed tab",
+        || world.saved().iter().any(|m| m.tabs == [jar.clone()]),
+        || format!("{:?}", world.saved()),
+    );
+    let jars = std::slice::from_ref(jar);
+    goes_while(&world, &mut a, held.unwrap(), Goes::ClosedThenLanded, jars);
+    eventually(
+        "the closed tab's program ends",
+        || !alive(*closed),
+        || format!("{closed} still runs"),
+    );
+    assert!(alive(*kept), "the other tab's program was ended");
+    noted_its_end(&world, pid, 0);
 }
