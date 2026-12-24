@@ -228,8 +228,9 @@ A first thread that isn't held up by the judging takes each event as it comes,
 a pass of the loop for each, and has the next batch judged the moment the last
 is done: more CPU under a build than judging on the first thread cost. So the
 watcher's events gather for 20 ms between one burst and the next (`watch.rs`,
-`gather`), and batches start 100 ms apart. A change after a quiet moment waits
-for neither.
+`gather`), and batches start 100 ms apart. The first event after a quiet moment
+waits for neither. A save is several events, and those after its first can wait
+for both, about 0.12 s.
 
 ## Mouse routing
 
