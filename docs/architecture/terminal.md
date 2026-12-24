@@ -89,7 +89,8 @@ own and gives up on a timer, leaving that thread blocked on stdin. In the jar
 spike's stage 2b, a spyc started with no terminal attached lost the first keys
 of the terminal that attached later to that thread. What was typed before the
 last reply comes back from the probe (`terminal::typed_early`), and an attach
-passes it to the loop (#2617); at a start it is dropped, typed blind. A probe that reads past
+passes it to the loop (#2617), where it answers no question that terminal has
+yet to show (`app::unseen_ends`); at a start it is dropped, typed blind. A probe that reads past
 its last reply, or on a thread that outlives it, takes keys from spyc's input
 reader without any error.
 

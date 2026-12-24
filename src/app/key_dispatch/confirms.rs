@@ -21,17 +21,32 @@ impl App {
             return None;
         };
         let answer = Self::confirm_answer(&prompt.kind)?;
+        // The hook consent hands any key but its letters on to what has
+        // focus (#326), so it gets the key as typed and reads its letters
+        // through `unchorded` itself.
+        let passes_on = matches!(prompt.kind, PromptKind::HookConsent { .. });
         if !prompt.answered_by.takes(self.runtime.inputs_handled) {
+            if passes_on {
+                return Some(self.pass_under_the_question(key));
+            }
             // `dropped` in tests/handover_faults/closed_pane.rs counts this
             // exact line.
             crate::spyc_debug!("question: key dropped: read before it was drawn");
             return Some(Vec::new());
         }
-        // The hook consent hands any key but its letters on to what has
-        // focus (#326), so it gets the key as typed and reads its letters
-        // through `unchorded` itself.
-        let passes_on = matches!(prompt.kind, PromptKind::HookConsent { .. });
         Some(answer(self, if passes_on { key } else { unchorded(key) }))
+    }
+
+    /// `key`, typed before the question up now was drawn, goes to what has
+    /// focus, and the question stays, unless the key put up a prompt of its
+    /// own.
+    fn pass_under_the_question(&mut self, key: KeyEvent) -> Vec<Effect> {
+        let question = std::mem::replace(&mut self.state.mode, Mode::Normal);
+        let effects = self.handle_key(key).unwrap_or_default();
+        if matches!(self.state.mode, Mode::Normal) {
+            self.state.mode = question;
+        }
+        effects
     }
 
     /// Whether `kind` is a single-key confirm, whose drawn `y` and `n` a

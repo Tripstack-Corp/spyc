@@ -790,6 +790,7 @@ impl super::App {
         }
         self.runtime.attach.seen = attaches;
         self.follow_attached_agent();
+        self.hold_question_for_new_terminal();
         if let Some(jar) = &self.runtime.own_jar {
             jar.follow_terminal();
         }

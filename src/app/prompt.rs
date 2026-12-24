@@ -51,6 +51,18 @@ impl Prompt {
         self
     }
 
+    /// Hold this question, up already, until a frame shows it. The pop-ups
+    /// about jars no spyc owns do that by a count of their own
+    /// (`orphan_jars`).
+    pub(super) const fn hold_until_drawn(&mut self) {
+        if !matches!(
+            self.kind,
+            PromptKind::OrphanJars | PromptKind::OrphanJarsDiscard { .. }
+        ) {
+            self.answered_by = AnsweredBy::NoneYet;
+        }
+    }
+
     /// Shell prompt (`!` / `;`) — vi line editor with history support.
     pub fn shell(kind: PromptKind, prefix: impl Into<String>) -> Self {
         Self {
