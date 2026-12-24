@@ -109,6 +109,9 @@ mod upgrade_unjarred;
 #[path = "handover_faults/taken_back.rs"]
 mod taken_back;
 
+#[path = "handover_faults/shutdown_after_detach.rs"]
+mod shutdown_after_detach;
+
 #[path = "handover_faults/ready.rs"]
 mod ready;
 use ready::{left_session, running};
