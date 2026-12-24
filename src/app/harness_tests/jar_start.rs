@@ -1043,6 +1043,54 @@ fn review_c_a_restored_tab_whose_jar_runs_is_not_started_again_with_jars_off() {
     });
 }
 
+/// #2537: a tab whose jar is slow to be ready (held before it listens, as one
+/// waiting for its lock is) says that it waits for its jar. The helper that
+/// starts the program isn't blamed: nothing has asked it to run yet.
+#[test]
+fn a_tab_whose_jar_is_slow_to_be_ready_says_it_waits_for_the_jar() {
+    let dir = short_dir();
+    let fifo = dir.path().join("lock-taken");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .fork_status()
+            .unwrap()
+            .success()
+    );
+    let held = script(
+        dir.path(),
+        "held-jar",
+        &format!(
+            "SPYC_JAR_PAUSE=lock-taken SPYC_JAR_PAUSE_DIR='{}' exec '{}' \"$@\"\n",
+            dir.path().display(),
+            built_jar().display()
+        ),
+    );
+    let mut app = jar_app(dir.path(), held, crate::pane::jar::place::HOLD);
+    let pid = dir.path().join("pid");
+    assert!(app.open_pane_tab_in(&noting_pid(&pid), dir.path()));
+    // No writer opens it until the jar reads it.
+    let mut holding = None;
+    eventually("the jar to stop before it listens", || {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        holding = std::fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&fifo)
+            .ok();
+        holding.is_some()
+    });
+    shows(&mut app, "hasn't started");
+    let shown = screen(&mut app).replace('\n', "");
+    assert!(
+        shown.contains("its jar isn't ready") && !shown.contains("pty-child"),
+        "the notice blames what hasn't been asked to run: {shown}"
+    );
+    drop(holding);
+    land(&mut app);
+    assert_started_once(&mut app, dir.path(), &pid);
+}
+
 /// #1473: a tab whose program is slow to start (its jar held at the
 /// program's spawn, a debug build's pause point) says so on its screen once
 /// it has waited a while, and keeps waiting: once the program starts, the
