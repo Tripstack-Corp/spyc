@@ -1376,9 +1376,14 @@ pub fn judged_row(d: &Spyc, name: &str) -> (String, u8) {
     judged.expect("judged above")
 }
 
+/// What ends each frame spyc draws (DEC 2026).
+const FRAME_END: &str = "\x1b[?2026l";
+
 /// Session `name`'s status and number in `text`, what a `-r` spyc has
-/// sent its terminal, once its jars have answered.
+/// sent its terminal, once its jars have answered. Read from the frames
+/// drawn to their end: what comes after may stop in the middle of a word.
 fn judged_in(text: &str, name: &str) -> Option<(String, u8)> {
+    let text = &text[..text.rfind(FRAME_END)?];
     let number = picker_number(text, name)?;
     let status = picker_status(text, name);
     (!status.starts_with("checking")).then_some((status, number))
