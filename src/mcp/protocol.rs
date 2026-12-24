@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+use crate::fs::grep::Lines;
 use crate::mcp_cmd::{McpCommand, McpRequest, McpResponse};
 
 mod commands;
@@ -625,7 +626,7 @@ fn handle_tools_call(
                 return send_tool_error(w, id, &e);
             }
             match call_with_timeout(READ_TOOL_TIMEOUT, move || {
-                crate::fs::grep::search_to_vec(&root, &pattern, limit)
+                crate::fs::grep::search_to_vec(&root, &pattern, Lines::AsFiled, limit)
             }) {
                 Ok(Ok(hits)) => send_tool_result(w, id, &grep_matches_to_json(&hits).to_string()),
                 Ok(Err(e)) => send_tool_error(w, id, &e),

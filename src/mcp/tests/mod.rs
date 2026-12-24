@@ -653,12 +653,12 @@ fn a_search_hit_says_when_its_line_was_cut() {
     assert_eq!(hit(3)["cut"], false, "{}", hit(3));
 }
 
-/// Owner's ruling (#1977): each content search tool's description says its
-/// hits' `text` is a preview, not the file's content: cut at 400 characters
-/// (`cut` says so), tabs widened, control characters drawn as a dot, not to
-/// be handed back, and that `get_file_content` returns the bytes.
+/// Owner's rulings (#1977, #2003): each content search tool's description says
+/// its hits' `text` is the line as the file has it, tabs included, cut at 400
+/// characters (`cut` says so), control characters escaped, and that
+/// `get_file_content` returns the bytes.
 #[test]
-fn a_search_hits_line_is_described_as_a_preview() {
+fn a_search_hits_line_is_described_as_it_comes() {
     let mut output = Vec::new();
     dispatch(
         &mut output,
@@ -673,13 +673,11 @@ fn a_search_hits_line_is_described_as_a_preview() {
         let tool = tools.iter().find(|t| t["name"] == name).unwrap();
         let text = tool["description"].as_str().unwrap();
         for want in [
-            "a preview",
-            "not the file's content",
+            "the line as the file has it",
+            "tabs included",
             "400 characters",
             "`cut`",
-            "tabs widened",
-            "`·`",
-            "never hand it back",
+            r"escaped (`\u{202e}`)",
             "`get_file_content` returns the bytes",
         ] {
             assert!(

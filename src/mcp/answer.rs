@@ -28,8 +28,8 @@
 //! branch ([`handed_back`]). A line break, a carriage return and a tab are
 //! `\n`, `\r` and `\t`, which don't. A `\u{` in a sentence or in
 //! `get_pane_info`'s view stays as it is, as what they quote may be escaped
-//! already. A search hit's [`LINE`] is a preview of a file's line, no name:
-//! its own `\u{` stays as the file has it.
+//! already. A search hit's [`LINE`] is a file's, no name: its tabs and its own
+//! `\u{` stay as the file has them (#2003).
 //!
 //! The paths and headers spyc writes around a file's bytes are cleaned:
 //! `git_diff`'s `diff --git`, `---`/`+++`, rename, copy, binary and
@@ -67,6 +67,13 @@ pub(super) fn cleaned(answer: &str) -> String {
 /// for an escape. Nothing is cut or respaced.
 pub(super) fn cleaned_text(text: &str) -> String {
     escaped(&text.replace(r"\u{", r"\u{5c}u{"))
+}
+
+/// A search hit's line as an answer carries it: [`cleaned_text`], but for
+/// its tabs and a `\u{` of its own, left as they are.
+fn cleaned_line(line: &str) -> String {
+    let parts: Vec<String> = line.split('\t').map(escaped).collect();
+    parts.join("\t")
 }
 
 /// [`cleaned_text`], but for a `\u{` in `text`, left as it is.
@@ -186,7 +193,7 @@ fn clean_strings(data: &mut Value) {
                 .into_iter()
                 .map(|(key, mut value)| {
                     match &mut value {
-                        Value::String(line) if key == LINE => *line = escaped(line),
+                        Value::String(line) if key == LINE => *line = cleaned_line(line),
                         value => clean_strings(value),
                     }
                     (clean(&key), value)
