@@ -44,10 +44,12 @@ struct Source {
     text: String,
 }
 
-/// The test half of a file whose tests are a `#[cfg(test)] mod tests`.
+/// The test half of a file whose tests are a `#[cfg(test)] mod tests`, `pub`
+/// when another file's tests use its helpers.
 fn tests_of(path: &'static str, src: &str) -> Source {
-    let at = src
-        .find("\n#[cfg(test)]\nmod tests {")
+    let at = ["mod", "pub mod"]
+        .iter()
+        .find_map(|m| src.find(&format!("\n#[cfg(test)]\n{m} tests {{")))
         .unwrap_or_else(|| panic!("{path}: no `#[cfg(test)] mod tests` to read"));
     Source {
         path,
