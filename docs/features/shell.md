@@ -430,4 +430,5 @@ shows that way on the status line too, so `web tab 2: claude finished` or
   spyc on the session shows what came before. `:name` takes it along to the
   new name; where another running session went by the old name too, only this
   session's own events go, and after a `^d` or a `spyc -r` only those since it
-  came back. A file past 1 MB keeps its newer half.
+  came back. When both of them had ended, the first to come back takes along the
+  old events of both. A file past 1 MB keeps its newer half.

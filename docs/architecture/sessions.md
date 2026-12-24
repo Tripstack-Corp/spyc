@@ -262,6 +262,7 @@ the program too.
 A start that lands is saved without the autosave's debounce, once no start is
 under way, so a burst of them makes one save, on the autosave's worker. That
 keeps the time a mark is needed short; the mark is what closes the gap.
+
 <!-- SPYC-TRAP: jar-refused-start-writes-no-token -->
 A running jar can be reached only with its token, and the token of the jar a
 start starts takes that one's place in `jar-tokens/`. `spyc -r` of a save

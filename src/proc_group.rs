@@ -75,7 +75,7 @@ pub fn members(pgid: u32) -> Vec<Member> {
             Some(Member {
                 pid: pid.as_u32(),
                 comm: process.name().to_string_lossy().into_owned(),
-                argv: if unread { Vec::new() } else { argv_of(process) },
+                argv: if unread { Vec::new() } else { read_argv(process) },
                 // Unreadable sorts as the oldest; a member's start orders and
                 // ages, and never tells one process from another.
                 started_epoch_secs: started_epoch_secs(pid.as_u32()).unwrap_or(0),
@@ -85,7 +85,7 @@ pub fn members(pgid: u32) -> Vec<Member> {
 }
 
 /// The argv `process` was last read with.
-fn argv_of(process: &sysinfo_crate::Process) -> Vec<String> {
+fn read_argv(process: &sysinfo_crate::Process) -> Vec<String> {
     process
         .cmd()
         .iter()
@@ -132,7 +132,7 @@ pub fn commands(pids: &[u32]) -> Vec<(u32, Option<String>)> {
                 *command = None;
                 return false;
             };
-            let argv = argv_of(process);
+            let argv = read_argv(process);
             let empty = reads_empty || argv.is_empty();
             *command = Some(if empty {
                 format!("{} (arguments unread)", process.name().to_string_lossy())
@@ -189,12 +189,7 @@ fn read_process(sys: &mut sysinfo_crate::System, pid: u32) -> Option<(Vec<String
             ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always),
         );
         if let Some(process) = sys.process(target) {
-            let argv = process
-                .cmd()
-                .iter()
-                .map(|arg| arg.to_string_lossy().into_owned())
-                .collect();
-            return Some((argv, process.parent().map(Pid::as_u32)));
+            return Some((read_argv(process), process.parent().map(Pid::as_u32)));
         }
         if !alive(pid) {
             return None;
