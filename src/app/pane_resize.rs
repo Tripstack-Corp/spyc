@@ -123,6 +123,8 @@ impl App {
     /// editor ran is handled after it, and one made meanwhile went to that
     /// program alone (#2610). It counts only when the terminal can't be asked.
     pub(super) fn follow_window(&mut self, told: Option<(u16, u16)>) {
+        // The terminal dropped cells even if it is back at its size (#1885).
+        self.view.needs_full_repaint |= told.is_some();
         let now = crossterm::terminal::size().ok();
         if let Some((cols, rows)) = changed_to(now, told, self.view.term_size) {
             self.handle_resize(cols, rows);
