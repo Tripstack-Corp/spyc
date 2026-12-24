@@ -805,6 +805,27 @@ fn a_kept_copy_of_a_file_since_changed_is_not_run() {
     assert_program_survives(&mut jar, owner, "a changed file");
 }
 
+/// #1999: a kept copy replaced by one of the file's new content goes once the
+/// upgrade that replaced it ends, here busy, so the jar runs on.
+#[test]
+fn a_replaced_kept_copy_is_removed() {
+    let (mut jar, mut owner, mut seen) = counting();
+    let named = busy_once(&jar, "jar-replaced", "first");
+    let kept = kept_after_busy(&jar, &mut owner, &mut seen, &named);
+    std::fs::remove_file(jar.dir.path().join("jar-replaced.holds")).expect("busy again");
+    let named = busy_once(&jar, "jar-replaced", "second");
+    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &named, UPGRADE_AT_MOST);
+    assert!(
+        !upgraded(answer.as_ref()),
+        "premise: busy again: {answer:?}"
+    );
+    eventually("the replaced copy to go", || {
+        let entries = copy_entries(&jar);
+        !entries.contains(&kept) && entries.len() == 1
+    });
+    assert_program_survives(&mut jar, owner, "a replaced kept copy");
+}
+
 /// A kept copy that has changed since it was made is checked before it
 /// runs, as any store entry is, and isn't run: the file named is copied
 /// anew.
