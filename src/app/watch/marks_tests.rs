@@ -202,6 +202,34 @@ fn steps_during_a_walk_ask_for_one_more() {
     });
 }
 
+/// Until a repository's first walk has landed, each step asks for a walk of its
+/// own, and the worker makes the last one alone: no result of the others would
+/// be shown.
+#[test]
+fn steps_before_the_first_walk_lands_are_walked_for_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let root = repository(tmp.path());
+        let mut app = App::test_app(root.clone());
+        app.wire_git_worker();
+        for _ in 0..10 {
+            app.state.chdir(&root.join("src")).unwrap();
+            app.state.chdir(&root).unwrap();
+        }
+        std::fs::write(root.join("docs/x.txt"), "changed\n").unwrap();
+        let cache = &mut app.state.cur_mut().git_cache;
+        let asked = std::mem::take(&mut cache.pending_git_requests);
+        assert_eq!(asked.len(), 20, "premise: each step asked");
+        let mut made: Vec<_> = asked
+            .into_iter()
+            .filter_map(crate::app::git_state::answer)
+            .collect();
+        assert_eq!(made.len(), 1);
+        app.apply_git_worker_result(made.remove(0));
+        assert!(marked(&app, "docs"));
+    });
+}
+
 /// A tree heard all the way down is walked for its changes alone: entering its
 /// folders walks nothing.
 #[test]
