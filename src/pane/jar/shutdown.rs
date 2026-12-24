@@ -43,6 +43,10 @@ const SHUTDOWN_POLL: Duration = Duration::from_millis(50);
 /// to end.
 const COLLECT_WAIT: Duration = Duration::from_secs(5);
 
+/// How long [`free_ended`] waits for a jar to say whether it holds only its
+/// spyc's exit: one that doesn't answer keeps the name.
+const ENDED_LOOK: Duration = Duration::from_millis(500);
+
 /// `spyc shutdown [NAME] [-y]`.
 pub fn run(name: Option<&str>, yes: bool) -> anyhow::Result<()> {
     // As `spyc attach` does: from a tab, an agent ends its own session in one
@@ -69,7 +73,7 @@ pub fn run(name: Option<&str>, yes: bool) -> anyhow::Result<()> {
     let asked = Asked::at(&chosen.socket, pid);
     let tabs = tabs_of(pid);
     let token = super::session::token_of(&chosen.socket)
-        .with_context(|| format!("no token kept for {}", chosen.name))?;
+        .ok_or_else(|| anyhow::Error::msg(super::attach::no_token("shutdown", &chosen)))?;
     let unwritten = match crate::mcp::ask_unwritten(pid, &token) {
         Err(e) if may_be_restarting(&e, &chosen, pid) => return Err(restarting(&chosen)),
         answer => Unwritten::from(answer),
@@ -106,18 +110,11 @@ pub fn run(name: Option<&str>, yes: bool) -> anyhow::Result<()> {
         std::thread::sleep(SHUTDOWN_POLL);
     }
     super::session::forget_this_token(&chosen.socket, &token);
-    if asked.lets_name_go(&chosen.socket, &token) {
-        eprintln!("spyc: {} has shut down", chosen.name);
-    } else {
-        eprintln!(
-            "spyc: {} has shut down; its jar hasn't ended yet, and still holds the name",
-            chosen.name
-        );
-    }
-    // Right after a `^d` the spyc that detached may still hold them (#2583).
-    if let Some(hint) = super::attach::ended_hint(&chosen.name) {
-        eprintln!("spyc: {hint}");
-    }
+    let free = asked.lets_name_go(&chosen.socket, &token);
+    // Its spyc may have been killed as it ended them (#2605), and right after
+    // a `^d` the spyc that detached may still hold them (#2583).
+    let left = super::attach::ended_hint(&chosen.name);
+    eprintln!("spyc: {}", ended_as(&chosen.name, free, left.as_deref()));
     if !unwritten.named().is_empty() {
         eprint!(
             "spyc: the unwritten changes listed for these archives were dropped:\n{}\
@@ -127,6 +124,21 @@ pub fn run(name: Option<&str>, yes: bool) -> anyhow::Result<()> {
         );
     }
     Ok(())
+}
+
+/// How the session `name` ended, its jar having let the name go or not
+/// (`free`): it hasn't shut down while a program of it may run (`left` says
+/// so, and what brings it back).
+fn ended_as(name: &str, free: bool, left: Option<&str>) -> String {
+    let held = if free {
+        ""
+    } else {
+        "; its jar hasn't ended yet, and still holds the name"
+    };
+    match left {
+        None => format!("{name} has shut down{held}"),
+        Some(left) => format!("{name}'s spyc has ended, but {left}{held}"),
+    }
 }
 
 /// Whether `session`'s spyc `pid`, a request to it having failed with `e`,
@@ -269,6 +281,29 @@ impl Asked {
             std::thread::sleep(SHUTDOWN_POLL);
         }
         true
+    }
+}
+
+/// Have a jar in `sessions` that goes by `name` let it go when it holds only
+/// its spyc's exit, as it does for a minute once that spyc crashed, or quit,
+/// with no terminal attached (#2542). Waits a moment, on such a jar alone.
+pub fn free_ended(sessions: &Path, name: &str) {
+    for socket in super::place::sockets_in(sessions).unwrap_or_default() {
+        let address = socket.file_stem().and_then(|s| s.to_str());
+        let goes_by =
+            address == Some(name) || super::session::shown_name(&socket).as_deref() == Some(name);
+        let ended = || {
+            super::place::describe_within(&socket, ENDED_LOOK)
+                .is_ok_and(|fields| field(&fields, "exit").is_some())
+        };
+        if !goes_by || socket_state(&socket) != SocketState::Live || !ended() {
+            continue;
+        }
+        if let Some(token) = super::session::token_of(&socket)
+            && Asked::at(&socket, 0).lets_name_go(&socket, &token)
+        {
+            super::session::forget_this_token(&socket, &token);
+        }
     }
 }
 

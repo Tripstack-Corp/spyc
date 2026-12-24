@@ -845,6 +845,34 @@ fn keys_typed_as_the_client_takes_its_connection_into_use_reach_the_program() {
     );
 }
 
+/// #2617: `^\` typed right behind other keys as the client connects is read
+/// with them. It detaches, and the program gets the keys before it.
+#[test]
+fn a_detach_typed_behind_other_keys_as_the_client_connects_detaches() {
+    let out = tempfile::Builder::new()
+        .prefix("jd")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let got = out.path().join("got");
+    let program = format!("read l; echo \"$l\" > '{}'; exec cat", got.display());
+    let jar = Jar::start_running(&[], &program);
+    let pauses = Pauses::new(&["attach-linking"]);
+    let mut term = Attached::owning(&jar, &pauses.env("attach-linking"));
+    let linking = pauses.reached("attach-linking");
+    term.type_keys(b"first\r\x1c");
+    // Time for a client that reads them now to do so.
+    std::thread::sleep(Duration::from_millis(500));
+    drop(linking);
+    term.wait_shown("[detached]");
+    let read = || std::fs::read_to_string(&got).unwrap_or_default();
+    let mut patience = patience::Patience::new("the program to get the keys before it");
+    while !read().ends_with('\n') {
+        patience.tick(read);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(read(), "first\n");
+}
+
 /// A jar, stopped, that dropped this client for silence before that: the
 /// client has asked it why, and got no answer (its pause
 /// `describe-unanswered`). With what lets the jar go on.

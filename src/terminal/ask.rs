@@ -6,7 +6,7 @@
 use std::io;
 use std::sync::atomic::Ordering;
 
-use crossterm::event::{KeyboardEnhancementFlags, PushKeyboardEnhancementFlags};
+use crossterm::event::{Event, KeyboardEnhancementFlags, PushKeyboardEnhancementFlags};
 use crossterm::execute;
 
 use super::{KEYBOARD_ENHANCEMENT_SUPPORTED, image_probe, named, reply_strings};
@@ -16,22 +16,24 @@ use super::{KEYBOARD_ENHANCEMENT_SUPPORTED, image_probe, named, reply_strings};
 /// for `--color auto` with nothing in what names it to go on (an SSH login:
 /// OpenSSH doesn't forward `COLORTERM`), whether it draws 24-bit colour
 /// (#2185, #2234). Asked with no input reader running, or it parked, as the
-/// probe reads the replies from stdin.
+/// probe reads the replies from stdin. Last, what was typed before the
+/// terminal had answered.
 pub fn ask_at_start(
     probe: bool,
     cli: crate::config::ColorMode,
 ) -> (
     Option<ratatui_image::picker::Picker>,
     crate::ui::color_depth::Hints,
+    Vec<Event>,
 ) {
     let mut colour = named::now().colours();
     if !probe {
-        return (None, colour);
+        return (None, colour, Vec::new());
     }
-    let (picker, truecolor) = ask(colour.asks_terminal(cli));
+    let (picker, truecolor, typed) = ask(colour.asks_terminal(cli));
     colour.answered_24bit = truecolor;
     named::answered_24bit(truecolor);
-    (picker, colour)
+    (picker, colour, typed)
 }
 
 /// Ask the terminal everything spyc asks it, in one probe with one wait: its
@@ -41,8 +43,9 @@ pub fn ask_at_start(
 /// `Halfblocks` (which renders nothing useful for a diagram). iTerm2 has its
 /// own inline-image protocol, so when the terminal's name (`named`) is
 /// iTerm2's we force it. The protocol is `None` only if the query couldn't be
-/// written (→ mermaid `i` reports "no image protocol").
-fn ask(truecolor: bool) -> (Option<ratatui_image::picker::Picker>, bool) {
+/// written (→ mermaid `i` reports "no image protocol"). Last, what was typed
+/// meanwhile.
+fn ask(truecolor: bool) -> (Option<ratatui_image::picker::Picker>, bool, Vec<Event>) {
     use ratatui_image::picker::ProtocolType;
     named::have_tmux_pass_on();
     let terminal = named::now();
@@ -60,7 +63,7 @@ fn ask(truecolor: bool) -> (Option<ratatui_image::picker::Picker>, bool) {
         image_probe::probe(io::stdin(), &mut io::stdout(), steer, image_probe::BACKSTOP)
     else {
         push_keyboard_enhancement(false);
-        return (None, false);
+        return (None, false, Vec::new());
     };
     push_keyboard_enhancement(probed.keyboard);
     // Answers it stopped before may still come, to the input reader (#2208).
@@ -78,7 +81,7 @@ fn ask(truecolor: bool) -> (Option<ratatui_image::picker::Picker>, bool) {
     if terminal.is_iterm2() && picker.protocol_type() != ProtocolType::Iterm2 {
         picker.set_protocol_type(ProtocolType::Iterm2);
     }
-    (Some(picker), probed.truecolor)
+    (Some(picker), probed.truecolor, probed.typed)
 }
 
 /// Push the kitty keyboard flag when the terminal takes it (`supported`).

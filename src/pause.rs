@@ -44,9 +44,10 @@
 //! `archive.restored`, the changes held aside put back in that mount and not
 //! yet in the list beside it;
 //! `shutdown.asked`, `spyc shutdown` with its session's spyc having said it
-//! will end, before it looks whether it has (#2491), and `attach.ended`,
-//! `spyc attach` with its attach over, before it looks whether the session
-//! ended;
+//! will end, before it looks whether it has (#2491), and `attach.connects`,
+//! `spyc attach` about to connect to a session with no terminal attached
+//! (#2617), and `attach.ended`, with its attach over, before it looks whether
+//! the session ended;
 //! `restart.before-kill`, a `^a R` with every check that can refuse it
 //! passed and its kill not yet sent, and `app.gone`, the loop ended and the
 //! `App` dropped, the process still to exit, a panic's unwinding included
@@ -57,7 +58,10 @@
 //! before the tabs are ended or left (#2268);
 //! `reader.stops`, the loop ended and the input reader not yet told to stop
 //! (#2530); `input.looks`, the input reader about to look for a key, once the
-//! test has made the point's FIFO (#2574);
+//! test has made the point's FIFO (#2574), `input.parks`, that reader asked to
+//! leave the terminal be and not yet waited for, and `foreground.parks`, a
+//! foreground child about to take the terminal, the reader not yet asked, once
+//! it has made theirs (#2617);
 //! `autosave.writing`, the first autosave's worker about to write once the
 //! test has made the point's FIFO ([`at_once_made`]), and `session.writing`,
 //! any other save of a session about to write, on the thread that syncs it,

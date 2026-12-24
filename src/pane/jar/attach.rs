@@ -145,7 +145,7 @@ pub fn run(name: Option<&str>, force: bool) -> anyhow::Result<()> {
         .clone(),
     };
     let token = super::tokens::load_in(&tokens_dir()?, &chosen.socket)
-        .ok_or_else(|| anyhow::Error::msg(way_on::no_token(&chosen.name)))?;
+        .ok_or_else(|| anyhow::Error::msg(no_token("attach", &chosen)))?;
     // Before the takeover, which would end another terminal's client for one
     // that can't attach (#2194).
     anyhow::ensure!(
@@ -184,6 +184,7 @@ pub fn run(name: Option<&str>, force: bool) -> anyhow::Result<()> {
     name_this_terminal(&chosen.socket);
     crate::terminal::restore_on_signal(&displaced(&chosen.name));
     let spyc = session_spyc(&chosen.socket);
+    crate::pause::at("attach.connects");
     let attached = super::place::attach(&chosen.socket, &token);
     crate::pause::at("attach.ended");
     // The session's spyc may have ended without a quit of its own (killed,
@@ -198,7 +199,7 @@ pub fn run(name: Option<&str>, force: bool) -> anyhow::Result<()> {
             eprintln!("spyc: {said}");
         }
     }
-    attached
+    attached.map_err(|e| way_on::or_lost(&chosen.name, e))
 }
 
 /// What a terminal attached to the session `name` is left saying as SIGTERM
@@ -717,8 +718,15 @@ pub fn choose<'a>(
     }
 }
 
-/// `why` no session was chosen for the name `asked` and, when none runs in a
-/// jar of its own, what to do: the saved sessions `spyc -r` brings back with
+/// [`way_on::no_token`], of `session`.
+pub(super) fn no_token(command: &str, session: &Running) -> String {
+    let pid = super::shutdown::program_pid(&session.socket);
+    way_on::no_token(command, &session.name, pid)
+}
+
+/// `why` no session was chosen for the name `asked` and what to do: what
+/// brings that session back, when it is saved here (#2542); else, when none
+/// runs in a jar of its own, the saved sessions `spyc -r` brings back with
 /// their programs still running (#1846), as `restorable` names them, since a
 /// spyc that wasn't in a jar of its own, gone with its terminal, left its
 /// tabs' jars running; with none, a session to restore or start (#2286).
@@ -726,12 +734,15 @@ fn or_restore(
     why: String,
     running: &[Running],
     asked: Option<&str>,
-    restorable: impl FnOnce(&[Manifest]) -> Vec<String>,
+    restorable: impl Fn(&[Manifest]) -> Vec<String>,
 ) -> String {
+    let saved = crate::state::sessions::load_manifests();
+    if let Some(way_on) = asked.and_then(|a| way_on::of_asked(&saved, a, &restorable)) {
+        return format!("{why}; {way_on}");
+    }
     if !running.is_empty() {
         return why;
     }
-    let saved = crate::state::sessions::load_manifests();
     let way_on = restore_hint(&restorable(&saved))
         .unwrap_or_else(|| way_on::said(way_on::to_restore(&saved, asked).as_deref()));
     format!("{why}; {way_on}")
