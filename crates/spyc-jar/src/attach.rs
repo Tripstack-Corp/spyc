@@ -144,9 +144,28 @@ enum Ended {
 }
 
 /// The connection keys and sizes go out on, `None` between connections.
-type Link = Arc<Mutex<Option<Outbox>>>;
+type Link = Arc<Mutex<Option<Connected>>>;
 
-fn lock(link: &Link) -> std::sync::MutexGuard<'_, Option<Outbox>> {
+/// A connection in use, and the window's size when this connection last sent
+/// one: kept with the connection, so a resize the last one missed is seen as
+/// one by the next (#2525).
+struct Connected {
+    tx: Outbox,
+    size: (u16, u16),
+}
+
+impl Connected {
+    /// Send the window's size when it isn't the one last sent. One that can't
+    /// go is left for the next look.
+    fn send_resize(&mut self) {
+        let now = size();
+        if now != self.size && self.tx.send(&resize(now)).is_ok() {
+            self.size = now;
+        }
+    }
+}
+
+fn lock(link: &Link) -> std::sync::MutexGuard<'_, Option<Connected>> {
     link.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -164,11 +183,12 @@ fn relay(socket: &Path, token: &[u8]) -> anyhow::Result<Cow<'static, str>> {
     relay_input(&link, ended_tx.clone())?;
     relay_size(&link)?;
     for n in 0.. {
-        let tx = match start(client, n, &written, &ended_tx) {
-            Ok(tx) => tx,
+        let connected = match start(client, n, &written, &ended_tx) {
+            Ok(connected) => connected,
             Err(e) => return met_in(&e).map(|met| met.to_string().into()).ok_or(e),
         };
         crate::pause::at("attach-linking");
+        let tx = connected.tx.clone();
         {
             let mut current = lock(&link);
             // What waits in the terminal's input was typed while this client
@@ -177,7 +197,7 @@ fn relay(socket: &Path, token: &[u8]) -> anyhow::Result<Cow<'static, str>> {
             if n > 0 {
                 let _ = termios::tcflush(std::io::stdin().as_fd(), termios::QueueSelector::IFlush);
             }
-            *current = Some(tx.clone());
+            *current = Some(connected);
         }
         let end = loop {
             match ended.recv() {
@@ -213,21 +233,23 @@ fn start(
     n: u64,
     written: &Arc<AtomicU64>,
     ended: &mpsc::Sender<Ended>,
-) -> anyhow::Result<Outbox> {
+) -> anyhow::Result<Connected> {
     crate::pause::at("attach-welcomed");
     let (mut rx, tx) = match client.split_queued(ATTACH_PING, WRITE_STALL) {
         Ok(halves) => halves,
         Err(Unsplit { mut rx, error }) => return Err(set_up_failed(&mut rx, error)),
     };
-    if let Err(e) = send_start(&tx, written) {
-        return Err(set_up_failed(&mut rx, e));
-    }
+    let size = match send_start(&tx, written) {
+        Ok(size) => size,
+        Err(e) => return Err(set_up_failed(&mut rx, e)),
+    };
     relay_output(rx, tx.clone(), n, Arc::clone(written), ended.clone())?;
-    Ok(tx)
+    Ok(Connected { tx, size })
 }
 
-/// What a connection starts with: the terminal, the replay and the size.
-fn send_start(tx: &Outbox, written: &AtomicU64) -> std::io::Result<()> {
+/// What a connection starts with: the terminal, the replay and the window's
+/// size, which it returns.
+fn send_start(tx: &Outbox, written: &AtomicU64) -> std::io::Result<(u16, u16)> {
     // What kind of terminal this is, sent before any input: the program reads
     // it once a terminal attaches (spyc routes OSC 52 and 9 by it).
     tx.send(&Msg::SetInfo {
@@ -242,7 +264,9 @@ fn send_start(tx: &Outbox, written: &AtomicU64) -> std::io::Result<()> {
     tx.send(&Msg::Ack { offset: from })?;
     // The jar tells its program this owner attached (`attached`), and the
     // program repaints for it; this terminal's size is all it needs from here.
-    tx.send(&resize(size()))
+    let size = size();
+    tx.send(&resize(size))?;
+    Ok(size)
 }
 
 /// Why setting up `rx`'s connection failed, read from what the jar sent
@@ -338,7 +362,8 @@ fn relay_input(link: &Link, ended: mpsc::Sender<Ended>) -> anyhow::Result<()> {
                 break "input closed";
             }
             held_input();
-            if let Some(why) = relay_once(&stdin, &mut buf, lock(&link).as_ref()) {
+            let why = relay_once(&stdin, &mut buf, lock(&link).as_ref().map(|c| &c.tx));
+            if let Some(why) = why {
                 break why;
             }
         };
@@ -452,20 +477,16 @@ fn input_waits(stdin: &std::io::Stdin) -> bool {
     }
 }
 
-/// Size changes, polled: a SIGWINCH handler would need `unsafe`.
+/// Size changes, polled: a SIGWINCH handler would need `unsafe`. Between
+/// connections nothing is looked at, so the next one finds the change.
 fn relay_size(link: &Link) -> anyhow::Result<()> {
     let link = Arc::clone(link);
     crate::threads::start("attach-size", move || {
-        let mut last = size();
         loop {
             std::thread::sleep(SIZE_POLL);
             crate::pause::at("attach-size-look");
-            let now = size();
-            if now != last {
-                last = now;
-                if let Some(tx) = lock(&link).as_ref() {
-                    let _ = tx.send(&resize(now));
-                }
+            if let Some(connected) = lock(&link).as_mut() {
+                connected.send_resize();
             }
             crate::pause::at("attach-size-looked");
         }
