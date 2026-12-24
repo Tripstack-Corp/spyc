@@ -12,7 +12,12 @@ use crate::mcp_cmd::{McpRequest, McpResponse};
 /// `files`, each a name and its text, every one picked and in the inventory.
 pub(super) fn with_project(files: &[(&str, &str)], test: impl FnOnce(&Path)) {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    with_project_at(dir.path(), files, test);
+}
+
+/// [`with_project`], the project at `root`, a directory that is there.
+fn with_project_at(root: &Path, files: &[(&str, &str)], test: impl FnOnce(&Path)) {
+    let root = root.canonicalize().unwrap();
     std::fs::create_dir(root.join(".git")).unwrap();
     for (name, text) in files {
         std::fs::write(root.join(name), text).unwrap();
@@ -94,6 +99,34 @@ fn a_name_an_answer_escaped_and_the_name_its_escape_spells_each_read_back() {
         let mut texts = files.map(|(_, text)| text.to_string());
         texts.sort();
         assert_eq!(read, texts, "a name handed back read another file");
+    });
+}
+
+/// A `root` handed back as an answer wrote it names that directory, never one
+/// beside it whose name spells the escape.
+#[test]
+fn a_root_an_answer_escaped_reads_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let real = base.join("proj \u{202e}");
+    let decoy = base.join(r"proj \u{202e}");
+    for root in [&real, &decoy] {
+        std::fs::create_dir(root).unwrap();
+    }
+    std::fs::write(decoy.join("needle-decoy.txt"), "").unwrap();
+    with_project_at(&real, &[("needle-real.txt", "")], |ctx_path| {
+        let context = call(ctx_path, None, "get_spyc_context", &json!({}));
+        let context: Value = serde_json::from_str(&context).unwrap();
+        let answered = &context["project_home"];
+        assert!(
+            answered.as_str().unwrap().ends_with(r"proj \u{202e}"),
+            "premise: the answer escapes the root: {answered}"
+        );
+        let args = json!({"query": "needle", "root": answered});
+        let found = call(ctx_path, None, "search_paths", &args);
+        let found: Vec<String> = serde_json::from_str(&found)
+            .unwrap_or_else(|e| panic!("the root handed back is refused: {found} ({e})"));
+        assert_eq!(found, ["needle-real.txt"]);
     });
 }
 

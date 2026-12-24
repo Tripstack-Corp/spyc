@@ -85,3 +85,18 @@ fn a_control_request_to_a_spyc_that_closed_says_what_it_asked() {
         "{said}"
     );
 }
+
+/// Only the refusal a closed peer brings is passed over: any other is still
+/// said, as a read or write with no timeout set could wait without end.
+#[test]
+fn a_timeout_refused_for_another_reason_is_still_an_error() {
+    use spyc_jar::client::{Timeout, set_timeout_unless_closed};
+    let (ours, _theirs) = UnixStream::pair().expect("a socket pair");
+    for which in [Timeout::Read, Timeout::Write] {
+        // The standard library refuses a timeout of nothing.
+        let e = set_timeout_unless_closed(&ours, which, Duration::ZERO)
+            .expect_err("a refused timeout was passed over");
+        assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput);
+        set_timeout_unless_closed(&ours, which, Duration::from_secs(1)).expect("a timeout set");
+    }
+}
