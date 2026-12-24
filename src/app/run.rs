@@ -660,6 +660,8 @@ impl App {
             )
         };
         self.state.note_event(&format!("{crash}: {runs_on}"));
+        // A tab closed just before ends all the same (#2559).
+        self.see_closes_out(crash);
         self.close_event_log();
     }
 
