@@ -450,6 +450,7 @@ mod follow;
 mod framing;
 mod hooks;
 mod moved;
+mod pane_spyc;
 mod protocol;
 mod proxy;
 /// Root-based readers (git/fs/file) shared with the Lua engine's live-read API
@@ -479,6 +480,7 @@ pub use hooks::{
 pub use moved::{panes_moved, panes_returned};
 pub use server::{cleanup_socket, record_roots, start_socket_server, sweep_orphan_root_markers};
 
+use proxy::{Alone, Start};
 use server::{discover_live_socket, run_direct, run_inert, run_proxy};
 
 /// What `spyc --mcp` inherited from its agent's pane: that pane's spyc socket,
@@ -507,8 +509,11 @@ impl PaneEnv {
 /// Who `spyc --mcp` is serving, which decides what it may reach.
 #[derive(Debug, PartialEq, Eq)]
 enum Route {
-    /// An agent spyc launched, which carries its pane's env: that pane's spyc,
-    /// else the spyc rooted at its directory, else read-only tools in place.
+    /// An agent spyc launched, which carries its pane's env: the spyc that has
+    /// that pane ([`pane_spyc`]), else read-only tools in place until one does.
+    /// With a socket named and no pane, as an old `.mcp.json` does: that
+    /// socket's spyc, else the one rooted at its directory, else read-only
+    /// tools.
     Launched,
     /// A session codex's shared daemon started, which may or may not be one
     /// spyc launched: the spyc rooted at the session's directory, else nothing.
@@ -841,13 +846,13 @@ fn claude_environment(
 }
 
 /// Run the stdio MCP server, as [`route`] decides:
-/// 1. `$SPYC_MCP_SOCK`, from the agent pane's env — the spyc that launched this
-///    agent.
-/// 2. Project-scoped discovery: the live spycs whose recorded root
-///    (`mcp-<pid>.root`) contains the agent's directory, nearest first. A spyc
-///    rooted in a different project tree is never picked up.
-/// 3. For an agent spyc launched, read-only tools in place; for any other, a
-///    server with no tools.
+/// 1. In a pane, the spyc that has it ([`pane_spyc::spyc_of`]), and read-only
+///    tools in place until one does: never another project's spyc (#2066).
+/// 2. With no pane named, `$SPYC_MCP_SOCK`, then project-scoped discovery: the
+///    live spycs whose recorded root (`mcp-<pid>.root`) contains the agent's
+///    directory, nearest first.
+/// 3. With none, read-only tools in place for an agent whose env names a
+///    socket; for any other, a server with no tools.
 pub fn run(project_root: PathBuf) -> anyhow::Result<()> {
     let under_daemon = under_codex_shared_daemon();
     let env = if under_daemon {
@@ -861,35 +866,45 @@ pub fn run(project_root: PathBuf) -> anyhow::Result<()> {
         mcp_log("stdio: no spyc launched this agent; serving no tools");
         return run_inert();
     }
+    let (pane, cwd, jar) = (
+        env.pane_id.as_deref(),
+        Some(project_root.as_path()),
+        env.jar.as_deref(),
+    );
+    let context = env
+        .context
+        .clone()
+        .unwrap_or_else(|| context::context_path(&project_root));
+    if pane.is_some() || jar.is_some() {
+        let look = || pane_spyc::spyc_of(&env, &project_root);
+        let start = look().map_or_else(
+            || {
+                mcp_log("stdio: no spyc has this pane; reading in place until one does");
+                Start::Alone(Alone {
+                    look: &look,
+                    context: &context,
+                })
+            },
+            Start::Spyc,
+        );
+        return run_proxy(start, pane, cwd, jar);
+    }
     if let Some(sock) = &env.sock {
         mcp_log(&format!("stdio: trying env socket {}", sock.display()));
         if let Ok(stream) = reach(sock) {
             mcp_log("stdio: connected via env socket, proxying");
-            return run_proxy(
-                stream,
-                env.pane_id.as_deref(),
-                Some(&project_root),
-                env.jar.as_deref(),
-            );
+            return run_proxy(Start::Spyc(stream), None, cwd, None);
         }
     }
     if let Some(stream) = discover_live_socket(&project_root) {
-        return run_proxy(
-            stream,
-            env.pane_id.as_deref(),
-            Some(&project_root),
-            env.jar.as_deref(),
-        );
+        return run_proxy(Start::Spyc(stream), None, cwd, None);
     }
     if route == Route::SharedDaemon {
         mcp_log("stdio: no spyc rooted at this codex session; serving no tools");
         return run_inert();
     }
     mcp_log("stdio: no live socket found, running direct JSONL");
-    run_direct(
-        env.context
-            .unwrap_or_else(|| context::context_path(&project_root)),
-    )
+    run_direct(context)
 }
 
 #[cfg(test)]

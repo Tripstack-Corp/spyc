@@ -15,7 +15,9 @@ use crate::mcp_cmd::{McpCommand, McpRequest};
 
 use super::framing::read_lsp_message;
 use super::protocol::{CWD_META, Caller, PANE_ID_META, dispatch, dispatch_for};
+#[cfg(test)]
 pub(super) use super::proxy::proxy_following;
+use super::proxy::{Start, proxy_from};
 use super::{
     PROXY_IO_TIMEOUT, mcp_log, root_marker_path_in, socket_path, socket_path_for, state_dir,
 };
@@ -25,7 +27,8 @@ use super::{
 /// first. Only the nearest root with a live pid gives candidates; we never
 /// aggregate across levels, so a parent-dir spyc doesn't shadow a child-dir
 /// one, though that one refuses. A level whose every spyc has gone is passed
-/// over, its sockets and sidecars removed (#2066).
+/// over, its sockets and sidecars removed (#2066). For an agent with no pane,
+/// whose directory is what counts; a pane's proxy uses [`discover_spyc`].
 ///
 /// Why this shape: prior to this fix, discovery scanned every socket
 /// in `~/.local/state/spyc/` and returned the first connectable one,
@@ -35,6 +38,15 @@ use super::{
 /// the "claude launched outside the pane just works" ergonomic — as
 /// long as it's launched somewhere inside the spyc instance's tree.
 pub(super) fn discover_live_socket(caller_cwd: &Path) -> Option<UnixStream> {
+    discover_spyc(caller_cwd, &|_| true)
+}
+
+/// [`discover_live_socket`], passing over each spyc whose socket `takes`
+/// refuses.
+pub(super) fn discover_spyc(
+    caller_cwd: &Path,
+    takes: &dyn Fn(&Path) -> bool,
+) -> Option<UnixStream> {
     let dir = state_dir()?;
     for level in project_levels_in(caller_cwd, &dir) {
         mcp_log(&format!(
@@ -42,7 +54,7 @@ pub(super) fn discover_live_socket(caller_cwd: &Path) -> Option<UnixStream> {
             level.len(),
             caller_cwd.display(),
         ));
-        match discover_among(&level, &dir) {
+        match discover_among(&level, &dir, takes) {
             Found::Spyc(stream) => return Some(stream),
             Found::Busy => return None,
             Found::Gone => {}
@@ -60,13 +72,13 @@ enum Found {
     Spyc(UnixStream),
     /// None that answers, one of them live.
     Busy,
-    /// None that runs.
+    /// None that runs, but for any passed over.
     Gone,
 }
 
-/// Connect to one of `pids`, the spycs recorded at one directory, removing
-/// what each that has gone left in `state_dir`.
-fn discover_among(pids: &[u32], state_dir: &Path) -> Found {
+/// Connect to one of `pids`, the spycs recorded at one directory, whose socket
+/// `takes` accepts, removing what each that has gone left in `state_dir`.
+fn discover_among(pids: &[u32], state_dir: &Path, takes: &dyn Fn(&Path) -> bool) -> Found {
     let mut found = Found::Gone;
     for &pid in pids {
         let Some(sock) = socket_path_for(pid) else {
@@ -74,6 +86,7 @@ fn discover_among(pids: &[u32], state_dir: &Path) -> Found {
         };
         mcp_log(&format!("stdio: discover trying {}", sock.display()));
         match super::reach(&sock) {
+            Ok(_) if !takes(&sock) => {}
             Ok(stream) => {
                 mcp_log(&format!(
                     "stdio: discovered live socket {} (pid {})",
@@ -235,25 +248,27 @@ pub(super) fn run_direct(context_path: PathBuf) -> anyhow::Result<()> {
         if msg.is_empty() {
             continue;
         }
-        mcp_log(&format!("direct: recv ({} bytes)", msg.len()));
-
-        // Dispatch writes Content-Length framed output. We need to
-        // capture it and re-emit as JSONL.
-        let mut buf = Vec::new();
-        dispatch(&mut buf, msg, &context_path, None)?;
-
-        // Extract the JSON body from Content-Length framing.
-        let framed = String::from_utf8_lossy(&buf);
-        if let Some(pos) = framed.find("\r\n\r\n") {
-            let json_body = &framed[pos + 4..];
-            if !json_body.is_empty() {
-                mcp_log(&format!("direct: send ({} bytes)", json_body.len()));
-                writeln!(writer, "{json_body}")?;
-                writer.flush()?;
-            }
+        if let Some(answer) = answer_in_place(msg, &context_path)? {
+            writeln!(writer, "{answer}")?;
+            writer.flush()?;
         }
     }
     Ok(())
+}
+
+/// The read-only answer to `msg` from the context file at `context_path`, with
+/// no spyc; `None` for a message that gets none.
+pub(super) fn answer_in_place(msg: &str, context_path: &Path) -> io::Result<Option<String>> {
+    mcp_log(&format!("direct: recv ({} bytes)", msg.len()));
+    // Dispatch writes Content-Length framed output, and an agent reads lines.
+    let mut buf = Vec::new();
+    dispatch(&mut buf, msg, context_path, None)?;
+    let framed = String::from_utf8_lossy(&buf);
+    let body = framed.split_once("\r\n\r\n").map(|(_, body)| body);
+    Ok(body.filter(|b| !b.is_empty()).map(|body| {
+        mcp_log(&format!("direct: send ({} bytes)", body.len()));
+        body.to_owned()
+    }))
 }
 
 /// Serve an agent spyc didn't launch: a well-formed server with nothing in it,
@@ -332,18 +347,19 @@ pub(super) fn annotate_initialize<'a>(
     Cow::Owned(request.to_string())
 }
 
-/// Proxy stdin/stdout ↔ Unix socket, naming `pane_id` and `cwd` in the
-/// `initialize` it forwards. Messages use Content-Length framing on both sides.
+/// Proxy stdin/stdout ↔ the Unix socket `start` gives, naming `pane_id` and
+/// `cwd` in the `initialize` it forwards. Messages use Content-Length framing
+/// on the socket's side.
 pub(super) fn run_proxy(
-    stream: UnixStream,
+    start: Start<'_>,
     pane_id: Option<&str>,
     cwd: Option<&Path>,
     jar: Option<&Path>,
 ) -> anyhow::Result<()> {
-    proxy_following(
+    proxy_from(
         io::BufReader::new(io::stdin()),
         io::stdout().lock(),
-        stream,
+        start,
         (pane_id, cwd, jar),
         PROXY_IO_TIMEOUT,
     )

@@ -441,7 +441,7 @@ impl<'a> PaneJar<'a> {
 /// the connection, the agent's. What the spyc sends unasked goes on
 /// `unasked`. `None` when the spyc goes, is silent, or answers the
 /// `initialize` "not run" (`mcp::moved`).
-fn bind(
+pub(super) fn bind(
     mut up: Upstream,
     binding: &Binding,
     opening: Option<&str>,
