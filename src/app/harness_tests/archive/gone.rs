@@ -361,6 +361,20 @@ fn a_file_copied_in_beside_one_over_a_member_is_known_by_its_path() {
     });
 }
 
+/// The first name after it is a member's in another case, which many disks take for
+/// the same.
+#[test]
+fn a_late_save_gets_no_name_that_differs_from_a_members_in_case_only() {
+    let setup: fn(&mut App, &Path) -> PathBuf = |app, archive| {
+        let a = a_gone(app, archive);
+        rename(app, archive, "b.txt", "a.txt");
+        rename(app, archive, "c.txt", "A-2.TXT");
+        write_back(app);
+        a
+    };
+    is_added(setup, &[("a.txt", B), ("A-2.TXT", C)], "a-3.txt");
+}
+
 /// A member whose name and path were another's is changed like any other: read,
 /// saved and copied over.
 #[test]
