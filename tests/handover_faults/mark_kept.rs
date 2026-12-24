@@ -98,11 +98,18 @@ fn saves(world: &World, a: &Spyc, keys: &[u8], says: impl Fn(&World) -> serde_js
     );
 }
 
+fn focus(world: &World) -> serde_json::Value {
+    the_session(world)["projects"][0]["pane_focused"].clone()
+}
+
+/// The keys that change the focus the save has.
+fn other_focus(world: &World) -> &'static [u8] {
+    if focus(world) == true { FILES } else { PANE }
+}
+
 /// One more save by `a`, the pane's focus changed.
 fn saves_a_focus(world: &World, a: &Spyc) {
-    let focus = |w: &World| the_session(w)["projects"][0]["pane_focused"].clone();
-    let keys = if focus(world) == true { FILES } else { PANE };
-    saves(world, a, keys, focus);
+    saves(world, a, other_focus(world), focus);
 }
 
 /// The one saved session.
@@ -188,7 +195,9 @@ fn a_crash_between_the_token_and_the_mark_starts_one_copy() {
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
     let mut f = failed(&mut world, PLAIN);
     f.kill_jar();
-    f.saves_a_focus(&world);
+    // The save that said its start failed may take the token yet, spyc then
+    // dead before these keys (seen under load): the next one does otherwise.
+    f.a.type_keys(other_focus(&world));
     f.a.killed_at(&world, point);
     assert!(f.mark.exists() && !f.token.exists(), "{}", f.a.tail());
     world.knobs.clear();

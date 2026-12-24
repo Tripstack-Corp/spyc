@@ -66,7 +66,9 @@ impl Unsent {
 }
 
 /// Run each thread spyc `pid`'s `start` makes to where it has taken its name,
-/// and leave the writer there; until all of them have ended.
+/// and leave the writer there; until all of them have ended. The thread that
+/// makes one stands until then, so the start goes no further than making its
+/// writer before that is held.
 fn hold_the_writer(pid: i32, start: i32, held: &AtomicBool) {
     let name = |tid: i32| {
         std::fs::read_to_string(format!("/proc/{pid}/task/{tid}/comm"))
@@ -75,35 +77,66 @@ fn hold_the_writer(pid: i32, start: i32, held: &AtomicBool) {
             .to_string()
     };
     let unnamed = name(start);
+    // The thread that reaps the jar takes no name: it waits for the jar.
+    let reaps = |tid: i32| {
+        std::fs::read_to_string(format!("/proc/{pid}/task/{tid}/syscall"))
+            .ok()
+            .and_then(|said| said.split(' ').next()?.parse().ok())
+            .is_some_and(|call| [libc::SYS_wait4, libc::SYS_waitid].contains(&call))
+    };
     let mut traced = vec![start];
+    // Each new thread, and the one that made it and stands for it.
+    let mut makers: Vec<(i32, i32)> = Vec::new();
     while !traced.is_empty() {
         for tid in traced.clone() {
             let at = Pid::from_raw(tid);
             // A thread still to take its name runs to its next system call.
-            let on = |signal| {
+            let run = |tid: i32, signal| {
                 if tid == start || name(tid) != unnamed {
-                    let _ = ptrace::cont(at, signal);
+                    let _ = ptrace::cont(Pid::from_raw(tid), signal);
                 } else {
-                    let _ = ptrace::syscall(at, signal);
+                    let _ = ptrace::syscall(Pid::from_raw(tid), signal);
                 }
+            };
+            let on = |signal| run(tid, signal);
+            let mut settled = |new: i32| {
+                makers.retain(|(made, maker)| {
+                    if *made == new {
+                        run(*maker, None);
+                    }
+                    *made != new
+                });
             };
             match waitpid(at, Some(WaitPidFlag::__WALL | WaitPidFlag::WNOHANG)) {
                 Ok(WaitStatus::PtraceEvent(..)) => {
                     if let Ok(new) = ptrace::getevent(at)
                         && new > 0
+                        && let new = i32::try_from(new).unwrap()
+                        && !traced.contains(&new)
                         && Path::new(&format!("/proc/{pid}/task/{new}")).exists()
                     {
-                        traced.push(i32::try_from(new).unwrap());
+                        traced.push(new);
+                        makers.push((new, tid));
+                    } else {
+                        on(None);
                     }
-                    on(None);
                 }
                 Ok(WaitStatus::PtraceSyscall(_)) if name(tid) == WRITER => {
                     held.store(true, Ordering::SeqCst);
+                    settled(tid);
                 }
-                Ok(WaitStatus::PtraceSyscall(_)) => on(None),
+                Ok(WaitStatus::PtraceSyscall(_)) => {
+                    if name(tid) != unnamed || reaps(tid) {
+                        settled(tid);
+                    }
+                    on(None);
+                }
                 Ok(WaitStatus::Stopped(_, signal)) => on(Some(signal)),
                 Ok(WaitStatus::StillAlive) => {}
-                Ok(_) | Err(_) => traced.retain(|t| *t != tid),
+                Ok(_) | Err(_) => {
+                    traced.retain(|t| *t != tid);
+                    settled(tid);
+                }
             }
         }
         std::thread::sleep(Duration::from_millis(1));
