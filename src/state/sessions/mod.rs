@@ -23,6 +23,7 @@ mod resume_token;
 mod saved_path;
 mod spared;
 mod started_since;
+mod tab_ends;
 mod words;
 pub use forget::forget_tasks;
 pub use judged::{Around, Judged, Taken};
@@ -36,6 +37,7 @@ pub use resume_token::{
     extract_agy_resume_token, extract_claude_resume_token, extract_codex_resume_token, is_uuid,
 };
 pub use spared::kept_from_the_prune;
+pub use tab_ends::{TabEnd, say_how_tabs_ended};
 pub use words::{format_relative_time, short_id};
 
 pub const MAX_SESSIONS: usize = 20;

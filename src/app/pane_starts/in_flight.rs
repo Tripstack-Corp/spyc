@@ -17,6 +17,13 @@
 //! (`jar::LeftJar`), for a quit and for a tab closed meanwhile alike, unless
 //! an open tab has that jar since. A quit and a handover wait for it, and name
 //! one whose jar doesn't answer (`App::see_closes_out`).
+//!
+//! The quit saved the session before all this, each of those tabs as one still
+//! starting, which a restore can't start again. What each start landed with is
+//! then saved in its place (`sessions::tab_ends`, #2605).
+
+use crate::pane::earlier::{Earlier, Forget};
+use crate::state::sessions::{SavedProgramState, TabEnd};
 
 use super::{App, Pane, PaneStart, ProjectId, Taking, jar};
 
@@ -25,10 +32,11 @@ impl App {
     /// once its start lands. How many were ended.
     pub(in crate::app) fn end_starts_in_flight(&mut self) -> usize {
         let mut ended: Vec<(String, Pane)> = Vec::new();
+        let mut ends = Vec::new();
         let mut said = false;
         loop {
             for start in self.runtime.pane_starts.drain() {
-                if let Some(pane) = self.end_landed_start(start) {
+                if let Some(pane) = self.end_landed_start(start, &mut ends) {
                     ended.push(pane);
                 }
             }
@@ -52,7 +60,25 @@ impl App {
         for (label, pane) in &ended {
             super::super::run::send_its_queue(label, &pane.host, until, &mut std::io::stderr());
         }
+        self.save_how_tabs_ended(&ends);
         ended.len()
+    }
+
+    /// Say in the saved session what each start in flight at the quit landed
+    /// with.
+    fn save_how_tabs_ended(&self, ends: &[TabEnd]) {
+        let Some(id) = self.state.session_id else {
+            return;
+        };
+        if ends.is_empty() || self.session_out_of_hand() {
+            return;
+        }
+        if let Err(e) = crate::state::sessions::say_how_tabs_ended(id, ends) {
+            crate::stderr_capture::say(format_args!(
+                "spyc: the saved session still has tabs this quit ended as starting, which \
+                 `spyc -r` won't start again: {e:#}"
+            ));
+        }
     }
 
     /// End, off the loop, what every tab closed while it started has started:
@@ -166,9 +192,17 @@ impl App {
 
     /// End the program `start` started, as the teardown ends a landed
     /// tab's: the pane, named for its tab, when it started one. One it was to
-    /// take back, and didn't, is ended in its own jar meanwhile.
-    fn end_landed_start(&mut self, start: PaneStart) -> Option<(String, Pane)> {
+    /// take back, and didn't, is ended in its own jar meanwhile. An open tab's
+    /// end goes in `ends`.
+    fn end_landed_start(
+        &mut self,
+        start: PaneStart,
+        ends: &mut Vec<TabEnd>,
+    ) -> Option<(String, Pane)> {
         let label = self.starting_label(start.project, &start.tab);
+        if start.pane.as_ref().map_or(true, Pane::detached) {
+            ends.extend(self.nothing_landed(&start));
+        }
         let named = label.as_ref().map(|label| format!("tab {label}"));
         let label = label.unwrap_or_else(|| "a closed tab".to_string());
         if start.pane.as_ref().map_or(true, Pane::detached)
@@ -182,6 +216,15 @@ impl App {
         }
         let mut pane = start.pane.ok()?;
         super::super::run::end_at_quit(&label, &mut pane.host);
+        if !pane.detached() {
+            let facts = pane.host.jar_facts();
+            ends.push(TabEnd {
+                tab: start.tab,
+                state: pane.program_state(),
+                ran_in: (pane.jar_socket())
+                    .map(|socket| (socket.to_path_buf(), facts.process, facts.looks_for())),
+            });
+        }
         let how = pane.exit_status().map_or_else(
             || "no exit came".to_string(),
             |s| crate::pane::pty_host::ProgramEnd::of(s).to_string(),
@@ -189,6 +232,22 @@ impl App {
         self.state
             .note_event(&format!("quit: {label}, still starting, ended — {how}"));
         Some((label, pane))
+    }
+
+    /// What a save says of an open tab whose `start` landed no program of its
+    /// own; `None` where the start may have run one that nothing names.
+    fn nothing_landed(&self, start: &PaneStart) -> Option<TabEnd> {
+        let (_, tabs) = (self.runtime.every_tab_set()).find(|(p, _)| *p == start.project)?;
+        let tab = tabs.tabs().iter().find(|e| e.info.id == start.tab)?;
+        let left = start.left.as_ref().map(|(_, left)| left);
+        let (state, program) = still_had(&tab.pane.host.forget, start.kept, left)?;
+        Some(TabEnd {
+            tab: start.tab.clone(),
+            state,
+            ran_in: program
+                .and(left)
+                .map(|left| (left.socket.clone(), left.process, program)),
+        })
     }
 
     /// The label of `project`'s tab `tab`, as the teardown names it; `None`
@@ -199,5 +258,28 @@ impl App {
             .filter(|(p, _)| *p == project)
             .find_map(|(_, tabs)| tabs.tabs().iter().find(|e| e.info.id == tab))
             .map(|e| e.info.shown_label())
+    }
+}
+
+/// The program a tab has once a start in its place, which `forget` followed,
+/// ran none: the one in the jar `left`, for a restore to look for before it
+/// starts the tab again, or none. `None` where that can't be told of the
+/// `kept` one.
+fn still_had(
+    forget: &Forget,
+    kept: Earlier,
+    left: Option<&jar::LeftJar>,
+) -> Option<(SavedProgramState, Option<jar::JarProcess>)> {
+    if forget.forgot() {
+        return None;
+    }
+    if !forget.untouched() {
+        return Some((SavedProgramState::Ended, None));
+    }
+    match (left.map(|left| left.program), kept) {
+        (Some(program), _) if kept.told() => Some((SavedProgramState::ToldToEnd, Some(program?))),
+        (Some(program), _) => Some((SavedProgramState::Running, Some(program?))),
+        (None, Earlier::None | Earlier::Ended) => Some((SavedProgramState::Ended, None)),
+        (None, Earlier::Ran { .. } | Earlier::Unknown { .. } | Earlier::Starting { .. }) => None,
     }
 }
