@@ -16,10 +16,17 @@ fn with_a_tab(test: impl FnOnce(&mut App, &mut RunCtx)) {
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let mut app = App::test_app(std::fs::canonicalize(tmp.path()).unwrap());
         app.state.session_id = Some(ID);
-        app.open_pane_tab("cat");
-        app.state.flash = None;
+        open_a_tab(&mut app);
         test(&mut app, &mut RunCtx::for_test());
     });
+}
+
+/// Open a tab whose start isn't one to save at once (#2539), so its change
+/// waits out the debounce as any other does.
+fn open_a_tab(app: &mut App) {
+    app.open_pane_tab("cat");
+    app.runtime.autosave.start_landed = false;
+    app.state.flash = None;
 }
 
 fn file() -> PathBuf {
@@ -95,6 +102,27 @@ fn a_failed_autosave_is_said_once_and_tried_again_with_no_change() {
     });
 }
 
+/// #2100 with #2539: the save a landed start asks for goes at once, and when
+/// it fails it is said and waits to be tried again, as any failed save does.
+#[test]
+fn a_landed_starts_save_that_fails_waits_to_be_tried_again() {
+    with_a_tab(|app, ctx| {
+        block_saves();
+        app.runtime.autosave.start_landed = true;
+        let landed = ctx.last_refresh;
+        app.settle_autosave(landed, ctx);
+        app.finish_autosave();
+        app.settle_autosave(landed, ctx);
+        let said = app.flash_text().unwrap_or_default();
+        assert!(said.contains("tries again"), "unsaid: {said:?}");
+        let next = ctx.scheduler.next().expect("nothing tries the save again");
+        assert_eq!((next - landed).as_secs(), 2, "the wait before the next try");
+        let_saves_through();
+        wake(app, ctx);
+        assert!(saved().is_some(), "the landed start is still unsaved");
+    });
+}
+
 /// #2100: a full disk isn't met with a save every two seconds for as long as
 /// it is full, and a session is never left more than a minute untried.
 #[test]
@@ -150,8 +178,7 @@ fn a_failed_save_of_a_session_with_nothing_left_isnt_tried_for_ever() {
         app.settle_autosave(failed + Duration::from_secs(1), ctx);
         assert_eq!(ctx.scheduler.next(), None, "nothing to save wakes the loop");
         // A tab opened later is a session to save again: a failure is news.
-        app.open_pane_tab("cat");
-        app.state.flash = None;
+        open_a_tab(app);
         app.settle_autosave(failed + Duration::from_secs(2), ctx);
         wake(app, ctx);
         let said = app.flash_text().unwrap_or_default();
