@@ -1,9 +1,16 @@
 //! App-layer glue for the installable agent skill (`crate::skill`): the startup
 //! update offer and the `:skill` command.
 
+use std::time::Duration;
+
 use crate::app::landing::spawn_worker;
 use crate::app::{App, Effect, Mode, Prompt, PromptKind, Wake};
 use crate::skill;
+
+/// How long spyc, leaving, waits for the skill's files before it says so, and
+/// in all: a few small files, each synced.
+const SAY_AFTER: Duration = Duration::from_secs(1);
+const LEAVE_AFTER: Duration = Duration::from_secs(10);
 
 /// What the skill's worker is asked to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -217,12 +224,27 @@ impl App {
         }
     }
 
-    /// Wait for the skill's worker, if one runs: half its files written would
-    /// read as the user's edits at the next start.
-    pub(super) fn finish_skill_work(&mut self) {
+    /// Wait for the skill's worker, if one runs, as spyc leaves (`leaving`, as
+    /// the event log names it): half its files written would read as the
+    /// user's edits at the next start. A disk that doesn't answer in
+    /// [`LEAVE_AFTER`] is left to it, and the user told.
+    pub(super) fn finish_skill_work(&mut self, leaving: &str) {
+        let mut left = LEAVE_AFTER;
         while self.runtime.skill_work.awaited() > 0 {
-            self.runtime.skill_work.wait_for_one();
-            self.apply_skill_outcomes();
+            let first = left == LEAVE_AFTER;
+            let wait = if first { SAY_AFTER } else { left };
+            if self.runtime.skill_work.wait(wait) {
+                self.apply_skill_outcomes();
+            } else if first {
+                left -= wait;
+                self.say_it_waits(leaving, "the spyc skill's files");
+            } else {
+                let said =
+                    "the spyc skill's files weren't done in time: `:skill` says how they are";
+                crate::stderr_capture::say(format_args!("spyc: {said}"));
+                self.state.note_event(&format!("{leaving}: {said}"));
+                return;
+            }
         }
     }
 }
@@ -258,7 +280,7 @@ mod tests {
                 });
                 assert!(steps.is_empty(), ":skill update: {steps:?}");
                 written("the skill's files");
-                app.finish_skill_work();
+                app.finish_skill_work("quit");
 
                 let edited = tmp.path().join("skills/claude/SKILL.md");
                 std::fs::write(edited, "an older copy").unwrap();
@@ -274,7 +296,7 @@ mod tests {
                     let _ = app.handle_key(y).unwrap();
                 });
                 assert!(steps.is_empty(), "y: {steps:?}");
-                app.finish_skill_work();
+                app.finish_skill_work("quit");
                 written("the edited file, written again");
                 assert_eq!(
                     app.flash_text(),

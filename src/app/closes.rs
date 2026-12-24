@@ -16,7 +16,7 @@ impl App {
     /// Wait for the programs still ending, and say which weren't seen to end;
     /// `leaving` is what waits, as the event log names it.
     pub(super) fn see_closes_out(&mut self, leaving: &str) {
-        self.finish_skill_work();
+        self.finish_skill_work(leaving);
         let going = self.closes().going();
         if !going.is_empty() {
             let going = going.join(", ");
