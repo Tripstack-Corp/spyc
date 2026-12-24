@@ -17,6 +17,7 @@ use super::subshell_banner;
 use super::{Message, Wake};
 
 mod endings;
+mod typed;
 
 use endings::ReaderPanicked;
 pub(super) use endings::{Ending, ending, lost_on_write, reader_error};
@@ -780,7 +781,12 @@ impl super::App {
             jar.follow_terminal();
         }
         let cli = self.view.cli_color;
-        match foreground_exec.with_reader_parked(|| crate::terminal::reattach(terminal, cli)) {
+        let set_up = foreground_exec.with_reader_parked(|| {
+            let (picker, colour, typed) = crate::terminal::reattach(terminal, cli)?;
+            self.take_typed(typed);
+            anyhow::Ok((picker, colour))
+        });
+        match set_up {
             Ok((picker, colour)) => {
                 self.set_picker(picker);
                 let config = self.state.active_project().config.layout.color_depth;

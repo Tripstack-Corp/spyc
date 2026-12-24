@@ -615,11 +615,12 @@ pub fn run() -> Result<()> {
     // font cell size) for inline diagram rendering, and for `--color auto` with
     // no `$COLORTERM` whether it draws 24-bit colour (#2185), here, before the input
     // reader spawns, because the probe reads the terminal's replies from stdin
-    // (the #444 no-live-cursor-read rule), and before `App::new`: the probe
-    // drops what comes before its replies, and keys typed while the app is
-    // built (a slow `-r` restore) are the input reader's. `terminal::reattach`
-    // probes again on each attach, the reader parked. Best-effort.
-    let (picker, colour) = terminal::ask_at_start(probe, color_mode);
+    // (the #444 no-live-cursor-read rule), and before `App::new`: what was
+    // typed before its replies was typed blind and is dropped, and keys typed
+    // while the app is built (a slow `-r` restore) are the input reader's.
+    // `terminal::reattach` probes again on each attach, the reader parked.
+    // Best-effort.
+    let (picker, colour, _) = terminal::ask_at_start(probe, color_mode);
     let stderr_log = stderr_capture::start(stderr_capture::upgraded_in_place());
     crate::pause::at("app.new");
     let _gone = AppGone;
