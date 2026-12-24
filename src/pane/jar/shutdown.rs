@@ -106,18 +106,11 @@ pub fn run(name: Option<&str>, yes: bool) -> anyhow::Result<()> {
         std::thread::sleep(SHUTDOWN_POLL);
     }
     super::session::forget_this_token(&chosen.socket, &token);
-    if asked.lets_name_go(&chosen.socket, &token) {
-        eprintln!("spyc: {} has shut down", chosen.name);
-    } else {
-        eprintln!(
-            "spyc: {} has shut down; its jar hasn't ended yet, and still holds the name",
-            chosen.name
-        );
-    }
-    // Right after a `^d` the spyc that detached may still hold them (#2583).
-    if let Some(hint) = super::attach::ended_hint(&chosen.name) {
-        eprintln!("spyc: {hint}");
-    }
+    let free = asked.lets_name_go(&chosen.socket, &token);
+    // Its spyc may have been killed as it ended them (#2605), and right after
+    // a `^d` the spyc that detached may still hold them (#2583).
+    let left = super::attach::ended_hint(&chosen.name);
+    eprintln!("spyc: {}", ended_as(&chosen.name, free, left.as_deref()));
     if !unwritten.named().is_empty() {
         eprint!(
             "spyc: the unwritten changes listed for these archives were dropped:\n{}\
@@ -127,6 +120,21 @@ pub fn run(name: Option<&str>, yes: bool) -> anyhow::Result<()> {
         );
     }
     Ok(())
+}
+
+/// How the session `name` ended, its jar having let the name go or not
+/// (`free`): it hasn't shut down while a program of it may run (`left` says
+/// so, and what brings it back).
+fn ended_as(name: &str, free: bool, left: Option<&str>) -> String {
+    let held = if free {
+        ""
+    } else {
+        "; its jar hasn't ended yet, and still holds the name"
+    };
+    match left {
+        None => format!("{name} has shut down{held}"),
+        Some(left) => format!("{name}'s spyc has ended, but {left}{held}"),
+    }
 }
 
 /// Whether `session`'s spyc `pid`, a request to it having failed with `e`,
