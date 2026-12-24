@@ -211,7 +211,6 @@ pub(super) fn spawn_input_reader(
             err_tx,
             tx,
             sent,
-            size: crate::terminal::looks::Size::now(),
         };
         std::thread::Builder::new()
             .name(crate::terminal::INPUT_READER.to_string())
@@ -264,7 +263,6 @@ struct Reader {
     err_tx: std::sync::mpsc::Sender<std::io::Error>,
     tx: std::sync::mpsc::Sender<Message>,
     sent: std::sync::Arc<std::sync::atomic::AtomicU64>,
-    size: crate::terminal::looks::Size,
 }
 
 impl Reader {
@@ -362,7 +360,7 @@ impl Reader {
     fn forward(&self, ev: Event) -> bool {
         use std::sync::atomic::Ordering::Acquire;
         let told = self.park.load(Acquire) || self.stop.load(Acquire);
-        if self.size.is_bell(&ev, told) || !reader_forwards(&ev) {
+        if crate::terminal::looks::is_bell(&ev, told) || !reader_forwards(&ev) {
             return true;
         }
         // Counted before it's sent, so the loop never takes an input the
@@ -881,6 +879,8 @@ impl super::App {
         self.view.is_ssh = over_ssh(true, told, self.view.ssh_at_start);
         self.view.last_term_title = None;
         self.view.needs_full_repaint = true;
+        // The parked reader heard no change of the window.
+        self.follow_window(None);
         true
     }
 

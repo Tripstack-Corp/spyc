@@ -7,7 +7,6 @@
 //! would do it too, but it stays for the next reader to take as a key, and
 //! `/dev/tty` can't be waited on beside a pipe of our own on macOS.
 
-use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 use crossterm::event::Event;
@@ -54,24 +53,13 @@ impl Bell {
     }
 }
 
-/// The window's size as the reader last heard it.
-pub struct Size(Cell<Option<(u16, u16)>>);
-
-impl Size {
-    pub fn now() -> Self {
-        Self(Cell::new(crossterm::terminal::size().ok()))
-    }
-
-    /// Whether `ev` is the bell's, read by a reader `told` to park or stop:
-    /// a change of the window to the size it had.
-    pub fn is_bell(&self, ev: &Event, told: bool) -> bool {
-        let Event::Resize(cols, rows) = *ev else {
-            return false;
-        };
-        let before = self.0.get();
-        self.0.set(Some((cols, rows)));
-        told && before == Some((cols, rows))
-    }
+/// Whether a reader `told` to park or stop leaves `ev` out: a change of the
+/// window is then the bell's, or one the loop finds for itself once it has the
+/// terminal back (`App::follow_window`). No size is kept to tell them apart:
+/// a change while a child has the terminal never reaches the reader, so one it
+/// kept would be old.
+pub const fn is_bell(ev: &Event, told: bool) -> bool {
+    told && matches!(ev, Event::Resize(..))
 }
 
 #[cfg(test)]
@@ -98,17 +86,14 @@ mod tests {
         assert_eq!(wait(None, Some(late), false), late);
     }
 
-    /// The bell's change is no change of the window; a real one, or any that
-    /// comes to a reader told nothing, is passed on.
+    /// Only a change of the window, and only to a reader told to park or stop,
+    /// is the bell's.
     #[test]
-    fn only_a_change_to_the_same_size_that_was_asked_for_is_the_bells() {
-        let size = Size(Cell::new(Some((80, 24))));
-        let change = |cols| Event::Resize(cols, 24);
-        assert!(size.is_bell(&change(80), true));
-        assert!(!size.is_bell(&change(80), false));
-        assert!(!size.is_bell(&change(90), true));
-        assert!(size.is_bell(&change(90), true));
-        assert!(!size.is_bell(&Event::FocusGained, true));
+    fn a_change_of_the_window_is_the_bells_once_a_reader_is_told() {
+        let change = Event::Resize(80, 24);
+        assert!(is_bell(&change, true));
+        assert!(!is_bell(&change, false));
+        assert!(!is_bell(&Event::FocusGained, true));
     }
 
     /// The replies' wait is due while it lasts, then never.

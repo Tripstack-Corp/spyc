@@ -118,6 +118,17 @@ impl App {
         }
     }
 
+    /// Lay everything out for the window as it is now, unless it is already.
+    /// A size `told` is one the window had: a change read before `$` or the
+    /// editor ran is handled after it, and one made meanwhile went to that
+    /// program alone (#2610). It counts only when the terminal can't be asked.
+    pub(super) fn follow_window(&mut self, told: Option<(u16, u16)>) {
+        let now = crossterm::terminal::size().ok().or(told);
+        if let Some((cols, rows)) = now.filter(|now| *now != self.view.term_size) {
+            self.handle_resize(cols, rows);
+        }
+    }
+
     /// Compute the (rows, cols) the bottom pane will occupy.
     pub fn pane_spawn_size(height_pct: u16, status_position: StatusPosition) -> (u16, u16) {
         let (cols, rows) = crossterm::terminal::size().unwrap_or((80, 24));

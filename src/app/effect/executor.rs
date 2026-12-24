@@ -308,6 +308,7 @@ impl App {
                 env: &env,
             },
         );
+        self.follow_window(None);
         // `suspend_tui` handed mouse reporting to the child; record that so the
         // loop-bottom `settle_mouse_mode` re-enables it if the user wants it.
         // `resume_tui` deliberately doesn't do this itself — it has no config
