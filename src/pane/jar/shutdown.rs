@@ -44,7 +44,8 @@ const SHUTDOWN_POLL: Duration = Duration::from_millis(50);
 const COLLECT_WAIT: Duration = Duration::from_secs(5);
 
 /// How long [`free_ended`] waits for a jar to say whether it holds only its
-/// spyc's exit: one that doesn't answer keeps the name.
+/// spyc's exit, and for an attached terminal to take that exit: one that
+/// doesn't answer, or isn't let end, keeps the name.
 const ENDED_LOOK: Duration = Duration::from_millis(500);
 
 /// `spyc shutdown [NAME] [-y]`.
@@ -110,7 +111,7 @@ pub fn run(name: Option<&str>, yes: bool) -> anyhow::Result<()> {
         std::thread::sleep(SHUTDOWN_POLL);
     }
     super::session::forget_this_token(&chosen.socket, &token);
-    let free = asked.lets_name_go(&chosen.socket, &token);
+    let free = asked.lets_name_go(&chosen.socket, &token, COLLECT_WAIT);
     let left = left_of(&chosen.name);
     let ended = ended_as(&chosen.name, free, left.as_deref());
     if left.is_none() {
@@ -137,7 +138,9 @@ fn left_of(name: &str) -> Option<String> {
     let until = Instant::now() + COLLECT_WAIT;
     loop {
         if let Some(hint) = super::attach::ended_hint(name) {
-            return Some(hint);
+            return Some(format!(
+                "{hint} (right after a `^d`, one may still be ending)"
+            ));
         }
         if !super::attach::cant_tell(name) {
             return None;
@@ -286,8 +289,8 @@ impl Asked {
     }
 
     /// End its jar, which holds only its spyc's exit, so the session's name is
-    /// free (#2195): whether the jar has let it go.
-    fn lets_name_go(&self, socket: &Path, token: &[u8]) -> bool {
+    /// free (#2195): whether the jar has let it go, `wait` its time to end.
+    fn lets_name_go(&self, socket: &Path, token: &[u8], wait: Duration) -> bool {
         if !self.jar_holds_name(socket) {
             return true;
         }
@@ -299,7 +302,7 @@ impl Asked {
                 socket.display()
             );
         }
-        let until = Instant::now() + COLLECT_WAIT;
+        let until = Instant::now() + wait;
         while self.jar_holds_name(socket) {
             if Instant::now() >= until {
                 return false;
@@ -318,19 +321,27 @@ pub fn free_ended(sessions: &Path, name: &str) {
         let address = socket.file_stem().and_then(|s| s.to_str());
         let goes_by =
             address == Some(name) || super::session::shown_name(&socket).as_deref() == Some(name);
-        let ended = || {
-            super::place::describe_within(&socket, ENDED_LOOK)
-                .is_ok_and(|fields| field(&fields, "exit").is_some())
-        };
-        if !goes_by || socket_state(&socket) != SocketState::Live || !ended() {
+        if !goes_by || socket_state(&socket) != SocketState::Live {
             continue;
         }
-        if let Some(token) = super::session::token_of(&socket)
-            && Asked::at(&socket, 0).lets_name_go(&socket, &token)
+        if let Ok(fields) = super::place::describe_within(&socket, ENDED_LOOK)
+            && let Some(wait) = ends_within(&fields)
+            && let Some(token) = super::session::token_of(&socket)
+            && Asked::at(&socket, 0).lets_name_go(&socket, &token, wait)
         {
             super::session::forget_this_token(&socket, &token);
         }
     }
+}
+
+/// How long [`free_ended`] gives the jar that says `fields` to end; `None`
+/// for one that runs its program. With a terminal attached the exit is that
+/// terminal's to take, which it does at once, or, stopped, not at all, and a
+/// restore waits on spyc's first thread, its screen still.
+fn ends_within(fields: &[(String, String)]) -> Option<Duration> {
+    field(fields, "exit")?;
+    let attached = field(fields, "owner") == Some("connected");
+    Some(if attached { ENDED_LOOK } else { COLLECT_WAIT })
 }
 
 /// Take the exit the jar at `socket` keeps, as its owner: a jar ends once its
@@ -479,7 +490,7 @@ mod tests {
         );
         let token = b"the old session's";
         assert!(
-            before.lets_name_go(&socket, token),
+            before.lets_name_go(&socket, token, COLLECT_WAIT),
             "the name was said to be held by the jar that is gone (#2195)"
         );
     }
@@ -504,9 +515,28 @@ mod tests {
             std::thread::sleep(Duration::from_millis(500));
             drop(jar);
         });
-        let free = asked.lets_name_go(&socket, b"a token");
+        let free = asked.lets_name_go(&socket, b"a token", COLLECT_WAIT);
         ends.join().unwrap();
         assert!(free, "the jar was said to hold a name it was letting go");
+    }
+
+    /// #2542: a restore waits a moment for a jar whose exit an attached terminal
+    /// is to take, which may be stopped, and never for one that runs its spyc.
+    #[test]
+    fn a_restore_barely_waits_for_an_attached_terminal_to_take_an_exit() {
+        let says = |pairs: &[(&str, &str)]| {
+            let own = |(k, v): &(&str, &str)| ((*k).to_string(), (*v).to_string());
+            ends_within(&pairs.iter().map(own).collect::<Vec<_>>())
+        };
+        assert_eq!(says(&[("owner", "connected")]), None, "its spyc runs");
+        assert_eq!(
+            says(&[("owner", "connected"), ("exit", "0")]),
+            Some(ENDED_LOOK)
+        );
+        assert_eq!(
+            says(&[("owner", "none"), ("exit", "0")]),
+            Some(COLLECT_WAIT)
+        );
     }
 
     /// A pid that is another user's process by now is no spyc of this user's:

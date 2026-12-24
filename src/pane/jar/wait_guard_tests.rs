@@ -195,7 +195,7 @@ mod checks {
         (
             "src/pane/jar/shutdown.rs",
             "ENDED_LOOK",
-            "whether a jar holds only its spyc's exit, looked at before a restore takes its name: running out leaves the jar its name, and the restore takes another",
+            "whether a jar holds only its spyc's exit, looked at before a restore takes its name, and whether the terminal attached to it takes that exit: running out leaves the jar its name, and the restore takes another",
         ),
         (
             "src/pane/jar/snapshots.rs",
