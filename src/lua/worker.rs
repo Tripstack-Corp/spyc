@@ -80,6 +80,9 @@ pub struct LuaOutcome {
     pub registrations: Vec<Registration>,
     /// Human-readable error if the script failed/aborted; `None` on success.
     pub error: Option<String>,
+    /// Whether the job was a `Load` or a `Reload`, failed ones included: each
+    /// one submitted yields one such outcome.
+    pub from_load: bool,
 }
 
 /// Handle to the Lua worker thread. Held by `Runtime`.
@@ -249,6 +252,7 @@ fn run<W: Fn()>(
                         requests: Vec::new(),
                         registrations: Vec::new(),
                         error: Some(format!("lua: reload failed: {e}")),
+                        from_load: true,
                     }),
                 }
             }
@@ -318,6 +322,7 @@ fn run_file(
                 requests: Vec::new(),
                 registrations: Vec::new(),
                 error: Some(format!("lua: cannot read {}: {e}", path.display())),
+                from_load: false,
             };
         }
     };
@@ -328,12 +333,14 @@ fn run_file(
             requests,
             registrations: Vec::new(),
             error: None,
+            from_load: false,
         },
         // A failed/aborted run applies nothing — drop partial requests.
         Err(e) => LuaOutcome {
             requests: Vec::new(),
             registrations: Vec::new(),
             error: Some(format!("lua: {name}: {e}")),
+            from_load: false,
         },
     }
 }
@@ -355,6 +362,7 @@ fn run_load(
                 requests: Vec::new(),
                 registrations: Vec::new(),
                 error: Some(format!("lua: cannot read {}: {e}", init_path.display())),
+                from_load: true,
             };
         }
     };
@@ -365,12 +373,14 @@ fn run_load(
             requests: Vec::new(),
             registrations,
             error: None,
+            from_load: true,
         },
         // A failed load registers nothing — drop partial registrations.
         Err(e) => LuaOutcome {
             requests: Vec::new(),
             registrations: Vec::new(),
             error: Some(format!("lua: init.lua: {e}")),
+            from_load: true,
         },
     }
 }
@@ -413,11 +423,13 @@ fn run_registered(
             requests,
             registrations: Vec::new(),
             error: None,
+            from_load: false,
         },
         Err(e) => LuaOutcome {
             requests: Vec::new(),
             registrations: Vec::new(),
             error: Some(format!("lua: registered fn #{fn_id}: {e}")),
+            from_load: false,
         },
     }
 }
@@ -439,6 +451,7 @@ fn report_setup_failure<W: Fn()>(
             requests: Vec::new(),
             registrations: Vec::new(),
             error: Some(msg.to_string()),
+            from_load: matches!(job, LuaJob::Load { .. } | LuaJob::Reload { .. }),
         });
         wake();
     }
@@ -655,6 +668,49 @@ mod tests {
         let mut outcomes = worker.drain_outcomes();
         assert_eq!(outcomes.len(), 1);
         outcomes.pop().expect("one outcome")
+    }
+
+    /// Each load yields an outcome that says it is one, whether its script runs,
+    /// fails or isn't there; a run of anything else says it isn't.
+    #[test]
+    fn only_a_loads_outcome_says_it_is_one() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("ok.lua"), "").unwrap();
+        std::fs::write(dir.path().join("bad.lua"), "error('no')").unwrap();
+        for name in ["ok", "bad", "gone"] {
+            let init_path = dir.path().join(format!("{name}.lua"));
+            let snapshot = dummy_snapshot;
+            let load = run_one(LuaJob::Load {
+                init_path: init_path.clone(),
+                snapshot: snapshot(),
+            });
+            let reload = run_one(LuaJob::Reload {
+                init_path,
+                snapshot: snapshot(),
+            });
+            let run = run_one(LuaJob::RunFile {
+                name: name.to_string(),
+                lua_dir: dir.path().to_path_buf(),
+                snapshot: snapshot(),
+            });
+            assert_eq!(
+                [&load, &reload, &run].map(|outcome| outcome.from_load),
+                [true, true, false],
+                "{name}"
+            );
+            let failed = name != "ok";
+            assert_eq!(
+                [&load, &reload, &run].map(|outcome| outcome.error.is_some()),
+                [failed; 3],
+                "premise: {name}"
+            );
+        }
+        let registered = run_one(LuaJob::RunRegistered {
+            fn_id: 0,
+            snapshot: dummy_snapshot(),
+            event: None,
+        });
+        assert!(!registered.from_load);
     }
 
     /// The Tier-B round-trip: `init.lua` registers a `spyc.map` callback (a),

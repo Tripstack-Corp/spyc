@@ -197,7 +197,7 @@ impl App {
             && self.state.pending_sessions.is_none()
             && !self.asking_to_take_over()
             && self.state.startup_commands.is_empty()
-            && !self.runtime.lua_events.startup_pending
+            && self.runtime.lua_events.loads_pending == 0
             && !self.jar_start_pending()
     }
 

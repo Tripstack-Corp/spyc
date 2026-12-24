@@ -38,7 +38,7 @@ impl App {
         }
         // The load and the `startup` handlers it fires as it lands, or a Lua
         // `:` command an earlier one ran.
-        let lua_loading = self.runtime.lua_events.startup_pending
+        let lua_loading = self.runtime.lua_events.loads_pending > 0
             || self.runtime.lua_inflight.is_some()
             || self.runtime.lua.as_ref().is_some_and(LuaWorker::is_busy);
         let settled = startup_has_settled(
@@ -124,7 +124,7 @@ mod tests {
     fn startup_commands_wait_for_init_lua() {
         let (tmp, mut app) = app_with(&["sort mtime"]);
         crate::state::with_state_root(tmp.path(), || {
-            app.runtime.lua_events.startup_pending = true;
+            app.runtime.lua_events.loads_pending = 1;
             let _ = app.settle_startup_commands();
             assert_eq!(
                 app.state.cur().sort_order,
@@ -132,7 +132,7 @@ mod tests {
                 "not while init.lua loads"
             );
 
-            app.runtime.lua_events.startup_pending = false;
+            app.runtime.lua_events.loads_pending = 0;
             let _ = app.settle_startup_commands();
             assert_eq!(app.state.cur().sort_order, SortMode::Mtime);
         });
