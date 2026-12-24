@@ -380,3 +380,46 @@ fn a_detach_asks_for_a_line_typed_behind_what_was_there_before() {
         end(&mut app);
     });
 }
+
+/// A background task's program is asked about as a tab's is.
+#[test]
+fn a_detach_names_a_task_that_hasnt_read_its_paste() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        unreading_tab(&mut app, dir.path());
+        app.demote_pane_to_task();
+        app.detach();
+        let question = asked(&app);
+        app.handle_leave_confirm_key(KeyEvent::from(KeyCode::Char('n')));
+        app.promote_task_to_pane(None);
+        end(&mut app);
+        assert!(
+            question.starts_with("task ") && question.contains("hasn't read all its input"),
+            "{question:?}"
+        );
+    });
+}
+
+/// `:detach project` is refused for it.
+#[test]
+fn a_project_isnt_moved_from_under_an_unread_paste() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (here, other) = (app.state.active, dir.path().join("other"));
+        std::fs::create_dir(&other).unwrap();
+        app.add_test_project(&other);
+        app.make_active(here);
+        unreading_tab(&mut app, dir.path());
+        app.detach_project("");
+        let said = app.flash_text().unwrap_or_default().to_string();
+        let open = app.state.open_projects().count();
+        end(&mut app);
+        assert!(
+            said.starts_with("can't detach") && said.contains("hasn't read all its input"),
+            "{said:?}"
+        );
+        assert_eq!(open, 2, "it went");
+    });
+}

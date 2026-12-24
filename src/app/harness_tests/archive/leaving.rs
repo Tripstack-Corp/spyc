@@ -352,3 +352,22 @@ fn another_spycs_attach_is_refused_over_unwritten_changes() {
         assert!(matches!(answer, McpResponse::Ok { .. }), "{answer:?}");
     });
 }
+
+/// With a paste its program hasn't read too, the question says both.
+#[test]
+fn ctrl_d_asks_about_the_changes_and_an_unread_paste_at_once() {
+    use super::super::jar_start::{built_jar, end, jars_in, short_dir};
+    let dir = short_dir();
+    with_mount(true, |app, _| {
+        jars_in(app, dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        super::super::jar_unread::unreading_tab(app, dir.path());
+        app.detach();
+        let question = question(app).unwrap_or_default();
+        end(app);
+        assert!(
+            question.starts_with("1 archive(s) have unwritten changes (:archive write); ")
+                && question.contains("hasn't read all its input and may lose it"),
+            "{question:?}"
+        );
+    });
+}

@@ -592,9 +592,8 @@ fn crossterm_tty() -> io::Result<std::os::fd::OwnedFd> {
 /// Set the terminal raw, whatever crossterm believes, never by way of its line
 /// mode: a line holds 4095 bytes on Linux, and the terminal drops what is
 /// typed past them (#2620).
-fn set_raw() -> io::Result<()> {
+fn set_raw(tty: impl std::os::fd::AsFd) -> io::Result<()> {
     use rustix::termios::{OptionalActions, tcgetattr, tcsetattr};
-    let tty = crossterm_tty()?;
     let mut modes = tcgetattr(&tty)?;
     modes.make_raw();
     tcsetattr(&tty, OptionalActions::Now, &modes)?;
@@ -612,7 +611,7 @@ fn set_raw() -> io::Result<()> {
 /// event types come back through their reconciles.
 pub fn continued(terminal: &mut Tui) -> Result<()> {
     enable_raw_mode()?;
-    set_raw()?;
+    set_raw(crossterm_tty()?)?;
     crate::pause::at_once_made("continued.modes");
     record_mouse_capture(false);
     KEY_EVENT_TYPES_ON.store(false, Ordering::Relaxed);
@@ -1737,5 +1736,34 @@ mod capture_per_test_tests {
             elsewhere.is_empty(),
             "MOUSE_CAPTURE_ON reached outside its helpers: {elsewhere:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod set_raw_tests {
+    use rustix::fs::{Mode, OFlags};
+    use rustix::pty::OpenptFlags;
+    use rustix::termios::{LocalModes, tcgetattr};
+
+    /// #2620: what was typed before spyc sets its terminal's modes is still
+    /// there to read after.
+    #[test]
+    fn what_was_typed_before_the_terminal_is_raw_is_kept() {
+        let master = rustix::pty::openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
+        rustix::pty::grantpt(&master).unwrap();
+        rustix::pty::unlockpt(&master).unwrap();
+        let name = rustix::pty::ptsname(&master, Vec::new()).unwrap();
+        let flags = OFlags::RDWR | OFlags::NOCTTY;
+        let tty = rustix::fs::open(name.as_c_str(), flags, Mode::empty()).unwrap();
+        rustix::io::write(&master, b"typed\n").unwrap();
+        crate::patience::until(
+            "the terminal has it",
+            std::time::Duration::from_millis(5),
+            || rustix::io::ioctl_fionread(&tty).unwrap() == 6,
+        );
+        super::set_raw(&tty).unwrap();
+        let local = tcgetattr(&tty).unwrap().local_modes;
+        assert!(!local.contains(LocalModes::ICANON), "not raw");
+        assert_eq!(rustix::io::ioctl_fionread(&tty).unwrap(), 6);
     }
 }
