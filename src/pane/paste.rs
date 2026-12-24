@@ -1,5 +1,10 @@
 //! A paste's bytes, marked as one (bracketed paste) for a program that asks.
 
+/// What a program prints to ask for pastes to be marked, or not to be.
+pub const fn mode(on: bool) -> &'static [u8] {
+    if on { b"\x1b[?2004h" } else { b"\x1b[?2004l" }
+}
+
 /// Wrap `text` in bracketed-paste markers so the receiving child app (claude,
 /// an editor, …) sees it as one paste block rather than line-by-line.
 ///

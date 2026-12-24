@@ -336,7 +336,8 @@ fn jar_spec(
             spec
         }
         Taking::Native(..) => return Ok(None),
-        Taking::Retake(socket, process) => {
+        Taking::Retake(socket, process, marked) => {
+            watch.knew_pastes_marked(*marked);
             jar::spec_for(place()?, tab, None)?.retaking(socket.clone(), *process)
         }
     };
@@ -570,7 +571,8 @@ impl App {
             shell: None,
             ssh_agent: None,
         };
-        let taking = Taking::Retake(socket, entry.pane.host.jar_facts().process);
+        let process = entry.pane.host.jar_facts().process;
+        let taking = Taking::Retake(socket, process, entry.pane.known_paste_mode());
         let wake = self.make_pane_wake();
         let Ok(stand_in) = self.start_jarred_pane(project, launch, tab, taking, wake) else {
             return;

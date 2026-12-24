@@ -63,6 +63,13 @@ impl Pane {
         self.send_paste_now(text)
     }
 
+    /// Whether the program wants pastes marked, when this pane knows: not
+    /// while the replay is unread and nothing read so far asked for marks.
+    pub fn known_paste_mode(&self) -> Option<bool> {
+        let on = self.bracketed_paste_enabled();
+        (on || self.host.replay_ended()).then_some(on)
+    }
+
     /// Deliver the payload of a confirmed file-pipe prompt through the same
     /// worker; held, in order, like the rest.
     pub(crate) fn send_confirmed_pipe(&mut self, bytes: Vec<u8>) -> anyhow::Result<()> {
