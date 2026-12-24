@@ -110,8 +110,8 @@ clipboard writes. How it answers:
   (`INSTALL.md`).
 
   **`:why-status`** opens the active tab's diagnosis in the pager: its state,
-  where that came from (self-reported, scrape-fallback or output-timing), the
-  seconds since its last output, and its hook setup. **`:activity dump`** has
+  where that came from (self-reported, program-reported, scrape-fallback or
+  output-timing), the seconds since its last output, and its hook setup. **`:activity dump`** has
   the same for every pane, with the last report each one received and its
   recent hook events. It keeps an event's name, tool and ids, never its
   arguments, prompts or responses, and treats them as what the agent claimed,
