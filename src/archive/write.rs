@@ -138,7 +138,7 @@ pub fn repack(
 ) -> Result<RepackReport> {
     // The file the bytes live in — the staged copy for a nested archive, whose
     // address names a member of the archive above it.
-    let archive = index.source();
+    let archive = &followed(index.source());
     let parent = archive
         .parent()
         .filter(|p| !p.is_empty())
@@ -195,6 +195,16 @@ pub fn repack(
         snapshot,
         sums,
     })
+}
+
+/// Where the archive at `archive` is: a link to it stays one, and what it leads to
+/// is written.
+fn followed(archive: &Path) -> PathBuf {
+    let linked = std::fs::symlink_metadata(archive).is_ok_and(|md| md.is_symlink());
+    let to = linked
+        .then(|| std::fs::canonicalize(archive).ok())
+        .flatten();
+    to.unwrap_or_else(|| archive.to_path_buf())
 }
 
 /// The SHA-256 of the bytes a write took for a member from its staged copy, by
