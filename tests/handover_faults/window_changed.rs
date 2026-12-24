@@ -5,13 +5,12 @@
 use super::subshell::{PROMPT, drawn_after, shown_since};
 use super::*;
 
-/// Every width the one tab's program was given, up to `last`, as its jar's log
-/// has them: a width given twice running is there once.
-fn widths_until(world: &World, last: u16, a: &Spyc) -> Vec<u16> {
-    let socket = world.jars().remove(0);
+/// Every width a tab's program was given, up to `last`, as the log of its jar
+/// at `socket` has them: a width given twice running is there once.
+fn widths_until(world: &World, socket: &Path, last: u16, a: &Spyc) -> Vec<u16> {
     let token = (world.state().join("spyc/jar-tokens")).join(socket.file_stem().unwrap());
     let token = spyc_jar::client::read_token_file(&token).unwrap();
-    let (mut jar, _) = connect_jar(&socket, Role::Reader, &token);
+    let (mut jar, _) = connect_jar(socket, Role::Reader, &token);
     jar.send(&Msg::Replay { from: 0 }).unwrap();
     let mut given: Vec<u16> = Vec::new();
     let mut patience = patience::Patience::new("the tab's program is given the window's width");
@@ -23,6 +22,19 @@ fn widths_until(world: &World, last: u16, a: &Spyc) -> Vec<u16> {
         patience.tick(|| format!("wanted {last}, given {given:?}; {}", a.tail()));
     }
     given
+}
+
+/// A spyc with `tabs` tabs, whose `$` prompts with [`PROMPT`].
+fn started(tabs: usize) -> (World, Spyc) {
+    let world = World::new();
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let (home, alpha) = (world.home("ha", tabs), world.project("alpha"));
+    let vars = [("PS1", PROMPT), ("ENV", "")];
+    let a = Spyc::start_with(&world, spyc, (&home, &alpha), &[], &vars);
+    a.wait_drawn("alpha-files.txt");
+    running(&world, &[(a.pid(), tabs)]);
+    (world, a)
 }
 
 /// A visit to `$`, the window made `cols` wide during it.
@@ -44,25 +56,31 @@ fn visit(a: &Spyc, cols: u16) {
 #[test]
 fn a_window_resized_in_two_visits_to_a_subshell_never_goes_back_a_size() {
     let _turn = Turn::take();
-    let world = World::new();
-    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
-    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
-    let (home, alpha) = (world.home("ha", 1), world.project("alpha"));
-    let vars = [("PS1", PROMPT), ("ENV", "")];
-    let a = Spyc::start_with(&world, spyc, (&home, &alpha), &[], &vars);
-    a.wait_drawn("alpha-files.txt");
-    running(&world, &[(a.pid(), 1)]);
+    let (world, a) = started(1);
+    let jar = world.jars().remove(0);
     for cols in [110, 100] {
         visit(&a, cols);
-        widths_until(&world, cols, &a);
+        widths_until(&world, &jar, cols, &a);
     }
     // A last change, handled after everything the visits left the loop.
     a.resize(30, 90);
     assert_eq!(
-        widths_until(&world, 90, &a),
+        widths_until(&world, &jar, 90, &a),
         [120, 110, 100, 90],
         "a size the window no longer had"
     );
+}
+
+/// A tab out of view is given the new width too: drawing resizes only the one
+/// in view.
+#[test]
+fn a_window_resized_during_a_visit_to_a_subshell_reaches_every_tab() {
+    let _turn = Turn::take();
+    let (world, a) = started(2);
+    visit(&a, 110);
+    for jar in world.jars() {
+        assert_eq!(widths_until(&world, &jar, 110, &a), [120, 110]);
+    }
 }
 
 /// Set, [`becomes_a_spyc_that_blocks_window_changes`] runs this spyc.
@@ -137,5 +155,5 @@ fn a_spyc_started_with_window_changes_blocked_hears_them() {
     let world = World::new();
     let a = started_blocked(&world);
     a.resize(30, 110);
-    assert_eq!(widths_until(&world, 110, &a), [120, 110]);
+    assert_eq!(widths_until(&world, &world.jars()[0], 110, &a), [120, 110]);
 }
