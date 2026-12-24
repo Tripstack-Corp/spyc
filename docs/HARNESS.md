@@ -393,6 +393,24 @@ runs. Until the turn ends, its spinner redraws about every 100 ms, so 15 seconds
 of silence means the turn ended without `Stop`. Re-run the probe after an agy
 release that changes its spinner.
 
+**So does Claude Code's long turn.** A Claude `working` report runs out after
+five minutes, and what Claude says about itself (OSC 7501) carries the dot from
+there. Claude Code `2.1.355` in a pty, its API answered by a local stand-in,
+2026-12-24:
+
+| What it did | OSC 7501 | Hooks |
+|---|---|---|
+| a `sleep 330` in one turn | `working` as it starts, `done` as it ends, nothing between | `UserPromptSubmit`, `Stop` |
+| `Esc` during a tool | `idle` | none |
+| background work ends and wakes it | `working` | `UserPromptSubmit` |
+| a scheduled prompt wakes it | `working` | `UserPromptSubmit` |
+| the woken turn's first request fails | `error` | `UserPromptSubmit`, then `StopFailure` |
+
+Its spinner redrew at least every 1.5 seconds throughout, with
+`prefersReducedMotion` on as well. A spyc that takes a running tab back (a
+restore, an upgrade) has not seen the turn's `working`, so until the next one the
+dot follows that output.
+
 The dump includes up to eight reported hook-event summaries per pane. Event,
 tool and available turn/call ids help diagnose permission transitions without
 copying command arguments or conversation content. Metadata is unverified and
