@@ -144,12 +144,11 @@ fn a_session_restored_straight_after_a_crash_keeps_its_name() {
     let dirs = Dirs::new();
     let _sessions = EndSessions(&dirs);
     let jar = session(&dirs, NAME);
-    let (desk, _tab) = with_a_tab(&dirs);
+    let (mut desk, _tab) = with_a_tab(&dirs);
     // Detached: a terminal attached would take the exit, and the jar end.
     desk.type_keys(b"\x1c");
-    eventually("the terminal to let go", || {
-        jar.described("owner").as_deref() != Some("connected")
-    });
+    // It looks, once detached, whether the session ended.
+    desk.exit();
     send_signal(spyc_of(&jar), rustix::process::Signal::KILL);
     eventually("the jar to hold its spyc's exit", || {
         jar.described("exit").is_some()
