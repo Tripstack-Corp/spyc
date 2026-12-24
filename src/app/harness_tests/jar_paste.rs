@@ -18,7 +18,7 @@ use std::time::Duration;
 const END: Duration = Duration::from_millis(500);
 
 /// Paste `text` as the terminal hands it, the pane in focus.
-fn paste(app: &mut App, text: &str) {
+pub(super) fn paste(app: &mut App, text: &str) {
     app.set_pane_focus(true);
     for effect in app.handle_paste(text.into()) {
         let Effect::SendToPane {
