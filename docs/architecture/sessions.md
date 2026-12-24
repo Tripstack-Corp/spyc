@@ -234,11 +234,11 @@ known gone, reaped by the spyc that started it or its lock free, and once
 nothing of the program the mark names runs; at once where that holds as the
 start fails; or with another spyc's sweep of the jar's socket, once that
 program has ended. A save that names the program doesn't take them while it
-runs: its tab may be closed next, and the mark is then the last word of it. The token goes first, as the mark is what
-names the program. A closed tab's go the same way, and a capture's. Another
-spyc's jar is judged by its lock alone, so where that spyc died, a jar that
-ended cleanly, taking its lock file with it, leaves the mark and the token of a
-tab closed since.
+runs: its tab may be closed next, and the mark is then the last word of it. The
+token goes first, as the mark is what names the program. A closed tab's go the
+same way, and a capture's. Another spyc's jar is judged by its lock alone, so
+where that spyc died, a jar that ended cleanly, taking its lock file with it,
+leaves the mark and the token of a tab closed since.
 No look offers such a jar, though the spyc that wrote its mark has died, and
 `spyc --jars` lists it. `spyc -r` of a session with its tab takes the jar by
 its token, tells it again, and starts the tab once it has seen that end

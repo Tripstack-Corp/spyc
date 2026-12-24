@@ -656,7 +656,7 @@ impl Drop for Unfinished {
             left,
             forget,
         } = started;
-        forget.leaves(left);
+        forget.leaves(left, socket.clone());
         let gone = left.jar.is_some_and(|jar| !super::runs(jar)) || lock_is_free(&socket);
         if gone && left.program.is_some_and(ended) {
             super::tokens::forget(&place, &socket);

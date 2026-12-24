@@ -255,8 +255,8 @@ struct Named {
     before: std::sync::Mutex<Vec<String>>,
     /// What the tab had before the start, which the start goes by.
     goes_by: std::sync::OnceLock<Earlier>,
-    /// What the start left, for the tab's saves to name.
-    left: std::sync::OnceLock<LeftToEnd>,
+    /// What the start left, for the tab's saves to name, and its jar's socket.
+    left: std::sync::OnceLock<(LeftToEnd, PathBuf)>,
 }
 
 /// A [`Forget`] once the tab has forgotten its program.
@@ -371,16 +371,25 @@ impl Forget {
         (self.0.2.goes_by.get().copied()).filter(|_| !self.forgot() && !self.ran_nothing())
     }
 
-    /// The start failed once its jar ran, and `left` was told to end.
-    pub fn leaves(&self, left: LeftToEnd) {
-        let _ = self.0.2.left.set(left);
+    /// The start failed once its jar, at `socket`, ran, and `left` was told to
+    /// end.
+    pub fn leaves(&self, left: LeftToEnd, socket: PathBuf) {
+        let _ = self.0.2.left.set((left, socket));
     }
 
     /// What it left so: what a save of the tab names, and the next start looks
     /// for.
     #[must_use]
     pub fn left_to_end(&self) -> Option<LeftToEnd> {
-        self.0.2.left.get().copied().filter(|_| self.forgot())
+        (self.0.2.left.get().map(|(left, _)| *left)).filter(|_| self.forgot())
+    }
+
+    /// The jar it left so, where that is the one at `socket`: a restored tab's
+    /// start has its jar where the one its save names was.
+    #[must_use]
+    pub fn left_jar_at(&self, socket: Option<&Path>) -> Option<JarProcess> {
+        let (left, at) = self.0.2.left.get().filter(|_| self.forgot())?;
+        left.jar.filter(|_| socket == Some(at.as_path()))
     }
 
     /// The start asks for the jar at `jar`, which the tab keeps once it
