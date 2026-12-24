@@ -189,6 +189,8 @@ impl Pane {
             replies: Some(host.reply_writer()),
             snapshots: host.snapshot_sink().map(jar::Snapshotter::new),
             program: host.process_id().filter(|_| !host.jarred()),
+            #[cfg(test)]
+            waits: Waits::default(),
         };
         let parser_clone = Arc::clone(&parser);
         let gen_clone = Arc::clone(&parser_gen);
@@ -663,7 +665,15 @@ struct WorkerOpts {
     /// The pid of the program, a child of this process: `None` in a jar,
     /// whose program is the jar's child.
     program: Option<u32>,
+    /// How long each of the worker's waits for output may last, in order.
+    #[cfg(test)]
+    waits: Waits,
 }
+
+/// What a worker's test reads its waits from: `None` for one that only
+/// output, or the worker's stop, ends.
+#[cfg(test)]
+type Waits = Arc<Mutex<Vec<Option<std::time::Duration>>>>;
 
 /// `replies`, unless they answer a jarred pane's replayed tail, whose
 /// queries were answered before the takeover (R15a, C7).
@@ -731,6 +741,10 @@ fn parser_worker(
         if stop.load(Ordering::Acquire) {
             return;
         }
+        #[cfg(test)]
+        (opts.waits.lock())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(Some(std::time::Duration::from_millis(50)));
         match guard
             .rx
             .as_ref()
@@ -961,6 +975,8 @@ fn preview_bytes(bytes: &[u8]) -> String {
     out
 }
 
+#[cfg(test)]
+mod idle_tests;
 #[cfg(test)]
 mod kitty_take_back_tests;
 #[cfg(test)]
