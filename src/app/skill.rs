@@ -284,6 +284,28 @@ mod tests {
         });
     }
 
+    /// A quit waits for the skill's files, but not for ever: a disk that
+    /// doesn't answer, as a lost mount's, would hold it. Here the worker is
+    /// done after a minute.
+    #[test]
+    fn a_quit_leaves_a_skills_worker_that_never_answers() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            let landed = (app.runtime.skill_work).sender_awaited(std::sync::Arc::new(|| {}));
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_mins(1));
+                let _ = landed.send((super::SkillOp::Install, Ok(Vec::new())));
+            });
+            app.see_closes_out("quit");
+            assert_eq!(
+                app.runtime.skill_work.awaited(),
+                1,
+                "it waited the worker out"
+            );
+        });
+    }
+
     /// Staleness is a content hash, and a `-CURRENT` build keeps one version
     /// string for the whole cycle, so an offer between two copies of that build
     /// must not read "installed X, available X" — which says nothing changed.
