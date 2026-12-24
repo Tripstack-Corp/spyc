@@ -230,7 +230,8 @@ failed and the jar was told (`told`), on disk before the kill is queued, and
 stays with the jar's token. Both go with the first save made once the jar is
 known gone, reaped by the spyc that started it or its lock free, and once
 nothing of the program the mark names runs that the save doesn't name; at once
-where that holds as the start fails. The token goes first, as the mark is what
+where that holds as the start fails; or with another spyc's sweep of the jar's
+socket, once that program has ended. The token goes first, as the mark is what
 names the program. A closed tab's go the same way, and a capture's. Another
 spyc's jar is judged by its lock alone, so where that spyc died, a jar that
 ended cleanly, taking its lock file with it, leaves the mark and the token of a
@@ -239,7 +240,10 @@ No look offers such a jar, though the spyc that wrote its mark has died, and
 `spyc --jars` lists it. `spyc -r` of a session with its tab takes the jar by
 its token, tells it again, and starts the tab once it has seen that end
 (`jar::end_held`, as a restart does); an end it doesn't see starts nothing,
-and the tab says that its program was told to end. A 3.0.0 spyc reads past
+and the tab says that its program was told to end. A tab whose start would send
+its agent a prompt again, or whose start spyc can't rebuild, is never started by
+`spyc -r` (`Record::TakingBack`): its program is taken back where it still runs
+in such a jar, and told nothing more. A 3.0.0 spyc reads past
 `told` and takes the jar for any other, to offer or take back. A jar the start
 took back is not its own, and is left running with its token, for a spyc to
 offer or take back.

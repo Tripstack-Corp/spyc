@@ -325,7 +325,9 @@ impl App {
 impl App {
     /// Whether the jar at `held`, holding `record`'s tab, is ended before the
     /// tab's start: one a restart replaces, or a restored tab's whose start
-    /// failed and told it to end (#2050), which is never taken back.
+    /// failed and told it to end (#2050). A tab a restore only takes back
+    /// (`Record::TakingBack`) starts nothing, so its program is taken back though
+    /// it was told to end.
     pub(super) fn ends_its_jar_first(&self, record: Record, held: Option<&Path>) -> bool {
         let place = self.runtime.jar_place.as_ref();
         matches!(record, Record::Replacing(..))

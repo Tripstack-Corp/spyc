@@ -11,10 +11,10 @@
 //! ([`starter_running`]). A start that fails or panics once the jar it
 //! started runs tells that jar to end ([`Unfinished`], #2050): its mark says so
 //! first (`told`), and stays with the jar's token until the first save made
-//! once the jar is known gone ([`Starter::may_go`]), so whatever stops spyc
-//! meanwhile, the next one can end that program ([`told_to_end`]). No look
-//! offers such a jar, whether its starter still runs or not. A jar a start took
-//! back is left as it was.
+//! once the jar and the program are known gone ([`Starter::may_go`]), so
+//! whatever stops spyc meanwhile, the next one can end that program
+//! ([`told_to_end`]). No look offers such a jar, whether its starter still runs
+//! or not. A jar a start took back is left as it was.
 //!
 //! A mark also says what the start is (#2541): the tab it is for, the ids that
 //! tab had before each `^a R` since a save last listed it, and, once known,
@@ -34,8 +34,8 @@
 //! (`tokens::forget`: a discard, an ending, the sweep of the jar's stale
 //! socket, once the program the mark names has ended, [`names_what_runs`]), or
 //! when a spyc takes the jar back (`take::try_once`), whose mark keeps what it
-//! says of the start. A dead spyc's mark names no owner
-//! meanwhile, so a jar no saved session leads to is offered as before.
+//! says of the start. A dead spyc's mark names no owner meanwhile, so a jar no
+//! saved session leads to is offered as before.
 
 use std::path::{Path, PathBuf};
 
