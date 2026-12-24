@@ -21,7 +21,7 @@ fn crashed_save_under_the_name_of(world: &World, moved: &Saved, gamma: &Path) {
                 && v.get("pid").is_none()
         })
         .expect("premise: the moved session's record");
-    let mut ended = std::process::Command::new("true")
+    let mut ended = std::process::Command::new(crate::fork_lock::tool("true"))
         .fork_spawn()
         .expect("spawn true");
     let dead = ended.id();
