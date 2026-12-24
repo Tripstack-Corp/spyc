@@ -328,6 +328,11 @@ const DETACHED: u8 = 77;
 /// every release. The top of 240 to 254, apart from the numbers tests use.
 const DIFFER: u8 = 254;
 
+/// Whether `kind` is `Input`'s.
+pub(crate) const fn is_input(kind: u8) -> bool {
+    kind == INPUT
+}
+
 /// Whether a jar that never took a frame of `kind` from its owner missed
 /// nothing by it.
 pub(crate) const fn spared(kind: u8) -> bool {

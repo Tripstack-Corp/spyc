@@ -547,6 +547,15 @@ that.
   program afresh: a jar gone by then ends the tab `[jar lost]`, or
   `[jar unreachable]` where nothing shows it ended (#2061), and the lapsed
   pane's link is severed before it's ended, so ending it signals nothing.
+- **Input goes again only if its jar surely never took it** (`jar/link/input.rs`).
+  What is typed as a lease lapses goes to the pane that takes the jar back
+  (#2535): an `Input` frame that never went whole, since a jar acts on whole
+  frames alone, and one the jar refused. A frame that went whole and has no
+  answer may have been read by the program, and no jar says how much input it
+  took, so it is never sent again and the tab says how much may be missing
+  (#2608). The frame goes in one write with the pings around it, so a spyc
+  stopped just after sending it has asked for the answer, which it reads when
+  it runs on.
 - **A gap makes the program repaint** (R12c, finding 9; `jar::repaint`).
   When the pane's stream jumps past bytes the jar dropped, the reader thread
   gives the program its size a row off, holds it 100 ms from the jar's

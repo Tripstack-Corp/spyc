@@ -120,6 +120,62 @@ fn a_program_on_spycs_screen_that_stops_itself_runs_on() {
     runs_on_after_a_stop("kill -TSTP 0 && tr a-z A-Z", None);
 }
 
+/// How many times spyc's main thread, which waits on the program, has
+/// stopped to wait.
+fn waits(at: &Spyc) -> u64 {
+    let status = format!("/proc/{0}/task/{0}/status", at.pid());
+    let status = std::fs::read_to_string(status).expect("spyc's status");
+    let line = status
+        .lines()
+        .find_map(|l| l.strip_prefix("voluntary_ctxt_switches:"));
+    line.and_then(|n| n.trim().parse().ok()).expect("a count")
+}
+
+/// #2609: a while after a `^Z`, the program running on, spyc waits for it
+/// and wakes for nothing. It hears the next `^Z` all the same.
+#[test]
+fn spyc_sleeps_once_a_program_runs_on_after_ctrl_z() {
+    /// Looks in a row, 50 ms apart, at a spyc that hasn't woken.
+    const ASLEEP: u32 = 30;
+    let _turn = Turn::take();
+    let world = World::new();
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let a = spyc_binding_x(&world, "tr a-z A-Z && true");
+    let from = mark(&a);
+    a.type_keys(b"X");
+    eventually(
+        "the bound `tr` runs",
+        || descendants(a.pid()).iter().any(|d| d.1 == "tr"),
+        || a.tail(),
+    );
+    for line in ["ping", "pong"] {
+        a.type_keys(b"\x1a");
+        a.type_keys(format!("{line}\r").as_bytes());
+        eventually(
+            "the program runs on and answers a line typed to it",
+            || shown_since(&a, from).contains(&line.to_uppercase()),
+            || format!("under spyc: {:?}; {}", descendants(a.pid()), a.tail()),
+        );
+        let (mut last, mut same) = (waits(&a), 0);
+        eventually(
+            "spyc sleeps while the program runs on",
+            || {
+                let now = waits(&a);
+                same = if now == last { same + 1 } else { 0 };
+                last = now;
+                same == ASLEEP
+            },
+            || format!("its main thread has waited {} times", waits(&a)),
+        );
+    }
+    a.type_keys(b"\x04");
+    eventually(
+        "spyc's pause line once the program ends",
+        || shown_since(&a, from).contains("press any key"),
+        || a.tail(),
+    );
+}
+
 /// spyc started with a standard input that is no terminal (`spyc <
 /// /dev/null`) can't give a command on its screen the terminal. The command
 /// sets the terminal's modes all the same, as `stty` does, and ends: stopped

@@ -608,21 +608,22 @@ fn run_child_in_foreground(
 /// The kernel tells spyc of its own child's stops alone. Once the child has
 /// stopped, a program it runs may still stop itself a moment later, its screen
 /// put away first, as GNU `less` does behind `git` or a pipeline (#2173): so
-/// from then on spyc looks at the group too, often at first.
+/// for a while spyc looks at the group too, then waits on the child alone
+/// again (#2609): a terminal's stop reaches the whole group, the child in it.
 #[cfg(unix)]
 fn wait_continuing_terminal_stops(pid: rustix::process::Pid) {
     use rustix::process::{Signal, WaitOptions};
-    /// How often spyc looks, once the child has stopped, whether it ended.
+    /// How often spyc looks once the child has stopped.
     const LOOK: Duration = Duration::from_millis(50);
-    /// How many looks also look at the group each time; after them, one in as
-    /// many does.
+    /// How many looks also look at the group each time. The last ends them all
+    /// if nothing is stopped; else one in as many looks again.
     const OFTEN: u32 = 100;
     let from_terminal = [Signal::TSTP, Signal::TTIN, Signal::TTOU].map(Signal::as_raw);
     let run_on = || {
         give_terminal_to(pid);
         let _ = rustix::process::kill_process_group(pid, Signal::CONT);
     };
-    // How many looks since the child last stopped; none before it has.
+    // How many looks since the child last stopped; none in a wait on it alone.
     let mut looks: Option<u32> = None;
     loop {
         let mut how = WaitOptions::UNTRACED;
@@ -646,6 +647,8 @@ fn wait_continuing_terminal_stops(pid: rustix::process::Pid) {
                     && crate::proc_group::any_stopped(pid.as_raw_nonzero().get().unsigned_abs())
                 {
                     run_on();
+                } else if n.is_multiple_of(OFTEN) {
+                    looks = None;
                 }
             }
             Err(rustix::io::Errno::INTR) => {}

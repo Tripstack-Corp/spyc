@@ -34,8 +34,9 @@ pub(super) enum Taking {
     /// PTY of spyc's: a restart with jars off.
     Native(PathBuf, Option<jar::JarProcess>, Option<jar::OwnLink>),
     /// Take back the jar at this socket, which ended the tab's lease or
-    /// couldn't be reached.
-    Retake(PathBuf, Option<jar::JarProcess>),
+    /// couldn't be reached; and whether its program wants pastes marked, when
+    /// the tab knew.
+    Retake(PathBuf, Option<jar::JarProcess>, Option<bool>),
 }
 
 impl Taking {
@@ -49,7 +50,7 @@ impl Taking {
             } => replacing
                 .as_deref()
                 .or_else(|| restoring.as_ref()?.jar_socket.as_deref()),
-            Self::Native(socket, ..) | Self::Retake(socket, _) => Some(socket),
+            Self::Native(socket, ..) | Self::Retake(socket, ..) => Some(socket),
         }
     }
 
@@ -80,7 +81,7 @@ impl Taking {
                 Some(_) => *replacing_process,
                 None => restoring.as_ref()?.jar_process,
             },
-            Self::Native(_, process, _) | Self::Retake(_, process) => *process,
+            Self::Native(_, process, _) | Self::Retake(_, process, _) => *process,
         }
     }
 

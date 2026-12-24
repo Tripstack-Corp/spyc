@@ -336,7 +336,8 @@ fn jar_spec(
             spec
         }
         Taking::Native(..) => return Ok(None),
-        Taking::Retake(socket, process) => {
+        Taking::Retake(socket, process, marked) => {
+            watch.knew_pastes_marked(*marked);
             jar::spec_for(place()?, tab, None)?.retaking(socket.clone(), *process)
         }
     };
@@ -570,7 +571,8 @@ impl App {
             shell: None,
             ssh_agent: None,
         };
-        let taking = Taking::Retake(socket, entry.pane.host.jar_facts().process);
+        let process = entry.pane.host.jar_facts().process;
+        let taking = Taking::Retake(socket, process, entry.pane.known_paste_mode());
         let wake = self.make_pane_wake();
         let Ok(stand_in) = self.start_jarred_pane(project, launch, tab, taking, wake) else {
             return;
@@ -592,7 +594,16 @@ impl App {
             let told = lapsed.host.jar_facts().told_to_end;
             entry.pane.host.set_told_to_end(told);
             entry.pane.hold_input(lapsed.take_undelivered_input());
+            // Said by now, the input that waited on the connection tried.
+            self.say_last(lapsed.take_jar_notes());
             lapsed.shutdown_detached(END_WAIT, A_LAPSED_TAB.into(), self.closes());
+        }
+    }
+
+    /// Say the last of `notes`, what a pane just replaced had to say.
+    fn say_last(&mut self, mut notes: Vec<String>) {
+        if let Some(note) = notes.pop() {
+            self.state.flash_error(note);
         }
     }
 

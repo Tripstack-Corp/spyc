@@ -45,7 +45,7 @@ mod checks {
     ];
 
     /// The rest, by file and name, with what running out costs.
-    const SHORTER: [(&str, &str, &str); 48] = [
+    const SHORTER: [(&str, &str, &str); 49] = [
         (
             "src/pane/jar/attach.rs",
             "TERM_GRACE",
@@ -90,6 +90,11 @@ mod checks {
             "src/pane/jar/link/input.rs",
             "INBOX_POLL",
             "how often input the jar refused, its inbox full, looks for room there again, not a wait: the jar's answer decides, and the wait ends when the connection does",
+        ),
+        (
+            "src/pane/jar/link/input.rs",
+            "WRITE_OVER",
+            "how long a tab's own writer has to fail its last write once the connection has ended, not a wait on the jar: running out holds the input back, and the tab says so",
         ),
         (
             "src/pane/jar/quit_ended.rs",
