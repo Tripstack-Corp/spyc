@@ -4,9 +4,10 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-/// The variables an agent pane's env carries (`open_pane_tab_into`) that its
-/// `spyc --mcp` proxy needs: which spyc launched it, and which tab it is.
-pub const PANE_ENV: [&str; 2] = ["SPYC_MCP_SOCK", "SPYC_PANE_ID"];
+/// The variables of an agent pane's env that its `spyc --mcp` proxy needs:
+/// which spyc launched it, which tab it is, and the tab's jar, which names the
+/// spyc that has the tab now (`mcp::follow`).
+pub const PANE_ENV: [&str; 3] = ["SPYC_MCP_SOCK", "SPYC_PANE_ID", "SPYC_JAR_SOCKET"];
 
 /// Well-known paths for Claude Code enterprise managed settings.
 pub const MANAGED_SETTINGS_PATHS: &[&str] = &[

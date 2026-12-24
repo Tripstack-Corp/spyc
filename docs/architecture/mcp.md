@@ -65,6 +65,56 @@ first too. A proxy that ended with its first spyc left
 the agent without spyc's tools for the rest of its session, and nothing said
 so: the agent's own tool calls just failed.
 
+**A pane's proxy starts on the spyc that has the pane, or on none**
+(`src/mcp/pane_spyc.rs`, #2066). A call that changes something never runs in a
+project the agent's pane doesn't belong to, and the agent's directory doesn't
+say which that is: a spyc open in a folder above holds the directory and not
+the pane, and `create_worktree` there would branch the wrong repository. So a
+new proxy whose environment names a pane asks the pane's jar for its owner
+first, and takes that spyc when it launched the agent or says it holds the
+pane, by `get_spyc_context` on a connection that names it. With no owner named,
+or one that hasn't the pane, the spyc that launched the agent is asked the
+same: its pid may be another spyc's by then. With no jar
+to ask, one gone or a tab under `[pane] jars = false`, the launching spyc's
+socket is taken when it answers. After that come the spycs rooted at the
+agent's directory or above, each only when it says it holds the pane, as a
+restored tab's does. A jar that says it holds another tab, or a capture, isn't
+the pane's (`pane::jar::whose`): then a spyc that holds the pane, the launching
+one or one found by its root, is taken only when it runs in that jar. While none
+has it, the proxy answers in place, reading only, refuses what would change
+something, and looks again at each request, so once `spyc -r` has the tab the
+next call reaches it.
+
+The owner is asked because the jar named may not be the pane's. A spyc run in
+another spyc's pane sees that pane's `SPYC_JAR_SOCKET`, and a 3.0.0 spyc
+passed it on to its tabs with no jar, whose agents would act in the outer
+spyc's project by it. Now a tab with no jar is given nothing of the outer
+pane, but for one spyc gives no id (a script's) or a capture, which keeps that
+one name, as `spyc attach` and `spyc shutdown` refuse by it
+(`pty_host::native::inherited`). A tab 3.0.0 started keeps what it was given.
+The other way about, a script's tab or a capture with a jar of its own sees the
+outer pane's id and spyc beside it. In both the launching spyc named holds the
+pane named and the jar's owner doesn't; the jar is the stranger only when the
+launching spyc runs in it, which is what decides (`pane_spyc::has_pane`).
+
+Once the outer spyc has left, by `^d` say, no launching spyc is there to
+decide by, and its session's spyc holds the pane. A script's tab still names
+the spyc that started it, by its context file, and its agent goes on in that
+spyc's project. A capture's names nothing of its own spyc but the jar, and
+codex's entry in a script's tab passes nothing else of it. The calls of an agent
+in either that would change something are refused, as a script's are once its own
+spyc has ended or left too. So are those of an agent a 3.0.0 spyc without jars
+started in another's pane, when a spyc outside that pane has taken its tab back: to a proxy it looks as a capture does, and a call refused is
+better than one run in the wrong repository.
+
+Three programs of a spyc run in another's pane still act in the outer spyc's
+project, their environment being the outer pane's as far as a proxy is told:
+a script's tab or a capture a 3.0.0 spyc started with no jar; an agent of a
+3.0.0 spyc without jars that was started through tmux, so that it doesn't run
+in the jar it passed on; and codex in a script's tab or a capture, started
+while its entry, a 3.0.0 spyc's, passed its proxy the outer pane's id and spyc
+and not the jar (#2611).
+
 ## MCP server
 
 `src/mcp/` runs a JSON-RPC server on a PID-scoped Unix domain
@@ -72,8 +122,8 @@ socket so multiple spyc instances coexist. Two transports share
 the same dispatch:
 
 - **`spyc --mcp`** (stdio) — what Claude Code spawns. Proxies to
-  the live spyc instance via the socket. An agent spyc launched falls back
-  to read-only tools in place once its spyc is gone; any other agent gets a
+  the live spyc instance via the socket. An agent spyc launched gets
+  read-only tools in place while no spyc has its pane; any other agent gets a
   server with no tools (`mcp::route`).
 - **In-process socket listener** — the running spyc accepts
   connections from the stdio proxy.
@@ -88,8 +138,9 @@ carries both too, so an agent typed into the shell inherits them. An agent
 started outside spyc has no pane env and gets a server with no tools and no
 instructions: the entry starts in every session of that agent, and a spyc
 rooted at `$HOME` would otherwise answer every one. Project-scoped discovery
-serves only an agent whose spyc restarted under it and a session codex's
-shared daemon started. A report reaching a shell tab that isn't running an
+serves only an agent whose spyc restarted under it, which takes just a spyc
+that holds its pane, and a session codex's shared daemon started, whose
+directory is what counts. A report reaching a shell tab that isn't running an
 agent is recorded but moves no dot.
 
 Enterprise policies are honoured: a `managed-mcp.json` has exclusive control
@@ -199,9 +250,10 @@ after `spyc -r` the tab shows the same conversation while the agent, its MCP
 proxy and its hooks keep the env they started with. The session records each
 tab's id (`SavedTab::pane_id`) and restore gives it back, unless a live tab
 already holds it, so that env still names the tab. Its `SPYC_MCP_SOCK` is dead
-by then. The proxy already falls back to project-scoped discovery, and the
-status-hook reporter does the same, but only with a pane id to report for:
-without one, discovery would deliver the report to whichever tab is focused.
+by then. A new proxy finds the restored spyc by project-scoped discovery, as
+the one that holds the pane, and the status-hook reporter discovers it too, but
+only with a pane id to report for: without one, discovery would deliver the
+report to whichever tab is focused.
 
 <!-- SPYC-TRAP: mcp-socket-gone-on-evidence -->
 **A refused connect never removes a spyc's MCP socket** (#2052). Discovery,
@@ -212,7 +264,11 @@ only when the pid in its name names no process (`sysinfo::pid_alive`): every
 spyc binds the socket named by its own pid, so with no process of that pid its
 spyc has gone. A reused pid reads alive and keeps a gone spyc's socket, which
 is safe: discovery skips a socket that refuses, and the sweep at the next start
-takes it once that pid ends. A live spyc's socket removed is lost for good:
+takes it once that pid ends. A directory whose every recorded spyc has gone is
+passed over, and discovery looks at the spycs rooted above it (#2066), where a
+pane's proxy still takes only one that holds its pane. One with
+a live pid ends the search there, refused or not: an agent whose own spyc is
+busy never lands in its parent directory's. A live spyc's socket removed is lost for good:
 every agent, hook and `spyc attach` loses that spyc until it binds again.
 
 ## The proxy outwaits every reply

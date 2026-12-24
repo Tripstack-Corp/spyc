@@ -16,6 +16,7 @@ use serde_json::Value as JsonValue;
 use super::bridge::{
     LuaRequest, MAX_REGISTRATIONS, MAX_REQUESTS, RegKind, Registration, SharedBridge,
 };
+use crate::fs::grep::{self, Lines};
 
 /// Cap on results a single live read returns to Lua, mirroring the MCP read
 /// tools' defaults (`search_paths` 100, `search_content` 200, `git_log` 20).
@@ -202,7 +203,7 @@ pub fn install(lua: &Lua, bridge: &SharedBridge, fnreg: &SharedFnRegistry) -> ml
         "search_content",
         lua.create_function(move |lua, regex: String| {
             let root = read_root(&b)?;
-            let hits = crate::fs::grep::search_to_vec(&root, &regex, SEARCH_CONTENT_LIMIT)
+            let hits = grep::search_to_vec(&root, &regex, Lines::Drawn, SEARCH_CONTENT_LIMIT)
                 .map_err(mlua::Error::runtime)?;
             let t = lua.create_table()?;
             for (i, m) in hits.iter().enumerate() {

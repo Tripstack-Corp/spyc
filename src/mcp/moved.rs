@@ -6,7 +6,10 @@
 //! spyc lets its jars go (#2155). A connection bound to one answers its next
 //! message "not run" when it is a request, unrun, and closes, so its proxy
 //! follows the pane's jar to the spyc that has it now (R30a) and sends that
-//! request there, once (#2107). A request this spyc ran is never answered
+//! request there, once (#2107). One read just before the mark, and reached
+//! only once the move has removed the project's context file, is answered so
+//! too, not that its project has closed: every move marks its panes before it
+//! removes the file (#2165). A request this spyc ran is never answered
 //! so, nor is a notification. An `initialize` naming one is answered "not
 //! run" too, and never bound by its cwd instead: a proxy whose jar still
 //! names this spyc asks the jar again until it names the spyc that has the

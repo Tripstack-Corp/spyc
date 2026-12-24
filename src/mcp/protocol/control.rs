@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::super::framing::{send_error, send_result};
+use super::super::framing::{send_as_is, send_error, send_result};
 use super::tell;
 use crate::mcp_cmd::{McpCommand, McpRequest, McpResponse, ReleaseAnswer, UnwrittenArchive};
 
@@ -181,7 +181,7 @@ pub(super) fn request(
         },
         UNWRITTEN_METHOD => {
             match ask_within(tx, McpCommand::UnwrittenArchives, UPGRADE_ANSWER_WAIT) {
-                Ok(answer) => send_result(w, id, answer),
+                Ok(answer) => send_as_is(w, id, &answer),
                 Err(why) => send_error(w, id.clone(), -32000, &why.to_string()),
             }
         }

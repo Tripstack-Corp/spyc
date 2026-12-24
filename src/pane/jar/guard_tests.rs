@@ -322,7 +322,7 @@ fn the_client_sets_a_jar_sockets_timeouts_in_one_place() {
         "SO_SNDTIMEO",
     ];
     // (file, function, name, why it may set one there)
-    const SITES: [(&str, &str, &str, &str); 10] = [
+    const SITES: [(&str, &str, &str, &str); 9] = [
         (
             "client.rs",
             "set_timeout",
@@ -376,12 +376,6 @@ fn the_client_sets_a_jar_sockets_timeouts_in_one_place() {
             "stream_log",
             "set_write_timeout",
             "the jar's writer to a connection",
-        ),
-        (
-            "upgrade.rs",
-            "hold",
-            "set_read_timeout",
-            "the jar, on its holder's socket",
         ),
     ];
     let ident = |c: char| c.is_alphanumeric() || c == '_';
