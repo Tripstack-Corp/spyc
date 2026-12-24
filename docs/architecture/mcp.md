@@ -78,20 +78,41 @@ same: its pid may be another spyc's by then. With no jar
 to ask, one gone or a tab under `[pane] jars = false`, the launching spyc's
 socket is taken when it answers. After that come the spycs rooted at the
 agent's directory or above, each only when it says it holds the pane, as a
-restored tab's does. While none has it, the proxy answers in place, reading
-only, refuses what would change something, and looks again at each request, so
-once `spyc -r` has the tab the next call reaches it.
+restored tab's does. A jar that says it holds another tab, or a capture, isn't
+the pane's (`pane::jar::whose`): then a spyc that holds the pane, the launching
+one or one found by its root, is taken only when it runs in that jar. While none
+has it, the proxy answers in place, reading only, refuses what would change
+something, and looks again at each request, so once `spyc -r` has the tab the
+next call reaches it.
 
 The owner is asked because the jar named may not be the pane's. A spyc run in
 another spyc's pane sees that pane's `SPYC_JAR_SOCKET`, and a 3.0.0 spyc
 passed it on to its tabs with no jar, whose agents would act in the outer
-spyc's project by it. Such a tab now sees nothing of the outer pane
-(`pty_host::native::inherited`), but one 3.0.0 started keeps what it was
-given. The other way about, a jarred tab spyc gives no id (a script's) sees
-the outer pane's id and spyc beside a jar of its own. In both the launching
-spyc named holds the pane named and the jar's owner doesn't; the jar is the
-stranger only when the launching spyc runs in it, which is what decides
-(`pane_spyc::has_pane`).
+spyc's project by it. Now a tab with no jar is given nothing of the outer
+pane, but for one spyc gives no id (a script's) or a capture, which keeps that
+one name, as `spyc attach` and `spyc shutdown` refuse by it
+(`pty_host::native::inherited`). A tab 3.0.0 started keeps what it was given.
+The other way about, a script's tab or a capture with a jar of its own sees the
+outer pane's id and spyc beside it. In both the launching spyc named holds the
+pane named and the jar's owner doesn't; the jar is the stranger only when the
+launching spyc runs in it, which is what decides (`pane_spyc::has_pane`).
+
+Once the outer spyc has left, by `^d` say, no launching spyc is there to
+decide by, and its session's spyc holds the pane. A script's tab still names
+the spyc that started it, by its context file, and its agent goes on in that
+spyc's project. A capture's names nothing of its own spyc but the jar, so its
+agent's calls that would change something are refused, as a script's are once
+its own spyc has ended or left too. So are those of an agent a 3.0.0 spyc
+without jars started in another's pane, when a spyc outside that pane has taken
+its tab back: to a proxy it looks as a capture does, and a call refused is
+better than one run in the wrong repository.
+
+Three programs of a spyc run in another's pane still act in the outer spyc's
+project, their environment being the outer pane's as far as a proxy is told:
+a script's tab or a capture a 3.0.0 spyc started with no jar; an agent of a
+3.0.0 spyc without jars that was started through tmux, so that it doesn't run
+in the jar it passed on; and codex in a script's tab or a capture, whose entry
+passes its proxy the outer pane's id and spyc and not the jar.
 
 ## MCP server
 

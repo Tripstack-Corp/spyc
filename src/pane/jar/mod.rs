@@ -24,6 +24,7 @@
 //! - `take`: a running jar taken back, and a program ended in its jar before
 //!   its tab starts again.
 //! - `welcome`: why a new jar's start failed before it welcomed spyc.
+//! - `whose`: whose a jar is, as it tells an agent's MCP proxy.
 //!
 //! With jars on, a tab's program runs in a jar or not at all: a jar that
 //! can't be started, ends before it answers (one that doesn't speak this
@@ -77,6 +78,7 @@ mod tokens;
 mod upgrade_answer;
 mod watch;
 mod welcome;
+mod whose;
 
 #[cfg(test)]
 mod build_info_tests;
@@ -179,6 +181,7 @@ pub use upgrade_answer::UpgradeAnswer;
 pub use watch::Watch;
 pub use welcome::Unwelcomed;
 use welcome::{closed_after_hello, jar_ended, unwelcomed_after};
+pub use whose::whose;
 
 use link::{JarChild, JarMaster, JarReader, JarReplies, Link, ReplayGate};
 use place::{SocketState, socket_state};
@@ -419,10 +422,7 @@ pub fn owner_mcp(socket: &Path) -> Option<std::path::PathBuf> {
 /// [`owner_mcp`], or why the jar didn't answer, in which a proxy reads the
 /// client rule's verdict.
 pub fn owner_mcp_answered(socket: &Path) -> anyhow::Result<Option<std::path::PathBuf>> {
-    Ok(place::describe(socket)?
-        .into_iter()
-        .find(|(k, v)| k == OWNER_MCP && !v.is_empty())
-        .map(|(_, v)| std::path::PathBuf::from(v)))
+    Ok(whose(socket)?.owner)
 }
 
 /// How long spyc waits for a jar's answer to an upgrade: past the longest
