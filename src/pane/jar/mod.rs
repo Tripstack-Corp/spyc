@@ -763,7 +763,7 @@ pub fn spawn(
         Err(e) => {
             let _ = jar.kill();
             let _ = jar.wait();
-            tokens::forget(place, &socket);
+            marked.jar_ended(place, &socket, forget);
             return Err(e);
         }
     };

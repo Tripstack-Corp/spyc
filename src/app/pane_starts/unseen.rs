@@ -458,8 +458,7 @@ pub(super) fn unended_refusal(unended: jar::JarProcess, told: bool, jar: LastJar
 }
 
 /// What the screen of a restored tab left `[detached]` says of `^a R`:
-/// `starts` when its save names the program to look for (#1910), never one
-/// taken mid-start, which names nothing that start began.
+/// `starts` when its save names the program to look for (#1910).
 const fn restart_then(starts: bool) -> &'static str {
     if starts {
         "this tab can't be restarted while that runs. Once it has ended, ^a R starts this tab; \
@@ -513,8 +512,7 @@ pub(super) fn left_beside(saved: &crate::state::sessions::SavedTab) -> bool {
 /// its note saying the program ran on only while that is tied to it (#2048),
 /// and that it outlived its jar only where a fact shows the jar ended (#2061).
 /// It keeps a kill gone to the program, and looks on for the program where
-/// a restore of the save would (`Earlier::of_saved`, #1910): never one a
-/// mid-start save names, which that start replaced.
+/// a restore of the save would (`Earlier::of_saved`, #1910).
 /// `None` for a record without the program's facts (an older save, which
 /// starts as before) or with nothing left of it.
 pub(super) fn restored_beside_survivors(
@@ -546,13 +544,14 @@ pub(super) fn restored_beside_survivors(
 /// The stand-in for a tab whose start failed with `e`, `stand_in` the one
 /// it replaces, the start having asked the jar at `socket` (that jar as
 /// `process`; `retake` for a take-back). A kill gone to the tab's program
-/// outlives a start that failed, as the stand-in's restart saw, whatever
-/// stopped the start since (#1792, P7); what the start started, nothing
-/// named. One that failed before it looked for `earlier`, the program the
-/// tab had, or saw it end, leaves that for the next start to look for, and
-/// for a save to name (#2494); where nothing names it, no jar holding it,
-/// the tab refuses, naming what still runs of a program its restart never
-/// saw end (#1851, #2025), unless another spyc owned that one's jar.
+/// outlives a start that failed before it saw that program end, as the
+/// stand-in's restart saw, whatever stopped the start since (#1792, P7);
+/// one that saw the end leaves the tab free to start (#2532); what the start
+/// started, nothing named. One that failed before it looked for `earlier`, the
+/// program the tab had, leaves that for the next start to look for, and for a
+/// save to name (#2494); where nothing names it, no jar holding it, the tab
+/// refuses, naming what still runs of a program its restart never saw end
+/// (#1851, #2025), unless another spyc owned that one's jar.
 pub(super) fn failed_start(
     e: anyhow::Error,
     stand_in: &Pane,
@@ -562,11 +561,12 @@ pub(super) fn failed_start(
     wake: crate::pane::PaneWake,
 ) -> anyhow::Result<Pane> {
     let facts = stand_in.host.jar_facts();
-    let unseen = !retake && !stand_in.start_found_ended();
+    let seen = stand_in.start_found_ended();
+    let unseen = !retake && !seen;
     let unended = stand_in
         .restart_left()
         .filter(|_| unseen && e.downcast_ref::<jar::OwnedElsewhere>().is_none());
-    let e = match stand_in.restart_told_to_end() {
+    let e = match stand_in.restart_told_to_end().filter(|_| !seen) {
         Some(at)
             if e.downcast_ref::<jar::ToldToEnd>().is_none()
                 && e.downcast_ref::<UnseenEnd>().is_none() =>
@@ -576,19 +576,19 @@ pub(super) fn failed_start(
         _ => e,
     };
     let forget = &stand_in.host.forget;
-    let looked = stand_in.start_found_ended()
+    if seen && forget.untouched() {
+        forget.saw_its_end();
+    }
+    let looked = seen
         || !forget.untouched()
         || e.downcast_ref::<jar::ToldToEnd>().is_some()
         || e.downcast_ref::<UnseenEnd>().is_some();
-    let kept = if retake || looked {
-        Earlier::None
-    } else {
-        earlier
-    };
-    let told = facts.told_to_end
-        || kept.told()
-        || e.downcast_ref::<jar::ToldToEnd>().is_some()
-        || e.downcast_ref::<UnseenEnd>().is_some_and(|u| u.told);
+    let kept = if looked { Earlier::None } else { earlier };
+    let told = !seen
+        && (facts.told_to_end
+            || kept.told()
+            || e.downcast_ref::<jar::ToldToEnd>().is_some()
+            || e.downcast_ref::<UnseenEnd>().is_some_and(|u| u.told));
     let e = if unseen
         && !matches!(kept, Earlier::Ran { .. })
         && e.downcast_ref::<UnseenEnd>().is_none()
@@ -781,8 +781,9 @@ fn take_back_label(
 
 /// What the stand-in of a tab whose start failed with `e`, no jar holding its
 /// program, says, and how it's labelled. A take-back's (`found`, its label,
-/// [`take_back_label`]) names no program once it fails, so `^a R` refuses it
-/// (#1792) and it says so, never that `^a R` starts it again (#1934).
+/// [`take_back_label`]) names no program once it fails, but where the tab
+/// kept its own jar's (#2553), so `^a R` refuses it (#1792) and it says so,
+/// never that `^a R` starts it again (#1934).
 fn ended_reading(e: &anyhow::Error, found: Option<jar::Lost>, next: Next) -> (String, jar::Lost) {
     let lost = match found {
         Some(lost) => lost,
@@ -791,7 +792,7 @@ fn ended_reading(e: &anyhow::Error, found: Option<jar::Lost>, next: Next) -> (St
         None => jar::Lost::Unstarted,
     };
     let then = match next {
-        _ if found.is_some() => {
+        _ if found.is_some() && !matches!(next, Next::Looks) => {
             "Nothing names its program now, so this tab can't be restarted: ^a x closes the tab."
         }
         Next::Starts => "^a R starts it again",

@@ -64,7 +64,7 @@ pub(super) struct ProjectRuntime {
         std::collections::HashMap<u32, Box<dyn pager_stream::PagerStream>>,
 }
 
-/// When the next autosave is due.
+/// When the next autosave is due, and what the last save was, at a quit.
 #[derive(Debug, Default)]
 pub(super) struct AutosaveDue {
     /// The armed `Deadline::Autosave` fire instant (debounce-window end).
@@ -75,6 +75,9 @@ pub(super) struct AutosaveDue {
     /// what changed is saved as soon as no start is under way, not at the
     /// debounce (#2539).
     pub(super) start_landed: bool,
+    /// What a quit saved, for its teardown to say more in
+    /// (`App::save_what_a_quit_ended`).
+    pub(super) at_quit: Option<Box<crate::state::sessions::Manifest>>,
 }
 
 /// A parked `wait_for_scope_clear` MCP call (P2): the caller's resolved owner

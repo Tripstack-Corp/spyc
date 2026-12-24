@@ -112,8 +112,10 @@ impl Earlier {
     }
 
     /// What a restored tab had, as its save says (#1869). A save taken while
-    /// a start was in flight names a program that start replaced, not the
-    /// one it may have started: nothing can tell what runs. Only a file
+    /// a start was in flight names the tab's program only where that start had
+    /// begun nothing yet (`Pane::saved_program`), and what it began since, its
+    /// mark says (`state::sessions::started_since`); with none named, nothing
+    /// can tell what runs. Only a file
     /// written before spyc saved what its tabs ran, naming neither a jar nor
     /// a program, has none that spyc can look for: its program was a child
     /// of a spyc that has ended, and it starts as it did then.
@@ -123,8 +125,11 @@ impl Earlier {
         match (saved.program_state, saved.jar_program, &saved.jar_socket) {
             (State::Ended, ..) => Self::Ended,
             (State::Fresh, ..) | (State::WrittenBefore, None, None) => Self::None,
-            (State::Starting | State::StartingTold, ..)
-            | (State::Running | State::ToldToEnd, None, _) => Self::Unknown {
+            (
+                State::Running | State::ToldToEnd | State::Starting | State::StartingTold,
+                None,
+                _,
+            ) => Self::Unknown {
                 told,
                 saved: true,
                 jarred: saved.jar_socket.is_some(),
@@ -240,6 +245,8 @@ struct Named {
     tab: std::sync::OnceLock<String>,
     /// The ids it had before its restarts, since a save last listed it.
     before: std::sync::Mutex<Vec<String>>,
+    /// What the tab had before the start, which the start goes by.
+    goes_by: std::sync::OnceLock<Earlier>,
 }
 
 /// A [`Forget`] once the tab has forgotten its program.
@@ -259,18 +266,23 @@ impl Forget {
     /// The start's spawn failed, and the OS made no process (a failed spawn
     /// reaps the child it forked before it returns): nothing ran in the
     /// tab's place. Written only at the spawn's `Err` arm in
-    /// [`start_program`] (`only_a_welcome_or_a_spawns_pid_names_a_tabs_program`).
+    /// [`start_program`], and by [`Self::never_asked`] (`only_a_welcome_or_a_spawns_pid_names_a_tabs_program`).
     fn nothing_ran(&self) {
         self.0
             .0
             .store(NOTHING_RAN, std::sync::atomic::Ordering::Release);
     }
 
+    /// The start's jar has ended, and no owner had asked it for its program,
+    /// which a jar holds until one does (`jar::start_mark`): nothing ran.
+    /// Written only once `jar::spawn` has reaped that jar
+    /// (`only_a_welcome_or_a_spawns_pid_names_a_tabs_program`).
+    pub(in crate::pane) fn never_asked(&self) {
+        self.nothing_ran();
+    }
+
     /// The start saw the program it replaces end, or found nothing of it left:
-    /// one that then fails leaves nothing for the next to look for. Not so once
-    /// its kill went, as a live tab's `^a R` sends it: if the new jar then
-    /// can't start, the tab stays told to end, its end unseen
-    /// (`failed_start`), and with the old jar gone it can't be restarted.
+    /// one that then fails leaves nothing for the next to look for.
     pub fn saw_its_end(&self) {
         self.0
             .0
@@ -292,10 +304,18 @@ impl Forget {
         self.0.0.load(std::sync::atomic::Ordering::Acquire) == FORGOT
     }
 
-    /// Whether the start's spawn failed, so that nothing ran.
+    /// Whether the start's spawn failed, or its jar ended unasked, so that
+    /// nothing ran.
     #[must_use]
     pub fn ran_nothing(&self) -> bool {
         self.0.0.load(std::sync::atomic::Ordering::Acquire) == NOTHING_RAN
+    }
+
+    /// Whether the start saw the program it replaces end, and has begun
+    /// nothing in its place.
+    #[must_use]
+    pub fn saw_end(&self) -> bool {
+        self.0.0.load(std::sync::atomic::Ordering::Acquire) == SAW_ITS_END
     }
 
     /// The start is the tab `tab`'s.
@@ -327,6 +347,18 @@ impl Forget {
 
     fn before(&self) -> std::sync::MutexGuard<'_, Vec<String>> {
         (self.0.2.before.lock()).unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The start goes by `earlier`, what the tab had before it.
+    pub fn goes_by(&self, earlier: Earlier) {
+        let _ = self.0.2.goes_by.set(earlier);
+    }
+
+    /// What the tab had, while its start has begun nothing in its place: what
+    /// a save made meanwhile says of the tab.
+    #[must_use]
+    pub fn still_goes_by(&self) -> Option<Earlier> {
+        (self.0.2.goes_by.get().copied()).filter(|_| !self.forgot() && !self.ran_nothing())
     }
 
     /// The start asks for the jar at `jar`, which the tab keeps once it
@@ -425,6 +457,19 @@ impl super::Pane {
         }
     }
 
+    /// The program a save of this tab names, for a restore to look for: the
+    /// one it runs, or, while a start that has begun nothing yet is in flight,
+    /// the one that start goes by (#2585, #2594).
+    pub fn saved_program(&self) -> Option<JarProcess> {
+        if !self.starting {
+            return self.host.jar_facts().looks_for();
+        }
+        match self.host.forget.still_goes_by()? {
+            Earlier::Ran { program, .. } => Some(program),
+            _ => None,
+        }
+    }
+
     /// The program this tab had, as a start in its place looks for it, as
     /// the tab knows it now.
     pub fn earlier(&self) -> Earlier {
@@ -463,6 +508,10 @@ impl super::Pane {
         // its earlier program shown ended first.
         if self.host.forget.ran_nothing() {
             return Earlier::None;
+        }
+        // One that saw its earlier program end and then failed began nothing.
+        if self.host.forget.saw_end() {
+            return Earlier::Ended;
         }
         // A start refused beside this program, which it found running, or
         // what it left (#1910), or one that failed before it looked (#2494):
@@ -588,7 +637,8 @@ mod tests {
 
     /// What a restore looks for, as its save says (#1869): only a file written
     /// before saves said it, naming nothing, has nothing to look for, and a
-    /// save taken mid-start names nothing that start began.
+    /// save taken mid-start names a program only while that start had begun
+    /// nothing.
     #[test]
     fn a_restore_looks_for_what_its_save_names() {
         let unknown = |told, jarred| Earlier::Unknown {
@@ -616,13 +666,10 @@ mod tests {
             (State::ToldToEnd, Some(PROGRAM), true, ran(true, true)),
             (State::ToldToEnd, None, true, unknown(true, true)),
             (State::Ended, Some(PROGRAM), true, Earlier::Ended),
-            (State::Starting, Some(PROGRAM), true, unknown(false, true)),
-            (
-                State::StartingTold,
-                Some(PROGRAM),
-                true,
-                unknown(true, true),
-            ),
+            (State::Starting, Some(PROGRAM), true, ran(false, true)),
+            (State::StartingTold, Some(PROGRAM), true, ran(true, true)),
+            (State::Starting, None, true, unknown(false, true)),
+            (State::StartingTold, None, true, unknown(true, true)),
             (State::Fresh, None, false, Earlier::None),
         ] {
             let tab = saved(state, program, socket);

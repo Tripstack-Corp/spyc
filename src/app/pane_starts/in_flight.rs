@@ -9,7 +9,9 @@
 //! ends once its tab is gone or at that wait's own bound, and
 //! `landing::spawn_worker` lands what every start returns, a panic's
 //! included. A pane that lands is ended as a landed tab's is, and its jar is
-//! sent what spyc queued for it.
+//! sent what spyc queued for it. The quit saved the session before any of
+//! this, so what a start is then found to have begun is saved after it
+//! (`App::save_what_a_quit_ended`).
 //!
 //! A start that lands no pane may leave a program running: one it was to take
 //! back from its old jar, or a restart's to end first, as while it waits for
@@ -18,39 +20,103 @@
 //! an open tab has that jar since. A quit and a handover wait for it, and name
 //! one whose jar doesn't answer (`App::see_closes_out`).
 
-use super::{App, Pane, PaneStart, ProjectId, Taking, jar};
+use super::{App, Earlier, Pane, PaneStart, ProjectId, Taking, jar};
+
+/// What a quit's save is to say of a tab whose start it waited for: the jar
+/// and program that start had, or none, as it ran nothing.
+struct LeftAtQuit {
+    tab: String,
+    socket: Option<std::path::PathBuf>,
+    process: Option<jar::JarProcess>,
+    program: Option<jar::JarProcess>,
+}
 
 impl App {
     /// End the program of every tab whose start was in flight at the quit,
     /// once its start lands. How many were ended.
     pub(in crate::app) fn end_starts_in_flight(&mut self) -> usize {
         let mut ended: Vec<(String, Pane)> = Vec::new();
+        let mut left: Vec<LeftAtQuit> = Vec::new();
         let mut said = false;
         loop {
             for start in self.runtime.pane_starts.drain() {
-                if let Some(pane) = self.end_landed_start(start) {
-                    ended.push(pane);
-                }
+                left.extend(self.left_at_quit(&start));
+                ended.extend(self.end_landed_start(start));
             }
-            let left = self.runtime.pane_starts.awaited();
-            if left == 0 {
+            let waiting = self.runtime.pane_starts.awaited();
+            if waiting == 0 {
                 break;
             }
             if !said {
                 said = true;
-                eprintln!("spyc: waiting for {left} tab(s) still starting, to end them…");
+                eprintln!("spyc: waiting for {waiting} tab(s) still starting, to end them…");
                 self.state.note_event(&format!(
-                    "quit: waiting for {left} tab(s) still starting, to end them"
+                    "quit: waiting for {waiting} tab(s) still starting, to end them"
                 ));
                 self.flush_events();
             }
             self.runtime.pane_starts.wait_for_one();
         }
+        self.save_what_a_quit_ended(&left);
         let until = std::time::Instant::now() + crate::pane::jar::WRITE_STALL;
         for (label, pane) in &ended {
             super::super::run::send_its_queue(label, &pane.host, until, &mut std::io::stderr());
         }
         ended.len()
+    }
+
+    /// What a restore is to know of the tab `start` is for: the program its
+    /// pane runs, as any save of a landed tab names it, or that the start ran
+    /// nothing in the place of a tab that had nothing before it either.
+    /// `None` where nothing says.
+    fn left_at_quit(&self, start: &PaneStart) -> Option<LeftAtQuit> {
+        let tab = start.tab.clone();
+        if let Ok(pane) = &start.pane {
+            let facts = pane.host.jar_facts();
+            return Some(LeftAtQuit {
+                tab,
+                socket: pane.jar_socket().map(std::path::Path::to_path_buf),
+                process: facts.process,
+                program: Some(facts.program()?),
+            });
+        }
+        let stands = |e: &&crate::pane::TabEntry| e.pane.stands_in_for(&start.start);
+        let mut tabs = self.runtime.every_tab_set().flat_map(|(_, t)| t.tabs());
+        let forget = &tabs.find(stands)?.pane.host.forget;
+        let had = forget.still_goes_by();
+        let nothing = forget.ran_nothing() || matches!(had, Some(Earlier::None | Earlier::Ended));
+        nothing.then_some(LeftAtQuit {
+            tab,
+            socket: None,
+            process: None,
+            program: None,
+        })
+    }
+
+    /// The quit's save was made with the tabs of `left` still starting, naming
+    /// nothing of what those starts began: save what each has said since, or
+    /// `spyc -r` could start none of them again.
+    fn save_what_a_quit_ended(&mut self, left: &[LeftAtQuit]) {
+        use crate::pane::jar::start_mark::mid_start;
+        use crate::state::sessions::SavedProgramState as State;
+        let Some(mut manifest) = self.runtime.autosave_due.at_quit.take() else {
+            return;
+        };
+        let closed = (manifest.closed_projects.iter_mut()).map(|c| &mut c.project);
+        let mut changed = false;
+        for tab in (manifest.projects.iter_mut().chain(closed)).flat_map(|p| &mut p.tabs) {
+            let Some(left) = (left.iter()).find(|l| mid_start(tab) && l.tab == tab.pane_id) else {
+                continue;
+            };
+            changed = true;
+            tab.jar_socket.clone_from(&left.socket);
+            tab.jar_process = left.process;
+            tab.jar_program = left.program;
+            tab.program_state = left.program.map_or(State::Ended, |_| State::Running);
+        }
+        if changed && crate::state::sessions::save_session(&manifest).is_ok() {
+            self.listed_in_a_save(&manifest);
+        }
     }
 
     /// End, off the loop, what every tab closed while it started has started:

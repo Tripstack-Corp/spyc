@@ -257,8 +257,13 @@ setting alike: nothing decides what a build does by its version
   says what its save knew of its program (`SavedTab::program_state`): it
   runs, was told to end, ended, or a start in its place was in flight, the jar
   fields then naming what that start replaced. A restore of a save taken
-  mid-start takes the start's own jar back first, and nothing else names what
-  it may have started, so it starts nothing (`Earlier::of_saved`). Only a
+  mid-start takes the start's own jar back first. Such a save names the tab's
+  program only while the start had begun nothing in its place
+  (`Forget::still_goes_by`, #2585, #2594): what the start began after the save,
+  its mark says, which such a save therefore never removes
+  (`restart-read-with-marks`). So a restore looks for the program named, and
+  where none is, nothing can tell what the start began, and it starts nothing
+  (`Earlier::of_saved`). A 3.0.0 spyc refuses both. Only a
   file written before the field, which leaves it out, restores a tab naming
   nothing as one that had no program.
   A start names only what it starts (#1792, the owner's option 1, after
@@ -270,10 +275,12 @@ setting alike: nothing decides what a build does by its version
   `only_a_welcome_or_a_spawns_pid_names_a_tabs_program`. A failed start, a
   start left `[detached]` and a crash mid-start each leave the tab
   `Unknown`, keeping the jar the start asked for, and a restart of it
-  refuses, naming that jar and `^a x`. Only the spawn's own error, the OS
+  refuses, naming that jar and `^a x`. The spawn's own error, the OS
   having made no process (a failed spawn reaps the child it forked), says
-  nothing ran, and that tab reads `None` (the owner's (B)):
-  `Forget::nothing_ran`, written once, at that error.
+  nothing ran, and that tab reads `None` (the owner's (B)). So does the end of
+  a jar no owner had asked for its program, by its start's mark
+  (`jar-asked-on-disk-first`), once `jar::spawn` has reaped it (#2532).
+  Nothing else calls `Forget::nothing_ran`.
   A start refused beside the tab's program, or what it left, started nothing,
   so its stand-in looks on for that program (`JarFacts::looks_for`, #1910),
   and a save names it: the tab starts once that has gone, judged by pid and
@@ -282,8 +289,7 @@ setting alike: nothing decides what a build does by its version
   gone ahead in the tab's place since; it is kept apart from the program the
   tab runs, which a welcome or a spawn's pid alone names. A tab `spyc -r`
   leaves beside its saved program looks on the same way, its screen naming no
-  pid; one whose save was taken mid-start doesn't, as that start replaced the
-  program the save names; nor does one left to a jar that runs, which may run a
+  pid; one whose save names no program doesn't; nor does one left to a jar that runs, which may run a
   program started since the save; nor one whose restart never saw its program
   end, whose jar ran on without this spyc (#2025, `restart-refuses-before-kill`).
   Nothing may refuse a start before that look (#1851). A start refused first,
@@ -299,22 +305,27 @@ setting alike: nothing decides what a build does by its version
   `a_start_that_stops_before_its_look_never_reads_as_ended`; the kept program by
   `a_restart_refused_beside_a_survivor_starts_once_it_has_gone`,
   `a_tab_restored_beside_a_survivor_starts_once_it_has_gone`,
-  `a_tab_restored_from_a_mid_start_save_beside_a_survivor_never_restarts` and
+  `a_tab_restored_from_a_mid_start_save_beside_a_survivor_never_restarts`,
+  `a_restore_of_such_a_save_starts_nothing_beside_the_program_it_names` and
   `a_tab_left_to_its_running_jar_never_restarts_by_its_saves_program`.
   A start that failed before it looked (its worker panicked) saw nothing end
   and started nothing, so its stand-in keeps what the start had to look for (`PtyHost::keep_earlier`, #2494): the program,
   which the next start and a save then name, or, where nothing named one, that
   nothing does, so the next start refuses as this one would have. A start that
-  saw the program end, or found nothing of it left, with no kill of its own
-  sent, and then failed leaves nothing (`Forget::saw_its_end`). One that
-  failed once its kill had gone, as a live tab's `^a R` whose new jar can't
-  start does, leaves the tab told to end, its end unseen, even where it saw that
-  end (`failed_start` makes its error `ToldToEnd`): with the old jar gone,
-  that tab can't be restarted. A start whose jar ran as the start asked it
-  leaves no name, for the reason above, and a restore whose jar has gone by
-  the time its start looks goes by none: the program its save names may have
-  ended while that jar ran a later one, so nothing starts and the tab can't be
-  restarted. Guarded by
+  saw the program end, or found nothing of it left, its own kill sent or not,
+  and then failed leaves nothing (`Forget::saw_its_end`), as a live tab's
+  `^a R` whose new jar can't start does (#2532); one that failed once its kill
+  had gone, before it saw that end, leaves the tab told to end. A start whose
+  jar ran as the start asked it leaves no name, for the reason above. A restore
+  whose jar has gone by the time its start looks goes by the program its save
+  names only where that jar was the process the save names
+  (`held::held_by_its_saves_jar`, #2553): a jar runs one program in its life. A
+  jar at the same socket that is another process may have run a later program,
+  so then nothing starts and the tab can't be restarted. A tab left
+  `[detached]` because its save's own jar was ending, or out of reach, keeps
+  that program too, and `^a R` starts it once the jar has gone; one whose jar
+  another spyc owns keeps none, as that spyc may have started it again. Guarded by
+  `a_tab_restored_as_its_jar_ends_starts_once_that_has_gone`,
   `a_restart_after_a_restore_that_failed_first_looks_for_the_program`,
   `a_restore_whose_jar_went_running_a_newer_program_starts_no_copy` and the
   tests beside them.

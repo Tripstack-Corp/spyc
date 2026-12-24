@@ -222,7 +222,10 @@ saved sessions (`load_manifests_in`) goes through
 as that restart left it. A tab saved while its first start was still going
 names no program, and is read with the one its mark names, so it can be started
 again once that has ended (#2539). The marks are read before the sessions,
-since a mark goes only once a save says as much as it does. A mark whose start
+since a mark goes only once a save says as much as it does: never at a save
+made while its tab was still starting, which says nothing of what that start
+began. So a start that fails once its jar was asked for its program leaves its
+mark too, for the next save to take. A mark whose start
 began nothing (no process named, and no jar at its socket) is passed over: the
 program the save names decides. A mark is no saved-session field: a spyc that
 knows only the pid and start in it reads those. A restart with
@@ -248,7 +251,13 @@ its program running leaves its socket, one that failed its record, and the tab
 stays refused. Nothing is synced: a power cut that could undo the write ends
 the program too.
 
-A start that lands is saved without the autosave's debounce, once no start is
+A quit saves the session, then ends what it saved. A start still under way then
+is waited for, and what it had begun by its end is saved after it
+(`App::save_what_a_quit_ended`): the program its jar ran, or that it ran
+nothing, so the tab starts again. A quit that reached such a tab once left it
+refused for good (#2594).
+
+A start that lands, or fails, is saved without the autosave's debounce, once no start is
 under way, so a burst of them makes one save, on the autosave's worker. That
 keeps the time a mark is needed short; the mark is what closes the gap.
 

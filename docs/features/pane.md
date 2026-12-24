@@ -411,12 +411,19 @@ does then depends on the program the tab had before:
   ended.
 - **Nothing names it:** `^a R` never starts the tab, even if the program has
   ended, and the tab's screen says it can't be restarted. That is a tab
-  restored from a save that names no program, or one whose jar still ran as
-  `spyc -r` began and had gone before spyc could take it back.
+  restored from a save that names no program, or one whose jar, not the one its
+  session recorded, still ran as `spyc -r` began and had gone before spyc could
+  take it back. The way out is `^a x`, which closes the tab, then `^a c` with
+  the same command.
 
-A live tab can't be restarted either once `^a R` has ended its program and the
-new jar then can't start: it reads `[jar lost]` and says so. The way out of
-both is `^a x`, which closes the tab, then `^a c` with the same command.
+A live tab whose program `^a R` has ended, and whose new jar then can't start,
+says why too, and `^a R` starts it again. So does a tab whose jar ended before
+spyc asked it for its program.
+
+You can quit while tabs are still coming back or starting: the quit ends
+their programs, and the next `spyc -r` starts each tab again. A tab or a task
+that is still starting can't be moved by `:pane-to-task` or `:task-to-pane`:
+spyc says so, and the move works once its program runs.
 
 A jar that started and then
 failed before spyc reached it leaves a tab that can't be restarted, which `^a x` closes. So does a tab whose jar

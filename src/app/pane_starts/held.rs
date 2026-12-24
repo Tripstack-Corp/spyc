@@ -306,6 +306,17 @@ impl App {
     }
 }
 
+/// Whether the jar found holding `record`'s tab, to restore, is the very
+/// process its save names, and no start of the tab's own jar, at `own`, came
+/// after that save: a jar runs one program in its life, so what the save names
+/// is all it ran (#2553).
+pub(super) fn held_by_its_saves_jar(record: Record, own: &Path) -> bool {
+    record.restoring().is_some_and(|saved| {
+        let since = saved.jar_socket.as_deref() != Some(own) && jar::caught_starting(saved, own);
+        !since && saved.jar_process.is_some_and(jar::runs)
+    })
+}
+
 /// What a restart says of the program a tab's jar may still hold: once a
 /// kill went to it, never that it still runs (#1792).
 const fn held_program(told: bool) -> &'static str {

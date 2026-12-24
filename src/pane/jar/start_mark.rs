@@ -238,6 +238,22 @@ impl Marked {
         self.write();
     }
 
+    /// The start failed and `jar::spawn` has reaped its jar, at `socket`. One
+    /// that no owner's hello had gone to, as the mark on disk says, ran nothing.
+    /// Else what it ran may run on, and the mark says so again, the jar's token
+    /// forgotten, until a save does.
+    pub(super) fn jar_ended(mut self, place: &Place, socket: &Path, forget: &Forget) {
+        let said = self.path.as_deref().and_then(read);
+        super::tokens::forget(place, socket);
+        if said.is_some_and(|said| said.start.unasked) {
+            forget.never_asked();
+            return;
+        }
+        self.starter.start.unasked = false;
+        self.write();
+        self.keep();
+    }
+
     /// The start succeeded: the mark stays until a save of this spyc's
     /// session lists the tab ([`saved_in`]), so no look finds the jar neither
     /// marked nor listed while this spyc runs, though it stops before it
@@ -357,9 +373,9 @@ fn is_mark(name: &str) -> bool {
 
 /// The tabs and tasks in `manifest` are in a save of this spyc's session: a
 /// look finds each jar by that session now, and a restore each tab, so no
-/// mark need say this spyc is starting it (#1793). A mark that names a
-/// program the save doesn't, made as the start was still going, stays for a
-/// save that does (#2539).
+/// mark need say this spyc is starting it (#1793). A save made as a tab's
+/// start was still going says nothing of what that start began, so the mark
+/// that does stays for a later one (#2539, #2585).
 fn saved_in(dir: &Path, manifest: &Manifest) {
     let closed = manifest.closed_projects.iter().map(|c| &c.project);
     for tab in (manifest.projects.iter().chain(closed)).flat_map(|p| &p.tabs) {
@@ -369,7 +385,7 @@ fn saved_in(dir: &Path, manifest: &Manifest) {
         for path in jar.into_iter().chain(own) {
             let _changing = changing();
             let start = read(&path).map_or_else(Start::default, |s| s.start);
-            if !(mid_start(tab) && start.program.is_some()) {
+            if !mid_start(tab) {
                 remove(&path);
             }
             // The tab's starts between that save and this one, all over.
@@ -638,10 +654,10 @@ mod tests {
         .expect("a session")
     }
 
-    /// #2539: a save made as a start was still going takes a mark that says
-    /// no more than it does, and leaves one that names the program, for a save
-    /// that names it to take. #1793: a mark goes with a save that lists its
-    /// tab, by its jar or, with jars off, by its id.
+    /// #2539, #2585: a save made as a start was still going leaves its mark,
+    /// which says what that start began, for a later save to take. #1793: a
+    /// mark goes with a save that lists its tab, by its jar or, with jars off,
+    /// by its id.
     #[test]
     fn a_mark_goes_with_a_save_that_says_as_much() {
         let tmp = tempfile::tempdir().unwrap();
@@ -665,7 +681,7 @@ mod tests {
             "a save of the tab before its restart took it"
         );
         super::saved_in(&place.tokens, &as_saved("starting"));
-        assert!(!path.exists(), "the save says all the mark does");
+        assert!(path.exists(), "a save made mid-start took its start's mark");
         let mut marked = super::mark_start(&place, &socket, "tab", vec!["old".into()]);
         marked.runs(program);
         marked.keep();
