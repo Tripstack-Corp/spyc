@@ -7,7 +7,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::super::server::discover_live_socket;
+use super::super::server::{discover_live_socket, discover_spyc};
 use super::super::{
     report_stream, root_marker_path_in, socket_path_for, state_dir, sweep_orphan_root_markers,
 };
@@ -281,5 +281,25 @@ fn a_live_deeper_spyc_that_refuses_still_shadows_the_one_above() {
             root_marker_path_in(&state_dir().unwrap(), busy.pid()).exists(),
             "a live pid's sidecar was removed"
         );
+    });
+}
+
+/// A spyc open in the agent's own folder that hasn't its pane doesn't hide the
+/// one above that has (#2066): a codex agent, whose proxy is told of no jar,
+/// in a folder another spyc is open in too.
+#[test]
+fn a_deeper_spyc_without_the_pane_does_not_hide_the_one_above_that_has_it() {
+    let state = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let sub = project.path().join("sub");
+    std::fs::create_dir_all(&sub).unwrap();
+    crate::state::with_state_root(state.path(), || {
+        let other = Other::new();
+        touch_root_marker(&state_dir().unwrap(), other.pid(), &sub);
+        let deeper = UnixListener::bind(socket_path_for(other.pid()).unwrap()).unwrap();
+        let live = live_spyc(project.path());
+        let found = discover_spyc(&sub, &|sock| sock == live);
+        assert_eq!(found.as_ref().and_then(peer), Some(live));
+        drop(deeper);
     });
 }
