@@ -3,8 +3,10 @@
 //! owner goes (R21 in `docs/JAR_PROTOCOL.md`), so a paste into a program that
 //! isn't reading would go unsaid. `^d` and `:upgrade` ask first, naming the tab
 //! ([`App::unread_input`]); `spyc attach`'s upgrade, another spyc's `:attach`,
-//! `:detach project` and `:detach tab` refuse. A program that is reading gets
-//! to finish: the jars are let go once it has ([`App::wait_for_reads`]).
+//! `:detach project` and `:detach tab` refuse. A program seen to read
+//! gets time to finish before the jars are let go ([`App::wait_for_reads`]);
+//! one that reads slowly may not be seen to, and is left as one that reads
+//! nothing is, and named.
 
 use std::time::{Duration, Instant};
 
@@ -16,7 +18,8 @@ use crate::pane::unread::{LOOK_EVERY, Looks, unread};
 
 /// How long a program may read nothing, all of its input sent, before spyc
 /// goes without it. Its terminal's count, or its jar's thread that fills it
-/// having run, says that it read.
+/// having run, says that it read; one that reads slowly may show neither for
+/// so long (on Linux the thread runs once in about 13 KB).
 const READ_WAIT: Duration = Duration::from_secs(2);
 /// How long the wait goes unsaid.
 const SAID_AFTER: Duration = Duration::from_millis(500);

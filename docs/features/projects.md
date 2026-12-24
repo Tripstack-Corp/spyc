@@ -468,8 +468,10 @@ it detaches (`[y/N]`): answer no, and `:archive write` keeps them. In its own ja
 through every `^d`, and asks nothing.
 It asks the same way, naming the tab, when a program hasn't read all of a long paste: its
 jar holds what the program's terminal has no room for, and drops it as this spyc goes. Answer
-yes, and spyc waits while the program goes on reading, for up to 40 seconds, and says on the
-terminal which one hadn't finished. A few lines typed ahead of a busy program are kept, and it
+yes, and spyc gives the program up to 40 seconds to read the rest. A program that reads nothing
+is left after 2 seconds, and so may one be that reads slowly, such as a shell running the
+commands you pasted one by one. spyc names on the terminal each program that hadn't finished, and
+what it hadn't read may be lost. A few lines typed ahead of a busy program are kept, and it
 doesn't ask about them. From its own jar `^d` loses none of it, and asks nothing.
 When spyc can't save the session or start its jar, `^d` says why and spyc stays as it was, its
 tabs with it; `:upgrade` does the same when it can't save the session.
