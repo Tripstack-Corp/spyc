@@ -11,6 +11,7 @@ mod construct;
 mod display_only;
 mod layout;
 pub mod outline;
+mod place;
 mod render;
 mod scroll_search;
 mod selection;
