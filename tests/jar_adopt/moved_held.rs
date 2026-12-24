@@ -913,10 +913,31 @@ fn a_call_as_an_upgrade_lets_the_jars_go_is_answered_by_the_upgraded_spyc() {
     );
     assert!(
         answered.starts_with(&format!("pid {own},")) && !answered.contains("pane none"),
-        "the call as the upgrade let the jars go: {answered}"
+        "the call as the upgrade let the jars go: {answered}\n{}",
+        what_was_logged(&held.dirs)
     );
     assert!(passed_on, "premise: the call reached the old image");
     taken_back(&held, own);
+}
+
+/// What the spycs and the proxies under `dirs` logged, for a failure to
+/// show: `mcp.log`, one file they all append to, so its lines are in the order
+/// things happened; each session's events; the proxy's standard error.
+fn what_was_logged(dirs: &Dirs) -> String {
+    let state = dirs.state.join("spyc");
+    let mut files = vec![state.join("mcp.log")];
+    let events = std::fs::read_dir(state.join("events"));
+    files.extend(events.into_iter().flatten().flatten().map(|e| e.path()));
+    files.push(dirs.state.join("proxy.stderr"));
+    files
+        .iter()
+        .map(|file| {
+            let said = std::fs::read(file).unwrap_or_default();
+            let name = file.file_name().unwrap().to_string_lossy();
+            format!("== {name}\n{}", String::from_utf8_lossy(&said))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// A directory for a spyc's pause points, and the FIFO that holds it at

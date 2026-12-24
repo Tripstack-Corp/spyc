@@ -643,7 +643,7 @@ impl Proxy {
             .envs(agent_env.iter().map(|(k, v)| (k, v)))
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null())
+            .stderr(std::fs::File::create(dirs.state.join("proxy.stderr")).unwrap())
             .fork_spawn()
             .unwrap();
         let stdin = child.stdin.take().unwrap();
