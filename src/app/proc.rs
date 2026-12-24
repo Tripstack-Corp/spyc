@@ -16,6 +16,11 @@ use crate::{Tui, resume_tui, suspend_tui};
 use super::subshell_banner;
 use super::{Message, Wake};
 
+mod endings;
+
+use endings::ReaderPanicked;
+pub(super) use endings::{Ending, ending, lost_on_write, reader_error};
+
 /// `tui.input`: in a debug build, the reader's panic at the first F12 it
 /// reads, when `SPYC_PANIC_AT` asks.
 fn f12_panic_point(ev: &Event) {
@@ -72,93 +77,6 @@ impl Drop for ReaderHandle {
             let _ = h.join();
         }
     }
-}
-
-/// The error a panic of the input reader ends the loop with. A panic is a
-/// crash, not a quit, so spyc then leaves every tab's jar running
-/// ([`App::end_loop`]).
-#[derive(Debug)]
-struct ReaderPanicked;
-
-/// An error of the terminal itself, which ends the loop: a read of it failed,
-/// or it refused a frame. Its text is the error's own. A closed terminal is a
-/// crash, not a quit (#2075), so spyc then leaves every tab's jar running.
-#[derive(Debug)]
-pub(super) struct TerminalLost(anyhow::Error);
-
-impl std::fmt::Display for TerminalLost {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        std::fmt::Display::fmt(&self.0, f)
-    }
-}
-
-impl std::error::Error for TerminalLost {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        self.0.source()
-    }
-}
-
-/// `e`, a failed write of a frame, as the terminal's loss.
-pub(super) fn lost_on_write(e: anyhow::Error) -> anyhow::Error {
-    TerminalLost(e).into()
-}
-
-/// What the input reader ended on, as the loop's error: its panic, or else
-/// a read of the terminal that failed, the terminal's loss.
-pub(super) fn reader_error(e: std::io::Error) -> anyhow::Error {
-    let panicked = e
-        .get_ref()
-        .is_some_and(<dyn std::error::Error + Send + Sync>::is::<ReaderPanicked>);
-    if panicked {
-        e.into()
-    } else {
-        TerminalLost(e.into()).into()
-    }
-}
-
-/// How the loop ended, for what becomes of the tabs' programs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Ending {
-    /// A quit, or an error of spyc's own: every tab's program is ended.
-    Quit,
-    /// The input reader panicked: a crash, every jar left running.
-    ReaderPanicked,
-    /// The terminal was lost, closed or hung up: a crash, every jar left
-    /// running.
-    TerminalLost,
-}
-
-/// How the loop that ended with `result` ended.
-pub(super) fn ending(result: &anyhow::Result<()>) -> Ending {
-    let Err(e) = result else {
-        return Ending::Quit;
-    };
-    if reader_panicked(result) {
-        Ending::ReaderPanicked
-    } else if e.downcast_ref::<TerminalLost>().is_some() {
-        Ending::TerminalLost
-    } else {
-        Ending::Quit
-    }
-}
-
-impl std::fmt::Display for ReaderPanicked {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("the input reader panicked")
-    }
-}
-
-impl std::error::Error for ReaderPanicked {}
-
-/// Whether the loop ended on the input reader's panic rather than a read
-/// error or a quit.
-pub(super) fn reader_panicked(result: &anyhow::Result<()>) -> bool {
-    result
-        .as_ref()
-        .err()
-        .and_then(|e| e.downcast_ref::<std::io::Error>())
-        .and_then(std::io::Error::get_ref)
-        .is_some_and(<dyn std::error::Error + Send + Sync>::is::<ReaderPanicked>)
 }
 
 /// Ends the input reader as a read error would, if its thread panics: the loop
@@ -1301,7 +1219,7 @@ mod foreground_exec_tests {
         })
         .join();
         let panicked = crate::app::sources::take_reader_result(&read_err);
-        assert!(super::reader_panicked(&panicked), "{panicked:?}");
+        assert!(super::endings::reader_panicked(&panicked), "{panicked:?}");
         assert_eq!(
             panicked.as_ref().map_err(ToString::to_string),
             Err("the input reader panicked".to_string())
@@ -1312,9 +1230,9 @@ mod foreground_exec_tests {
         ] {
             err_tx.send(error).unwrap();
             let ended = crate::app::sources::take_reader_result(&read_err);
-            assert!(!super::reader_panicked(&ended), "{ended:?}");
+            assert!(!super::endings::reader_panicked(&ended), "{ended:?}");
         }
-        assert!(!super::reader_panicked(&Ok(())));
+        assert!(!super::endings::reader_panicked(&Ok(())));
     }
 
     /// #2075, the owner's ruling: a closed terminal is a crash, not a quit,
