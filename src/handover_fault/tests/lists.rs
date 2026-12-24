@@ -1348,6 +1348,17 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
          while that spyc runs",
     ),
     (
+        "src/pane/jar/start_token.rs",
+        "alone_at",
+        "makes the empty lock file one start of a tab's jar at a time holds, which no spyc reads \
+         to find or take a session",
+    ),
+    (
+        "src/pane/jar/start_token.rs",
+        "drop",
+        "removes that lock file as the start ends: no session, token or socket",
+    ),
+    (
         "src/pane/jar/store.rs",
         "hold",
         "the lock file a spyc keeps on its store entry, which no handover writes",

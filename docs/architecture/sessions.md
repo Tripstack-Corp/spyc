@@ -262,6 +262,39 @@ the program too.
 A start that lands is saved without the autosave's debounce, once no start is
 under way, so a burst of them makes one save, on the autosave's worker. That
 keeps the time a mark is needed short; the mark is what closes the gap.
+<!-- SPYC-TRAP: jar-refused-start-writes-no-token -->
+A running jar can be reached only with its token, and the token of the jar a
+start starts takes that one's place in `jar-tokens/`. `spyc -r` of a save
+that named neither the jar's process nor its program, the jar's files gone
+for a moment, wrote its token over the running jar's, was refused, and
+deleted it (#2512): the jar put its files back, the program ran on, and spyc
+could neither take the tab back nor end it. So everything that refuses a
+start is asked before its token is written (`ending::clear_for_start`, with
+the same look at the tab's earlier program that `start_program` takes as it
+starts), and a crash midway loses nothing either. The token is still in place
+before the jar runs, since a spyc that crashes from then on leaves a jar only
+that token reaches. One start of a socket's jar goes at a time, under a lock
+beside the socket (`jar::start_token::Starting`), from that look to its jar's
+welcome or its failure: of two spycs that start one tab at once, the second
+then finds the first's jar and writes nothing, where it used to replace the
+winner's token. A start that meets that lock looks at the tab's earlier
+program before it waits: a tab restored from a save written in the middle of
+that other start is refused as one whose program may still run, since a start
+that only gave up waiting would leave `^a R` to start a second copy
+(`a_restart_of_a_tab_restored_from_a_save_before_its_welcome_refuses`).
+A start whose jar doesn't come up puts back the token and the owner record it
+found, unless another start's token is there by then
+(`a_start_that_fails_leaves_the_token_another_start_kept_since`). A spyc from
+before the lock takes none, so beside one the jars' own lock decides. When the
+older spyc wins, that last rule keeps its token. When it loses, it still
+deletes the winner's token, as it did before the lock, and the winner's tab
+can't be taken back. Guarded by
+`a_refused_start_leaves_a_running_jars_token_and_the_tab_is_taken_back`,
+`of_two_starts_at_once_the_one_that_wins_has_its_token_kept`,
+`a_start_under_way_beside_another_never_keeps_its_token_in_place_of_the_winners`,
+`a_start_whose_jar_never_runs_gives_back_the_token_it_found`,
+`a_start_that_cant_keep_its_token_changes_nothing` and
+`a_starts_token_is_in_place_before_its_jar_runs`.
 
 <!-- SPYC-TRAP: jar-look-reads-sessions-last -->
 The look asks each jar first, reads its mark next, and reads the running
