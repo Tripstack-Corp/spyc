@@ -507,6 +507,28 @@ fn the_question_to_end_them_counts_only_programs_still_running() {
     });
 }
 
+/// The offer seen on the last terminal takes no key typed before the next one
+/// has shown it (#2617).
+#[test]
+fn the_offer_is_answered_once_a_new_terminal_shows_it() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        app.runtime
+            .orphan_results
+            .land(vec![reported(dir.path(), "test", false)]);
+        assert!(app.apply_orphan_jars());
+        assert!(offering(&app), "nothing offered");
+        drawn(&mut app);
+        app.hold_question_for_new_terminal();
+        typed(&mut app, 'r');
+        assert!(offering(&app), "a key typed early answered the offer");
+        drawn(&mut app);
+        typed(&mut app, 'r');
+        assert!(!offering(&app), "a key typed once it shows answers nothing");
+    });
+}
+
 /// Discarded, a jar no spyc owns ends, and its program with it: `d` asks
 /// first, and `y` there ends them.
 #[test]

@@ -604,6 +604,7 @@ mod thinking_history;
 mod tiny_terminal_input;
 mod transcript_mermaid;
 mod unseen_ends;
+mod unseen_questions;
 mod upgrade_answers;
 mod view_chords;
 mod vsplit;

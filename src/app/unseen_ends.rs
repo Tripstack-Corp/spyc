@@ -7,6 +7,10 @@
 //!
 //! Such a tab looks ended, so the user expects no question: only input read
 //! after the frame that first showed the question answers it ([`AnsweredBy`]).
+//!
+//! So it is with every question a pass of the loop raises from what landed or
+//! came due rather than from a key ([`App::hold_raised_question`]): the user
+//! was typing something else, or no terminal was there to show it.
 
 use super::{App, Mode, PaneTabs, Prompt, PromptKind};
 use crate::pane::tabs::strip_exit_suffix;
@@ -63,6 +67,35 @@ fn said_of<'a>(tabs: impl Iterator<Item = &'a mut PaneTabs>) -> Option<String> {
 }
 
 impl App {
+    /// What the question up now says: noted as the loop's pass begins, before
+    /// anything lands.
+    pub(super) fn question_up(&self) -> Option<String> {
+        match &self.state.mode {
+            Mode::Prompting(p) => Some(p.prefix.clone()),
+            Mode::Normal => None,
+        }
+    }
+
+    /// The pass ends. A question that wasn't up as it began (`before`) is
+    /// answered once drawn; one a key raised was up, and takes what was typed
+    /// ahead.
+    pub(super) fn hold_raised_question(&mut self, before: Option<&String>) {
+        if let Mode::Prompting(p) = &mut self.state.mode
+            && before != Some(&p.prefix)
+        {
+            p.hold_until_drawn();
+        }
+    }
+
+    /// A terminal attached: what is typed there before a frame shows it the
+    /// question up now, whoever saw it on the last terminal, answers nothing.
+    pub(super) const fn hold_question_for_new_terminal(&mut self) {
+        if let Mode::Prompting(p) = &mut self.state.mode {
+            p.hold_until_drawn();
+        }
+        self.runtime.orphan_jars.shown_after = None;
+    }
+
     /// Ask before closing the active tab when its program's end wasn't seen
     /// and it may run: whether it asked.
     pub(super) fn asked_to_end_unseen(&mut self) -> bool {

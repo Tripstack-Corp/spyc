@@ -122,6 +122,8 @@ pub struct RunCtx {
     pub(super) first_event_after_refresh: Option<std::time::Instant>,
     /// Last keypress instant — suppresses the MCP context-write for 300ms after a keystroke.
     pub(super) last_input_at: Option<std::time::Instant>,
+    /// The question up as the loop's pass began (`unseen_ends`).
+    pub(super) question_up: Option<String>,
     pub(super) draw: Draw,
 }
 
@@ -148,6 +150,7 @@ impl RunCtx {
             last_event_at: None,
             first_event_after_refresh: None,
             last_input_at: None,
+            question_up: None,
             draw: Draw::default(),
         }
     }
@@ -260,6 +263,7 @@ impl App {
             // which holds off the MCP context mtime bump for 300 ms after a
             // keystroke so claude's input echo isn't yanked mid-type.
             last_input_at: None,
+            question_up: None,
             // Draw at least once on startup (dirty: true, reason: 3 = other).
             draw: Draw {
                 dirty: true,
@@ -296,6 +300,10 @@ impl App {
                 Event::Key(_) | Event::Paste(_) | Event::Mouse(_)
             ))
         );
+        // A window's change is no typing, and is followed as ever.
+        if held && self.runtime.inputs_handled <= self.view.typed_before_program {
+            return Ok(DispatchFlow::Proceed);
+        }
         let key = match &effective {
             Ok(Message::Input(Event::Key(key))) => Some(*key),
             _ => None,

@@ -438,7 +438,7 @@ fn a_shell_tab_running_an_agent_is_saved_as_its_shell() {
 
 /// The wiring env a test pins: a throwaway home, so nothing reaches the
 /// developer's own agent configuration.
-fn wiring_env(root: &std::path::Path) -> crate::wiring::Env {
+pub(super) fn wiring_env(root: &std::path::Path) -> crate::wiring::Env {
     crate::wiring::Env {
         home: root.join("home"),
         claude_config_dir: None,

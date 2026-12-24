@@ -355,17 +355,20 @@ impl ForegroundExec {
         r
     }
 
+    /// Run `program` in the foreground. `parked` runs once the reader sends
+    /// the loop nothing more, before the program takes the terminal.
     pub(super) fn run(
         &self,
         terminal: &mut Tui,
-        program: &str,
-        args: &[String],
+        (program, args): (&str, &[String]),
         pause_after: bool,
         subshell: bool,
         place: ChildPlace,
+        parked: impl FnOnce(),
     ) -> Result<()> {
         crate::pause::at_once_made("foreground.parks");
         self.park_and_wait();
+        parked();
         let cmd = foreground_command(program, args, subshell, place);
         let r = run_child_in_foreground(terminal, cmd, pause_after, subshell);
         self.unpark_reader();
@@ -791,6 +794,7 @@ impl super::App {
         }
         self.runtime.attach.seen = attaches;
         self.follow_attached_agent();
+        self.hold_question_for_new_terminal();
         if let Some(jar) = &self.runtime.own_jar {
             jar.follow_terminal();
         }

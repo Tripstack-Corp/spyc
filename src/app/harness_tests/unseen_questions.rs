@@ -1,0 +1,226 @@
+//! A question a background result raises comes up under whatever the user is
+//! typing, or with no terminal there: only a key typed after a frame showed it
+//! answers it. A question the user's own key raised takes what was typed ahead.
+
+use super::claude_home::tick;
+use super::*;
+
+/// Where the apps here list. A pass of the loop moves the process there, and
+/// every test beside this one with it, so it outlives the run.
+fn crate_dir() -> std::path::PathBuf {
+    std::fs::canonicalize(env!("CARGO_MANIFEST_DIR")).unwrap()
+}
+
+/// What the question up now says.
+fn question(app: &App) -> Option<String> {
+    match &app.state.mode {
+        Mode::Prompting(p) => Some(p.prefix.clone()),
+        Mode::Normal => None,
+    }
+}
+
+/// `code`, read by the input reader before the last frame drawn, taken by the
+/// loop now.
+fn taken(app: &mut App, code: KeyCode) -> Vec<Effect> {
+    app.runtime.inputs_handled += 1;
+    app.handle_key(KeyEvent::new(code, KeyModifiers::NONE))
+        .unwrap()
+}
+
+/// `code` typed now, and taken.
+fn typed(app: &mut App, code: KeyCode) -> Vec<Effect> {
+    read(app);
+    taken(app, code)
+}
+
+fn read(app: &App) {
+    (app.runtime.inputs_read).fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// What is up now drawn, as the loop draws a frame.
+fn drawn(app: &mut App) {
+    let sent = (app.runtime.inputs_read).load(std::sync::atomic::Ordering::SeqCst);
+    app.note_frame_drawn(sent);
+}
+
+/// The question `raise` leaves for the loop's next pass, which says `says`,
+/// isn't answered by `code` typed before a frame shows it, and is after.
+fn only_once_drawn(raise: impl Fn(&mut App), says: &str, code: KeyCode) {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = crate_dir();
+        let mut app = App::test_app(dir.clone());
+        assert!(app.open_pane_tab_in("cat", &dir));
+        app.state.mode = Mode::Normal;
+        raise(&mut app);
+        tick(&mut app, &mut RunCtx::for_test());
+        let asked =
+            question(&app).unwrap_or_else(|| panic!("nothing asked: {:?}", app.flash_text()));
+        assert!(asked.contains(says), "premise: another question: {asked}");
+
+        let effects = typed(&mut app, code);
+        assert_eq!(
+            question(&app).as_deref(),
+            Some(asked.as_str()),
+            "a key typed before the question was drawn answered it"
+        );
+        assert!(effects.is_empty(), "and it did something");
+        // Nor does another pass of the loop let one through.
+        tick(&mut app, &mut RunCtx::for_test());
+        typed(&mut app, code);
+        assert!(
+            question(&app).is_some(),
+            "the next pass let a key answer it"
+        );
+
+        read(&app);
+        drawn(&mut app);
+        taken(&mut app, code);
+        assert!(question(&app).is_some(), "typed before the frame was out");
+        typed(&mut app, code);
+        assert_ne!(
+            question(&app).as_deref(),
+            Some(asked.as_str()),
+            "a key typed once it was drawn answers nothing"
+        );
+    });
+}
+
+#[test]
+fn a_running_scripts_question_waits_to_be_drawn() {
+    only_once_drawn(
+        |app| {
+            app.runtime.lua_inflight = Some(crate::app::lua::LuaInflight {
+                name: "slow".to_string(),
+                started_at: RunCtx::for_test()
+                    .last_refresh
+                    .checked_sub(std::time::Duration::from_secs(3))
+                    .unwrap(),
+                prompted: false,
+            });
+        },
+        "keep waiting?",
+        KeyCode::Char('j'),
+    );
+}
+
+/// The offer waits for another prompt to close, and comes up in a pass of its
+/// own.
+#[test]
+fn the_offer_to_run_without_jars_waits_to_be_drawn() {
+    only_once_drawn(
+        |app| {
+            app.state.mode =
+                Mode::Prompting(Prompt::simple(PromptKind::RemoveConfirm, "remove? [y/N] "));
+            app.capture_has_no_usable_jar("it isn't there");
+            app.state.mode = Mode::Normal;
+        },
+        "no usable spyc-jar",
+        KeyCode::Char('y'),
+    );
+}
+
+#[test]
+fn a_large_pipes_question_waits_to_be_drawn() {
+    only_once_drawn(
+        |app| {
+            app.runtime.file_results.land((
+                app.state.active,
+                crate::app::file_ops::FileOutcome::PipedContent {
+                    payload: vec![b'x'; crate::pane::pty_host::MAX_INPUT_BYTES + 1],
+                    count: 1,
+                    skipped: 0,
+                },
+            ));
+        },
+        "to pane? [y/N]",
+        KeyCode::Char('y'),
+    );
+}
+
+/// `Enter` means yes here, and it is the key that opened the archive.
+#[test]
+fn an_archives_question_waits_to_be_drawn() {
+    only_once_drawn(
+        |app| {
+            app.file_archive_outcome(crate::app::archive_ops::ArchiveOutcome::NeedsConfirm {
+                path: app.state.cur().listing.dir.join("pkg.zip"),
+                question: "pkg.zip unpacks to 9 GB. Read it?".to_string(),
+                then: None,
+            });
+        },
+        "Read it? [Y/n]",
+        KeyCode::Enter,
+    );
+}
+
+/// A question the user's own key raised is theirs to answer ahead: a pass of
+/// the loop between the two keys changes nothing.
+#[test]
+fn a_question_the_users_key_raised_takes_a_key_typed_ahead() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = crate_dir();
+        let mut app = App::test_app(dir.clone());
+        assert!(app.open_pane_tab_in("cat", &dir));
+        app.quit_command();
+        assert!(
+            question(&app).is_some_and(|q| q.contains("quit anyway?")),
+            "premise: `:q` asks"
+        );
+        tick(&mut app, &mut RunCtx::for_test());
+        typed(&mut app, KeyCode::Char('n'));
+        assert_eq!(question(&app), None, "the `n` typed ahead was dropped");
+    });
+}
+
+/// The offer to wire an agent comes up as the user types to that agent (#326).
+/// What was typed before it was drawn is the agent's, `y` too, and the
+/// question stays to be answered.
+#[test]
+fn keys_typed_to_an_agent_before_its_question_is_drawn_are_the_agents() {
+    use crate::state::sessions::AgentKind;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(tmp.path()).unwrap();
+    crate::state::with_state_root(&root.join("state"), || {
+        crate::wiring::with_env(super::shell_agents::wiring_env(&root), || {
+            let bin = super::shell_agents::fake_agents(&root);
+            let mut app = App::test_app(crate_dir());
+            app.view.mcp_running = true;
+            assert!(app.open_pane_tab_in("sh", &root));
+            let line = super::shell_agents::run_fake_agent(&bin.join("claude"));
+            (app.runtime.project_mut().pane_tabs.as_mut().unwrap())
+                .active_mut()
+                .send_bytes(line.as_bytes())
+                .unwrap();
+            let mut ctx = RunCtx::for_test();
+            let mut patience = crate::patience::Patience::new("the offer to wire claude");
+            while question(&app).is_none() {
+                patience.tick(|| format!("{:?}", app.flash_text()));
+                tick(&mut app, &mut ctx);
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            let asked = question(&app);
+            for c in ['h', 'y'] {
+                let effects = typed(&mut app, KeyCode::Char(c));
+                assert!(
+                    matches!(effects.as_slice(), [Effect::SendToPane { .. }]),
+                    "`{c}` didn't go to the agent"
+                );
+                assert_eq!(question(&app), asked, "`{c}` answered the question");
+            }
+            assert_eq!(
+                crate::state::wiring_consent::answer(AgentKind::Claude),
+                None,
+                "a key typed to the agent was taken for an answer"
+            );
+            drawn(&mut app);
+            typed(&mut app, KeyCode::Char('n'));
+            assert_eq!(question(&app), None);
+            assert_eq!(
+                crate::state::wiring_consent::answer(AgentKind::Claude),
+                Some(false)
+            );
+        });
+    });
+}
