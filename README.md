@@ -37,7 +37,7 @@ spyc puts your agents in tabs beside a keyboard-driven file manager, and lets th
 
 Claude Code, Codex, Antigravity and zot are supported out of the box; any terminal program runs in a tab.
 
-spyc has no usage tracking, no outside telemetry, and no accounts required. If you have feedback, please leave it in a [GitHub issue](https://github.com/Tripstack-Corp/spyc/issues) or [discussion](https://github.com/Tripstack-Corp/spyc/discussions) and we will happily try to address your needs.
+spyc has no usage tracking, no outside telemetry and no accounts required. If you have feedback, please leave it in a [GitHub issue](https://github.com/Tripstack-Corp/spyc/issues) or [discussion](https://github.com/Tripstack-Corp/spyc/discussions) and we will happily try to address your needs.
 
 ## Get started
 
