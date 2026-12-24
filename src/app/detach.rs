@@ -651,6 +651,7 @@ impl App {
             host.sever_jar();
             handover_fault::reached(released);
         }
+        crate::pause::at("release.severed");
         for path in self.view.context_paths() {
             crate::context::remove_context_file(path);
         }

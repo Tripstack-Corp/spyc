@@ -65,6 +65,12 @@ enum Reached {
 /// is rooted at its cwd; send it an `initialize` and return the spyc it
 /// reached and what it forwarded there.
 fn forwarded_initialize(parent_args: &[&str]) -> (Reached, Value) {
+    forwarded_initialize_from(parent_args, "")
+}
+
+/// [`forwarded_initialize`], run in `below`, a folder of the project's that a
+/// gone spyc's record names, when it isn't empty.
+fn forwarded_initialize_from(parent_args: &[&str], below: &str) -> (Reached, Value) {
     // Each directory 0700, as spyc makes its own: `spyc --mcp` reaches no
     // socket in a directory open to others.
     let temp = tempfile::Builder::new()
@@ -91,10 +97,16 @@ fn forwarded_initialize(parent_args: &[&str]) -> (Reached, Value) {
     )
     .unwrap();
     let discovered = UnixListener::bind(state.join(format!("mcp-{pid}.sock"))).unwrap();
+    let cwd = project.join(below);
+    if !below.is_empty() {
+        std::fs::create_dir(&cwd).unwrap();
+        // Above any pid a system gives.
+        std::fs::write(state.join("mcp-999999973.root"), cwd.to_str().unwrap()).unwrap();
+    }
     inherited.set_nonblocking(true).unwrap();
     discovered.set_nonblocking(true).unwrap();
 
-    let mut parent = spawn_mcp(parent_args, &project, &temp.path().join("state"))
+    let mut parent = spawn_mcp(parent_args, &cwd, &temp.path().join("state"))
         .env("SPYC_MCP_SOCK", &inherited_socket)
         .env("SPYC_PANE_ID", "tab-1")
         .stdout(Stdio::null())
@@ -163,6 +175,14 @@ fn under_codex_shared_daemon_the_proxy_reaches_the_spyc_rooted_at_its_cwd() {
         initialize["params"]["_meta"]["spyc/paneId"].is_null(),
         "{initialize}"
     );
+}
+
+/// #2066: an agent of no pane finds the spyc of the folder above when the one
+/// of its own folder has gone.
+#[test]
+fn under_codex_shared_daemon_a_gone_spyc_hides_none_rooted_above() {
+    let (reached, _) = forwarded_initialize_from(SHARED_DAEMON, "sub");
+    assert_eq!(reached, Reached::Discovered);
 }
 
 /// What `get_spyc_context` answers when no spyc is reachable, from a

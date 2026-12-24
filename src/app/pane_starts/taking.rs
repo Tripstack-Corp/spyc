@@ -34,8 +34,9 @@ pub(super) enum Taking {
     /// PTY of spyc's: a restart with jars off.
     Native(PathBuf, Option<jar::JarProcess>, Option<jar::OwnLink>),
     /// Take back the jar at this socket, which ended the tab's lease or
-    /// couldn't be reached.
-    Retake(PathBuf, Option<jar::JarProcess>),
+    /// couldn't be reached; and whether its program wants pastes marked, when
+    /// the tab knew.
+    Retake(PathBuf, Option<jar::JarProcess>, Option<bool>),
 }
 
 impl Taking {
@@ -49,7 +50,7 @@ impl Taking {
             } => replacing
                 .as_deref()
                 .or_else(|| restoring.as_ref()?.jar_socket.as_deref()),
-            Self::Native(socket, ..) | Self::Retake(socket, _) => Some(socket),
+            Self::Native(socket, ..) | Self::Retake(socket, ..) => Some(socket),
         }
     }
 
@@ -80,7 +81,7 @@ impl Taking {
                 Some(_) => *replacing_process,
                 None => restoring.as_ref()?.jar_process,
             },
-            Self::Native(_, process, _) | Self::Retake(_, process) => *process,
+            Self::Native(_, process, _) | Self::Retake(_, process, _) => *process,
         }
     }
 
@@ -155,5 +156,27 @@ impl Taking {
             | Self::Retake(..) => "Taking this tab's program back from its jar…",
             Self::Start { .. } => "Starting this tab's jar…",
         }
+    }
+}
+
+/// What the start `watch` watches takes over from the tab it replaces, which
+/// knew `replaced` of its jar at `socket` and `earlier` of its program: a
+/// kill an earlier restart sent, its end unseen, which is this start's to say
+/// (#1792, D6), the program that restart never saw end (#2025), and that the
+/// tab had none that may run.
+pub(super) fn carry_over(
+    watch: &jar::Watch,
+    replaced: Option<jar::JarFacts>,
+    socket: Option<&Path>,
+    earlier: Earlier,
+) {
+    if let Some(socket) = socket.filter(|_| replaced.is_some_and(|f| f.told_to_end)) {
+        watch.told_to_end(socket);
+    }
+    if let Some(program) = replaced.and_then(|f| f.unended()) {
+        watch.end_unseen(program);
+    }
+    if matches!(earlier, Earlier::None | Earlier::Ended) {
+        watch.found_ended();
     }
 }

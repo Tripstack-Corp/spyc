@@ -27,8 +27,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::follow::{Binding, Outgoing, PaneJar, Upstream};
-use super::server::annotate_initialize;
+use super::follow::{Binding, Outgoing, PaneJar, Upstream, bind};
+use super::server::{annotate_initialize, answer_in_place};
 use super::{log_bodies, mcp_log};
 
 /// What wakes the proxy's loop.
@@ -112,31 +112,68 @@ fn read_agent<R: BufRead + Send + 'static>(mut stdin: R, tx: Sender<Event>, canc
     });
 }
 
-/// Proxy the agent's `stdin_reader` and `stdout_writer` to the spyc at
-/// `stream`, naming `pane_id` and `cwd` in the `initialize` it forwards,
-/// waiting at least `io_timeout` on the spyc, and following the pane's `jar`
-/// to the spyc that owns it when the one it reaches goes. It ends once the
-/// agent's input has ended, every request is answered and what the agent sent
-/// is written ([`Upstream::finish`]). A request the spyc
-/// doesn't answer within its wait ends nothing but that wait (#2076).
+/// What a proxy starts on.
+pub(super) enum Start<'a> {
+    /// The spyc at the other end.
+    Spyc(UnixStream),
+    /// None yet that has the agent's pane.
+    Alone(Alone<'a>),
+}
+
+/// How a proxy serves its agent until a spyc has the agent's pane: it looks
+/// for one at each request, and answers in place, reading only, while there
+/// is none (`mcp::pane_spyc`).
+pub(super) struct Alone<'a> {
+    pub(super) look: &'a dyn Fn() -> Option<UnixStream>,
+    /// The context file it answers from.
+    pub(super) context: &'a Path,
+}
+
+/// [`proxy_from`] the spyc at `stream`.
+#[cfg(test)]
 pub(super) fn proxy_following(
     stdin_reader: impl BufRead + Send + 'static,
     stdout_writer: impl Write,
     stream: UnixStream,
+    ids: (Option<&str>, Option<&Path>, Option<&Path>),
+    io_timeout: Duration,
+) -> anyhow::Result<()> {
+    let start = Start::Spyc(stream);
+    proxy_from(stdin_reader, stdout_writer, start, ids, io_timeout)
+}
+
+/// Proxy the agent's `stdin_reader` and `stdout_writer` to the spyc
+/// `start` gives, naming `pane_id` and `cwd` in the `initialize` it forwards,
+/// waiting at least `io_timeout` on the spyc, and following the pane's `jar`
+/// to the spyc that owns it when the one it reaches goes. It ends once the
+/// agent's input has ended, every request is answered and what the agent sent
+/// is written ([`Upstream::finish`]). A request the spyc doesn't answer within
+/// its wait ends nothing but that wait (#2076).
+pub(super) fn proxy_from(
+    stdin_reader: impl BufRead + Send + 'static,
+    stdout_writer: impl Write,
+    start: Start<'_>,
     (pane_id, cwd, jar): (Option<&str>, Option<&Path>, Option<&Path>),
     io_timeout: Duration,
 ) -> anyhow::Result<()> {
     let (tx, rx) = mpsc::channel();
-    let mut upstream = Upstream::new(stream, io_timeout).map_err(|e| {
-        mcp_log(&format!("proxy: stream clone failed: {e}"));
-        e
-    })?;
-    upstream.listen(0, tx.clone());
+    let (upstream, alone) = match start {
+        Start::Spyc(stream) => {
+            let mut upstream = Upstream::new(stream, io_timeout).map_err(|e| {
+                mcp_log(&format!("proxy: stream clone failed: {e}"));
+                e
+            })?;
+            upstream.listen(0, tx.clone());
+            (Some(upstream), None)
+        }
+        Start::Alone(alone) => (None, Some(alone)),
+    };
     let cancels = Cancels::default();
     read_agent(stdin_reader, tx.clone(), Arc::clone(&cancels));
     let mut proxy = Proxy {
         out: stdout_writer,
-        upstream: Some(upstream),
+        upstream,
+        alone,
         conn: 0,
         tx,
         binding: Binding::default(),
@@ -213,6 +250,8 @@ enum Reached {
 struct Proxy<'a, W: Write> {
     out: W,
     upstream: Option<Upstream>,
+    /// Until a spyc has the agent's pane, when it started with none.
+    alone: Option<Alone<'a>>,
     /// Which connection `upstream` is, so what an earlier one sent is left.
     conn: u64,
     tx: Sender<Event>,
@@ -275,8 +314,13 @@ impl<W: Write> Proxy<'_, W> {
         }
         let mut answered = None;
         let followed = if self.upstream.is_none() {
-            let until = Instant::now() + self.wait_for(parsed.as_ref());
-            let reached = self.follow(true, until, out.is_initialize().then_some(msg))?;
+            let opening = out.is_initialize().then_some(msg);
+            let reached = if self.alone.is_some() {
+                self.look(opening)?
+            } else {
+                let until = Instant::now() + self.wait_for(parsed.as_ref());
+                self.follow(true, until, opening)?
+            };
             if out.is_initialize() && !matches!(reached, Reached::Answered(_)) {
                 self.binding.let_go(msg);
             }
@@ -284,6 +328,9 @@ impl<W: Write> Proxy<'_, W> {
                 return Ok(());
             }
             match reached {
+                Reached::Nothing if self.alone.is_some() => {
+                    return self.answer_alone(msg, out.is_initialize());
+                }
                 Reached::Nothing => {
                     return self.unanswered(
                         &id,
@@ -316,8 +363,12 @@ impl<W: Write> Proxy<'_, W> {
     }
 
     /// Send a message that gets no reply to the spyc there now, following the
-    /// jar once when there is none.
+    /// jar once when there is none. A proxy still alone sends it nowhere: the
+    /// next request looks for a spyc, which gets what binds the session then.
     fn send_once(&mut self, msg: &str) -> io::Result<()> {
+        if self.alone.is_some() {
+            return Ok(());
+        }
         if self.upstream.is_none()
             && matches!(self.follow(false, Instant::now(), None)?, Reached::Nothing)
         {
@@ -516,13 +567,50 @@ impl<W: Write> Proxy<'_, W> {
                 &mut unasked,
             )
         });
+        self.reached(found, &unasked)
+    }
+
+    /// Look once for the spyc that has the agent's pane, and bind to it as
+    /// [`Self::follow`] does.
+    fn look(&mut self, opening: Option<&str>) -> io::Result<Reached> {
+        let mut unasked = Vec::new();
+        let found = (self.alone.as_ref())
+            .and_then(|alone| (alone.look)())
+            .and_then(|stream| Upstream::new(stream, self.io_timeout).ok())
+            .and_then(|up| bind(up, &self.binding, opening, self.io_timeout, &mut unasked));
+        self.reached(found, &unasked)
+    }
+
+    /// Answer `msg` in place, reading only. An `initialize` answered so is
+    /// replayed to the spyc a later look finds.
+    fn answer_alone(&mut self, msg: &str, initialize: bool) -> io::Result<()> {
+        let Some(alone) = &self.alone else {
+            return Ok(());
+        };
+        let Some(answer) = answer_in_place(msg, alone.context)? else {
+            return Ok(());
+        };
+        if initialize {
+            self.binding.answered(msg, &answer);
+        }
+        to_agent(&mut self.out, &answer)
+    }
+
+    /// Take the spyc `found`, if any, as the proxy's, and pass what it sent
+    /// `unasked` to the agent.
+    fn reached(
+        &mut self,
+        found: Option<(Upstream, Option<String>)>,
+        unasked: &[String],
+    ) -> io::Result<Reached> {
         self.held_back.clone_from(&lock(&self.cancels));
-        for msg in &unasked {
+        for msg in unasked {
             to_agent(&mut self.out, msg)?;
         }
         let Some((mut up, answer)) = found else {
             return Ok(Reached::Nothing);
         };
+        self.alone = None;
         self.conn += 1;
         up.listen(self.conn, self.tx.clone());
         self.upstream = Some(up);

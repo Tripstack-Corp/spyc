@@ -27,11 +27,11 @@ macro_rules! patch_bytes {
     };
 }
 
-/// What a content search tool's description says of a hit's `text`: a
-/// preview of the line, never its bytes (#1977).
+/// What a content search tool's description says of a hit's `text`: the
+/// line as the file has it, up to its cut (#1977, #2003).
 macro_rules! line_preview {
     () => {
-        " Each hit's `text` is a preview of the line, not the file's content: at most 400 characters, then `…` with `cut` true; tabs widened to spaces; control characters drawn as a dot (`·`). Read it, but never hand it back as the line: `get_file_content` returns the bytes."
+        " Each hit's `text` is the line as the file has it, tabs included, but at most 400 characters, then `…` with `cut` true, and with its control and format characters escaped (`\\u{202e}`); `get_file_content` returns the bytes."
     };
 }
 

@@ -411,12 +411,20 @@ does then depends on the program the tab had before:
   ended.
 - **Nothing names it:** `^a R` never starts the tab, even if the program has
   ended, and the tab's screen says it can't be restarted. That is a tab
-  restored from a save that names no program, or one whose jar still ran as
-  `spyc -r` began and had gone before spyc could take it back.
+  restored from a save that names no program, or one whose jar, not the one its
+  session recorded, still ran as `spyc -r` began and had gone before spyc could
+  take it back. The way out is `^a x`, which closes the tab, then `^a c` with
+  the same command.
 
-A live tab can't be restarted either once `^a R` has ended its program and the
-new jar then can't start: it reads `[jar lost]` and says so. The way out of
-both is `^a x`, which closes the tab, then `^a c` with the same command.
+A live tab whose program `^a R` has ended, and whose new jar then can't start,
+says why too, and `^a R` starts it again. So does a tab whose jar ended before
+spyc asked it for its program, and one whose start spyc couldn't note in its
+state folder, as on a full disk: it isn't started until that can be written.
+
+You can quit while tabs are still coming back or starting: the quit ends
+their programs, and the next `spyc -r` starts each tab again. A tab or a task
+that is still starting can't be moved by `:pane-to-task` or `:task-to-pane`:
+spyc says so, and the move works once its program runs.
 
 A jar that started and then
 failed before spyc reached it leaves a tab that can't be restarted, which `^a x` closes. So does a tab whose jar
@@ -518,7 +526,9 @@ here does nothing.
 A tab's program never runs twice. A tab whose jar still runs is taken back for as long as that
 jar runs: a jar that's busy or stopped is waited for, and the tab's screen says so. A `!` capture
 or a background task whose jar let spyc go (spyc stopped past its jars' deadline) is taken back
-the same way, still running, and what it prints after shows where it left off. A session restored
+the same way, still running, and what it prints after shows where it left off. What you type or
+paste while a tab is taken back reaches its program once the tab is back. If spyc was let go just as
+it sent some, and can't tell whether the program read it, it doesn't send it twice, and says how much may be missing. A session restored
 in the moment after its quit, its jars still ending, starts again each tab whose program the
 quit's signal ended, once its jar has gone, an agent in its conversation. So it does each tab whose
 program was killed or terminated after spyc itself stopped, as in a crash. A program that handles
@@ -556,9 +566,11 @@ outlasts it can't be reached, and `^a R` starts nothing; the tab says `^a R` sta
 its jar can be reached. So does a second `^a R` made while the first waits on such a jar.
 
 A start names only the program it started: once its jar welcomes spyc, or spyc's own PTY has run
-it. A start that failed after that point, one left `[detached]` at the jar it asked for, and one
-spyc ended with before the jar welcomed it, leave a tab that names no program. `^a R` and
-`:hooks on!` refuse on such a tab, naming the jar it asked for; `^a x` closes it.
+it. A start that failed after that point told that program to end: `^a R` starts the tab again
+once it has ended, and while it still runs starts nothing and gives the `kill` that ends it. One
+left `[detached]` at the jar it asked for, and one spyc ended with before the jar welcomed it,
+leave a tab that names no program. `^a R` and `:hooks on!` refuse on such a tab, naming the jar
+it asked for; `^a x` closes it.
 
 A live tab whose jar answers nothing for a few seconds (stopped, or starved) reads
 `[not answering]` until the jar speaks again; nothing is ended, and once the jar answers the tab
@@ -632,8 +644,8 @@ after 20 s. Keys typed meanwhile are dropped. A session that stops answering a t
 dropped leaves the screen still, with no word of it, until it goes on. `^\` ends either wait.
 `^d`, `^\`, and the session ending still end the attach.
 
-`^\` ends `spyc attach` only when it arrives alone, as a key press does: a paste that holds
-the byte reaches the program whole. If you leave while a very large paste (tens of MB) is
+`^\` ends `spyc attach` only when it arrives alone, as a key press does, or last of what you typed
+as it connected: a paste that holds the byte reaches the program whole. If you leave while a very large paste (tens of MB) is
 still waiting to be sent, because the program isn't reading, the last line says how much was
 left. It says nothing of what was sent and not yet read. A terminal with the kitty keyboard
 protocol (Ghostty, kitty) sends spyc its own `^\`, which toggles the pane as it does anywhere.

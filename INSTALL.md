@@ -247,13 +247,18 @@ The entry spyc registers for Claude Code looks like this:
 - **No `env`** — the proxy connects to the socket named by the
   agent pane's `SPYC_MCP_SOCK`, which spyc sets when it launches the
   agent, so each agent reaches the spyc that launched it. (Codex's
-  entry adds `env_vars = ["SPYC_MCP_SOCK", "SPYC_PANE_ID"]`, since
-  codex passes an MCP server only the variables listed there.) An
-  agent spyc didn't launch gets a server with no tools.
+  entry adds
+  `env_vars = ["SPYC_MCP_SOCK", "SPYC_PANE_ID", "SPYC_JAR_SOCKET"]`,
+  since codex passes an MCP server only the variables listed there.
+  Once you have said yes to codex, spyc adds a name that is missing at
+  each start, whether an older version left it out or you deleted it; a
+  codex running by then reads it once restarted.) An agent spyc didn't
+  launch gets a server with no tools.
 
-spyc edits these files in place: your own settings and their order are kept,
-a symlinked file stays a link, and a file that won't parse is left alone with
-the reason shown.
+spyc edits these files in place: your own settings and their order are kept
+(but in codex's `config.toml`, one table's dotted keys with others between them
+are put together), a symlinked file stays a link, and a file that won't parse is
+left alone with the reason shown.
 
 **Upgrading from a version before 2.2.** Older versions wrote the wiring into
 each project an agent ran in, and 2.2 took it back out on first launch. If you

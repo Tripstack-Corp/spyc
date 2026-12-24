@@ -6,7 +6,9 @@
 //! already taken (G8i), and a spyc giving its session up (#1943):
 //! `release.answer`, its socket thread holding the loop's answer to
 //! `spyc/release` before it writes it, `release.written`, once that write
-//! has returned, and `release.let-go`, every jar let go and the context
+//! has returned, `release.severed`, every jar let go and the context files
+//! still there (a `^d` and an `:upgrade` pass it too, #2164), and
+//! `release.let-go`, every jar let go and the context
 //! files removed, before spyc quits (#2155); `move.resaved`, `:detach
 //! project` with every moved jar let go and this session saved without the
 //! project (#1965), and `move-tab.resaved`, `:detach tab`'s (#2037); a
@@ -29,6 +31,8 @@
 //! jar owned and its program running, its pane not yet landed on the loop;
 //! `jar-marked`, a start marked and its jar not yet started, and
 //! `jar-spawned`, its jar started and not yet answered (#2541);
+//! `jar-told-marked`, a start that failed with its mark saying that its jar was
+//! told to end and the kill not yet queued (#2050);
 //! and `restore.asking`, the `-r` picker with its sessions read, before it
 //! asks their jars, `restore.read`, a restore with its session read, before
 //! it acts on it, and `restore.saved`, one that left some of its session
@@ -42,9 +46,10 @@
 //! `archive.restored`, the changes held aside put back in that mount and not
 //! yet in the list beside it;
 //! `shutdown.asked`, `spyc shutdown` with its session's spyc having said it
-//! will end, before it looks whether it has (#2491), and `attach.ended`,
-//! `spyc attach` with its attach over, before it looks whether the session
-//! ended;
+//! will end, before it looks whether it has (#2491), and `attach.connects`,
+//! `spyc attach` about to connect to a session with no terminal attached
+//! (#2617), and `attach.ended`, with its attach over, before it looks whether
+//! the session ended;
 //! `restart.before-kill`, a `^a R` with every check that can refuse it
 //! passed and its kill not yet sent, and `app.gone`, the loop ended and the
 //! `App` dropped, the process still to exit, a panic's unwinding included
@@ -55,7 +60,10 @@
 //! before the tabs are ended or left (#2268);
 //! `reader.stops`, the loop ended and the input reader not yet told to stop
 //! (#2530); `input.looks`, the input reader about to look for a key, once the
-//! test has made the point's FIFO (#2574);
+//! test has made the point's FIFO (#2574), `input.parks`, that reader asked to
+//! leave the terminal be and not yet waited for, and `foreground.parks`, a
+//! foreground child about to take the terminal, the reader not yet asked, once
+//! it has made theirs (#2617);
 //! `autosave.writing`, the first autosave's worker about to write once the
 //! test has made the point's FIFO ([`at_once_made`]), and `session.writing`,
 //! any other save of a session about to write, on the thread that syncs it,

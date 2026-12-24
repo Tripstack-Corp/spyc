@@ -123,7 +123,7 @@ impl<'ast> Visit<'ast> for Writes {
     }
 
     fn visit_expr_method_call(&mut self, m: &'ast syn::ExprMethodCall) {
-        if m.method == "nothing_ran" {
+        if m.method == "nothing_ran" || m.method == "never_asked" {
             let func = self.func.last().cloned().unwrap_or_default();
             self.ran_nothing
                 .push((self.file.clone(), func, self.in_err_arm > 0));
@@ -256,10 +256,12 @@ fn only_a_welcome_or_a_spawns_pid_names_a_tabs_program() {
         named_by, constructed,
         "what makes a tab's facts name a program: a welcome's stand-ins, or a spawn's pid"
     );
-    // Beside a survivor the look has just found (#1910), or in place of a
-    // start that never looked (#2494), and nowhere else; `PtyHost`'s own hand
-    // it to its facts.
+    // Beside a survivor the look has just found (#1910), in place of a start
+    // that never looked (#2494), or where a restored tab's own jar can't be
+    // reached (#2553) or has no token here, and nowhere else; `PtyHost`'s own
+    // hand it to its facts.
     let looks: BTreeSet<(String, String)> = [
+        ("app/pane_starts/held.rs", "left_detached"),
         ("app/pane_starts/unseen.rs", "failed_start"),
         ("app/pane_starts/unseen.rs", "looking_on"),
         ("app/pane_starts/unseen.rs", "restored_beside_survivors"),
@@ -272,17 +274,22 @@ fn only_a_welcome_or_a_spawns_pid_names_a_tabs_program() {
     .collect();
     assert_eq!(
         looked_for, looks,
-        "what has a tab look on for a program: a refusal that found it running, or a start that \
-         failed before it looked"
+        "what has a tab look on for a program: a refusal that found it running, a start that \
+         failed before it looked, or its own jar out of reach"
     );
-    // "Nothing ran" (the owner's (B)): written once, at the spawn's own error.
+    // "Nothing ran" (the owner's (B)): at the spawn's own error, and where the
+    // jar ended with no owner having asked it (#2532).
+    ran_nothing.sort();
+    let says: Vec<(String, String, bool)> = [
+        ("pane/earlier.rs", "never_asked", false),
+        ("pane/earlier.rs", "start_program", true),
+        ("pane/jar/start_mark.rs", "jar_ended", false),
+    ]
+    .into_iter()
+    .map(|(f, n, err)| (f.to_string(), n.to_string(), err))
+    .collect();
     assert_eq!(
-        ran_nothing,
-        vec![(
-            "pane/earlier.rs".to_string(),
-            "start_program".to_string(),
-            true
-        )],
-        "what says a start ran nothing: only start_program's spawn, at its Err arm"
+        ran_nothing, says,
+        "what says a start ran nothing: its spawn's Err arm, or its jar's end unasked"
     );
 }

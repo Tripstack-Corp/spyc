@@ -45,7 +45,7 @@ mod checks {
     ];
 
     /// The rest, by file and name, with what running out costs.
-    const SHORTER: [(&str, &str, &str); 48] = [
+    const SHORTER: [(&str, &str, &str); 51] = [
         (
             "src/pane/jar/attach.rs",
             "TERM_GRACE",
@@ -67,7 +67,12 @@ mod checks {
             "a take-back's ask who owns its jar: running out is no answer, and the jar is asked again",
         ),
         (
-            "src/pane/jar/link.rs",
+            "src/pane/jar/link/silence.rs",
+            "ASK_AFTER",
+            "how long a jar is silent before its reader pings it, not a wait",
+        ),
+        (
+            "src/pane/jar/link/silence.rs",
             "ANSWER_DUE",
             "how long a jar is silent after a ping before its tab says so: it decides that label, which says only that, never the connection, and the jar's next frame clears it",
         ),
@@ -90,6 +95,11 @@ mod checks {
             "src/pane/jar/link/input.rs",
             "INBOX_POLL",
             "how often input the jar refused, its inbox full, looks for room there again, not a wait: the jar's answer decides, and the wait ends when the connection does",
+        ),
+        (
+            "src/pane/jar/link/input.rs",
+            "WRITE_OVER",
+            "how long a tab's own writer has to fail its last write once the connection has ended, not a wait on the jar: running out holds the input back, and the tab says so",
         ),
         (
             "src/pane/jar/quit_ended.rs",
@@ -190,7 +200,12 @@ mod checks {
         (
             "src/pane/jar/shutdown.rs",
             "COLLECT_WAIT",
-            "how long `spyc shutdown` gives an ended session's jar to hand its exit over and end: running out says the jar still holds the name, as its lock does",
+            "how long `spyc shutdown` gives an ended session's jar to hand its exit over and end: running out says the jar still holds the name, as its lock does; and a tab's jar to say whether its program runs: running out says that it may",
+        ),
+        (
+            "src/pane/jar/shutdown.rs",
+            "ENDED_LOOK",
+            "whether a jar holds only its spyc's exit, looked at before a restore takes its name, and whether the terminal attached to it takes that exit: running out leaves the jar its name, and the restore takes another",
         ),
         (
             "src/pane/jar/snapshots.rs",

@@ -349,7 +349,7 @@ pub(super) fn read_inventory_from_context(ctx_path: &Path) -> Vec<PathBuf> {
 }
 
 /// Render a slice of grep matches as a JSON array of objects with
-/// `{path, line, col, text, cut}` shape: `text` is the line's preview and
+/// `{path, line, col, text, cut}` shape: `text` is the line and
 /// `cut` says it was cut at 400 characters. Used by all three content-search
 /// tools so the response shape is uniform.
 pub(super) fn grep_matches_to_json(hits: &[crate::fs::grep::GrepMatch]) -> Value {
@@ -750,6 +750,15 @@ fn diff_model_to_unified(model: &DiffModel) -> String {
                     if n.is_empty() { "0000000" } else { n },
                 );
             }
+            DiffKind::SubmoduleConflict { ours, theirs } => {
+                let _ = writeln!(
+                    out,
+                    "Submodule {} in conflict: ours {}, theirs {}",
+                    new.unwrap_or(""),
+                    if ours.is_empty() { "0000000" } else { ours },
+                    if theirs.is_empty() { "0000000" } else { theirs },
+                );
+            }
             DiffKind::Error(msg) => {
                 let _ = writeln!(out, "diff error: {}", super::answer::cleaned_text(msg));
             }
@@ -817,7 +826,7 @@ mod tests {
     use super::*;
     use crate::git::test_support::run_git;
 
-    /// #1977, ruling 5: the `Binary files`, `Submodule` and `diff error:`
+    /// #1977, ruling 5: the `Binary files`, both `Submodule` and `diff error:`
     /// lines name their file cleaned, as every line spyc writes around a
     /// patch does. The model is built here, one file for each line.
     #[test]
@@ -837,6 +846,10 @@ mod tests {
                     old: "1111111".into(),
                     new: "2222222".into(),
                 }),
+                file(DiffKind::SubmoduleConflict {
+                    ours: "3333333".into(),
+                    theirs: String::new(),
+                }),
                 file(DiffKind::Error(format!("no blob for {hostile}"))),
             ],
             truncated: false,
@@ -846,6 +859,7 @@ mod tests {
         for line in [
             format!("Binary files a/{name} and b/{name} differ"),
             format!("Submodule {name} 1111111..2222222"),
+            format!("Submodule {name} in conflict: ours 3333333, theirs 0000000"),
             format!("diff error: no blob for {name}"),
         ] {
             assert!(patch.lines().any(|l| l == line), "no {line:?} in {patch:?}");

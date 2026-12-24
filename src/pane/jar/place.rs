@@ -714,9 +714,13 @@ fn sweep_dir(
         // SPYC-TRAP(jar-sweep-keeps-the-fact): a gone jar a saved session
         // names, or may name, keeps its socket and free lock file, from which
         // that session's take-back reads that its jar ended, whichever spyc
-        // swept.
+        // swept. So does one whose start's mark names a program that runs yet:
+        // no save may say so, and the next sweep takes it.
         .filter(|p| {
-            socket_state(p) == SocketState::Stale && !saved(p) && std::fs::remove_file(p).is_ok()
+            socket_state(p) == SocketState::Stale
+                && !saved(p)
+                && !super::start_mark::names_what_runs(place, p)
+                && std::fs::remove_file(p).is_ok()
         })
         .inspect(|p| {
             // A token another machine's spyc keeps under this name is its own,

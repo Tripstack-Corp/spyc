@@ -6,7 +6,7 @@
 use super::files_gone::files_gone;
 use super::saved::{restored, saved_now};
 use super::survivors::{
-    gives_its_kill, outlived_its_spyc_and_jar, restart_shows, saved_and_crashed,
+    gives_its_kill, outlived_its_spyc_and_jar, restart_shows, saved_and_crashed, starts_one_copy,
 };
 use super::*;
 use crate::state::sessions::SavedProgramState;
@@ -105,7 +105,8 @@ fn a_restart_refused_for_another_spycs_jar_never_offers_to_kill_its_program() {
 
 /// A tab saved as told to end, left `[detached]` as its jar can't be
 /// reached: when that jar ends and the tab is looked at again, it keeps
-/// that the kill went, in its save and in what `^a R` says.
+/// that the kill went, in its save, and `^a R` finds the program its save
+/// named gone and starts it once (#2553).
 #[test]
 fn a_told_tab_looked_at_again_as_its_jar_ends_keeps_that_its_kill_went() {
     let dir = short_dir();
@@ -127,9 +128,9 @@ fn a_told_tab_looked_at_again_as_its_jar_ends_keeps_that_its_kill_went() {
             saved_now(&mut app).program_state,
             SavedProgramState::ToldToEnd
         );
-        let shown = restart_shows(&mut app, dir.path(), 1);
-        assert!(bare(&shown).contains("toldtoend"), "{shown}");
-        assert!(!says_it_may_still_run(&shown), "{shown}");
+        let first = starts(dir.path())[0];
+        eventually("the program to have gone", || !runs(first));
+        starts_one_copy(&mut app, dir.path(), first);
     });
 }
 
@@ -175,8 +176,8 @@ fn a_kept_program_is_a_change_the_autosave_notices() {
     });
 }
 
-/// A tab restored from a save taken mid-start, beside the program that save
-/// names, refuses for good, so its screen never says that `^a R` starts it.
+/// A tab restored from a save taken mid-start, which names no program,
+/// refuses for good, so its screen never says that `^a R` starts it.
 #[test]
 fn a_tab_restored_from_a_mid_start_save_never_promises_a_restart() {
     let dir = short_dir();
@@ -186,6 +187,7 @@ fn a_tab_restored_from_a_mid_start_save_never_promises_a_restart() {
         let (first, mut saved) = outlived_its_spyc_and_jar(&mut app, dir.path(), &program);
         let _ends = Ends(vec![first]);
         saved.program_state = SavedProgramState::Starting;
+        saved.jar_program = None;
         let shown = restored(&mut app, dir.path(), &saved, 1);
         assert!(
             bare(&shown).contains("can'tberestarted") && !bare(&shown).contains("^aRstarts"),

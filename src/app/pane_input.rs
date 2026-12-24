@@ -174,7 +174,7 @@ impl App {
 
     fn track_accepted_pane_input(&mut self, input: &PaneInput) {
         match input {
-            PaneInput::Paste { text, .. } => {
+            PaneInput::Paste { text } => {
                 self.state
                     .active_project_mut()
                     .pane

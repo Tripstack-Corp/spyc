@@ -425,9 +425,7 @@ impl App {
                 });
             }
 
-            Action::Redraw => {
-                self.view.needs_full_repaint = true;
-            }
+            Action::Redraw => self.redraw(),
             Action::Quit | Action::Detach => self.leave(matches!(action, Action::Detach)),
             Action::Project(crate::keymap::ProjectAction::Close) => self.close_project(),
             Action::Project(crate::keymap::ProjectAction::List) => self.open_project_switcher(),

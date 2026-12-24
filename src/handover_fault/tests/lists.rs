@@ -95,6 +95,12 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
          returns, not a `PtyHost`",
     ),
     (
+        "src/app/watch.rs",
+        "spawn_watch_worker",
+        "upgrade",
+        "`recount` is the watcher's `Weak<Sender>` to its worker: `Weak::upgrade`, not `:upgrade`",
+    ),
+    (
         "src/archive/read/print.rs",
         "digest_more",
         "update",
@@ -160,6 +166,12 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
         "has_found_ended",
         "upgrade",
         "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
+    ),
+    (
+        "src/pane/pty_host/reader.rs",
+        "ring",
+        "upgrade",
+        "the bell holds its channel's sender as a `Weak`: `Weak::upgrade`, not `:upgrade`",
     ),
     (
         "src/pane/jar/store.rs",
@@ -1236,7 +1248,7 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/mcp/server.rs",
-        "discover_live_socket",
+        "discover_among",
         "the MCP socket and its root marker, which every spyc makes for itself",
     ),
     (
@@ -1344,6 +1356,12 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "marks a jar's start, or its take-back, beside its token: no session, token or socket, \
          and a mark names its spyc only while that spyc runs; what else it says is of a start a \
          save has yet to list",
+    ),
+    (
+        "src/pane/jar/start_mark.rs",
+        "say_told",
+        "a jar's start mark says its start failed, on that start's worker: no session, token or \
+         socket, and nothing a handover keeps",
     ),
     (
         "src/pane/jar/start_mark.rs",

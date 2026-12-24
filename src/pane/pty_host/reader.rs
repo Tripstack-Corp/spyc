@@ -4,9 +4,28 @@
 
 use std::io::Read;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, Weak, mpsc};
 
 use super::{PtyEvent, Wake};
+
+/// Ends the wait of the reader's consumer, for one that waits with no timeout
+/// to look at what else it was told. The reader alone holds the channel open:
+/// once it has gone the channel ends, bells or not.
+#[derive(Clone, Default)]
+pub struct Bell(Weak<mpsc::SyncSender<PtyEvent>>);
+
+impl Bell {
+    pub(super) fn of(tx: &Arc<mpsc::SyncSender<PtyEvent>>) -> Self {
+        Self(Arc::downgrade(tx))
+    }
+
+    /// Ring it. A full channel needs no bell: its consumer isn't waiting.
+    pub fn ring(&self) {
+        if let Some(tx) = self.0.upgrade() {
+            let _ = tx.try_send(PtyEvent::Bytes(Vec::new()));
+        }
+    }
+}
 
 /// Reader thread: pump bytes from the pty master into the channel
 /// until EOF or the channel is dropped. A channel dropped while `untaken`

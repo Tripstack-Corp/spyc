@@ -133,7 +133,7 @@ const SHOWN_RAW: &[(&str, &str, &str)] = &[
     ),
     (
         "src/app/menus.rs",
-        "{title} · ? all keys",
+        "{title}{}",
         "a menu's title, which each caller has cleaned: a tab's label by `TabLabel::shown()` (`tab_target`), a file's name by `clean::shown_path_joined` and a project's by `clean::shown_name_joined`",
     ),
     (

@@ -87,7 +87,9 @@ frame (#2254): never call it. It replaced
 `ratatui-image`'s `Picker::from_query_stdio`, which reads on a thread of its
 own and gives up on a timer, leaving that thread blocked on stdin. In the jar
 spike's stage 2b, a spyc started with no terminal attached lost the first keys
-of the terminal that attached later to that thread. A probe that reads past
+of the terminal that attached later to that thread. What was typed before the
+last reply comes back from the probe (`terminal::typed_early`), and an attach
+passes it to the loop (#2617); at a start it is dropped, typed blind. A probe that reads past
 its last reply, or on a thread that outlives it, takes keys from spyc's input
 reader without any error.
 
@@ -324,8 +326,11 @@ sends its group one on `^Z` (#2174), and a deliberate one from outside would
 leave spyc waiting all the same. The kernel tells spyc only of its own child's
 stops, and a member of the child's group may stop itself after the `SIGCONT`
 (GNU `less` behind `git` or a pipeline puts its screen away first, #2173). So
-once the child has stopped, and never before, spyc also looks at the group: every
-50 ms for 5 s, then every 5 s, until the child ends. A pane's `^z` is
+once the child has stopped, and never before, spyc also looks at the group,
+every 50 ms for 5 s. When the last look finds nothing stopped, spyc waits on the
+child alone again and wakes for nothing until it stops or ends (#2609); while
+the group still holds a stopped program, spyc looks at it every 5 s. A `^Z`
+reaches the whole group, so the child's own stop starts the looks again. A pane's `^z` is
 different: there the stopped program keeps its tab (💤) and `^z` continues
 it, and `$`'s subshell puts its own jobs aside itself.
 

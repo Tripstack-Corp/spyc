@@ -11,6 +11,7 @@
 
 use super::closes::{NOT_SEEN_TO_END, Stopped, Waiting, asks_to_close};
 use super::quit_tasks::{Prints, background, no_task_saved, run_capture, script};
+use super::restarted::restored;
 use super::*;
 
 /// `:q` in `w`'s session, answered.
@@ -47,6 +48,28 @@ fn a_quit_ends_the_tabs_a_silent_spyc_jar_keeps_waiting() {
     assert!(!w.noted().contains(NOT_SEEN_TO_END), "{}", w.noted());
     assert_eq!(world.starts().len(), TABS, "a program started again");
     no_check_fired(&world, "a quit past a silent spyc-jar");
+}
+
+/// #2594: a quit while the tabs wait saves the programs it ends by name, so the
+/// next `spyc -r` finds each ended and starts it again, once.
+#[test]
+fn a_quit_before_the_tabs_are_back_leaves_them_to_start_again() {
+    let _turn = Turn::take();
+    let world = World::new();
+    let w = Waiting::on_a_slow_spyc_jar(&world);
+    quits(&w);
+    gone_with(&w, &[0, 1]);
+    assert_eq!(world.starts().len(), TABS, "a program started again");
+    std::fs::write(&w.go, "").unwrap();
+    let r = restored(&world);
+    let refused = || squeezed(&r.text()).contains("can'tberestarted");
+    eventually(
+        "spyc -r starts each tab's program again, or refuses to",
+        || world.starts().len() == 2 * TABS || refused(),
+        || format!("starts {:?}\n{}", world.starts(), r.tail()),
+    );
+    assert!(!refused(), "a tab was refused: {}", r.tail());
+    no_check_fired(&world, "a spyc -r after a quit past a silent spyc-jar");
 }
 
 /// The `spyc-jar` answers as spyc quits: a take-back that wins has its
@@ -261,6 +284,64 @@ fn a_waiting_task_a_person_ends_ends_its_program() {
     );
     assert!(alive(w.own) && w.runs(0) && w.runs(1), "{}", w.noted());
     no_check_fired(&world, "a task ended past a silent spyc-jar");
+}
+
+/// #2595: `:task-to-pane` on a task that waits leaves it as it is, saying so:
+/// its program runs on, and is taken back.
+#[test]
+fn a_waiting_task_isnt_made_a_tab() {
+    let _turn = Turn::take();
+    let world = World::new();
+    let (w, program, jar) = waiting_with_a_task(&world);
+    asks(&w, "task-to-pane 1");
+    goes_on_waiting(&world, &w, (&jar, program));
+}
+
+/// #2595: nor is a tab that waits made a task by `:pane-to-task`.
+#[test]
+fn a_waiting_tab_isnt_made_a_task() {
+    let _turn = Turn::take();
+    let world = World::new();
+    let w = Waiting::on_a_slow_spyc_jar(&world);
+    let jar = w.tabs[0].clone();
+    w.terminal.type_keys(b"\x011");
+    asks(&w, "pane-to-task");
+    let program = w.before.jars[&jar];
+    goes_on_waiting(&world, &w, (&jar, program));
+}
+
+/// Type `:command` off the pane. spyc drops a `k` typed within 60 ms of the
+/// `^a k` that leaves the pane, so its own comes later.
+fn asks(w: &Waiting, command: &str) {
+    let (head, tail) = command.split_once('k').expect("a command with a k");
+    let from = w.terminal.text().len();
+    w.terminal.type_keys(format!("\x01k:{head}").as_bytes());
+    eventually(
+        // Each letter is drawn with the cursor, a `_`, after it.
+        "spyc shows the command typed",
+        || {
+            squeezed(&w.terminal.text()[from..])
+                .replace('_', "")
+                .contains(head)
+        },
+        || w.terminal.text()[from..].to_string(),
+    );
+    std::thread::sleep(Duration::from_millis(100));
+    w.terminal.type_keys(format!("k{tail}\r").as_bytes());
+}
+
+/// spyc says that what was to move is still starting, and once the
+/// `spyc-jar` answers has it back, its program the one that ran.
+fn goes_on_waiting(world: &World, w: &Waiting, (jar, program): (&Path, i32)) {
+    eventually(
+        "spyc says that it is still starting",
+        || squeezed(&w.terminal.text()).contains("stillstarting"),
+        || w.noted(),
+    );
+    std::fs::write(&w.go, "").unwrap();
+    wait_owned(world, &[jar.to_path_buf()], w.own);
+    assert_eq!(program_held(jar, program), Ok(()));
+    no_check_fired(world, "a move of what waits");
 }
 
 /// `:upgrade` in place keeps the task, as it does an open tab: the next

@@ -20,6 +20,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
+use spyc_jar::client::{Timeout, set_timeout_unless_closed};
 
 use super::deadline::{Budgets, budgets_in};
 use super::framing::{read_lsp_message, send_message};
@@ -117,8 +118,8 @@ impl Upstream {
         let reader = stream.try_clone()?;
         // Bound socket IO so a wedged server can't hang the agent; each
         // request's read is bounded again by what the server may take over it.
-        reader.set_read_timeout(Some(io_timeout))?;
-        stream.set_write_timeout(Some(io_timeout))?;
+        set_timeout_unless_closed(&reader, Timeout::Read, io_timeout)?;
+        set_timeout_unless_closed(&stream, Timeout::Write, io_timeout)?;
         Ok(Self {
             reader: Some(BufReader::new(reader)),
             writer: stream,
@@ -473,7 +474,7 @@ impl<'a> PaneJar<'a> {
 /// the connection, the agent's. What the spyc sends unasked goes on
 /// `unasked`. `None` when the spyc goes, is silent, or answers the
 /// `initialize` "not run" (`mcp::moved`).
-fn bind(
+pub(super) fn bind(
     mut up: Upstream,
     binding: &Binding,
     opening: Option<&str>,

@@ -468,7 +468,7 @@ fn codex_config_keeps_every_line_the_user_wrote() {
     );
     assert_eq!(
         v["mcp_servers"]["spyc"]["env_vars"],
-        toml::Value::try_from(["SPYC_MCP_SOCK", "SPYC_PANE_ID"]).unwrap()
+        toml::Value::try_from(["SPYC_MCP_SOCK", "SPYC_PANE_ID", "SPYC_JAR_SOCKET"]).unwrap()
     );
 
     assert_eq!(remove(AgentKind::Codex, &s.env).unwrap().mcp, Part::Absent);
@@ -507,7 +507,71 @@ env_vars = ["FOO"]
     assert_eq!(v["mcp_servers"]["spyc"]["command"].as_str(), Some("spyc"));
     assert_eq!(
         v["mcp_servers"]["spyc"]["env_vars"],
-        toml::Value::try_from(["FOO", "SPYC_MCP_SOCK", "SPYC_PANE_ID"]).unwrap()
+        toml::Value::try_from(["FOO", "SPYC_MCP_SOCK", "SPYC_PANE_ID", "SPYC_JAR_SOCKET"]).unwrap()
+    );
+}
+
+/// #2611: the entry a 3.0.0 spyc wrote, and the user's own settings in it,
+/// gain the jar's name and nothing else, once.
+#[test]
+fn an_older_spycs_codex_entry_gains_the_jars_name_alone() {
+    let s = Sandbox::new();
+    let config = s.home(".codex/config.toml");
+    let older = [
+        r#"env_vars = ["SPYC_MCP_SOCK", "SPYC_PANE_ID"]"#,
+        r#"env_vars = ["SPYC_MCP_SOCK", "SPYC_PANE_ID"] # mine
+enabled = false
+tool_timeout_sec = 90"#,
+        r#"env_vars = [
+    "SPYC_MCP_SOCK", # which spyc
+    "SPYC_PANE_ID"
+]"#,
+    ];
+    for vars in older {
+        let entry = format!("[mcp_servers.spyc]\ncommand = \"spyc\"\nargs = [\"--mcp\"]\n{vars}\n");
+        let before = format!("{CODEX_CONFIG}\n{entry}\n[tui]\ntheme = \"dark\"\n");
+        s.put(&config, &before);
+        assert_eq!(
+            status(AgentKind::Codex, &s.env).unwrap().mcp,
+            Part::Outdated
+        );
+        assert_eq!(
+            install(AgentKind::Codex, &s.env).unwrap().mcp,
+            Part::Current
+        );
+        let after = std::fs::read_to_string(&config).unwrap();
+        assert_eq!(after.replacen(r#", "SPYC_JAR_SOCKET""#, "", 1), before);
+        assert_ne!(after, before);
+        install(AgentKind::Codex, &s.env).unwrap();
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), after);
+    }
+}
+
+/// A jar's socket set by hand in the entry's `env` is one tab's, and codex
+/// would give it to every session's proxy in place of its own.
+#[test]
+fn a_jar_pinned_in_the_codex_entrys_env_is_taken_out() {
+    let s = Sandbox::new();
+    let config = s.home(".codex/config.toml");
+    s.put(
+        &config,
+        r#"[mcp_servers.spyc]
+command = "spyc"
+args = ["--mcp"]
+env_vars = ["SPYC_MCP_SOCK", "SPYC_PANE_ID", "SPYC_JAR_SOCKET"]
+
+[mcp_servers.spyc.env]
+SPYC_JAR_SOCKET = "/run/one-tab.sock"
+MINE = "kept"
+"#,
+    );
+    install(AgentKind::Codex, &s.env).unwrap();
+    let text = std::fs::read_to_string(&config).unwrap();
+    let v: toml::Value = toml::from_str(&text).unwrap();
+    assert_eq!(
+        v["mcp_servers"]["spyc"]["env"],
+        toml::from_str::<toml::Value>(r#"MINE = "kept""#).unwrap(),
+        "{text}"
     );
 }
 

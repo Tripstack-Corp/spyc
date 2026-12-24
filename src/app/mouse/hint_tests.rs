@@ -6,9 +6,11 @@
 //! a drawn frame or a new `App` over the same state root.
 
 use super::make_menu_tests::terminal_and_foreground;
-use super::menu_tests::{app_over_entries, cursor_on, flash};
-use super::tests::{FRAME, click, drawn, drawn_row, press};
+use super::menu_tests::{app_over_entries, cursor_on, flash, menu_lines};
+use super::status_menu_tests::{esc, read_git, repo_app};
+use super::tests::{FRAME, centre, click, drawn, drawn_row, open_the_leader_by_right_click, press};
 use crate::app::{App, Effect};
+use crate::keymap::Action;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -482,5 +484,80 @@ fn off_hides_the_status_bars_menu_key() {
         with_config(&mut app, tmp, "[ui]\nmenu_hints = \"off\"\n");
 
         assert!(!status_row(&mut app).contains(". menu"));
+    });
+}
+
+// ── a key the user has bound ──
+
+/// Open the menu of a changed file whose keys `keymap` rebinds, and return
+/// its rows as drawn.
+fn changed_files_menu(app: &mut App, base: &Path, keymap: &str) -> Vec<String> {
+    with_config(app, base, &format!("keymap = [{keymap}]"));
+    cursor_on(app, "seed.txt");
+    press(app, '.');
+    menu_lines(app, "seed.txt")
+}
+
+/// The row of `rows` that reads `label`, without its padding.
+fn row_of(rows: &[String], label: &str) -> String {
+    let row = rows.iter().find(|row| row.contains(label));
+    row.unwrap_or_else(|| panic!("{label}: {rows:#?}"))
+        .trim()
+        .to_string()
+}
+
+/// A menu row names the key that does the same now (#909): the user's own
+/// where one is bound, and none where a binding took the default's first key.
+/// A click names what the row shows.
+#[test]
+fn a_menu_row_names_the_key_as_the_user_bound_it() {
+    with_mouse(|tmp| {
+        let base = std::fs::canonicalize(tmp).unwrap().join("repo");
+        let mut app = repo_app(&base);
+        app.view.term_size = (FRAME.width, FRAME.height);
+        std::fs::write(base.join("seed.txt"), "changed\n").unwrap();
+        read_git(&mut app, &base);
+        app.state.refresh_listing();
+        // Each as its first line reads.
+        let blame = Action::GitBlame.describe();
+        let (diff, edit) = ("git diff HEAD (staged", "enter dir / editor on file");
+        assert!(Action::GitDiff.describe().starts_with(diff));
+        assert!(Action::EnterOrEdit.describe().starts_with(edit));
+
+        let rows = changed_files_menu(&mut app, tmp, "");
+        assert_eq!(row_of(&rows, blame), format!("gb  {blame}"));
+        esc(&mut app);
+
+        let rows = changed_files_menu(&mut app, tmp, "\"unmap g\"");
+        assert!(row_of(&rows, diff).starts_with(diff), "no key: {rows:#?}");
+        assert_eq!(row_of(&rows, blame), blame, "no key left");
+        let row = drawn_row(&mut app, "seed.txt", diff);
+        click(&mut app, row);
+        assert!(app.view.chord_hint.is_none(), "the row still fires");
+        let said = flash(&app).unwrap_or_default();
+        assert!(!said.contains("gd"), "and names no key: {said:?}");
+        esc(&mut app);
+
+        let rows = changed_files_menu(&mut app, tmp, "\"map e git_blame\"");
+        assert_eq!(row_of(&rows, blame), format!("e  {blame}"));
+        assert!(row_of(&rows, edit).starts_with(edit), "`e`: {rows:#?}");
+        let row = drawn_row(&mut app, "seed.txt", blame);
+        click(&mut app, row);
+        assert_eq!(flash(&app), Some(format!("e  {blame}")));
+    });
+}
+
+/// A right-click on the list opens the leader's menu where `Space` is bound
+/// to something else too; a row then names the leader's other key.
+#[test]
+fn a_leader_row_names_a_key_that_reaches_the_leader() {
+    with_mouse(|tmp| {
+        let mut app = app_over_entries(tmp);
+        with_config(&mut app, tmp, "keymap = [\"map <Space> down\"]");
+        open_the_leader_by_right_click(&mut app, centre(FRAME));
+        let row = drawn_row(&mut app, "leader", "make target");
+        click(&mut app, row);
+        let said = flash(&app).unwrap_or_default();
+        assert!(said.starts_with("^a Space m "), "{said:?}");
     });
 }

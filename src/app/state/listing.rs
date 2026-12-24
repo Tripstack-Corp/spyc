@@ -488,6 +488,7 @@ impl AppState {
         let canonical =
             std::fs::canonicalize(&at).with_context(|| format!("resolving {}", path.display()))?;
         let new_listing = Listing::read(&canonical)?;
+        let missed = self.misses_beneath(side);
         let focused = self.focused_side() == side;
         let users = focused && !self.in_background;
         if focused && self.col(side).listing.dir != canonical {
@@ -510,8 +511,13 @@ impl AppState {
         self.update_repo_root(side, &canonical);
         // Refill the raw-status cache (if needed) before computing
         // branch/dirty — `compute_git_info_fast` reads `dirty` off
-        // the cached raw output, so it must be current.
-        let files = self.git_file_statuses_cached(side, &canonical, false);
+        // the cached raw output, so it must be current. It isn't where the
+        // folder left was heard at its top alone.
+        let cache = &mut self.col_mut(side).git_cache;
+        cache.walked_here = false;
+        cache.pending_worktree_rewalk |= missed;
+        let force = self.take_rewalk(side);
+        let files = self.git_file_statuses_cached(side, &canonical, force);
         let info = self.compute_git_info_fast(side);
         self.col_mut(side).git.set(info, files);
         // Cache key from the cached repo root — no subprocess. The

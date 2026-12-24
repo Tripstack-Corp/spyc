@@ -122,7 +122,7 @@ fn offering(world: &World) -> usize {
 }
 
 /// What `spyc --jars` prints in `world`.
-fn jars_listed(world: &World) -> String {
+pub fn jars_listed(world: &World) -> String {
     let home = world.root.join("hd");
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_spyc"))
         .arg("--jars")

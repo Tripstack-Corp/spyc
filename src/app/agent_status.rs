@@ -160,6 +160,8 @@ struct ActivityScan<'a> {
     start_visual: bool,
     earliest_flip: Option<Instant>,
     any_working: bool,
+    /// An agent in the project in view stopped working.
+    stopped: bool,
     status_transitions: Vec<(String, AgentActivity)>,
     live_ids: HashSet<String>,
     bell_note: Option<BellNote>,
@@ -322,6 +324,7 @@ impl ActivityScan<'_> {
                 }
                 self.start_visual |= plan.visual;
             }
+            self.stopped |= project.in_view && entry.info.notified == AgentActivity::Working;
             entry.info.notified = new;
         }
         // Render field (the dot): the MCP handler may have already advanced it
@@ -713,6 +716,7 @@ impl App {
             start_visual: false,
             earliest_flip: None,
             any_working: false,
+            stopped: false,
             status_transitions: Vec::new(),
             live_ids: HashSet::new(),
             bell_note: None,
@@ -734,6 +738,7 @@ impl App {
             start_visual,
             earliest_flip,
             any_working,
+            stopped,
             status_transitions,
             live_ids,
             bell_note,
@@ -743,6 +748,9 @@ impl App {
         for (kind, text, origin) in notes {
             self.state.events.note(kind, &text, &origin);
         }
+
+        // What it changed far down a large tree went unheard (`app::watch`).
+        changed |= stopped && self.state.walk_unheard();
 
         // Fire `agent_status` for tabs whose SEMANTIC status transitioned (the
         // per-tab baseline in `fire_agent_status_event` dedups a repeat, so an

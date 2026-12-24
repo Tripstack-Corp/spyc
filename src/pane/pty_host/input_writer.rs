@@ -531,6 +531,30 @@ mod tests {
         );
     }
 
+    /// Only what was typed goes again to a jar taken back: an answer to the
+    /// program's query, refused by the same ended connection, is the ended
+    /// connection's.
+    #[test]
+    fn an_answer_that_never_went_is_no_input_to_send_again() {
+        struct Gone;
+        impl Write for Gone {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(never_went("its jar's connection ended"))
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut input = InputWriter::with_replies(Box::new(Gone), Some(Box::new(Gone))).unwrap();
+        input.enqueue(b"a").unwrap();
+        input.reply_writer().send(b"\x1b[?62c".to_vec()).unwrap();
+        input.enqueue(b"b").unwrap();
+        assert_eq!(
+            String::from_utf8(input.take_unsent().concat()).unwrap(),
+            "ab"
+        );
+    }
+
     /// #2349: which keys keep a write of their own, and which go together.
     #[test]
     fn only_keys_read_differently_beside_others_stand_alone() {

@@ -116,6 +116,13 @@ impl FakeJar {
         self.reading.clone()
     }
 
+    /// Stop reading once `n` more `Input` frames with bytes are taken or
+    /// refused, the last one's answer sent: what the owner sends next stays in
+    /// its socket, and past what that holds, in its outbox.
+    pub fn hold_after_answering(&self, n: usize) {
+        self.reading.lock().left = n;
+    }
+
     /// Send a refusal with `reason` behind the `skip + 1`th `Input` frame
     /// with bytes, before the pong of the ping after it, as a jar's upgrade
     /// thread sends its own refusal whenever its park ends, out of the order
@@ -132,6 +139,15 @@ impl FakeJar {
     /// at once.
     pub fn hold_answers(&self) {
         self.answering.lock().held = true;
+    }
+
+    /// Wait until [`Self::hold_answers`] holds an answer back: the jar has
+    /// read an `Input` frame and the ping behind it, and said what else it
+    /// says of the frame.
+    pub fn until_an_answer_is_held(&self) {
+        crate::patience::until("the jar to hold back an answer", HEARD_POLL, || {
+            self.answering.lock().owed.is_some()
+        });
     }
 
     /// Send one answer [`Self::hold_answers`] holds back, or the next one,
@@ -333,9 +349,31 @@ pub struct Reading(Arc<(Mutex<Hold>, Condvar)>);
 struct Hold {
     held: bool,
     gone: bool,
+    /// The `Input` frames still to answer before it is held; 0 for no end.
+    left: usize,
+    /// One was read, and the ping behind it, which asks for its answer, wasn't.
+    unasked: bool,
 }
 
 impl Reading {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Hold> {
+        self.0.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Held from here on when `m`, answered, is the last of the frames that
+    /// [`FakeJar::hold_after_answering`] counts.
+    fn count(&self, m: &Msg) {
+        let mut hold = self.lock();
+        match m {
+            Msg::Input { bytes } if !bytes.is_empty() => hold.unasked = true,
+            Msg::Ping { .. } if std::mem::take(&mut hold.unasked) && hold.left > 0 => {
+                hold.left -= 1;
+                hold.held |= hold.left == 0;
+            }
+            _ => {}
+        }
+    }
+
     /// Read again, and go on reading.
     pub fn go_on(&self) {
         self.set(false);
@@ -462,7 +500,9 @@ pub fn fake_jar_with<T>(pid: u32, head: u64, owner: impl FnOnce(&Path) -> T) -> 
             if answers.holds(&m) {
                 continue;
             }
-            if !answered(&m, &mut answer, &refuses, &strays) {
+            let taken = answered(&m, &mut answer, &refuses, &strays);
+            held.count(&m);
+            if !taken {
                 continue;
             }
             // A spyc names itself as it takes a jar (#2182): kept apart, so a

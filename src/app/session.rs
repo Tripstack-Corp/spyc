@@ -180,8 +180,9 @@ pub(super) fn saved_tab(
         unopened: false,
         jar_socket: listed_jar(t).map(std::path::Path::to_path_buf),
         live: None,
-        jar_process: t.pane.host.jar_facts().process,
-        jar_program: t.pane.host.jar_facts().looks_for(),
+        jar_process: (t.pane.host.jar_facts().process)
+            .or_else(|| t.pane.host.forget.left_to_end()?.jar),
+        jar_program: t.pane.saved_program(),
         program_state: t.pane.program_state(),
         copy_of: t.info.copy_of.clone(),
         built_by_spyc: t.info.built_by_spyc,
@@ -247,6 +248,7 @@ impl App {
             self.state.keeps_session = true;
         }
         self.build_exit_summary(&manifest, &save_result);
+        self.runtime.autosave.at_quit = save_result.is_ok().then(|| Box::new(manifest));
     }
 
     /// Whether this spyc's session is no longer its own to save: let go to
@@ -523,6 +525,9 @@ impl App {
                 // A refused restart's program lands after the save its start
                 // made, which names none (#1910).
                 t.pane.host.jar_facts().looks_for().hash(h);
+                // A save made as a tab starts says so, until one made once it
+                // has landed, or failed (#2532).
+                t.pane.starting().hash(h);
             }
         }
         let project = self.state.active_project();

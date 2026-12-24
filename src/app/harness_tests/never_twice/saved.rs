@@ -406,12 +406,12 @@ fn a_landing_from_before_a_crash_never_lands_on_the_restored_tab() {
     });
 }
 
-/// A save taken mid-start that names a program names the one the start
-/// replaced, never one the start began: a restore of it, that program and
-/// its jar gone, starts nothing unchecked, since what the start began may
-/// run on (#1869; the last refuter's MD, which only a unit test caught).
+/// A save taken mid-start names no program once that start has gone ahead: a
+/// restore of it, the program before and its jar gone, starts nothing
+/// unchecked, since what the start began may run on (#1869; the last refuter's
+/// MD, which only a unit test caught).
 #[test]
-fn a_mid_start_save_naming_the_replaced_program_restores_checked() {
+fn a_mid_start_save_naming_no_program_restores_checked() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
@@ -421,8 +421,8 @@ fn a_mid_start_save_naming_the_replaced_program_restores_checked() {
         let mut saved = saved_now(&mut app);
         saved.program_state = crate::state::sessions::SavedProgramState::Starting;
         assert!(
-            saved.jar_program.is_some(),
-            "premise: the save names the program"
+            saved.jar_program.take().is_some(),
+            "premise: a save names a program that runs"
         );
         crash_away(&mut app, &socket);
         killed(&socket, rustix::process::Pid::from_raw(jar).unwrap());
@@ -438,7 +438,7 @@ fn a_mid_start_save_naming_the_replaced_program_restores_checked() {
         assert_eq!(
             starts(dir.path()),
             vec![first],
-            "a restore trusted the program a mid-start save names, and started a copy: {shown}"
+            "a restore of a mid-start save that names nothing started a copy: {shown}"
         );
         assert!(shown.contains("nothing was started"), "{shown}");
     });

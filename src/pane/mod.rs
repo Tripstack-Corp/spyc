@@ -37,6 +37,7 @@ pub mod jar;
 mod kitty;
 mod launch;
 pub mod launch_env;
+pub mod paste;
 pub mod pty_host;
 mod scroll;
 mod send;
@@ -64,7 +65,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use crate::pane::pty_host::{PtyEvent, PtyHost, Wake};
+use crate::pane::pty_host::{Bell, PtyEvent, PtyHost, Wake};
+use waits::LOOK_AGAIN;
+#[cfg(test)]
+use waits::Waits;
 
 /// MVU Phase 3b: an opaque wake callback the parser worker fires when new
 /// output arrives, so the unified event loop can sleep instead of polling
@@ -189,6 +193,8 @@ impl Pane {
             replies: Some(host.reply_writer()),
             snapshots: host.snapshot_sink().map(jar::Snapshotter::new),
             program: host.process_id().filter(|_| !host.jarred()),
+            #[cfg(test)]
+            waits: Waits::default(),
         };
         let parser_clone = Arc::clone(&parser);
         let gen_clone = Arc::clone(&parser_gen);
@@ -208,9 +214,12 @@ impl Pane {
             rx: Some(event_rx),
             home: rx_home_tx,
         };
+        #[cfg(test)]
+        let waits = Arc::clone(&opts.waits);
         let handle = thread::spawn(move || {
             parser_worker(rx_guard, stop_clone, parser_clone, gen_clone, wake, opts);
         });
+        let bell = host.bell();
         Self {
             host,
             parser,
@@ -222,8 +231,11 @@ impl Pane {
             wake_pending,
             worker: ParserWorker {
                 stop,
+                bell,
                 handle: Some(handle),
                 rx_home_rx,
+                #[cfg(test)]
+                waits,
             },
             output_dirty: false,
             kitty_owner: None,
@@ -663,6 +675,9 @@ struct WorkerOpts {
     /// The pid of the program, a child of this process: `None` in a jar,
     /// whose program is the jar's child.
     program: Option<u32>,
+    /// How long each of the worker's waits for output may last, in order.
+    #[cfg(test)]
+    waits: Waits,
 }
 
 /// `replies`, unless they answer a jarred pane's replayed tail, whose
@@ -731,12 +746,10 @@ fn parser_worker(
         if stop.load(Ordering::Acquire) {
             return;
         }
-        match guard
-            .rx
-            .as_ref()
-            .expect("rx present until worker exit")
-            .recv_timeout(std::time::Duration::from_millis(50))
-        {
+        let rx = guard.rx.as_ref().expect("rx present until worker exit");
+        match opts.next_event(rx, sync_opened) {
+            // The bell: the look at `stop` above is what it asks for.
+            Ok(PtyEvent::Bytes(bytes)) if bytes.is_empty() => continue,
             Ok(PtyEvent::Bytes(bytes)) => {
                 if let Some(s) = &mut opts.snapshots {
                     s.parsed(bytes.len());
@@ -836,6 +849,8 @@ fn parser_worker(
 /// `take_host` reclaims the receiver.
 struct ParserWorker {
     stop: Arc<std::sync::atomic::AtomicBool>,
+    /// Ends the worker's wait for output, for it to see `stop`.
+    bell: Bell,
     handle: Option<thread::JoinHandle<()>>,
     /// Receiving end of the worker's byte-receiver-return channel. The
     /// worker ships its `Receiver<PtyEvent>` back through here (via the
@@ -843,6 +858,9 @@ struct ParserWorker {
     /// which a `JoinHandle` value can't survive. Drained by
     /// [`Self::stop_and_reclaim_rx`].
     rx_home_rx: std::sync::mpsc::Receiver<std::sync::mpsc::Receiver<PtyEvent>>,
+    /// The worker's waits ([`WorkerOpts`]).
+    #[cfg(test)]
+    waits: Waits,
 }
 
 impl ParserWorker {
@@ -853,6 +871,7 @@ impl ParserWorker {
     /// second call returns `None`.
     fn stop_and_reclaim_rx(&mut self) -> Option<std::sync::mpsc::Receiver<PtyEvent>> {
         self.stop.store(true, Ordering::Release);
+        self.bell.ring();
         if let Some(h) = self.handle.take() {
             // Wait for the worker to fully exit; its `RxReturn` guard sends
             // the receiver into `rx_home_rx` as it unwinds/returns, so by
@@ -885,6 +904,7 @@ impl Drop for RxReturn {
 impl Drop for ParserWorker {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
+        self.bell.ring();
         if let Some(handle) = self.handle.take() {
             let _ = handle.join();
         }
@@ -962,6 +982,9 @@ fn preview_bytes(bytes: &[u8]) -> String {
 }
 
 #[cfg(test)]
+mod idle_tests;
+#[cfg(test)]
 mod kitty_take_back_tests;
 #[cfg(test)]
 mod tests;
+mod waits;
