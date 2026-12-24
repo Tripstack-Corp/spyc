@@ -64,10 +64,13 @@ impl Pane {
     }
 
     /// Whether the program wants pastes marked, when this pane knows: not
-    /// while the replay is unread and nothing read so far asked for marks.
+    /// while the replay is unread and nothing read so far asked for marks, and
+    /// never on a stand-in, which reads none of the program's output: "off"
+    /// from one would undo what the jar's snapshot says.
     pub fn known_paste_mode(&self) -> Option<bool> {
         let on = self.bracketed_paste_enabled();
-        (on || self.host.replay_ended()).then_some(on)
+        let jar = self.host.snapshot_sink();
+        (on || jar.is_some_and(|jar| jar.replay_ended())).then_some(on)
     }
 
     /// Deliver the payload of a confirmed file-pipe prompt through the same
