@@ -969,6 +969,33 @@ fn empty_sessions_push_out_none_that_holds_something() {
     });
 }
 
+/// Four spycs at once save sessions with nothing in them, each pruning as it
+/// does: every session that holds something keeps its place.
+#[test]
+fn many_empty_saves_at_once_push_out_none_that_holds_something() {
+    let tmp = tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let full = MAX_SESSIONS as u64;
+        for id in 1..=full {
+            save_dated(&session_with_a_tab(id), 1_000 - id);
+        }
+        let dir = sessions_dir().unwrap();
+        std::thread::scope(|threads| {
+            for spyc in 1..=4 {
+                let dir = &dir;
+                threads.spawn(move || {
+                    for n in 0..100 {
+                        save_session_in(dir, &empty_session(spyc * 1_000 + n)).unwrap();
+                    }
+                });
+            }
+        });
+        let mut left = ids_there();
+        left.retain(|id| *id <= full);
+        assert_eq!(left, (1..=full).collect::<Vec<_>>());
+    });
+}
+
 /// #2619: nor does a session whose spyc runs, with only a task in it, which
 /// may end and leave it empty. Once that spyc has gone without saying so, as
 /// in a crash, its task may be wanted: it is a session like any other.

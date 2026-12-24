@@ -140,3 +140,38 @@ fn as_started(session: &Manifest) -> bool {
                 && p.label == super::manifest::label_of(&p.start_dir)
         })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #2619: two spycs prune at once, and one has removed a file the other has
+    /// listed and not yet read. That is no session, so it costs none its place.
+    #[test]
+    fn a_listed_file_gone_before_it_is_read_costs_no_session() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            crate::state::sessions::save_session(&Manifest::one_project(
+                1,
+                1,
+                "SAVED",
+                "/w",
+                Vec::new(),
+            ))
+            .unwrap();
+            let dir = crate::state::sessions::sessions_dir().unwrap();
+            let now = SystemTime::now();
+            let kept = |n: usize| PathBuf::from(format!("/kept/{n}.json"));
+            let mut files: Vec<_> = (0..MAX_SESSIONS).map(|n| (kept(n), now)).collect();
+            files.push((dir.join("2.json"), now));
+            let read = |path: &Path| {
+                if path.starts_with("/kept") {
+                    return Holds::More;
+                }
+                holds(path)
+            };
+            let gone = prune_sparing(files, &kept(1), (MAX_SESSIONS, now), |_| false, read);
+            assert_eq!(gone, [] as [PathBuf; 0]);
+        });
+    }
+}
