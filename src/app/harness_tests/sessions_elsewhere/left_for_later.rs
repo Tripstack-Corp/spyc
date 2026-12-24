@@ -660,3 +660,39 @@ fn a_part_restore_keeps_the_oldest_session_it_left_a_project_in() {
         );
     });
 }
+
+/// #2142: a restore that leaves tabs and tasks to the running spyc that has
+/// them says how many, and which session that spyc's is.
+#[test]
+fn a_restore_says_which_session_has_the_tabs_it_left() {
+    in_a_home(|dir| {
+        let jars = ["one", "two"].map(|name| dir.join(format!("{name}.sock")));
+        let tabs = || {
+            (jars.iter().enumerate())
+                .map(|(i, jar)| crate::state::sessions::SavedTab {
+                    program_state: crate::state::sessions::SavedProgramState::Running,
+                    ..elsewhere::tab("cat", crate_root(), &format!("pane-{i}"), jar)
+                })
+                .collect::<Vec<_>>()
+        };
+        elsewhere::save_here(1, "LEFT_FOR_LATER", crate_root(), tabs());
+        let holder = elsewhere::save_here(2, "HOLDER", crate_root(), tabs());
+        let live = std::os::unix::process::parent_id();
+        edit_json(&holder, |json| {
+            json["pid"] = live.into();
+            json["process_started"] = super::super::manifest_v2::started_at(live).into();
+        });
+        let mut app = App::test_app(dir.to_path_buf());
+        let _ = app.restore_session(&record(1));
+        assert!(restored(&app), "premise: the session was restored");
+        assert!(
+            app.runtime.project().pane_tabs.is_none(),
+            "premise: every tab was left to the other spyc"
+        );
+        let said = app.flash_text().unwrap_or_default().to_owned();
+        assert!(
+            said.contains("2 tab(s)") && said.contains(&format!("HOLDER (pid {live})")),
+            "the restore doesn't say where its tabs are: {said:?}"
+        );
+    });
+}
