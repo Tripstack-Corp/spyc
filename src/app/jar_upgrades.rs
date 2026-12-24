@@ -987,6 +987,29 @@ mod tests {
         assert_eq!(said.matches(ended).count(), 1, "said once: {said}");
         let ups = &app.runtime.jar_upgrades;
         assert!(ups.stopped.is_none() && ups.settled.contains("a"));
+        // #2564: what an 80-column status line shows of it tells the reason.
+        let shown: String = said.chars().take(80).collect();
+        assert!(
+            shown.contains("tab-a") && shown.contains("ended by signal 9"),
+            "{shown}"
+        );
+    }
+
+    /// #2564: a refusal, late or not, says nothing of a build the other jars
+    /// run on: some may have upgraded meanwhile.
+    #[test]
+    fn a_refusal_after_another_jar_upgraded_says_only_that_no_other_is_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::test_app(dir.path().to_path_buf());
+        landed(&mut app, "a", Looked::Silent(Runs::Old));
+        landed(&mut app, "b", Looked::Upgraded("next".into()));
+        let refused = Looked::Short(UpgradeAnswer::Refused("not this one".into()));
+        let said = landed(&mut app, "a", refused);
+        assert!(said.contains("not this one"), "{said}");
+        assert!(
+            !said.contains("run on their build") && said.contains("no other jar is asked"),
+            "{said}"
+        );
     }
 
     /// #1780: a jar whose check of the new binary ran past its limit
