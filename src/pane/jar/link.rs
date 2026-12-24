@@ -29,6 +29,7 @@ use super::watch::{Starting, Watch};
 
 mod gone;
 mod input;
+mod silence;
 
 use gone::{GoneChild, GoneMaster, NoteReader};
 use input::JarWriter;
@@ -68,7 +69,7 @@ pub(super) struct Link {
     pub notes: Mutex<Vec<String>>,
     /// Wakes whoever says the notes, once a pane is around the link.
     pub notice: Mutex<Option<crate::pane::PaneWake>>,
-    /// The jar has answered nothing for [`ANSWER_DUE`] after a ping (C3):
+    /// The jar has answered nothing for a while after a ping (`silence`, C3):
     /// its tab says so until its next frame. The connection stands.
     pub silent: AtomicBool,
     /// `silent` changed since the tab last looked.
@@ -372,12 +373,6 @@ pub(super) const RESTART_PING: u64 = u64::MAX;
 /// which may begin inside one.
 pub(super) const RESYNC: u8 = 0x18;
 
-/// How long after its own ping a jar that has sent nothing is shown as not
-/// answering (C3): three of an idle owner's pings. It decides only that
-/// label, which says no more than that: the connection stays, and the jar's
-/// next frame clears it.
-const ANSWER_DUE: Duration = super::PING_EVERY.saturating_mul(3);
-
 /// How long [`JarChild::wait`] waits for the exit of a program it was told
 /// to kill: a jar that never reports one can't hold spyc's shutdown.
 pub(super) const EXIT_WAIT: Duration = Duration::from_secs(2);
@@ -391,10 +386,8 @@ pub(super) fn read_frames(
     repaint_hold: Duration,
 ) {
     let mut repaint = Repaint::new(repaint_hold);
-    // When the jar last sent a frame, and when this reader's own ping went
-    // out unanswered since (C3).
-    let mut heard = Instant::now();
-    let mut asked: Option<Instant> = None;
+    let began = Instant::now();
+    let mut silence = silence::Silence::since(began.elapsed());
     let mut pings = 0u64;
     let pane_gone = |sent: Result<(), mpsc::SendError<Vec<u8>>>| {
         sent.is_err()
@@ -406,27 +399,21 @@ pub(super) fn read_frames(
         if repaint.ran_out(now) {
             link.resize_pty_back();
         }
-        if asked.is_none() && now.duration_since(heard) >= super::PING_EVERY {
+        let since = now.duration_since(began);
+        if silence.ping_due(since) {
             pings += 1;
             let _ = link.out.send(&Msg::Ping { n: pings });
-            asked = Some(now);
         }
-        if asked.is_some_and(|at| now.duration_since(at) >= ANSWER_DUE) {
+        if silence.overdue(since) {
             link.set_silent(true);
         }
-        let due = match asked {
-            None => heard + super::PING_EVERY,
-            Some(at) if now < at + ANSWER_DUE => at + ANSWER_DUE,
-            Some(_) => now + ANSWER_DUE,
-        };
-        let until_due = due.saturating_duration_since(now);
+        let until_due = silence.until_due(since);
         let wait = repaint
             .left(now)
             .map_or(until_due, |left| left.min(until_due));
         let got = rx.recv(wait);
         if matches!(got, Ok(Some(_))) {
-            heard = Instant::now();
-            asked = None;
+            silence.spoke(began.elapsed());
             link.set_silent(false);
         }
         match got {

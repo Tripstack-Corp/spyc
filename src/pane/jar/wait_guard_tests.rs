@@ -44,7 +44,7 @@ mod checks {
     ];
 
     /// The rest, by file and name, with what running out costs.
-    const SHORTER: [(&str, &str, &str); 47] = [
+    const SHORTER: [(&str, &str, &str); 48] = [
         (
             "src/pane/jar/attach.rs",
             "TERM_GRACE",
@@ -66,7 +66,12 @@ mod checks {
             "a take-back's ask who owns its jar: running out is no answer, and the jar is asked again",
         ),
         (
-            "src/pane/jar/link.rs",
+            "src/pane/jar/link/silence.rs",
+            "ASK_AFTER",
+            "how long a jar is silent before its reader pings it, not a wait",
+        ),
+        (
+            "src/pane/jar/link/silence.rs",
             "ANSWER_DUE",
             "how long a jar is silent after a ping before its tab says so: it decides that label, which says only that, never the connection, and the jar's next frame clears it",
         ),
