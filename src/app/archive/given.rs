@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use super::edits::{AUTO_SCAN_MAX, stat_file};
 use crate::app::App;
-use crate::archive::index::{ArchiveEntryKind, IndexEntry};
+use crate::archive::index::ArchiveEntryKind;
 use crate::archive::journal::StagedStat;
 use crate::archive::mount::ArchiveMount;
 use crate::state::private;
@@ -79,6 +79,20 @@ pub(super) fn unrecorded_save(
             && private::look(&at).is_ok_and(|found| found.is_file())
             && !placed.is_spycs(&at, stat)
     })
+}
+
+/// Whether `now`, the stat of `mount`'s copy of `inner`, is of a save: it isn't as
+/// spyc recorded it, or is an [`unrecorded_save`].
+pub(super) fn is_saved(
+    mount: &ArchiveMount,
+    inner: &str,
+    now: &StagedStat,
+    placed: &Placed,
+) -> bool {
+    mount.staged.get(inner).map_or_else(
+        || unrecorded_save(mount, inner, now, placed),
+        |recorded| recorded != now,
+    )
 }
 
 impl App {
@@ -145,7 +159,7 @@ impl App {
             };
             let mut changed = Vec::new();
             for rel in rels {
-                match take_save(mount, &rel) {
+                match take_save(mount, &rel, &self.runtime.archive_shared.placed) {
                     Ok(Some(inner)) => changed.push(inner),
                     Ok(None) => {}
                     Err(e) => failed.push(format!(
@@ -168,7 +182,11 @@ impl App {
 /// The member a new save at `rel` is of, its bytes put in the member's place;
 /// `None` when there is no new save, or `rel` is a place of the archive's own
 /// now, which the check of its members looks at.
-fn take_save(mount: &mut ArchiveMount, rel: &Path) -> std::io::Result<Option<String>> {
+fn take_save(
+    mount: &mut ArchiveMount,
+    rel: &Path,
+    placed: &Placed,
+) -> std::io::Result<Option<String>> {
     if mount.placed_at(rel).is_some() {
         return Ok(None);
     }
@@ -197,8 +215,8 @@ fn take_save(mount: &mut ArchiveMount, rel: &Path) -> std::io::Result<Option<Str
     if let Some(given) = mount.given.get_mut(rel) {
         given.taken = Some(now);
     }
-    if differs_in_case(mount, rel, found.ino()) {
-        return Ok(None);
+    if let Some(own) = named_in_another_case(mount, rel, found.ino()) {
+        return Ok(is_saved(mount, &own, &now, placed).then_some(own));
     }
     let to = mount.index.get(&inner).map_or_else(
         || mount.staging_root.join(&inner),
@@ -219,17 +237,17 @@ fn take_save(mount: &mut ArchiveMount, rel: &Path) -> std::io::Result<Option<Str
     Ok(Some(inner))
 }
 
-/// Whether the file found at `rel`, of inode `ino`, is one of the archive's
-/// own under a name that differs only in case: a disk that ignores case finds
-/// that one at `rel` too.
-fn differs_in_case(mount: &ArchiveMount, rel: &Path, ino: u64) -> bool {
-    let Some(name) = rel.to_str().map(str::to_lowercase) else {
-        return false;
-    };
-    let members = mount.index.entries.iter().map(IndexEntry::staging_rel);
-    let brought = mount.journal.additions().map(PathBuf::from);
+/// The archive's own file that the one found at `rel`, of inode `ino`, is, under
+/// a name that differs only in case: a disk that ignores case has one file for
+/// both names.
+fn named_in_another_case(mount: &ArchiveMount, rel: &Path, ino: u64) -> Option<String> {
+    let name = rel.to_str()?.to_lowercase();
+    let members = mount.index.entries.iter();
+    let members = members.map(|entry| (entry.staging_rel(), entry.inner.as_str()));
+    let brought = mount.journal.additions().map(|a| (PathBuf::from(a), a));
     members
         .chain(brought)
-        .filter(|own| own != rel && own.to_str().is_some_and(|own| own.to_lowercase() == name))
-        .any(|own| private::look(&mount.staging_root.join(own)).is_ok_and(|f| f.ino() == ino))
+        .filter(|(own, _)| own != rel && own.to_str().is_some_and(|o| o.to_lowercase() == name))
+        .find(|(own, _)| private::look(&mount.staging_root.join(own)).is_ok_and(|f| f.ino() == ino))
+        .map(|(_, inner)| inner.to_string())
 }

@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender};
 
-use super::given::{Placed, unrecorded_save};
+use super::given::{Placed, is_saved, unrecorded_save};
 use crate::app::file_ops::PagerDest;
 use crate::app::{App, Message, Wake};
 use crate::archive::Change;
@@ -786,10 +786,7 @@ fn changed_among(mount: &ArchiveMount, candidates: &[String], placed: &Placed) -
             let Some(now) = stat_file(&mount.staging_path(entry)).filter(|now| !now.is_dir) else {
                 return false;
             };
-            mount.staged.get(inner.as_str()).map_or_else(
-                || unrecorded_save(mount, inner, &now, placed),
-                |recorded| *recorded != now,
-            )
+            is_saved(mount, inner, &now, placed)
         })
         .cloned()
         .collect()
