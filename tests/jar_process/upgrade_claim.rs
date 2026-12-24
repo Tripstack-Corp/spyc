@@ -625,6 +625,58 @@ fn a_panic_after_a_step_given_up_on_lets_upgrades_run_again() {
     a_step_given_up_on_panics("step-landed", "step-landed");
 }
 
+/// #1940: a holder that closes its socket before the jar waits for its answer
+/// is refused as one that gave no answer, in the words the closed socket gives:
+/// macOS refuses the jar a timeout on that socket, with `EINVAL`, and "Invalid
+/// argument" says nothing of the holder. The jar is held at `holder-told` until
+/// the holder has closed, and `SPYC_JAR_TIMEOUT_FAULT` refuses the timeout on
+/// Linux too.
+#[test]
+fn a_holder_that_closed_before_its_answer_is_waited_for_is_named_as_gone() {
+    let pause = Pause::new(&["holder-told"]);
+    let [paused, dir] = pause.env();
+    let fault: &std::path::Path = "peer-closed".as_ref();
+    let env = [paused, dir, ("SPYC_JAR_TIMEOUT_FAULT", fault)];
+    let mut jar = Jar::start_env(&env, &[], &counter());
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    let mut seen = read_while_it_comes(&mut owner, true, |s| {
+        counts(s).last().is_some_and(|n| *n >= 5)
+    });
+    let (go, closed) = (
+        jar.dir.path().join("holder.go"),
+        jar.dir.path().join("holder.closed"),
+    );
+    let closing = jar_script(
+        jar.dir.path(),
+        "jar-closing-holder",
+        &format!(
+            "hold-handover) until [ -e {} ]; do sleep 0.01; done; exec 0<&-; : > {}; exit 3;;",
+            go.display(),
+            closed.display()
+        ),
+    );
+    let answer = std::thread::scope(|s| {
+        s.spawn(|| {
+            let told = pause.reached("holder-told");
+            std::fs::write(&go, "").expect("let the holder close");
+            eventually("the holder to close its socket", || closed.exists());
+            drop(told);
+        });
+        upgrade_answer(&mut owner, &mut seen, &closing, UPGRADE_AT_MOST).0
+    });
+    let Some(Msg::Refused { reason, why }) = &answer else {
+        panic!("a holder that closed unanswered is refused: {answer:?}");
+    };
+    assert_eq!(*reason, reason::UPGRADE_FAILED, "{why}");
+    assert!(
+        why.contains("no word from the holder") && !why.contains("Invalid argument"),
+        "{why}"
+    );
+    count_on(&mut owner, &mut seen, 20, "after the refusal");
+    assert_program_survives(&mut jar, owner, "a holder that closed unanswered");
+}
+
 /// Refuter round 3: a holder is ended with its group from its start on. A
 /// panic after the sockets are sent to it, before it has answered
 /// (`holder-answering`), ends it: one that never reads its end held the

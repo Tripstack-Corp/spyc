@@ -179,7 +179,7 @@ const WRITES: &[(&str, &str, &str, usize, &str)] = &[
     (
         "send_message(",
         "src/mcp/mod.rs",
-        "request_within",
+        "request_on",
         1,
         "a request to another spyc, not an answer",
     ),
@@ -235,7 +235,7 @@ const WRITES: &[(&str, &str, &str, usize, &str)] = &[
     (
         "jsonrpc",
         "src/mcp/mod.rs",
-        "request_within",
+        "request_on",
         1,
         "a request to another spyc",
     ),

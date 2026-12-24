@@ -354,9 +354,20 @@ fn request_within(
     wait: std::time::Duration,
 ) -> anyhow::Result<serde_json::Value> {
     use anyhow::Context as _;
-    let mut stream =
-        reach(sock).with_context(|| format!("reach the spyc at {}", sock.display()))?;
-    stream.set_read_timeout(Some(wait))?;
+    let stream = reach(sock).with_context(|| format!("reach the spyc at {}", sock.display()))?;
+    request_on(stream, method, params, wait)
+}
+
+/// [`request_within`], on a connection already made.
+fn request_on(
+    mut stream: UnixStream,
+    method: &str,
+    params: &serde_json::Value,
+    wait: std::time::Duration,
+) -> anyhow::Result<serde_json::Value> {
+    use anyhow::Context as _;
+    use spyc_jar::client::{Timeout, set_timeout};
+    set_timeout(&stream, Timeout::Read, wait)?;
     connected(method);
     let mut msg = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": method });
     if !params.is_null() {

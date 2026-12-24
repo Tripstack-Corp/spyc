@@ -26,6 +26,7 @@ mod git_diff_base;
 mod held_calls;
 mod later_server;
 mod moved_pane;
+mod peer_closed;
 mod private_state;
 mod slow_replies;
 mod status_events;

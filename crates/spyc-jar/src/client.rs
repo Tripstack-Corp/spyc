@@ -67,17 +67,18 @@ pub struct Client {
 
 /// Which of a socket's timeouts [`set_timeout`] sets.
 #[derive(Clone, Copy)]
-enum Timeout {
+pub enum Timeout {
     Read,
     Write,
 }
 
 /// Set a timeout on a jar's socket: every one this client sets goes through
-/// here (spyc's `the_client_sets_a_jar_sockets_timeouts_in_one_place`).
+/// here (spyc's `the_client_sets_a_jar_sockets_timeouts_in_one_place`), and
+/// so do an upgrade's on its holder's, and spyc's on a connection to a spyc.
 /// macOS refuses one with `EINVAL` once the socket's peer has closed, where
 /// Linux takes it, and so does a debug build asked to
 /// ([`crate::pause::refuses_timeout`]).
-fn set_timeout(sock: &UnixStream, which: Timeout, wait: Duration) -> io::Result<()> {
+pub fn set_timeout(sock: &UnixStream, which: Timeout, wait: Duration) -> io::Result<()> {
     if crate::pause::refuses_timeout(sock) {
         return Err(io::Error::from_raw_os_error(
             rustix::io::Errno::INVAL.raw_os_error(),

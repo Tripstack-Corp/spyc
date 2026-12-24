@@ -20,6 +20,7 @@ use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
+use spyc_jar::client::{Timeout, set_timeout};
 
 use super::deadline::{Budgets, budgets_in};
 use super::framing::{read_lsp_message, send_message};
@@ -110,8 +111,8 @@ impl Upstream {
         let reader = stream.try_clone()?;
         // Bound socket IO so a wedged server can't hang the agent; each
         // request's read is bounded again by what the server may take over it.
-        reader.set_read_timeout(Some(io_timeout))?;
-        stream.set_write_timeout(Some(io_timeout))?;
+        set_timeout(&reader, Timeout::Read, io_timeout)?;
+        set_timeout(&stream, Timeout::Write, io_timeout)?;
         Ok(Self {
             reader: Some(BufReader::new(reader)),
             writer: stream,
