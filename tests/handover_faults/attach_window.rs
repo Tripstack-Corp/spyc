@@ -68,3 +68,54 @@ fn spyc_r_mid_attach_project_restores_only_a_copy() {
 fn spyc_r_mid_attach_tab_restores_only_a_copy() {
     spyc_r_mid_attach_restores_only_a_copy("tab");
 }
+
+/// The spyc that asks for an `:attach` holds the other session's handover
+/// lock from before it is answered until that session's file has gone, so a
+/// `spyc -r` at any moment between finds the session on its way. Looked at
+/// as the giver has saved its session and not yet answered, and as the taker
+/// saves what it took, that file still there.
+#[test]
+fn an_attach_holds_the_sessions_handover_lock_until_it_has_taken_it() {
+    let _turn = Turn::take();
+    let (mut world, answering) = World::pausing_spyc_at("release.answer");
+    world.spyc_pausing = Some("release.answer,session.writing".into());
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let saving = answering.with_file_name("session.writing");
+    let (a, _giver, name, gave, before) = giver_and_asker(&world, None);
+    a.type_keys(format!(":attach project {name}\r").as_bytes());
+    let gate = hold(
+        &answering,
+        "the giving spyc's socket thread holds its answer",
+    );
+    let as_it_answers = handover_held(&world);
+    make_fifo(&saving);
+    drop(gate);
+    let gate = hold(&saving, "the taking spyc saves what it took");
+    let given_is_saved = world.saved().iter().any(|m| m.name == name);
+    let as_it_takes = handover_held(&world);
+    // Any later save goes on.
+    std::fs::remove_file(&saving).unwrap();
+    drop(gate);
+    assert!(as_it_answers, "no lock is held as the giver answers");
+    assert!(given_is_saved, "premise: the session's file is still there");
+    assert!(as_it_takes, "no lock is held as the taker saves");
+    kept_for(&world, &before, &gave, a.pid());
+    eventually(
+        "the lock let go once the session is taken",
+        || !handover_held(&world),
+        || a.tail(),
+    );
+    no_check_fired(&world, "after the :attach");
+}
+
+/// Whether a spyc holds a session's handover lock, as a `spyc -r` reads it:
+/// a `.handover` file beside the saved sessions that can't be shared.
+fn handover_held(world: &World) -> bool {
+    use rustix::fs::{FlockOperation, flock};
+    std::fs::read_dir(world.state().join("spyc/sessions"))
+        .unwrap()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "handover"))
+        .filter_map(|e| std::fs::File::open(e.path()).ok())
+        .any(|lock| flock(&lock, FlockOperation::NonBlockingLockShared).is_err())
+}

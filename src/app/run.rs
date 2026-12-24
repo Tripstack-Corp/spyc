@@ -660,6 +660,7 @@ impl App {
             )
         };
         self.state.note_event(&format!("{crash}: {runs_on}"));
+        self.finish_autosave_within(Duration::from_secs(5));
         // A tab closed just before ends all the same (#2559).
         self.see_closes_out(crash);
         self.close_event_log();

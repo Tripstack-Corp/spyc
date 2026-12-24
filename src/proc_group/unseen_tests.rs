@@ -5,7 +5,9 @@ use std::io::BufRead as _;
 use std::os::unix::process::CommandExt as _;
 use std::process::{Child, Command, Stdio};
 
-use super::{PROC_HIDDEN, SHOWN_ONCE, Saved, left_of_exactly, saved_exactly};
+use super::{
+    NOT_PERMITTED, PROC_HIDDEN, SHOWN_ONCE, Saved, Start, left_of_exactly, saved_exactly, start_of,
+};
 use crate::fork_lock::Fork as _;
 use crate::pane::jar::JarProcess;
 
@@ -85,6 +87,20 @@ fn a_program_proc_doesnt_show_is_not_taken_for_ended() {
     };
     PROC_HIDDEN.set(false);
     assert_eq!(ended, Saved::Gone);
+}
+
+/// Nor is one that spyc may not signal, as another user's: it runs, its
+/// start unread. A read that says it has gone would free what it holds.
+#[test]
+fn a_pid_spyc_may_not_signal_has_not_gone_where_proc_hides_it() {
+    let me = std::process::id();
+    assert!(matches!(start_of(me), Start::At(_)), "premise");
+    PROC_HIDDEN.set(true);
+    NOT_PERMITTED.set(Some(me));
+    let start = start_of(me);
+    NOT_PERMITTED.set(None);
+    PROC_HIDDEN.set(false);
+    assert_eq!(start, Start::Unreadable);
 }
 
 /// A program that ends once its start has been read hides nothing it left.

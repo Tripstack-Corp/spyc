@@ -14,8 +14,8 @@
 //! (`mcp::panes_moved`): an agent's call from then until spyc exits is
 //! answered "not run", never as a call of a project that has closed, and its
 //! proxy follows the jar to the spyc that takes it (#2155).
-//! The spyc the jar starts restores the session by its name and takes each jar
-//! back once this spyc has let it go (`restore_own_session`,
+//! The spyc the jar starts restores the save this one made, by its id, and
+//! takes each jar back once this spyc has let it go (`restore_own_session`,
 //! `pane::jar::take`): until then it waits on each jar, never taking one for
 //! another spyc's.
 //!
@@ -126,8 +126,8 @@ impl App {
         }
     }
 
-    /// The id of the save a `^d` handed this spyc, its own jar's
-    /// ([`HANDED_OVER_SESSION`]).
+    /// The id of the save a `^d` or a `:detach` handed this spyc, its own
+    /// jar's ([`HANDED_OVER_SESSION`]).
     pub const fn set_handed_save(&mut self, id: Option<u64>) {
         self.runtime.handed_save = id;
     }
@@ -254,7 +254,7 @@ impl App {
                 let started = crate::pane::jar::session::start_noting(
                     place,
                     &named,
-                    Program(handover_argv(&at, Some(kept.id())), handed_on_env(depth)),
+                    Program(handover_argv(&at, kept.id()), handed_on_env(depth)),
                     &cwd,
                     size,
                     notes,
@@ -491,6 +491,10 @@ impl App {
         let in_place = self.runtime.own_jar.is_some();
         if in_place && let Some(why) = self.would_end_in_place() {
             self.state.flash_error(format!("can't upgrade: {why}"));
+            return;
+        }
+        if let Some(why) = self.upgrade_too_soon() {
+            self.state.flash_error(format!("upgrade: {why}"));
             return;
         }
         // One refused anyway asks nothing.
@@ -790,6 +794,7 @@ impl App {
         self.state.flash_info(format!("session name: {name}"));
         self.join_event_log();
         self.state.session_name = Some(name);
+        self.state.keeps_session = true;
     }
 
     /// spyc in its own jar, at the loop's start: hear the jar, and restore the
@@ -916,9 +921,10 @@ impl App {
 pub(super) const MID_HANDOVER: &str = "a session is moving into its own jar: ask again once it has";
 
 /// The save a spyc in its own jar, named `name` at `address`, restores: the
-/// one `handed` names, from the `^d` that started it, else the newest one
-/// going by either; and only one no running spyc saved. Two `^d` under one
-/// name at once each saved under it, and only the id tells them apart.
+/// one `handed` names, from the `^d` or `:detach` that started it, else the
+/// newest one going by either; and only one no running spyc saved. Two `^d`
+/// under one name at once each saved under it, and only the id tells them
+/// apart.
 fn own_session_save(
     manifests: Vec<crate::state::sessions::Manifest>,
     (name, address): (&str, &str),
@@ -1554,7 +1560,7 @@ mod tests {
             "7".to_string(),
         ]);
         assert_eq!(
-            handover_argv(std::path::Path::new("/bin/spyc"), Some(7)),
+            handover_argv(std::path::Path::new("/bin/spyc"), 7),
             want,
             "the spyc a ^d starts isn't told its knobs, this spyc's pid and the save it restores, in that order"
         );

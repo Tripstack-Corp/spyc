@@ -166,8 +166,8 @@ pub use snapshots::{SnapshotSink, Snapshotter};
 pub use spec::{Spec, caught_starting, jar_of, spec_for};
 pub use take::{
     ASK_AGAIN_EVERY, ASK_AGAIN_FOR, HANDED_INSTANCE, NoJarToTake, NoToken, OtherSpyc, Owned,
-    OwnedElsewhere, held_says, instance_to_hand, may_answer_later, owned, owned_elsewhere_now,
-    shown_ended, take_back_found_ended, took_over_from,
+    OwnedElsewhere, a_giver_runs, held_says, instance_to_hand, may_answer_later, owned,
+    owned_elsewhere_now, shown_ended, take_back_found_ended, took_over_from,
 };
 #[cfg(test)]
 pub use take::{in_own_jar, own_spyc};

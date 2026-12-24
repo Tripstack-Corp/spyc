@@ -959,6 +959,60 @@ mod checks {
         assert_eq!((judged.taken, judged.held.len()), (None, 1), "premise");
     }
 
+    /// #2226: a jar another spyc owns, that spyc's session saved only after the
+    /// picker read the saved ones. Asked again, they are read again, and the
+    /// jar is that spyc's: not one on its way, waited for until the asking
+    /// runs out.
+    #[test]
+    fn a_session_saved_since_the_first_asking_says_whose_the_jar_is() {
+        use crate::state::sessions::{Around, Manifest};
+        let dir = TestDir::new("jg");
+        let place = place_in(dir.path());
+        place.prepare().unwrap();
+        let socket = place.socket("jg");
+        let other = Runs::new();
+        let (here, owner) = (std::process::id().to_string(), other.0.id().to_string());
+        let word = other.word();
+        let fields = since_2182(&[
+            ("owner", "connected"),
+            ("pid", here.as_str()),
+            ("owner_pid", owner.as_str()),
+            ("owner_spyc", word.as_str()),
+        ]);
+        let _jar = DescribingJar::at(&socket, &fields);
+        let [sessions, saved] = ["sessions", "saved"].map(|d| dir.path().join(d));
+        std::fs::create_dir(&sessions).unwrap();
+        std::fs::create_dir(&saved).unwrap();
+        let mut manifest =
+            Manifest::one_project(1, 0, "SAGE", "/work/alpha", vec![naming(&socket)]);
+        manifest.pid = Some(gone_spyc().0);
+        let mut theirs = Manifest::one_project(2, 0, "CLOVE", "/work/beta", vec![naming(&socket)]);
+        theirs.pid = Some(other.0.id());
+        std::fs::write(
+            saved.join("2.json"),
+            serde_json::to_string(&theirs).unwrap(),
+        )
+        .unwrap();
+        let around = Around {
+            sessions: &sessions,
+            own: None,
+            saved: Some(&saved),
+            // As the picker read them, before that spyc saved its own.
+            all: &[],
+        };
+        assert_eq!(
+            manifest.judge_in(around).on_its_way.len(),
+            1,
+            "premise: by the sessions the picker read, the jar is on its way"
+        );
+        let judged = manifest.judge_asking_again(around);
+        assert_eq!(
+            (judged.held, judged.on_its_way.len()),
+            (std::iter::once(socket).collect(), 0),
+            "(the jars a saved session says another spyc has, those on their way)"
+        );
+    }
+
     /// #2380: the spyc that saved it holds its handover lock.
     #[test]
     fn a_verdict_of_a_session_being_handed_over_found_only_the_jar_still_there() {

@@ -12,6 +12,9 @@ use std::path::PathBuf;
 
 use super::App;
 
+/// How the exit summary's note of a cwd file not written starts.
+pub(super) const NOT_WRITTEN: &str = "cwd NOT written to";
+
 impl App {
     /// Where a confirmed quit writes the browsed directory: `--cwd-file`, else
     /// `$SPYC_CWD_FILE`, as `spyc::run` resolved it.
@@ -31,7 +34,7 @@ impl App {
             return;
         };
         let note = format!(
-            "cwd NOT written to {} ({e:#})",
+            "{NOT_WRITTEN} {} ({e:#})",
             crate::paths::display_tilde(target)
         );
         self.exit_summary = Some(match self.exit_summary.take() {

@@ -373,3 +373,68 @@ fn a_column_opened_after_a_failed_save_keeps_the_unsaved_entry() {
         assert_one_list(&app, wt, &["one", "two", "three"]);
     });
 }
+
+/// What `Hh` reads again in one column the other has too.
+#[test]
+fn a_second_spycs_change_read_in_one_column_is_in_the_other() {
+    with_worktrees(|wt, _| {
+        let mut first = two_columns_at(wt);
+        press_on(&mut spyc_at(wt), &wt.join("one"), "Ha");
+        assert!(held(&first, Side::Right).is_empty(), "premise");
+        press(&mut first, "Hhq");
+        assert_one_list(&first, wt, &["one"]);
+    });
+}
+
+/// The menu's cursor follows the entry `J` or `K` moves, so the next key
+/// moves the same one on.
+#[test]
+fn the_menus_cursor_follows_the_entry_it_moves() {
+    with_worktrees(|wt, _| {
+        let mut app = spyc_at(wt);
+        for name in ["one", "two", "three"] {
+            press_on(&mut app, &wt.join(name), "Ha");
+        }
+        press(&mut app, "HhJJ");
+        assert_eq!(saved(wt), ["two", "three", "one"], "J twice");
+        press(&mut app, "KKq");
+        assert_eq!(saved(wt), ["one", "two", "three"], "K twice");
+    });
+}
+
+/// `dd` on the menu's last entry leaves its cursor on the one that is last
+/// then, which the next `dd` takes out.
+#[test]
+fn the_menus_cursor_stays_on_the_list_as_its_last_entry_goes() {
+    with_worktrees(|wt, _| {
+        let mut app = spyc_at(wt);
+        for name in ["one", "two", "three"] {
+            press_on(&mut app, &wt.join(name), "Ha");
+        }
+        press(&mut app, "HhGdd");
+        assert_eq!(saved(wt), ["one", "two"], "premise: the last one went");
+        press(&mut app, "ddq");
+        assert_eq!(saved(wt), ["one"]);
+    });
+}
+
+/// A change that couldn't be saved is said, with its cause, and is saved as
+/// its column leaves the worktree.
+#[test]
+fn an_unsaved_change_is_said_and_saved_as_the_column_leaves() {
+    with_worktrees(|wt, other| {
+        let mut app = spyc_at(wt);
+        let list = Harpoon::disk_path(wt).unwrap();
+        std::fs::create_dir_all(&list).unwrap();
+        press_on(&mut app, &wt.join("one"), "Ha");
+        let said = app.flash_text().unwrap_or_default().to_string();
+        assert!(
+            said.starts_with("harpoon save failed: "),
+            "the failed save wasn't said: {said:?}"
+        );
+        assert_eq!(held(&app, Side::Left), ["one"], "premise: it is kept");
+        std::fs::remove_dir(&list).unwrap();
+        go_to(&mut app, other);
+        assert_eq!(saved(wt), ["one"]);
+    });
+}
