@@ -38,7 +38,7 @@ fn b_to_old(app: &mut App, archive: &Path) {
     rename(app, archive, "b.txt", "old.txt");
 }
 
-fn rename(app: &mut App, archive: &Path, from: &str, to: &str) {
+pub(super) fn rename(app: &mut App, archive: &Path, from: &str, to: &str) {
     let op = FileOp::Move {
         paths: vec![archive.join(from)],
         dest: archive.join(to),
@@ -46,19 +46,19 @@ fn rename(app: &mut App, archive: &Path, from: &str, to: &str) {
     settle(app, vec![Effect::FileOp(op)]);
 }
 
-fn remove(app: &mut App, archive: &Path, member: &str) {
+pub(super) fn remove(app: &mut App, archive: &Path, member: &str) {
     let paths = vec![archive.join(member)];
     settle(app, vec![Effect::Graveyard(GraveyardOp::Archive { paths })]);
 }
 
 /// A new file `name` beside the archive.
-fn outside(archive: &Path, name: &str) -> PathBuf {
+pub(super) fn outside(archive: &Path, name: &str) -> PathBuf {
     let at = archive.with_file_name(name);
     std::fs::write(&at, NEW).unwrap();
     at
 }
 
-fn copy_in(app: &mut App, from: PathBuf, dest: PathBuf) {
+pub(super) fn copy_in(app: &mut App, from: PathBuf, dest: PathBuf) {
     let paths = vec![from];
     settle(app, vec![Effect::FileOp(FileOp::Copy { paths, dest })]);
 }

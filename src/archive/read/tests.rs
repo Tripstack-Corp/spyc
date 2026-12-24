@@ -1812,3 +1812,31 @@ fn a_refill_after_a_root_swap_looks_in_the_checked_root() {
         Some("the user's")
     );
 }
+
+/// A compressed tar's member whose extracted copy is gone, as a discarded change's
+/// is, is read from the archive again, whole or within a reader's limit. Of two
+/// with one name it is the last, as at the mount.
+#[test]
+fn a_streamed_member_is_read_again_once_its_copy_is_gone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let archive = tmp.path().join("two.tar.gz");
+    let staging = tmp.path().join("staging");
+    let members: [(&str, &[u8], u32); 4] = [
+        ("e/two.txt", b"an earlier two", 0o644),
+        ("e/one.txt", b"one", 0o644),
+        ("./e/two.txt", b"two", 0o755),
+        ("e/three.txt", b"three", 0o644),
+    ];
+    tar_gz_at(&archive, &members);
+    let format = ArchiveFormat::TarGz;
+    let cancel = AtomicBool::new(false);
+    let indexed = stream_mount(&archive, format, &staging, 1 << 20, 1000, &cancel).unwrap();
+    let entry = indexed.index.get("e/two.txt").unwrap();
+    std::fs::remove_file(staging.join("e/two.txt")).unwrap();
+    let mut from = Origin::of(&indexed.index);
+    assert_eq!(member_bytes_within(&mut from, entry, 3).unwrap(), b"two");
+    let over = member_bytes_within(&mut from, entry, 2).expect_err("over the limit");
+    assert!(over.to_string().contains("larger"), "{over:#}");
+    let at = materialize(&mut from, entry, &staging).unwrap();
+    assert_eq!(std::fs::read(at).unwrap(), b"two");
+}
