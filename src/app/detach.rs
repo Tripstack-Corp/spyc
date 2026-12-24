@@ -404,6 +404,11 @@ impl App {
             return false;
         }
         drop(answer);
+        // For a terminal attached here, which sees only that spyc ended (#2192).
+        self.exit_summary = Some(format!(
+            "session {} moved into another spyc",
+            self.state.session_display()
+        ));
         // Its own jar ends as this spyc quits: the token opens nothing any
         // more. The spyc that takes the session takes its tabs' jars only.
         if let Some(jar) = &self.runtime.own_jar {
