@@ -126,7 +126,12 @@ fn the_agents_calls_stay_in_its_own_project(end: Signal, given: Env) {
     );
     assert!(!made, "{reply}");
     let said = reply["result"]["content"][0]["text"].as_str();
-    for told in ["no spyc has this agent's tab", "`spyc -r`", "try again"] {
+    for told in [
+        "no spyc that answers has this agent's tab",
+        "is stopped",
+        "`spyc -r`",
+        "try again",
+    ] {
         assert!(said.is_some_and(|s| s.contains(told)), "{told:?}: {reply}");
     }
     let read = asked(&mut agents, 3);
