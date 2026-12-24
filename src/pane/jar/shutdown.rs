@@ -396,6 +396,31 @@ mod tests {
         );
     }
 
+    /// #2195: a jar that ends a moment later isn't said to hold the name, also
+    /// one that wouldn't hand its exit over, as a jar whose attached terminal
+    /// collects it doesn't.
+    #[test]
+    fn a_jar_about_to_end_is_waited_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("CORIANDER_CLOVE.sock");
+        let jar = super::super::client_rule_tests::HeldLock::of(&socket);
+        let asked = Asked::at(&socket, 1);
+        assert!(asked.jar_holds_name(&socket), "premise: it holds the name");
+        assert!(
+            collect_exit(&socket, b"a token").is_err(),
+            "premise: it hands no exit over"
+        );
+        let ends = std::thread::spawn(move || {
+            // A hold, not a verdict: the look that finds the name held comes
+            // first.
+            std::thread::sleep(Duration::from_millis(500));
+            drop(jar);
+        });
+        let free = asked.lets_name_go(&socket, b"a token");
+        ends.join().unwrap();
+        assert!(free, "the jar was said to hold a name it was letting go");
+    }
+
     /// A spyc that runs hasn't shut down, though nothing is left of its jar's
     /// files; a pid with a later process has.
     #[test]

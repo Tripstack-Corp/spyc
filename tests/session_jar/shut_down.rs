@@ -104,6 +104,25 @@ fn a_shutdown_leaves_the_token_of_a_session_still_starting_at_its_name() {
     asked.says_it_ended_and_leaves_the_next_token();
 }
 
+/// A session's spyc that said it will end and was killed before it forgot the
+/// session's token leaves it kept: `spyc shutdown` forgets it.
+#[test]
+fn a_shutdown_forgets_the_token_its_spyc_left() {
+    let AskedAndGone {
+        dirs,
+        shutdown,
+        held,
+    } = AskedAndGone::new();
+    keep_token(&dirs, NAME);
+    drop(held);
+    let out = shutdown.wait_with_output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        !token_file(&dirs, NAME).exists(),
+        "the ended session's token is still kept"
+    );
+}
+
 /// `spyc attach` whose session's spyc died looks whether it ended only once
 /// another session runs at the name: that one's token is there still.
 #[test]

@@ -94,6 +94,42 @@ fn a_shutdown_whose_jar_hasnt_ended_says_it_holds_the_name() {
     });
 }
 
+/// #2195: a jar slow to keep its spyc's exit, its spyc gone, is waited for: the
+/// exit is collected once it is there, and the name goes. A shutdown that asked
+/// for it too soon would give up first, and leave the name to a jar that keeps
+/// its exit for ever. The jar stands between its record's line and the exit it
+/// keeps (`program-noted`).
+#[test]
+fn a_shutdown_waits_for_a_jar_slow_to_keep_the_exit() {
+    let dirs = Dirs::new();
+    let pause = dirs.root.path().join("pause");
+    std::fs::create_dir(&pause).unwrap();
+    own_jar::fifo(&pause, "program-noted");
+    let jar = session_kept_until_collected(
+        &dirs,
+        &[
+            ("SPYC_JAR_PAUSE", Path::new("program-noted")),
+            ("SPYC_JAR_PAUSE_DIR", &pause),
+        ],
+    );
+    let gate = {
+        let fifo = pause.join("program-noted");
+        std::thread::spawn(move || {
+            let held = held_at(fifo);
+            // A hold, not a verdict: longer than a shutdown that asks at once
+            // waits for the exit.
+            std::thread::sleep(Duration::from_secs(7));
+            drop(held);
+        })
+    };
+    let said = shut_down(&dirs);
+    gate.join().unwrap();
+    assert!(said.contains("has shut down"), "{said}");
+    eventually("the ended session's jar lets its name go", || {
+        name_is_free(&jar)
+    });
+}
+
 /// #2195: a session shut down with a terminal attached lets its name go too:
 /// that terminal owns the jar, and collects the exit itself.
 #[test]
