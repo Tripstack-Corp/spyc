@@ -1509,3 +1509,44 @@ fn a_quit_keeps_a_task_being_taken_back_that_was_let_go() {
 fn a_quit_keeps_a_task_just_landed_that_was_let_go() {
     a_quit_keeps_a_task_let_go(true);
 }
+
+/// #2501: a quit that ends the only thing its session had to bring back, a
+/// running task, leaves no session behind and doesn't say `spyc -r` restores
+/// one, keeping what else its last line said. One with a split to bring back
+/// stays, without the task.
+#[test]
+fn a_quit_that_ended_all_its_session_had_leaves_none() {
+    for split in [false, true] {
+        let dir = short_dir();
+        let _program = EndIfOutlived(dir.path());
+        crate::state::with_state_root(dir.path(), || {
+            let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+            app.state.session_id = Some(4242);
+            start(&mut app, dir.path(), End::Lost);
+            app.state.active_project_mut().vsplit = split.then_some(state::VSplit {
+                width_pct: 50,
+                mode: state::VsplitMode::TopOnly,
+                focus: state::Side::Left,
+            });
+            app.runtime.cwd_file = Some(dir.path().join("no-such-dir").join("cwd"));
+            app.save_session();
+            app.write_cwd_file();
+            assert!(
+                crate::state::sessions::session_exists(4242),
+                "premise: saved before the teardown, for a crash part-way through it"
+            );
+            app.end_tasks_at_quit();
+            let said = app.exit_summary.clone().unwrap_or_default();
+            assert_eq!(
+                (
+                    crate::state::sessions::session_exists(4242),
+                    said.contains("restore with spyc -r")
+                ),
+                (split, split),
+                "with a split: {split}: {said}"
+            );
+            assert_eq!(said.contains("no session saved"), !split, "{said}");
+            assert!(said.contains("cwd NOT written to"), "{said}");
+        });
+    }
+}
