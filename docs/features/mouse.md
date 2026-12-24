@@ -82,7 +82,7 @@ quick-select and `y` in the pager are the mouse-free yank paths.
 
 Each row shows the key that does the same, so the menu teaches it: your own
 where you have [bound one](../config/keymap.md), and none where a binding of
-yours took the default's first key and no key is left. A row
+yours took the default's first key, even if a second default still works. A row
 shown with `(list)` works from the file list, since in the pane the key
 would be typed into the agent. `↑` and `↓` highlight a row and `Enter` fires
 it; `Esc` closes the menu. A menu too tall for the screen flows into columns,
