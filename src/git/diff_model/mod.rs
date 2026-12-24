@@ -350,6 +350,7 @@ mod tests {
     use super::{
         diff_cached, diff_head_to_worktree, diff_index_to_worktree, diff_since_base, show_model,
     };
+    use crate::fork_lock::Fork;
     use crate::git::model::{DiffKind, DiffModel, FileStatus, LineOrigin};
     use crate::git::test_support::run_git;
     use std::path::{Path, PathBuf};
@@ -561,6 +562,73 @@ mod tests {
             every_scope(&root),
             [renamed(), vec![], renamed(), renamed()]
         );
+    }
+
+    /// What each scope of the repository at `root` shows, as the pager draws
+    /// it: `gD`, `gu`, `gd`, `gm`.
+    fn every_scope_drawn(root: &Path) -> [String; 4] {
+        use crate::ui::{diff_render, theme::Theme};
+        [
+            diff_cached(root, &[]).unwrap(),
+            diff_index_to_worktree(root, &[]).unwrap(),
+            diff_head_to_worktree(root, &[]).unwrap(),
+            diff_since_base(root, Some("main"), &[]).unwrap().model,
+        ]
+        .map(|model| {
+            let (theme, layout) = (Theme::default(), diff_render::DiffLayout::Unified);
+            diff_render::render_diff(&model, &theme, layout, 80)
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+    }
+
+    /// #2510: a submodule both branches moved, each its own way, is in
+    /// conflict after the merge, and every scope says so and names both
+    /// commits, wherever the submodule itself is at.
+    #[test]
+    fn a_submodule_in_conflict_is_listed_in_every_scope() {
+        let (_tmp, root) = repo_with_commit();
+        let commit_sub = |name: &str| {
+            let id = commit_in_sub(&root, name);
+            run_git(&root, &["add", "sub"]);
+            run_git(&root, &["commit", "-q", "-m", name]);
+            id
+        };
+        let base = commit_sub("base");
+        run_git(&root, &["checkout", "-q", "-b", "other"]);
+        let theirs = commit_sub("theirs");
+        run_git(&root, &["checkout", "-q", "main"]);
+        run_git(&root.join("sub"), &["reset", "-q", "--hard", &base]);
+        let ours = commit_sub("ours");
+        let merge = crate::git::test_support::git_command(&root)
+            .args(["merge", "-q", "other"])
+            .fork_output()
+            .unwrap();
+        assert!(!merge.status.success(), "premise: {merge:?}");
+        let status = run_git(&root, &["status", "--porcelain"]);
+        assert_eq!(status, "UU sub\n", "premise");
+
+        let said = format!(
+            "modified   sub\nSubmodule in conflict: ours {}, theirs {}",
+            &ours[..7],
+            &theirs[..7]
+        );
+        assert_eq!(every_scope_drawn(&root), [(); 4].map(|()| said.clone()));
+
+        run_git(&root.join("sub"), &["checkout", "-q", &theirs]);
+        assert_eq!(every_scope_drawn(&root), [(); 4].map(|()| said.clone()));
+        std::fs::remove_dir_all(root.join("sub")).unwrap();
+        assert_eq!(every_scope_drawn(&root), [(); 4].map(|()| said.clone()));
+
+        // Taking a side ends it.
+        run_git(
+            &root,
+            &["update-index", "--cacheinfo", &format!("160000,{ours},sub")],
+        );
+        let after = every_scope_drawn(&root).join("\n");
+        assert!(!after.contains("conflict"), "{after}");
     }
 
     /// A file put where a submodule was: the working-tree scopes show the
