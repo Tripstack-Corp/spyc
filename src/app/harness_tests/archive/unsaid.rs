@@ -86,3 +86,64 @@ fn a_member_opens_as_the_archive_has_it_once_its_change_is_discarded() {
         assert_eq!(badge(app, archive), "~1", "{how}");
     });
 }
+
+// ── a save after `R` ─────────────────────────────────────────────────────────
+
+/// As `a_member_saved_between_its_removal_and_the_write_is_a_file_to_add`, the
+/// member having a change pending before its `R` too. That one goes with it.
+#[test]
+fn a_changed_member_saved_again_after_its_removal_is_a_file_to_add() {
+    each_way(|app, archive, how| {
+        changed(app, archive, "b.txt", how);
+        let b = opened(app, archive, "b.txt");
+        remove(app, archive, "b.txt");
+        app.scan_archive_edits();
+        save(&b, AGAIN, false);
+        noticed(app, archive, how);
+        write_back(app);
+        let said = app.flash_text().unwrap_or_default().to_string();
+        assert_eq!(badge(app, archive), "+1", "{how}: {said}");
+        assert_eq!(text(app, archive, "b.txt"), AGAIN, "{how}");
+        assert!(said.contains("b.txt"), "{how}: nothing said: {said}");
+    });
+}
+
+#[test]
+fn a_member_an_editor_saves_again_after_its_removal_is_a_file_to_add() {
+    each_way(|app, archive, how| {
+        let b = opened(app, archive, "b.txt");
+        let copy = app.editor_file(&b).expect("a copy for the editor");
+        std::fs::write(&copy, SAVED).unwrap();
+        noticed(app, archive, how);
+        remove(app, archive, "b.txt");
+        std::fs::write(&copy, AGAIN).unwrap();
+        noticed(app, archive, how);
+        write_back(app);
+        let said = app.flash_text().unwrap_or_default().to_string();
+        assert_eq!(badge(app, archive), "+1", "{how}: {said}");
+        assert_eq!(text(app, archive, "b.txt"), AGAIN, "{how}");
+    });
+}
+
+/// The change goes with its member, and a discard brings back what the archive
+/// has.
+#[test]
+fn a_changed_member_that_is_removed_goes_with_its_change() {
+    for discarded in [false, true] {
+        each_way(|app, archive, how| {
+            changed(app, archive, "b.txt", how);
+            remove(app, archive, "b.txt");
+            app.scan_archive_edits();
+            if discarded {
+                let _ = app.cmd_archive("discard");
+                let _ = opened(app, archive, "b.txt");
+                assert_eq!(text(app, archive, "b.txt"), "original b\n", "{how}");
+            } else {
+                write_back(app);
+                assert_eq!(names(app, archive), ["a.txt", "c.txt"], "{how}");
+            }
+            app.scan_archive_edits();
+            assert_eq!(badge(app, archive), "", "{how}, discarded {discarded}");
+        });
+    }
+}
