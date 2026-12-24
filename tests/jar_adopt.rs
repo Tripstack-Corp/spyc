@@ -2619,6 +2619,8 @@ fn discarding_a_jar_no_spyc_owns_asks_first() {
     second.eventually("the program ends", || !alive(program));
 }
 
+#[path = "jar_adopt/codex_entry.rs"]
+mod codex_entry;
 #[path = "jar_adopt/held_calls.rs"]
 mod held_calls;
 #[path = "jar_adopt/knobs.rs"]

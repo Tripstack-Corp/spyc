@@ -75,8 +75,8 @@ fn with(env: &[(String, String)], name: &str, value: Option<&Path>) -> Vec<(Stri
 enum Env {
     /// All of it.
     Whole,
-    /// No jar's name: a tab under `[pane] jars = false`, and codex, whose
-    /// entry passes its proxy the other two names alone.
+    /// No jar's name: a tab under `[pane] jars = false`, and codex with an
+    /// entry a 3.0.0 spyc wrote, which passes its proxy the other two alone.
     NoJar,
     /// The name of a jar that has gone.
     JarGone,
@@ -335,6 +335,15 @@ fn an_agent_of_a_spyc_in_a_pane_with_no_jars_acts_in_its_own_project() {
     let nested = spyc_in_a_pane(false);
     assert_eq!(given(&nested.agent, "SPYC_JAR_SOCKET"), None);
     nested.acts_in_its_own_project(&nested.agent);
+}
+
+/// Codex run by a script in such a spyc's jarred tab: the pane and the spyc
+/// its proxy is told are the outer ones, and the jar alone is its own (#2611).
+#[test]
+fn codex_in_a_script_of_a_spyc_in_a_pane_acts_in_its_own_project() {
+    let nested = spyc_in_a_pane(true);
+    let env = codex_entry::passed_by_codex(&nested.dirs, &nested.script);
+    nested.acts_in_its_own_project(&env);
 }
 
 /// A tab an earlier spyc started, which passed the outer pane's jar on.
