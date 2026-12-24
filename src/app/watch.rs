@@ -969,6 +969,32 @@ mod tests {
         assert_eq!(w.0.get(&later), Some(&RecursiveMode::NonRecursive));
     }
 
+    /// A watcher that takes no watch: the user's budget is spent.
+    struct Refuses;
+
+    impl Watches for Refuses {
+        fn watch(&mut self, _: &Path, _: RecursiveMode) -> bool {
+            false
+        }
+
+        fn unwatch(&mut self, _: &Path) {}
+    }
+
+    /// A listing that took no watch at all is said to be unheard, so a step
+    /// into a folder beneath it looks for what changed there.
+    #[test]
+    fn a_listing_that_took_no_watch_is_said_to_be_unheard() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (left, right) = (tmp.path().join("left"), tmp.path().join("right"));
+        for d in [&left, &right] {
+            std::fs::create_dir(d).unwrap();
+        }
+        let mut slots = Slots::default();
+        slots.sync_listing(&mut Refuses, &left, None, Some(&right), None, None);
+        let unheard = [&left, &right].map(|d| (d.clone(), false)).to_vec();
+        assert_eq!(slots.reach(), super::WatchReach(unheard));
+    }
+
     /// A config dir no longer named is unwatched, unless a column stands in it.
     #[test]
     fn a_config_dir_no_longer_named_is_unwatched_unless_a_listing_holds_it() {
