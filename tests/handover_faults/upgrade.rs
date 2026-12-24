@@ -342,3 +342,55 @@ fn an_upgrade_whose_jars_files_are_gone_waits_for_its_jar() {
     wait_owned(&world, &jars, own);
     assert_eq!(world.starts(), starts, "a tab's program started again");
 }
+
+/// #2502: `:upgrade` in place leaves the full screen and says what spyc goes
+/// to, there while the new spyc starts, which can take seconds on a first run.
+#[test]
+fn an_upgrade_in_place_says_so_until_the_new_spyc_draws() {
+    let _turn = Turn::take();
+    let (world, go) = World::pausing_spyc_at("upgrade.exec");
+    let (installed, socket, jars) = moved_into_its_jar(&world);
+    let own = answered_pid(&socket, "program_pid");
+    wait_owned(&world, &jars, own);
+    newer_install(&installed);
+    let terminal = Terminal::attach(&world, &socket);
+    eventually(
+        "spyc draws on the attached terminal",
+        || terminal.text().contains("alpha-files.txt"),
+        || terminal.text(),
+    );
+    terminal.type_keys(b":upgrade\r");
+    let gate = detach_window::hold(&go, "the upgrade stands before its new spyc runs");
+    let on_its_own_screen = || {
+        let text = terminal.text();
+        let left = text.rfind("\x1b[?1049l").map(|at| text[at..].to_string());
+        left.unwrap_or_default()
+    };
+    eventually(
+        "the full screen left",
+        || !on_its_own_screen().is_empty(),
+        || terminal.text(),
+    );
+    // What spyc wrote before it stood there may still be on its way here.
+    let mut looks = 0;
+    let said = format!("[upgrading to the spyc at {}", installed.display());
+    while !on_its_own_screen().contains(&said) {
+        looks += 1;
+        assert!(
+            looks < 100,
+            "nothing says the upgrade goes on: {:?}",
+            on_its_own_screen()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    drop(gate);
+    upgraded_there(&world, &socket, own, &terminal);
+    eventually(
+        "the new spyc draws",
+        || {
+            let text = terminal.text();
+            (text.rfind(ALT_SCREEN)).is_some_and(|at| text[at..].contains("alpha-files.txt"))
+        },
+        || terminal.text(),
+    );
+}
