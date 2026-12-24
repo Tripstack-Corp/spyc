@@ -86,6 +86,7 @@ pub(super) fn gone(socket: &Path, watch: Option<&Watch>) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use std::os::unix::net::UnixListener;
+    use std::os::unix::process::CommandExt as _;
 
     use spyc_jar::proto::{self, Role};
 
@@ -305,12 +306,18 @@ mod tests {
 
     /// SPYC-TRAP `jar-never-twice`: a quit ended the program the jar had, and
     /// the one the save names still runs. The start looks for that one, and is
-    /// refused beside it.
+    /// refused beside it. A program of its own, leading its group as a tab's
+    /// does: a look never counts spyc's own process.
     #[test]
     fn a_start_after_a_quits_end_looks_for_the_program_the_save_names() {
-        let me = std::process::id();
+        // Ends once its input does, so with the test's process too.
+        let mut program = std::process::Command::new("cat")
+            .stdin(std::process::Stdio::piped())
+            .process_group(0)
+            .fork_spawn()
+            .expect("spawn cat");
         let saved = Earlier::Ran {
-            program: crate::pane::jar::process_of(me).unwrap(),
+            program: crate::pane::jar::process_of(program.id()).unwrap(),
             told: false,
             jarred: true,
         };
@@ -319,7 +326,8 @@ mod tests {
             .and_then(crate::pane::earlier::refused)
             .and_then(|refused| refused.program)
             .map(|program| program.pid);
-        assert_eq!(beside, Some(me), "{start:?}");
+        assert_eq!(beside, Some(program.id()), "{start:?}");
+        assert!(program.wait().is_ok(), "its input closed, it ends");
     }
 
     /// A program that has ended, its jar not yet saying so (it hasn't
