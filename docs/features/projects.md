@@ -178,8 +178,10 @@ projects are open, their chips take the project's place) and persist across
   waiting; `^d` again stops waiting, ends that jar, and spyc stays. A
   `:detach project` or `:detach tab` whose session's jar hasn't answered
   says so too, and `^d` then stops waiting and ends that jar; the project
-  or tab stays, its tabs with it. Until that note, `^d` is dropped with
-  every other key.
+  or tab stays, its tabs with it. A `^d` that comes just after
+  such a wait has ended, before any other key, was likely meant for the wait:
+  spyc says so and detaches nothing, and `^d` again detaches it. Until that
+  note, `^d` is dropped with every other key.
 
 ## Session management
 

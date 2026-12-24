@@ -329,7 +329,8 @@ impl App {
                 }
             };
             self.runtime.handover_state.starting = false;
-            self.runtime.handover_state.slow = false;
+            self.runtime.handover_state.spent_ctrl_d |=
+                std::mem::take(&mut self.runtime.handover_state.slow);
             self.state.clear_progress_flash();
             match started {
                 Ok(()) => {}

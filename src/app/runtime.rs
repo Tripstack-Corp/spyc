@@ -106,6 +106,10 @@ pub(super) struct HandoverState {
     /// Whether the start said its jar hasn't answered, so `^d` again stops
     /// waiting.
     pub(super) slow: bool,
+    /// A wait said to be slow, which `^d` stops, has landed, and no key has
+    /// come since: the next `^d` was pressed for that wait, and detaches
+    /// nothing (#2176).
+    pub(super) spent_ctrl_d: bool,
     /// The name the session went by before this `^d` took another, which
     /// it goes by again when the `^d` stays.
     pub(super) first_name: Option<String>,

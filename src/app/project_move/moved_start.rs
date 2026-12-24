@@ -223,6 +223,8 @@ impl App {
                     continue;
                 }
             };
+            let said = |wait: &MovedWait| wait.name == name && wait.said;
+            self.runtime.handover_state.spent_ctrl_d |= self.runtime.moved_waits.iter().any(said);
             self.runtime.moved_waits.retain(|wait| wait.name != name);
             // Before the let-go, whose save of this session it would hold.
             self.runtime.handover_state.moving = false;
