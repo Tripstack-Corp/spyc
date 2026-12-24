@@ -1394,7 +1394,7 @@ mod foreground_exec_tests {
     use super::ForegroundExec;
     use std::sync::Arc;
     use std::sync::atomic::AtomicBool;
-    use std::sync::atomic::Ordering::{Acquire, Release};
+    use std::sync::atomic::Ordering::{AcqRel, Acquire, Release};
     use std::time::{Duration, Instant};
 
     /// The ForegroundExec park handshake acks (proving the reader
@@ -1443,28 +1443,54 @@ mod foreground_exec_tests {
         let _ = handle.join();
     }
 
-    /// #2610: a reader waits for a key with no end, so a stop rings it. This
-    /// one stands in for it: only a window's change ends its wait.
+    /// #2610: a reader waits for a key with no end, so a stop rings it, and
+    /// again until it ends: a ring before crossterm takes the signal is lost.
+    /// In a process of its own, as the signal is the whole process's, and
+    /// another test's bell would do.
     #[test]
-    fn a_stop_ends_a_wait_that_no_key_does() {
+    fn a_stop_rings_a_reader_again_that_missed_the_first_ring() {
+        let helper = "app::proc::foreground_exec_tests::a_reader_that_ends_at_the_second_ring";
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", helper, "--ignored", "--nocapture"])
+            .env(FG_HELPER, "1")
+            .fork_output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(
+            out.status.success() && said.contains(ASKED),
+            "{said}{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    /// The stand-in for the reader ends once it is told to and has heard the
+    /// bell a second time.
+    #[test]
+    #[ignore = "run by a_stop_rings_a_reader_again_that_missed_the_first_ring"]
+    fn a_reader_that_ends_at_the_second_ring() {
+        if std::env::var_os(FG_HELPER).is_none() {
+            return;
+        }
         let rung = Arc::new(AtomicBool::new(false));
         let change = signal_hook::consts::SIGWINCH;
-        let heard = signal_hook::flag::register(change, Arc::clone(&rung)).unwrap();
+        signal_hook::flag::register(change, Arc::clone(&rung)).unwrap();
         let stop = Arc::new(AtomicBool::new(false));
         let reader = {
             let stop = Arc::clone(&stop);
             std::thread::spawn(move || {
-                while !(stop.load(Acquire) && rung.load(Acquire)) {
-                    std::thread::sleep(Duration::from_millis(1));
+                for _ring in 0..2 {
+                    while !(stop.load(Acquire) && rung.swap(false, AcqRel)) {
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
                 }
             })
         };
-        let handle = handle_on(reader, stop);
-        let stopped = std::thread::spawn(move || drop(handle));
-        crate::patience::until("the reader's end", Duration::from_millis(1), || {
-            stopped.is_finished()
-        });
-        signal_hook::low_level::unregister(heard);
+        let mut handle = handle_on(reader, stop);
+        assert!(
+            handle.stop_within(crate::patience::HANG_GUARD),
+            "the bell wasn't rung again"
+        );
+        println!("{ASKED}");
     }
 
     /// The handle of `reader`, a thread that stands in for the input reader,
