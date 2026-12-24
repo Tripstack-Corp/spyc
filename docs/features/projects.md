@@ -479,7 +479,7 @@ which it would drop.
 
 If the spyc installed is older than the one running, as after you put an earlier release back,
 `:upgrade` says so and asks before it moves the session to it. Only `y` moves it; any other key
-stays. spyc asks the installed one its version first: one slow to answer, as a new binary can be
+stays, and one typed before the question shows does neither. spyc asks the installed one its version first: one slow to answer, as a new binary can be
 on macOS, is waited for, and one that can't run is refused, saying why. The same version built again counts as an upgrade.
 With unwritten archive changes too, it asks about those next.
 

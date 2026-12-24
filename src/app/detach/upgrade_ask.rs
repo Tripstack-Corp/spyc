@@ -2,7 +2,9 @@
 //! asks the installed spyc its version on a worker (`spyc --version`), with no
 //! clock on the answer: an older one is moved to only after a `y`
 //! (`PromptKind::OlderUpgrade`), and one that can't run at all is refused with
-//! why, the session staying where it is. The same version, a newer one, or one
+//! why, the session staying where it is. The question comes up whenever the
+//! look ends, under what is typed to an agent too, so only a key read after it
+//! was drawn answers it (#2580). The same version, a newer one, or one
 //! that can't be read goes on as asked. What was looked at or agreed to is a
 //! file as it was then ([`BinaryStamp`]): one installed since is looked at anew.
 
@@ -131,7 +133,7 @@ impl App {
             return false;
         }
         let ours = version_order::ours().map_or_else(String::new, |v| format!(" ({v})"));
-        self.state.mode = Mode::Prompting(Prompt::simple(
+        let question = Prompt::simple(
             PromptKind::OlderUpgrade,
             format!(
                 "The spyc installed at {} is {}, older than this one{ours}. Move this session \
@@ -142,7 +144,8 @@ impl App {
                 ),
                 spyc_jar::clean::shown_name(&version.to_string()),
             ),
-        ));
+        );
+        self.state.mode = Mode::Prompting(question.answered_once_drawn());
         true
     }
 
