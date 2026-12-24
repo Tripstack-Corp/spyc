@@ -31,10 +31,16 @@ fn a_pick_takes_back_a_jar_another_spyc_lets_go_a_moment_later() {
         assert_eq!(judged, [None], "premise: the jar is asked");
         app.open_session_picker("sessions", all, judged);
         let _ = app.pick_session(0);
-        // What the jar says while the other owns it: a pick made on that
-        // leaves its tab for the other.
-        std::thread::sleep(Duration::from_secs(1));
-        let _ = app.apply_sessions_judged();
+        // What the jar says while the other owns it, asked before the pick and
+        // after it: a pick made on that leaves its tab for the other.
+        for _ in 0..30 {
+            app.wait_for_judged_sessions(Duration::from_millis(100));
+            let _ = app.apply_sessions_judged();
+            if app.state.session_pick.is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
         if app.state.session_pick.is_none() {
             eventually("the pick's tab settled", || settled(&mut app));
         }
