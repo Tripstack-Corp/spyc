@@ -519,6 +519,14 @@ const KEPT: &[Kept] = &[
         "a terminal that reads nothing for longer than the attach client's ping: the clock is the case",
     ),
     kept(
+        "tests/handover_faults/panics.rs",
+        "a_panic_puts_the_screen_back_after_the_frame_a_slow_terminal_takes",
+        Shape::SleepThenAssert,
+        "let mut looks = (0..50).inspect(|_| std::thread::sleep(Duration::from_millis(20)));",
+        1,
+        "a frame drawn after the screen is put back, looked for while spyc is held at app.gone: an absence nothing reports, and a slow machine can only miss a wrong build",
+    ),
+    kept(
         "tests/jar_attach.rs",
         "keys_typed_as_the_client_takes_its_connection_into_use_reach_the_program",
         Shape::SleepThenAssert,
