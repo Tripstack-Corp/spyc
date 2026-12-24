@@ -121,8 +121,18 @@ pub const fn terminal_kind(ssh: bool) -> &'static str {
     if ssh { "ssh" } else { "local" }
 }
 
+/// The window's size as the terminal reads: 0 on a side it was never given.
 fn size() -> (u16, u16) {
     termios::tcgetwinsize(std::io::stdout().as_fd()).map_or((24, 80), |w| (w.ws_row, w.ws_col))
+}
+
+/// The size an attach starts with: 24 rows or 80 columns for a side that
+/// reads as 0, as a serial console's does (#1866).
+const fn usable((rows, cols): (u16, u16)) -> (u16, u16) {
+    (
+        if rows == 0 { 24 } else { rows },
+        if cols == 0 { 80 } else { cols },
+    )
 }
 
 const fn resize((rows, cols): (u16, u16)) -> Msg {
@@ -146,9 +156,9 @@ enum Ended {
 /// The connection keys and sizes go out on, `None` between connections.
 type Link = Arc<Mutex<Option<Connected>>>;
 
-/// A connection in use, and the window's size when this connection last sent
-/// one: kept with the connection, so a resize the last one missed is seen as
-/// one by the next (#2525).
+/// A connection in use, and what the window's size read as when this
+/// connection last sent one: kept with the connection, so a resize the last
+/// one missed is seen as one by the next (#2525).
 struct Connected {
     tx: Outbox,
     size: (u16, u16),
@@ -248,7 +258,7 @@ fn start(
 }
 
 /// What a connection starts with: the terminal, the replay and the window's
-/// size, which it returns.
+/// size, which it returns as the terminal reads.
 fn send_start(tx: &Outbox, written: &AtomicU64) -> std::io::Result<(u16, u16)> {
     // What kind of terminal this is, sent before any input: the program reads
     // it once a terminal attaches (spyc routes OSC 52 and 9 by it).
@@ -265,7 +275,7 @@ fn send_start(tx: &Outbox, written: &AtomicU64) -> std::io::Result<(u16, u16)> {
     // The jar tells its program this owner attached (`attached`), and the
     // program repaints for it; this terminal's size is all it needs from here.
     let size = size();
-    tx.send(&resize(size))?;
+    tx.send(&resize(usable(size)))?;
     Ok(size)
 }
 
@@ -478,7 +488,8 @@ fn input_waits(stdin: &std::io::Stdin) -> bool {
 }
 
 /// Size changes, polled: a SIGWINCH handler would need `unsafe`. Between
-/// connections nothing is looked at, so the next one finds the change.
+/// connections nothing is looked at, so the next one finds the change. A
+/// window squeezed to nothing is sent as it reads: its program draws for it.
 fn relay_size(link: &Link) -> anyhow::Result<()> {
     let link = Arc::clone(link);
     crate::threads::start("attach-size", move || {
