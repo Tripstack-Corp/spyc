@@ -105,8 +105,8 @@ impl Drop for ReaderDeath {
 /// process-global reader mutex indefinitely — so a parked reader holds
 /// no lock and issues no tty read, leaving a foreground child's stdin
 /// uncontended. On park it drains crossterm's buffered events to empty
-/// (dropping them) BEFORE acking, so nothing is stranded across the
-/// child's tty ownership.
+/// BEFORE acking ([`Reader::drain_to_park`]), so nothing is stranded
+/// across the child's tty ownership.
 pub(super) fn spawn_input_reader(
     tx: std::sync::mpsc::Sender<Message>,
     sent: std::sync::Arc<std::sync::atomic::AtomicU64>,
@@ -216,16 +216,8 @@ impl Reader {
             if self.park.load(Acquire) {
                 // Reached only at loop top, i.e. AFTER any poll/read
                 // returned: we hold no crossterm lock and issue no tty read.
-                // Drain buffered events to empty (dropped), what is held
-                // with them, so none is stranded across the child's tty
-                // ownership, then ack and park. Spurious unparks are safe —
-                // the loop top re-checks `park`.
-                strings.forget_held();
-                while matches!(event::poll(Duration::ZERO), Ok(true)) {
-                    if event::read().is_err() {
-                        break;
-                    }
-                }
+                // Spurious unparks are safe — the loop top re-checks `park`.
+                self.drain_to_park(&mut strings);
                 self.acked.store(true, Release);
                 std::thread::park();
                 continue;
@@ -337,8 +329,10 @@ impl ForegroundExec {
         self.reader.unpark();
     }
 
-    /// Run `f` with the reader parked, so only `f` reads the tty.
+    /// Run `f` with the reader parked, so only `f` reads the tty. What was
+    /// typed before goes to the loop.
     fn with_reader_parked<R>(&self, f: impl FnOnce() -> R) -> R {
+        let _kept = typed::Kept::new();
         self.park_and_wait();
         let r = f();
         self.unpark_reader();
