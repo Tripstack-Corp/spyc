@@ -95,8 +95,11 @@ const NAMED_PARAMS: &[&str] = &["cmd", "command", "cmd_display", "title", "label
 /// The calls that clean a name; what is inside one is clean.
 const CLEANERS: &[&str] = &[
     "clean::shown(",
+    "clean::shown_joined(",
     "clean::shown_name(",
+    "clean::shown_name_joined(",
     "clean::shown_path(",
+    "clean::shown_path_joined(",
     "clean::seen(",
     "shown_label(",
     "shown(",
@@ -131,7 +134,7 @@ const SHOWN_RAW: &[(&str, &str, &str)] = &[
     (
         "src/app/menus.rs",
         "{title} · ? all keys",
-        "a menu's title, which each caller has cleaned: a tab's label by `TabLabel::shown()` (`tab_target`), a file's name by `clean::shown_path` and a project's by `clean::shown_name`",
+        "a menu's title, which each caller has cleaned: a tab's label by `TabLabel::shown()` (`tab_target`), a file's name by `clean::shown_path_joined` and a project's by `clean::shown_name_joined`",
     ),
     (
         "src/app/render/overlays.rs",
@@ -825,7 +828,12 @@ fn path_cut_offenders(code: &[char]) -> (usize, Vec<String>) {
             offenders.push(statement.split_whitespace().collect::<Vec<_>>().join(" "));
         }
     }
-    for cleaner in ["clean::shown(", "clean::shown_name("] {
+    for cleaner in [
+        "clean::shown(",
+        "clean::shown_joined(",
+        "clean::shown_name(",
+        "clean::shown_name_joined(",
+    ] {
         for at in find_all(code, cleaner) {
             let open = at + cleaner.chars().count() - 1;
             let Some(close) = closing(code, open) else {

@@ -30,8 +30,21 @@ pub const AT_LEAST: usize = 24;
 /// start; the count fits inside `at_most`, which is at least [`AT_LEAST`].
 /// Shown again, it is unchanged.
 pub fn shown(text: &str, at_most: usize) -> String {
+    cut_end(&pieces(text, false), at_most)
+}
+
+/// [`shown`], a joiner inside a word or an emoji kept.
+///
+/// One or two zero-width joiners or non-joiners (U+200D, U+200C) between
+/// characters that are seen are ordinary text: in an emoji sequence (woman
+/// technologist), or in a Persian or Indic word. A longer run, or one at the
+/// text's start or end, is escaped.
+pub fn shown_joined(text: &str, at_most: usize) -> String {
+    cut_end(&pieces(text, true), at_most)
+}
+
+fn cut_end(pieces: &[String], at_most: usize) -> String {
     let at_most = at_most.max(AT_LEAST);
-    let pieces = pieces(text);
     let out = pieces.concat();
     if out.width() <= at_most {
         return out;
@@ -41,7 +54,7 @@ pub fn shown(text: &str, at_most: usize) -> String {
     let room = at_most.saturating_sub(cut_mark(total).width());
     let mut kept: Vec<&str> = Vec::new();
     let mut columns = 0;
-    for piece in &pieces {
+    for piece in pieces {
         columns += piece.width();
         if columns > room {
             break;
@@ -53,7 +66,10 @@ pub fn shown(text: &str, at_most: usize) -> String {
     while kept.concat().width() > room {
         kept.pop();
     }
-    while kept.last() == Some(&" ") {
+    while kept
+        .last()
+        .is_some_and(|p| *p == " " || p.chars().all(joiner))
+    {
         kept.pop();
     }
     let kept = kept.concat();
@@ -69,8 +85,17 @@ pub fn shown(text: &str, at_most: usize) -> String {
 /// room keeps its end. What is kept never starts with a mark that would join
 /// the `…`. Shown again, it is unchanged.
 pub fn shown_path(path: &str, at_most: usize) -> String {
+    cut_front(&pieces(path, false), at_most)
+}
+
+/// [`shown_path`], a joiner inside a word or an emoji kept as
+/// [`shown_joined`] keeps it.
+pub fn shown_path_joined(path: &str, at_most: usize) -> String {
+    cut_front(&pieces(path, true), at_most)
+}
+
+fn cut_front(pieces: &[String], at_most: usize) -> String {
     let at_most = at_most.max(AT_LEAST);
-    let pieces = pieces(path);
     let out = pieces.concat();
     if out.width() <= at_most {
         return out;
@@ -121,14 +146,62 @@ pub fn seen(text: &str) -> String {
     out
 }
 
-/// `text` escaped as [`seen`] escapes it, as the pieces a cut keeps or
-/// drops whole: a character, or a whole escape.
+/// [`seen`], a joiner inside a word or an emoji kept as [`shown_joined`]
+/// keeps it.
+///
+/// For text that may be handed back as the name it is.
+pub fn seen_joined(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for (c, joins) in with_joins(text) {
+        if !joins && (c.is_control() || unseen(c)) {
+            out.extend(c.escape_default());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Each character of `text`, and whether it is a joiner between two that are
+/// seen, in a run of one or two.
+fn with_joins(text: &str) -> Vec<(char, bool)> {
+    let mut out: Vec<(char, bool)> = text.chars().map(|c| (c, false)).collect();
+    let mut at = 0;
+    while at < out.len() {
+        let run = out[at..].iter().take_while(|(c, _)| joiner(*c)).count();
+        let seen_at = |i: usize| out.get(i).is_some_and(|(c, _)| visible(*c));
+        if (1..=2).contains(&run) && at > 0 && seen_at(at - 1) && seen_at(at + run) {
+            for (_, joins) in &mut out[at..at + run] {
+                *joins = true;
+            }
+        }
+        at += run.max(1);
+    }
+    out
+}
+
+/// A zero-width joiner or non-joiner.
+const fn joiner(c: char) -> bool {
+    matches!(c, '\u{200C}' | '\u{200D}')
+}
+
+/// A character [`seen`] keeps that takes a place of its own: a joiner beside
+/// one joins it to its neighbour.
+const fn visible(c: char) -> bool {
+    !(c.is_control() || c.is_whitespace() || unseen(c))
+}
+
+/// `text` escaped as [`seen`] escapes it, or [`seen_joined`] when
+/// `keep_joins`, as the pieces a cut keeps or drops whole: a character, or a
+/// whole escape.
 ///
 /// Each run of other whitespace becomes one space, and the ends are trimmed.
-fn pieces(text: &str) -> Vec<String> {
+fn pieces(text: &str, keep_joins: bool) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for c in text.trim().chars() {
-        if c.is_control() || unseen(c) {
+    for (c, joins) in with_joins(text.trim()) {
+        if keep_joins && joins {
+            out.push(c.to_string());
+        } else if c.is_control() || unseen(c) {
             out.push(c.escape_default().collect());
         } else if c.is_whitespace() {
             if out.last().is_none_or(|p| p != " ") {
@@ -145,6 +218,12 @@ fn pieces(text: &str) -> Vec<String> {
 /// [`NAME_AT_MOST`].
 pub fn shown_name(name: &str) -> String {
     shown(name, NAME_AT_MOST)
+}
+
+/// [`shown_name`], a joiner inside a word or an emoji kept as
+/// [`shown_joined`] keeps it.
+pub fn shown_name_joined(name: &str) -> String {
+    shown_joined(name, NAME_AT_MOST)
 }
 
 /// The most a cut's mark counts; past it the mark says `9999999+`, so it fits
@@ -216,7 +295,9 @@ pub const fn unseen(c: char) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{NAME_AT_MOST, seen, shown, shown_name, shown_path, unseen};
+    use super::{
+        NAME_AT_MOST, seen, shown, shown_joined, shown_name, shown_path, shown_path_joined, unseen,
+    };
 
     /// One of each range `unseen` holds, its first and its last.
     const FORMAT: &[char] = &[
@@ -436,6 +517,37 @@ mod tests {
         let out = shown_path(&format!("/{}", "\u{2764}\u{fe0f}".repeat(50)), 30);
         assert!(out.width() <= 30, "{out}");
         assert!(out.ends_with("\u{2764}\u{fe0f}"), "{out}");
+    }
+
+    /// Inside a word or an emoji a joiner is kept; a cut leaves none at its
+    /// edge, where it would join the mark; and shown again it is unchanged.
+    #[test]
+    fn a_joiner_is_kept_inside_a_word_and_never_at_a_cut() {
+        use unicode_width::UnicodeWidthStr as _;
+        let woman = "\u{1F469}\u{200D}\u{1F4BB}";
+        for kept in [woman, "\u{6CC}\u{200C}\u{62E}", "a\u{200D}\u{200C}b"] {
+            assert_eq!(shown_joined(kept, 60), kept);
+            assert_eq!(shown_path_joined(kept, 60), kept);
+        }
+        for (raw, out) in [
+            ("a\u{200D}\u{200D}\u{200D}b", r"a\u{200d}\u{200d}\u{200d}b"),
+            ("\u{200D}a\u{200C}", r"\u{200d}a\u{200c}"),
+            ("a \u{200D}b", r"a \u{200d}b"),
+        ] {
+            assert_eq!(shown_joined(raw, 60), out, "{raw:?}");
+            assert_eq!(shown_path_joined(raw, 60), out, "{raw:?}");
+        }
+        for text in [woman.repeat(40), "a\u{200C}".repeat(200) + "b"] {
+            for at_most in 24..=40 {
+                let end = shown_joined(&text, at_most);
+                let front = shown_path_joined(&text, at_most);
+                assert!(!end.contains("\u{200D}…") && !end.contains("\u{200C}…"));
+                assert!(!front.contains("…\u{200D}") && !front.contains("…\u{200C}"));
+                assert!(end.width() <= at_most && front.width() <= at_most);
+                assert_eq!(shown_joined(&end, at_most), end);
+                assert_eq!(shown_path_joined(&front, at_most), front);
+            }
+        }
     }
 
     #[test]

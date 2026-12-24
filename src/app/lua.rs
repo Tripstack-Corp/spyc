@@ -472,7 +472,7 @@ impl App {
     fn run_lua_mcp(&mut self, cmd: McpCommand) {
         if let McpResponse::Error { message } = self.execute_mcp_command(cmd) {
             // It names what the script passed: a path, a pattern.
-            let why = spyc_jar::clean::shown(&message, spyc_jar::client::SHOWN_AT_MOST);
+            let why = spyc_jar::clean::shown_joined(&message, spyc_jar::client::SHOWN_AT_MOST);
             self.state.flash_error(format!("lua: {why}"));
         }
     }

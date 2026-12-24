@@ -4,21 +4,20 @@
 //! file, branch or worktree name, a commit's subject and author, a scope
 //! claim's tab, note and PR, a lock's reason, the filter or session name the
 //! user set, a path an agent named, echoed in an error. Each of its strings
-//! goes through the one cleaner, `spyc_jar::clean::seen`, here, on its way
-//! out, so a control or format character reaches the agent escaped
+//! goes through the one cleaner, `spyc_jar::clean::seen_joined`, here, on
+//! its way out, so a control or format character reaches the agent escaped
 //! (`\u{202e}`) and does nothing. Where it is stored, saved, restored or
 //! told to the jar it stays as given: only what leaves in an answer is
 //! cleaned.
 //!
-//! `seen`, not `shown`: an answer is data an agent may hand back, a path to
-//! `claim_worktree` or a branch to `create_worktree`, so it is escaped but
-//! neither cut nor respaced. JSON bounds it, not a screen. Nothing upstream
+//! `seen_joined`, not `shown`: an answer is data an agent may hand back, a
+//! path to `claim_worktree` or a branch to `create_worktree`, so it is
+//! escaped but neither cut nor respaced. JSON bounds it, not a screen. Nothing upstream
 //! of the answer cuts it either: a tab's label reaches `report_status`'s
 //! answer as given, not through `TabInfo::shown_label`.
 //!
-//! One difference from `seen`, in answers only: a zero-width joiner or
-//! non-joiner (U+200D, U+200C), one or two between characters that are seen,
-//! is kept, so an emoji sequence (woman technologist) or a Persian or Indic word comes back
+//! One difference from `seen`: a zero-width joiner or non-joiner (U+200D,
+//! U+200C), one or two between characters that are seen, is kept, so an emoji sequence (woman technologist) or a Persian or Indic word comes back
 //! as the name on disk. A run of three or more, or one at the text's start or
 //! end, is escaped as `seen` escapes it ([`cleaned_text`]).
 //!
@@ -53,43 +52,7 @@ pub(super) fn cleaned(answer: &str) -> String {
 /// that are seen, kept. Nothing is cut or respaced. Cleaned again, it is
 /// unchanged.
 pub(super) fn cleaned_text(text: &str) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    let mut out = String::with_capacity(text.len());
-    let mut escaped = String::new();
-    let mut at = 0;
-    while at < chars.len() {
-        let run = chars[at..].iter().take_while(|&&c| joiner(c)).count();
-        if run == 0 {
-            escaped.push(chars[at]);
-            at += 1;
-            continue;
-        }
-        let before = at.checked_sub(1).map(|i| chars[i]);
-        let after = chars.get(at + run).copied();
-        let joins = run <= 2 && before.is_some_and(visible) && after.is_some_and(visible);
-        if joins {
-            out.push_str(&spyc_jar::clean::seen(&escaped));
-            escaped.clear();
-            out.extend(&chars[at..at + run]);
-        } else {
-            escaped.extend(&chars[at..at + run]);
-        }
-        at += run;
-    }
-    out.push_str(&spyc_jar::clean::seen(&escaped));
-    out
-}
-
-/// A zero-width joiner or non-joiner: ordinary text in an emoji sequence or
-/// a Persian or Indic word, which an answer keeps between seen characters.
-const fn joiner(c: char) -> bool {
-    matches!(c, '\u{200C}' | '\u{200D}')
-}
-
-/// A character `seen` keeps that takes a place of its own: a joiner beside
-/// one joins it to its neighbour.
-const fn visible(c: char) -> bool {
-    !(c.is_control() || c.is_whitespace() || spyc_jar::clean::unseen(c))
+    spyc_jar::clean::seen_joined(text)
 }
 
 /// The one call to the cleaner.

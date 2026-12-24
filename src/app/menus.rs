@@ -62,7 +62,7 @@ impl App {
             .path
             .file_name()
             .map_or_else(|| row.display.clone(), |n| n.to_string_lossy().into_owned());
-        let title = spyc_jar::clean::shown_path(&name, spyc_jar::clean::NAME_AT_MOST);
+        let title = spyc_jar::clean::shown_path_joined(&name, spyc_jar::clean::NAME_AT_MOST);
         Some((Target::Entry(facts), title))
     }
 
@@ -281,7 +281,8 @@ impl App {
         let (target, title) = match segment {
             StatusSegment::Project | StatusSegment::ProjectLabel(_) => {
                 let label = self.state.active_project().label();
-                (self.project_target(), spyc_jar::clean::shown_name(&label))
+                let title = spyc_jar::clean::shown_name_joined(&label);
+                (self.project_target(), title)
             }
             StatusSegment::ProjectCount => {
                 let projects = Target::Projects(self.projects_facts());
