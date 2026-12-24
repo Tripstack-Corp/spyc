@@ -10,18 +10,13 @@ use std::time::{Duration, Instant};
 
 use super::super::App;
 use crate::pane::jar::WRITE_STALL;
+use crate::pane::pty_host::PtyHost;
 use crate::pane::tabs::TabEntry;
+use crate::pane::unread::{LOOK_EVERY, Looks, unread};
 
 /// How long a program may read nothing, all of its input sent, before spyc
 /// goes without it.
 const READ_WAIT: Duration = Duration::from_secs(2);
-/// How often to look at what is still on its way.
-const LOOK_EVERY: Duration = Duration::from_millis(5);
-/// How many looks in a row must find nothing on its way: a jar fills a
-/// terminal again just after its program has read it, and a look can fall
-/// between. More once something was, when that can happen.
-const LOOKS: u32 = 10;
-const LOOKS_ONCE_SEEN: u32 = 60;
 /// How long the wait goes unsaid.
 const SAID_AFTER: Duration = Duration::from_millis(500);
 
@@ -47,11 +42,7 @@ pub(in crate::app) fn unread_tab(tabs: &[TabEntry]) -> Option<String> {
 impl App {
     /// The programs in jars that haven't read all their input, in words.
     pub(in crate::app) fn unread_input(&self) -> Option<String> {
-        let unread: Vec<String> = (self.jar_hosts())
-            .filter(|(_, host)| host.input_unread())
-            .map(|(what, _)| what)
-            .collect();
-        may_lose(&unread)
+        may_lose(&unread(self.jar_hosts()))
     }
 
     /// Before the jars are let go: wait until every program has read what was
@@ -62,36 +53,41 @@ impl App {
         let start = Instant::now();
         let (sent_by, at_most) = (start + WRITE_STALL, start + WRITE_STALL * 2);
         let mut read_by = start + READ_WAIT;
-        let (mut quiet, mut looks, mut said) = (0, LOOKS, false);
-        let mut before = Vec::new();
-        while quiet < looks {
-            let waits: Vec<_> = (self.jar_hosts())
-                .filter(|(_, host)| host.input_on_its_way())
-                .collect();
+        let mut waits: Vec<(String, &PtyHost, Looks)> = (self.jar_hosts())
+            .map(|(what, host)| (what, host, Looks::default()))
+            .collect();
+        let (mut before, mut said) = (Vec::new(), false);
+        loop {
+            let (mut unread, mut sends) = (Vec::new(), false);
+            waits.retain_mut(|(_, host, looks)| {
+                if host.input_writing() {
+                    (*looks, sends) = (Looks::default(), true);
+                    return true;
+                }
+                let left = host.input_in_terminal();
+                unread.push(left);
+                host.input_outran_terminal() && !looks.settled(left)
+            });
+            let Some((first, ..)) = waits.first() else {
+                return;
+            };
             let now = Instant::now();
-            let unread: Vec<u64> = waits.iter().map(|(_, h)| h.input_in_terminal()).collect();
-            let sends = now < sent_by && waits.iter().any(|(_, h)| h.input_writing());
-            if sends || unread != before {
+            if (sends && now < sent_by) || unread != before {
                 read_by = (now + READ_WAIT).min(at_most);
             }
             before = unread;
-            if waits.is_empty() {
-                quiet += 1;
-            } else {
-                (quiet, looks) = (0, LOOKS_ONCE_SEEN);
-                if now >= read_by {
-                    for (what, _) in waits {
-                        let _ = writeln!(
-                            say,
-                            "spyc: {what} hadn't read all its input, and may have lost the rest"
-                        );
-                    }
-                    return;
+            if now >= read_by {
+                for (what, ..) in waits {
+                    let _ = writeln!(
+                        say,
+                        "spyc: {what} hadn't read all its input, and may have lost the rest"
+                    );
                 }
-                if !said && now >= start + SAID_AFTER {
-                    said = true;
-                    let _ = writeln!(say, "spyc: waiting for {} to read its input…", waits[0].0);
-                }
+                return;
+            }
+            if !said && now >= start + SAID_AFTER {
+                said = true;
+                let _ = writeln!(say, "spyc: waiting for {first} to read its input…");
             }
             std::thread::sleep(LOOK_EVERY);
         }

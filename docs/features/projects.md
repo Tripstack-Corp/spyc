@@ -466,10 +466,11 @@ filter come back, but what `spyc -r` doesn't keep (open pagers, a `/` search) st
 Changes to an archive you haven't written don't come along either, so with some it asks before
 it detaches (`[y/N]`): answer no, and `:archive write` keeps them. In its own jar spyc keeps them
 through every `^d`, and asks nothing.
-It asks the same way, naming the tab, when a program hasn't read all you typed or pasted: its
-jar holds what the program's terminal has no room for, and drops it as this spyc goes. A
-program that is still reading gets a moment to finish as spyc leaves, and spyc says on the
-terminal which one hadn't. From its own jar `^d` loses none of it, and asks nothing.
+It asks the same way, naming the tab, when a program hasn't read all of a long paste: its
+jar holds what the program's terminal has no room for, and drops it as this spyc goes. Answer
+yes, and spyc waits while the program goes on reading, for up to 40 seconds, and says on the
+terminal which one hadn't finished. A few lines typed ahead of a busy program are kept, and it
+doesn't ask about them. From its own jar `^d` loses none of it, and asks nothing.
 When spyc can't save the session or start its jar, `^d` says why and spyc stays as it was, its
 tabs with it; `:upgrade` does the same when it can't save the session.
 After that, detaching and attaching don't change anything in spyc. Every tab must run in a jar

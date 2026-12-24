@@ -240,6 +240,43 @@ fn a_detach_asks_at_any_moment_while_a_program_reads_a_paste() {
     });
 }
 
+/// A terminal found empty isn't a jar that holds nothing: the jar may be about
+/// to fill it. Here it is held back until its program has read the terminal
+/// empty, and let go on 30 ms into the looks.
+#[test]
+fn a_detach_asks_as_the_jar_is_about_to_fill_the_terminal() {
+    use rustix::process::{Pid, Signal, kill_process};
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let got = slow_tab(&mut app, dir.path());
+        type_into(&mut app, &long_paste()[..100_000]);
+        let facts = super::jar_start::tabs(&mut app).active().host.jar_facts();
+        let jar = Pid::from_raw(i32::try_from(facts.process.unwrap().pid).unwrap()).unwrap();
+        let mut answers = Vec::new();
+        for _ in 0..3 {
+            let before = read_so_far(&got);
+            eventually("it reads", || read_so_far(&got) > before);
+            kill_process(jar, Signal::STOP).unwrap();
+            let mut last = 0;
+            eventually("it has read all its terminal held", || {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                std::mem::replace(&mut last, read_so_far(&got)) == last
+            });
+            let on = std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(30));
+                kill_process(jar, Signal::CONT).unwrap();
+            });
+            answers.push(app.unread_input().is_some());
+            on.join().unwrap();
+        }
+        let read = read_so_far(&got);
+        end(&mut app);
+        assert!(read < 90_000, "premise: the jar held more, {read} read");
+        assert_eq!(answers, [true; 3]);
+    });
+}
+
 /// The jars are let go only once such a program has read it all, though that
 /// takes longer than one that reads nothing is given.
 #[test]
@@ -281,5 +318,65 @@ fn a_program_left_with_input_unread_is_named() {
             said.contains(&format!("spyc: {tab} hadn't read all its input")),
             "{said:?}"
         );
+    });
+}
+
+/// Sent no more than its terminal holds, after a long paste it has read, a
+/// program that reads nothing is no reason to ask: nothing waits in its jar.
+#[test]
+fn a_detach_asks_nothing_for_what_a_terminal_holds() {
+    use crate::pane::unread::SURE;
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (got, paste) = (dir.path().join("got"), &long_paste()[..SURE * 3]);
+        let program = format!(
+            "sh -c \"stty raw -echo; printf ready || exit 1; head -c {} > '{}'; exec sleep 600\"",
+            paste.len(),
+            got.display()
+        );
+        assert!(app.open_pane_tab_in(&program, dir.path()));
+        land(&mut app);
+        shows(&mut app, "ready");
+        type_into(&mut app, paste);
+        eventually("the program reads the paste", || {
+            read_so_far(&got) == paste.len()
+        });
+        let outran = |app: &mut App| {
+            let tab = super::jar_start::tabs(app).active();
+            tab.host.input_outran_terminal()
+        };
+        eventually("the paste is known to be read", || !outran(&mut app));
+        type_into(&mut app, &paste[..SURE]);
+        eventually("the jar has it", || {
+            let host = &super::jar_start::tabs(&mut app).active().host;
+            !host.input_writing()
+        });
+        let asks = app.unread_input();
+        type_into(&mut app, b"one more");
+        eventually("past that it asks", || app.unread_input().is_some());
+        end(&mut app);
+        assert_eq!(asks, None);
+    });
+}
+
+/// A tab taken back with its terminal full holds what is typed next in its
+/// jar, however little it is.
+#[test]
+fn a_detach_asks_for_a_line_typed_behind_what_was_there_before() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        unreading_tab(&mut app, dir.path());
+        super::jar_start::lapse(&mut app);
+        assert!(app.retake_lapsed_tabs(), "the tab is taken back");
+        land(&mut app);
+        assert_eq!(app.unread_input(), None, "nothing sent since");
+        type_into(&mut app, b"a line\r");
+        eventually("it asks", || {
+            app.drain_pane_output();
+            app.unread_input().is_some()
+        });
+        end(&mut app);
     });
 }

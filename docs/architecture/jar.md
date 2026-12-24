@@ -459,10 +459,15 @@ quit that waits for the start.
   paste the program is left in, which the jar writes itself (#1843). Both happen under the state's
   lock, in the step the lease goes in, so the next owner finds the queue
   empty (#2458). No frame says how much waits, so a spyc that lets its jars
-  go on purpose looks at the program's terminal, which the jar keeps full
-  while more waits: it asks or refuses first while one is full, and gives a
-  program that is reading time to finish (`app::detach::unread`,
-  `pane::unread`, #2613). And each message only an owner may send looks at the lease
+  go on purpose counts what it gave each jar. No more than a terminal holds
+  never waits in a jar. Past that, the jar holds none once the program's
+  terminal has stayed empty for 20 looks in a row, 5 ms apart: the jar fills
+  a terminal again as soon as its program has emptied it, so an empty one
+  seen once says nothing. Until then spyc asks or refuses first, and it gives
+  a program that is reading time to finish: at most 40 s, and 2 s in which
+  its terminal doesn't change (`app::detach::unread`, `pane::unread`,
+  #2613). A jar kept from running for all 20 looks would be taken for one
+  that holds nothing. And each message only an owner may send looks at the lease
   again under the lock it acts under, so one the jar read before the lease
   went changes nothing after it (`conn::held_by`, #2085). A connection
   whose writer has stopped queues nothing more (`Conn::queue`). The writer

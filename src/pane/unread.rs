@@ -1,27 +1,92 @@
-//! Whether a program leaves its terminal full of input it hasn't read (#2613).
+//! Whether a jar may still hold input its program hasn't taken (#2613).
 //!
 //! A jar holds the input its program's terminal has no room for, and drops it
 //! as its owner goes (R21 in `docs/JAR_PROTOCOL.md`); no frame or description
-//! says how much it holds. The terminal itself does: the jar writes to it for
-//! as long as it takes more, so one with room left was given everything, and a
-//! full one may have more waiting behind it.
+//! says how much it holds. Two things spyc can see say it. Input a terminal
+//! surely holds ([`SURE`]), counted since the jar was last known to hold none
+//! (`InputWriter::given`), never waits in a jar. Past that, the terminal says
+//! it: a jar writes as soon as its program has read the terminal down to
+//! [`LOW`] bytes, so one that stays that empty for [`LOOKS`] looks has
+//! nothing coming. One look doesn't say so: a program that reads in small
+//! steps drains its terminal to nothing just before the jar fills it again.
+
+use std::time::Duration;
 
 use super::jar::{JarProcess, runs};
+use super::pty_host::PtyHost;
 
-/// As much unread input as counts for a full terminal. Linux holds 4095 bytes
-/// and macOS 1022, but one that reads by the line doesn't count its last,
-/// unfinished line, so both are taken for full somewhat sooner.
-pub(super) const FULL: u64 = if cfg!(target_os = "macos") { 700 } else { 3000 };
+/// Input that a terminal holds, all of it unread, with no writer made to wait:
+/// Linux has 4095 bytes in its line discipline and 8 KB on the way there, and
+/// macOS 1022 in all.
+pub const SURE: usize = if cfg!(target_os = "macos") {
+    1000
+} else {
+    8192
+};
 
-/// How much input waits in `program`'s terminal, unread. 0 once it has ended,
-/// or where this platform can't say.
+/// The most a terminal holds as its writer is let go on: Linux wakes it once a
+/// read leaves 128 bytes or fewer, macOS at every read.
+const LOW: u64 = 128;
+
+/// How often to look at a program's terminal, and how many looks in a row
+/// must find it empty: a jar woken to fill one takes far less.
+pub const LOOK_EVERY: Duration = Duration::from_millis(5);
+const LOOKS: u32 = 20;
+
+/// The looks in a row that found a program's terminal empty.
+#[derive(Default)]
+pub struct Looks(u32);
+
+impl Looks {
+    /// Count a look that found `left` ([`in_terminal`]); whether the jar is
+    /// now known to hold nothing.
+    pub const fn settled(&mut self, left: u64) -> bool {
+        self.0 = if left == 0 { self.0 + 1 } else { 0 };
+        self.0 >= LOOKS
+    }
+}
+
+/// Those of `hosts` whose jar may hold input its program hasn't read, by what
+/// each is called. It takes [`LOOKS`] looks for one that has read all of a
+/// long paste, and none for one that was sent little.
+pub fn unread<'a, T>(hosts: impl Iterator<Item = (T, &'a PtyHost)>) -> Vec<T> {
+    let mut hosts: Vec<(T, &PtyHost, bool)> = hosts
+        .filter(|(_, host)| host.input_outran_terminal())
+        .map(|(what, host)| (what, host, false))
+        .collect();
+    for look in 0..LOOKS {
+        if hosts.iter().all(|(_, _, unread)| *unread) {
+            break;
+        }
+        if look > 0 {
+            std::thread::sleep(LOOK_EVERY);
+        }
+        for (_, host, unread) in &mut hosts {
+            *unread = *unread || host.input_in_terminal() > 0;
+        }
+    }
+    hosts
+        .into_iter()
+        .filter_map(|(what, _, unread)| unread.then_some(what))
+        .collect()
+}
+
+/// How much input waits unread in `program`'s terminal, when more may wait
+/// behind it: 0 for [`LOW`] bytes or fewer. One that reads by the line counts
+/// only whole lines, and any of those can be all that is counted of a full
+/// terminal. 0 too once the program has ended, or where this platform can't
+/// say.
 pub(super) fn in_terminal(program: JarProcess) -> u64 {
+    use rustix::termios::{LocalModes, tcgetattr};
     if !runs(program) {
         return 0;
     }
-    terminal_of(program.pid)
-        .and_then(|tty| rustix::io::ioctl_fionread(tty).ok())
-        .unwrap_or(0)
+    let Some(tty) = terminal_of(program.pid) else {
+        return 0;
+    };
+    let by_the_line = tcgetattr(&tty).is_ok_and(|t| t.local_modes.contains(LocalModes::ICANON));
+    let held = rustix::io::ioctl_fionread(&tty).unwrap_or(0);
+    if held > LOW || by_the_line { held } else { 0 }
 }
 
 /// The terminal `pid` runs on, opened again, never as spyc's own.
@@ -64,4 +129,51 @@ fn terminal_named(pid: u32) -> Option<(String, u64)> {
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 const fn terminal_named(_pid: u32) -> Option<(String, u64)> {
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustix::fs::{Mode, OFlags};
+    use rustix::pty::OpenptFlags;
+    use rustix::termios::{OptionalActions, tcgetattr, tcsetattr};
+
+    /// What [`SURE`] says of this platform's terminals: one whose program
+    /// reads nothing takes that much with no wait, in keys, in lines and in
+    /// blocks, raw or by the line.
+    #[test]
+    fn a_terminal_holds_what_is_sure_to_fit() {
+        for (raw, piece) in [
+            (true, &b"k"[..]),
+            (true, &[b'x'; 4096]),
+            (true, b"echo 100 >> ahead\r"),
+            (false, b"echo 100 >> ahead\n"),
+        ] {
+            let master = rustix::pty::openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
+            rustix::pty::grantpt(&master).unwrap();
+            rustix::pty::unlockpt(&master).unwrap();
+            let name = rustix::pty::ptsname(&master, Vec::new()).unwrap();
+            let flags = OFlags::RDWR | OFlags::NOCTTY;
+            let tty = rustix::fs::open(name.as_c_str(), flags, Mode::empty()).unwrap();
+            let mut modes = tcgetattr(&tty).unwrap();
+            if raw {
+                modes.make_raw();
+            }
+            // Nothing reads what it would echo.
+            modes.local_modes.remove(rustix::termios::LocalModes::ECHO);
+            tcsetattr(&tty, OptionalActions::Now, &modes).unwrap();
+            rustix::io::ioctl_fionbio(&master, true).unwrap();
+            let mut took = 0;
+            while took < SURE {
+                let next = &piece[..piece.len().min(SURE - took)];
+                match rustix::io::write(&master, next) {
+                    Ok(n) if n > 0 => took += n,
+                    full => panic!(
+                        "raw {raw}, {} bytes at a time: it took {took} of {SURE}, then {full:?}",
+                        piece.len()
+                    ),
+                }
+            }
+        }
+    }
 }

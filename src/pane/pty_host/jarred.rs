@@ -155,26 +155,26 @@ impl PtyHost {
         self.adopted
     }
 
-    /// Whether its program has left its terminal full of input, so that some
-    /// this spyc sent may wait in the jar, which drops it as spyc goes
-    /// (`pane::unread`).
-    pub(crate) fn input_unread(&self) -> bool {
-        self.input_in_terminal() >= crate::pane::unread::FULL
+    /// Whether its jar was given more input than a terminal surely holds,
+    /// since it was last known to hold none: some may wait there, and the jar
+    /// drops it as spyc goes (`pane::unread`).
+    pub(crate) fn input_outran_terminal(&self) -> bool {
+        self.jar.is_some() && self.input.given() > crate::pane::unread::SURE
     }
 
-    /// How much input its program's terminal holds unread, once this spyc sent
-    /// a jar some: the most it can hold while more waits in the jar.
+    /// How much input its program's terminal holds unread, when more may wait
+    /// in its jar.
     pub(crate) fn input_in_terminal(&self) -> u64 {
-        if self.jar.is_none() || !self.input.used() {
+        if !self.input_outran_terminal() {
             return 0;
         }
         (self.jar_facts.program()).map_or(0, crate::pane::unread::in_terminal)
     }
 
     /// Whether input sent here may not have reached the program: spyc is still
-    /// sending it to the jar, or [`Self::input_unread`].
+    /// sending it to the jar, or the jar may hold some.
     pub(crate) fn input_on_its_way(&self) -> bool {
-        self.input_writing() || self.input_unread()
+        self.input_writing() || !crate::pane::unread::unread([((), self)].into_iter()).is_empty()
     }
 
     /// Whether spyc is still sending the jar input.
