@@ -55,7 +55,7 @@ impl App {
         if origin == self.state.active {
             return Some(f(self));
         }
-        let label = self.state.project(origin)?.label();
+        let label = spyc_jar::clean::shown_name(&self.state.project(origin)?.label());
         let mut raised = None;
         let out = self.in_project(origin, |app| {
             let out = f(app);
@@ -89,6 +89,7 @@ impl App {
                 if let Some(label) = self.state.label_of(origin)
                     && !self.flash_names_its_tab()
                 {
+                    let label = spyc_jar::clean::shown_name(&label);
                     flash.text = format!("{label}: {}", flash.text);
                 }
                 Some(flash)
@@ -112,7 +113,7 @@ impl App {
     /// acted on the project in view; `what` says which (`"pipe dropped"`).
     pub(super) fn drop_landing(&mut self, origin: ProjectId, what: &str) {
         if let Some(project) = self.state.project(origin) {
-            let label = project.label();
+            let label = spyc_jar::clean::shown_name(&project.label());
             self.state.flash_error(format!("{label}: {what}"));
         }
     }
