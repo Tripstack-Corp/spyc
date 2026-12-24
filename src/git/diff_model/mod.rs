@@ -48,7 +48,8 @@ use build::{
     OwnedIndexChange, WorkItem, build_index_change_file, build_index_submodule,
     build_tree_change_file, build_worktree_path, build_worktree_rename,
     collect_index_worktree_plan, collect_worktree_plan, committed_paths, fold_committed,
-    own_index_change, staged_at, unchanged_from_old,
+    is_in_conflict, own_index_change, staged_at, submodules_in_conflict, unchanged_from_old,
+    with_conflicts,
 };
 
 /// `gd` scope: working tree (staged + unstaged) vs `HEAD`. For every changed
@@ -128,6 +129,7 @@ fn diff_tree_to_worktree(
     let workdir = repo.workdir()?.to_path_buf();
     // Which paths are submodules: a directory alone doesn't say.
     let index = repo.index_or_load_from_head_or_empty().ok()?;
+    let conflicts = submodules_in_conflict(&index, paths);
 
     // Worktree-rooted resource cache so the "new" side can be read straight
     // from the working tree (null id + rela_path) for tracked + untracked.
@@ -147,7 +149,7 @@ fn diff_tree_to_worktree(
     if !committed.is_empty() {
         plan = fold_committed(plan, committed, old_tree);
     }
-    plan.retain(|w| path_selected(w.key(), paths));
+    plan.retain(|w| path_selected(w.key(), paths) && !is_in_conflict(&conflicts, w.key()));
     plan.sort_by(|a, b| a.key().cmp(b.key()));
 
     let mut budget = MAX_DIFF_LINES;
@@ -176,7 +178,10 @@ fn diff_tree_to_worktree(
         }
     }
 
-    Some(DiffModel { files, truncated })
+    Some(DiffModel {
+        files: with_conflicts(files, conflicts),
+        truncated,
+    })
 }
 
 /// `gD` scope: `HEAD` tree vs the index (the "what would be committed" /
@@ -194,6 +199,8 @@ pub fn diff_cached(repo_root: &Path, paths: &[String]) -> Option<DiffModel> {
         Err(_) => repo.empty_tree().id,
     };
     let index = repo.index_or_load_from_head_or_empty().ok()?;
+
+    let conflicts = submodules_in_conflict(&index, paths);
 
     // Collect owned changes first so the diff resource cache (also borrowing
     // the repo's object store) isn't borrowed at the same time.
@@ -222,7 +229,8 @@ pub fn diff_cached(repo_root: &Path, paths: &[String]) -> Option<DiffModel> {
         if truncated {
             break;
         }
-        if !path_selected(oc.path(), paths) {
+        // One in conflict reads here as a submodule removed.
+        if !path_selected(oc.path(), paths) || is_in_conflict(&conflicts, oc.path()) {
             continue;
         }
         let file = build_index_submodule(&oc)
@@ -231,7 +239,10 @@ pub fn diff_cached(repo_root: &Path, paths: &[String]) -> Option<DiffModel> {
         files.push(file);
     }
 
-    Some(DiffModel { files, truncated })
+    Some(DiffModel {
+        files: with_conflicts(files, conflicts),
+        truncated,
+    })
 }
 
 /// `gu` scope: the index vs the working tree — plain `git diff` (the *unstaged*
@@ -258,6 +269,7 @@ pub fn diff_index_to_worktree(repo_root: &Path, paths: &[String]) -> Option<Diff
     // The index supplies the OLD (staged) side for each changed path; loaded
     // once and indexed by path inside the loop.
     let index = repo.index_or_load_from_head_or_empty().ok()?;
+    let conflicts = submodules_in_conflict(&index, paths);
 
     // Worktree-rooted resource cache so the "new" side reads straight from the
     // working tree (null id + rela_path) — identical to the `gd` setup.
@@ -273,7 +285,7 @@ pub fn diff_index_to_worktree(repo_root: &Path, paths: &[String]) -> Option<Diff
 
     // Plan: only the unstaged (index↔worktree) half of the status walk.
     let mut plan = collect_index_worktree_plan(&repo)?;
-    plan.retain(|p| path_selected(p, paths));
+    plan.retain(|p| path_selected(p, paths) && !is_in_conflict(&conflicts, p));
     plan.sort();
 
     let mut budget = MAX_DIFF_LINES;
@@ -292,7 +304,10 @@ pub fn diff_index_to_worktree(repo_root: &Path, paths: &[String]) -> Option<Diff
         }
     }
 
-    Some(DiffModel { files, truncated })
+    Some(DiffModel {
+        files: with_conflicts(files, conflicts),
+        truncated,
+    })
 }
 
 /// `git show <rev>`: resolve `rev` to a commit, diff its tree against its

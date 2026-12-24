@@ -323,7 +323,10 @@ pub fn path_selected(path: &str, paths: &[String]) -> bool {
 pub fn account_file(file: &FileDiff, budget: &mut usize, truncated: &mut bool) {
     let count = match &file.kind {
         DiffKind::Text(hunks) => hunks.iter().map(|h| h.lines.len()).sum::<usize>(),
-        DiffKind::Binary | DiffKind::Submodule { .. } | DiffKind::Error(_) => 0,
+        DiffKind::Binary
+        | DiffKind::Submodule { .. }
+        | DiffKind::SubmoduleConflict { .. }
+        | DiffKind::Error(_) => 0,
     };
     if count >= *budget {
         *budget = 0;
