@@ -8,18 +8,14 @@ use std::time::Duration;
 use super::engine::Engine as _;
 use super::jar::fake::host_in_fake_jar;
 use super::{
-    PaneEngine, PtyEvent, RxReturn, SYNC_TIMEOUT, Waits, Wake, WorkerOpts, jar, parser_worker,
+    Pane, PaneEngine, PtyEvent, RxReturn, SYNC_TIMEOUT, Waits, Wake, WorkerOpts, jar, parser_worker,
 };
 use spyc_jar::proto::Msg;
 
 /// A worker fed by the sender returned, with the waits it makes.
 fn worker(
     snapshots: Option<jar::Snapshotter>,
-) -> (
-    mpsc::Sender<PtyEvent>,
-    Waits,
-    std::thread::JoinHandle<()>,
-) {
+) -> (mpsc::Sender<PtyEvent>, Waits, std::thread::JoinHandle<()>) {
     let (tx, rx) = mpsc::channel();
     let waits = Waits::default();
     let opts = WorkerOpts {
@@ -49,6 +45,34 @@ fn worker(
         );
     });
     (tx, waits, handle)
+}
+
+/// A pane whose program is quiet hands its host back, at once and with its
+/// receiver, however often it is adopted again: the stop ends a wait that no
+/// output does.
+#[test]
+fn a_waiting_worker_ends_when_its_pane_is_let_go() {
+    let (_jar, mut host) = host_in_fake_jar(std::process::id());
+    for _again in 0..3 {
+        let pane = Pane::adopt(host, PaneEngine::new(24, 80, 100), Arc::new(|| {}));
+        let waits = Arc::clone(&pane.worker.waits);
+        crate::patience::until(
+            "the worker waits for output alone",
+            Duration::from_millis(1),
+            || waits.lock().unwrap().last() == Some(&None),
+        );
+        let (back, taken) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = back.send(pane.take_host());
+        });
+        let mut got = None;
+        crate::patience::until("the host back", Duration::from_millis(1), || {
+            got = taken.try_recv().ok();
+            got.is_some()
+        });
+        host = got.unwrap();
+        assert!(host.event_rx.is_some(), "the receiver didn't come home");
+    }
 }
 
 /// Three events, three waits, and none of them a clock can end.
