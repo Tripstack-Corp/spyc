@@ -510,34 +510,28 @@ fn call_tool(id: u64, name: &str, arguments: Value) -> Value {
            "params": {"name": name, "arguments": arguments}})
 }
 
-/// The agent's `messages`, after `initialize`, through the proxy, waiting at
-/// least `floor`, to this build's own server on a connection `tx`'s loop
-/// serves: what the agent read.
-fn through_this_builds_server(
-    tx: mpsc::Sender<McpRequest>,
-    floor: Duration,
-    messages: &[Value],
-) -> Vec<Value> {
+/// A connection to this build's own server, `tx`'s loop serving it, with
+/// the directory its context file would be in.
+fn this_builds_server(tx: mpsc::Sender<McpRequest>) -> (tempfile::TempDir, UnixStream) {
     let state = tempfile::tempdir().unwrap();
     let ctx_path = state.path().join("context.json");
     let (agent_side, server_side) = UnixStream::pair().unwrap();
     std::thread::spawn(move || {
         handle_socket_connection(server_side, &ctx_path, &tx).unwrap_or(());
     });
-    let initialize = json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}});
-    let stdin: String = std::iter::once(&initialize)
-        .chain(messages)
-        .map(|m| m.to_string() + "\n")
-        .collect();
+    (state, agent_side)
+}
+
+fn initialize() -> Value {
+    json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}})
+}
+
+/// The agent's `messages` through the proxy, waiting at least `floor`, to
+/// the server at `conn`: what the agent read.
+fn through_the_proxy(conn: UnixStream, floor: Duration, messages: &[Value]) -> Vec<Value> {
+    let stdin: String = messages.iter().map(|m| m.to_string() + "\n").collect();
     let mut stdout = Vec::new();
-    let _ = crate::mcp::server::proxy_io(
-        Cursor::new(stdin),
-        &mut stdout,
-        agent_side,
-        None,
-        None,
-        floor,
-    );
+    let _ = crate::mcp::server::proxy_io(Cursor::new(stdin), &mut stdout, conn, None, None, floor);
     std::str::from_utf8(&stdout)
         .unwrap()
         .lines()
@@ -562,10 +556,12 @@ fn short(read: &[Value]) -> Vec<String> {
 /// wait starts then, and the cancelled call's reply is dropped.
 #[test]
 fn a_call_after_a_cancelled_one_is_answered_once_this_builds_server_reaches_it() {
-    let read = through_this_builds_server(
-        main_loop(Duration::from_secs(13)),
+    let (_state, conn) = this_builds_server(main_loop(Duration::from_secs(13)));
+    let read = through_the_proxy(
+        conn,
         IO_TIMEOUT,
         &[
+            initialize(),
             call_tool(
                 1,
                 "wait_for_scope_clear",
@@ -594,14 +590,23 @@ fn a_call_after_a_cancelled_one_is_answered_once_this_builds_server_reaches_it()
 /// a macOS socket holds about 8 KiB), sent while this build's server works on
 /// a call and so reads nothing. The proxy's write waits on the server and
 /// holds up nothing else, and the spyc isn't taken for gone: every request
-/// is answered, the call in flight and the large one too.
+/// is answered, the call in flight and the large one too. The server is
+/// asked `initialize` before the proxy has the connection: through the proxy
+/// its answer would have the least wait alone, 0.5 s here, which a loaded
+/// machine can outrun (#2035). Each call has its tool's own budget, and the
+/// least wait stays short, so a write held to it is seen to fail.
 #[test]
 fn a_large_request_mid_call_waits_on_the_server_and_every_request_is_answered() {
     let paths: Vec<String> = (0..20_000)
         .map(|i| format!("src/some/longish/dir/file_{i:05}.rs"))
         .collect();
-    let read = through_this_builds_server(
-        main_loop(Duration::from_secs(3)),
+    let (_state, mut conn) = this_builds_server(main_loop(Duration::from_secs(3)));
+    send(&mut conn, &initialize());
+    let mut reader = io::BufReader::new(conn.try_clone().expect("a copy of the connection"));
+    let initialized = next_from(&mut reader).expect("the answer to initialize");
+    let mut read = vec![initialized];
+    read.extend(through_the_proxy(
+        conn,
         Duration::from_millis(500),
         &[
             call_tool(
@@ -615,7 +620,7 @@ fn a_large_request_mid_call_waits_on_the_server_and_every_request_is_answered() 
                 json!({"paths": paths, "intent": "editing"}),
             ),
         ],
-    );
+    ));
     for id in 0..=2 {
         assert!(
             read.iter()
