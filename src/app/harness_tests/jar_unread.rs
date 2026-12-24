@@ -30,8 +30,9 @@ fn unreading_tab(app: &mut App, dir: &std::path::Path) {
     let path = std::fs::read_to_string(&tty).unwrap();
     let terminal = std::fs::File::open(path.trim()).unwrap();
     type_into(app, &long_paste());
-    eventually("the paste fills the program's terminal", || {
-        rustix::io::ioctl_fionread(&terminal).unwrap() >= 1000
+    let host = &super::jar_start::tabs(app).active().host;
+    eventually("the jar has the paste, and the terminal is full", || {
+        !host.input_writing() && rustix::io::ioctl_fionread(&terminal).unwrap() >= 1000
     });
 }
 

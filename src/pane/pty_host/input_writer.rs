@@ -31,6 +31,8 @@ pub(super) struct InputWriter {
     /// Input none of which went, its jar's connection ended
     /// ([`never_went`]), in the order it was typed.
     unsent: Arc<Mutex<Vec<Vec<u8>>>>,
+    /// Whether any input was queued here.
+    used: bool,
 }
 
 /// The error of a write to a jar whose connection had ended, none of it
@@ -166,7 +168,18 @@ impl InputWriter {
             tx,
             outstanding: Arc::new(AtomicUsize::new(0)),
             unsent,
+            used: false,
         })
+    }
+
+    /// Whether any input was queued here, its replies to queries apart.
+    pub(super) const fn used(&self) -> bool {
+        self.used
+    }
+
+    /// Whether what was queued here is still being written.
+    pub(super) fn writing(&self) -> bool {
+        self.outstanding.load(Ordering::Acquire) > 0
     }
 
     /// The input queued since its jar's connection ended, which never went,
@@ -222,8 +235,8 @@ impl InputWriter {
         self.enqueue_owned(bytes, true)
     }
 
-    #[allow(clippy::needless_pass_by_ref_mut)]
     fn enqueue_owned(&mut self, bytes: Vec<u8>, confirmed: bool) -> io::Result<()> {
+        self.used = true;
         send(&self.tx, &self.outstanding, bytes, confirmed, false)
     }
 }

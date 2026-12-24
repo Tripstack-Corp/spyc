@@ -67,8 +67,8 @@ impl App {
     }
 
     /// The index of tab `n` of the project in view, the active one for none;
-    /// flashed when there's none, or it can't move: still starting, ended, or
-    /// outside a jar.
+    /// flashed when there's none, or it can't move: still starting, ended,
+    /// outside a jar, or its input not all read.
     fn tab_to_move(&mut self, n: &str) -> Option<usize> {
         let Some(tabs) = self.runtime.project().pane_tabs.as_ref() else {
             self.state.flash_error("detach tab: no tab is open");
@@ -95,6 +95,8 @@ impl App {
             "its program has ended"
         } else if !entry.pane.host.jarred() {
             "it runs outside a jar and would end"
+        } else if entry.pane.host.input_on_its_way() {
+            "its program hasn't read all its input and may lose it"
         } else {
             return Some(index);
         };

@@ -458,7 +458,11 @@ quit that waits for the start.
   holds included (`Shared::drop_input`), but for the end of a bracketed
   paste the program is left in, which the jar writes itself (#1843). Both happen under the state's
   lock, in the step the lease goes in, so the next owner finds the queue
-  empty (#2458); and each message only an owner may send looks at the lease
+  empty (#2458). No frame says how much waits, so a spyc that lets its jars
+  go on purpose looks at the program's terminal, which the jar keeps full
+  while more waits: it asks or refuses first while one is full, and gives a
+  program that is reading time to finish (`app::detach::unread`,
+  `pane::unread`, #2613). And each message only an owner may send looks at the lease
   again under the lock it acts under, so one the jar read before the lease
   went changes nothing after it (`conn::held_by`, #2085). A connection
   whose writer has stopped queues nothing more (`Conn::queue`). The writer

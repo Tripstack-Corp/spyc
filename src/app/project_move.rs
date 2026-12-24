@@ -53,7 +53,7 @@ use std::time::{Duration, Instant};
 use super::landing::{Landing, spawn_worker};
 
 mod moved_start;
-use super::detach::Unjarred;
+use super::detach::{Unjarred, unread_tab};
 use super::message::Wake;
 use super::state::ProjectId;
 use super::{App, Effect};
@@ -151,7 +151,8 @@ impl App {
     }
 
     /// What in project `id` would end, or not come along, if it moved: an
-    /// editor, or a tab that runs outside a jar, or may, or hasn't started yet.
+    /// editor, a tab that runs outside a jar, or may, or hasn't started yet, or
+    /// what a tab's program hasn't read.
     fn what_cant_move(&mut self, id: ProjectId) -> Option<String> {
         self.in_project(id, |app| {
             let project = app.runtime.project_mut();
@@ -165,7 +166,9 @@ impl App {
                     e.info.shown_label()
                 ));
             }
-            Unjarred::tab_in(tabs).map(|what| what.said(" and would end", ""))
+            Unjarred::tab_in(tabs)
+                .map(|what| what.said(" and would end", ""))
+                .or_else(|| unread_tab(tabs))
         })
     }
 
@@ -713,7 +716,7 @@ impl App {
             }
         }
         // No one need be at this spyc's terminal to answer a question.
-        self.unwritten_archives()
+        self.unwritten_archives().or_else(|| self.unread_input())
     }
 }
 

@@ -1,5 +1,5 @@
 //! The question `^d` and `:upgrade` ask before they drop an archive's
-//! unwritten changes. The changes live in this process and its staging
+//! unwritten changes, or input a program hasn't read (`unread`). The changes live in this process and its staging
 //! folders, and a saved session carries no mount, so the spyc that takes the
 //! session has none of them. In spyc's own jar a `^d` only frees the
 //! terminal, so it asks nothing; an upgrade in place does. `:upgrade` asks
@@ -10,7 +10,7 @@ use crossterm::event::{KeyCode, KeyEvent};
 
 use super::super::{App, Effect, Mode, Prompt, PromptKind};
 
-/// What would drop the changes.
+/// What would drop them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Leaving {
     /// `^d` in a plain spyc.
@@ -30,12 +30,17 @@ impl Leaving {
 
 impl App {
     /// Ask whether `leaving` may drop an archive's unwritten changes, in
-    /// `:q`'s words. Whether it must wait: `false` with nothing unwritten.
+    /// `:q`'s words, and what a program hasn't read. Whether it must wait:
+    /// `false` with nothing to drop.
     /// Another prompt already open isn't replaced (only a terminal below the
     /// size a frame fits lets a key past one): it is refused, saying why.
     pub(super) fn asks_about_unwritten(&mut self, leaving: Leaving) -> bool {
-        let Some(what) = self.ask_about_unwritten() else {
-            return false;
+        let what = match (self.ask_about_unwritten(), self.unread_input()) {
+            (Some(unwritten), Some(unread)) => format!("{unwritten}; {unread}"),
+            (unwritten, unread) => match unwritten.or(unread) {
+                Some(what) => what,
+                None => return false,
+            },
         };
         let verb = leaving.verb();
         match &self.state.mode {

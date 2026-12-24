@@ -41,6 +41,7 @@ pub mod paste;
 pub mod pty_host;
 mod scroll;
 mod send;
+mod unread;
 
 /// The engine `Pane` runs.
 ///
