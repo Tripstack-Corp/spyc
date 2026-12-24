@@ -116,6 +116,12 @@ impl IndexEntry {
         staging_rel_for(&self.inner, self.case_rank)
     }
 
+    /// Whether `rel` under the staging root is where this entry's bytes live. A
+    /// folder has none: a file at its path is another's.
+    pub fn has_bytes_at(&self, rel: &Path) -> bool {
+        self.kind != ArchiveEntryKind::Dir && self.staging_rel() == rel
+    }
+
     /// The last path component — the name a listing row shows.
     pub fn name(&self) -> &str {
         self.inner.rsplit_once('/').map_or(&*self.inner, |(_, n)| n)

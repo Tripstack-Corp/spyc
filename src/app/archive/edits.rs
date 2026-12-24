@@ -12,6 +12,7 @@ use crate::app::file_ops::PagerDest;
 use crate::app::{App, Message, Wake};
 use crate::archive::Change;
 use crate::archive::given::{Given, Owner};
+use crate::archive::index::ArchiveEntryKind;
 use crate::archive::journal::{StagedStat, StagedStats};
 use crate::archive::mount::ArchiveMount;
 
@@ -768,7 +769,9 @@ fn stats_of<'a>(
     entries: impl Iterator<Item = &'a crate::archive::IndexEntry>,
 ) -> StagedStats {
     let mut now = StagedStats::new();
-    for entry in entries {
+    // A file where a folder of the archive's would be is another member's
+    // (`IndexEntry::has_bytes_at`).
+    for entry in entries.filter(|e| e.kind != ArchiveEntryKind::Dir) {
         let path = crate::archive::listing::staging_path(staging_root, entry);
         let Ok(md) = stat_staged(&path) else {
             continue;

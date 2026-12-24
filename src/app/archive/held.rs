@@ -499,7 +499,7 @@ fn changed_copies(late: &LateEdits, staging: &Path) -> Vec<HeldCopy> {
 /// Whether another program has saved at `rel`, a path its member had before
 /// (`given`), and no check of the mount has taken that.
 fn saved_at_old_path(late: &LateEdits, staging: &Path, rel: &Path, given: &Given) -> bool {
-    let own = |e: &IndexEntry| e.staging_rel() == rel;
+    let own = |e: &IndexEntry| e.has_bytes_at(rel);
     let place = inner_of_staged(rel).to_str();
     if place.is_some_and(|at| late.index.get(at).is_some_and(own) || late.journal.is_addition(at)) {
         return false;

@@ -190,7 +190,7 @@ impl ArchiveMount {
     /// The archived member whose bytes go at `rel` under the staging root.
     pub fn placed_at(&self, rel: &Path) -> Option<&IndexEntry> {
         let inner = super::index::inner_of_staged(rel).to_str()?;
-        self.index.get(inner).filter(|e| e.staging_rel() == rel)
+        self.index.get(inner).filter(|e| e.has_bytes_at(rel))
     }
 
     /// The members at a path given out before that no record is of.
