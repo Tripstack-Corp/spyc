@@ -777,3 +777,44 @@ fn diagnostics_say_what_a_waiting_agent_waits_on() {
         assert!(dump.contains("    note: CI on #641"), "{dump}");
     });
 }
+
+/// An agent changes files far down a large tree, which the watcher hears at
+/// its top alone, while the user stays at the top: its changes are marked when
+/// its turn ends, and not walked for before.
+#[test]
+fn an_agents_changes_far_down_a_large_tree_are_marked_as_its_turn_ends() {
+    use crate::git::test_support::run_git;
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let root = std::fs::canonicalize(tmp.path()).unwrap().join("repo");
+        let deep = root.join("src/a/deep.txt");
+        std::fs::create_dir_all(root.join("src/a")).unwrap();
+        std::fs::write(&deep, "one\n").unwrap();
+        run_git(&root, &["init", "-q", "--initial-branch=main"]);
+        run_git(&root, &["add", "."]);
+        run_git(&root, &["commit", "-q", "-m", "c1"]);
+        for (whole, status) in [(false, "done"), (false, "blocked"), (true, "done")] {
+            std::fs::write(&deep, "one\n").unwrap();
+            let mut app = agent_app(&root, "claude");
+            app.state.chdir(&root).unwrap();
+            let reach = state::WatchReach(vec![(root.clone(), whole)]);
+            let reach = crate::app::watch::WatchNote::Reach(reach);
+            app.runtime.watch_notes.land(reach);
+            app.apply_watch_notes();
+            let now = || RunCtx::for_test().last_refresh;
+            let marked = |app: &App| {
+                let files = &app.state.cur().git.files;
+                files.keys().any(|k| k.trim_end_matches('/') == "src")
+            };
+
+            agent(&mut app, "working", None, None);
+            settle(&mut app, now());
+            std::fs::write(&deep, "changed\n").unwrap();
+            settle(&mut app, now());
+            assert!(!marked(&app), "walked before the turn ended");
+            agent(&mut app, status, None, None);
+            settle(&mut app, now());
+            assert_eq!(marked(&app), !whole, "{status}, heard whole: {whole}");
+        }
+    });
+}

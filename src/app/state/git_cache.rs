@@ -5,11 +5,30 @@
 //! ratchet asked for a split once #99 step 1's `Project`/`ProjectId` additions
 //! pushed it over), so the Model field block there stays legible.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 
 use super::{ProjectId, Side};
 use crate::git::excludes::Stamp;
+
+/// Each listing the watcher was last pointed at, and whether it hears of every
+/// change beneath it, or only of those at its top (`app::watch`).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct WatchReach(pub Vec<(PathBuf, bool)>);
+
+impl WatchReach {
+    /// Whether a listing is heard at its top alone.
+    pub fn any_flat(&self) -> bool {
+        self.0.iter().any(|(_, whole)| !whole)
+    }
+
+    /// Whether a change beneath `dir` may have gone unheard. Of a dir the
+    /// watcher hasn't come to, so while any listing is heard at its top alone.
+    pub(super) fn misses_beneath(&self, dir: &Path) -> bool {
+        let known = self.0.iter().find(|(listed, _)| listed == dir);
+        known.map_or_else(|| self.any_flat(), |(_, whole)| !whole)
+    }
+}
 
 /// Off-main-thread git-status work item. The chdir hot path sends
 /// these to a background worker on cache miss so the UI returns
@@ -26,6 +45,9 @@ pub struct GitWorkerRequest {
     /// columns apart.
     pub project: ProjectId,
     pub side: Side,
+    /// Dropped with the request, once the walk is over
+    /// ([`GitCache::is_walking`]).
+    _out: Arc<()>,
     /// The walk is wanted only if this look finds an exclude file changed.
     pub look: Option<ExcludesLook>,
 }
@@ -225,9 +247,54 @@ pub struct GitCache {
     /// honours it with a forced re-walk and clears it, bounding staleness to one
     /// poll interval instead of forever.
     pub pending_worktree_rewalk: bool,
+    /// The last walk asked of the worker, while it is queued or under way.
+    pub walk_out: Weak<()>,
+    /// A walk was asked for since the column came to its folder.
+    pub walked_here: bool,
 }
 
 impl GitCache {
+    /// Whether the last walk asked for is still to finish.
+    pub fn is_walking(&self) -> bool {
+        self.walk_out.strong_count() > 0
+    }
+
+    /// Ask the worker to walk `repo_root`'s status for this column, `side` of
+    /// `project`. What an earlier walk finds is out of date from now on, and
+    /// so is a re-walk put off until now.
+    pub fn ask_for_a_walk(&mut self, repo_root: PathBuf, project: ProjectId, side: Side) {
+        let out = Arc::new(());
+        self.walk_out = Arc::downgrade(&out);
+        self.git_generation = self.git_generation.wrapping_add(1);
+        self.pending_git_requests.push(GitWorkerRequest {
+            generation: self.git_generation,
+            repo_root,
+            project,
+            side,
+            _out: out,
+            look: None,
+        });
+        self.last_git_request_at = Some(std::time::Instant::now());
+        self.pending_worktree_rewalk = false;
+    }
+
+    /// Have the worker look at the exclude files, and walk again if one
+    /// changed, unless a look is out or no walk has said which files they are.
+    pub fn look_at_excludes(&mut self, project: ProjectId, side: Side) {
+        if let Some(repo_root) = self.current_repo_root.clone()
+            && let Some(look) = self.next_excludes_look()
+        {
+            self.pending_git_requests.push(GitWorkerRequest {
+                generation: self.git_generation,
+                repo_root,
+                project,
+                side,
+                _out: Arc::new(()),
+                look: Some(look),
+            });
+        }
+    }
+
     /// The next look at the exclude files: none while one is out, or before a
     /// walk has said which files they are.
     pub fn next_excludes_look(&mut self) -> Option<ExcludesLook> {

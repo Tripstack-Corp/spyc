@@ -84,6 +84,13 @@ Part of spyc's [feature reference](../../FEATURES.md). The file list and what ac
 - **`:why-git`** dumps each column's git-marker refresh state: capture it
   the moment markers look stale. An ignored file never has a marker; `git
   check-ignore -v FILE` names the rule.
+- **Very large trees, on Linux** — a listing of more than 16,384 folders, or
+  an eighth of what `fs.inotify.max_user_watches` allows, is followed at its
+  top only, so other programs keep their share. What is on screen still
+  refreshes, but a git change far down isn't marked by itself: spyc looks for
+  such changes again when you enter a folder or press `^L`, when an agent in
+  the pane stops working, and when something at the top of the listing changes.
+  A note says once that a listing is too large.
 
 ## Two columns
 

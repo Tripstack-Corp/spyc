@@ -409,6 +409,17 @@ fn prepare_file<'a>(
             out.push(submodule_line(old, new, theme));
             return None;
         }
+        DiffKind::SubmoduleConflict { ours, theirs } => {
+            out.push(Line::styled(
+                format!(
+                    "Submodule in conflict: ours {}, theirs {}",
+                    short_commit(ours),
+                    short_commit(theirs)
+                ),
+                theme.diff_meta_style(),
+            ));
+            return None;
+        }
         DiffKind::Error(msg) => {
             out.push(Line::styled(
                 format!("diff unavailable: {msg}"),
@@ -627,17 +638,19 @@ fn hunk_header_line(h: &Hunk, theme: &Theme) -> Line<'static> {
 
 /// A `Submodule <old> → <new>` line (short ids; `(none)` for an empty side).
 fn submodule_line(old: &str, new: &str, theme: &Theme) -> Line<'static> {
-    let short = |h: &str| -> String {
-        if h.is_empty() {
-            "(none)".to_string()
-        } else {
-            h.chars().take(7).collect()
-        }
-    };
     Line::styled(
-        format!("Submodule {} → {}", short(old), short(new)),
+        format!("Submodule {} → {}", short_commit(old), short_commit(new)),
         theme.diff_meta_style(),
     )
+}
+
+/// A submodule's commit as a line names it; an empty one is none.
+fn short_commit(hex: &str) -> String {
+    if hex.is_empty() {
+        "(none)".to_string()
+    } else {
+        hex.chars().take(7).collect()
+    }
 }
 
 fn path_or(opt: Option<&str>) -> &str {

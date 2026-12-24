@@ -416,6 +416,40 @@ fn a_resize_to_0_rows_and_back_draws_the_whole_frame_again() {
     });
 }
 
+/// #1885: a burst of resizes with no frame between them, ending at the size it
+/// began at. The terminal dropped the cells it was squeezed out of, and the
+/// frame's size is the last one's, so only a full repaint brings them back.
+#[test]
+fn a_burst_of_resizes_back_to_the_first_size_draws_the_whole_frame_again() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    crate::state::with_state_root(tmp.path(), || {
+        for squeeze in [(10, 3), (9, 2), (79, 24), (80, 23)] {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            arrange(&mut app, Layout::PaneShowing, tmp.path(), FILES);
+            let mut terminal = Terminal::new(TestBackend::new(80, 24)).expect("terminal");
+            let before = draw(&mut app, &mut terminal, (80, 24));
+            app.step_pager_repaint();
+            for (w, h) in [squeeze, (80, 24)] {
+                terminal.backend_mut().resize(w, h);
+                app.handle_resize(w, h);
+            }
+            assert_ne!(
+                terminal.backend().buffer(),
+                &before,
+                "premise: {squeeze:?} costs the terminal cells"
+            );
+            let (dirty, clear) = app.step_pager_repaint();
+            if clear {
+                let area = ratatui::layout::Rect::new(0, 0, 80, 24);
+                terminal.resize(area).expect("clear");
+            }
+            terminal.draw(|f| app.render(f)).expect("draw");
+            assert!(dirty, "{squeeze:?}: a frame is asked for");
+            assert_eq!(terminal.backend().buffer(), &before, "{squeeze:?}");
+        }
+    });
+}
+
 /// Below a usable size the frame is one line saying so and nothing else, and
 /// it lays out again from the smallest size it fits.
 #[test]

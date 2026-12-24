@@ -7,7 +7,8 @@
 //! per-path plan ([`collect_worktree_plan`]) with rename detection.
 
 use super::blob::{
-    blob_similarity, diff_kind_from_cache, set_blob, tree_blob_at, worktree_similarity,
+    blob_similarity, diff_kind_from_cache, path_selected, set_blob, tree_blob_at,
+    worktree_similarity,
 };
 use crate::git::model::{DiffKind, FileDiff, FileStatus, lang_hint_for};
 use std::collections::BTreeSet;
@@ -359,6 +360,56 @@ fn commit_of(side: Side) -> Option<gix::ObjectId> {
     side.and_then(|(id, kind)| (kind == EntryKind::Commit).then_some(id))
 }
 
+/// The submodules a merge left in conflict among `paths` (every one, when
+/// empty). The index has no one commit for such a path, only each side's, so
+/// no comparison of two sides lists it: each scope shows these as they are.
+pub fn submodules_in_conflict(index: &gix::index::State, paths: &[String]) -> Vec<FileDiff> {
+    use gix::index::entry::{Mode, Stage};
+
+    let mut sides: std::collections::BTreeMap<String, [String; 2]> =
+        std::collections::BTreeMap::new();
+    for entry in index.entries().iter().filter(|e| e.mode == Mode::COMMIT) {
+        let side = match entry.stage() {
+            Stage::Ours => 0,
+            Stage::Theirs => 1,
+            Stage::Unconflicted | Stage::Base => continue,
+        };
+        let path = entry.path(index).to_string();
+        if path_selected(&path, paths) {
+            sides.entry(path).or_default()[side] = entry.id.to_hex().to_string();
+        }
+    }
+    sides
+        .into_iter()
+        .map(|(path, [ours, theirs])| FileDiff {
+            lang_hint: lang_hint_for(&path),
+            old_path: Some(path.clone()),
+            new_path: Some(path),
+            status: FileStatus::Modified,
+            kind: DiffKind::SubmoduleConflict { ours, theirs },
+        })
+        .collect()
+}
+
+/// Whether `path` is one of the submodules in `conflicts`.
+pub fn is_in_conflict(conflicts: &[FileDiff], path: &str) -> bool {
+    conflicts
+        .iter()
+        .any(|c| c.new_path.as_deref() == Some(path))
+}
+
+/// `files` with the submodules in `conflicts` among them, in path order.
+pub fn with_conflicts(mut files: Vec<FileDiff>, conflicts: Vec<FileDiff>) -> Vec<FileDiff> {
+    if !conflicts.is_empty() {
+        files.extend(conflicts);
+        files.sort_by(|a, b| {
+            let key = |f: &FileDiff| f.new_path.clone().or_else(|| f.old_path.clone());
+            key(a).cmp(&key(b))
+        });
+    }
+    files
+}
+
 /// The commit the submodule at `path` in the working tree is at: the one
 /// checked out there, or `staged` where none is (it isn't initialized).
 /// `None` when its directory is gone.
@@ -480,7 +531,9 @@ pub fn unchanged_from_old(
                 gix::objs::compute_hash(repo.object_hash(), gix::objs::Kind::Blob, &bytes).ok()
             }) == Some(old_id)
         }
-        DiffKind::Submodule { .. } | DiffKind::Error(_) => false,
+        DiffKind::Submodule { .. } | DiffKind::SubmoduleConflict { .. } | DiffKind::Error(_) => {
+            false
+        }
     }
 }
 

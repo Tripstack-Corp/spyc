@@ -9,7 +9,7 @@ use crate::spyc_debug;
 
 use super::proc::Ending;
 use super::sources::{coalesce_recv, take_reader_result};
-use super::watch::{WatchCommand, spawn_watch_worker};
+use super::watch::WatchCommand;
 use super::{
     App, Duration, Effect, Event, ForegroundExec, KeyEventKind, Message, PathBuf, Result,
     Scheduler, Tui, spawn_input_reader,
@@ -89,7 +89,7 @@ pub(super) enum DispatchFlow {
 pub struct RunCtx {
     /// Command sender to the off-thread watch worker (`watch::spawn_watch_worker`).
     /// `None` if the watcher couldn't be created (degrades to poll-only).
-    pub(super) watch_tx: Option<std::sync::mpsc::Sender<WatchCommand>>,
+    pub(super) watch_tx: Option<std::sync::Arc<std::sync::mpsc::Sender<WatchCommand>>>,
     /// Last listing dir we sent a watch command for; on chdir we send a new
     /// `SyncListing` so the worker re-points its watches. Purely a send-dedup
     /// key — the worker owns the actual watch topology.
@@ -170,7 +170,7 @@ impl App {
         // dirs (editors replace-on-save, removing the file inode) and then
         // send an initial `SyncListing` to watch the listing dir recursively.
         let config_parents = self.config_parents();
-        let watch_tx = spawn_watch_worker(msg_tx, config_parents.clone());
+        let watch_tx = self.start_watching(msg_tx, config_parents.clone());
 
         // MVU Phase 3a: the git-status worker (spawned in `new()`) keeps
         // sending onto its own channel; this forwarder bridges its results

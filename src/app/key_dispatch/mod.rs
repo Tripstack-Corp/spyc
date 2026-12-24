@@ -571,6 +571,10 @@ impl App {
     pub(crate) fn handle_resize(&mut self, cols: u16, rows: u16) {
         let was_too_small = self.frame_too_small();
         self.view.term_size = (cols, rows);
+        // The terminal drops the cells it is squeezed out of, and a burst that
+        // ends at the size it began at, taken in one turn, leaves the frame's
+        // size as it was, so ratatui would draw only what spyc changed (#1885).
+        self.view.needs_full_repaint = true;
         // Below the floor nothing is laid out, so every pane keeps the size it
         // had: the next size that fits lays them out again (#1874).
         if self.frame_too_small() {

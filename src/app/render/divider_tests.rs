@@ -170,6 +170,73 @@ fn a_cwd_the_tab_has_moved_from_is_marked_and_a_long_one_keeps_its_tail() {
     });
 }
 
+/// The divider of a tab started in `start` whose program went to `to`, drawn
+/// once spyc has read that it is in `real`.
+fn row_once_seen(tmp: &Path, start: &Path, to: &Path, real: &Path) -> String {
+    let arrived = tmp.join("arrived");
+    let program = format!(
+        "sh -c 'cd {} && touch {} && exec cat'",
+        to.display(),
+        arrived.display()
+    );
+    crate::state::with_state_root(tmp, || {
+        let mut app = App::test_app(tmp.to_path_buf());
+        let wake = app.make_pane_wake();
+        let context = &app.view.project().context_path;
+        let pane = Pane::spawn(&program, 24, 80, start, context, wake).unwrap();
+        let entry = TabEntry::new(pane, TabInfo::new("cat", start));
+        app.runtime.project_mut().pane_tabs = Some(PaneTabs::new(entry));
+        let mut patience = crate::patience::Patience::new("the program's folder to be read");
+        while !arrived.exists() || tabs(&mut app).tabs()[0].live_cwd() != real {
+            patience.tick(|| format!("arrived: {}", arrived.exists()));
+            if arrived.exists() {
+                tabs(&mut app).tabs_mut()[0].refresh_live_cwd();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let text = row(&app, 250);
+        app.run_teardown();
+        text
+    })
+}
+
+/// Two folders, `real` and `other`, and a link to each.
+fn linked_folders() -> (tempfile::TempDir, PathBuf) {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = std::fs::canonicalize(tmp.path()).unwrap();
+    for name in ["real", "other"] {
+        std::fs::create_dir(dir.join(name)).unwrap();
+        std::os::unix::fs::symlink(dir.join(name), dir.join(format!("{name}-link"))).unwrap();
+    }
+    std::os::unix::fs::symlink(dir.join("real"), dir.join("second-link")).unwrap();
+    (tmp, dir)
+}
+
+/// #2618: the system names a program's folder with every link resolved, which
+/// is no move. The folder is shown as the user spelled it.
+#[test]
+fn a_tab_started_through_a_link_is_not_marked_as_moved() {
+    for to in ["real-link", "second-link", "real"] {
+        let (_tmp, dir) = linked_folders();
+        let start = dir.join("real-link");
+        let text = row_once_seen(&dir, &start, &dir.join(to), &dir.join("real"));
+        let shown = format!("─[1]  cat ── {} ─", crate::paths::display_tilde(&start));
+        assert!(text.starts_with(&shown), "gone to {to}: {text:?}");
+    }
+}
+
+/// A program that left for another folder is marked, through a link too.
+#[test]
+fn a_tab_started_through_a_link_is_marked_once_its_program_moves() {
+    for to in ["other", "other-link"] {
+        let (_tmp, dir) = linked_folders();
+        let real = dir.join("other");
+        let text = row_once_seen(&dir, &dir.join("real-link"), &dir.join(to), &real);
+        let shown = format!("─[1]  cat ── ↪ {} ─", crate::paths::display_tilde(&real));
+        assert!(text.starts_with(&shown), "gone to {to}: {text:?}");
+    }
+}
+
 #[test]
 fn background_tasks_are_tagged_on_the_right_and_the_oldest_drop_first() {
     with_tabs(&["cat"], |app| {

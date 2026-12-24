@@ -81,6 +81,14 @@ pub enum DiffKind {
         /// The new submodule commit (hex), or empty if removed.
         new: String,
     },
+    /// A submodule a merge left in conflict: each side's commit (hex), or empty
+    /// for a side that has no submodule there.
+    SubmoduleConflict {
+        /// The commit of the branch merged into.
+        ours: String,
+        /// The commit of the branch merged.
+        theirs: String,
+    },
     /// Building the diff failed — a resource couldn't be loaded, the object DB
     /// errored, etc. Carries a short message. Rendered as an explicit error
     /// line so a failed diff is never mistaken for an unchanged (empty) file.
