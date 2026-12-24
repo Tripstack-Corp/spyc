@@ -479,6 +479,28 @@ fn a_program_left_with_input_unread_is_named() {
     });
 }
 
+/// Of a terminal read by the line only whole lines are counted: one short line
+/// may be all that shows of a full one, with the rest of a paste in the jar.
+#[test]
+fn a_detach_asks_for_a_paste_behind_one_short_line() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let terminal = silent_tab(&mut app, dir.path(), "-echo");
+        let paste = format!("a line\r{}", "x".repeat(60_000));
+        type_into(&mut app, paste.as_bytes());
+        let host = &super::jar_start::tabs(&mut app).active().host;
+        eventually("the jar has the paste, and the line shows", || {
+            !host.input_writing() && rustix::io::ioctl_fionread(&terminal).unwrap() > 0
+        });
+        let shows = rustix::io::ioctl_fionread(&terminal).unwrap();
+        let asks = app.unread_input();
+        end(&mut app);
+        assert_eq!(shows, 7, "premise: the line is all that is counted");
+        assert!(asks.is_some(), "it saw nothing unread");
+    });
+}
+
 /// Sent no more than its terminal holds, after a long paste it has read, a
 /// program that reads nothing is no reason to ask: nothing waits in its jar.
 #[test]
