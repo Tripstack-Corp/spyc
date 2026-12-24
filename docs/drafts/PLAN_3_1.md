@@ -1,6 +1,6 @@
 # spyc 3.1 plan
 
-**Status: reviewed by the owner on 2026-12-24, with [one question open](#still-open).** Written against `main` at `7d6a5b192`, before v3.0.1. It covers every issue on the [3.1 milestone](https://github.com/Tripstack-Corp/spyc/milestone/8) that day and the [performance plan](PERFORMANCE_3_1_PLAN.md) (P1 to P16), which keeps the detail of its own items.
+**Status: approved by the owner on 2026-12-24.** Written against `main` at `7d6a5b192`, before v3.0.1. It covers every issue on the [3.1 milestone](https://github.com/Tripstack-Corp/spyc/milestone/8) that day and the [performance plan](PERFORMANCE_3_1_PLAN.md) (P1 to P16), which keeps the detail of its own items.
 
 ## What 3.1 is for
 
@@ -33,6 +33,7 @@ By the owner, unless marked.
 | rc.1 waits only for the first speed fixes, slow folders, the board and remote tabs | 2026-12-24 |
 | The outline panel is open by default, with a setting for that and for its width, and it can be resized | 2026-12-24 |
 | CSV files get a proper table view | 2026-12-24 |
+| spyc itself doesn't run in a jar from the start in 3.1. It is looked at again for 3.2 ([why](#left-for-32)) | 2026-12-24 |
 | Scheduled runs, forking from an earlier message and the other items first put off stay in 3.1, in a clean-up for rc.2 | 2026-12-24 |
 | Performance: pane redraws paced at 8 ms with typed keys never held, highlighting stops at 8,192 bytes a line, files over 256 KiB open off the main thread | 2026-12-12 |
 | SSH agent forwarding to a host is off by default and set per host | 2026-12-20 |
@@ -178,10 +179,10 @@ D1, D2 and D3 can start together; D4, D5 and D6 follow in turn. Typing that fell
 | E5. `^d` waits for a tab that is starting | [#2414](https://github.com/Tripstack-Corp/spyc/issues/2414) | S | yes |
 | E6. New tabs take the display and terminal of the last attach | [#1853](https://github.com/Tripstack-Corp/spyc/issues/1853) | M | yes |
 | E7. A jar's scrollback and token stay out of core dumps | [#1855](https://github.com/Tripstack-Corp/spyc/issues/1855) | S | yes |
-| E8. spyc runs in a jar from the start, so closing the terminal never ends it. **Not decided**: see [Still open](#still-open) | [#1847](https://github.com/Tripstack-Corp/spyc/issues/1847) | L, six slices | yes, each |
+| E8. spyc runs in a jar from the start, so closing the terminal never ends it. **Not in 3.1**: see [Left for 3.2](#left-for-32) | [#1847](https://github.com/Tripstack-Corp/spyc/issues/1847) | L, six slices | yes, each |
 | E9. By reading, a tab does inherit `CLAUDECODE`. One attended run shows what `claude` does with it, then close it or fix it | [#1815](https://github.com/Tripstack-Corp/spyc/issues/1815) | S | no |
 
-E1 can start at once, since it changes only tests. **E2 waits for D4 and D5**, because both rewrite how a tab starts. Nothing else in the plan waits for E8.
+E1 can start at once, since it changes only tests. **E2 waits for D4 and D5**, because both rewrite how a tab starts. Nothing in the plan waits for E8.
 
 ### F. Panes, history and bars
 
@@ -296,9 +297,9 @@ Two issues without a milestone sit close to this work. [#2604](https://github.co
 - **Jar protocol version 1 is frozen.** Of everything here only F3 adds to it, as an extra message sent only to a spyc that asks for it.
 - Three slices add a saved-session field: a remote tab's host (D4) and the project's host list (D9), which the owner has approved, and the remote column's folder (D12), which follows the detailed plan. Any other needs the owner's word.
 
-## Still open
+## Left for 3.2
 
-**Does spyc need to run in a jar of its own from the start ([#1847](https://github.com/Tripstack-Corp/spyc/issues/1847))?** Tabs already do, so an agent never ends with the terminal. This is about spyc itself. Its design was accepted for 3.0.0 and not built.
+**Running spyc in a jar of its own from the start ([#1847](https://github.com/Tripstack-Corp/spyc/issues/1847)).** Tabs already do, so an agent never ends with the terminal. This is about spyc itself. Its design was accepted for 3.0.0 and not built.
 
 | Terminal closes, or ssh drops | Today | With E8 |
 |---|---|---|
@@ -321,4 +322,4 @@ Two issues without a milestone sit close to this work. [#2604](https://github.co
 - It is six slices through starting, quitting, restoring and upgrading, each with a refuter, in the same code as remote tabs.
 - On macOS 27, quitting the terminal app may end jars as well ([#1867](https://github.com/Tripstack-Corp/spyc/issues/1867)). If so, it gains nothing in the case that prompted it.
 
-*Recommended:* **leave it out of 3.1.** The programs that matter already survive, and anyone who wants the rest has it now: press `^d` once, then `spyc attach`, and that session stays in its jar from then on. Check [#1867](https://github.com/Tripstack-Corp/spyc/issues/1867) during 3.1, and look again for 3.2 if people still lose sessions.
+**Decided: not in 3.1.** The programs that matter already survive, and anyone who wants the rest has it now: press `^d` once, then `spyc attach`, and that session stays in its jar from then on. Check [#1867](https://github.com/Tripstack-Corp/spyc/issues/1867) during 3.1, and look again for 3.2 if people still lose sessions.
