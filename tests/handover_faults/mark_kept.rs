@@ -241,6 +241,39 @@ fn a_closed_tabs_mark_stays_until_its_jar_has_gone() {
     f.both_go();
 }
 
+/// A start whose connection fails just after its jar's welcome is any other
+/// failed start: its program ends, its save names it, the mark and the token go
+/// with a save once the jar has, and `spyc -r` starts the tab, one copy.
+#[test]
+fn a_start_whose_connection_fails_is_saved_as_any_failed_start() {
+    let _turn = Turn::take();
+    let mut world = World::new();
+    (world.knobs).push(("SPYC_PANIC_AT", "tui.connect.err:1".into()));
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let (home, dir) = (home_running(&world, PLAIN, true), world.project("alpha"));
+    let mut a = Spyc::start(&world, spyc, (&home, &dir), &[], None);
+    saved_as(&world, "told_to_end", &a);
+    let tab = saved_tabs(&world).remove(0);
+    let pid = |what: &str| i32::try_from(tab[what]["pid"].as_i64().unwrap()).unwrap();
+    let (program, jar) = (pid("jar_program"), pid("jar_process"));
+    eventually("its program ends", || !alive(program), || a.tail());
+    eventually("its jar goes", || !alive(jar), || a.tail());
+    // It may have ended before it noted its start.
+    let ran = world.starts().len();
+    saves_a_focus(&world, &a);
+    let kept = || std::fs::read_dir(world.state().join("spyc/jar-tokens")).unwrap();
+    eventually(
+        "the mark and the token go with that save",
+        || kept().next().is_none(),
+        || format!("{:?}\n{}", kept().collect::<Vec<_>>(), a.tail()),
+    );
+    crash(&mut a);
+    world.knobs.clear();
+    let r = restored(&world);
+    started(&world, ran + 1, &r);
+    assert_eq!(running_programs(&world).len(), 1, "{}", r.tail());
+}
+
 /// Another spyc, its configuration in `home`, sweeps the dead jars' sockets, all
 /// older than a sweep looks at, as it starts its first program.
 fn swept_by_another(world: &World, home: &str) {

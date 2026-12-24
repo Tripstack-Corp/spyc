@@ -1024,7 +1024,8 @@ fn processes_of(state: &Path, known: &[i32]) -> Vec<i32> {
 /// #2050, the owner's ruling 45: a tab's start that fails or panics once
 /// the jar it started runs tells that jar to end, and no look offers it. Here the
 /// start fails (`point`, `tui.jar-parts.err`) or panics (`tui.jar-parts`)
-/// as its host takes the jar's parts, before the pane is made. Each fact is
+/// as its host takes the jar's parts, or fails as spyc connects to that jar
+/// (`tui.connect.err`), before the pane is made. Each fact is
 /// read once, at the point that settles it, never waited for: once spyc has
 /// noted the failure, the jar's mark says that it was told; the look for jars no
 /// spyc owns, held (`orphans-before-reads`) until then, offers none; and once
@@ -1176,6 +1177,13 @@ fn a_start_that_fails_taking_its_jar_ends_it_and_offers_it_to_no_one() {
 #[test]
 fn a_start_that_panics_taking_its_jar_ends_it_and_offers_it_to_no_one() {
     a_start_that_fails_taking_its_jar("tui.jar-parts");
+}
+
+/// [`a_start_that_fails_taking_its_jar`], its connection failing just after the
+/// jar's welcome: the jar is told over another.
+#[test]
+fn a_start_whose_connection_fails_ends_its_jar_and_offers_it_to_no_one() {
+    a_start_that_fails_taking_its_jar("tui.connect.err");
 }
 
 /// #2050: the owner's ruling 45 covers only a jar the start itself started.

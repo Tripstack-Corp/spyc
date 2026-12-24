@@ -22,6 +22,8 @@
 //! - `tui.jar-parts`: a start's host taking the parts of the jar it started
 //!   or took back, on the start's worker, the program's output already taken
 //!   (#2050). `tui.jar-parts.err` fails there.
+//! - `tui.connect.err`: a start's connection to its jar, or a take-back's,
+//!   just after the jar's welcome, fails (#2050).
 //! - `tui.capture-start`: a `!` capture's start, on its worker, its program
 //!   started in its jar (#2137).
 //!
@@ -40,12 +42,13 @@ pub enum Point {
     TuiStart,
     TuiJarParts,
     TuiJarPartsErr,
+    TuiConnectErr,
     TuiCaptureStart,
 }
 
 impl Point {
     /// Every point.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::AttachRelay,
         Self::AttachOutput,
         Self::TuiInput,
@@ -53,6 +56,7 @@ impl Point {
         Self::TuiStart,
         Self::TuiJarParts,
         Self::TuiJarPartsErr,
+        Self::TuiConnectErr,
         Self::TuiCaptureStart,
     ];
 
@@ -66,6 +70,7 @@ impl Point {
             Self::TuiStart => "tui.start",
             Self::TuiJarParts => "tui.jar-parts",
             Self::TuiJarPartsErr => "tui.jar-parts.err",
+            Self::TuiConnectErr => "tui.connect.err",
             Self::TuiCaptureStart => "tui.capture-start",
         }
     }

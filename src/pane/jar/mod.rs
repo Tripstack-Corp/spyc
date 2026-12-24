@@ -944,6 +944,9 @@ fn connect(
     (rows, cols): (u16, u16),
     repaint_hold: Duration,
 ) -> anyhow::Result<Jarred> {
+    if spyc_jar::panic_at::fails_at(spyc_jar::panic_at::Point::TuiConnectErr) {
+        anyhow::bail!("a failure at tui.connect.err, as asked");
+    }
     // Read before the replay starts: a repaint's sizes go out as it arrives,
     // and a pane that lands late leaves the jar to read them together.
     let program = process_of(from.pid);

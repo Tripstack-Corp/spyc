@@ -418,12 +418,12 @@ fn a_tab_closed_on_an_end_not_seen_leaves_its_program_named() {
 }
 
 /// spyc is killed as the failed start's mark says that its jar was told, and the
-/// Kill isn't queued: `spyc -r` ends the program and starts the tab.
-#[test]
-fn a_crash_before_the_kill_is_queued_is_ended_by_the_restore() {
+/// Kill isn't queued: `spyc -r` ends the program and starts the tab. The start
+/// failed at `point`.
+fn a_crash_before_the_kill_is_queued(point: &str) {
     let _turn = Turn::take();
     let mut world = world_pausing_at("jar-told-marked");
-    (world.knobs).push(("SPYC_PANIC_AT", "tui.jar-parts.err:1".into()));
+    (world.knobs).push(("SPYC_PANIC_AT", format!("{point}:1").into()));
     let at = fifo(&world, "jar-told-marked");
     let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
     let (home, dir) = (world.home("ha", 1), world.project("alpha"));
@@ -432,6 +432,13 @@ fn a_crash_before_the_kill_is_queued_is_ended_by_the_restore() {
     started(&world, 1, &a);
     saved_as(&world, "starting", &a);
     let program = world.starts()[0].0;
+    let mark = (std::fs::read_dir(world.state().join("spyc/jar-tokens")).unwrap())
+        .flatten()
+        .find(|e| e.file_name().to_string_lossy().ends_with(".starting"))
+        .expect("its mark");
+    let said: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(mark.path()).unwrap()).unwrap();
+    assert_eq!(said["start"]["program"]["pid"], program, "{said}");
     crash(&mut a);
     drop(held);
     std::fs::remove_file(at).unwrap();
@@ -445,4 +452,15 @@ fn a_crash_before_the_kill_is_queued_is_ended_by_the_restore() {
         stands: None,
         ran: 1,
     });
+}
+
+#[test]
+fn a_crash_before_the_kill_is_queued_is_ended_by_the_restore() {
+    a_crash_before_the_kill_is_queued("tui.jar-parts.err");
+}
+
+/// With no connection to send it over.
+#[test]
+fn a_crash_before_an_unconnected_jar_is_told_is_ended_by_the_restore() {
+    a_crash_before_the_kill_is_queued("tui.connect.err");
 }
