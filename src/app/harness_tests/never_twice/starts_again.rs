@@ -178,6 +178,36 @@ fn restored_after_a_crash(app: &mut App, dir: &Path, caught: &SavedTab) -> (Vec<
     (running, shown)
 }
 
+/// `jar_app`, its tokens where a restore reads the marks: beside the sessions.
+fn app_marking(dir: &Path) -> App {
+    let mut app = jar_app(dir, built_jar(), crate::pane::jar::place::HOLD);
+    let sessions = crate::state::sessions::sessions_dir().unwrap();
+    app.runtime.jar_place.as_mut().unwrap().tokens = sessions.with_file_name("jar-tokens");
+    app
+}
+
+/// The control for [`a_start_that_cant_be_marked_begins_nothing`]: the same
+/// start, marked. The crash's restore reads the mark, and starts no second copy.
+#[test]
+fn a_marked_start_crashed_before_its_save_starts_no_second_copy() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = app_marking(dir.path());
+        let program = hup_ignoring(dir.path());
+        let (first, mut caught) = outlived_its_spyc_and_jar(&mut app, dir.path(), &program);
+        end_it(first);
+        caught.program_state = SavedProgramState::Starting;
+        let shown = restored(&mut app, dir.path(), &caught, 1);
+        let _second = Ends(starts(dir.path()));
+        assert_eq!(starts(dir.path()).len(), 2, "premise: it started: {shown}");
+        assert!(mark_of(&app, &caught.pane_id).exists(), "premise: marked");
+        let (running, again) = restored_after_a_crash(&mut app, dir.path(), &caught);
+        let _started = Ends(starts(dir.path()));
+        assert_eq!(running.len(), 1, "{running:?}: {again}");
+        assert_eq!(starts(dir.path()).len(), 2, "{again}");
+    });
+}
+
 /// A start whose mark can't be written begins nothing, and says why: a crash
 /// before the next save would leave nothing that names what it began, and the
 /// save made meanwhile names the program before it. Once the mark can be
@@ -186,7 +216,7 @@ fn restored_after_a_crash(app: &mut App, dir: &Path, caught: &SavedTab) -> (Vec<
 fn a_start_that_cant_be_marked_begins_nothing() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
-        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let mut app = app_marking(dir.path());
         let program = hup_ignoring(dir.path());
         let (first, mut caught) = outlived_its_spyc_and_jar(&mut app, dir.path(), &program);
         end_it(first);
