@@ -25,7 +25,7 @@ impl App {
             .map(|(project, _)| project)
             .collect();
         if standing.contains(&self.state.active) {
-            self.state.flash_error("archive: climb out of it first (h)");
+            self.state.flash_error("archive: climb out of it first (u)");
             return Vec::new();
         }
         if let Some(other) = standing.first().and_then(|id| self.state.project(*id)) {
