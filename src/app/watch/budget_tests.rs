@@ -130,6 +130,59 @@ fn a_preview_beneath_a_listing_watched_at_its_top_is_watched_itself() {
     assert_eq!(slots.went_flat, Some(small));
 }
 
+/// The watcher goes through links to folders, so the count does too: a small
+/// folder of links to a large tree is too large itself.
+#[test]
+fn folders_reached_through_a_link_count() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (links, large) = (tmp.path().join("links"), tmp.path().join("large"));
+    for i in 0..10 {
+        std::fs::create_dir_all(large.join(format!("d{i}"))).unwrap();
+    }
+    std::fs::create_dir(&links).unwrap();
+    std::os::unix::fs::symlink(&large, links.join("large")).unwrap();
+    let mut slots = Slots {
+        bound: Some(4),
+        ..Slots::default()
+    };
+    let mut w = Tight {
+        room: usize::MAX,
+        ..Tight::default()
+    };
+    slots.sync_listing(&mut w, &links, None, None, None, None);
+    assert_eq!(slots.went_flat, Some(links));
+}
+
+/// Whichever column's tree nears the bound asks for the next count, and not
+/// for every folder made in it: a build beside a tree at the bound isn't
+/// counted a folder at a time.
+#[test]
+fn either_column_growing_asks_for_a_count_but_not_at_each_folder() {
+    use notify::event::CreateKind;
+    let tmp = tempfile::tempdir().unwrap();
+    let (small, full) = (tmp.path().join("small"), tmp.path().join("full"));
+    std::fs::create_dir(&small).unwrap();
+    for i in 0..23 {
+        std::fs::create_dir_all(full.join(format!("d{i}"))).unwrap();
+    }
+    for (left, right) in [(&small, &full), (&full, &small)] {
+        let mut slots = Slots {
+            bound: Some(24),
+            ..Slots::default()
+        };
+        let mut w = Tight {
+            room: usize::MAX,
+            ..Tight::default()
+        };
+        slots.sync_listing(&mut w, left, None, Some(right), None, None);
+        assert_eq!(slots.went_flat, None, "premise: both are watched whole");
+        let folder = notify::EventKind::Create(CreateKind::Folder);
+        let made = || Ok(notify::Event::new(folder));
+        let asked: Vec<bool> = (0..3).map(|_| slots.growth.saw_growth(&made())).collect();
+        assert_eq!(asked, [false, false, true]);
+    }
+}
+
 /// Both columns on one tree, or one inside the other, are let go of together
 /// once a watch was refused.
 #[test]
