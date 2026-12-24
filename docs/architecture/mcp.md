@@ -21,7 +21,8 @@ may have read it and run it, and a call sent twice runs twice, a second
 worktree or a second scope claim. The agent hears at once, before the proxy
 looks for the next spyc, that the call's outcome is unknown and to check before
 trying it again (#2063), as it does for a call whose wait runs out; only
-`initialize` goes again, as the follow replays it to every spyc anyway. Never "try again" for a call that may have run. One lost
+`initialize` goes again, as the follow replays it to every spyc anyway. Never
+"try again" for a call that may have run. One lost
 request is known not to have run (#2107): the spyc a pane left by `:detach
 project` or `:detach tab`, or that let its jar go for `^d`, `:upgrade` or
 another spyc's `:attach` (#2155), answers that pane's next request "not run"
@@ -49,7 +50,8 @@ the agent cancels then, a held one, one that waits for a spyc to take the
 pane (#2132) or one sent after that one (#2144), is never sent on, nor
 answered. Once the agent's input has ended, the proxy writes what the agent
 sent last before it closes its connection, for 5 s at most with a spyc that
-doesn't read (#2180). A request the spyc it went on to answers "not run" too goes no further: that answer is the
+doesn't read (#2180). A request the spyc it went on to answers "not run" too
+goes no further: that answer is the
 agent's. Any other error is the agent's answer as it came. The answer's code,
 `-31001`, is outside the range JSON-RPC reserves (`-32768` to `-32000`),
 which no JSON-RPC or MCP specification assigns: MCP takes codes from that
