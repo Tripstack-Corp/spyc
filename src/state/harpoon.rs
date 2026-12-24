@@ -33,7 +33,7 @@
 //! worktree's list (two columns, two projects, two spycs), so a change is made
 //! through [`Harpoon::change`], to the list as it is saved, never to an older
 //! copy; `App::change_harpoon` hands the result to this spyc's other columns
-//! there, and a second spyc takes it up at its own next change, `Hh` or
+//! there, and a second spyc takes it up at its own next change, `Hh`, `=h` or
 //! `H1`..`H9`. Missing files are *not* auto-pruned (the user may have just reverted a deletion); `Hjump`
 //! flashes "gone" if the path no longer resolves and bails.
 
@@ -235,6 +235,11 @@ impl Harpoon {
         }
     }
 
+    /// Whether this copy holds a change the saved list doesn't.
+    pub const fn is_unsaved(&self) -> bool {
+        self.unsaved
+    }
+
     /// Try again to save a change whose save failed; nothing to do otherwise.
     pub fn save_unsaved(&mut self) -> std::io::Result<()> {
         if self.unsaved {
@@ -264,7 +269,7 @@ const LOCK_RETRY: std::time::Duration = std::time::Duration::from_millis(2);
 /// Take the lock every change to a saved list is made under, let go when the
 /// file drops: one `flock` for every worktree's list, which the kernel lets go
 /// when its spyc dies. `WouldBlock` when another spyc holds it past
-/// [`LOCK_WAIT`]; `None` with no state directory.
+/// [`LOCK_WAIT`]; `None` with no state directory, or no locks in it.
 fn lock_lists() -> std::io::Result<Option<std::fs::File>> {
     use rustix::fs::{FlockOperation, OFlags, flock};
     let Some(dir) = state_dir() else {
@@ -277,27 +282,37 @@ fn lock_lists() -> std::io::Result<Option<std::fs::File>> {
     })
 }
 
-/// `file` once `lock` has locked it, asked again while a peer holds it.
+/// `file` once `lock` has locked it, asked again while a peer holds it; `None`
+/// where the file system has no `flock`, as a list is then changed without it.
 fn locked(
     file: std::fs::File,
     lock: impl Fn(&std::fs::File) -> rustix::io::Result<()>,
 ) -> std::io::Result<Option<std::fs::File>> {
+    use rustix::io::Errno;
     let until = std::time::Instant::now() + LOCK_WAIT;
     loop {
         match lock(&file) {
             Ok(()) => return Ok(Some(file)),
-            Err(rustix::io::Errno::WOULDBLOCK) if std::time::Instant::now() < until => {
+            Err(Errno::WOULDBLOCK) if std::time::Instant::now() < until => {
                 std::thread::sleep(LOCK_RETRY);
             }
-            Err(rustix::io::Errno::WOULDBLOCK) => {
+            Err(Errno::WOULDBLOCK) => {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::WouldBlock,
                     "another spyc is changing a harpoon list; nothing was changed",
                 ));
             }
+            Err(e) if no_locks_here(e) => return Ok(None),
             Err(e) => return Err(e.into()),
         }
     }
+}
+
+/// Whether `e` says the file system has no `flock`. Two of these are one number
+/// on Linux, so they can't be arms of a `match`.
+fn no_locks_here(e: rustix::io::Errno) -> bool {
+    use rustix::io::Errno;
+    [Errno::NOTSUP, Errno::OPNOTSUPP, Errno::NOLCK, Errno::NOSYS].contains(&e)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -505,12 +520,7 @@ mod tests {
     fn a_file_system_without_locks_refuses_no_change() {
         use rustix::io::Errno;
         let asked = |e: Errno| locked(tempfile::tempfile().unwrap(), move |_| Err(e));
-        for e in [
-            Errno::NOTSUP,
-            Errno::OPNOTSUPP,
-            Errno::NOLCK,
-            Errno::NOSYS,
-        ] {
+        for e in [Errno::NOTSUP, Errno::OPNOTSUPP, Errno::NOLCK, Errno::NOSYS] {
             assert!(matches!(asked(e), Ok(None)), "{e:?}: {:?}", asked(e));
         }
         assert!(asked(Errno::IO).is_err(), "a real failure is still one");
