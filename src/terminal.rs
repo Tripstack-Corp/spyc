@@ -725,7 +725,8 @@ pub fn on_the_first_thread() -> bool {
 }
 
 /// The panic hook's half of [`restore_terminal`]: it has no `Tui` to write
-/// through, so it writes to stdout.
+/// through, so it hands the writer its last bytes, after any frame a slow
+/// terminal hasn't taken yet (#2209).
 pub fn restore_on_panic() {
     // SPYC-TRAP(stderr-follows-the-screen): first, so the panic's message
     // reaches the terminal rather than the log.
@@ -736,11 +737,8 @@ pub fn restore_on_panic() {
     // the kitty keyboard-enhancement flag still pushed or alternate-scroll
     // still on. Both of those silently corrupt the next TUI / scroll-wheel
     // behaviour in the *same shell session*, long after the panic.
-    use std::io::Write as _;
     let _ = disable_raw_mode();
-    let mut out = io::stdout();
-    let _ = out.write_all(terminal_restore_seq().as_bytes());
-    let _ = out.flush();
+    crate::term_out::last(terminal_restore_seq().as_bytes());
     // The flags follow the terminal, as `restore_terminal`'s do.
     record_mouse_capture(false);
     KEY_EVENT_TYPES_ON.store(false, Ordering::Relaxed);
