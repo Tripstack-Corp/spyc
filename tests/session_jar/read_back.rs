@@ -118,28 +118,96 @@ fn asks(spyc: &mut Attached, keys: &[u8]) -> bool {
     says_or_ends(spyc, keys, LATER)
 }
 
-/// Whether `spyc`, told `keys`, says `what` rather than ends. Its window
-/// changes size meanwhile, so that it draws whole lines: a line drawn over
-/// another sends only what differs.
+/// Whether `spyc`, told `keys`, then says `what`, for however short a time,
+/// rather than ends.
 pub fn says_or_ends(spyc: &mut Attached, keys: &[u8], what: &str) -> bool {
+    let before = spyc.text().len();
     spyc.keys(keys);
     let mut patience = patience::Patience::new("spyc to ask or end");
-    let mut cols = 110;
     loop {
-        if spyc.text().contains(what) {
+        if a_frame_shows(&spyc.text(), before, what) {
             return true;
         }
         if spyc.child.try_wait().unwrap().is_some() {
             return false;
         }
-        // Never as a key is on its way: spyc may read a key that comes with a
-        // change of size only once another follows.
-        std::thread::sleep(READ_POLL);
-        spyc.resize(30, cols);
-        cols = 221 - cols;
         patience.tick(|| format!("the terminal showed:\n{:?}", spyc.text()));
         std::thread::sleep(READ_POLL);
     }
+}
+
+/// Whether any frame of `text`, all a terminal was sent, that ends past
+/// `before` had `what` in a line. A frame sends only the cells that changed, so
+/// a line drawn over another is whole only on the screen.
+fn a_frame_shows(text: &str, before: usize, what: &str) -> bool {
+    const SIZE: (usize, usize) = (30, 100);
+    let blank = || vec![vec![' '; SIZE.1]; SIZE.0];
+    let mut cells = blank();
+    let (mut row, mut col) = (0, 0);
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\x1b' => match chars.next() {
+                Some('[') => {
+                    let mut args = String::new();
+                    let ends = |c: &char| ('@'..='~').contains(c);
+                    let Some(end) = chars.by_ref().inspect(|c| args.push(*c)).find(ends) else {
+                        break;
+                    };
+                    args.pop();
+                    let mut given = args.split(';').map(|n| n.parse().unwrap_or(0));
+                    let first: usize = given.next().unwrap_or(0);
+                    let second: usize = given.next().unwrap_or(0);
+                    match end {
+                        'H' => (row, col) = (first.max(1) - 1, second.max(1) - 1),
+                        'G' => col = first.max(1) - 1,
+                        'K' if row < SIZE.0 => cells[row][col.min(SIZE.1)..].fill(' '),
+                        'J' => cells = blank(),
+                        'h' if args == "?1049" => cells = blank(),
+                        // The end of a frame.
+                        'l' if args == "?2026" && text.len() - chars.as_str().len() > before => {
+                            let mut lines = cells.iter().map(|line| line.iter().collect());
+                            if lines.any(|line: String| line.contains(what)) {
+                                return true;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                // A string, to its bell or its `ESC \`.
+                Some(']' | '_' | 'P') => {
+                    let end = chars.by_ref().find(|c| matches!(c, '\x07' | '\x1b'));
+                    if end == Some('\x1b') {
+                        chars.next();
+                    }
+                }
+                _ => {}
+            },
+            '\r' => col = 0,
+            '\n' => row += 1,
+            c if c >= ' ' => {
+                if row < SIZE.0 && col < SIZE.1 {
+                    cells[row][col] = c;
+                }
+                col += 1;
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// A message drawn over one much like it, then drawn over itself.
+#[test]
+fn a_message_is_seen_that_no_whole_draw_has() {
+    let sent = "\x1b[?1049h\x1b[?2026h\x1b[30;1Hread the file\x1b[?2026l\
+                \x1b[?2026h\x1b[30;10Hl\x1b[1mist\x1b[?2026l\
+                \x1b[?2026h\x1b[30;1Hdone\x1b[K\x1b[?2026l";
+    assert!(!sent.contains("read the list"), "premise");
+    assert!(a_frame_shows(sent, 0, "read the list"));
+    assert!(!a_frame_shows(sent, 0, "done the list"));
+    let last = sent.rfind("\x1b[?2026h").unwrap();
+    assert!(!a_frame_shows(sent, last, "read the list"), "said before");
 }
 
 /// The copies of `b.txt` with the late change.
