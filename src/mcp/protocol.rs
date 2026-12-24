@@ -70,9 +70,10 @@ where
 
 /// Why a call that would change something isn't run where only the context
 /// file answers, and what gives the agent its spyc back.
-const NO_SPYC_HERE: &str = "not run: no spyc has this agent's tab, so spyc's tools only read for now. \
-     Its spyc has ended, or hasn't taken the tab back yet. Ask the user to take it back, with \
-     `spyc -r` or from the list of tabs a newly started spyc shows, then try again";
+const NO_SPYC_HERE: &str = "not run: no spyc that answers has this agent's tab, so spyc's tools only \
+     read for now. Its spyc has ended, is stopped, or hasn't taken the tab back yet. Ask the user to \
+     let a stopped one go on, or to take the tab back, with `spyc -r` or from the list of tabs a \
+     newly started spyc shows, then try again";
 
 /// The `initialize` `_meta` key the `spyc --mcp` proxy puts its
 /// `$SPYC_PANE_ID` under.
