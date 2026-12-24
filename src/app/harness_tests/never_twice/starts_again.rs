@@ -8,7 +8,7 @@ use super::survivors::{
     starts_one_copy,
 };
 use super::*;
-use crate::state::sessions::SavedProgramState;
+use crate::state::sessions::{SavedProgramState, SavedTab};
 
 /// Until the active tab's start has landed.
 fn lands(app: &mut App) {
@@ -138,6 +138,121 @@ fn a_save_made_as_a_tab_is_taken_back_names_its_program() {
         );
         lands(&mut app);
     });
+}
+
+/// `tab` as `spyc -r` reads it from a session saved with it: with the marks.
+fn read_back(app: &mut App, tab: &SavedTab) -> SavedTab {
+    let mut session = app.build_manifest();
+    session.projects[0].tabs = vec![tab.clone()];
+    crate::state::sessions::save_session(&session).unwrap();
+    saved_session().projects[0].tabs.remove(0)
+}
+
+/// Where the start mark of the jar of the tab `id` is kept.
+fn mark_of(app: &App, id: &str) -> PathBuf {
+    let place = app.runtime.jar_place.as_ref().unwrap();
+    let name = place.socket(id).file_stem().unwrap().to_owned();
+    place.tokens.join(format!(".{}.starting", name.display()))
+}
+
+/// A crash with a start's program running past its jar, no save made since the
+/// one that caught the start: the copies running once that is restored.
+fn restored_after_a_crash(app: &mut App, dir: &Path, caught: &SavedTab) -> (Vec<i32>, String) {
+    let started = starts(dir);
+    if let Some(socket) = tabs(app).active().jar_socket().map(Path::to_path_buf)
+        && let Some(jar) = jar_says(&socket, "pid")
+    {
+        crash_away(app, &socket);
+        let jar = rustix::process::Pid::from_raw(jar.parse().unwrap()).unwrap();
+        killed(&socket, jar);
+        eventually("the jar to have gone", || {
+            !runs(jar.as_raw_nonzero().get())
+                && crate::pane::jar::held(Some(&socket), None).is_none()
+        });
+    } else {
+        std::mem::forget(app.runtime.project_mut().pane_tabs.take());
+    }
+    let caught = read_back(app, caught);
+    let shown = restored(app, dir, &caught, started.len());
+    let running = (starts(dir).into_iter()).filter(|p| runs(*p)).collect();
+    (running, shown)
+}
+
+/// A start whose mark can't be written begins nothing, and says why: a crash
+/// before the next save would leave nothing that names what it began, and the
+/// save made meanwhile names the program before it. Once the mark can be
+/// written, `^a R` starts the tab.
+#[test]
+fn a_start_that_cant_be_marked_begins_nothing() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let program = hup_ignoring(dir.path());
+        let (first, mut caught) = outlived_its_spyc_and_jar(&mut app, dir.path(), &program);
+        end_it(first);
+        // A folder there takes the token and not the mark.
+        let mark = mark_of(&app, &caught.pane_id);
+        let _ = std::fs::remove_file(&mark);
+        std::fs::create_dir_all(mark.join("held")).unwrap();
+        caught.program_state = SavedProgramState::Starting;
+        let shown = restored(&mut app, dir.path(), &caught, 1);
+        let _second = Ends(starts(dir.path()));
+        let (running, again) = restored_after_a_crash(&mut app, dir.path(), &caught);
+        let _started = Ends(starts(dir.path()));
+        assert!(running.len() <= 1, "two copies at once: {running:?}");
+        assert_eq!(starts(dir.path()), vec![first], "unmarked: {shown}");
+        for said in [shown, again] {
+            let bare: String = said.split_whitespace().collect();
+            assert!(bare.contains("can'twrite"), "{said}");
+        }
+        std::fs::remove_dir_all(&mark).unwrap();
+        starts_one_copy(&mut app, dir.path(), first);
+    });
+}
+
+/// #2563: `^a R` while the tokens folder can't be written ends the program and
+/// starts nothing. Once it can be, `^a R` starts the tab, and so does a restore
+/// of what was saved meanwhile.
+fn restarted_with_no_place_for_a_token(restore: bool) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (first, _, _) = hup_tab(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        let tokens = app.runtime.jar_place.as_ref().unwrap().tokens.clone();
+        let mode = |m| std::fs::set_permissions(&tokens, std::fs::Permissions::from_mode(m));
+        mode(0o500).unwrap();
+        app.restart_active_tab();
+        assert!(restart_asked(&app), "premise: ^a R asks");
+        app.handle_key(key('y')).unwrap();
+        lands(&mut app);
+        mode(0o700).unwrap();
+        assert!(!runs(first), "premise: the restart ended the program");
+        assert_eq!(starts(dir.path()), vec![first], "premise: nothing started");
+        if restore {
+            let saved = saved_and_crashed(&mut app);
+            let shown = restored(&mut app, dir.path(), &saved, 1);
+            let _started = Ends(starts(dir.path()));
+            eventually("the restored tab to start or refuse", || {
+                app.apply_pane_starts();
+                starts(dir.path()).len() > 1 || held_text(&mut app).contains("can't be restarted")
+            });
+            assert_eq!(starts(dir.path()).len(), 2, "{shown}");
+        } else {
+            starts_one_copy(&mut app, dir.path(), first);
+        }
+    });
+}
+
+#[test]
+fn a_restart_with_no_place_for_a_token_starts_again_once_there_is() {
+    restarted_with_no_place_for_a_token(false);
+}
+
+#[test]
+fn a_restore_after_a_restart_with_no_place_for_a_token_starts_the_tab() {
+    restarted_with_no_place_for_a_token(true);
 }
 
 /// The same save, the program it names running on: refused beside it, with

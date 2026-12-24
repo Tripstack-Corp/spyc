@@ -239,6 +239,32 @@ fn a_tab_a_save_caught_starting_starts_again_once_its_program_has_ended() {
     no_check_fired(&world, "after the -r");
 }
 
+/// #2563: a save made between a restart's mark and its jar, then a crash:
+/// nothing runs, and `spyc -r` starts the tab again.
+#[test]
+fn a_crash_after_a_save_between_a_restarts_mark_and_its_jar_starts_the_tab_again() {
+    let _turn = Turn::take();
+    let world = world_pausing_at("jar-marked");
+    let mut a = one_tab_in(&world, &world.home("ha", 1));
+    saved_as(&world, "running", &a);
+    let go = fifo(&world, "jar-marked");
+    restart(&a);
+    let held = hold(&go, "the restart stands, marked, its jar not started");
+    saved_as(&world, "starting_told", &a);
+    crash(&mut a);
+    drop(held);
+    let r = restored(&world);
+    let refused = || squeezed(&r.text()).contains("can'tberestarted");
+    eventually(
+        "the -r spyc starts the tab, or refuses to",
+        || world.starts().len() > 1 || refused(),
+        || r.tail(),
+    );
+    assert!(!refused(), "nothing of it runs: {}", r.tail());
+    assert_eq!(world.starts().len(), 2, "{}", r.tail());
+    no_check_fired(&world, "after the -r");
+}
+
 /// A quit while the tab's first start stands at `point`, the save made and
 /// `ran` programs started: the quit ends what there is, so `spyc -r` starts
 /// the tab again.

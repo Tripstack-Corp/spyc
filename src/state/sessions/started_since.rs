@@ -203,6 +203,50 @@ mod tests {
         assert_eq!(read(unnamed, &[nameless]).2, None, "a tab with no id");
     }
 
+    /// A start whose jar was asked for its program, and that couldn't name the
+    /// jar in its mark, may have begun one: read off the disk, a tab saved as it
+    /// started names no program, whichever its save names. So is a tab it
+    /// restarted. One no jar was asked for began nothing.
+    #[test]
+    fn a_start_asked_with_no_jar_named_leaves_no_program_to_go_by() {
+        let read = |tab: &serde_json::Value, unasked: bool, socket: Option<&str>| {
+            let tmp = tempfile::tempdir().unwrap();
+            let write = |path: &str, said: &serde_json::Value| {
+                let path = tmp.path().join(path);
+                crate::state::private::make_dir(path.parent().unwrap()).unwrap();
+                crate::state::private::write(&path, said.to_string().as_bytes()).unwrap();
+            };
+            let saved = serde_json::to_value(session(tab.clone())).unwrap();
+            write("sessions/7.json", &saved);
+            let start = Start {
+                socket: socket.map(Into::into),
+                unasked,
+                ..start("b", &["a"], None)
+            };
+            let mark = serde_json::json!({"pid": 1, "started": 5, "start": start});
+            write("jar-tokens/.0123456789abcdef.starting", &mark);
+            let read = crate::state::sessions::load_manifests_in(&tmp.path().join("sessions"));
+            let tab = &read[0].projects[0].tabs[0];
+            (tab.program_state, tab.jar_program.map(|p| p.pid))
+        };
+        let mut caught = ran("b");
+        caught["program_state"] = "starting".into();
+        let nothing_named = (SavedProgramState::Starting, None);
+        let jar = Some("/j/b.sock");
+        assert_eq!(read(&caught, false, jar), nothing_named, "caught starting");
+        assert_eq!(read(&ran("a"), false, jar), nothing_named, "restarted");
+        assert_eq!(
+            read(&caught, true, jar),
+            (SavedProgramState::Starting, Some(10)),
+            "never asked"
+        );
+        assert_eq!(
+            read(&ran("a"), false, None),
+            (SavedProgramState::Running, Some(10)),
+            "a restart with no jar, crashed before its program"
+        );
+    }
+
     /// A jar whose path the mark couldn't write is beside the one it replaced.
     #[test]
     fn a_jar_whose_path_isnt_text_is_beside_the_one_before() {
