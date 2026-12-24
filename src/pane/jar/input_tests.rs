@@ -466,6 +466,45 @@ mod checks {
         }
     }
 
+    /// What never went to the fake jar, now gone, for the pane that takes its
+    /// tab back to send.
+    fn kept_once_it_went(host: &PtyHost) -> Vec<Vec<u8>> {
+        crate::patience::until(
+            "the tab to hear that its jar went",
+            Duration::from_millis(10),
+            || host.own_link().is_none(),
+        );
+        host.take_unsent_input()
+    }
+
+    /// #2608: the jar takes a key, and its connection ends before it says so,
+    /// as when spyc is stopped past its lease just as it sends one. The
+    /// program has read the key, or may have: it never goes again, and the
+    /// tab says that it was held back.
+    #[test]
+    fn a_key_the_jar_took_unsaid_never_goes_again_and_the_tab_says_so() {
+        use super::super::fake::{Heard, host_in_fake_jar};
+        use spyc_jar::proto::Msg;
+        let (jar, mut host) = host_in_fake_jar(std::process::id());
+        jar.hold_answers();
+        host.write_all(b"K").expect("queued");
+        loop {
+            match jar.heard_for("the key") {
+                Heard::Frame(Msg::Input { bytes }) if bytes == b"K" => break,
+                Heard::Frame(_) => {}
+                Heard::Closed => panic!("the connection closed before the key"),
+            }
+        }
+        jar.vanish();
+        let again = kept_once_it_went(&host);
+        assert!(again.is_empty(), "the key would go twice: {again:?}");
+        let note = first_note(&host);
+        assert!(
+            note.contains("may not have reached the program") && note.contains("1 byte"),
+            "the tab said: {note:?}"
+        );
+    }
+
     /// The next `count` bytes the jar takes, as the `Input` and `Reply` frames
     /// they came in, empty ones aside.
     fn frames_of(jar: &super::super::fake::FakeJar, count: usize) -> Vec<proto::Msg> {
