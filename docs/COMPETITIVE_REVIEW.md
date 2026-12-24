@@ -18,6 +18,7 @@ category, added 2026-11-23. [§1i](competitive/cmux.md) covers cmux, the macOS t
 features set the bar, added 2026-12-12. [§1j](competitive/iterm2.md) covers iTerm2, the incumbent Mac
 terminal, which added agent status in 2026, added 2026-12-20. [§1k](competitive/novadeck.md) covers
 novadeck, an Electron app whose inbox answers agents' prompts, added 2026-12-21.
+[§1l](competitive/t3code.md) covers T3 Code, one app over every agent, added 2026-12-24.
 Each tool's section is its own page under `docs/competitive/`, kept under its
 section number; this page keeps the landscape, the synthesis and the plan.
 
@@ -73,13 +74,14 @@ section number; this page keeps the landscape, the synthesis and the plan.
 > quotes were copied from the pages by the owner on 2026-12-21; the r/Jetbrains
 > thread's link was not found.
 >
-> **Tenth pass (2026-12-21)** moved each tool's section (§1a to §1k) to its own
-> page under `docs/competitive/`, with its sources. No text changed but the
-> section references, which became links; each page gained a link back here and
-> a Sources heading, and the rules between sections went.
+> **Tenth pass (2026-12-21)** moved each tool's section to its own page under
+> `docs/competitive/`, with its sources.
 >
 > **Eleventh pass (2026-12-23)** added a dated update to [§1f](competitive/session-layer.md): Rex is public and free,
 > and its preview file viewer is compared with spyc's pager. Rex was not run.
+>
+> **Twelfth pass (2026-12-24)** added [§1l](competitive/t3code.md) (T3 Code) on the same standard, read
+> but not run, with a list of how spyc would meet the same needs its own way.
 
 ---
 
@@ -124,7 +126,8 @@ lane** is where spyc lives — and it already has occupants.
 | **Claude Squad** | TUI · cross-plat | 7.9k★ · Go · tmux+worktrees, AGPL. The terminal incumbent; "works like you'd expect," but dinged for clunky UX and no uninstall script. |
 | **herdr** | TUI · cross-plat | ~47.8k★ (2026-11-03; ~7.4k in June) · **Rust** · Apache-2.0 (AGPL until July) · YC F26, $6M seed. The closest twin — live agent-status sidebar (blocked/working/done/idle), detach/reattach daemon + live binary handoff, a Unix-socket orchestration API with **wait/subscribe** verbs, 15+ agents. But **no MCP**, and its terminal UI has **no file manager or diff/review** (its desktop app, 2026-10-16, adds both) — and its two headline features (hook-free status detection, persistence) are exactly where its bug reports cluster. See [§1a](competitive/herdr.md). |
 | **tuios** | TUI · cross-plat | 6.3k★ · **Go** · MIT, one maintainer behind ~90% of commits, ~1M lines in 14 months. A client/daemon window manager with an agent **Inbox** that answers approvals, review with notes sent back to the agent, fan-out and checkpoints, plus a browser client and phone pairing; it answers herdr's socket API. No file manager. See [§1g](competitive/tuios.md). |
-| **Orca** | GUI · **cross-plat** + phones | **134k★** (2026-11-23) · Electron/TypeScript · MIT · Stably AI, YC. Calls itself "the agent IDE" and is the largest tool here by far: agents as a CLI or a chat, worktrees, review notes sent back to the agent, a coordinator that starts workers, SSH hosts and cloud VMs behind a local UI, a phone app, and bots asked from Slack. Users praise remote and mobile; the tracker shows the weight of an Electron app (multi-GB memory, freezes) and an `orca` CLI that lets any agent type into any terminal. No file manager, no vim mode. See [§1h](competitive/orca.md). |
+| **Orca** | GUI · **cross-plat** + phones | **134k★** (2026-11-23) · Electron/TypeScript · MIT · Stably AI, YC. Calls itself "the agent IDE" and is the largest tool here: agents as a CLI or a chat, worktrees, review notes sent back to the agent, a coordinator that starts workers, SSH hosts and cloud VMs behind a local UI, a phone app, and bots asked from Slack. Users praise remote and mobile; the tracker shows the weight of an Electron app (multi-GB memory, freezes) and an `orca` CLI that lets any agent type into any terminal. No file manager, no vim mode. See [§1h](competitive/orca.md). |
+| **T3 Code** | GUI · **cross-plat** + web + phones | **110k★** (2026-12-24) · Electron/TypeScript · MIT · T3 Tools. One interface over nine agents and any ACP one, so it owns the conversation: search, rewind, a change of agent mid-thread, delegation. Users praise the phone app and sidebar; telemetry on by default cost it trust. No file manager. See [§1l](competitive/t3code.md). |
 | **cmux** | GUI · macOS | **29k★** (2026-12-12) · Swift/libghostty · GPL-3.0 app, BUSL server parts · Manaflow, YC. Users love its notification rings and vertical tabs. The 80 GB OOM of 0.64.8 and the wrapper that enabled bypass mode were each fixed the same day (WebKit memory growth is still open); what lasts is lost sessions on restart, status dots users don't trust, and no Linux GUI (its most-reacted issue). `cmux ssh` (March) runs agents on a host behind the Mac UI. Work has moved to cmux NEXT, whose `cmux server`, like the separate cmux TUI, runs on Linux. A file explorer and a diff viewer, but no keyboard file commander. See [§1i](competitive/cmux.md). |
 | **iTerm2** | GUI · macOS | **18.4k★** (2026-12-20) · Objective-C/Swift · GPL v2 or later · one maintainer (94% of 2026's commits), donations. The incumbent Mac terminal, and one that spyc's Mac users run spyc in. 3.7 (September) added agent status on each tab from Claude Code hooks, the Cockpit and Workgroups with Diff and Code Review peers; point releases added OSC 7501 (3.7.5), a "background" status (3.7.8) and an offer to resume each agent's conversation after a reboot (3.7.10). Its hooks run on every tool call, and the tracker shows the cost (WindowServer exhaustion, timeouts). No file manager or worktrees; no MCP. See [§1j](competitive/iterm2.md). |
 | **novadeck** | GUI · **cross-plat** + server | **104★** (2026-12-21) · Electron/TypeScript · GPL-3.0-or-later · one author (1,486 of 1,520 commits), three months old, several releases a day. Agent CLIs in real terminals with its own plugin (hooks and MCP); an **Inbox** that answers permission prompts, plans and questions from one place; agents that message each other by handle; a worktree per agent with its PR and checks; a live Files tree marking which agent is writing each file. A headless Linux server and phone pairing. No account, no telemetry. See [§1k](competitive/novadeck.md). |
