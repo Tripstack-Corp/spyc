@@ -275,9 +275,6 @@ impl Reader {
             err_tx: self.err_tx.clone(),
             tx: self.tx.clone(),
         };
-        // Park-latency bound — NOT the loop cadence. 10ms <= the 16ms typing
-        // tier, so input still surfaces within one main-loop tick.
-        const READER_POLL: Duration = Duration::from_millis(10);
         // A terminal's late reply is no key (#2208); `last` is when the
         // newest event came, which a held one's wait runs from, `posted`
         // counts the probes' posts of the replies still owed, and `owed` is
@@ -313,9 +310,9 @@ impl Reader {
             }
             let newly = reply_strings::newly_owed(&mut posted);
             owed.settle(&mut strings, newly, began.elapsed());
-            let wait = strings.hold_for().map_or(READER_POLL, |w| {
-                w.saturating_sub(last.elapsed()).min(READER_POLL)
-            });
+            let held = strings.hold_for();
+            let held = held.map(|w| w.saturating_sub(last.elapsed()));
+            let wait = crate::terminal::looks::wait(held, owed.remaining(began.elapsed()), heard);
             crate::pause::at_once_made("input.looks");
             let taken = match event::poll(wait) {
                 Ok(true) => event::read().map(|ev| {

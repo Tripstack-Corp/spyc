@@ -7,6 +7,7 @@ mod ask;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub mod close_watch;
 mod image_probe;
+pub mod looks;
 pub mod named;
 pub mod reply_strings;
 pub mod stranded;
