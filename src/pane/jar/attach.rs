@@ -728,9 +728,9 @@ fn restorable(manifests: &[Manifest]) -> Vec<String> {
 }
 
 /// What `spyc attach` says as the session `name` it was attached to ends
-/// with no quit of its own, a crash or a panic: that `spyc -r` brings back
-/// what its tabs still run.
-fn ended_hint(name: &str) -> Option<String> {
+/// with no quit of its own, a crash or a panic, and `spyc shutdown` once it has
+/// ended: that `spyc -r` brings back what its tabs still run.
+pub(super) fn ended_hint(name: &str) -> Option<String> {
     ended_hint_in(&crate::state::sessions::load_manifests(), name)
 }
 

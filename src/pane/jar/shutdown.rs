@@ -107,6 +107,10 @@ pub fn run(name: Option<&str>, yes: bool) -> anyhow::Result<()> {
             chosen.name
         );
     }
+    // Right after a `^d` the spyc that detached may still hold them (#2583).
+    if let Some(hint) = super::attach::ended_hint(&chosen.name) {
+        eprintln!("spyc: {hint}");
+    }
     if !unwritten.named().is_empty() {
         eprint!(
             "spyc: the unwritten changes listed for these archives were dropped:\n{}\
