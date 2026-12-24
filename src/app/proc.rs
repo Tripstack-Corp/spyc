@@ -305,6 +305,7 @@ impl Reader {
             let wait = strings.hold_for().map_or(READER_POLL, |w| {
                 w.saturating_sub(last.elapsed()).min(READER_POLL)
             });
+            crate::pause::at_once_made("input.looks");
             let taken = match event::poll(wait) {
                 Ok(true) => event::read().map(|ev| {
                     f12_panic_point(&ev);
