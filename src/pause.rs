@@ -59,7 +59,8 @@
 //! `autosave.writing`, the first autosave's worker about to write once the
 //! test has made the point's FIFO ([`at_once_made`]), and `session.writing`,
 //! any other save of a session about to write, on the thread that syncs it,
-//! once the test has made its FIFO (#2549). They are the jar's mechanism
+//! once the test has made its FIFO (#2549); `git.excludes`, a look at the
+//! user's own excludes file, once the test has made its FIFO (#2558). They are the jar's mechanism
 //! (`spyc_jar::pause`), asked for by spyc's own variables: spyc stops at a
 //! point named in `SPYC_PAUSE` (comma-separated), once per process, when the
 //! test has made a FIFO named after it in `SPYC_PAUSE_DIR`, until the test

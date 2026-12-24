@@ -458,7 +458,12 @@ pub fn poll_key(
     config: Option<&Path>,
     own_excludes: Option<&Path>,
 ) -> Option<(SystemTime, SystemTime)> {
-    let changed = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let changed = |p: &Path| {
+        if own_excludes == Some(p) {
+            crate::pause::at_once_made("git.excludes");
+        }
+        std::fs::metadata(p).and_then(|m| m.modified()).ok()
+    };
     let index = changed(&gitdir.join("index"))?;
     let head = head_ref_mtime(gitdir)?;
     let info = common_gitdir(gitdir).join("info");
