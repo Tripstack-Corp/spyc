@@ -379,10 +379,12 @@ impl Manifest {
         })
     }
 
-    /// Whether another spyc takes this session just now, or has since it was
-    /// read. The taker removes its file before it lets the handover lock go
-    /// (`state::handover_lock`), so the lock is read first: free, with the file
-    /// still there, no `:attach` is taking it or has.
+    /// Whether another spyc takes this session just now, or has taken all of it
+    /// since it was read. The taker of it all removes its file before it lets
+    /// the handover lock go (`state::handover_lock`), so the lock is read first:
+    /// free, with the file still there, no `:attach` is taking the session, and
+    /// one that has left something in it, as a project whose directory has gone,
+    /// for `spyc -r` to bring back.
     pub fn taken_by_another(&self) -> bool {
         super::sessions_dir().is_some_and(|dir| {
             handover_held(&dir, self.id)
