@@ -473,16 +473,15 @@ impl App {
                 Taking::Native(socket, process, own)
             }
             (true, held, record) => {
-                let replacing = held.filter(|_| matches!(record, Record::Replacing(..)));
+                let ends = self.ends_its_jar_first(record, held.as_deref());
+                let replacing = held.filter(|_| ends);
                 Taking::Start {
                     restoring: record.restoring().cloned().map(Box::new),
                     back_only: matches!(record, Record::TakingBack(_)),
                     after_quit: matches!(record, Record::Restoring(_)).then_some(launch.earlier),
                     own: replacing.as_deref().and_then(|s| self.own_link_to(s)),
                     replacing,
-                    replacing_process: record
-                        .process()
-                        .filter(|_| matches!(record, Record::Replacing(..))),
+                    replacing_process: record.process().filter(|_| ends),
                     lost: match record {
                         Record::Lost(socket, facts) => {
                             Some(Box::new((socket.to_path_buf(), facts)))
@@ -662,12 +661,16 @@ impl App {
         // A restore of a save whose kill went keeps it, as the start says it.
         if let Taking::Start {
             restoring: Some(saved),
+            replacing,
             ..
         } = &taking
-            && Record::Restoring(saved).told()
+            && (replacing.is_some() || Record::Restoring(saved).told())
         {
             stand_in.host.set_told_to_end(true);
             watch.told_before();
+            if let Some(socket) = replacing {
+                watch.told_to_end(socket);
+            }
         }
         // The replaced tab's connection is the start's from here: its pane,
         // replaced next, signals nothing through it (#1792).
@@ -765,6 +768,7 @@ impl App {
         } = start;
         let wake = self.make_pane_wake();
         let exit_wake = wake.clone();
+        let tokenless = self.tokenless_at_its_own(pane.as_ref().ok(), socket.as_deref());
         let Some(entry) = self
             .runtime
             .project_mut()
@@ -785,15 +789,8 @@ impl App {
         let mut pane = match pane {
             // A tab left detached runs nothing here: what its start started,
             // nothing named.
-            Ok(mut pane) if pane.detached() && pane.host.jar_facts().program().is_none() => {
-                pane.host.forget = entry.pane.host.forget.clone();
-                pane.host
-                    .set_told_to_end(entry.pane.host.jar_facts().told_to_end);
-                // Its own jar, out of reach, ran what its save names (#2553).
-                if pane.host.jar_facts().unreached && matches!(kept, Earlier::Ran { .. }) {
-                    pane.host.keep_earlier(kept);
-                }
-                pane
+            Ok(pane) if pane.detached() && pane.host.jar_facts().program().is_none() => {
+                held::left_detached(pane, &entry.pane, kept, tokenless)
             }
             Ok(pane) => pane,
             Err(e) => {

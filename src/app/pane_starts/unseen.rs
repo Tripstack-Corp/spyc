@@ -609,7 +609,8 @@ pub(super) fn failed_start(
         wake,
     )?;
     pane.host.forget = forget.clone();
-    pane.host.set_told_to_end(told);
+    // What this start left was told to end too.
+    (pane.host).set_told_to_end(told || forget.left_to_end().is_some());
     pane.host.keep_earlier(kept);
     Ok(looking_on(pane, &e, unended))
 }

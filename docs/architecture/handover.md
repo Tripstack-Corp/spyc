@@ -293,7 +293,7 @@ keys on the thread, not on `std::thread::panicking()` alone: the UI thread is
 marked as it installs the panic hook (`terminal::this_thread_runs_the_tui`),
 and a host dropped by any other thread's panic, caught or not, has its jar
 kill the program, as on a start that failed any other way. Such a start, if
-it started the jar, also forgets the jar, its token and its start's mark
+it started the jar, also says in its mark that the jar was told to end
 (`jar::start_mark::Unfinished`, #2050): its own spyc's look would otherwise
 offer it as a jar no spyc owns once the jar had let its owner go. That start had
 run, so its tab names no program (#1792): `^a R` refuses on it, saying so,

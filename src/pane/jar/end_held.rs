@@ -244,6 +244,10 @@ pub fn end_held(
                 None => told,
             })
         }
+        Ok(()) => {
+            super::start_mark::end_seen(place, socket);
+            Ok(())
+        }
         ended => ended,
     }
 }

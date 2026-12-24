@@ -243,11 +243,11 @@ fn a_start_that_cant_be_marked_begins_nothing() {
     });
 }
 
-/// A start that fails once its jar runs tells that jar to end and forgets its
-/// token. A tab's mark stays for a save to take: a jar gone before it was told
-/// leaves the program, which nothing else on disk names. A capture's goes.
+/// A start that fails once its jar runs tells that jar to end. A tab's mark says
+/// so, and stays with the jar's token until the jar has gone: no look offers the
+/// jar. So do a capture's.
 #[test]
-fn a_tabs_start_that_fails_once_its_jar_runs_leaves_its_mark() {
+fn a_tabs_start_that_fails_once_its_jar_runs_leaves_its_mark_and_token() {
     for tab in [true, false] {
         let dir = short_dir();
         crate::state::with_state_root(dir.path(), || {
@@ -259,15 +259,25 @@ fn a_tabs_start_that_fails_once_its_jar_runs_leaves_its_mark() {
             let token = token_of(&app, &socket);
             assert!(mark.exists() && token.exists(), "premise: both are there");
             let signals = tabs(&mut app).active().host.jar_signals();
+            let forget = crate::pane::earlier::Forget::default();
+            if tab {
+                forget.of_tab(&id);
+            }
             drop(crate::pane::jar::start_mark::Unfinished::for_started_jar(
                 app.runtime.jar_place.as_ref(),
                 Some(&socket),
                 signals,
                 false,
-                tab,
+                crate::pane::earlier::LeftToEnd {
+                    jar: None,
+                    program: None,
+                },
+                &forget,
             ));
-            assert!(!token.exists(), "a look could offer the jar");
-            assert_eq!(mark.exists(), tab, "tab: {tab}");
+            assert!(mark.exists() && token.exists(), "tab: {tab}");
+            let place = app.runtime.jar_place.as_ref();
+            let told = crate::pane::jar::start_mark::told_to_end(place, &socket);
+            assert!(told, "a look could offer the jar, tab: {tab}");
             eventually("the program told to end", || !runs(first));
         });
     }

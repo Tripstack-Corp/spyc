@@ -21,7 +21,8 @@ pub(super) fn follow(manifest: &mut Manifest, starts: &[Start]) {
 }
 
 /// The start in `tab`'s place that its save doesn't name: its last restart,
-/// or the start that save caught going, once it had started something.
+/// the start that save caught going, once it had started something, or one
+/// told to end whose program it doesn't name.
 fn since<'a>(tab: &SavedTab, starts: &'a [Start]) -> Option<&'a Start> {
     if tab.pane_id.is_empty() {
         return None;
@@ -32,7 +33,7 @@ fn since<'a>(tab: &SavedTab, starts: &'a [Start]) -> Option<&'a Start> {
     last.or_else(|| {
         (starts.iter())
             .find(|s| s.tab == tab.pane_id)
-            .filter(|_| mid_start(tab))
+            .filter(|s| mid_start(tab) || (s.told && tab.jar_program.is_none()))
             .filter(|s| s.jar.is_some() || s.program.is_some() || s.asked())
     })
 }
@@ -50,6 +51,7 @@ fn name(tab: &mut SavedTab, start: &Start) {
     tab.jar_process = start.jar;
     tab.jar_program = start.program;
     tab.program_state = match start.program {
+        _ if start.told => SavedProgramState::ToldToEnd,
         Some(_) => SavedProgramState::Running,
         // It began once the program before it was found ended.
         None if start.ran_nothing() => SavedProgramState::Ended,
@@ -93,6 +95,7 @@ mod tests {
             jar: program.map(|pid| process(pid + 1)),
             program: program.map(process),
             unasked: false,
+            told: false,
         }
     }
 
@@ -202,6 +205,39 @@ mod tests {
         let unnamed = serde_json::json!({"jar_socket": "/j/x.sock"});
         let nameless = start("b", &[""], Some(20));
         assert_eq!(read(unnamed, &[nameless]).2, None, "a tab with no id");
+    }
+
+    /// #2050: a start that failed, its jar told to end, reads so, whichever of
+    /// its save and its mark names the program, and whether it was a restart.
+    #[test]
+    fn a_failed_start_reads_as_told_to_end() {
+        let told = |id: &str, replaces: &[&str], program| Start {
+            told: true,
+            ..start(id, replaces, program)
+        };
+        let nameless = serde_json::json!({
+            "pane_id": "a", "jar_socket": "/j/a.sock", "program_state": "told_to_end",
+        });
+        let starting = serde_json::json!({
+            "pane_id": "a", "jar_socket": "/j/a.sock", "program_state": "starting",
+        });
+        for (saved, start, id, program) in [
+            (nameless, told("a", &[], Some(20)), "a", Some(20)),
+            (starting.clone(), told("a", &[], Some(20)), "a", Some(20)),
+            (starting, told("a", &[], None), "a", None),
+            (ran("a"), told("b", &["a"], Some(20)), "b", Some(20)),
+        ] {
+            let (tab, _, ran, state) = read(saved, &[start]);
+            assert_eq!(
+                (tab.as_str(), ran, state),
+                (id, program, SavedProgramState::ToldToEnd)
+            );
+        }
+        assert_eq!(
+            read(ran("a"), &[told("a", &[], Some(20))]).2,
+            Some(10),
+            "a save that names a program"
+        );
     }
 
     /// A start whose jar was asked for its program, and that couldn't name the

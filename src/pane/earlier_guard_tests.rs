@@ -258,10 +258,10 @@ fn only_a_welcome_or_a_spawns_pid_names_a_tabs_program() {
     );
     // Beside a survivor the look has just found (#1910), in place of a start
     // that never looked (#2494), or where a restored tab's own jar can't be
-    // reached (#2553), and nowhere else; `PtyHost`'s own hand
-    // it to its facts.
+    // reached (#2553) or has no token here, and nowhere else; `PtyHost`'s own
+    // hand it to its facts.
     let looks: BTreeSet<(String, String)> = [
-        ("app/pane_starts.rs", "land_pane_start"),
+        ("app/pane_starts/held.rs", "left_detached"),
         ("app/pane_starts/unseen.rs", "failed_start"),
         ("app/pane_starts/unseen.rs", "looking_on"),
         ("app/pane_starts/unseen.rs", "restored_beside_survivors"),

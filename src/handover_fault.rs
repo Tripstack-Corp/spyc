@@ -42,10 +42,12 @@
 //!   `take.saved` and `take.removed` (the giver's file gone), or
 //!   `take-tabs.saved` and `take-tabs.removed`.
 //!
-//! One is in no handover but in every first hello to a new jar, a tab's start
-//! among them: `start.asked`, the jar's start mark no longer saying that no
-//! owner asked it (`jar::start_mark::asking`) and the hello not yet gone. A
-//! restore reads that mark to tell whether a start ran anything.
+//! Two are a tab's start's, not a handover's. `start.asked` is in every first
+//! hello to a new jar: the jar's start mark no longer saying that no owner
+//! asked it (`jar::start_mark::asking`) and the hello not yet gone. A restore
+//! reads that mark to tell whether a start ran anything. `start.forgotten`: the
+//! jar of a start that failed known gone, its token forgotten and its mark not
+//! yet, by a save, one made in a handover too, or a restart (#2050).
 //!
 //! What isn't a point: the context files, staging and capture spill a
 //! release removes (none says where a program runs); the MCP socket
@@ -100,6 +102,7 @@ pub enum Point {
     TakeTabsSaved,
     TakeTabsRemoved,
     StartAsked,
+    StartForgotten,
 }
 
 impl Point {
@@ -131,6 +134,7 @@ impl Point {
             Self::TakeTabsSaved => "take-tabs.saved",
             Self::TakeTabsRemoved => "take-tabs.removed",
             Self::StartAsked => "start.asked",
+            Self::StartForgotten => "start.forgotten",
         }
     }
 }

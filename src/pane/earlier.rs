@@ -237,6 +237,14 @@ pub struct Forget(
     )>,
 );
 
+/// What a start that failed once its jar ran left there, that jar told to end
+/// (`jar::start_mark::Unfinished`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LeftToEnd {
+    pub jar: Option<JarProcess>,
+    pub program: Option<JarProcess>,
+}
+
 /// The tab a [`Forget`] is of, for the mark its start leaves
 /// (`jar::start_mark`, #2541).
 #[derive(Debug, Default)]
@@ -247,6 +255,8 @@ struct Named {
     before: std::sync::Mutex<Vec<String>>,
     /// What the tab had before the start, which the start goes by.
     goes_by: std::sync::OnceLock<Earlier>,
+    /// What the start left, for the tab's saves to name.
+    left: std::sync::OnceLock<LeftToEnd>,
 }
 
 /// A [`Forget`] once the tab has forgotten its program.
@@ -361,6 +371,17 @@ impl Forget {
         (self.0.2.goes_by.get().copied()).filter(|_| !self.forgot() && !self.ran_nothing())
     }
 
+    /// The start failed once its jar ran, and `left` was told to end.
+    pub fn leaves(&self, left: LeftToEnd) {
+        let _ = self.0.2.left.set(left);
+    }
+
+    /// What it left so: what a save of the tab names, and no start goes by.
+    #[must_use]
+    pub fn left_to_end(&self) -> Option<LeftToEnd> {
+        self.0.2.left.get().copied().filter(|_| self.forgot())
+    }
+
     /// The start asks for the jar at `jar`, which the tab keeps once it
     /// has forgotten its program.
     pub fn asks(&self, jar: PathBuf) {
@@ -458,11 +479,13 @@ impl super::Pane {
     }
 
     /// The program a save of this tab names, for a restore to look for: the
-    /// one it runs, or, while a start that has begun nothing yet is in flight,
-    /// the one that start goes by (#2585, #2594).
+    /// one it runs, the one a failed start left told to end, or, while a start
+    /// that has begun nothing yet is in flight, the one that start goes by
+    /// (#2585, #2594).
     pub fn saved_program(&self) -> Option<JarProcess> {
         if !self.starting {
-            return self.host.jar_facts().looks_for();
+            let left = || self.host.forget.left_to_end()?.program;
+            return self.host.jar_facts().looks_for().or_else(left);
         }
         match self.host.forget.still_goes_by()? {
             Earlier::Ran { program, .. } => Some(program),

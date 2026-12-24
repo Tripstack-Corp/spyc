@@ -346,6 +346,14 @@ impl Jarred {
         }
         self
     }
+
+    /// What the start that made this leaves if it fails from here.
+    pub(in crate::pane) const fn left_to_end(&self) -> crate::pane::earlier::LeftToEnd {
+        crate::pane::earlier::LeftToEnd {
+            jar: self.process,
+            program: self.program,
+        }
+    }
 }
 
 /// A running program taken back from its jar.

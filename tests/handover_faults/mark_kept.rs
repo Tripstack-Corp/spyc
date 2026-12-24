@@ -182,16 +182,15 @@ fn a_crash_after_a_save_of_a_failed_start_starts_no_second_copy() {
 #[test]
 fn a_crash_between_the_token_and_the_mark_starts_one_copy() {
     let _turn = Turn::take();
-    let mut world = world_pausing_at("jar-token-let-go").jars_pausing_at("owner-acts");
+    let point = "start.forgotten";
+    let mut world = World::new().jars_pausing_at("owner-acts");
+    world.knobs.push(("SPYC_HANDOVER_FAULT", point.into()));
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
     let mut f = failed(&mut world, PLAIN);
     f.kill_jar();
-    let at = fifo(&world, "jar-token-let-go");
     f.saves_a_focus(&world);
-    let held = hold(&at, "the save has taken the token");
+    f.a.killed_at(&world, point);
     assert!(f.mark.exists() && !f.token.exists(), "{}", f.a.tail());
-    crash(&mut f.a);
-    drop(held);
-    std::fs::remove_file(at).unwrap();
     world.knobs.clear();
     let r = restored(&world);
     started(&world, 2, &r);

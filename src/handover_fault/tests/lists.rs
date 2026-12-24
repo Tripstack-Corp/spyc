@@ -1340,6 +1340,12 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/pane/jar/start_mark.rs",
+        "say_told",
+        "a jar's start mark says its start failed, on that start's worker: no session, token or \
+         socket, and nothing a handover keeps",
+    ),
+    (
+        "src/pane/jar/start_mark.rs",
         "remove",
         "removes a jar's start mark once a save lists the jar, its start fails, or its token is \
          forgotten: no session, token or socket, and a mark left behind names its spyc only \

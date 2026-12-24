@@ -149,7 +149,7 @@ impl Pane {
         })?;
         // #2050: the guard `PtyHost::spawn` armed on a jar this start started,
         // on until the pane is made: a start that fails or panics drops it,
-        // which ends and forgets that jar.
+        // which tells that jar to end.
         let unfinished = host.take_unfinished();
         if host.jarred() {
             spyc_jar::panic_at::reached(spyc_jar::panic_at::Point::TuiStart);

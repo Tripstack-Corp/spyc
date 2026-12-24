@@ -205,14 +205,28 @@ start in that window (the `jar-spawned` pause point, `src/pause.rs`) while
 another spyc looks.
 A mark a crashed spyc leaves goes with the jar's token (`tokens::forget`: a
 discard, an ending, the sweep of its stale socket), or when a spyc takes the
-jar back, whose mark takes its place. A start that fails or panics between
-starting its jar and making its pane tells that jar to end and forgets its
-token (`jar::start_mark::Unfinished`, #2050): this spyc's own mark
-names no other spyc, so the look would offer the jar it had just ended. A tab's
-mark stays until a save takes it, as its program may outlive the jar; a
-capture's goes. A jar
-the start took back is not its own, and is left running with its token, for
-a spyc to offer or take back.
+jar back, whose mark takes its place.
+A start that fails or panics between starting its jar and making its pane
+tells that jar to end (`jar::start_mark::Unfinished`, #2050). A program told to
+end may still run: the kill waits in a jar that stands still, and goes unread
+if that jar lets its silent owner go first. So the mark says that the start
+failed and the jar was told (`told`), on disk before the kill is queued, and
+stays with the jar's token. Both go with the first save made once the jar is
+known gone, reaped by the spyc that started it or its lock free, and once
+nothing of the program the mark names runs that the save doesn't name; at once
+where that holds as the start fails. The token goes first, as the mark is what
+names the program. A closed tab's go the same way, and a capture's. Another
+spyc's jar is judged by its lock alone, so where that spyc died, a jar that
+ended cleanly, taking its lock file with it, leaves the mark and the token of a
+tab closed since.
+No look offers such a jar, though the spyc that wrote its mark has died, and
+`spyc --jars` lists it. `spyc -r` of a session with its tab takes the jar by
+its token, tells it again, and starts the tab once it has seen that end
+(`jar::end_held`, as a restart does); an end it doesn't see starts nothing,
+and the tab says that its program was told to end. A 3.0.0 spyc reads past
+`told` and takes the jar for any other, to offer or take back. A jar the start
+took back is not its own, and is left running with its token, for a spyc to
+offer or take back.
 
 <!-- SPYC-TRAP: restart-read-with-marks -->
 `^a R` (as `:hooks on!`'s restart) gives a tab a new id and a new jar, so until
