@@ -535,6 +535,15 @@ impl Unsent {
     pub const fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
+
+    /// Those whose loss loses anything: not an acknowledgement of output, a
+    /// ping or an upgrade asked for, which a jar that never took them does
+    /// without (#2498).
+    #[must_use]
+    pub fn lost(mut self) -> Self {
+        self.0.retain(|kind| !proto::spared(*kind));
+        self
+    }
 }
 
 impl std::fmt::Display for Unsent {

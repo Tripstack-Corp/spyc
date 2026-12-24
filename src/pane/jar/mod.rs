@@ -571,12 +571,16 @@ impl Signals {
     }
 
     /// Tell the jar what it holds (R18): each key whose value it hasn't
-    /// been sent yet. The jar keeps them when its owner goes. A value refused
+    /// been sent yet. The jar keeps them when its owner goes, and needs
+    /// none once its program has ended (#2498). A value refused
     /// is refused for good, over the frame limit or on a connection that has
     /// ended, so it isn't sent again: the loop tells each jar on every pass,
     /// and each one an ended connection refuses is counted among what the
     /// jar never took (#2206).
     pub fn tell(&self, info: &[(&str, &str)]) {
+        if self.0.program_ended() {
+            return;
+        }
         let mut told = self
             .0
             .told
