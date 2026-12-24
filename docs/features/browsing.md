@@ -86,7 +86,8 @@ Part of spyc's [feature reference](../../FEATURES.md). The file list and what ac
   check-ignore -v FILE` names the rule.
 - **Changes outside the folder you are in**, such as an agent's edit to
   `docs/` while you look at `src/`, are looked for as you go up or to another
-  folder. `^L` looks too, without leaving.
+  folder. `^L` looks too, without leaving. In a very large repository a change
+  made within about a second of such a step can stay unmarked until `^L`.
 - **Very large trees, on Linux** — a listing of more than 16,384 folders, or
   an eighth of what `fs.inotify.max_user_watches` allows, is followed at its
   top only, so other programs keep their share. What is on screen still
