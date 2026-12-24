@@ -183,6 +183,35 @@ mod tests {
         assert!(log.1.ends_with("/the-jar.record"), "{line}");
     }
 
+    /// #2016: a jar never told what it holds is named by its command, else by
+    /// where its program ran, else not at all beyond its id; never by the
+    /// program, which for a tab is spyc's launch wrapper. A told one's label is
+    /// cut as a name is.
+    #[test]
+    fn a_jar_is_named_as_the_leftover_offer_names_it() {
+        let wrapper = "/bin/sh -c command printf %s x > /tmp/spyc-launch-0123";
+        let said = |told: &[(&str, &str)]| {
+            let fields: Vec<(String, String)> = std::iter::once(&("program", wrapper))
+                .chain(told)
+                .map(|&(k, v)| (k.to_owned(), v.to_owned()))
+                .collect();
+            described("SAGE", Path::new("/tmp/SAGE.sock"), &fields, 0)
+        };
+        for (told, name) in [
+            (vec![("command", "make test"), ("cwd", "/")], "make test"),
+            (vec![("cwd", "/")], "/"),
+            (vec![("cwd", "/no/such/dir")], "/no/such/dir (gone)"),
+            (vec![], "SAGE"),
+        ] {
+            let line = said(&told);
+            assert!(!line.contains("spyc-launch"), "{line}");
+            assert!(line.starts_with(&format!("SAGE  {name}  pid ")), "{line}");
+        }
+        let long = "x".repeat(200);
+        let line = said(&[("label", long.as_str()), ("is", "pane")]);
+        assert!(!line.contains(&"x".repeat(61)), "{line}");
+    }
+
     /// #1427: a jar that failed leaves its record beside its socket, and
     /// `spyc --jars` names it on that jar's line, gone as the jar is, and
     /// once its socket file has gone too.
