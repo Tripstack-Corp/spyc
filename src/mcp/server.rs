@@ -549,7 +549,8 @@ fn serve_connection(
         }
         dispatch_for(writer, &msg, ctx_path, Some(cmd_tx), caller)?;
         if caller.refused() {
-            // Its pane left as the loop bound its `initialize`.
+            // Its pane left as the loop bound its `initialize`, or as this
+            // message was read.
             break;
         }
     }

@@ -105,7 +105,8 @@ pub(super) struct Caller {
     /// a socket.
     socket: Option<std::os::unix::net::UnixStream>,
     /// Its `initialize` was answered "not run", its pane having left this
-    /// spyc as the loop bound it (#2107): the connection closes.
+    /// spyc as the loop bound it (#2107), or a request read just before its
+    /// pane left was (#2165): the connection closes.
     refused: bool,
 }
 
@@ -121,7 +122,7 @@ impl Caller {
         self.pane_id.as_deref().or(self.named.as_deref())
     }
 
-    /// Whether its `initialize` was answered "not run", which closes it.
+    /// Whether [`dispatch_for`] answered it "not run", which closes it.
     pub(super) const fn refused(&self) -> bool {
         self.refused
     }
@@ -334,6 +335,13 @@ pub(super) fn dispatch_for(
         bind_to(tx, None, cwd, caller, why);
     }
     let closed = gone(caller);
+    if closed && caller.moved() {
+        // Read just before its pane was marked moved, and here only once the
+        // move had removed the file (#2165). The mark comes first, so whoever
+        // finds the file gone sees it.
+        caller.refused = true;
+        return super::moved::send_not_run(w, &id);
+    }
     let bound = caller.context.clone();
     let ctx_path = bound.as_deref().unwrap_or(ctx_path);
 
