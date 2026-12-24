@@ -471,7 +471,9 @@ impl App {
     /// Run an MCP-vocabulary mutation, surfacing an error response as a flash.
     fn run_lua_mcp(&mut self, cmd: McpCommand) {
         if let McpResponse::Error { message } = self.execute_mcp_command(cmd) {
-            self.state.flash_error(format!("lua: {message}"));
+            // It names what the script passed: a path, a pattern.
+            let why = spyc_jar::clean::shown(&message, spyc_jar::client::SHOWN_AT_MOST);
+            self.state.flash_error(format!("lua: {why}"));
         }
     }
 

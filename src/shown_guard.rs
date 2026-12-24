@@ -124,11 +124,6 @@ const SHOWN_RAW: &[(&str, &str, &str)] = &[
         "`cmd` is the name of the `:` command typed",
     ),
     (
-        "src/app/lua.rs",
-        "lua: {message}",
-        "`message` is the error spyc's MCP handler answers a Lua call with; the `cmd` it answers is an `McpCommand`, not a command line",
-    ),
-    (
         "src/app/mcp.rs",
         "info.label.as_given(AsGiven::HeldStatusAnswer)",
         "`report_status`'s answer, which `mcp::answer` cleans on its way out and nothing cuts (#1977)",
