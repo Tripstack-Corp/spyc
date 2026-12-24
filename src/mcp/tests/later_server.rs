@@ -821,16 +821,19 @@ fn a_backlog_doesnt_lengthen_a_cancelled_requests_hold() {
     let spyc = std::thread::spawn(move || {
         let mut writer = server_side.try_clone().expect("the stand-in's writer");
         let mut reader = io::BufReader::new(server_side);
-        let _ = next_from(&mut reader);
+        // The request, its cancel and the next request: the proxy handles
+        // what it reads in turn, so it has all three before the burst (#2035).
+        let heard: Vec<Value> = (0..3).map_while(|_| next_from(&mut reader)).collect();
         let progress = json!({"jsonrpc": "2.0", "method": "notifications/message",
                               "params": {"level": "info", "data": "x".repeat(8_000)}})
         .to_string();
         for _ in 0..BURST {
             if send_message(&mut writer, &progress).is_err() {
-                return;
+                return heard;
             }
         }
         while next_from(&mut reader).is_some() {}
+        heard
     });
     let (mut agent, proxy) = proxy_for(proxy_side, Duration::from_millis(300));
     agent.say(&json!({"jsonrpc": "2.0", "id": 1, "method": "ping"}));
@@ -851,7 +854,15 @@ fn a_backlog_doesnt_lengthen_a_cancelled_requests_hold() {
     // the burst before it reads that the agent's input ended.
     while agent.hear().is_some() {}
     proxy.join().expect("the proxy ends");
-    spyc.join().expect("the stand-in ends");
+    let heard = spyc.join().expect("the stand-in ends");
+    assert_eq!(
+        heard
+            .iter()
+            .map(|m| m["method"].as_str())
+            .collect::<Vec<_>>(),
+        [Some("ping"), Some("notifications/cancelled"), Some("ping")],
+        "premise: the proxy had the cancel and the next request before the burst"
+    );
     let said = answer
         .as_ref()
         .and_then(|a| a["error"]["message"].as_str())
