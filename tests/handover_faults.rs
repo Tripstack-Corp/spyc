@@ -62,6 +62,9 @@ mod terminal_gone_as_spyc_ends;
 #[path = "handover_faults/typed_with_a_resize.rs"]
 mod typed_with_a_resize;
 
+#[path = "handover_faults/typed_as_continued.rs"]
+mod typed_as_continued;
+
 #[path = "handover_faults/close_while_starting.rs"]
 mod close_while_starting;
 

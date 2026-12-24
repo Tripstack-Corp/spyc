@@ -600,6 +600,7 @@ fn crossterm_tty() -> io::Result<std::os::fd::OwnedFd> {
 /// event types come back through their reconciles.
 pub fn continued(terminal: &mut Tui) -> Result<()> {
     disable_raw_mode()?;
+    crate::pause::at_once_made("continued.modes");
     enable_raw_mode()?;
     record_mouse_capture(false);
     KEY_EVENT_TYPES_ON.store(false, Ordering::Relaxed);
