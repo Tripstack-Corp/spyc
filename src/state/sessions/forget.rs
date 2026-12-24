@@ -1,5 +1,6 @@
 //! What a quit takes out of its saved session (#2045): the tasks it ended,
-//! and the session itself where they are all it ever had to restore (#2501).
+//! and the session itself where they (#2501), or ones that ended before it
+//! (#2619), are all it ever had to restore.
 
 use std::path::PathBuf;
 
@@ -32,11 +33,28 @@ pub fn forget_tasks(id: u64, gone: &[PathBuf], keep: bool) -> std::io::Result<bo
     save_session(&manifest).map(|()| false)
 }
 
+/// Remove the session saved under `id` where its file, as last saved, holds
+/// nothing or only tasks. Whether it did: one it couldn't remove stays, for
+/// the save to go over.
+pub fn forget_if_only_tasks(id: u64) -> bool {
+    super::sessions_dir()
+        .map(|dir| dir.join(session_file_name(id)))
+        .is_some_and(|path| super::prune::only_tasks(&path))
+        && remove_session(id).is_ok()
+}
+
 impl Manifest {
     /// Whether a restore would bring back anything of the user's besides the
     /// tasks. Where the cursor was isn't counted, since it is always on some
     /// file, nor the pane's height, which only an open tab lets anyone change.
     pub fn holds_more_than_tasks(&self) -> bool {
+        self.holds_more_than_tasks_and_a_directory()
+            || (self.projects.iter()).any(|p| p.left_cwd.as_ref() != Some(&p.start_dir))
+    }
+
+    /// [`Self::holds_more_than_tasks`], where the user went aside: spyc makes
+    /// no session's file for that alone.
+    pub fn holds_more_than_tasks_and_a_directory(&self) -> bool {
         let [project] = self.projects.as_slice() else {
             return true;
         };
@@ -47,7 +65,6 @@ impl Manifest {
             || project.vsplit.is_some()
             || !project.env.is_empty()
             || project.agent_hud.is_some()
-            || project.left_cwd.as_ref() != Some(&project.start_dir)
             || column.is_some_and(|c| !c.picks.is_empty() || c.filter.is_some())
     }
 }

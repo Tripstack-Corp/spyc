@@ -21,6 +21,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Weak};
+use std::time::Duration;
 
 use notify::event::{AccessKind, AccessMode};
 use notify::{EventKind, RecursiveMode, Watcher};
@@ -202,6 +203,27 @@ pub enum WatchNote {
     TooLarge(PathBuf),
 }
 
+/// How long events gather before the loop is given more of them.
+const GATHER_FOR: Duration = Duration::from_millis(20);
+
+/// Hand `out` what the sender returned takes: the first at once, then what
+/// came during each `rest` together. A build's events come one at a time,
+/// thousands a second, and each would be a pass of the loop.
+fn gather(out: Sender<Message>, rest: impl Fn() + Send + 'static) -> Sender<Message> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        while let Ok(first) = rx.recv() {
+            for message in std::iter::once(first).chain(rx.try_iter()) {
+                if out.send(message).is_err() {
+                    return;
+                }
+            }
+            rest();
+        }
+    });
+    tx
+}
+
 /// Spawn the watch-control worker. Returns the command sender, or `None` if
 /// the watcher couldn't be created (degrades to poll-only, same as before).
 ///
@@ -224,7 +246,7 @@ pub fn spawn_watch_worker(
     // `Message::FsEvent`, dropping `Err` at the boundary (preserving the
     // prior Ok-only drain contract). Its own sender to the worker is weak: the
     // worker ends when the loop's drops, and the watcher with it.
-    let watcher_tx = msg_tx.clone();
+    let watcher_tx = gather(msg_tx.clone(), || std::thread::sleep(GATHER_FOR));
     let recount: Weak<Sender<WatchCommand>> = Arc::downgrade(&cmd_tx);
     let heard = Arc::clone(&growth);
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
@@ -707,11 +729,49 @@ fn preview_parent_to_watch(preview: Option<&Path>, new_dir: &Path) -> Option<Pat
 
 #[cfg(test)]
 mod tests {
-    use super::{Slots, Watches, is_readonly_access, preview_parent_to_watch};
+    use super::{Message, Slots, Watches, gather, is_readonly_access, preview_parent_to_watch};
     use notify::event::{AccessKind, AccessMode, CreateKind, DataChange, MetadataKind, ModifyKind};
     use notify::{EventKind, RecursiveMode};
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
+
+    /// The first event reaches the loop at once, and those that come while it
+    /// is left alone reach it together, in order.
+    #[test]
+    fn events_gather_between_one_burst_and_the_next() {
+        let (out, loop_rx) = std::sync::mpsc::channel();
+        let (resting, rests) = std::sync::mpsc::channel();
+        let (wake, woken) = std::sync::mpsc::channel::<()>();
+        let events = gather(out, move || {
+            let _ = resting.send(());
+            let _ = woken.recv();
+        });
+        let send = |name: &str| {
+            let event = notify::Event::new(EventKind::Any).add_path(name.into());
+            events.send(Message::FsEvent(event)).unwrap();
+        };
+        let came = || -> Vec<PathBuf> {
+            (loop_rx.try_iter())
+                .map(|message| match message {
+                    Message::FsEvent(event) => event.paths[0].clone(),
+                    _ => panic!("no event"),
+                })
+                .collect()
+        };
+        let rested = || {
+            let every = std::time::Duration::from_millis(1);
+            crate::patience::until("the burst to end", every, || rests.try_recv().is_ok());
+        };
+        send("a");
+        rested();
+        assert_eq!(came(), [Path::new("a")], "held back");
+        send("b");
+        send("c");
+        assert_eq!(came(), [] as [PathBuf; 0], "one at a time");
+        wake.send(()).unwrap();
+        rested();
+        assert_eq!(came(), [Path::new("b"), Path::new("c")]);
+    }
 
     /// A watcher that keeps one watch per path, as `notify` does.
     #[derive(Default)]

@@ -225,6 +225,11 @@ pub enum Wake {
     /// on `runtime.closed_rows_results`. Payloadless, same shape as
     /// `JumpDefault`; `apply_closed_rows` drains it in the pre-recv scan.
     ClosedRows,
+    /// A worker judged a batch of the watcher's events by the exclude files
+    /// (`sources/ignored.rs`), and what it kept landed on
+    /// `runtime.ignored_events`. Payloadless, same shape as `JumpDefault`;
+    /// `drop_gitignored_fs_events` drains it in the pre-recv scan.
+    IgnoredEvents,
     /// A terminal attached to spyc's own jar, or left it (S4). Payloadless:
     /// `settle_own_jar` reads which at the loop's top.
     OwnJar,

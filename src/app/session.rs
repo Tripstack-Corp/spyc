@@ -70,6 +70,9 @@ impl EditedHistory {
     }
 }
 
+/// The quit's last line where the session's tasks were all it ever had.
+pub(super) const NOTHING_LEFT: &str = "no session saved — what it had to restore has ended";
+
 /// The most of an unopened tab's command `:session` shows, in columns.
 const COMMAND_SHOWN: usize = 200;
 
@@ -239,6 +242,14 @@ impl App {
             return;
         }
         let manifest = self.build_manifest();
+        // The task it was made for ended by itself (#2619).
+        if !self.state.keeps_session
+            && manifest.tasks.is_empty()
+            && crate::state::sessions::forget_if_only_tasks(manifest.id)
+        {
+            self.exit_summary = Some(NOTHING_LEFT.into());
+            return;
+        }
         let save_result = crate::state::sessions::save_session(&manifest);
         if save_result.is_ok() {
             self.note_session_saved();

@@ -213,6 +213,24 @@ the git worker to look at them again. The worker walks if one changed and
 otherwise answers nothing, so an idle spyc is not woken. A column has one
 look out at a time, so one that never comes back is followed by no other.
 
+The filter that drops the watcher's events under gitignored subtrees reads the
+same files, so it runs on a worker too (`sources/ignored.rs`, #2614): on the
+first thread, a file made in the listing was enough to freeze spyc while the
+mount was gone. The loop takes at once every path kept whatever the files say,
+at a listing's level or outside its tree, and the worker judges the rest, one
+batch at a time. A build writes thousands of files while one is judged, so what
+waits is a set of paths, and past a bound the folders they are in, which are
+judged as the paths would be. Nothing is taken unjudged: that let a build's
+events through, and each few thousand of them cost a walk. A kept folder counts
+as changed, a refresh too many at worst.
+
+A first thread that isn't held up by the judging takes each event as it comes,
+a pass of the loop for each, and has the next batch judged the moment the last
+is done: more CPU under a build than judging on the first thread cost. So the
+watcher's events gather for 20 ms between one burst and the next (`watch.rs`,
+`gather`), and batches start 100 ms apart. A change after a quiet moment waits
+for neither.
+
 ## Mouse routing
 
 `src/app/mouse/`. The layer is split pure/impure on the `route.rs` / `focus.rs`
