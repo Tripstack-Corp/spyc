@@ -73,6 +73,37 @@ fn codexs_proxy_follows_its_tab_moved_away_and_back() {
     reaches(&mut proxy, 4, i64::from(first.pid()));
 }
 
+/// The pass spyc makes at startup touches codex's configuration only for a
+/// user who said yes to codex. It comes to agy after codex, so once agy's hooks
+/// are written it has passed codex by.
+#[test]
+fn the_startup_pass_wires_codex_only_for_a_user_who_said_yes() {
+    let older = "[mcp_servers.spyc]\ncommand = \"spyc\"\nargs = [\"--mcp\"]\n\
+                 env_vars = [\"SPYC_MCP_SOCK\", \"SPYC_PANE_ID\"]\n";
+    let after = |answers: &str| {
+        let dirs = dirs();
+        let codex_home = dirs.home.join(".codex");
+        std::fs::create_dir(&codex_home).unwrap();
+        std::fs::write(codex_home.join("config.toml"), older).unwrap();
+        let state = dirs.state.join("spyc");
+        std::fs::create_dir(&state).unwrap();
+        std::fs::write(state.join("wiring.json"), answers).unwrap();
+        let mut left = Leftovers(Vec::new());
+        let spyc = Spyc::start(&dirs, &[]);
+        left.0.push(spyc.pid());
+        let agy = dirs.home.join(".gemini/config/hooks.json");
+        spyc.eventually("the startup pass wires agy", || agy.exists());
+        spyc.crash();
+        let config = std::fs::read_to_string(codex_home.join("config.toml")).unwrap();
+        (config, codex_home.join("hooks.json").exists())
+    };
+    let (config, hooks) = after(r#"{"codex": true, "agy": true}"#);
+    assert!(config.contains("SPYC_JAR_SOCKET") && hooks, "yes: {config}");
+    for answers in [r#"{"codex": false, "agy": true}"#, r#"{"agy": true}"#] {
+        assert_eq!(after(answers), (older.to_string(), false), "{answers}");
+    }
+}
+
 /// `^d`, then `:upgrade` in the session's jar: a new spyc each time, the
 /// second in the process of the first.
 #[test]
