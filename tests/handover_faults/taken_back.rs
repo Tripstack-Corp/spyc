@@ -317,17 +317,58 @@ fn asks(w: &Waiting, command: &str) {
     let from = w.terminal.text().len();
     w.terminal.type_keys(format!("\x01k:{head}").as_bytes());
     eventually(
-        // Each letter is drawn with the cursor, a `_`, after it.
         "spyc shows the command typed",
-        || {
-            squeezed(&w.terminal.text()[from..])
-                .replace('_', "")
-                .contains(head)
-        },
+        || shows_typed(&w.terminal.text()[from..], head),
         || w.terminal.text()[from..].to_string(),
     );
     std::thread::sleep(Duration::from_millis(100));
     w.terminal.type_keys(format!("k{tail}\r").as_bytes());
+}
+
+/// Whether `text`, what a terminal was sent, shows `command` typed. Each
+/// letter is drawn with the cursor, a `_`, after it.
+fn shows_typed(text: &str, command: &str) -> bool {
+    squeezed(text).replace('_', "").contains(command)
+}
+
+/// #2634: spyc draws its whole screen again between two letters, and two others
+/// come in one frame, as a failed run's terminal was sent them. The command
+/// shows once its last letter is drawn, and no sooner.
+#[test]
+fn a_command_typed_across_a_whole_redraw_shows() {
+    let frame = |drawn: &str| {
+        format!("\x1b[?2026h{drawn}\x1b[39m\x1b[49m\x1b[59m\x1b[0m\x1b[?25l\x1b[?2026l")
+    };
+    let letters = |col: u16, typed: &str| {
+        frame(&format!(
+            "\x1b[9;{col}H\x1b[38;5;153;49m{typed}\x1b[38;5;60;49m_"
+        ))
+    };
+    let sent = [
+        frame("\x1b[9;1H\x1b[1m\x1b[38;5;60;49m[I] \x1b[38;5;179;49m:\x1b[22m\x1b[38;5;60;49m_"),
+        letters(6, "p"),
+        frame(
+            "\x1b[2J\x1b[2;1H\x1b[39;48;5;131m  \x1b[38;5;231;48;5;131malpha-files.txt\
+             \x1b[9;1H\x1b[38;5;60;49m[I] \x1b[38;5;179;49m:\x1b[22m\x1b[38;5;153;49mpa\
+             \x1b[38;5;60;49m_\x1b[10;1H─\x1b[7m\x1b[1m\x1b[38;5;179;49m[1]  sh \x1b[27m\
+             \x1b[11;1H\x1b[2m\x1b[39;49mTaking this tab's program back from its jar…",
+        ),
+        letters(8, "n"),
+        letters(9, "e-"),
+        letters(11, "t"),
+        letters(12, "o"),
+        letters(13, "-"),
+        letters(14, "t"),
+        letters(15, "a"),
+        letters(16, "s"),
+    ]
+    .concat();
+    let last = sent.rfind('s').expect("the last letter");
+    let early: Vec<usize> = (0..=last)
+        .filter(|&end| sent.is_char_boundary(end) && shows_typed(&sent[..end], "pane-to-tas"))
+        .collect();
+    assert!(early.is_empty(), "shown before its last letter: {early:?}");
+    assert!(shows_typed(&sent, "pane-to-tas"), "never shown");
 }
 
 /// spyc says that what was to move is still starting, and once the
