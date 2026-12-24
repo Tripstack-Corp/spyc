@@ -32,8 +32,9 @@
 //!
 //! A mark a crashed starter leaves goes with the jar's token
 //! (`tokens::forget`: a discard, an ending, the sweep of the jar's stale
-//! socket), or when a spyc takes the jar back (`take::try_once`), whose mark
-//! keeps what it says of the start. A dead spyc's mark names no owner
+//! socket, once the program the mark names has ended, [`names_what_runs`]), or
+//! when a spyc takes the jar back (`take::try_once`), whose mark keeps what it
+//! says of the start. A dead spyc's mark names no owner
 //! meanwhile, so a jar no saved session leads to is offered as before.
 
 use std::path::{Path, PathBuf};
@@ -682,6 +683,14 @@ pub fn told_to_end(place: Option<&Place>, socket: &Path) -> bool {
         },
     };
     (path_in(&dir, socket).and_then(|path| read(&path))).is_some_and(|said| said.start.told)
+}
+
+/// Whether the mark of the jar at `socket`, one of `place`'s, names a program of
+/// which something still runs: for one no save names, the last word of it.
+pub(super) fn names_what_runs(place: &Place, socket: &Path) -> bool {
+    path_in(&place.tokens, socket)
+        .and_then(|path| read(&path)?.start.program)
+        .is_some_and(|program| !ended(program))
 }
 
 /// [`taken_by_a_save`] `place`'s tokens directory, else this user's: what

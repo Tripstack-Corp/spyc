@@ -98,7 +98,10 @@ lost`), whichever spyc swept and however long after. What is kept is bounded
 by the saved sessions (`MAX_SESSIONS`, and those running spycs saved): once
 no saved session names a socket, because its session was saved again
 without it or is gone, the next sweep takes it, and a jar started at that
-socket replaces it. The ten seconds decide only when an unnamed socket goes,
+socket replaces it. A start's mark that names a program which runs yet keeps
+its jar's socket too, with the token and the mark
+(`start_mark::names_what_runs`): once its tab is closed and its spyc has gone,
+nothing else names that program. The first sweep after its end takes them. The ten seconds decide only when an unnamed socket goes,
 never what a take-back says (#1934).
 
 What the sweep can't be sure no saved session names, it keeps
@@ -214,8 +217,8 @@ the jar, the mark would leave a window open again:
 start in that window (the `jar-spawned` pause point, `src/pause.rs`) while
 another spyc looks.
 A mark a crashed spyc leaves goes with the jar's token (`tokens::forget`: a
-discard, an ending, the sweep of its stale socket), or when a spyc takes the
-jar back, whose mark takes its place.
+discard, an ending, the sweep of its stale socket once the program the mark
+names has ended), or when a spyc takes the jar back, whose mark takes its place.
 A start that fails or panics between starting its jar and making its pane
 tells that jar to end (`jar::start_mark::Unfinished`, #2050). A program told to
 end may still run: the kill waits in a jar that stands still, and goes unread
