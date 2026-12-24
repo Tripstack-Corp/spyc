@@ -7,18 +7,28 @@
 //! (un)watch syscalls happen here. (macOS FSEvents / Windows are OS-level and
 //! don't pay this cost, but the seam is uniform.)
 //!
-//! Trade-off on Linux: a recursive watch of a huge tree registers an inotify
-//! watch per subdir; if it hits `fs.inotify.max_user_watches` the dir is left
-//! unwatched and the 1 Hz git poll covers marker refresh. Events still arrive
-//! on the unified channel as [`Message::FsEvent`].
+//! On Linux a recursive watch takes an inotify watch per subdir, out of a
+//! budget all the user's programs share, so a listing takes a bounded share of
+//! it ([`budget`]). Past the bound, or where the budget is spent, the listing
+//! is watched at its top alone and the user is told once: what is in view
+//! still refreshes, and changes further down aren't followed. Events arrive on
+//! the unified channel as [`Message::FsEvent`].
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
+use std::sync::{Arc, Weak};
 
 use notify::event::{AccessKind, AccessMode};
 use notify::{EventKind, RecursiveMode, Watcher};
 
 use super::{App, Message, RunCtx};
+use crate::fs::WakingSender;
+
+mod budget;
+#[cfg(test)]
+mod budget_tests;
+
+use budget::Growth;
 
 /// True for a pure read/open watcher event — one that never changes a file's
 /// content or the directory structure, so a file manager has nothing to react
@@ -71,6 +81,9 @@ pub enum WatchCommand {
     /// candidates of every open project (`App::config_parents`). Sent when
     /// the set changes, as a start dir moves or a project opens or closes.
     SyncConfigParents(Vec<PathBuf>),
+    /// Count the trees watched recursively again, as they grew under their
+    /// watches or a watch was refused. The watcher's own, never the loop's.
+    Recount,
 }
 
 impl App {
@@ -129,6 +142,19 @@ impl App {
         ctx.watched_preview = preview;
         ctx.watched_listing_right = dir_right;
     }
+
+    /// Say that a listing is watched at its top alone, which the worker lands
+    /// once a run. Whether it did.
+    pub(super) fn apply_watch_notes(&mut self) -> bool {
+        let Some(dir) = self.runtime.watched_flat.latest() else {
+            return false;
+        };
+        self.state.flash_info(format!(
+            "{} has too many folders to watch: changes far down aren't followed",
+            crate::paths::display_tilde(&dir)
+        ));
+        true
+    }
 }
 
 /// Spawn the watch-control worker. Returns the command sender, or `None` if
@@ -139,16 +165,29 @@ impl App {
 /// `config_parents` are the parent directories of the config files, watched
 /// non-recursively up front. The worker terminates (and drops the watcher,
 /// stopping `notify`'s thread) when the returned sender drops at teardown —
-/// the same detached-thread lifecycle as the git/MCP forwarders.
+/// the same detached-thread lifecycle as the git/MCP forwarders. The first
+/// listing watched at its top alone is sent on `watched_flat`.
 pub fn spawn_watch_worker(
     msg_tx: &Sender<Message>,
     config_parents: Vec<PathBuf>,
-) -> Option<Sender<WatchCommand>> {
+    watched_flat: WakingSender<PathBuf>,
+) -> Option<Arc<Sender<WatchCommand>>> {
+    let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<WatchCommand>();
+    let cmd_tx = Arc::new(cmd_tx);
+    let growth = Arc::new(Growth::default());
     // The watcher posts each `Ok(Event)` onto the unified channel as
     // `Message::FsEvent`, dropping `Err` at the boundary (preserving the
-    // prior Ok-only drain contract).
+    // prior Ok-only drain contract). Its own sender to the worker is weak: the
+    // worker ends when the loop's drops, and the watcher with it.
     let watcher_tx = msg_tx.clone();
+    let recount: Weak<Sender<WatchCommand>> = Arc::downgrade(&cmd_tx);
+    let heard = Arc::clone(&growth);
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+        if heard.saw_growth(&res)
+            && let Some(tx) = recount.upgrade()
+        {
+            let _ = tx.send(WatchCommand::Recount);
+        }
         if let Ok(ev) = res
             && !is_readonly_access(ev.kind)
         {
@@ -160,11 +199,16 @@ pub fn spawn_watch_worker(
     // Config files are watched via their *parent* directories, not the files,
     // because editors that replace-on-save (vim, VS Code, nvim) remove the old
     // inode before creating the new one. Non-recursive; small set.
-    let mut slots = Slots::default();
+    let mut slots = Slots {
+        bound: budget::bound(),
+        growth,
+        ..Slots::default()
+    };
     slots.sync_config(&mut watcher, config_parents);
 
-    let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<WatchCommand>();
     std::thread::spawn(move || {
+        // Taken by the first listing watched flat, so it is told once.
+        let mut watched_flat = Some(watched_flat);
         // Owned by the worker: the dirs the watcher currently holds. The main
         // loop tracks the last-requested targets separately, only to avoid
         // sending redundant commands.
@@ -187,6 +231,12 @@ pub fn spawn_watch_worker(
                 WatchCommand::SyncConfigParents(parents) => {
                     slots.sync_config(&mut watcher, parents);
                 }
+                WatchCommand::Recount => slots.recount(&mut watcher),
+            }
+            if let Some(dir) = slots.went_flat.take()
+                && let Some(tell) = watched_flat.take()
+            {
+                let _ = tell.send(dir);
             }
         }
         // cmd_tx dropped at teardown → recv errs → drop `watcher` here, which
@@ -213,6 +263,25 @@ impl Watches for notify::RecommendedWatcher {
     }
 }
 
+/// One of the slots.
+type Slot = fn(&mut Slots) -> &mut Option<Held>;
+
+/// The columns' listings, the slots that watch a whole tree.
+const LISTINGS: [Slot; 2] = [|s| &mut s.listing, |s| &mut s.listing_right];
+
+/// A tree of more dirs than one listing's watch may take.
+struct TooLarge;
+
+/// A dir a slot watches, and how: a listing's is recursive unless its tree was
+/// too large.
+struct Held {
+    dir: PathBuf,
+    mode: RecursiveMode,
+    /// How many dirs the watcher is to have seen made ([`Growth::made`]) by
+    /// the time this tree wants counting again. `None` for one never counted.
+    recount_at: Option<usize>,
+}
+
 /// What the watcher holds, slot by slot, and the config dirs it watches.
 /// `notify` keeps one watch per path, and on inotify unwatching a dir a
 /// recursive watch covers drops every watch beneath it, so a dir a slot
@@ -220,11 +289,20 @@ impl Watches for notify::RecommendedWatcher {
 /// of is put back beneath it ([`Slots::restore_under`]).
 #[derive(Default)]
 struct Slots {
-    listing: Option<PathBuf>,
-    git: Option<PathBuf>,
-    listing_right: Option<PathBuf>,
-    git_right: Option<PathBuf>,
-    preview: Option<PathBuf>,
+    listing: Option<Held>,
+    git: Option<Held>,
+    listing_right: Option<Held>,
+    git_right: Option<Held>,
+    preview: Option<Held>,
+    /// The file the preview slot is for, whose dir it holds only where the
+    /// listing's watch doesn't reach.
+    previewed: Option<PathBuf>,
+    /// The most dirs one listing may hold; `None` is no bound.
+    bound: Option<usize>,
+    /// What the watcher has seen made since the listings were counted.
+    growth: Arc<Growth>,
+    /// The listing last watched at its top alone, until it is told.
+    went_flat: Option<PathBuf>,
     /// The config files' parent dirs.
     config: Vec<PathBuf>,
     /// Those of them that didn't exist when last synced, so not watched: a
@@ -251,9 +329,8 @@ impl Slots {
         // sitting at the repo root). Events under `.git/` are filtered to
         // specific files (`index`, `HEAD`) by `is_listing_path` to avoid
         // `.git/objects` / pack / lockfile churn cascading into needless `git
-        // status` calls. On `Err` (e.g. Linux inotify watch-limit on a huge
-        // tree) the dir is left unwatched and the 1 Hz git poll carries marker
-        // refresh.
+        // status` calls. A tree too large to watch whole is watched at its top
+        // alone (`Self::start_watch`).
         self.sync_slot(w, |s| &mut s.listing, Some(dir), RecursiveMode::Recursive);
         // Watch the repo's *resolved* gitdir non-recursively. For a normal repo
         // that's `<root>/.git`; for a linked worktree it's
@@ -272,13 +349,8 @@ impl Slots {
         // replace-on-save rationale as the config + gitdir watches: a
         // file-level watch follows the old inode through an editor's atomic
         // rename and goes deaf).
-        let want_preview = preview_parent_to_watch(preview, dir);
-        self.sync_slot(
-            w,
-            |s| &mut s.preview,
-            want_preview.as_deref(),
-            RecursiveMode::NonRecursive,
-        );
+        self.previewed = preview.map(Path::to_path_buf);
+        self.sync_preview(w);
         // Column `b`: same recursive-tree + non-recursive-gitdir watches as the
         // primary, so `b`'s working-tree edits and index/HEAD changes fire
         // events too. `None` dir → unwatch.
@@ -294,6 +366,30 @@ impl Slots {
             gitdir_right,
             RecursiveMode::NonRecursive,
         );
+        self.ask_for_a_count();
+    }
+
+    /// Reconcile the preview's slot to the file previewed and to how the
+    /// listing is watched now.
+    fn sync_preview(&mut self, w: &mut impl Watches) {
+        let whole = self
+            .listing
+            .as_ref()
+            .filter(|held| held.mode == RecursiveMode::Recursive);
+        let want = match whole {
+            Some(listing) => preview_parent_to_watch(self.previewed.as_deref(), &listing.dir),
+            None => self
+                .previewed
+                .as_deref()
+                .and_then(Path::parent)
+                .map(Path::to_path_buf),
+        };
+        self.sync_slot(
+            w,
+            |s| &mut s.preview,
+            want.as_deref(),
+            RecursiveMode::NonRecursive,
+        );
     }
 
     /// Reconcile one slot to `want` in `mode`, letting go of its old dir
@@ -302,24 +398,127 @@ impl Slots {
     fn sync_slot(
         &mut self,
         w: &mut impl Watches,
-        slot: fn(&mut Self) -> &mut Option<PathBuf>,
+        slot: Slot,
         want: Option<&Path>,
         mode: RecursiveMode,
     ) {
-        if slot(self).as_deref() == want {
+        if slot(self).as_ref().map(|held| held.dir.as_path()) == want {
             return;
         }
-        if let Some(old) = slot(self).take()
-            && !self.covers(&old)
-        {
-            w.unwatch(&old);
-            self.restore_under(w, &old, mode);
+        if let Some(old) = slot(self).take() {
+            self.drop_watch(w, &old.dir, old.mode);
         }
-        if let Some(dir) = want
-            && w.watch(dir, mode)
-        {
-            *slot(self) = Some(dir.to_path_buf());
+        if let Some(dir) = want {
+            *slot(self) = self.start_watch(w, dir, mode);
         }
+    }
+
+    /// Watch `dir` in `mode` for a slot, and how it is held. A tree past the
+    /// bound, or one the user's budget had no room for, is watched at its top
+    /// alone. `None` when that took no watch either.
+    fn start_watch(
+        &mut self,
+        w: &mut impl Watches,
+        dir: &Path,
+        mode: RecursiveMode,
+    ) -> Option<Held> {
+        let whole = mode == RecursiveMode::Recursive;
+        if whole && let Ok(recount_at) = self.count_dirs(dir) {
+            if w.watch(dir, mode) {
+                return Some(Held {
+                    dir: dir.to_path_buf(),
+                    mode,
+                    recount_at,
+                });
+            }
+            // A walk that failed partway keeps the watches it took, out of the
+            // user's budget: give them back.
+            self.drop_watch(w, dir, mode);
+        }
+        // On a dir the other listing watches whole, a watch of it alone would
+        // take that one's place.
+        if !self.recursive().any(|r| dir.starts_with(r))
+            && !w.watch(dir, RecursiveMode::NonRecursive)
+        {
+            return None;
+        }
+        if whole {
+            self.went_flat = Some(dir.to_path_buf());
+        }
+        Some(Held {
+            dir: dir.to_path_buf(),
+            mode: RecursiveMode::NonRecursive,
+            recount_at: None,
+        })
+    }
+
+    /// Count the dirs in `dir`: when to count them again, or `Err` when there
+    /// are more than one listing may take. The next count waits for as many new
+    /// dirs as there is room for, or an eighth of the bound, so a tree close to
+    /// the bound isn't counted for every dir made in it.
+    fn count_dirs(&self, dir: &Path) -> Result<Option<usize>, TooLarge> {
+        let Some(most) = self.bound else {
+            return Ok(None);
+        };
+        // Read first, so a dir made during the count is counted or awaited.
+        let made = self.growth.made();
+        let dirs = budget::directories(dir, most);
+        if dirs > most {
+            return Err(TooLarge);
+        }
+        Ok(Some(made + (most - dirs).max(most / 8)))
+    }
+
+    /// Unwatch `dir`, held in `mode` by a slot already empty, and put back
+    /// what still wants a watch there.
+    fn drop_watch(&self, w: &mut impl Watches, dir: &Path, mode: RecursiveMode) {
+        let kept = match mode {
+            // Another slot's watch of `dir` alone doesn't want what's beneath.
+            RecursiveMode::Recursive => self.recursive().any(|r| dir.starts_with(r)),
+            RecursiveMode::NonRecursive => self.covers(dir),
+        };
+        if !kept {
+            w.unwatch(dir);
+            self.restore_under(w, dir, mode);
+        }
+    }
+
+    /// Count the listings watched whole again, and watch at its top alone each
+    /// that has grown past the bound, or each one once a watch was refused:
+    /// the budget is spent, and what they hold is what the user's other
+    /// programs go without.
+    fn recount(&mut self, w: &mut impl Watches) {
+        let ran_out = self.growth.take_ran_out();
+        // Every one too large is let go of before any is watched again, as the
+        // two columns may show one dir, or one inside the other.
+        let mut too_large = Vec::new();
+        for slot in LISTINGS {
+            let Some(held) = slot(self).take_if(|held| held.mode == RecursiveMode::Recursive)
+            else {
+                continue;
+            };
+            match self.count_dirs(&held.dir) {
+                Ok(recount_at) if !ran_out => *slot(self) = Some(Held { recount_at, ..held }),
+                _ => too_large.push((slot, held.dir)),
+            }
+        }
+        for (_, dir) in &too_large {
+            self.drop_watch(w, dir, RecursiveMode::Recursive);
+        }
+        for (slot, dir) in too_large {
+            *slot(self) = self.start_watch(w, &dir, RecursiveMode::NonRecursive);
+            self.went_flat = Some(dir);
+        }
+        self.sync_preview(w);
+        self.ask_for_a_count();
+    }
+
+    /// Have the watcher ask for a [`WatchCommand::Recount`] once a listing
+    /// watched whole wants one.
+    fn ask_for_a_count(&self) {
+        let listings = [&self.listing, &self.listing_right];
+        let at = listings.into_iter().flatten().filter_map(|h| h.recount_at);
+        self.growth.ask_at(at.min());
     }
 
     /// Put back what still wants a watch after a slot let go of `dir`, held in
@@ -382,18 +581,29 @@ impl Slots {
         }
     }
 
-    /// The dirs the recursive slots hold.
-    fn recursive(&self) -> impl Iterator<Item = &Path> {
-        [&self.listing, &self.listing_right]
-            .into_iter()
-            .filter_map(Option::as_deref)
+    /// The dirs held in `mode`.
+    fn held_in(&self, mode: RecursiveMode) -> impl Iterator<Item = &Path> {
+        [
+            &self.listing,
+            &self.listing_right,
+            &self.git,
+            &self.git_right,
+            &self.preview,
+        ]
+        .into_iter()
+        .flatten()
+        .filter(move |held| held.mode == mode)
+        .map(|held| held.dir.as_path())
     }
 
-    /// The dirs the non-recursive slots hold.
+    /// The dirs watched with all that is beneath them.
+    fn recursive(&self) -> impl Iterator<Item = &Path> {
+        self.held_in(RecursiveMode::Recursive)
+    }
+
+    /// The dirs watched alone.
     fn flat(&self) -> impl Iterator<Item = &Path> {
-        [&self.git, &self.git_right, &self.preview]
-            .into_iter()
-            .filter_map(Option::as_deref)
+        self.held_in(RecursiveMode::NonRecursive)
     }
 
     /// Whether a slot covers `dir`: holds it, or holds a dir above it
@@ -425,9 +635,6 @@ fn preview_parent_to_watch(preview: Option<&Path>, new_dir: &Path) -> Option<Pat
         .filter(|pp| !pp.starts_with(new_dir))
         .map(Path::to_path_buf)
 }
-
-#[cfg(test)]
-mod budget_tests;
 
 #[cfg(test)]
 mod tests {

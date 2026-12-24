@@ -89,7 +89,7 @@ pub(super) enum DispatchFlow {
 pub struct RunCtx {
     /// Command sender to the off-thread watch worker (`watch::spawn_watch_worker`).
     /// `None` if the watcher couldn't be created (degrades to poll-only).
-    pub(super) watch_tx: Option<std::sync::mpsc::Sender<WatchCommand>>,
+    pub(super) watch_tx: Option<std::sync::Arc<std::sync::mpsc::Sender<WatchCommand>>>,
     /// Last listing dir we sent a watch command for; on chdir we send a new
     /// `SyncListing` so the worker re-points its watches. Purely a send-dedup
     /// key — the worker owns the actual watch topology.
@@ -170,7 +170,11 @@ impl App {
         // dirs (editors replace-on-save, removing the file inode) and then
         // send an initial `SyncListing` to watch the listing dir recursively.
         let config_parents = self.config_parents();
-        let watch_tx = spawn_watch_worker(msg_tx, config_parents.clone());
+        let watched_flat = self
+            .runtime
+            .watched_flat
+            .sender_waking(self.loop_waker(super::Wake::WatchedFlat));
+        let watch_tx = spawn_watch_worker(msg_tx, config_parents.clone(), watched_flat);
 
         // MVU Phase 3a: the git-status worker (spawned in `new()`) keeps
         // sending onto its own channel; this forwarder bridges its results

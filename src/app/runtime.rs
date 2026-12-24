@@ -312,6 +312,10 @@ pub(super) struct Runtime {
     /// Each outcome is tagged with the project that started it
     /// (`App::spawn_image_work`).
     pub(super) image_results: Landing<(super::state::ProjectId, image_ops::ImageOutcome)>,
+    /// Where the watch worker lands the first listing it watches at its top
+    /// alone, waking the loop with `Wake::WatchedFlat`; `apply_watch_notes`
+    /// drains it and tells the user.
+    pub(super) watched_flat: Landing<std::path::PathBuf>,
     /// Recaps of tabs seen again after finishing out of view (`Effect::AwayRecap`),
     /// woken by `Message::Wake(Wake::AwayRecap)` and drained by `apply_away_recaps`.
     pub(super) away_recaps: super::away_recap::AwayRecaps,
@@ -566,6 +570,7 @@ impl Runtime {
             sessions_judged: super::session_picker::Judging::default(),
             handover_lock: None,
             image_results: Landing::default(),
+            watched_flat: Landing::default(),
             away_recaps: super::away_recap::AwayRecaps::default(),
             archive_results: Landing::default(),
             archive_shared: super::archive::Shared::default(),

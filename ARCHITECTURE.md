@@ -43,7 +43,9 @@ Where threads exist today:
   dedicated watch-control worker (`app/watch.rs`) owns the
   `RecommendedWatcher` and applies (un)watch commands off the loop, because
   notify's recursive `watch()` does a blocking per-subdir `inotify_add_watch`
-  walk on Linux.
+  walk on Linux. Those watches come out of a budget all the user's programs
+  share, so a listing takes at most 16,384 of them or an eighth of the budget;
+  a larger tree is watched at its top alone (`app/watch/budget.rs`).
 - Per-pane PTY reader threads — push bytes from the master into a
   per-pane channel.
 - MCP socket listener — accepts stdio-proxy connections.

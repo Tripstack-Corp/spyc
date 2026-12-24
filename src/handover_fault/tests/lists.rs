@@ -95,6 +95,12 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
          returns, not a `PtyHost`",
     ),
     (
+        "src/app/watch.rs",
+        "spawn_watch_worker",
+        "upgrade",
+        "`recount` is the watcher's `Weak<Sender>` to its worker: `Weak::upgrade`, not `:upgrade`",
+    ),
+    (
         "src/archive/read/print.rs",
         "digest_more",
         "update",

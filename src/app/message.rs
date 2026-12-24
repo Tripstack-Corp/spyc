@@ -167,6 +167,10 @@ pub enum Wake {
     /// Payloadless, same shape as `Image`; `apply_away_recaps` drains it in the
     /// pre-recv scan.
     AwayRecap,
+    /// The watch worker landed a listing too large to watch whole on
+    /// `runtime.watched_flat`. Payloadless, same shape as `Image`;
+    /// `apply_watch_notes` drains it in the pre-recv scan.
+    WatchedFlat,
     /// An off-thread archive op (`Effect::Archive`) finished and landed its
     /// outcome on `runtime.archive_results` — a mount, a materialized member,
     /// or a staging cleanup. Payloadless wake of the same shape as

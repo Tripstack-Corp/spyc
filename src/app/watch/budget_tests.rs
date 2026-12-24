@@ -2,6 +2,7 @@
 //! real inotify where one is to be had, and against a stand-in that runs out.
 
 use super::{Slots, Watches};
+use crate::app::{App, Wake};
 use notify::RecursiveMode;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -24,17 +25,26 @@ fn dirs(dir: &Path) -> Vec<PathBuf> {
 
 /// An inotify with `room` watches left, as `notify` drives it: a recursive
 /// watch takes one for each directory, and one that runs out keeps those it
-/// took.
+/// took. Letting go of a directory lets go of what a recursive watch took
+/// beneath it, and of nothing else.
+#[derive(Default)]
 struct Tight {
     room: usize,
     held: BTreeSet<PathBuf>,
+    whole: BTreeSet<PathBuf>,
 }
 
 impl Watches for Tight {
     fn watch(&mut self, dir: &Path, mode: RecursiveMode) -> bool {
         let wanted = match mode {
-            RecursiveMode::Recursive => dirs(dir),
-            RecursiveMode::NonRecursive => vec![dir.to_path_buf()],
+            RecursiveMode::Recursive => {
+                self.whole.insert(dir.to_path_buf());
+                dirs(dir)
+            }
+            RecursiveMode::NonRecursive => {
+                assert!(!self.whole.contains(dir), "{dir:?} loses what's beneath");
+                vec![dir.to_path_buf()]
+            }
         };
         for dir in wanted {
             if !self.held.contains(&dir) && self.held.len() == self.room {
@@ -46,7 +56,9 @@ impl Watches for Tight {
     }
 
     fn unwatch(&mut self, dir: &Path) {
-        self.held.retain(|held| !held.starts_with(dir));
+        let whole = self.whole.remove(dir);
+        self.held
+            .retain(|held| held != dir && !(whole && held.starts_with(dir)));
     }
 }
 
@@ -67,7 +79,7 @@ fn a_listing_watch_that_runs_out_gives_back_what_it_took() {
         Slots::default(),
         Tight {
             room: 10,
-            held: BTreeSet::new(),
+            ..Tight::default()
         },
     );
     slots.sync_config(&mut w, vec![config.clone()]);
@@ -78,14 +90,99 @@ fn a_listing_watch_that_runs_out_gives_back_what_it_took() {
     assert_eq!(w.held, BTreeSet::from([config, elsewhere]));
 }
 
+/// A tree past the bound is watched at its top alone, so what the preview
+/// shows beneath it is watched on its own. A tree within the bound is watched
+/// whole, and once it has grown past the bound it isn't.
+#[test]
+fn a_preview_beneath_a_listing_watched_at_its_top_is_watched_itself() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (large, small) = (tmp.path().join("large"), tmp.path().join("small"));
+    for dir in [&large, &small] {
+        std::fs::create_dir_all(dir.join("docs")).unwrap();
+    }
+    for i in 0..10 {
+        std::fs::create_dir(large.join(format!("d{i}"))).unwrap();
+    }
+    let (mut slots, mut w) = (
+        Slots {
+            bound: Some(4),
+            ..Slots::default()
+        },
+        Tight {
+            room: usize::MAX,
+            ..Tight::default()
+        },
+    );
+    let previewed = |dir: &Path| dir.join("docs/a.md");
+    slots.sync_listing(&mut w, &large, None, None, None, Some(&previewed(&large)));
+    assert_eq!(w.held, BTreeSet::from([large.clone(), large.join("docs")]));
+    assert_eq!(slots.went_flat.take(), Some(large));
+
+    slots.sync_listing(&mut w, &small, None, None, None, Some(&previewed(&small)));
+    assert_eq!(w.held, BTreeSet::from([small.clone(), small.join("docs")]));
+    assert_eq!(slots.went_flat, None);
+
+    for i in 0..10 {
+        std::fs::create_dir(small.join(format!("d{i}"))).unwrap();
+    }
+    slots.recount(&mut w);
+    assert_eq!(w.held, BTreeSet::from([small.clone(), small.join("docs")]));
+    assert_eq!(slots.went_flat, Some(small));
+}
+
+/// Both columns on one tree, or one inside the other, are let go of together
+/// once a watch was refused.
+#[test]
+fn both_columns_are_let_go_of_when_the_budget_is_spent() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let inside = home.join("inside");
+    std::fs::create_dir_all(inside.join("deep")).unwrap();
+    for right in [&home, &inside] {
+        let (mut slots, mut w) = (
+            Slots::default(),
+            Tight {
+                room: usize::MAX,
+                ..Tight::default()
+            },
+        );
+        slots.sync_listing(&mut w, &home, None, Some(right), None, None);
+        assert!(w.held.contains(&inside.join("deep")), "premise: held whole");
+        let refused = Err(notify::Error::new(notify::ErrorKind::MaxFilesWatch));
+        assert!(slots.growth.saw_growth(&refused));
+        assert!(!slots.growth.saw_growth(&refused), "asked for once");
+        slots.recount(&mut w);
+        assert_eq!(w.held, BTreeSet::from([home.clone(), right.clone()]));
+    }
+}
+
+/// The user is told which listing isn't followed all the way down.
+#[test]
+fn a_listing_too_large_to_watch_is_flashed() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        assert!(!app.apply_watch_notes(), "nothing landed");
+        let landed = app.runtime.watched_flat.sender(None, Wake::WatchedFlat);
+        landed.send(PathBuf::from("/srv/large")).unwrap();
+        assert!(app.apply_watch_notes());
+        assert_eq!(
+            app.state.flash.as_ref().map(|f| f.text.as_str()),
+            Some("/srv/large has too many folders to watch: changes far down aren't followed")
+        );
+    });
+}
+
 #[cfg(target_os = "linux")]
 mod real {
     use super::super::{WatchCommand, spawn_watch_worker};
     use crate::app::Message;
+    use crate::fs::WakingSender;
     use crate::patience;
     use std::collections::HashSet;
     use std::os::unix::fs::MetadataExt;
     use std::path::{Path, PathBuf};
+    use std::sync::Arc;
     use std::sync::mpsc::{Receiver, Sender};
     use std::time::Duration;
 
@@ -121,8 +218,10 @@ mod real {
 
     /// A watch worker, and what it hears.
     struct Worker {
-        tx: Sender<WatchCommand>,
+        tx: Arc<Sender<WatchCommand>>,
         heard: Receiver<Message>,
+        /// The listings it said it watches at their top alone.
+        flat: Receiver<PathBuf>,
         barriers: tempfile::TempDir,
         settled: usize,
     }
@@ -130,9 +229,12 @@ mod real {
     impl Worker {
         fn start() -> Self {
             let (msg_tx, heard) = std::sync::mpsc::channel();
+            let (flat_tx, flat) = std::sync::mpsc::channel();
+            let tell = WakingSender::new(flat_tx, Arc::new(|| {}));
             Self {
-                tx: spawn_watch_worker(&msg_tx, Vec::new()).expect("a watcher"),
+                tx: spawn_watch_worker(&msg_tx, Vec::new(), tell).expect("a watcher"),
                 heard,
+                flat,
                 barriers: tempfile::tempdir().unwrap(),
                 settled: 0,
             }
@@ -158,9 +260,11 @@ mod real {
             std::fs::create_dir(&barrier).unwrap();
             let inode = inodes(&barrier);
             let _ = self.tx.send(WatchCommand::SyncConfigParents(vec![barrier]));
-            patience::until("the worker's last command", Duration::from_millis(5), || {
-                held(&inode) == 1
-            });
+            patience::until(
+                "the worker's last command",
+                Duration::from_millis(5),
+                || held(&inode) == 1,
+            );
         }
 
         /// Wait until the watcher reports `path`.
@@ -204,6 +308,9 @@ mod real {
 
         worker.show(small.path());
         assert_eq!(held(&all), 0, "left, and still held");
+        worker.show(&root);
+        let told: Vec<_> = worker.flat.try_iter().collect();
+        assert_eq!(told, [root], "told once");
     }
 
     /// A small tree is watched whole: a change far down is heard.
@@ -218,6 +325,7 @@ mod real {
         std::fs::write(deep.join("new"), "").unwrap();
         worker.hears(&deep.join("new"));
         assert_eq!(held(&inodes(&root)), 4);
+        assert_eq!(worker.flat.try_iter().count(), 0, "nothing to tell");
     }
 
     /// A tree that grows past the bound under its watch is let go of too.

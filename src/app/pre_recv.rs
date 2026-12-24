@@ -162,8 +162,9 @@ impl App {
 
         // Mermaid render+open results (woke us via `Message::Wake(Wake::Image)`) —
         // surface success/failure in the pager status line — and away recaps
-        // (`Wake::AwayRecap`), flashed if their tab is still in view. Both run.
-        if self.apply_image_outcomes() | self.apply_away_recaps() {
+        // (`Wake::AwayRecap`), flashed if their tab is still in view, and the
+        // listing too large to watch whole (`Wake::WatchedFlat`). All run.
+        if self.apply_image_outcomes() | self.apply_away_recaps() | self.apply_watch_notes() {
             ctx.draw.mark(3);
         }
 

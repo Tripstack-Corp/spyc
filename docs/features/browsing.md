@@ -83,6 +83,11 @@ Part of spyc's [feature reference](../../FEATURES.md). The file list and what ac
   there's nothing to land on.
 - **`:why-git`** dumps each column's git-marker refresh state: capture it
   the moment markers look stale.
+- **Very large trees, on Linux** — a listing of more than 16,384 folders, or
+  an eighth of what `fs.inotify.max_user_watches` allows, is followed at its
+  top only, so other programs keep their share. What is on screen still
+  refreshes; a change far down may not colour its parent folder until you go
+  there. spyc says so once.
 
 ## Two columns
 
