@@ -870,6 +870,49 @@ fn a_panic_in_an_attached_session_gives_the_terminal_back_and_names_spyc_r() {
     );
 }
 
+/// #2209: a panic while a slow terminal has yet to take a frame puts the
+/// screen back once it has: nothing is drawn after.
+#[test]
+fn a_panic_puts_the_screen_back_after_the_frame_a_slow_terminal_takes() {
+    let _turn = Turn::take();
+    let (world, _) = World::pausing_spyc_later("terminal.writes,app.gone");
+    let [writes, gone] = ["terminal.writes", "app.gone"].map(|p| world.root.join("sp").join(p));
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let home = world.home("ha", 0);
+    let vars = [("SPYC_PANIC_AT", "tui.command")];
+    let mut a = Spyc::start_with(&world, spyc, (&home, &world.project("alpha")), &[], &vars);
+    a.wait_drawn("alpha-files.txt");
+    make_fifo(&writes);
+    make_fifo(&gone);
+    a.type_keys(b":");
+    let writer = super::detach_window::hold(&writes, "a frame waits to be written");
+    a.type_keys(b"q\r");
+    let drawn_over = |a: &Spyc| {
+        let text = a.text();
+        let left = text.rfind("\x1b[?1049l");
+        left.is_some() && text.rfind("\x1b[?2026h") > left
+    };
+    // The looks bound only how surely a wrong build is caught: one that waits
+    // for no frame comes to its end here, and draws the frame then.
+    let mut looks = (0..100).inspect(|_| std::thread::sleep(Duration::from_millis(20)));
+    let early = looks.find_map(|_| opened_to_write(&gone));
+    drop(writer);
+    let ending =
+        early.unwrap_or_else(|| super::detach_window::hold(&gone, "spyc comes to its end"));
+    let mut looks = (0..50).inspect(|_| std::thread::sleep(Duration::from_millis(20)));
+    let over = looks.any(|_| drawn_over(&a));
+    drop(ending);
+    assert_eq!(a.exit().exit_code(), 101, "premise: it panicked");
+    let restored = a.text().contains("\x1b[?1049l");
+    assert!(restored, "the screen wasn't put back: {}", a.tail());
+    assert!(
+        !over && !drawn_over(&a),
+        "a frame was drawn after the screen was put back: {}",
+        a.tail()
+    );
+}
+
 /// #1875, the owner's ruling for an attached session: after its spyc's panic
 /// nothing restarts spyc by itself. Decided by facts: the client has gone,
 /// then the session's spyc, then its jar, which started that spyc, so nothing

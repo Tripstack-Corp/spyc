@@ -124,6 +124,7 @@ fn write_on(w: &Writer) {
             queue.writing = true;
             std::mem::take(&mut queue.bytes)
         };
+        crate::pause::at_once_made("terminal.writes");
         let wrote = write_all(&batch);
         let then = {
             let mut queue = w.lock();
