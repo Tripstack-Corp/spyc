@@ -570,13 +570,12 @@ impl Signals {
         self.0.severed.load(std::sync::atomic::Ordering::Acquire)
     }
 
-    /// Tell the jar what it holds (R18): each key whose value it hasn't
-    /// been sent yet. The jar keeps them when its owner goes, and needs
-    /// none once its program has ended (#2498). A value refused
-    /// is refused for good, over the frame limit or on a connection that has
-    /// ended, so it isn't sent again: the loop tells each jar on every pass,
-    /// and each one an ended connection refuses is counted among what the
-    /// jar never took (#2206).
+    /// Tell the jar what it holds (R18): each key whose value it hasn't been
+    /// sent yet. The jar keeps them when its owner goes, and needs none once
+    /// its program has ended (#2498). A value refused is refused for good, over
+    /// the frame limit or on a connection that has ended, so it isn't sent
+    /// again: the loop tells each jar on every pass, and each one an ended
+    /// connection refuses is counted among what the jar never took (#2206).
     pub fn tell(&self, info: &[(&str, &str)]) {
         if self.0.program_ended() {
             return;
@@ -655,15 +654,6 @@ const _: () = {
     assert!(outwaits_a_parked_jar(ASK_AGAIN_FOR));
     assert!(PING_EVERY.as_millis() < spyc_jar::limits::OWNER_DEADLINE.as_millis());
 };
-
-/// Why a take-back found no jar where `spec` names one: [`NoJarToTake`], read
-/// on the start's worker from what its record names.
-fn no_jar_to_take(spec: &Spec) -> anyhow::Error {
-    match spec.adopt.as_deref() {
-        Some(socket) => NoJarToTake::found(socket, spec.adopt_process).into(),
-        None => anyhow::anyhow!("a take-back named no jar to take"),
-    }
-}
 
 /// What a jar's start writes on its standard input: `start`, then what the
 /// jar holds, `told`, so the jar knows it before its program runs (#2230); an
@@ -818,7 +808,7 @@ fn take_back_or_look(
         }
     }
     if spec.retake || spec.only_back {
-        return Err(no_jar_to_take(spec));
+        return Err(spec::no_jar_to_take(spec));
     }
     find_ended(spec, earlier)?;
     Ok(ControlFlow::Continue(earlier))

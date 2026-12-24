@@ -979,47 +979,6 @@ fn spyc_attach_shows_the_session_and_a_second_attach_takes_it_over() {
     second.quit_spyc();
 }
 
-/// #2008: a session whose jar is killed under an attached terminal ends with
-/// no word of its own; `spyc attach` says that it did.
-#[test]
-fn an_attached_terminal_says_its_session_ended_when_its_jar_is_killed() {
-    let dirs = Dirs::new();
-    let jar = session(&dirs, NAME);
-    let mut term = Attached::start(&dirs, &["attach", NAME]);
-    term.wait_drawn(NAME);
-    send_signal(jar_pid(&jar.socket), rustix::process::Signal::KILL);
-    let _ = term.exit();
-    term.read_to_the_end();
-    assert!(
-        term.text().contains(&format!("session {NAME} ended")),
-        "nothing says the session ended: {:?}",
-        term.text()
-    );
-}
-
-/// #2008: so does one that waits for the attached terminal to let go, here
-/// one that is stopped, rather than that it didn't.
-#[test]
-fn a_takeover_says_the_session_ended_when_its_jar_is_killed_meanwhile() {
-    let dirs = Dirs::new();
-    let jar = session(&dirs, NAME);
-    let desk = Attached::start(&dirs, &["attach", NAME]);
-    desk.wait_drawn(NAME);
-    let client: u32 = jar.described("owner_pid").unwrap().parse().unwrap();
-    send_signal(client, rustix::process::Signal::STOP);
-    let mut second = Attached::start(&dirs, &["attach", NAME]);
-    second.wait_for("the takeover said", "taking it over");
-    send_signal(jar_pid(&jar.socket), rustix::process::Signal::KILL);
-    let _ = second.exit();
-    second.read_to_the_end();
-    send_signal(client, rustix::process::Signal::CONT);
-    assert!(
-        second.text().contains(&format!("{NAME} ended while")),
-        "the takeover didn't say the session ended: {:?}",
-        second.text()
-    );
-}
-
 /// D3 of the 3.0 review: `spyc attach` looks at the session again after its
 /// question and takes it over from the terminal attached then, not the one
 /// attached when it asked, which may have gone and its pid with it.
@@ -3007,6 +2966,8 @@ mod read_back_saves;
 mod read_back_unread;
 #[path = "session_jar/rebuilt.rs"]
 mod rebuilt;
+#[path = "session_jar/session_over.rs"]
+mod session_over;
 #[path = "session_jar/shut_down.rs"]
 mod shut_down;
 #[path = "session_jar/stalled.rs"]

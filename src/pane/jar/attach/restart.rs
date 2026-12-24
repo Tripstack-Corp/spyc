@@ -173,7 +173,8 @@ fn nothing_listens(e: &anyhow::Error) -> bool {
 
 /// Whether the session's jar at `socket` still runs the spyc `pid`
 /// ([`spyc_runs_by`]), or may: a jar that is there and doesn't answer hasn't
-/// said that its spyc has gone (#2496), and every caller's wait is bounded.
+/// said that its spyc has gone (#2496). Every caller's wait is bounded, but
+/// for a spyc that says it is between its images ([`Wait`]), which `^C` ends.
 pub(super) fn spyc_runs(socket: &Path, pid: u32) -> bool {
     use super::super::place::{SocketState, describe, socket_state};
     describe(socket).map_or_else(
