@@ -278,12 +278,17 @@ impl Attached {
 
     /// A client the jar has as its owner, whatever its program answers.
     fn owning(jar: &Jar, env: &[(&str, &std::ffi::OsStr)]) -> Self {
+        Self::owning_sized(jar, env, (24, 80))
+    }
+
+    /// [`Self::owning`], on a terminal that reads as `rows` and `cols`.
+    fn owning_sized(jar: &Jar, env: &[(&str, &std::ffi::OsStr)], (rows, cols): (u16, u16)) -> Self {
         let token_file = jar.dir.path().join("token");
         std::fs::write(&token_file, TOKEN).unwrap();
         let pair = native_pty_system()
             .openpty(PtySize {
-                rows: 24,
-                cols: 80,
+                rows,
+                cols,
                 pixel_width: 0,
                 pixel_height: 0,
             })
@@ -384,6 +389,22 @@ impl Attached {
         let mut patience = patience::Patience::new("the client to attach");
         while jar.described("owner_pid") != Some(self.pid().to_string()) {
             patience.tick(|| format!("the client never attached: {}", self.shown()));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Wait for the jar to have `rows` and `cols` as its size.
+    fn wait_size_heard(&self, jar: &Jar, (rows, cols): (u16, u16)) {
+        let want = format!("{rows}x{cols}");
+        let mut patience = patience::Patience::new(format!("the jar to hear the window's {want}"));
+        while jar.described("size").as_deref() != Some(want.as_str()) {
+            patience.tick(|| {
+                format!(
+                    "the jar still has {:?}; the terminal showed: {}",
+                    jar.described("size"),
+                    self.shown()
+                )
+            });
             std::thread::sleep(Duration::from_millis(20));
         }
     }
@@ -977,18 +998,7 @@ fn a_resize_as_the_client_attaches_again_reaches_the_jar(started: (u16, u16), re
     drop(look);
     drop(pauses.reached("attach-size-looked"));
     drop(linking);
-    let want = format!("{}x{}", resized.0, resized.1);
-    let mut patience = patience::Patience::new(format!("the jar to hear the window's {want}"));
-    while jar.described("size").as_deref() != Some(want.as_str()) {
-        patience.tick(|| {
-            format!(
-                "the jar still has {:?}; the terminal showed: {}",
-                jar.described("size"),
-                term.shown()
-            )
-        });
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    term.wait_size_heard(&jar, resized);
 }
 
 #[test]
@@ -1001,6 +1011,41 @@ fn a_window_resized_as_the_client_attaches_again_reaches_the_jar() {
 #[test]
 fn a_window_resized_back_as_the_client_attaches_again_reaches_the_jar() {
     a_resize_as_the_client_attaches_again_reaches_the_jar((30, 90), (24, 80));
+}
+
+/// A terminal that has never been given a size (a serial console, a
+/// container's before its first resize) reads as 0 there: the jar hears 24
+/// rows or 80 columns for that side, and the real size once the terminal has
+/// one (#1866).
+#[test]
+fn an_attach_from_a_terminal_with_no_size_gets_a_usable_one() {
+    let jar = Jar::start_running(&[], &test_programs::echoes_lines_and_size());
+    let mut term = Attached::owning_sized(&jar, &[], (0, 0));
+    term.type_until_shown("size");
+    assert!(
+        term.shown().contains("size=24 80"),
+        "the program's terminal at an attach from one of 0x0: {}",
+        term.shown()
+    );
+    term.resize(30, 100);
+    term.wait_size_heard(&jar, (30, 100));
+    drop(term);
+    for (reads, heard) in [
+        ((0, 100), (24, 100)),
+        ((40, 0), (40, 80)),
+        ((0, 0), (24, 80)),
+    ] {
+        let mut patience = patience::Patience::new("the last client to leave the jar");
+        while !jar
+            .described("owner")
+            .is_some_and(|o| o.starts_with("none"))
+        {
+            patience.tick(|| format!("the jar's owner: {:?}", jar.described("owner")));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let term = Attached::owning_sized(&jar, &[], reads);
+        term.wait_size_heard(&jar, heard);
+    }
 }
 
 /// What a PTY showed, the shell on it (to wait on) and its keys.
