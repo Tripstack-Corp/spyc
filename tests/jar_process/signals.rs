@@ -86,6 +86,13 @@ fn a_signal_for_a_program_that_ended_meanwhile_goes_nowhere() {
     );
 }
 
+/// Whether `pid` is still taken, by a process that runs or by one that ended
+/// and isn't reaped: `running` says no of the second.
+fn held(pid: u32) -> bool {
+    let pid = nix::unistd::Pid::from_raw(i32::try_from(pid).expect("a pid"));
+    nix::sys::signal::kill(pid, None).is_ok()
+}
+
 /// Issue #2083: a jar holds its program's pid, unreaped, until it has kept
 /// the program's exit. A signal goes to that pid, or to the group of that
 /// number, while no exit is kept, so a pid let go first could be another
@@ -109,7 +116,7 @@ fn a_programs_pid_stays_held_until_its_exit_is_kept() {
     );
     let program: u32 = field(&said, "program_pid").parse().expect("a pid");
     assert!(
-        running(program),
+        held(program),
         "the program's pid was let go before the jar kept its exit: a signal sent now goes to whoever has the pid"
     );
     let mut owner = jar.connect(Role::Owner);
@@ -127,7 +134,7 @@ fn a_programs_pid_stays_held_until_its_exit_is_kept() {
         seen.frames
     );
     assert!(
-        !running(program),
+        !held(program),
         "the program's exit was told and the program never reaped"
     );
 }

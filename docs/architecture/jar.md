@@ -303,8 +303,9 @@ being taken back, which a quit waits for (`jar/end_left.rs`).
   its program's. It reaped the program, wrote the exit's line to its record,
   and only then kept the exit, so a signal sent in between, up to a
   `SIGKILL`, could reach another of the user's processes. Now the waiter
-  (`jar/life.rs`, `wait_child`) reads how the program ended with `waitid`,
-  which leaves a zombie that holds the pid, writes the record, and then keeps
+  (`jar/life.rs`, `wait_child`) reads how the program ended with
+  `child_end::wait`, which leaves a zombie that holds the pid and takes no
+  stop for an end, writes the record, and then keeps
   the exit and reaps under one hold of the state's lock. Every signal goes
   under that lock after a look at the exit: `signal_group` takes the lock's
   guard, so a send without it doesn't compile. The record is written before
