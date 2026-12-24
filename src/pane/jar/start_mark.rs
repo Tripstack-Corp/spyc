@@ -86,11 +86,10 @@ impl Starter {
     }
 
     /// Whether a save may take a failed start's mark, and its jar's token: its
-    /// jar has gone, and so has the program it names, unless that is `named`,
-    /// the one the save names.
-    fn may_go(&self, named: Option<JarProcess>) -> bool {
-        let program = self.start.program.filter(|p| named != Some(*p));
-        self.jar_gone() && program.is_none_or(ended)
+    /// jar has gone, and so has the program it names. A save that names that
+    /// program is not enough: once its tab is closed, no save does.
+    fn may_go(&self) -> bool {
+        self.jar_gone() && self.start.program.is_none_or(ended)
     }
 }
 
@@ -491,13 +490,13 @@ fn taken_by_a_save(dir: &Path, manifest: &Manifest) {
             let said = read(&path);
             let replaces = (said.as_ref()).map_or_else(Vec::new, |s| s.start.replaces.clone());
             if !mid_start(tab) {
-                take_mark(dir, &path, said, tab.jar_program);
+                take_mark(dir, &path, said);
             }
             // The tab's starts between that save and this one, all over.
             for id in &replaces {
                 let path = path_of_tab(dir, id);
                 let said = read(&path);
-                take_mark(dir, &path, said, None);
+                take_mark(dir, &path, said);
             }
         }
     }
@@ -521,18 +520,17 @@ fn taken_by_a_save(dir: &Path, manifest: &Manifest) {
                 && !before(&s.start)
         });
         if said.is_some() {
-            take_mark(dir, &path, said, None);
+            take_mark(dir, &path, said);
         }
     }
 }
 
-/// A save has taken what the mark at `path` says, `said`, naming the program
-/// `named`, [`CHANGING`] held: the mark goes, but a failed start's only once
-/// it may ([`Starter::may_go`]), its jar's token before it, so the last to go
-/// is what names the program.
-fn take_mark(dir: &Path, path: &Path, said: Option<Starter>, named: Option<JarProcess>) {
+/// A save has taken what the mark at `path` says, `said`, [`CHANGING`] held:
+/// the mark goes, but a failed start's only once it may ([`Starter::may_go`]),
+/// its jar's token before it, so the last to go is what names the program.
+fn take_mark(dir: &Path, path: &Path, said: Option<Starter>) {
     if let Some(said) = said.filter(|s| s.start.told) {
-        if !said.may_go(named) {
+        if !said.may_go() {
             return;
         }
         if let Some(socket) = said.start.socket.as_deref() {
@@ -658,7 +656,7 @@ impl Drop for Unfinished {
             left,
             forget,
         } = started;
-        forget.leaves(left);
+        forget.leaves(left, socket.clone());
         let gone = left.jar.is_some_and(|jar| !super::runs(jar)) || lock_is_free(&socket);
         if gone && left.program.is_some_and(ended) {
             super::tokens::forget(&place, &socket);
@@ -1199,9 +1197,9 @@ mod tests {
     }
 
     /// The program a failed start's mark names runs on past its jar: the mark
-    /// goes only with a save that names it.
+    /// stays over every save, one that names the program too, until it has ended.
     #[test]
-    fn a_failed_starts_mark_stays_for_a_program_no_save_names() {
+    fn a_failed_starts_mark_stays_while_its_program_runs() {
         let tmp = tempfile::tempdir().unwrap();
         let place = place_in(tmp.path());
         place.prepare().unwrap();
@@ -1228,15 +1226,16 @@ mod tests {
             }))
         };
         let closed = session(serde_json::json!({"pane_id": "another"}));
-        let nameless = save(None);
-        for save in [&closed, &nameless] {
-            super::taken_by_a_save(&place.tokens, save);
-            assert!(path.exists(), "nothing names what runs");
-        }
-        super::taken_by_a_save(&place.tokens, &save(program));
+        let token = || super::super::tokens::load(&place, &socket).is_some();
+        let kept = [save(program), save(None), closed].map(|save| {
+            super::taken_by_a_save(&place.tokens, &save);
+            path.exists() && token()
+        });
         runs.kill().unwrap();
         runs.wait().unwrap();
-        assert!(!path.exists(), "the save names it");
+        assert_eq!(kept, [true; 3], "(named by the save, unnamed, closed)");
+        super::taken_by_a_save(&place.tokens, &save(program));
+        assert!(!path.exists() && !token(), "it has ended");
     }
 
     /// A tab restarted once its start had failed, that start's jar standing: a save

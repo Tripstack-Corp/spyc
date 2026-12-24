@@ -20,7 +20,8 @@ impl PtyHost {
     }
 
     /// This stand-in's start was refused beside `program`, or what it left,
-    /// found running: the next start in its place looks for it (#1910).
+    /// found running (#1910), or ran it, failed and told it to end: the next
+    /// start in its place looks for it.
     pub const fn keep_looking_for(&mut self, program: crate::pane::jar::JarProcess) {
         self.jar_facts.keep_looking_for(program);
     }

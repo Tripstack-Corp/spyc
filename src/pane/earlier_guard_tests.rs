@@ -257,7 +257,8 @@ fn only_a_welcome_or_a_spawns_pid_names_a_tabs_program() {
         "what makes a tab's facts name a program: a welcome's stand-ins, or a spawn's pid"
     );
     // Beside a survivor the look has just found (#1910), in place of a start
-    // that never looked (#2494), or where a restored tab's own jar can't be
+    // that never looked (#2494) or that failed once its jar's welcome had named
+    // its program, or where a restored tab's own jar can't be
     // reached (#2553) or has no token here, and nowhere else; `PtyHost`'s own
     // hand it to its facts.
     let looks: BTreeSet<(String, String)> = [
@@ -275,7 +276,7 @@ fn only_a_welcome_or_a_spawns_pid_names_a_tabs_program() {
     assert_eq!(
         looked_for, looks,
         "what has a tab look on for a program: a refusal that found it running, a start that \
-         failed before it looked, or its own jar out of reach"
+         failed before it looked or once it had run one, or its own jar out of reach"
     );
     // "Nothing ran" (the owner's (B)): at the spawn's own error, and where the
     // jar ended with no owner having asked it (#2532).

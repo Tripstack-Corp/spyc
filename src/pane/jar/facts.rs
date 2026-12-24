@@ -44,7 +44,8 @@ pub struct JarFacts {
 enum Kept {
     None,
     /// The start was refused beside it, found running, or what it left, as
-    /// the start refused (#1910): the next start looks for it.
+    /// the start refused (#1910), or ran it, failed and told it to end: the
+    /// next start looks for it.
     Beside(JarProcess),
     /// A restart was to end it first and never saw it end (#2025): kept only
     /// to name what of it still runs. Its jar ran on without this spyc, so

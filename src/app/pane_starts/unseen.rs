@@ -548,11 +548,11 @@ pub(super) fn restored_beside_survivors(
 /// stand-in's restart saw, whatever stopped the start since (#1792, P7);
 /// one that saw the end leaves the tab free to start (#2532); what the start
 /// started is named where its jar's welcome named it, and told to end
-/// (`Forget::left_to_end`). One that failed before it looked for `earlier`, the
-/// program the tab had, leaves that for the next start to look for, and for a
-/// save to name (#2494); where nothing names it, no jar holding it, the tab
-/// refuses, naming what still runs of a program its restart never saw end
-/// (#1851, #2025), unless another spyc owned that one's jar.
+/// (`Forget::left_to_end`): the next start looks for it. One that failed before
+/// it looked for `earlier`, the program the tab had, leaves that for the next
+/// start to look for, and for a save to name (#2494); where nothing names it, no
+/// jar holding it, the tab refuses, naming what still runs of a program its
+/// restart never saw end (#1851, #2025), unless another spyc owned that one's jar.
 pub(super) fn failed_start(
     e: anyhow::Error,
     stand_in: &Pane,
@@ -599,8 +599,11 @@ pub(super) fn failed_start(
     } else {
         e
     };
-    // What this start left was told to end too.
-    let told = told || forget.left_to_end().is_some();
+    // What this start left was told to end too, and is what the next looks for,
+    // in this start's own jar where that has the socket of the one asked first.
+    let left = forget.left_to_end();
+    let told = told || left.is_some();
+    let process = forget.left_jar_at(socket).or(process);
     let known = Known {
         told,
         next: Next::after(forget, kept),
@@ -614,7 +617,11 @@ pub(super) fn failed_start(
     pane.host.forget = forget.clone();
     pane.host.set_told_to_end(told);
     pane.host.keep_earlier(kept);
-    Ok(looking_on(pane, &e, unended))
+    let mut pane = looking_on(pane, &e, unended);
+    if let Some(program) = left.and_then(|left| left.program) {
+        pane.host.keep_looking_for(program);
+    }
+    Ok(pane)
 }
 
 /// What a start that failed with `e` before it found the tab's program ended
@@ -866,7 +873,8 @@ mod tests {
         for (program, starts) in [(program, true), (None, false)] {
             let forget = super::Forget::default();
             forget.forget();
-            forget.leaves(crate::pane::earlier::LeftToEnd { jar: None, program });
+            let left = crate::pane::earlier::LeftToEnd { jar: None, program };
+            forget.leaves(left, "/tmp/j.sock".into());
             let next = super::Next::after(&forget, super::Earlier::None);
             let e = anyhow::anyhow!("its host couldn't be made");
             let (why, _) = super::ended_reading(&e, None, next);
