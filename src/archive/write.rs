@@ -141,9 +141,10 @@ pub fn repack(
     // address names a member of the archive above it.
     let archive = &match &index.source {
         // A link there leads out of the archive it is a member of: what is
-        // written takes its place.
-        Some(staged) => staged.clone(),
-        None => followed(&index.archive),
+        // written takes its place. One on disk has its own path here, once a
+        // write has read it again.
+        Some(staged) if *staged != index.archive => staged.clone(),
+        _ => followed(&index.archive),
     };
     let parent = archive
         .parent()
