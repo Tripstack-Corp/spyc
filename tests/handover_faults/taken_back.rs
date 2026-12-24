@@ -318,17 +318,20 @@ fn asks(w: &Waiting, command: &str) {
     w.terminal.type_keys(format!("\x01k:{head}").as_bytes());
     eventually(
         "spyc shows the command typed",
-        || shows_typed(&w.terminal.text()[from..], head),
+        || shows_typed(&w.terminal.text(), head),
         || w.terminal.text()[from..].to_string(),
     );
     std::thread::sleep(Duration::from_millis(100));
     w.terminal.type_keys(format!("k{tail}\r").as_bytes());
 }
 
-/// Whether `text`, what a terminal was sent, shows `command` typed. Each
-/// letter is drawn with the cursor, a `_`, after it.
+/// The size of a [`Terminal`]'s screen, rows then columns.
+const SCREEN: (usize, usize) = (30, 120);
+
+/// Whether the screen of a terminal sent `text` shows `command` typed at the
+/// `:` prompt, the cursor, a `_`, after it.
 fn shows_typed(text: &str, command: &str) -> bool {
-    squeezed(text).replace('_', "").contains(command)
+    screen::shown(text, SCREEN).contains(&format!(":{command}_"))
 }
 
 /// #2634: spyc draws its whole screen again between two letters, and two others

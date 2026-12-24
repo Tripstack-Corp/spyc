@@ -20,6 +20,9 @@ use spyc_jar::client::{Client, Sender};
 use spyc_jar::pause::Gate;
 use spyc_jar::proto::{Msg, Role};
 
+#[path = "common/screen.rs"]
+mod screen;
+
 #[path = "../src/patience.rs"]
 mod patience;
 #[path = "../src/running.rs"]

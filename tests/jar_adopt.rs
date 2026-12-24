@@ -18,6 +18,8 @@ use portable_pty::{PtySize, native_pty_system};
 #[path = "common/saved_sessions.rs"]
 mod saved_sessions;
 use saved_sessions::{saved_jar_socket, saved_jar_sockets, saved_pids, saved_session_files};
+#[path = "common/screen.rs"]
+mod screen;
 
 #[path = "../src/patience.rs"]
 mod patience;
