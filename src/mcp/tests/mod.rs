@@ -29,6 +29,7 @@ mod later_server;
 mod moved_pane;
 mod peer_closed;
 mod private_state;
+mod search_lines;
 mod slow_replies;
 mod status_events;
 
