@@ -771,6 +771,17 @@ mod tests {
         assert!(!flash.contains(&"x".repeat(400)), "uncut: {flash:?}");
     }
 
+    /// A joined emoji or a Persian word in that path shows as it is.
+    #[test]
+    fn a_failed_calls_flash_keeps_a_joiner_inside_a_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        let path = "/none/\u{1F469}\u{200D}\u{1F4BB}/\u{645}\u{6CC}\u{200C}\u{62E}\u{648}";
+        app.run_lua_mcp(McpCommand::NavigateTo { path: path.into() });
+        let flash = app.flash_text().unwrap_or_default();
+        assert!(flash.contains(path), "{flash:?}");
+    }
+
     /// Regression: a `spyc.command`-registered `:`-command (from init.lua) must
     /// route through the App-layer Lua dispatch, NOT be swallowed by the pure
     /// `AppState::dispatch_command`'s "unknown command" arm. The pure half can't

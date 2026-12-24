@@ -535,3 +535,46 @@ fn a_flash_from_another_project_names_it_cleaned() {
         shown_cleaned(&flash(&app));
     });
 }
+
+/// A joined emoji (woman technologist) and a Persian word, as names hold them.
+const JOINED: &str =
+    "\u{1F469}\u{200D}\u{1F4BB} \u{645}\u{6CC}\u{200C}\u{62E}\u{648}\u{627}\u{647}\u{645}";
+
+/// A zero-width joiner between letters or emoji is part of the name: a file's
+/// and a project's menu titles, and the project a flash leads with, show it as
+/// it is, as 3.0.0 did.
+#[test]
+fn a_joiner_inside_a_name_shows_as_it_is() {
+    use crate::ui::status_segments::StatusSegment;
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let base = std::fs::canonicalize(tmp.path()).unwrap();
+        let dir = base.join(JOINED);
+        std::fs::create_dir(&dir).unwrap();
+        let file = format!("{JOINED}.txt");
+        std::fs::write(dir.join(&file), "").unwrap();
+        let mut app = App::test_app(dir.clone());
+        app.view.term_size = (200, 50);
+        app.state.refresh_listing();
+        let mut raw = Vec::new();
+        app.open_entry_menu();
+        raw.push((menu_title(&app), file));
+        app.open_status_menu(StatusSegment::Project);
+        raw.push((menu_title(&app), JOINED.to_owned()));
+
+        let mut app = App::test_app(base);
+        let other = app.add_test_project(&dir);
+        let flash = |app: &App| app.flash_text().unwrap_or_default().to_owned();
+        app.land_in(other, |app| app.state.flash_info("done"));
+        raw.push((flash(&app), format!("{JOINED}: done")));
+        app.drop_landing(other, "pipe dropped");
+        raw.push((flash(&app), format!("{JOINED}: pipe dropped")));
+        app.remove_test_project(other);
+        app.land_closed(other, |app| app.state.flash_info("done"));
+        raw.push((flash(&app), format!("{JOINED}: done")));
+
+        // A menu's title goes on after the name.
+        raw.retain(|(shown, name)| !shown.starts_with(name));
+        assert!(raw.is_empty(), "(shown, name): {raw:?}");
+    });
+}
