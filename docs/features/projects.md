@@ -89,8 +89,10 @@ weren't looking. A `^z`-suspended one is passed over. It switches project and ta
 and puts the keyboard in that agent's pane, showing the pane if it was hidden
 or zoomed away. Landing on a blocked agent whose hook or screen named what it
 waits on, it flashes the tab and that: "tab 2: Bash". Press it again for the next one;
-with nothing waiting, it says "nothing needs you". It works with one project
-open too, across its tabs.
+with nothing waiting, it says "nothing needs you". It keeps coming back to a
+tab that failed until you press Enter, Esc or `^c` in it, or until the tab's
+program ends or reports something else. It works with one project open too,
+across its tabs.
 
 **The status bar shows every open project** while there are several: a chip
 for each, in the order they were opened, the one you're in drawn as a tab in
