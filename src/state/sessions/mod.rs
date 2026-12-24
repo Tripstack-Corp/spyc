@@ -439,6 +439,8 @@ pub fn names_saved(except: Option<u64>) -> std::collections::BTreeSet<String> {
 /// [`load_manifests`] from `dir`, a [`sessions_dir`], each tab a spyc started
 /// again since its save named as that start left it ([`started_since`]).
 pub fn load_manifests_in(dir: &std::path::Path) -> Vec<Manifest> {
+    #[cfg(test)]
+    mid_read::loading();
     let Ok(entries) = crate::state::private::list(dir) else {
         return Vec::new();
     };

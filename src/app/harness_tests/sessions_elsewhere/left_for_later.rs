@@ -696,3 +696,29 @@ fn a_restore_says_which_session_has_the_tabs_it_left() {
         );
     });
 }
+
+/// #2412: a pick that asks its session's jars again reads no saved session on
+/// spyc's loop to ask them.
+#[test]
+fn a_pick_that_asks_again_reads_the_sessions_off_the_loop() {
+    in_a_home(|dir| {
+        let jar = silent_jar(dir, "tab");
+        let tab = elsewhere::tab("cat", crate_root(), "a-pane", &jar);
+        elsewhere::save_here(1, "LEFT_FOR_LATER", crate_root(), vec![tab]);
+        let judged = crate::state::sessions::Judged {
+            held: std::iter::once(jar).collect(),
+            ..Default::default()
+        };
+        let mut app = App::test_app(dir.to_path_buf());
+        app.open_session_picker("sessions", vec![record(1)], vec![Some(judged)]);
+        let before = crate::state::sessions::mid_read::loads_here();
+        let _ = app.pick_session(0);
+        let read = crate::state::sessions::mid_read::loads_here() - before;
+        assert!(
+            app.state.session_pick.is_some(),
+            "premise: the pick waits on the jar, asked again"
+        );
+        settle_pick(&mut app);
+        assert_eq!(read, 0, "every saved session was read on the loop");
+    });
+}
