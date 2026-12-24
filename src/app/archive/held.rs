@@ -18,7 +18,9 @@
 //! of it is compared with the archive at once. What is saved after that is found
 //! by [`Tree`], and stays there to be pending in the mount. When no mount comes,
 //! the read having failed or spyc ending, it is held too
-//! ([`ReadBack::hold_saved`]).
+//! ([`ReadBack::hold_saved`]). Each tree that goes is moved out of its place and
+//! looked at once more there; until that is done a list beside it says which of
+//! its files are spyc's own, for the start after a kill ([`list_files`]).
 //!
 //! The worker that reads and the loop share a [`ReadBack`]: whichever needs
 //! the copies held first moves them, and what the loop takes as spyc ends, the
@@ -30,9 +32,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use anyhow::Context as _;
 
-use super::extracted::{Extracted, Tree, files_under};
+use super::extracted::{Extracted, Tree, files_under, list_files, unlist};
 use super::kept::{self, NOTED, beside, file_state, note_of};
-use super::{on_disk_stats, set_aside, sibling_of};
+use super::{on_disk_stats, sibling_of};
 use crate::archive::Change;
 use crate::archive::index::{ArchiveIndex, IndexEntry, inner_of_staged};
 use crate::archive::journal::{Journal, StagedStat, StagedStats};
@@ -158,14 +160,15 @@ impl ReadBack {
             let late = late.as_deref();
             late.map_or_else(Vec::new, |late| changed_copies(late, old))
         };
-        let gone = self.take_tree(held, &saved);
+        let known = late.as_deref().map_or_default(known_files);
+        let gone = self.take_tree(held, &known, &saved);
         *self.tree() = Some(Tree::start(self.staging.clone(), self.archive.clone()));
         if let Some(late) = late {
             make_folders(late, &self.staging);
         }
         drop(copies);
         if let Some(gone) = gone {
-            let _ = private::remove_tree(&gone);
+            do_away(&gone);
         }
         sibling_of(&self.staging, NEW).expect("a staging tree has a name")
     }
@@ -198,9 +201,9 @@ impl ReadBack {
         private::make_dir(fresh).with_context(|| format!("creating {}", fresh.display()))?;
         let mut tries = 0;
         loop {
-            if let Some(gone) = self.take_tree(held, &|at| saved(tree, at)) {
+            if let Some(gone) = self.take_tree(held, tree.files(), &|at| saved(tree, at)) {
                 move_others(&gone, fresh);
-                let _ = private::remove_tree(&gone);
+                do_away(&gone);
             }
             // Not over a folder that another program made there since.
             match private::rename(fresh, &self.staging) {
@@ -218,22 +221,38 @@ impl ReadBack {
     }
 
     /// Move the staging tree out of its path, and hold the changes `saved` finds
-    /// in it then: those since it was looked at in its place. Returns where it
-    /// went, for the caller to remove.
+    /// in it then: those since it was looked at in its place. Its files as spyc
+    /// has them, `known`, are listed beside it first, so that a spyc killed
+    /// before it looked leaves them to the next start. Returns where it went, for
+    /// the caller to [`do_away`] with.
     fn take_tree(
         &self,
         held: &mut Option<Held>,
+        known: &Extracted,
         saved: &dyn Fn(&Path) -> Vec<HeldCopy>,
     ) -> Option<PathBuf> {
-        let gone = set_aside(self.staging.clone())?;
+        let aside = sibling_of(&self.staging, "gone")?;
+        list_files(&aside, &self.archive, known);
+        let gone = match private::rename(&self.staging, &aside) {
+            Ok(()) => aside,
+            Err(e) => {
+                unlist(&aside);
+                if e.kind() == std::io::ErrorKind::NotFound {
+                    return None;
+                }
+                self.staging.clone()
+            }
+        };
         #[cfg(test)]
         crate::app::archive_ops::moments::reach("archive.aside");
         let mut later = saved(&gone);
         later.retain(|copy| private::look(&gone.join(&copy.rel)).is_ok());
         if !hold_more(held, &self.archive, &self.staging, &gone, later) {
             // The next start keeps what is there.
-            if let Some(left) = sibling_of(&self.staging, HELD) {
-                let _ = private::rename(&gone, &left);
+            if let Some(left) = sibling_of(&self.staging, HELD)
+                && private::rename(&gone, &left).is_ok()
+            {
+                unlist(&gone);
             }
             return None;
         }
@@ -272,10 +291,10 @@ impl ReadBack {
         if !hold_more(held, &self.archive, &self.staging, &self.staging, there) {
             return false;
         }
-        let gone = self.take_tree(held, &saved);
+        let gone = self.take_tree(held, tree.files(), &saved);
         drop(copies);
         if let Some(gone) = gone {
-            let _ = private::remove_tree(&gone);
+            do_away(&gone);
         }
         tree.unlist();
         true
@@ -372,9 +391,31 @@ impl Held {
 /// write landed is held too.
 fn hold_edits(late: &LateEdits, staging: &Path) -> Option<Held> {
     let held = move_aside(changed_copies(late, staging), late, staging);
-    // The note beside the folder has them now.
+    // The note beside the folder has them now, and this list what is saved in
+    // the tree until it goes.
+    list_files(staging, &late.index.archive, &known_files(late));
     let _ = private::remove(&beside(staging, NOTED));
     held
+}
+
+/// The files of the old tree as spyc has them, by which [`changed_copies`] tells
+/// a change made since.
+fn known_files(late: &LateEdits) -> Extracted {
+    let members = late.index.entries.iter().filter_map(|e| {
+        let planned = late.planned.get(&e.inner);
+        let planned = planned.filter(|_| late.journal.is_deleted(&e.inner));
+        let stat = planned.or_else(|| late.recorded.get(&e.inner))?;
+        Some((e.staging_rel(), *stat))
+    });
+    let given = late.given.iter();
+    let given = given.filter_map(|(rel, given)| Some((rel.clone(), given.taken?)));
+    given.chain(members).collect()
+}
+
+/// Remove the tree `gone`, all that was saved in it held, and its list after it.
+pub fn do_away(gone: &Path) {
+    let _ = private::remove_tree(gone);
+    unlist(gone);
 }
 
 fn move_aside(copies: Vec<HeldCopy>, late: &LateEdits, staging: &Path) -> Option<Held> {

@@ -142,7 +142,9 @@ rename, every file in the tree is a save. Those are held with the late edits
 just before it does (`ReadBack::fill`), each named by the member it was a copy of
 before the write, and the one comparison with the archive judges them all. The
 tree is looked at twice, there and once it is out of its path, so that a save made
-as it goes is held too; the old tree goes the same way. The extracted files are
+as it goes is held too; the old tree goes the same way. Each has a list of its
+files beside it while it goes, written before it moves, so that a kill before
+the second look leaves such a save to the next start. The extracted files are
 listed beside the tree before they are in it (`<pid>-<hash>.reading`), each with
 its size and time, until the mount has landed and its own list is written. A
 file that isn't as the list has it is a save: a question counts it, a read that

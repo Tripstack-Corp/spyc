@@ -970,22 +970,12 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/app/archive/held.rs",
-        "empty_tree",
-        "an archive's staging, extraction or repack, under the cache or the user's tree",
-    ),
-    (
-        "src/app/archive/held.rs",
         "fill",
         "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
     (
         "src/app/archive/held.rs",
         "take_tree",
-        "an archive's staging, extraction or repack, under the cache or the user's tree",
-    ),
-    (
-        "src/app/archive/held.rs",
-        "hold_saved",
         "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
     (
@@ -997,6 +987,16 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "src/app/archive/held.rs",
         "keep_saved",
         "an archive's unwritten changes moved out of its staging, which no handover reads",
+    ),
+    (
+        "src/app/archive/extracted.rs",
+        "list_files",
+        "the list of what a read extracts, beside an archive's staging, which no handover reads",
+    ),
+    (
+        "src/app/archive/held.rs",
+        "do_away",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
     (
         "src/app/archive/extracted.rs",

@@ -29,7 +29,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use super::held::{Held, keep_aside};
+use super::held::{Held, do_away, keep_aside};
 use crate::app::App;
 use crate::archive::Change;
 use crate::archive::mount::ArchiveMount;
@@ -363,7 +363,7 @@ impl App {
                 }
             }
             if all {
-                let _ = crate::state::private::remove_tree(reading.old_tree());
+                do_away(reading.old_tree());
             }
         }
         for root in self.state.mounts.drain_all() {
