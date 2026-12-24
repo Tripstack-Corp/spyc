@@ -23,7 +23,7 @@ fn silent_tab(app: &mut App, dir: &std::path::Path, modes: &str) -> std::fs::Fil
     app.state.session_name = Some("ANISE".into());
     let tty = dir.join("tty");
     let program = format!(
-        "sh -c \"stty {modes}; tty > '{}'; printf ready || exit 1; exec sleep 600\"",
+        "sh -c \"stty {modes}; tty > '{}'; printf ready || exit 1; exec tail -f /dev/null\"",
         tty.display()
     );
     assert!(app.open_pane_tab_in(&program, dir));
@@ -511,7 +511,7 @@ fn a_detach_asks_nothing_for_what_a_terminal_holds() {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
         let (got, paste) = (dir.path().join("got"), &long_paste()[..SURE * 3]);
         let program = format!(
-            "sh -c \"stty raw -echo; printf ready || exit 1; head -c {} > '{}'; exec sleep 600\"",
+            "sh -c \"stty raw -echo; printf ready || exit 1; head -c {} > '{}'; exec tail -f /dev/null\"",
             paste.len(),
             got.display()
         );
