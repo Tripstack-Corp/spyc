@@ -570,6 +570,25 @@ fn asks_about_later_changes(app: &App) {
     );
 }
 
+/// The folder in view is no folder until the archive is open again.
+#[test]
+fn a_refresh_while_a_written_archive_is_read_again_loses_no_later_change() {
+    with_a_read_back(|app, read, _, _| {
+        app.state.refresh_listing();
+        settle(app, read);
+        let archive = app.dirty_mounts().pop().expect("it isn't pending");
+        let mount = app.state.mounts.get(&archive).unwrap();
+        let copy = mount.staging_path(mount.index.get("src/main.rs").unwrap());
+        assert_eq!(std::fs::read_to_string(copy).unwrap(), LATER);
+        let dir = app.state.cur().listing.dir.clone();
+        assert!(
+            app.state.mounts.contains(&dir),
+            "the view isn't in the archive again: {}",
+            dir.display()
+        );
+    });
+}
+
 #[test]
 fn a_yes_while_a_written_archive_is_read_again_drops_its_later_changes() {
     with_a_read_back(|app, _read, _, archives| {
