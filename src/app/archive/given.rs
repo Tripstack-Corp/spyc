@@ -9,7 +9,8 @@
 //!   extracted before the archive was written and read again. Any file at its
 //!   place is a save.
 //! - A path the member had before a write renamed or removed it. A save there is
-//!   copied to the member's place, or is a file to add.
+//!   copied to the member's place, or is a file to add. Once spyc puts another
+//!   file there, one brought in under the old name, the path is that file's.
 //!
 //! The last two are in `ArchiveMount::given`.
 
@@ -20,7 +21,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use super::edits::{AUTO_SCAN_MAX, stat_file};
 use crate::app::App;
-use crate::archive::index::ArchiveEntryKind;
+use crate::archive::index::{ArchiveEntryKind, IndexEntry};
 use crate::archive::journal::StagedStat;
 use crate::archive::mount::ArchiveMount;
 use crate::state::private;
@@ -172,24 +173,33 @@ fn take_save(mount: &mut ArchiveMount, rel: &Path) -> std::io::Result<Option<Str
         return Ok(None);
     }
     let at = mount.staging_root.join(rel);
-    let Some(given) = mount.given.get_mut(rel) else {
+    let Some(given) = mount.given.get(rel) else {
         return Ok(None);
     };
-    let Some(now) = private::look(&at).ok().filter(private::Listed::is_file) else {
+    let Some(found) = private::look(&at).ok().filter(private::Listed::is_file) else {
         return Ok(None);
     };
     let now = StagedStat {
-        size: now.len(),
-        mtime: now.modified(),
+        size: found.len(),
+        mtime: found.modified(),
         is_dir: false,
     };
     if given.taken == Some(now) {
         return Ok(None);
     }
+    // One brought in under the member's old name is itself, and no save of it.
+    if rel.to_str().is_some_and(|at| mount.journal.is_addition(at)) {
+        return Ok(None);
+    }
+    let inner = given.inner.clone();
     // Before the bytes are read: a save in the middle of that is a new one. One
     // that can't be taken is said once.
-    given.taken = Some(now);
-    let inner = given.inner.clone();
+    if let Some(given) = mount.given.get_mut(rel) {
+        given.taken = Some(now);
+    }
+    if differs_in_case(mount, rel, found.ino()) {
+        return Ok(None);
+    }
     let to = mount.index.get(&inner).map_or_else(
         || mount.staging_root.join(&inner),
         |entry| mount.staging_path(entry),
@@ -207,4 +217,19 @@ fn take_save(mount: &mut ArchiveMount, rel: &Path) -> std::io::Result<Option<Str
         }
     }
     Ok(Some(inner))
+}
+
+/// Whether the file found at `rel`, of inode `ino`, is one of the archive's
+/// own under a name that differs only in case: a disk that ignores case finds
+/// that one at `rel` too.
+fn differs_in_case(mount: &ArchiveMount, rel: &Path, ino: u64) -> bool {
+    let Some(name) = rel.to_str().map(str::to_lowercase) else {
+        return false;
+    };
+    let members = mount.index.entries.iter().map(IndexEntry::staging_rel);
+    let brought = mount.journal.additions().map(PathBuf::from);
+    members
+        .chain(brought)
+        .filter(|own| own != rel && own.to_str().is_some_and(|own| own.to_lowercase() == name))
+        .any(|own| private::look(&mount.staging_root.join(own)).is_ok_and(|f| f.ino() == ino))
 }
