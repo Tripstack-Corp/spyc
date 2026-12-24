@@ -102,11 +102,12 @@ fn an_idle_spyc_reading_no_terminal_on_standard_input_ends_when_its_terminal_clo
     let world = World::new();
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
     let script = world.root.join("no-input");
-    let run = format!(
-        "#!/bin/sh\nexec '{}' \"$@\" < /dev/null\n",
-        env!("CARGO_BIN_EXE_spyc")
-    );
-    write_program(&script, run).unwrap();
+    let spyc = env!("CARGO_BIN_EXE_spyc");
+    write_program(
+        &script,
+        format!("#!/bin/sh\nexec '{spyc}' \"$@\" < /dev/null\n"),
+    )
+    .unwrap();
     let home = world.home("ha", 0);
     let mut a = Spyc::start_closable(&world, &script, (&home, &world.project("alpha")));
     a.wait_drawn("alpha-files.txt");
