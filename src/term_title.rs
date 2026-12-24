@@ -85,8 +85,8 @@ pub fn compose(project_home: Option<&Path>, session_name: Option<&str>, cwd: &Pa
     titled(project, 0, session_name)
 }
 
-/// The title naming `project`, with `blocked_elsewhere` tabs blocked in the
-/// other open projects (none shows no count).
+/// The title naming `project`, with `blocked_elsewhere` tabs blocked or failed in
+/// the other open projects (none shows no count).
 pub fn titled(project: &str, blocked_elsewhere: usize, session_name: Option<&str>) -> String {
     let logo = "\u{1f336}\u{fe0f}";
     let blocked = if blocked_elsewhere == 0 {

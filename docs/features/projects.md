@@ -84,7 +84,8 @@ alone shows it.
 
 **`Space !`**, or **`^a !`** from inside an agent's pane, goes to the agent
 that needs you, in whichever project it is: the one blocked on you longest,
-then one that finished while you weren't looking. It switches project and tab
+then a tab whose program reported an error, then one that finished while you
+weren't looking. A `^z`-suspended one is passed over. It switches project and tab
 and puts the keyboard in that agent's pane, showing the pane if it was hidden
 or zoomed away. Landing on a blocked agent whose hook or screen named what it
 waits on, it flashes the tab and that: "tab 2: Bash". Press it again for the next one;
@@ -109,7 +110,7 @@ are among them and the others' most urgent glyph (`spyc 2/4 ■`, project 2 of
 4); then the project you're in stands alone, with a red `■` while another is
 blocked, which is never dropped: the label is cut first. Each `Space j` row
 shows its project's glyph too, as it was when the list was drawn. The terminal
-title counts the tabs blocked in the other projects, for when you're in
+title counts the tabs blocked or failed in the other projects, for when you're in
 another window: `🌶️: spyc (■2) · SAFFRON_CUMIN`. A `^z`-suspended agent counts
 for nothing in any of these, as its tab shows 💤. With one project open, the
 bar and the title read as they always have, and `Space j` lists that project

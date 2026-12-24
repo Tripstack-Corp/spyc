@@ -2,10 +2,11 @@
 //! going to one, and each project's roll-up for the status bar, the title and
 //! `Space j`.
 //!
+//! [`needs_user`] says whether a tab needs the user, for all of them.
 //! [`pick`] orders every agent waiting on the user: blocked ones first, the
-//! longest-waiting first, then dones not yet seen. It goes on from the agent
-//! the user is at, so pressing again walks through them all, even as a done
-//! just visited stops counting. [`App::go_to_attention`] goes there: the
+//! longest-waiting first, then failed ones, then dones not yet seen. It goes on
+//! from the agent the user is at, so pressing again walks through them all,
+//! even as a done just visited stops counting. [`App::go_to_attention`] goes there: the
 //! project, the tab, and the keyboard in its pane, which is brought into view
 //! first. [`rollup`] is a project's most urgent agent, its chip's glyph.
 
@@ -25,9 +26,11 @@ pub(super) struct Waiting {
     /// Its project's place in switcher order.
     pub project: usize,
     pub tab: usize,
+    /// Blocked or failed, rather than a done not yet seen.
     pub blocked: bool,
-    /// When its wait began. `None` sorts after every known time: a blocked
-    /// report lands before the walk that times it.
+    /// When its wait began. `None` sorts after every known time: when a program
+    /// failed isn't recorded, and a blocked report lands before the walk that
+    /// times it.
     pub since: Option<Instant>,
 }
 
@@ -60,25 +63,43 @@ pub(super) fn pick(waiting: &[Waiting], after: Option<WaitKey>) -> Option<Waitin
         .map(|w| **w)
 }
 
+/// Whether a tab needs the user, and for what: it is blocked, or its program
+/// reported an error, or it is done and not yet `seen`. A `^z`-suspended tab
+/// doesn't, as its dot shows 💤 in place of its state. The one answer for the
+/// roll-up, `Space !` and the title's count, so none says "nothing needs you"
+/// beside another's red `■`.
+fn needs_user(info: &TabInfo, seen: bool) -> Option<ProjectAttention> {
+    if info.suspended {
+        return None;
+    }
+    match info.shown_activity(seen) {
+        AgentActivity::Blocked | AgentActivity::Error => Some(ProjectAttention::Blocked),
+        AgentActivity::Done if !seen && info.unseen_done.is_some() => {
+            Some(ProjectAttention::UnseenDone)
+        }
+        AgentActivity::Done
+        | AgentActivity::Working
+        | AgentActivity::Waiting
+        | AgentActivity::Idle
+        | AgentActivity::Unknown => None,
+    }
+}
+
 /// What one project's agents most need from the user, from each tab and
-/// whether it is in view: blocked (or failed), then a done not yet seen, then at work,
-/// then waiting on work of its own. `None` while every agent is idle or its
-/// done is seen, and for a project running none. A `^z`-suspended tab counts
-/// for nothing, as its dot shows 💤 in place of its state.
+/// whether it is in view: [`needs_user`]'s answer, then at work, then waiting
+/// on work of its own. `None` while every agent is idle or its done is seen,
+/// and for a project running none. A `^z`-suspended tab counts for nothing.
 pub(super) fn rollup<'a>(
     tabs: impl IntoIterator<Item = (&'a TabInfo, bool)>,
 ) -> Option<ProjectAttention> {
     tabs.into_iter()
         .filter(|(info, _)| !info.suspended)
-        .filter_map(|(info, seen)| match info.shown_activity(seen) {
-            // A program's reported error needs the user as a block does.
-            AgentActivity::Blocked | AgentActivity::Error => Some(ProjectAttention::Blocked),
-            AgentActivity::Done if !seen && info.unseen_done.is_some() => {
-                Some(ProjectAttention::UnseenDone)
-            }
-            AgentActivity::Working => Some(ProjectAttention::Working),
-            AgentActivity::Waiting => Some(ProjectAttention::Waiting),
-            AgentActivity::Done | AgentActivity::Idle | AgentActivity::Unknown => None,
+        .filter_map(|(info, seen)| {
+            needs_user(info, seen).or(match info.activity {
+                AgentActivity::Working => Some(ProjectAttention::Working),
+                AgentActivity::Waiting => Some(ProjectAttention::Waiting),
+                _ => None,
+            })
         })
         .max()
 }
@@ -114,14 +135,15 @@ impl App {
             .collect()
     }
 
-    /// How many tabs are blocked in the projects out of view, `^z`-suspended
-    /// ones aside: the title's count, for a user looking at another window.
+    /// How many tabs are blocked or failed in the projects out of view,
+    /// `^z`-suspended ones aside: the title's count, for a user looking at
+    /// another window.
     pub(super) fn blocked_elsewhere(&self) -> usize {
         self.runtime
             .every_tab_set()
             .filter(|(id, _)| *id != self.state.active)
             .flat_map(|(_, tabs)| tabs.tabs())
-            .filter(|e| e.info.activity == AgentActivity::Blocked && !e.info.suspended)
+            .filter(|e| needs_user(&e.info, false) == Some(ProjectAttention::Blocked))
             .count()
     }
 
@@ -176,10 +198,9 @@ impl App {
             .map(|(_, key)| *key)
     }
 
-    /// Every agent waiting on the user, in every project: blocked, or showing
-    /// a done the user hasn't seen. An agent that has gone back to work keeps
-    /// its unseen done but isn't waiting, as its dot shows. `ids` is the
-    /// switcher's order.
+    /// Every agent waiting on the user, in every project ([`needs_user`]). An
+    /// agent that has gone back to work keeps its unseen done but isn't
+    /// waiting, as its dot shows. `ids` is the switcher's order.
     fn waiting_agents(&self, ids: &[ProjectId]) -> Vec<Waiting> {
         let mut waiting = Vec::new();
         for (id, tabs) in self.runtime.every_tab_set() {
@@ -188,21 +209,20 @@ impl App {
             };
             for (tab, entry) in tabs.tabs().iter().enumerate() {
                 let info = &entry.info;
-                let blocked = info.activity == AgentActivity::Blocked;
-                let unseen =
-                    info.unseen_done.is_some() && info.shown_activity(false) == AgentActivity::Done;
-                if blocked || unseen {
-                    waiting.push(Waiting {
-                        project,
-                        tab,
-                        blocked,
-                        since: if blocked {
-                            info.blocked_since
-                        } else {
-                            info.unseen_done
-                        },
-                    });
-                }
+                let Some(need) = needs_user(info, false) else {
+                    continue;
+                };
+                let blocked = need == ProjectAttention::Blocked;
+                waiting.push(Waiting {
+                    project,
+                    tab,
+                    blocked,
+                    since: if blocked {
+                        info.blocked_since
+                    } else {
+                        info.unseen_done
+                    },
+                });
             }
         }
         waiting

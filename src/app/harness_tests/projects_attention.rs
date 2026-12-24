@@ -12,7 +12,7 @@ use std::time::Instant;
 use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Modifier};
 
-use super::project_tabs::{agent_tab_in, report_at};
+use super::project_tabs::{agent_tab_in, now, program_says, report_at};
 use super::projects_open::leader;
 use super::*;
 use crate::pane::AgentActivity;
@@ -368,6 +368,23 @@ fn the_title_counts_blocked_tabs_in_the_other_projects() {
             title(&mut t.app),
             format!("\u{1f336}\u{fe0f}: yproj (\u{25a0}2) \u{b7} {SESSION}")
         );
+    });
+}
+
+/// A program that reported an error needs the user as a blocked one does: its
+/// chip is red, and the title counts it.
+#[test]
+fn the_title_counts_a_failed_program() {
+    with_four(|t| {
+        t.reports(0, AgentActivity::Blocked);
+        let tab = t.agent(2);
+        let failed = crate::pane::engine::ProgramState::Error;
+        program_says(&mut t.app, t.ids[2], tab, failed, now());
+        let buf = draw(&mut t.app, 160);
+        let glyph = after(&buf, 0, "zproj").map(|c| (c.symbol().to_string(), c.fg));
+        assert_eq!(glyph, Some(("■".into(), BLOCKED_RED)), "{}", row(&buf, 0));
+        let title = title(&mut t.app);
+        assert!(title.contains("(\u{25a0}2)"), "{title}");
     });
 }
 
