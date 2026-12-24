@@ -57,6 +57,7 @@ impl ReaderHandle {
 
 impl Drop for ReaderHandle {
     fn drop(&mut self) {
+        crate::pause::at("reader.stops");
         self.stop.store(true, std::sync::atomic::Ordering::Release);
         if let Some(h) = self.handle.take() {
             h.thread().unpark(); // in case it's parked
