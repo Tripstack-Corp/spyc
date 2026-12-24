@@ -108,6 +108,111 @@ fn an_attach_holds_the_sessions_handover_lock_until_it_has_taken_it() {
     no_check_fired(&world, "after the :attach");
 }
 
+/// A terminal attached to the session named, drawing it.
+fn attached_to(world: &World, name: &str) -> Spyc {
+    let home = world.home("attach-home", 0);
+    let client = Spyc::start(
+        world,
+        Path::new(env!("CARGO_BIN_EXE_spyc")),
+        (&home, &world.root),
+        &["attach", name],
+        None,
+    );
+    client.wait_drawn("beta-files.txt");
+    client
+}
+
+/// The attached terminal `client` ends saying that its session `name` moved
+/// into another spyc, and not that `spyc -r` brings it back.
+fn says_only_that_it_moved(client: &mut Spyc, name: &str) {
+    let _ = client.exit();
+    let text = client.text();
+    assert!(
+        text.contains(&format!("session {name} moved into another spyc")),
+        "premise: the session's spyc says where it went: {}",
+        client.tail()
+    );
+    assert!(
+        !text.contains("still has programs running"),
+        "a session another spyc has is one to bring back: {}",
+        client.tail()
+    );
+}
+
+/// A terminal attached to a session that another spyc takes with
+/// `:attach <what>` ends before the taker has any of its jars, the session's
+/// file still there.
+fn a_terminal_that_ends_mid_attach(what: &str) {
+    let _turn = Turn::take();
+    let (world, go) = World::pausing_spyc_at("release.answer");
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let (a, _giver, name, gave, before) = giver_and_asker(&world, None);
+    let mut client = attached_to(&world, &name);
+    a.type_keys(format!(":attach {what} {name}\r").as_bytes());
+    let gate = hold(&go, "the giving spyc's socket thread holds its answer");
+    let taker = Stopped::pids(vec![a.pid()]);
+    drop(gate);
+    says_only_that_it_moved(&mut client, &name);
+    assert!(
+        gave.iter().all(|j| ownerless(j)) && world.saved().iter().any(|m| m.name == name),
+        "premise: the taker has no jar yet, and the session's file is there"
+    );
+    drop(taker);
+    kept_for(&world, &before, &gave, a.pid());
+    no_check_fired(&world, &format!("after the :attach {what}"));
+}
+
+#[test]
+fn a_terminal_whose_session_another_spyc_takes_isnt_told_to_restore_it() {
+    a_terminal_that_ends_mid_attach("project");
+}
+
+#[test]
+fn a_terminal_whose_tabs_another_spyc_takes_isnt_told_to_restore_them() {
+    a_terminal_that_ends_mid_attach("tab");
+}
+
+/// Nor is one told so once the taker has the jars and a file of the session
+/// stays, as one does whose taker couldn't remove it: here a copy put back.
+#[test]
+fn a_terminal_whose_session_another_spyc_has_isnt_told_to_restore_it() {
+    let _turn = Turn::take();
+    let (mut world, answering) = World::pausing_spyc_at("release.answer");
+    world.spyc_pausing = Some("release.answer,attach.ended".into());
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let ended = answering.with_file_name("attach.ended");
+    let (a, _giver, name, gave, before) = giver_and_asker(&world, None);
+    let mut client = attached_to(&world, &name);
+    make_fifo(&ended);
+    a.type_keys(format!(":attach project {name}\r").as_bytes());
+    let gate = hold(
+        &answering,
+        "the giving spyc's socket thread holds its answer",
+    );
+    let named = format!("\"name\": \"{name}\"");
+    let (file, saved) = std::fs::read_dir(world.state().join("spyc/sessions"))
+        .unwrap()
+        .flatten()
+        .filter_map(|e| Some((e.path(), std::fs::read_to_string(e.path()).ok()?)))
+        .find(|(_, text)| text.contains(&named))
+        .expect("premise: the giver saved its session");
+    drop(gate);
+    let gate = hold(&ended, "the client has seen its session end");
+    kept_for(&world, &before, &gave, a.pid());
+    eventually("the session's file goes", || !file.exists(), || a.tail());
+    eventually(
+        "the lock let go once the session is taken",
+        || !handover_held(&world),
+        || a.tail(),
+    );
+    std::fs::write(&file, saved).unwrap();
+    std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+    drop(gate);
+    says_only_that_it_moved(&mut client, &name);
+    std::fs::remove_file(&file).unwrap();
+    no_check_fired(&world, "after the :attach project");
+}
+
 /// Whether a spyc holds a session's handover lock, as a `spyc -r` reads it:
 /// a `.handover` file beside the saved sessions that can't be shared.
 fn handover_held(world: &World) -> bool {
