@@ -9,7 +9,7 @@ use crate::spyc_debug;
 
 use super::proc::Ending;
 use super::sources::{coalesce_recv, take_reader_result};
-use super::watch::{WatchCommand, spawn_watch_worker};
+use super::watch::WatchCommand;
 use super::{
     App, Duration, Effect, Event, ForegroundExec, KeyEventKind, Message, PathBuf, Result,
     Scheduler, Tui, spawn_input_reader,
@@ -170,11 +170,7 @@ impl App {
         // dirs (editors replace-on-save, removing the file inode) and then
         // send an initial `SyncListing` to watch the listing dir recursively.
         let config_parents = self.config_parents();
-        let watched_flat = self
-            .runtime
-            .watched_flat
-            .sender_waking(self.loop_waker(super::Wake::WatchedFlat));
-        let watch_tx = spawn_watch_worker(msg_tx, config_parents.clone(), watched_flat);
+        let watch_tx = self.start_watching(msg_tx, config_parents.clone());
 
         // MVU Phase 3a: the git-status worker (spawned in `new()`) keeps
         // sending onto its own channel; this forwarder bridges its results

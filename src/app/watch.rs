@@ -21,12 +21,14 @@ use std::sync::{Arc, Weak};
 use notify::event::{AccessKind, AccessMode};
 use notify::{EventKind, RecursiveMode, Watcher};
 
-use super::{App, Message, RunCtx};
+use super::{App, Message, RunCtx, Wake};
 use crate::fs::WakingSender;
 
 mod budget;
 #[cfg(test)]
 mod budget_tests;
+#[cfg(test)]
+mod marks_tests;
 
 use budget::Growth;
 
@@ -141,6 +143,20 @@ impl App {
         ctx.watched_listing = Some(dir.clone());
         ctx.watched_preview = preview;
         ctx.watched_listing_right = dir_right;
+    }
+
+    /// Start the watch worker, which hears for `msg_tx`, with the config files'
+    /// parent dirs watched up front.
+    pub(super) fn start_watching(
+        &self,
+        msg_tx: &Sender<Message>,
+        config_parents: Vec<PathBuf>,
+    ) -> Option<Arc<Sender<WatchCommand>>> {
+        let watched_flat = self
+            .runtime
+            .watched_flat
+            .sender_waking(self.loop_waker(Wake::WatchedFlat));
+        spawn_watch_worker(msg_tx, config_parents, watched_flat)
     }
 
     /// Say that a listing is watched at its top alone, which the worker lands
