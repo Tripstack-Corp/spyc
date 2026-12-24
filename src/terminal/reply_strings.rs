@@ -988,6 +988,24 @@ mod tests {
         assert_eq!(f.quiet(), read("\x1b_"));
     }
 
+    /// #2555: there a `G` typed after Alt+`_` is no answer's start: it goes as
+    /// typed, with what follows, once no answer goes on so or nothing comes.
+    #[test]
+    fn a_g_after_alt_underscore_where_no_reply_may_come_goes_as_typed() {
+        for typed in ["G", "Gi", "Gi=3"] {
+            let mut f = ReplyStrings::default();
+            f.owe_replies(IN_TMUX);
+            let all = format!("\x1b_{typed}");
+            assert_eq!(sift_read(&mut f, &all), Vec::<Event>::new(), "{typed:?}");
+            assert_eq!(f.hold_for(), Some(TMUX_WAIT), "{typed:?}");
+            assert_eq!(f.quiet(), read(&all), "{typed:?}");
+            assert_eq!(sift_read(&mut f, &all), Vec::<Event>::new(), "{typed:?}");
+            let with_x = read(&format!("{all}x"));
+            assert_eq!(sift_read(&mut f, "x"), with_x, "{typed:?}");
+            assert_eq!(f.hold_for(), None, "{typed:?}");
+        }
+    }
+
     /// The reader's wait for what is owed ends [`LATE_WAIT`] after it heard
     /// of it, not sooner, and begins again with the next probe's.
     #[test]
