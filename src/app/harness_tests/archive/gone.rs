@@ -234,24 +234,30 @@ fn an_editors_late_save_is_no_other_members() {
     });
 }
 
-/// Saved in the moment the archive is read again.
+/// Saved in the moment the archive is written, or read again.
 #[test]
-fn a_save_while_the_archive_is_read_again_is_no_other_members() {
+fn a_save_while_the_archive_is_written_or_read_again_is_no_other_members() {
     for name in NAMES {
-        entered(name, false, |app, archive, _| {
-            let a = a_gone(app, archive);
-            rename(app, archive, "b.txt", "a.txt");
-            crate::app::archive_ops::moments::once_at("archive.read-back", move || {
-                save(&a, SAVED, false);
+        for reading in [false, true] {
+            entered(name, false, |app, archive, _| {
+                let how = format!("{name}, reading {reading}");
+                let a = a_gone(app, archive);
+                rename(app, archive, "b.txt", "a.txt");
+                let saved = move || save(&a, SAVED, false);
+                if reading {
+                    crate::app::archive_ops::moments::once_at("archive.read-back", saved);
+                } else {
+                    crate::archive::write::once_packed(saved);
+                }
+                write_back(app);
+                let said = app.flash_text().unwrap_or_default().to_string();
+                assert_eq!(badge(app, archive), "+1", "{how}: {said}");
+                write_back(app);
+                let all = [("a-2.txt", SAVED), ("a.txt", B), ("c.txt", C)];
+                let all = all.map(|(name, text)| (name.to_string(), text.to_string()));
+                assert_eq!(members(app, archive), all, "{how}: {said}");
             });
-            write_back(app);
-            let said = app.flash_text().unwrap_or_default().to_string();
-            assert_eq!(badge(app, archive), "+1", "{name}: {said}");
-            write_back(app);
-            let all = [("a-2.txt", SAVED), ("a.txt", B), ("c.txt", C)];
-            let all = all.map(|(name, text)| (name.to_string(), text.to_string()));
-            assert_eq!(members(app, archive), all, "{name}: {said}");
-        });
+        }
     }
 }
 
