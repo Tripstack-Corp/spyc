@@ -481,10 +481,13 @@ pub fn dots_until_interrupted(agent: &Path) -> String {
 
 /// A script run as `sh FILE`: prints its size on each `SIGWINCH`, prints
 /// `ready`, waits for `go`, prints 6 MB of `x` and `flooded`, then waits on.
+/// As an ncurses program does, it takes its size from `LINES` and `COLUMNS`
+/// when it was started with them, before its terminal's.
 pub fn repaints_on_resize_after(go: &Path) -> String {
     format!(
-        "{CAP_JOB}\n\
-         trap 'stty size' WINCH\n\
+        "given=${{LINES:+$LINES ${{COLUMNS-}}}}\n\
+         {CAP_JOB}\n\
+         trap 'if [ \"$given\" ]; then echo \"$given\" || exit 1; else stty size; fi' WINCH\n\
          printf 'ready\\n' || exit 1\n\
          while [ ! -e {go} ]; do [ -t 0 ] || exit 1; sleep 0.05; done\n\
          head -c 6000000 /dev/zero | tr '\\0' x\n\
