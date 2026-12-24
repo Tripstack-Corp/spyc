@@ -272,6 +272,13 @@ const WRITES: &[(&str, &str, &str, usize, &str)] = &[
     ),
     (
         "jsonrpc",
+        "src/mcp/pane_spyc.rs",
+        "asked_pane/closure",
+        1,
+        "a new proxy's question to a spyc: does it hold the agent's pane",
+    ),
+    (
+        "jsonrpc",
         "src/mcp/server.rs",
         "inert_reply",
         1,

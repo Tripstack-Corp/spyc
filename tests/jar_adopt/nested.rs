@@ -16,6 +16,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
         .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
         .args(args)
         .env_clear()
+        .env(test_jars::LIFELINE, test_jars::lifeline())
         .env("PATH", "/usr/bin:/bin")
         .fork_output()
         .unwrap();
