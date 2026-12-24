@@ -844,3 +844,67 @@ fn nothing_is_kept(archives: &Path) {
         (0, 0)
     );
 }
+
+// ── while `:archive unmount` asks (#2546) ────────────────────────────────────
+
+/// `:archive unmount` of a changed archive asks, `save` is done to the copies
+/// of its `README.md` and `src/main.rs`, and `check` sees the question
+/// answered `n`.
+fn unmount_answered_no(save: fn(&Path, &Path), check: impl FnOnce(&mut App)) {
+    let _cwd = CwdGuard;
+    with_extracted(|app, copy, _| {
+        app.state.active_project_mut().config.archive.write_back = crate::config::WriteBack::Ask;
+        let other = second_member(app);
+        std::fs::write(copy, CHANGED).unwrap();
+        let fx = app.cmd_archive("unmount");
+        settle(app, fx);
+        assert!(asks_to_write(app).is_some(), "premise: it asks");
+        save(copy, &other);
+        press(app, 'n');
+        check(app);
+    });
+}
+
+/// The question on the screen whether to write an archive back, if it is one.
+fn asks_to_write(app: &App) -> Option<&str> {
+    match &app.state.mode {
+        crate::app::Mode::Prompting(p) => p.prefix.contains("back to").then_some(&*p.prefix),
+        crate::app::Mode::Normal => None,
+    }
+}
+
+/// An agent saves meanwhile, another member or the same one again: the `n` was
+/// to the changes there were as it asked.
+#[test]
+fn a_change_saved_while_an_unmount_asks_is_asked_about_before_it_goes() {
+    fn another(_: &Path, other: &Path) {
+        std::fs::write(other, LATER).unwrap();
+    }
+    fn the_same(copy: &Path, _: &Path) {
+        std::fs::write(copy, LATER).unwrap();
+    }
+    for (how, save) in [
+        ("another", another as fn(&Path, &Path)),
+        ("the same", the_same),
+    ] {
+        unmount_answered_no(save, |app| {
+            let asked = asks_to_write(app).unwrap_or("nothing");
+            assert!(asked.contains("changed again"), "{how}: it asks {asked}");
+            assert_eq!(app.dirty_mounts().len(), 1, "{how}: the save is gone");
+            press(app, 'n');
+            assert!(asks_to_write(app).is_none(), "{how}: it asks once more");
+            assert!(app.state.mounts.is_empty(), "{how}: it stays mounted");
+        });
+    }
+}
+
+#[test]
+fn an_unmount_answered_no_drops_the_changes_it_named() {
+    unmount_answered_no(
+        |_, _| {},
+        |app| {
+            assert!(asks_to_write(app).is_none(), "it asks again");
+            assert!(app.state.mounts.is_empty(), "it stays mounted");
+        },
+    );
+}
