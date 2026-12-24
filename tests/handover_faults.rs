@@ -58,7 +58,6 @@ mod upgrade;
 mod terminal_close;
 #[path = "handover_faults/terminal_gone_as_spyc_ends.rs"]
 mod terminal_gone_as_spyc_ends;
-#[cfg(target_os = "linux")]
 #[path = "handover_faults/typed_with_a_resize.rs"]
 mod typed_with_a_resize;
 
