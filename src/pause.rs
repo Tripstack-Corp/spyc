@@ -31,6 +31,8 @@
 //! jar owned and its program running, its pane not yet landed on the loop;
 //! `jar-marked`, a start marked and its jar not yet started, and
 //! `jar-spawned`, its jar started and not yet answered (#2541);
+//! `jar-told-marked`, a start that failed with its mark saying that its jar was
+//! told to end and the kill not yet queued (#2050);
 //! and `restore.asking`, the `-r` picker with its sessions read, before it
 //! asks their jars, `restore.read`, a restore with its session read, before
 //! it acts on it, and `restore.saved`, one that left some of its session

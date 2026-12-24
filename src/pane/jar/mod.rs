@@ -707,7 +707,7 @@ pub fn spawn(
     }
     let token = start_token::StartToken::save_new(place, &socket, starting)?;
     // SPYC-TRAP(jar-start-marked-first): marked before the jar runs, kept until a save lists it.
-    let mut marked = start_mark::mark_start(place, &socket, &spec.name, forget.replaced());
+    let mut marked = start_mark::mark_start(place, &socket, &spec.name, forget.replaced())?;
     // SPYC-TRAP(jar-token-stdin): the token goes on the jar's standard input,
     // never in its arguments or environment; as a file, never a pipe
     // (`crate::child_io`).
@@ -766,6 +766,7 @@ pub fn spawn(
             // Gone before `token` is given back.
             let _ = jar.kill();
             let _ = jar.wait();
+            marked.jar_ended(forget);
             return Err(e);
         }
     };
@@ -783,9 +784,9 @@ pub fn spawn(
         offsets: offsets::Offsets::new(base),
         gate: ReplayGate::open(),
     };
-    let jarred = connect(client, from, &socket, (rows, cols), place.repaint_hold)?;
-    marked.runs(jarred.program);
-    marked.keep();
+    let left = (process, process_of(child_pid));
+    let connects = || connect(client, from, &socket, (rows, cols), place.repaint_hold);
+    let jarred = marked.connects((place, &socket), left, forget, connects)?;
     Ok(jarred.or_process(process))
 }
 
@@ -943,6 +944,9 @@ fn connect(
     (rows, cols): (u16, u16),
     repaint_hold: Duration,
 ) -> anyhow::Result<Jarred> {
+    if spyc_jar::panic_at::fails_at(spyc_jar::panic_at::Point::TuiConnectErr) {
+        anyhow::bail!("a failure at tui.connect.err, as asked");
+    }
     // Read before the replay starts: a repaint's sizes go out as it arrives,
     // and a pane that lands late leaves the jar to read them together.
     let program = process_of(from.pid);

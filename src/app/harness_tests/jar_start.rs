@@ -268,11 +268,10 @@ fn keys_typed_into_a_starting_tab_are_dropped() {
 
 /// Test 6 of the timer brief: a jar that ends without answering fails its
 /// tab, says why, and ran nothing (one that runs on is waited for, never
-/// failed on time: #1473). Nothing names what that start may have started
-/// (option 1, #1792), so `^a R` refuses, even with a jar that answers, and
-/// starts nothing.
+/// failed on time: #1473). No owner asked that jar for its program, so
+/// `^a R`, with a jar that answers, starts the tab (#2532).
 #[test]
-fn a_tab_whose_jar_ends_unanswered_fails_having_run_nothing_and_a_restart_refuses() {
+fn a_tab_whose_jar_ends_unanswered_fails_having_run_nothing_and_a_restart_starts_it() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         // Silent until the test makes `answers`. A mark the first start wrote
@@ -315,11 +314,8 @@ fn a_tab_whose_jar_ends_unanswered_fails_having_run_nothing_and_a_restart_refuse
             app.drain_pane_output();
             ran.exists() || screen(&mut app).contains("restart: nothing was started")
         });
-        assert!(
-            !ran.exists(),
-            "a restart started a program nothing named: {}",
-            screen(&mut app)
-        );
+        assert!(ran.exists(), "nothing had run: {}", screen(&mut app));
+        end(&mut app);
     });
 }
 

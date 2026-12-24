@@ -316,7 +316,7 @@ fn a_stopped_spyc_that_dies_leaves_its_jar_to_the_next_spycs_offer() {
 /// starts, the jar running and not yet taken (the `jar-spawned` pause
 /// point), has marked the start already. Another spyc's look then leaves the
 /// jar to it; a mark written after the jar starts would leave it offered. The
-/// start's own save, which takes the mark, is held (`autosave`) until the look
+/// start's own save, which lists the jar, is held (`autosave`) until the look
 /// is done: the mark alone keeps the jar here.
 #[test]
 fn a_look_while_a_start_is_held_past_its_jars_spawn_leaves_the_jar() {
@@ -346,10 +346,10 @@ fn a_look_while_a_start_is_held_past_its_jars_spawn_leaves_the_jar() {
 /// #2387, SPYC-TRAP `jar-start-marked-first`: a start held past its jar's
 /// spawn (the `jar-spawned` pause point) while its spyc's first autosave,
 /// held at the `autosave` pause point until then, runs. The save lists the
-/// jar the start asked for and takes the start's mark, as a save that lists
-/// a jar does (#1793): the jar is that running spyc's by its session.
-/// Another spyc's look then leaves the jar to it, and offers it neither to
-/// restore nor to discard.
+/// jar the start asked for, and the start's mark stays while that jar runs:
+/// a save made mid-start names no program. Another spyc's look then leaves
+/// the jar to the spyc starting it, and offers it neither to restore nor to
+/// discard.
 #[test]
 fn a_look_after_a_held_starts_save_lists_its_jar_leaves_the_jar() {
     let dirs = dirs();
@@ -357,15 +357,11 @@ fn a_look_after_a_held_starts_save_lists_its_jar_leaves_the_jar() {
     let pauses = pause_dir(&dirs, &["jar-spawned", "autosave"]);
     let (starting, socket, held) = held_past_its_jars_spawn(&dirs, &pauses, &mut left);
     drop(held_at(&starting, &pauses, "autosave"));
-    starting.eventually(
-        "its save lists the held start's jar and takes its mark",
-        || {
-            saved_jar_sockets(&dirs.state)
-                .iter()
-                .any(|s| Path::new(s).file_name() == socket.file_name())
-                && !marked(&dirs)
-        },
-    );
+    starting.eventually("its save lists the held start's jar", || {
+        saved_jar_sockets(&dirs.state)
+            .iter()
+            .any(|s| Path::new(s).file_name() == socket.file_name())
+    });
     std::fs::write(dirs.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
     let other = Spyc::start_env(&dirs, &[], &[("SPYC_DEBUG", "1".as_ref())]);
     left.0.push(other.pid());
@@ -382,6 +378,10 @@ fn a_look_after_a_held_starts_save_lists_its_jar_leaves_the_jar() {
         "a spyc offered, as a jar no spyc owns, the jar a held start runs, which a save \
          of its spyc's session lists:\n{}",
         debug_lines(&dirs, "orphan")
+    );
+    assert!(
+        marked(&dirs),
+        "a save made while the start was held took its mark, though its jar runs"
     );
     other.crash();
     drop(held);
@@ -406,8 +406,8 @@ fn a_look_held_between_its_reads_while_a_start_saves_and_stops_leaves_the_jar() 
     let dirs = dirs();
     let mut left = Leftovers(Vec::new());
     let pauses = pause_dir(&dirs, &["jar-spawned", "autosave", "orphans-between-reads"]);
-    // Its first save is held too: made before the look, it would take the
-    // mark the look is to find.
+    // Its first save is held too: made before the look, it would list the
+    // jar the look is to find unlisted.
     let (starting, socket, held) = held_past_its_jars_spawn(&dirs, &pauses, &mut left);
     std::fs::write(dirs.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
     let env = [

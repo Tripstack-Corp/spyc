@@ -98,7 +98,10 @@ lost`), whichever spyc swept and however long after. What is kept is bounded
 by the saved sessions (`MAX_SESSIONS`, and those running spycs saved): once
 no saved session names a socket, because its session was saved again
 without it or is gone, the next sweep takes it, and a jar started at that
-socket replaces it. The ten seconds decide only when an unnamed socket goes,
+socket replaces it. A start's mark that names a program which runs yet keeps
+its jar's socket too, with the token and the mark
+(`start_mark::names_what_runs`): once its tab is closed and its spyc has gone,
+nothing else names that program. The first sweep after its end takes them. The ten seconds decide only when an unnamed socket goes,
 never what a take-back says (#1934).
 
 What the sweep can't be sure no saved session names, it keeps
@@ -183,7 +186,11 @@ Another spyc's look for jars no spyc owns (S2c) ran into that window and
 offered the starting spyc's new tab as an orphan, where `d` then `Y` would
 end it (#1781). So `jar::spawn` writes a mark beside the jar's token
 (`jar::start_mark`), the starting spyc's pid and start, before it starts the
-jar. A start that fails or panics removes it; one that succeeds keeps it until
+jar. A start whose mark can't be written doesn't go ahead, and says why: a save
+made as it starts may still name the program before it, which has ended, so
+after a crash `spyc -r` would start a second copy beside what it began
+(`a_start_that_cant_be_marked_begins_nothing`). A start that fails or panics
+before its jar is asked for its program removes it; one that succeeds keeps it until
 a save of that spyc's session lists the jar (#1793), and a spyc that takes a
 jar back marks it the same way: a take-back counts as a change its next
 autosave writes, though nothing the session lists changed, and a take that
@@ -209,13 +216,36 @@ the jar, the mark would leave a window open again:
 start in that window (the `jar-spawned` pause point, `src/pause.rs`) while
 another spyc looks.
 A mark a crashed spyc leaves goes with the jar's token (`tokens::forget`: a
-discard, an ending, the sweep of its stale socket), or when a spyc takes the
-jar back, whose mark takes its place. A start that fails or panics between
-starting its jar and making its pane tells that jar to end and forgets it,
-token and mark (`jar::start_mark::Unfinished`, #2050): this spyc's own mark
-names no other spyc, so the look would offer the jar it had just ended. A jar
-the start took back is not its own, and is left running with its token, for
-a spyc to offer or take back.
+discard, an ending, the sweep of its stale socket once the program the mark
+names has ended), or when a spyc takes the jar back, whose mark takes its place.
+A start that fails or panics once its jar has welcomed it, before its pane is
+made, tells that jar to end (`jar::start_mark::Unfinished`, #2050): over its own
+connection, or over another, made with the jar's token, where its own is what
+failed. That one is tried for as long as a jar may be silent (`jar::LeftJar`).
+One that fails before the welcome kills its jar itself. A program told to end
+may still run: the kill waits in a jar that stands still, and goes unread
+if that jar lets its silent owner go first. So the mark says that the start
+failed and the jar was told (`told`), on disk before the kill is queued, and
+stays with the jar's token. Both go with the first save made once the jar is
+known gone, reaped by the spyc that started it or its lock free, and once
+nothing of the program the mark names runs that the save doesn't name; at once
+where that holds as the start fails; or with another spyc's sweep of the jar's
+socket, once that program has ended. The token goes first, as the mark is what
+names the program. A closed tab's go the same way, and a capture's. Another
+spyc's jar is judged by its lock alone, so where that spyc died, a jar that
+ended cleanly, taking its lock file with it, leaves the mark and the token of a
+tab closed since.
+No look offers such a jar, though the spyc that wrote its mark has died, and
+`spyc --jars` lists it. `spyc -r` of a session with its tab takes the jar by
+its token, tells it again, and starts the tab once it has seen that end
+(`jar::end_held`, as a restart does); an end it doesn't see starts nothing,
+and the tab says that its program was told to end. A tab whose start would send
+its agent a prompt again, or whose start spyc can't rebuild, is never started by
+`spyc -r` (`Record::TakingBack`): its program is taken back where it still runs
+in such a jar, and told nothing more. A 3.0.0 spyc reads past
+`told` and takes the jar for any other, to offer or take back. A jar the start
+took back is not its own, and is left running with its token, for a spyc to
+offer or take back.
 
 <!-- SPYC-TRAP: restart-read-with-marks -->
 `^a R` (as `:hooks on!`'s restart) gives a tab a new id and a new jar, so until
@@ -230,10 +260,17 @@ saved sessions (`load_manifests_in`) goes through
 `state::sessions::started_since`, which names each tab restarted since its save
 as that restart left it. A tab saved while its first start was still going
 names no program, and is read with the one its mark names, so it can be started
-again once that has ended (#2539). The marks are read before the sessions,
-since a mark goes only once a save says as much as it does. A mark whose start
-began nothing (no process named, and no jar at its socket) is passed over: the
-program the save names decides. A mark is no saved-session field: a spyc that
+again once that has ended (#2539). A restored tab keeps its id, so the mark of
+the start a restore makes replaces none: it is followed once the program the
+save names has ended, as that start found first, and names a jar and a program
+that the save doesn't. The marks are read before the sessions,
+since a mark goes only once a save says as much as it does: never at a save
+made while its tab was still starting, which says nothing of what that start
+began. So a start that fails once its jar was asked for its program leaves its
+mark too, for the next save to take. A mark whose start
+began nothing (no process named, its jar never asked, and no jar at its socket)
+is passed over: the program the save names decides. One whose jar was asked, the
+mark's later writes having failed, names no program, and the tab stays refused. A mark is no saved-session field: a spyc that
 knows only the pid and start in it reads those. A restart with
 `[pane] jars = false` is marked the same way, by its tab's id. The sweep of gone jars spares
 the jars both the save and the marks name.
@@ -258,7 +295,13 @@ its program running leaves its socket, one that failed its record, and the tab
 stays refused. Nothing is synced: a power cut that could undo the write ends
 the program too.
 
-A start that lands is saved without the autosave's debounce, once no start is
+A quit saves the session, then ends what it saved. A start still under way then
+is waited for, and what it had begun by its end is saved after it
+(`App::save_what_a_quit_ended`): the program its jar ran, or that it ran
+nothing, so the tab starts again. A quit that reached such a tab once left it
+refused for good (#2594).
+
+A start that lands, or fails, is saved without the autosave's debounce, once no start is
 under way, so a burst of them makes one save, on the autosave's worker. That
 keeps the time a mark is needed short; the mark is what closes the gap.
 

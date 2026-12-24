@@ -8,6 +8,7 @@
 use super::saved::{restored, saved_now};
 use super::survivors::{end_it, gives_its_kill, refuses_beside, restart_shows, saved_and_crashed};
 use super::*;
+use crate::pane::earlier::Earlier;
 use crate::state::sessions::{SavedProgramState, SavedTab};
 
 /// A tab without a jar, its program ignoring the hangup, its spyc crashed:
@@ -201,17 +202,23 @@ fn a_key_at_an_exited_tab_promises_no_restart_beside_what_may_run() {
         let shown = restored(&mut app, dir.path(), &saved, 1);
         assert!(runs(first), "premise: the program runs on: {shown}");
         let said = said_at_a_key(&mut app);
+        let earlier = tabs(&mut app).active().earlier();
+        assert!(
+            matches!(earlier, Earlier::Ran { program: p, .. } if p.pid == first.cast_unsigned()),
+            "a program that runs on reads as {earlier:?}"
+        );
         assert!(
             said.contains("once its program has ended"),
             "above it: {shown}; the status line: {said:?}"
         );
         end_it(first);
-        // A tab whose start failed never had a program.
+        // A tab whose first start failed: that start looked first, and nothing of
+        // the tab's ran.
         app.open_pane_tab_in("cat", dir.path());
         let said = said_at_a_key(&mut app);
         assert_eq!(
             tabs(&mut app).active().earlier(),
-            crate::pane::earlier::Earlier::None,
+            Earlier::Ended,
             "premise: nothing ran in it"
         );
         assert!(

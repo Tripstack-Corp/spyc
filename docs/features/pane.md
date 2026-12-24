@@ -411,12 +411,20 @@ does then depends on the program the tab had before:
   ended.
 - **Nothing names it:** `^a R` never starts the tab, even if the program has
   ended, and the tab's screen says it can't be restarted. That is a tab
-  restored from a save that names no program, or one whose jar still ran as
-  `spyc -r` began and had gone before spyc could take it back.
+  restored from a save that names no program, or one whose jar, not the one its
+  session recorded, still ran as `spyc -r` began and had gone before spyc could
+  take it back. The way out is `^a x`, which closes the tab, then `^a c` with
+  the same command.
 
-A live tab can't be restarted either once `^a R` has ended its program and the
-new jar then can't start: it reads `[jar lost]` and says so. The way out of
-both is `^a x`, which closes the tab, then `^a c` with the same command.
+A live tab whose program `^a R` has ended, and whose new jar then can't start,
+says why too, and `^a R` starts it again. So does a tab whose jar ended before
+spyc asked it for its program, and one whose start spyc couldn't note in its
+state folder, as on a full disk: it isn't started until that can be written.
+
+You can quit while tabs are still coming back or starting: the quit ends
+their programs, and the next `spyc -r` starts each tab again. A tab or a task
+that is still starting can't be moved by `:pane-to-task` or `:task-to-pane`:
+spyc says so, and the move works once its program runs.
 
 A jar that started and then
 failed before spyc reached it leaves a tab that can't be restarted, which `^a x` closes. So does a tab whose jar
@@ -558,9 +566,11 @@ outlasts it can't be reached, and `^a R` starts nothing; the tab says `^a R` sta
 its jar can be reached. So does a second `^a R` made while the first waits on such a jar.
 
 A start names only the program it started: once its jar welcomes spyc, or spyc's own PTY has run
-it. A start that failed after that point, one left `[detached]` at the jar it asked for, and one
-spyc ended with before the jar welcomed it, leave a tab that names no program. `^a R` and
-`:hooks on!` refuse on such a tab, naming the jar it asked for; `^a x` closes it.
+it. A start that failed after that point told that program to end: `^a R` starts the tab again
+once it has ended, and while it still runs starts nothing and gives the `kill` that ends it. One
+left `[detached]` at the jar it asked for, and one spyc ended with before the jar welcomed it,
+leave a tab that names no program. `^a R` and `:hooks on!` refuse on such a tab, naming the jar
+it asked for; `^a x` closes it.
 
 A live tab whose jar answers nothing for a few seconds (stopped, or starved) reads
 `[not answering]` until the jar speaks again; nothing is ended, and once the jar answers the tab

@@ -54,6 +54,7 @@ mod taking;
 mod unseen;
 
 pub(super) use codex::note_codex_launch;
+use held::held_by_its_saves_jar;
 use taking::Taking;
 use unseen::{
     LastJar, failed_start, left_behind, refused_at, refused_beside, restored_beside_survivors,
@@ -170,8 +171,9 @@ struct JarredLaunch {
     /// The program the tab had before (`crate::pane::earlier`).
     earlier: Earlier,
     /// What this start leaves the tab to look for, should it fail before it
-    /// looks: the tab's, unless its jar was found running, which may run a
-    /// program another spyc started since, that nothing names (#2494).
+    /// looks: the tab's, unless a jar was found running that may run a program
+    /// another spyc started since, that nothing names (#2494): any but the
+    /// process a restored tab's save names (#2553).
     kept: Earlier,
     /// What the tab knows of what this start starts.
     forget: crate::pane::earlier::Forget,
@@ -404,14 +406,15 @@ impl App {
             return left;
         }
         let mut owned = JarredLaunch::from(&launch);
-        if held.is_some() {
+        if held.is_some() && !held_by_its_saves_jar(record, &self.own_socket(tab)) {
             owned.kept = Earlier::Unknown {
                 told: launch.earlier.told(),
                 saved: false,
                 jarred: true,
             };
-            // SPYC-TRAP(jar-never-twice): nor does a restore whose jar goes
-            // before its start looks go by the program its save names.
+            // SPYC-TRAP(jar-never-twice): nor does a restore whose jar, not
+            // the process its save names, goes before its start looks go by
+            // the program that save names.
             if record.restoring().is_some() {
                 owned.earlier = owned.kept;
             }
@@ -471,16 +474,15 @@ impl App {
                 Taking::Native(socket, process, own)
             }
             (true, held, record) => {
-                let replacing = held.filter(|_| matches!(record, Record::Replacing(..)));
+                let ends = self.ends_its_jar_first(record, held.as_deref());
+                let replacing = held.filter(|_| ends);
                 Taking::Start {
                     restoring: record.restoring().cloned().map(Box::new),
                     back_only: matches!(record, Record::TakingBack(_)),
                     after_quit: matches!(record, Record::Restoring(_)).then_some(launch.earlier),
                     own: replacing.as_deref().and_then(|s| self.own_link_to(s)),
                     replacing,
-                    replacing_process: record
-                        .process()
-                        .filter(|_| matches!(record, Record::Replacing(..))),
+                    replacing_process: record.process().filter(|_| ends),
                     lost: match record {
                         Record::Lost(socket, facts) => {
                             Some(Box::new((socket.to_path_buf(), facts)))
@@ -548,18 +550,27 @@ impl App {
         let Some(socket) = entry.pane.jar_socket().map(Path::to_path_buf) else {
             return;
         };
+        let had = entry.pane.earlier();
+        let forget = crate::pane::earlier::Forget::default();
+        // A save made meanwhile names what the tab ran (#2585).
+        forget.goes_by(had);
+        // A tab whose own jar couldn't be reached names what that ran, for
+        // `^a R` once it has gone (#2553). One whose jar ended its lease
+        // doesn't: another spyc may have had that jar since.
+        let unreached = entry.pane.host.jar_facts().unreached;
+        let kept = Some(had).filter(|had| unreached && matches!(had, Earlier::Ran { .. }));
         // P1: the old connection closes before the lease is asked for.
         entry.pane.host.sever_jar();
         let (rows, cols) = entry.pane.host.last_size;
         let launch = JarredLaunch {
-            forget: crate::pane::earlier::Forget::default(),
+            forget,
             // A retake starts nothing: with its jar gone, it ends.
             earlier: Earlier::Unknown {
                 told: false,
                 saved: false,
                 jarred: true,
             },
-            kept: Earlier::None,
+            kept: kept.unwrap_or(Earlier::None),
             command: entry.info.command.clone(),
             rows,
             cols,
@@ -631,6 +642,7 @@ impl App {
             launch
                 .forget
                 .asks(socket.clone().unwrap_or_else(|| self.own_socket(tab)));
+            launch.forget.goes_by(launch.earlier);
         }
         // The jar as the record names it, or as the replaced tab's own
         // connection reaches it, read as the restart takes that connection
@@ -660,12 +672,16 @@ impl App {
         // A restore of a save whose kill went keeps it, as the start says it.
         if let Taking::Start {
             restoring: Some(saved),
+            replacing,
             ..
         } = &taking
-            && Record::Restoring(saved).told()
+            && (replacing.is_some() || Record::Restoring(saved).told())
         {
             stand_in.host.set_told_to_end(true);
             watch.told_before();
+            if let Some(socket) = replacing {
+                watch.told_to_end(socket);
+            }
         }
         // The replaced tab's connection is the start's from here: its pane,
         // replaced next, signals nothing through it (#1792).
@@ -763,6 +779,7 @@ impl App {
         } = start;
         let wake = self.make_pane_wake();
         let exit_wake = wake.clone();
+        let tokenless = self.tokenless_at_its_own(pane.as_ref().ok(), socket.as_deref());
         let Some(entry) = self
             .runtime
             .project_mut()
@@ -783,11 +800,8 @@ impl App {
         let mut pane = match pane {
             // A tab left detached runs nothing here: what its start started,
             // nothing named.
-            Ok(mut pane) if pane.detached() && pane.host.jar_facts().program().is_none() => {
-                pane.host.forget = entry.pane.host.forget.clone();
-                pane.host
-                    .set_told_to_end(entry.pane.host.jar_facts().told_to_end);
-                pane
+            Ok(pane) if pane.detached() && pane.host.jar_facts().program().is_none() => {
+                held::left_detached(pane, &entry.pane, kept, tokenless)
             }
             Ok(pane) => pane,
             Err(e) => {
