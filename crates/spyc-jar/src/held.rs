@@ -683,6 +683,44 @@ mod tests {
         );
     }
 
+    /// #2582: on macOS a read that waits as spyc closes its side can miss the
+    /// end and wait for good, the program left running once spyc has gone. So
+    /// a connection that crossed is looked at before each read. Here its
+    /// reads never wait: one made with nothing there fails, and the
+    /// connection would be closed on it.
+    #[test]
+    fn a_connection_that_crossed_waits_in_no_read() {
+        let (mut client, jar) = UnixStream::pair().expect("socketpair");
+        // The same socket: a copy that stops waiting stops the jar's too.
+        let same = jar.try_clone().expect("a copy");
+        // One more is open, or this one's end would end the test's process.
+        let held = Held {
+            open: Mutex::new(2),
+            ..held_by(rustix::process::geteuid().as_raw())
+        };
+        let answering = std::thread::spawn(move || carried(&held, &jar));
+        let told = proto::read_msg(&mut client);
+        assert!(matches!(told, Ok(Some(Msg::Refused { .. }))), "{told:?}");
+        same.set_nonblocking(true).expect("a read never waits");
+        let ping = proto::encode(&Msg::Ping { n: 7 });
+        let (first, second) = ping.split_at(2);
+        client.write_all(first).expect("half a length");
+        let mut patience = crate::patience::Patience::new("half a length to be read");
+        while rustix::io::ioctl_fionread(&same).expect("what is unread") > 0 {
+            patience.tick(String::new);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        let _ = client.write_all(second);
+        let answer = proto::read_msg(&mut client);
+        drop(client);
+        answering.join().expect("the connection's thread");
+        assert!(
+            matches!(answer, Ok(Some(Msg::Pong { n: 7 }))),
+            "a connection still open was given up on: {answer:?}"
+        );
+    }
+
     /// Round 5 of slice J's refuter: a stopped acceptor stops before it
     /// takes another connection. One that took the listener's readiness
     /// first, at the jar's descriptor limit, could take no connection and
