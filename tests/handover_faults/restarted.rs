@@ -405,6 +405,12 @@ fn a_restart_crashed_early_runs_once(point: &str) {
 /// `spyc -r` has the tab running, one copy of it, after a crash in its
 /// restart.
 fn comes_back_running(world: &World) {
+    comes_back_as_the_start(world, 2);
+}
+
+/// `spyc -r` has the tab running, one copy of it, its program the `nth`
+/// started.
+fn comes_back_as_the_start(world: &World, nth: usize) {
     let r = restored(world);
     let refused = || squeezed(&r.text()).contains("can'tberestarted");
     let runs = || {
@@ -424,7 +430,7 @@ fn comes_back_running(world: &World) {
             world.starts().len(),
             running_programs(world).len()
         ),
-        (false, 2, 1),
+        (false, nth, 1),
         "(refused, started, running): {}",
         r.tail()
     );
@@ -517,6 +523,37 @@ fn a_crash_in_a_restart_whose_jar_gives_up_waiting_starts_the_tab_again() {
     eventually("the jar ends itself", || !alive(jar), String::new);
     let _turn = Turn::take();
     comes_back_running(&world);
+}
+
+/// A crash in a `^a R` leaves a mark that names its jar and no program. The
+/// `-r` spyc that takes that jar back, and so runs the program, names it there,
+/// and crashes before its save. The jar and the program gone since, the next
+/// `spyc -r` knows what to look for, and starts the tab.
+#[test]
+fn a_crash_of_the_spyc_that_took_a_restarts_jar_back_leaves_its_program_named() {
+    let _turn = Turn::take();
+    let world = world_pausing_at("jar-spawned");
+    let mut a = one_tab(&world);
+    saved_as(&world, "running", &a);
+    let (name, before) = (session_name(&world), saved_tabs(&world));
+    let go = fifo(&world, "jar-spawned");
+    restart(&a);
+    let held = hold(&go, "the spyc stands in its restart");
+    crash(&mut a);
+    drop(held);
+    let left = restart_mark(&world);
+    assert!(left["program"].is_null(), "premise: no program yet: {left}");
+    // The take-back stands once it has the jar, and no save is made meanwhile.
+    let (go, _no_save) = (fifo(&world, "tab.jar-started"), fifo(&world, "autosave"));
+    let mut r = restored_pausing(&world, &name, "tab.jar-started,autosave");
+    let held = hold(&go, "the -r spyc has taken the jar back");
+    started(&world, 2, &r);
+    assert_eq!(saved_tabs(&world), before, "premise: no save since");
+    crash(&mut r);
+    drop(held);
+    kill_now(marked_jar(&left));
+    kill_now(world.starts()[1].0);
+    comes_back_as_the_start(&world, 3);
 }
 
 /// `^a R`, the spyc ended at `start.asked` in it, the second start it makes:
