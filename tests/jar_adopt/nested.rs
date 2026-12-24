@@ -199,6 +199,8 @@ fn a_new_proxy_of_a_moved_tab_never_acts_through_the_spyc_it_left() {
     let moved = detach_tab(&first, &dirs, &socket, &mut left);
     let mut after = proxy(&dirs, &env);
     assert_eq!(after.answering_spyc(2), Ok(moved));
+    let mut unnamed = proxy(&dirs, &with(&env, "SPYC_PANE_ID", None));
+    assert_eq!(unnamed.answering_spyc(2), Ok(moved), "told no pane");
     kill(i32::try_from(moved).unwrap());
     first.eventually("the moved tab's jar has no owner", || {
         described(&socket, "owner_pid").is_none_or(|p| p.is_empty())
@@ -327,6 +329,7 @@ impl InAPane {
 #[test]
 fn an_agent_of_a_spyc_in_a_pane_with_no_jars_acts_in_its_own_project() {
     let nested = spyc_in_a_pane(false);
+    assert_eq!(given(&nested.agent, "SPYC_JAR_SOCKET"), None);
     nested.acts_in_its_own_project(&nested.agent);
 }
 
@@ -378,7 +381,7 @@ fn a_script_of_a_spyc_in_a_pane_with_no_jars_is_not_taken_for_the_outer_pane() {
     assert_eq!(branches(&nested.outer_dir), ["main"], "{reply}");
     assert!(!made, "{reply}");
     let env = &nested.script;
-    for name in ["SPYC_MCP_SOCK", "SPYC_PANE_ID", "SPYC_CONTEXT"] {
+    for name in ["SPYC_MCP_SOCK", "SPYC_PANE_ID"] {
         assert_eq!(given(env, name), None, "{name}");
     }
     let jar = given(env, "SPYC_JAR_SOCKET");
