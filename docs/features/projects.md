@@ -402,7 +402,8 @@ spyc auto-saves your workspace on quit and can restore it on startup.
 - A quit leaves no session in the list when the background tasks it ends are
   all that session ever had to bring back. One you named or restored, or with
   a second project, a closed one, a tab, a split, picks, a filter or anything
-  else of yours, stays in the list, and the last line says it is saved.
+  else of yours, stays in the list, and the last line says it is saved. A session
+  you detached with `^d` stays too, whatever it had.
 - **A session a later spyc saved** — back on an older spyc, a session
   holding a value this spyc doesn't know still lists and restores: an
   `:agent hud` mode it doesn't know leaves your config's, a scope claim's
