@@ -1062,6 +1062,9 @@ mod tests {
                 "the ^d didn't say it stopped waiting: {shown:?}"
             );
             assert!(!app.state.should_quit, "a stopped ^d ended spyc");
+            // #2176: one more, pressed for the wait that has just ended.
+            assert!(app.input_held_for_handover(Some(&ctrl_d)));
+            assert!(!app.input_held_for_handover(Some(&ctrl_d)));
         });
     }
 

@@ -337,6 +337,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     /// #2100: a project whose session's jar runs is let go, and this session
     /// saved without it. When that save fails, this session's file still
@@ -389,6 +390,71 @@ mod tests {
             let saved = crate::state::sessions::load_manifests();
             assert_eq!(saved.len(), 1, "{saved:?}");
             assert_eq!(saved[0].projects.len(), 1, "the project that went is saved");
+        });
+    }
+
+    /// Land a `:detach` whose jar's start was stopped, its wait `said` on the
+    /// status line to be slow or not.
+    fn landed_after(said: bool) -> App {
+        let mut app = App::test_app(std::env::temp_dir());
+        app.runtime.moved_waits.push(MovedWait {
+            name: "MOVED".into(),
+            stop: Arc::default(),
+            slow: Arc::new(AtomicBool::new(said)),
+            said,
+        });
+        app.runtime.handover_state.moving = true;
+        app.runtime.moved_starts.land(Progress::Done(MovedStart {
+            shown: "a tab".into(),
+            name: "MOVED".into(),
+            moving: Moving::Tab {
+                project: app.state.active,
+                pane_id: "MOVED_PANE".into(),
+                owner: String::new(),
+            },
+            panes: Vec::new(),
+            id: 0,
+            started: Err("stopped waiting for MOVED's jar".into()),
+        }));
+        app.apply_moved_starts();
+        app
+    }
+
+    fn ctrl_d() -> KeyEvent {
+        KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL)
+    }
+
+    /// #2176: the `^d` after a slow `:detach` has landed, a second press of
+    /// the one that stopped it or one that came just too late, detaches
+    /// nothing; the one after it does.
+    #[test]
+    fn a_ctrl_d_after_a_slow_detach_landed_detaches_nothing_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut app = landed_after(true);
+            assert!(
+                app.input_held_for_handover(Some(&ctrl_d())),
+                "a ^d pressed for the slow :detach detaches the whole spyc"
+            );
+            let shown = app.flash_text().unwrap_or_default().to_string();
+            assert!(shown.contains("^d again detaches spyc"), "{shown:?}");
+            assert!(!app.input_held_for_handover(Some(&ctrl_d())));
+        });
+    }
+
+    /// Any other key says the user has moved on: the next `^d` is spyc's. So is
+    /// one after a `:detach` that was never said to be slow, whose status line
+    /// asked for none.
+    #[test]
+    fn a_ctrl_d_after_another_key_or_a_quick_detach_is_spycs() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut app = landed_after(true);
+            let j = KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE);
+            assert!(!app.input_held_for_handover(Some(&j)), "a j was dropped");
+            assert!(!app.input_held_for_handover(Some(&ctrl_d())));
+            let mut app = landed_after(false);
+            assert!(!app.input_held_for_handover(Some(&ctrl_d())));
         });
     }
 }
