@@ -459,4 +459,33 @@ mod tests {
             assert!(!app.input_held_for_handover(Some(&ctrl_d())));
         });
     }
+
+    /// So does a click or a paste, which come here as no key: a `^d` after a
+    /// click into the pane is its program's.
+    #[test]
+    fn a_ctrl_d_after_a_click_or_a_paste_is_no_longer_for_the_detach() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut app = landed_after(true);
+            assert!(!app.input_held_for_handover(None), "a click was dropped");
+            assert!(
+                !app.input_held_for_handover(Some(&ctrl_d())),
+                "a ^d pressed after a click is dropped"
+            );
+        });
+    }
+
+    /// The release of the `^d` that stopped the wait is nothing new: the next
+    /// `^d` is still for the detach.
+    #[test]
+    fn a_ctrl_d_after_a_keys_release_is_still_for_the_detach() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut app = landed_after(true);
+            let mut release = ctrl_d();
+            release.kind = crossterm::event::KeyEventKind::Release;
+            assert!(!app.input_held_for_handover(Some(&release)));
+            assert!(app.input_held_for_handover(Some(&ctrl_d())));
+        });
+    }
 }
