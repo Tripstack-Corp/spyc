@@ -141,7 +141,8 @@ fn behind_in_its_own_jar(dir: &std::path::Path) -> App {
 
 /// A tab `sh` whose jar is starting, or, with `jar`, being taken back.
 fn starting_tab(app: &mut App, dir: &std::path::Path, jar: Option<&std::path::Path>) {
-    stand_in_tab(app, dir, crate::pane::jar::starting("", jar, SIZE));
+    let (stand_in, _) = crate::pane::jar::starting_watched("", jar, SIZE);
+    stand_in_tab(app, dir, stand_in);
 }
 
 const SIZE: (u16, u16) = (24, 80);
