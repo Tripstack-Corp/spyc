@@ -743,12 +743,24 @@ pub(super) struct JarMaster {
 }
 
 impl MasterPty for JarMaster {
+    /// A program that has ended has no terminal to size, and its jar goes: the
+    /// size is kept and nothing sent, or a quit would say the jar never took
+    /// it (#2206).
     fn resize(&self, size: PtySize) -> anyhow::Result<()> {
         *self
             .link
             .size
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = size;
+        let ended = self
+            .link
+            .exit
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some();
+        if ended {
+            return Ok(());
+        }
         self.link.out.send(&Msg::Resize {
             rows: size.rows,
             cols: size.cols,

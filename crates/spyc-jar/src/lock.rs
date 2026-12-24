@@ -92,7 +92,7 @@ enum Opened {
 /// Never from a jar's own process: closing the descriptor lets go of that
 /// process's lock on the file.
 fn open_lock(socket: &Path, user: u32) -> Opened {
-    use rustix::fs::{FileType, Mode, OFlags};
+    use rustix::fs::{Mode, OFlags};
     let file = match rustix::fs::open(
         path(socket),
         OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
@@ -102,14 +102,19 @@ fn open_lock(socket: &Path, user: u32) -> Opened {
         Err(Errno::NOENT) => return Opened::Missing,
         Err(_) => return Opened::Unreadable,
     };
-    let lock_file = rustix::fs::fstat(&file).is_ok_and(|st| {
-        FileType::from_raw_mode(st.st_mode) == FileType::RegularFile && st.st_uid == user
-    });
-    if lock_file {
+    if is_lock_file(&file, user) {
         Opened::Lock(file)
     } else {
         Opened::Unreadable
     }
+}
+
+/// Whether `file` can be a jar's lock file: a regular file of `user`'s.
+fn is_lock_file(file: impl AsFd, user: u32) -> bool {
+    use rustix::fs::FileType;
+    rustix::fs::fstat(file).is_ok_and(|st| {
+        FileType::from_raw_mode(st.st_mode) == FileType::RegularFile && st.st_uid == user
+    })
 }
 
 /// Who holds a jar's lock, as the kernel says.
@@ -188,21 +193,36 @@ static HELD: Mutex<Option<File>> = Mutex::new(None);
 /// that is ending does in a moment.
 const ENDING_GRACE: Duration = Duration::from_secs(1);
 
-/// Take the lock of the jar about to bind `socket`, or fail when another
-/// jar holds it. A client reading the lock holds it shared for a moment, and
-/// for as long as it is stopped in that moment: it is waited out, however
-/// long, since only an exclusive lock is a jar's (#1913). The spyc that
-/// started this jar says it is slow, and ends it when no longer wanted.
-pub(crate) fn take(socket: &Path) -> anyhow::Result<()> {
-    let at = path(socket);
+/// Open the lock file at `at` to take its lock, making it when nothing is
+/// there: never through a link, which fails the open even when it leads
+/// nowhere, and only a regular file of `user`'s, as [`open_lock`] reads one
+/// (#2140).
+fn open_to_take(at: &Path, user: u32) -> anyhow::Result<File> {
+    use nix::libc;
     let file = OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
         .mode(0o600)
-        .open(&at)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(at)
         .with_context(|| format!("open {}", at.display()))?;
+    if !is_lock_file(&file, user) {
+        bail!("{} is not a lock file of this user's", at.display());
+    }
+    Ok(file)
+}
+
+/// Take the lock of the jar about to bind `socket`, or fail when another
+/// jar holds it, or when what is at the lock's path is no lock file of this
+/// user's. A client reading the lock holds it shared for a moment, and
+/// for as long as it is stopped in that moment: it is waited out, however
+/// long, since only an exclusive lock is a jar's (#1913). The spyc that
+/// started this jar says it is slow, and ends it when no longer wanted.
+pub(crate) fn take(socket: &Path) -> anyhow::Result<()> {
+    let at = path(socket);
+    let file = open_to_take(&at, rustix::process::getuid().as_raw())?;
     // Since when a jar has been seen to hold it, at every look.
     let mut jar_since: Option<Instant> = None;
     loop {
@@ -589,6 +609,88 @@ mod tests {
             holder_for(&socket, me.wrapping_add(1)),
             Holder::Unreadable,
             "another user's held file at the lock's path was read as a lock"
+        );
+    }
+
+    /// #2140: a jar doesn't take its lock through a link at its path: it
+    /// refuses to start, and makes nothing where a dangling link leads.
+    #[test]
+    fn take_refuses_a_link_at_the_lock_path_and_makes_nothing_at_its_target() {
+        let tmp = Tmp::new("take-link");
+        let socket = tmp.socket("jar");
+        let target = tmp.0.join("elsewhere");
+        std::os::unix::fs::symlink(&target, path(&socket)).unwrap();
+        let took = take(&socket);
+        assert!(
+            target.symlink_metadata().is_err(),
+            "a file was made where the link at the lock's path leads"
+        );
+        let refused = took.expect_err("the lock was taken through a link");
+        let said = format!("{refused:#}");
+        assert!(
+            said.contains(&path(&socket).display().to_string()),
+            "the refusal names no path: {said}"
+        );
+    }
+
+    /// #2140: a FIFO at the lock's path is no lock file to take, and a jar
+    /// starting there refuses without waiting for the FIFO's other end. An
+    /// open that waits never answers, so only the hang guard can tell it from
+    /// a slow one.
+    #[test]
+    fn take_refuses_a_fifo_at_the_lock_path_without_waiting() {
+        let tmp = Tmp::new("take-fifo");
+        let socket = tmp.socket("jar");
+        mkfifo(&path(&socket));
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(take(&socket).map_err(|e| format!("{e:#}")));
+        });
+        let mut answer = None;
+        crate::patience::until(
+            "lock::take to answer for a FIFO at the lock's path",
+            Duration::from_millis(20),
+            || {
+                match rx.try_recv() {
+                    Ok(took) => answer = Some(took),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        panic!("lock::take panicked on a FIFO at the lock's path")
+                    }
+                }
+                answer.is_some()
+            },
+        );
+        let said = answer
+            .expect("an answer")
+            .expect_err("a FIFO was taken as a jar's lock file");
+        assert!(
+            said.contains("is not a lock file of this user's"),
+            "the refusal doesn't say what is at the path: {said}"
+        );
+    }
+
+    /// #2140: a jar takes no lock file of another user's. The file is this
+    /// test's, opened as if by the next user up; opened by its owner, it is
+    /// the lock file, as is one made where nothing was.
+    #[test]
+    fn a_lock_file_of_another_users_is_not_opened_to_take() {
+        let tmp = Tmp::new("take-theirs");
+        let at = path(&tmp.socket("jar"));
+        let me = rustix::process::getuid().as_raw();
+        for there in ["nothing", "the file made before"] {
+            assert!(
+                open_to_take(&at, me).is_ok(),
+                "premise: its owner's to take, {there} at the path"
+            );
+        }
+        let refused = open_to_take(&at, me.wrapping_add(1))
+            .expect_err("another user's file was opened as the jar's lock file");
+        assert!(
+            refused
+                .to_string()
+                .contains("is not a lock file of this user's"),
+            "the refusal doesn't say what is at the path: {refused:#}"
         );
     }
 

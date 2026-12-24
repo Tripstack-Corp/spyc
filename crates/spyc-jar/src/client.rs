@@ -486,7 +486,8 @@ struct Writing {
 
 #[derive(Debug, Default)]
 struct Unwritten {
-    /// Each queued frame's kind, oldest first.
+    /// The kind of each frame queued, or refused since the writer ended,
+    /// oldest first.
     kinds: std::collections::VecDeque<u8>,
     ended: bool,
     /// Whoever waits for the writer's end: each hears it as its channel
@@ -515,9 +516,11 @@ impl Drop for WriterEnded<'_> {
     }
 }
 
-/// The frames an outbox closed without writing, by kind, oldest first. At
-/// least these: on macOS a write just after the jar shut the connection can
-/// succeed, its bytes dropped (#2205).
+/// The frames an outbox closed without writing, by kind, oldest first: those
+/// it had queued, and those sent once its writer had ended. A frame over the
+/// limit is in neither: its sender was told. At least these: on macOS a write
+/// just after the jar shut the connection can succeed, its bytes dropped
+/// (#2205).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Unsent(pub Vec<u8>);
 
@@ -559,7 +562,8 @@ impl std::fmt::Debug for Queued {
 
 impl Outbox {
     /// Queue `msg`. An error only when it is over the frame limit or the
-    /// connection has ended.
+    /// connection has ended; a frame refused by an ended one is named in
+    /// [`Unsent`] with those queued before it (#2206).
     pub fn send(&self, msg: &Msg) -> io::Result<()> {
         let frame = proto::encode(msg);
         if frame.len() - 4 > proto::MAX_FRAME {
@@ -575,9 +579,6 @@ impl Outbox {
         let mut writing = self.writing.lock();
         writing.kinds.push_back(kind);
         let sent = self.queue.send(Queued::Frame(frame));
-        if sent.is_err() {
-            writing.kinds.pop_back();
-        }
         drop(writing);
         sent.map_err(|_| {
             self.queued.fetch_sub(len, Ordering::AcqRel);
@@ -588,7 +589,8 @@ impl Outbox {
     /// Queue `msgs` one after the other, no other sender's frame between
     /// them: a jar answers a connection's frames in order, so a frame sent
     /// between two pings has its answer between their pongs. Nothing is
-    /// queued when one is over the frame limit.
+    /// queued when one is over the frame limit. Each one an ended connection
+    /// refuses is named in [`Unsent`], as [`Self::send`]'s is.
     pub fn send_all(&self, msgs: &[Msg]) -> io::Result<()> {
         let mut frames = Vec::with_capacity(msgs.len());
         for msg in msgs {
@@ -608,10 +610,8 @@ impl Outbox {
             self.queued.fetch_add(len, Ordering::AcqRel);
             writing.kinds.push_back(frame[4]);
             if self.queue.send(Queued::Frame(frame)).is_err() {
-                writing.kinds.pop_back();
                 self.queued.fetch_sub(len, Ordering::AcqRel);
                 sent = Err(io::Error::from(io::ErrorKind::BrokenPipe));
-                break;
             }
         }
         drop(writing);
@@ -629,7 +629,7 @@ impl Outbox {
         self.queued.load(Ordering::Acquire)
     }
 
-    /// The kind of each frame queued and not yet written, oldest first.
+    /// The kind of each frame sent and not written, oldest first.
     #[cfg(any(test, feature = "test-support"))]
     pub fn queued_kinds(&self) -> Vec<u8> {
         self.writing.lock().kinds.iter().copied().collect()
@@ -1488,6 +1488,81 @@ mod tests {
             "{unsent}"
         );
         assert!(unsent.to_string().ends_with(", kind 4 \u{d7}1"), "{unsent}");
+    }
+
+    /// #2206: once its writer has ended, a send is refused, and the frame is
+    /// named among what the jar never took, after the ones queued before it.
+    #[test]
+    fn a_frame_sent_after_the_writer_ended_is_named_unsent() {
+        let out = outbox_whose_writer_ended();
+        let refused = out.send(&Msg::Ack { offset: 1 });
+        assert_eq!(
+            refused.map_err(|e| e.kind()),
+            Err(io::ErrorKind::BrokenPipe),
+            "a send after the writer ended"
+        );
+        assert_eq!(out.queued(), 0, "nothing waits for a writer that has ended");
+        assert_eq!(
+            out.close_and_wait(Duration::from_secs(60)),
+            Unsent(vec![
+                kind_of(&Msg::Input { bytes: Vec::new() }),
+                kind_of(&Msg::Ack { offset: 1 }),
+            ])
+        );
+    }
+
+    /// #2206: the same of frames sent as one: each of them is named, not
+    /// only the first refused.
+    #[test]
+    fn frames_sent_as_one_after_the_writer_ended_are_all_named_unsent() {
+        let out = outbox_whose_writer_ended();
+        let refused = out.send_all(&[
+            Msg::Ping { n: 1 },
+            Msg::Ack { offset: 1 },
+            Msg::Ping { n: 2 },
+        ]);
+        assert_eq!(
+            refused.map_err(|e| e.kind()),
+            Err(io::ErrorKind::BrokenPipe),
+            "a send after the writer ended"
+        );
+        assert_eq!(out.queued(), 0, "nothing waits for a writer that has ended");
+        let ping = kind_of(&Msg::Ping { n: 1 });
+        assert_eq!(
+            out.close_and_wait(Duration::from_secs(60)),
+            Unsent(vec![
+                kind_of(&Msg::Input { bytes: Vec::new() }),
+                ping,
+                kind_of(&Msg::Ack { offset: 1 }),
+                ping,
+            ])
+        );
+    }
+
+    fn kind_of(msg: &Msg) -> u8 {
+        proto::encode(msg)[4]
+    }
+
+    /// An outbox whose connection is over and whose writer has ended on it:
+    /// the one frame it was given, an `Input`, failed. The connection is shut
+    /// at this end, since a jar's end dropped here may live on for a moment in
+    /// a process another test is starting, and a write then succeeds.
+    fn outbox_whose_writer_ended() -> Outbox {
+        let (client, _jar) = pair();
+        let (_rx, out) = client
+            .split_queued(Duration::from_secs(3600), Duration::from_secs(3600))
+            .unwrap();
+        out.sock.shutdown(std::net::Shutdown::Both).unwrap();
+        out.send(&Msg::Input {
+            bytes: b"x".to_vec(),
+        })
+        .unwrap();
+        crate::patience::until(
+            "the writer to end on a connection that is over",
+            Duration::from_millis(10),
+            || out.writing.lock().ended,
+        );
+        out
     }
 
     /// An aborted connection ends at once, what was queued unwritten: the
