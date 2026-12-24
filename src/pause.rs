@@ -49,6 +49,8 @@
 //! passed and its kill not yet sent, and `app.gone`, the loop ended and the
 //! `App` dropped, the process still to exit, a panic's unwinding included
 //! (#2556);
+//! `terminal.restored`, the loop ended and the terminal put back as it was,
+//! before the tabs are ended or left (#2268);
 //! `reader.stops`, the loop ended and the input reader not yet told to stop
 //! (#2530); `input.looks`, the input reader about to look for a key, once the
 //! test has made the point's FIFO (#2574);

@@ -654,6 +654,7 @@ fn finish(app: &mut App, terminal: &mut Tui, result: Result<()>) -> Result<()> {
     // restore error is deferred so teardown still runs unconditionally (the
     // PR8b guarantee that pane children are always SIGTERM-graced on exit).
     let restore = restore_terminal(terminal);
+    crate::pause::at("terminal.restored");
     if App::lost_its_terminal(&result) {
         // The restore's error is the lost terminal's own.
         end_without_terminal(app, &result);
