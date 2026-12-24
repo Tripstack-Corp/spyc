@@ -158,6 +158,53 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::offer_text;
+    use crate::app::{App, Mode, Prompt, PromptKind};
+    use crate::fs::atomic::steps_of;
+    use crate::skill;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    /// Whether every host's skill is this build's.
+    fn up_to_date() -> bool {
+        let each = skill::status_all();
+        each.iter()
+            .all(|(_, s)| matches!(s, skill::Status::UpToDate { .. }))
+    }
+
+    /// #2552: the skill's files are synced, so spyc's first thread writes none
+    /// of them: neither `:skill update` nor a `y` to the startup offer.
+    #[test]
+    fn the_first_thread_writes_none_of_the_skills_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let written = |what| {
+            crate::patience::until(what, std::time::Duration::from_millis(5), up_to_date);
+        };
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            skill::with_hosts_under(&tmp.path().join("skills"), || {
+                let mut app = App::test_app(tmp.path().to_path_buf());
+                let steps = steps_of(|| {
+                    app.cmd_skill("update");
+                });
+                assert!(steps.is_empty(), ":skill update: {steps:?}");
+                written("the skill's files");
+
+                let edited = tmp.path().join("skills/claude/SKILL.md");
+                std::fs::write(edited, "an older copy").unwrap();
+                app.state.mode = Mode::Prompting(Prompt::simple(
+                    PromptKind::SkillUpdate {
+                        fingerprint: "f".into(),
+                        overwrites_edits: false,
+                    },
+                    "Update it?".to_string(),
+                ));
+                let y = KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE);
+                let steps = steps_of(|| {
+                    let _ = app.handle_key(y).unwrap();
+                });
+                assert!(steps.is_empty(), "y: {steps:?}");
+                written("the edited file, written again");
+            });
+        });
+    }
 
     /// Staleness is a content hash, and a `-CURRENT` build keeps one version
     /// string for the whole cycle, so an offer between two copies of that build

@@ -186,9 +186,30 @@ pub fn host_dir(host: Host) -> Option<PathBuf> {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static TEST_ROOT: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Run `body` with this thread's [`hosts`] under `root`, so a test writes no
+/// agent's own skill directory.
+#[cfg(test)]
+pub fn with_hosts_under<R>(root: &Path, body: impl FnOnce() -> R) -> R {
+    TEST_ROOT.with(|r| *r.borrow_mut() = Some(root.to_path_buf()));
+    let _g = std::mem::DropGuard::new((), |()| TEST_ROOT.with(|r| *r.borrow_mut() = None));
+    body()
+}
+
 /// Every install target, in report order.
 #[must_use]
 pub fn hosts() -> Vec<(Host, PathBuf)> {
+    #[cfg(test)]
+    if let Some(root) = TEST_ROOT.with(|r| r.borrow().clone()) {
+        return vec![
+            (Host::Claude, root.join("claude")),
+            (Host::Agy, root.join("agy")),
+        ];
+    }
     [Host::Claude, Host::Codex, Host::Agy]
         .into_iter()
         .filter_map(|h| host_dir(h).map(|d| (h, d)))
