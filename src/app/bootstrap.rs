@@ -34,6 +34,8 @@ impl App {
         self.view.cli_color = cli_color;
         if let Some(jar) = &jar {
             self.state.session_name = Some(jar.name().to_string());
+            // Another spyc's session, or a name the user started the jar by.
+            self.state.keeps_session = true;
         }
         self.runtime.own_jar = jar;
         // The agent of the terminal that attached, which `spyc attach` named.
@@ -191,6 +193,7 @@ impl App {
             mode: Mode::Normal,
             session_name: Some(name_hold.name().to_string()),
             session_id,
+            keeps_session: false,
             frecency: crate::state::Frecency::load(),
             learned: crate::state::Learned::load(),
             pending_delete_preview: None,

@@ -12,7 +12,8 @@
 //! What a quit ended then leaves the saved session, which was written before
 //! the teardown and lists it as running: a crash part-way through the
 //! teardown still finds it there, and so does a restore of one whose
-//! program may run on. A session left with nothing to restore is removed.
+//! program may run on. A session of this spyc's own that never had more to
+//! restore than what the quit ended is removed.
 
 use std::path::{Path, PathBuf};
 
@@ -157,9 +158,10 @@ impl App {
             .unwrap_or_else(|| super::A_CLOSED_CAPTURE.to_string())
     }
 
-    /// Take the tasks whose jars are `gone` out of this session's file, and
-    /// the file away once nothing is left in it to restore: the quit's last
-    /// line then offers no `spyc -r` (#2501).
+    /// Take the tasks whose jars are `gone` out of this session's file, or
+    /// the file away where they are all it ever had to restore
+    /// (`AppState::keeps_session`): the quit's last line then offers no
+    /// `spyc -r` (#2501).
     fn forget_ended_tasks(&mut self, gone: &[PathBuf]) {
         let Some(id) = self.state.session_id else {
             return;
@@ -167,7 +169,7 @@ impl App {
         if gone.is_empty() || self.session_out_of_hand() {
             return;
         }
-        match crate::state::sessions::forget_tasks(id, gone) {
+        match crate::state::sessions::forget_tasks(id, gone, self.state.keeps_session) {
             Ok(false) => {}
             Ok(true) => {
                 const NONE: &str = "no session saved — what it had to restore has ended";

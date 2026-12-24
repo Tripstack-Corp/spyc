@@ -277,7 +277,7 @@ impl App {
         for project in self.open_project_ids() {
             projects.push(self.in_project(project, |app| app.saved_project(&mut claims)));
         }
-        Manifest {
+        let manifest = Manifest {
             version: crate::state::sessions::MANIFEST_VERSION,
             id,
             epoch_secs: crate::sysinfo::epoch_secs(),
@@ -292,7 +292,9 @@ impl App {
             scope_claims: self.state.scope_registry.clone(),
             closed_projects: self.state.closed_projects.clone(),
             tasks: self.saved_tasks(),
-        }
+        };
+        self.state.keeps_session |= manifest.holds_more_than_tasks();
+        manifest
     }
 
     /// Project `id` as closing it keeps it, saved as [`Self::build_manifest`]

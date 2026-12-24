@@ -794,6 +794,7 @@ impl App {
         self.state.flash_info(format!("session name: {name}"));
         self.join_event_log();
         self.state.session_name = Some(name);
+        self.state.keeps_session = true;
     }
 
     /// spyc in its own jar, at the loop's start: hear the jar, and restore the

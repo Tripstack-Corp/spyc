@@ -616,6 +616,8 @@ impl App {
         }
         self.take_claims(&manifest.scope_claims);
         self.restore_tasks(&manifest.tasks);
+        // What it takes was another session's, its file gone after this.
+        self.state.keeps_session = true;
         // SPYC-TRAP(move-saved-before-release): this session holds the tabs,
         // or keeps them unopened, on disk before the file that held them goes.
         let mut own = self.build_manifest();

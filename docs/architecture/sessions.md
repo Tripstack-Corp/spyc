@@ -316,7 +316,8 @@ starting a jar saves it and stops.
   `tasks`), and counts it as something to restore. A quit saves before it
   ends them, so that a crash part-way finds them listed, then takes each one
   it ended out of the file (`sessions::forget_tasks`); one whose program may
-  run on stays. A restore of a session
+  run on stays. The file itself goes only where this spyc made it and those
+  tasks are all it ever had to restore (`AppState::keeps_session`, #2501). A restore of a session
   no other spyc runs reopens each as a background task, its jar taken back
   on a worker as a retake (`Spec::retaking`), so a jar that's gone ends the
   task saying so and nothing starts afresh; the output replays from the

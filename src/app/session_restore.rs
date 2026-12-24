@@ -702,6 +702,7 @@ impl App {
 
     /// The restored project's own settings apart from its tabs and split.
     fn restore_project_settings(&mut self, project: &SavedProject, copy_of: Option<&CopyOf>) {
+        self.state.keeps_session = true;
         let restored = self.state.active_project_mut();
         restored.deferred_tabs.clear();
         restored.home = project.home.clone().filter(|p| p.is_dir());

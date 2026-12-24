@@ -1334,7 +1334,7 @@ fn a_task_a_quit_ended_leaves_the_saved_session() {
         let mut saved = Manifest::one_project(7, 100, "CUMIN_TEST", dir, Vec::new());
         saved.tasks = vec![task("/j/ended.sock"), task("/j/runs-on.sock")];
         save_session(&saved).unwrap();
-        forget_tasks(7, &gone("/j/ended.sock")).unwrap();
+        forget_tasks(7, &gone("/j/ended.sock"), false).unwrap();
         saved.tasks.remove(0);
         let left = load_manifests();
         assert_eq!(left.len(), 1);
@@ -1345,13 +1345,13 @@ fn a_task_a_quit_ended_leaves_the_saved_session() {
         );
         let path = sessions_dir().unwrap().join("7.json");
         let written = std::fs::metadata(&path).unwrap().modified().unwrap();
-        forget_tasks(7, &gone("/j/another.sock")).unwrap();
+        forget_tasks(7, &gone("/j/another.sock"), false).unwrap();
         assert_eq!(
             std::fs::metadata(&path).unwrap().modified().unwrap(),
             written,
             "written again with nothing to take out"
         );
-        forget_tasks(8, &gone("/j/ended.sock")).unwrap();
+        forget_tasks(8, &gone("/j/ended.sock"), false).unwrap();
         assert!(!session_exists(8), "a session was written for no file");
     });
 }
