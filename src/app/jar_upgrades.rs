@@ -14,7 +14,7 @@
 //! (no safe point in time) is asked again after a growing pause, a bounded
 //! number of times, then left for the next start, the user told what each try
 //! was answered. A rejected or failed upgrade stops upgrades for the session:
-//! the rest run on their build, as before.
+//! each jar runs on the build it has.
 //!
 //! A clock bounds the wait for an answer and concludes nothing (#1962). What a
 //! jar that gave none runs by then, as the kernel says ([`image`]), decides
@@ -316,10 +316,11 @@ impl App {
                     return false;
                 }
                 ups.settled.insert(id);
+                // The reason first: a status line may show no more (#2564).
                 self.state.flash_info(format!(
-                    "{shown}: its jar stays on its build, busy {} times when asked to upgrade: {}; the next spyc asks it again",
-                    tries.len(),
-                    counted(&tries)
+                    "{shown}'s jar not upgraded: {}; busy {} times when asked, it stays on its build; the next spyc asks it again",
+                    counted(&tries),
+                    tries.len()
                 ));
                 true
             }
@@ -369,7 +370,7 @@ impl App {
     fn stop_jar_upgrades(&mut self, shown: &str, why: &str) {
         self.runtime.jar_upgrades.stopped = Some(why.to_string());
         self.state.flash_error(format!(
-            "jar upgrade stopped: {shown}'s jar: {why}; the other jars run on their build"
+            "jar upgrade stopped: {shown}'s jar: {why}; no other jar is asked, and each runs on the build it has"
         ));
     }
 }
