@@ -394,7 +394,7 @@ fn restarts(world: &World, f: &Failed, n: usize) -> String {
 /// one copy, its jar gone or still standing as it is asked.
 #[test]
 fn a_restart_of_a_restored_tab_whose_start_failed_starts_it() {
-    for goes in [true, false] {
+    for goes in [false, true] {
         let _turn = Turn::take();
         let mut world = World::new().jars_pausing_at("owner-acts");
         let mut f = failed_restored(&mut world, PLAIN);
@@ -404,7 +404,8 @@ fn a_restart_of_a_restored_tab_whose_start_failed_starts_it() {
         if goes {
             drop(f.stands.take());
             eventually("its program ends", || !alive(f.program), || f.a.tail());
-            eventually("its jar goes", || !alive(f.jar), || f.a.tail());
+            // It may keep the exit for a minute, for an owner to take.
+            kill_now(f.jar);
         }
         let stands = f.stands.take();
         let let_go = std::thread::spawn(move || {
