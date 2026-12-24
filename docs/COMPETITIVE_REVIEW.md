@@ -77,6 +77,9 @@ section number; this page keeps the landscape, the synthesis and the plan.
 > page under `docs/competitive/`, with its sources. No text changed but the
 > section references, which became links; each page gained a link back here and
 > a Sources heading, and the rules between sections went.
+>
+> **Eleventh pass (2026-12-23)** added a dated update to [§1f](competitive/session-layer.md): Rex is public and free,
+> and its preview file viewer is compared with spyc's pager. Rex was not run.
 
 ---
 
@@ -133,7 +136,7 @@ lane** is where spyc lives — and it already has occupants.
 | **claude-code-ide.el** | editor plugin | 1.6k★ · 109 forks · Emacs. The closest **architectural** twin outside the TUI-manager space: Claude Code runs in a hosted terminal pane (vterm/eat/ghostty) behind a **bidirectional MCP bridge** that pushes live editor context (file, selection, diagnostics, project) to Claude automatically. Different host (a 40-year-old editor, not a file commander) and different center of gravity — the buffer/editor is the noun, dired is a visited mode, not the driving UI. See [§1c](competitive/claude-code-ide-el.md). |
 | **Yazi** | TUI · cross-plat · **file manager** | ~41.3k★ (2026-08-12) · Rust · the gold-standard TUI file commander (image preview, plugins + package manager, async scheduler). A *different lane* — no agent concept, no MCP; it sets the bar for the file-manager half of spyc's identity, not the agent half. See [§1d](competitive/yazi.md). |
 | **lf** | TUI · cross-plat · **file manager** | 9.5k★ · Go · MIT · ranger-inspired minimalist, now **community-maintained** (founder's last commit 2024-03-31). Ships the lane's only external **read+write** control surface (`lf -remote send`/`query`) — yet zero agent framing, and its README *Non-Features* (no tabs, no builtin pager/editor, no builtin file ops) are the precise inverse of spyc's integration bet. See [§1e](competitive/lf.md). |
-| **Superlogical** | session layer | Launched 2026-07-29 · Hashimoto, Pearkes, Monk, Simpson · Notable Capital + Amplify Partners. Server-side terminal multiplexer on MIT libghostty — "the multiplexer for all work." Its terminal, **Rex**, has been in **public beta since 2026-10-05**: closed source, a native client plus servers. It authored **OSC 7501**, the status escape Claude Code and Codex now emit. A *layer beneath* spyc, not a manager. See [§1f](competitive/session-layer.md). |
+| **Superlogical** | session layer | Launched 2026-07-29 · Hashimoto, Pearkes, Monk, Simpson · Notable Capital + Amplify Partners. Server-side terminal multiplexer on MIT libghostty — "the multiplexer for all work." Its terminal, **Rex**, has been **public since 2026-12-03** (beta from 2026-10-05): free, closed source, native clients plus servers, with a file browser and viewer in preview. It authored **OSC 7501**, the status escape Claude Code and Codex now emit. Mostly a *layer beneath* spyc, now growing a file browser of its own. See [§1f](competitive/session-layer.md). |
 | **zmx** | session layer | Zig · the unbundled form of tmux persistence: daemon per session over a unix socket, passthrough to the PTY, libghostty-vt as a shadow state machine for rehydrating a client on reattach. Deliberately **no windows, tabs or splits**. See [§1f](competitive/session-layer.md). |
 | **long tail** | mixed | Chorus · Vibetunnel · VibeKanban · Mux · Happy · AutoClaude · Codirigent · Centurion · AgentWire · Baton … |
 | **spyc** | TUI · cross-plat | Rust/ratatui · in-process gix worktrees · MCP bridge · vi-keyboard **file+process+agent manager** (not just a multiplexer). |

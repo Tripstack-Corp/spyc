@@ -144,6 +144,58 @@ now expected: a herdr user says herdr has one, iTerm2 has its Cockpit ([§1j](it
 Rex users build their own. spyc has the order and the data (`Space !`) but not
 the board; [§3](../COMPETITIVE_REVIEW.md#3-unmet-needs--roadmap-ranked), need 2, lists what to take, filed as #2424 to #2429.
 
+## Update (2026-12-23): Rex is public, and has a file viewer
+
+**Rex opened to everyone on 2026-12-03**
+([update](https://www.superlogical.com/updates/rex-available-to-everyone)), after two months of beta: no
+waitlist, no account, and "free and always will be". Rex for macOS and iOS and
+the Linux, FreeBSD and Windows servers are out; Rex for Windows is in alpha and a
+native Linux client is planned. It is still closed source: the `superlogical` GitHub
+organization has no public repositories. That answers what the 2026-11-03 update
+said to watch.
+
+**Its preview channel now has a file browser and a file viewer**, the first parts
+of Rex that handle files, which is spyc's own ground. The browser came in Rex Server
+1.1.0-preview.1 (2026-12-18) and the viewer in 1.1.0-preview.2 (2026-12-21). They
+are "blocks": they draw on a character grid with no pty or shell behind them, and
+are built on an SDK that isn't documented yet; Superlogical says it will be public. The Rex column
+comes from its changelog and from Mitchell Hashimoto's demo of 2026-12-21; Rex
+was not run for this review. Superlogical calls the features experimental, and
+its docs don't cover them yet.
+
+| | Rex (preview) | spyc |
+|---|---|---|
+| Text | yes | yes, with syntax highlighting and search |
+| Hex | yes, of any file | a binary file's first 64 KiB |
+| JSON | laid out and coloured | the same, and `m` shows it as written |
+| CSV and TSV | a table; the demo pages through 150,000 rows | plain text (#288, #291) |
+| Pictures | yes, and turns a phone photo upright from its EXIF data | yes, but doesn't read the EXIF orientation (#2484) |
+| zip, tar, tar.gz | lists what is inside | walks in as a directory, opens members, writes changes back |
+| Markdown, Mermaid diagrams | not mentioned | rendered |
+| Git diff, show and blame | not mentioned | yes |
+| Viewer per file type | `open.handlers`, by type | no (#2485) |
+| Dragging files | in and out, and between machines | no (#83, #913) |
+| What an agent can ask | the selected file; every browser and viewer key is also a method | the cursor, picks, filter and worktree over MCP, with tools to move the cursor, pick, filter and read a file |
+
+**Escape codes in a file.** The demo opens a file of escape codes and shows them
+made harmless. spyc was tested for the same on 2026-12-22, on a development build
+from before 3.0.0: files, a file name and command output full of hostile codes
+(clipboard writes, title changes, links, screen clears, queries), with every byte
+spyc sent to the terminal scanned. No escape code got through the pager, a `!`
+capture or `cat` in a shell tab. The test also found two faults: the pager drops hidden
+characters without marking them, and lets a text-direction character in a file's
+name through to its title (#2487); and a text file with one byte that isn't UTF-8
+won't open (#2486).
+
+**What it means for spyc.** Rex is no longer only a layer beneath: it is growing
+a file manager, and its agents can ask it which file is selected, which is the
+kind of context spyc's MCP server gives. spyc is well ahead on what a developer
+reads (Markdown, diffs, blame, archives) and behind on tables, photo rotation,
+choosing a viewer and dragging files. CSV tables are the largest gap. #288, #291
+and #2484 to #2487 are in the 3.1 milestone; #83 and #913 have no milestone.
+Next to watch: the browser and viewer reaching Rex's stable channel, a documented
+SDK, and the graphical blocks and web browser the demo promises.
+
 ## Sources
 
 - **The session layer (§1f update, 2026-11-03):**
@@ -159,3 +211,10 @@ the board; [§3](../COMPETITIVE_REVIEW.md#3-unmet-needs--roadmap-ranked), need 2
   commits · HN via the Firebase item API:
   [50270714](https://news.ycombinator.com/item?id=50270714) (benjuntilla),
   [50310453](https://news.ycombinator.com/item?id=50310453) (threecheese).
+- **Rex's file viewer (§1f update, 2026-12-23):** Superlogical's
+  [Rex is now available to everyone](https://www.superlogical.com/updates/rex-available-to-everyone)
+  (2026-12-03) · the [Rex changelog](https://www.superlogical.com/rex/changelog)
+  (Rex Server 1.1.0-preview.1 to preview.4, Rex for Mac 1.0.2-preview.1) ·
+  "Rex: The First Non-Terminal Blocks"
+  ([video](https://www.youtube.com/watch?v=0alUVbKHQbw), 2026-12-21), read from
+  its transcript · `gh api orgs/superlogical` (no public repositories).
