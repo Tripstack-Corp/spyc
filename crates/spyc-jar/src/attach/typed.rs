@@ -217,6 +217,7 @@ impl Drop for EndsWith<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::client::tests::{next, pair};
 
     /// A refusal heard before a pair's first pong is no input's; one between
     /// its pongs is the frame's answer.
@@ -233,6 +234,45 @@ mod tests {
         typed.refused(reason::INVALID);
         typed.pong(PINGS + 3);
         assert_eq!(typed.lock().answer, Some(Answer::Full));
+    }
+
+    /// A frame refused while the jar's inbox is full goes again, the same,
+    /// until the jar takes it, and what is typed meanwhile goes behind it.
+    #[test]
+    fn a_refused_frame_goes_again_before_what_was_typed_after_it() {
+        const NEVER: Duration = Duration::from_secs(3600);
+        let (client, mut jar) = pair();
+        let (_rx, tx) = client.split_queued(NEVER, NEVER).unwrap();
+        let typed = Typed::default();
+        typed.lock().sent = NEVER_REFUSED;
+        let first = vec![b'a'; CHUNK];
+        typed.push(&tx, &first);
+        std::thread::scope(|threads| {
+            // Ended as this scope is left, a failed assertion included.
+            let _ended = EndsWith(&typed);
+            threads.spawn(|| typed.send_on(&tx));
+            let mut answer = |refusal: Option<u16>| {
+                let Some(Msg::Ping { n }) = next(&mut jar) else {
+                    panic!("no ping before the frame");
+                };
+                let Some(Msg::Input { bytes }) = next(&mut jar) else {
+                    panic!("no frame after its ping");
+                };
+                assert_eq!(next(&mut jar), Some(Msg::Ping { n: n + 1 }));
+                typed.pong(n);
+                if let Some(reason) = refusal {
+                    typed.refused(reason);
+                }
+                typed.pong(n + 1);
+                bytes
+            };
+            assert!(answer(Some(reason::INVALID)) == first);
+            typed.push(&tx, b"after");
+            assert!(answer(Some(reason::INVALID)) == first, "sent again");
+            assert!(answer(None) == first, "sent until it is taken");
+            assert_eq!(answer(None), b"after");
+        });
+        assert_eq!(typed.finish(NEVER), 0);
     }
 
     /// Leaving waits for no program that isn't reading, nor for a jar that

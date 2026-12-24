@@ -899,11 +899,11 @@ pub fn read_token_file(path: &Path) -> anyhow::Result<Vec<u8>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     /// A client on one end of a socket pair, and the jar's end.
-    fn pair() -> (Client, UnixStream) {
+    pub fn pair() -> (Client, UnixStream) {
         let (ours, jar) = UnixStream::pair().unwrap();
         let client = Client {
             read: std::io::BufReader::new(ours.try_clone().unwrap()),
@@ -918,7 +918,7 @@ mod tests {
     const NEXT: &str = "the client's next frame, or its connection's end";
 
     /// The client's next frame, or `None` once its connection has ended.
-    fn next(jar: &mut UnixStream) -> Option<Msg> {
+    pub fn next(jar: &mut UnixStream) -> Option<Msg> {
         next_within(jar, crate::patience::HANG_GUARD)
     }
 
