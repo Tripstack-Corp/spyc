@@ -36,9 +36,9 @@ use super::extracted::{Extracted, Tree, files_under, list_files, unlist};
 use super::kept::{self, NOTED, beside, file_state, note_of};
 use super::{on_disk_stats, sibling_of};
 use crate::archive::Change;
+use crate::archive::given::{Given, GivenOut};
 use crate::archive::index::{ArchiveIndex, IndexEntry, inner_of_staged};
 use crate::archive::journal::{Journal, StagedStat, StagedStats};
-use crate::archive::mount::{Given, GivenOut};
 use crate::archive::read::print::Origin;
 use crate::archive::write::{Sums, sum_at};
 use crate::state::private;
@@ -83,6 +83,10 @@ pub struct HeldCopy {
     /// Whether a later save of the same file is held too.
     #[serde(skip)]
     pub earlier: bool,
+    /// Whether it is of a member that has gone, whose name `inner` was: one that
+    /// has it now is another.
+    #[serde(skip)]
+    pub gone: bool,
 }
 
 /// The copies held aside, and the folder they are in.
@@ -455,7 +459,7 @@ fn changed_copies(late: &LateEdits, staging: &Path) -> Vec<HeldCopy> {
         hold.then(|| {
             let inner = late.journal.effective(&e.inner);
             // One nobody changed is what the archive has.
-            let sum = late.sums.get(&inner).cloned();
+            let sum = late.sums.get(&inner).filter(|_| !deleted).cloned();
             let sum = sum.or_else(|| (!edited).then(|| sum_at(&staging.join(&rel))).flatten());
             HeldCopy {
                 inner,
@@ -463,6 +467,7 @@ fn changed_copies(late: &LateEdits, staging: &Path) -> Vec<HeldCopy> {
                 added: deleted,
                 sum,
                 earlier: false,
+                gone: deleted,
             }
         })
     });
@@ -475,16 +480,18 @@ fn changed_copies(late: &LateEdits, staging: &Path) -> Vec<HeldCopy> {
             added: sum.is_none(),
             sum,
             earlier: false,
+            gone: false,
         }
     });
     let old = late.given.iter();
     let old = old.filter(|&(rel, given)| saved_at_old_path(late, staging, rel, given));
     let old = old.map(|(rel, given)| HeldCopy {
-        inner: given.inner.clone(),
+        inner: given.owner.name().to_string(),
         rel: rel.clone(),
-        added: !has_member(late, &given.inner),
+        added: given.owner.is_gone(),
         sum: None,
         earlier: false,
+        gone: given.owner.is_gone(),
     });
     changed.chain(brought).chain(old).collect()
 }
@@ -503,12 +510,6 @@ fn saved_at_old_path(late: &LateEdits, staging: &Path, rel: &Path, given: &Given
     })
 }
 
-/// Whether the written archive has a member `inner`.
-fn has_member(late: &LateEdits, inner: &str) -> bool {
-    let was = late.journal.original_of(inner);
-    late.index.get(&was).is_some() && !late.journal.is_deleted(&was)
-}
-
 fn return_carried(
     held: &mut Held,
     index: &ArchiveIndex,
@@ -517,7 +518,11 @@ fn return_carried(
 ) {
     let mut read = Origin::of(index);
     let root = &held.root;
-    held.copies.retain(|HeldCopy { inner, rel, .. }| {
+    held.copies.retain(|copy| {
+        let HeldCopy { inner, rel, .. } = copy;
+        if copy.gone {
+            return true;
+        }
         let from = root.join(rel);
         let (Some(entry), Ok(seen)) = (index.get(inner), private::look(&from)) else {
             return true;
@@ -549,36 +554,40 @@ fn as_changes(
 ) -> Vec<HeldCopy> {
     let mut old = late.map_or_else(HashMap::new, |late| old_members(late, &saved));
     let change = |rel: PathBuf| {
-        let by_place = || inner_of_staged(&rel).display().to_string();
+        let by_place = || (inner_of_staged(&rel).display().to_string(), false);
         let known = old.remove(&rel);
         let other = known.is_none();
-        let inner = known.unwrap_or_else(by_place);
-        let entry = index.map(|index| index.get(&inner));
+        let (inner, gone) = known.unwrap_or_else(by_place);
+        let entry = index.map(|index| index.get(&inner).filter(|_| !gone));
         if other && entry.is_some_and(|e| e.is_none_or(|e| e.staging_rel() != rel)) {
             return None;
         }
         Some(HeldCopy {
-            added: entry.is_some_and(|e| e.is_none()),
-            sum: late.and_then(|late| late.sums.get(&inner).cloned()),
+            added: gone || entry.is_some_and(|e| e.is_none()),
+            sum: late.and_then(|late| late.sums.get(&inner).filter(|_| !gone).cloned()),
             inner,
             rel,
             earlier: false,
+            gone,
         })
     };
     saved.into_iter().filter_map(change).collect()
 }
 
 /// The member each of `saved` was a copy of in the old tree, by the name it has
-/// now.
-fn old_members(late: &LateEdits, saved: &[PathBuf]) -> HashMap<PathBuf, String> {
+/// now, or had last, and whether it has gone.
+fn old_members(late: &LateEdits, saved: &[PathBuf]) -> HashMap<PathBuf, (String, bool)> {
     if saved.is_empty() {
         return HashMap::new();
     }
     let there: HashSet<&PathBuf> = saved.iter().collect();
     // Those before any the last mount had: its own members' paths win.
     let before = late.given.iter().filter(|(rel, _)| there.contains(rel));
-    let mut old: HashMap<PathBuf, String> = before
-        .map(|(rel, given)| (rel.clone(), given.inner.clone()))
+    let mut old: HashMap<PathBuf, (String, bool)> = before
+        .map(|(rel, Given { owner, .. })| {
+            let known = (owner.name().to_string(), owner.is_gone());
+            (rel.clone(), known)
+        })
         .collect();
     let members = late.index.entries.iter();
     let members = members.map(|e| (e.staging_rel(), e.inner.as_str()));
@@ -587,7 +596,10 @@ fn old_members(late: &LateEdits, saved: &[PathBuf]) -> HashMap<PathBuf, String> 
         members
             .chain(brought)
             .filter(|(rel, _)| there.contains(rel))
-            .map(|(rel, inner)| (rel, late.journal.effective(inner))),
+            .map(|(rel, inner)| {
+                let journal = &late.journal;
+                (rel, (journal.effective(inner), journal.is_deleted(inner)))
+            }),
     );
     old
 }
@@ -782,6 +794,7 @@ fn all_under(root: &Path) -> Vec<HeldCopy> {
         added: false,
         sum: None,
         earlier: false,
+        gone: false,
     };
     files_under(root).into_iter().map(copy).collect()
 }

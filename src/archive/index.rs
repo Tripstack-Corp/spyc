@@ -8,10 +8,12 @@
 //! directory's children be found by a prefix range instead of a full scan.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use super::ArchiveFormat;
+use super::given::{GivenOut, Places};
 use super::scan::IndexFacts;
 
 /// What an entry is. Narrower than `fs::EntryKind` — an archive member is a
@@ -51,7 +53,8 @@ pub struct IndexEntry {
     pub gid: Option<u64>,
     pub link_target: Option<String>,
     pub locator: Locator,
-    /// Nonzero when another entry differs from this one only by case.
+    /// Nonzero when another entry differs from this one only by case, or another
+    /// program knows another member by this one's name ([`Places`]).
     /// Materializing both under one directory would collide on a
     /// case-insensitive filesystem — every default macOS volume — so ranks
     /// above 0 stage under their own prefix. See [`IndexEntry::staging_rel`].
@@ -271,6 +274,7 @@ pub struct IndexBuilder {
     pub facts: IndexFacts,
     cap: usize,
     truncated: bool,
+    places: Places,
 }
 
 impl IndexBuilder {
@@ -282,19 +286,39 @@ impl IndexBuilder {
             facts: IndexFacts::default(),
             cap,
             truncated: false,
+            places: Places::default(),
         }
+    }
+
+    /// Extract no file where another member's copy was `given` out.
+    #[must_use]
+    pub fn apart_from(mut self, given: &GivenOut) -> Self {
+        self.places = Places::of(given);
+        self
     }
 
     /// Claim the next case rank for `inner`, or return the one an entry with
     /// this exact name already holds — a duplicate replaces its predecessor, so
-    /// it inherits that entry's staging path rather than opening a new one.
-    fn claim_case_rank(&mut self, inner: &str) -> u32 {
+    /// it inherits that entry's staging path rather than opening a new one. A
+    /// file's is also one whose place no other member's copy holds.
+    fn claim_case_rank(&mut self, inner: &str, kind: ArchiveEntryKind) -> u32 {
         if let Some(&pos) = self.positions.get(inner) {
             return self.entries[pos].case_rank;
         }
-        let slot = self.case_seen.entry(inner.to_lowercase()).or_insert(0);
-        let rank = *slot;
-        *slot += 1;
+        let slot = match self.case_seen.entry(inner.to_lowercase()) {
+            Entry::Occupied(slot) => {
+                self.facts.case_collisions += 1;
+                slot.into_mut()
+            }
+            Entry::Vacant(slot) => slot.insert(0),
+        };
+        let mut rank = *slot;
+        while kind != ArchiveEntryKind::Dir
+            && !(self.places).have_room(&staging_rel_for(inner, rank), inner)
+        {
+            rank += 1;
+        }
+        *slot = rank + 1;
         rank
     }
 
@@ -322,7 +346,7 @@ impl IndexBuilder {
         if normalized.was_absolute {
             self.facts.absolute_names += 1;
         }
-        let case_rank = self.claim_case_rank(&normalized.inner);
+        let case_rank = self.claim_case_rank(&normalized.inner, draft.kind);
         let entry = IndexEntry {
             inner: normalized.inner,
             kind: draft.kind,
@@ -356,7 +380,10 @@ impl IndexBuilder {
     ) -> (ArchiveIndex, IndexFacts) {
         self.synthesize_implied_dirs();
         self.entries.sort_unstable_by(|a, b| a.inner.cmp(&b.inner));
-        self.facts.case_collisions = self.entries.iter().filter(|e| e.case_rank > 0).count();
+        let apart = (self.entries.iter())
+            .filter(|e| e.case_rank > 0 && e.kind != ArchiveEntryKind::Dir)
+            .map(|e| (e.inner.clone(), e.staging_rel()))
+            .collect();
         let total_uncompressed = self
             .entries
             .iter()
@@ -370,6 +397,7 @@ impl IndexBuilder {
                 source: None,
                 format,
                 entries: self.entries,
+                apart,
                 truncated: self.truncated,
                 total_uncompressed,
                 compressed_size,
@@ -412,7 +440,7 @@ impl IndexBuilder {
             // beside a stored `A/` is still a collision on a case-insensitive
             // volume, and handing it rank 0 unconditionally would put two
             // directories at one staging path.
-            let case_rank = self.claim_case_rank(&inner);
+            let case_rank = self.claim_case_rank(&inner, ArchiveEntryKind::Dir);
             self.positions.insert(inner.clone(), self.entries.len());
             self.entries.push(IndexEntry {
                 inner,
@@ -445,6 +473,9 @@ pub struct ArchiveIndex {
     pub format: ArchiveFormat,
     /// Sorted by [`IndexEntry::inner`], which the prefix lookups depend on.
     pub entries: Vec<IndexEntry>,
+    /// The files among them that are extracted somewhere other than under their
+    /// own name, and where.
+    pub apart: Vec<(String, PathBuf)>,
     /// True when the walk stopped at the entry cap; the listing says so.
     pub truncated: bool,
     /// Summed size of file members — what a full extraction would cost.
@@ -466,6 +497,7 @@ impl ArchiveIndex {
             source: None,
             format,
             entries: Vec::new(),
+            apart: Vec::new(),
             truncated: false,
             total_uncompressed: 0,
             compressed_size: 0,

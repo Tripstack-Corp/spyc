@@ -101,6 +101,7 @@ impl App {
             depth: 0,
             reset_staging: false,
             hold: None,
+            given: self.state.mounts.given_before(path),
             watch: self.runtime.pane_wake_tx.clone(),
         })]
     }
@@ -168,6 +169,7 @@ impl App {
             depth,
             reset_staging: false,
             hold: None,
+            given: self.state.mounts.given_before(at),
             watch: self.runtime.pane_wake_tx.clone(),
         })]
     }
@@ -219,6 +221,7 @@ impl App {
             depth,
             reset_staging: true,
             hold,
+            given: self.state.mounts.given_before(archive),
             watch: self.runtime.pane_wake_tx.clone(),
         })]
     }

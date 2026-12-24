@@ -2,11 +2,12 @@
 //! said, and no other member is touched, whatever has the member's name or its
 //! path by then.
 
-use super::put_again::{copy_in, members, outside, remove, rename};
+use super::put_again::{NEW, copy_in, members, outside, remove, rename};
 use super::replaced::{NAMES, entered, opened};
 use super::resaved::{SAVED, badge, noticed, save, write_back};
 use super::unsaid::each_way;
 use super::*;
+use crate::app::file_ops::FileOp;
 
 const AGAIN: &str = "and saved again\n";
 const B: &str = "original b\n";
@@ -269,13 +270,38 @@ fn a_member_with_the_name_of_one_that_went_is_changed_as_itself() {
         let all = [("a.txt", SAVED), ("c.txt", C)];
         let all = all.map(|(name, text)| (name.to_string(), text.to_string()));
         assert_eq!(members(app, archive), all, "{how}");
-        for file in ["a.txt", "c.txt"] {
-            copy_in(app, outside(archive, file), archive.to_path_buf());
-        }
-        assert_eq!(badge(app, archive), "~2", "{how}: {:?}", app.flash_text());
+        copy_in(app, outside(archive, "a.txt"), archive.to_path_buf());
+        assert_eq!(badge(app, archive), "~1", "{how}: {:?}", app.flash_text());
         write_back(app);
-        let all = [("a.txt", "a new file\n"), ("c.txt", "a new file\n")];
+        let all = [("a.txt", NEW), ("c.txt", C)];
         let all = all.map(|(name, text)| (name.to_string(), text.to_string()));
         assert_eq!(members(app, archive), all, "{how}");
+        let paths = ["a.txt", "c.txt"].map(|file| outside(archive, file));
+        for path in &paths {
+            std::fs::write(path, AGAIN).unwrap();
+        }
+        let (paths, dest) = (paths.to_vec(), archive.to_path_buf());
+        settle(app, vec![Effect::FileOp(FileOp::Copy { paths, dest })]);
+        assert_eq!(badge(app, archive), "~2", "{how}: {:?}", app.flash_text());
+        write_back(app);
+        let all = [("a.txt", AGAIN), ("c.txt", AGAIN)];
+        let all = all.map(|(name, text)| (name.to_string(), text.to_string()));
+        assert_eq!(members(app, archive), all, "{how}");
+    });
+}
+
+/// An agent asks spyc for a member by its name, and is told where its copy is.
+#[test]
+fn the_context_says_where_a_member_with_the_name_of_another_is() {
+    entered("pkg.tar.gz", false, |app, archive, _| {
+        let _ = a_gone(app, archive);
+        rename(app, archive, "b.txt", "a.txt");
+        write_back(app);
+        let mounts = app.snapshot_context().archive_mounts;
+        let apart = &mounts[0].apart;
+        assert_eq!(apart.len(), 1, "{apart:?}");
+        assert_eq!(apart[0].0, "a.txt");
+        let at = mounts[0].staging.join(&apart[0].1);
+        assert_eq!(std::fs::read_to_string(at).unwrap(), B);
     });
 }

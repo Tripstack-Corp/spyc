@@ -7,10 +7,11 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender};
 
-use super::given::{Placed, is_saved, unrecorded_save};
+use super::given::{Placed, added_again, is_saved, unrecorded_save};
 use crate::app::file_ops::PagerDest;
 use crate::app::{App, Message, Wake};
 use crate::archive::Change;
+use crate::archive::given::{Given, Owner};
 use crate::archive::journal::{StagedStat, StagedStats};
 use crate::archive::mount::ArchiveMount;
 
@@ -41,6 +42,9 @@ pub struct EditorCopy {
     staged: PathBuf,
     /// The member's journal path.
     inner: String,
+    /// The editor's path in `ArchiveMount::given`: no file in the staging tree,
+    /// but what follows the member through each write as one there does.
+    known: PathBuf,
     /// The archive was written and is being read again: its mount is gone for
     /// the moment, so the copy waits for it (`App::rejoin_editor_copies`).
     rereading: bool,
@@ -131,6 +135,19 @@ impl EditorCopy {
     /// The archive whose member it is.
     pub(super) fn archive(&self) -> &Path {
         &self.archive
+    }
+
+    /// Whether the member has gone from `mount`, its own archive's.
+    fn has_gone(&self, mount: &ArchiveMount) -> bool {
+        (mount.given.get(&self.known)).is_some_and(|given| given.owner.is_gone())
+    }
+
+    /// Be of the member as `mount` has it now.
+    fn follow(&mut self, mount: &ArchiveMount) {
+        if let Some(Owner::Here(inner)) = mount.given.get(&self.known).map(|given| &given.owner) {
+            self.inner.clone_from(inner);
+            self.staged = mount.staging_root.join(mount.place_of(inner));
+        }
     }
 }
 
@@ -256,10 +273,16 @@ impl App {
         folder
             .note(&taken.to_note())
             .with_context(|| format!("writing the note beside {}", copy.display()))?;
+        let known = known_to_an_editor(name);
+        if let Some(mount) = self.state.mounts.get_mut(&archive) {
+            let given = Given::of(inner.clone());
+            mount.given.insert(known.clone(), given);
+        }
         self.runtime.editor_copies.push(EditorCopy {
             archive,
             staged: real.to_path_buf(),
             inner,
+            known,
             rereading: false,
             seen,
             taken,
@@ -298,11 +321,12 @@ impl App {
         if self.runtime.editor_copies.is_empty() {
             return false;
         }
-        let mounts = &self.state.mounts;
+        let mounts = &mut self.state.mounts;
         self.runtime
             .editor_copies
             .retain(|c| c.rereading || mounts.get(&c.archive).is_some());
         let mut failed = Vec::new();
+        let mut said = Vec::new();
         let mut put: Vec<(PathBuf, Vec<String>)> = Vec::new();
         for c in &mut self.runtime.editor_copies {
             if c.rereading {
@@ -326,6 +350,14 @@ impl App {
                     continue;
                 }
             };
+            if let Some(mount) = mounts.get_mut(&c.archive) {
+                if c.has_gone(mount) {
+                    let was = mount.given[&c.known].owner.name().to_string();
+                    let inner = mount.bring_back(&c.known, &was);
+                    said.push(added_again(&c.archive, &was, &inner));
+                }
+                c.follow(mount);
+            }
             let mut staged = Vec::new();
             let same = crate::state::private::open_member(&c.staged)
                 .and_then(|mut f| std::io::Read::read_to_end(&mut f, &mut staged))
@@ -350,6 +382,9 @@ impl App {
             c.taken.now(now, &saved);
             c.noted = false;
         }
+        for what in said {
+            self.state.flash_info(what);
+        }
         for why in failed {
             self.state.flash_error(why);
         }
@@ -357,12 +392,10 @@ impl App {
     }
 
     /// `archive` was written and its mount goes for the re-read: each copy an
-    /// editor has of its members waits for the new mount, under the name the
-    /// write gave the member.
-    pub(super) fn part_editor_copies(&mut self, mount: &ArchiveMount) {
+    /// editor has of its members waits for the new mount.
+    pub(super) fn part_editor_copies(&mut self, archive: &Path) {
         for c in &mut self.runtime.editor_copies {
-            if c.archive == mount.archive() {
-                c.inner = mount.journal.effective(&c.inner);
+            if c.archive == archive {
                 c.rereading = true;
             }
         }
@@ -376,10 +409,11 @@ impl App {
         };
         for c in &mut self.runtime.editor_copies {
             if c.rereading && c.archive == archive {
-                c.staged = mount.index.get(&c.inner).map_or_else(
-                    || mount.staging_root.join(&c.inner),
-                    |entry| mount.staging_path(entry),
-                );
+                c.follow(mount);
+                if c.has_gone(mount) {
+                    // Another's place by now, perhaps.
+                    c.staged = mount.staging_root.join(&c.known);
+                }
                 c.rereading = false;
             }
         }
@@ -673,6 +707,15 @@ impl App {
         }
         any
     }
+}
+
+/// A path no member's copy has, for the one an editor is handed as `name`.
+fn known_to_an_editor(name: &std::ffi::OsStr) -> PathBuf {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    Path::new(crate::archive::index::STAGING_RESERVED)
+        .join(format!("editor-{n}"))
+        .join(name)
 }
 
 /// The members spyc extracted, by what it recorded: statting only these costs

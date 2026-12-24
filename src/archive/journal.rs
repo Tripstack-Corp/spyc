@@ -145,14 +145,29 @@ impl Journal {
 
     /// Where an index path shows up now, after every pending rename. Renames
     /// apply in the order they were made, so a chain (`a`→`b`, `b`→`c`) resolves
-    /// to the end of it.
+    /// to the end of it. One from the name a file was brought in under is of what
+    /// had that before, and one from the name of a removed member of what has it
+    /// since: neither is theirs.
     pub fn effective(&self, inner: &str) -> String {
         let mut current = inner.to_string();
+        let mut removed = false;
         for change in &self.changes {
-            if let Change::Renamed { from, to } = change
-                && let Some(rest) = strip_path_prefix(&current, from)
-            {
-                current = join_rest(to, rest);
+            match change {
+                Change::Added { inner: added } if added == inner => {
+                    current.clone_from(added);
+                    removed = false;
+                }
+                Change::Deleted { inner: victim } => {
+                    removed |= strip_path_prefix(inner, victim).is_some();
+                }
+                Change::Renamed { from, to } => {
+                    if let Some(rest) = strip_path_prefix(&current, from)
+                        && !(removed && rest.is_empty())
+                    {
+                        current = join_rest(to, rest);
+                    }
+                }
+                _ => {}
             }
         }
         current
@@ -163,10 +178,15 @@ impl Journal {
     pub fn original_of(&self, effective: &str) -> String {
         let mut current = effective.to_string();
         for change in self.changes.iter().rev() {
-            if let Change::Renamed { from, to } = change
-                && let Some(rest) = strip_path_prefix(&current, to)
-            {
-                current = join_rest(from, rest);
+            match change {
+                // Brought in under this name: what was renamed to it before went on.
+                Change::Added { inner } if *inner == current => break,
+                Change::Renamed { from, to } => {
+                    if let Some(rest) = strip_path_prefix(&current, to) {
+                        current = join_rest(from, rest);
+                    }
+                }
+                _ => {}
             }
         }
         current
@@ -338,6 +358,28 @@ mod tests {
             let shown = j.effective(inner);
             assert_eq!(j.original_of(&shown), inner, "{inner} → {shown}");
         }
+    }
+
+    /// `c` is renamed through the name of `a`, removed, and through one a file is
+    /// brought in under after: each has its own name.
+    #[test]
+    fn a_rename_through_a_name_is_only_of_the_one_that_has_it_then() {
+        let mut j = Journal::default();
+        j.delete("a");
+        for (from, to) in [("c", "a"), ("a", "b"), ("b", "y")] {
+            j.rename(from, to);
+        }
+        j.add("b");
+        for (inner, shown) in [("a", "a"), ("b", "b"), ("c", "y")] {
+            assert_eq!(j.effective(inner), shown, "{inner}");
+        }
+        assert_eq!(j.original_of("b"), "b");
+        assert_eq!(j.original_of("y"), "c");
+        // A folder's member goes along with it.
+        let mut j = Journal::default();
+        j.delete("d/a");
+        j.rename("d", "e");
+        assert_eq!(j.effective("d/a"), "e/a");
     }
 
     #[test]

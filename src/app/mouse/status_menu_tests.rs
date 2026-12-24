@@ -399,6 +399,7 @@ fn a_project_is_not_offered_a_home_inside_an_archive() {
             depth: 0,
             reset_staging: false,
             hold: None,
+            given: crate::archive::mount::GivenOut::new(),
             watch: None,
         });
         assert!(

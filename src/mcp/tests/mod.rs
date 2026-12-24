@@ -1503,6 +1503,7 @@ fn mounted_zip(dir: &std::path::Path, staging: &std::path::Path) -> (PathBuf, Pa
             root: archive.clone(),
             staging: staging.to_path_buf(),
             source: None,
+            apart: Vec::new(),
         }],
     };
     let ctx_path = context::context_path(dir);
@@ -1574,6 +1575,32 @@ fn a_staged_member_is_read_from_staging_not_the_container() {
         Some("edited, not yet written back\n"),
         "{resp}"
     );
+}
+
+/// A member's copy isn't always at its own name in staging: another program may
+/// know another member's by that.
+#[test]
+fn a_member_staged_apart_from_its_name_is_read_there_and_never_at_its_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let staging = tmp.path().join("staging");
+    let (archive, ctx_path) = mounted_zip(tmp.path(), &staging);
+    let text = std::fs::read_to_string(&ctx_path).unwrap();
+    let mut ctx: Value = serde_json::from_str(&text).unwrap();
+    let place = ".spyc/case-1/README.md";
+    ctx["archive_mounts"][0]["apart"] = json!([["README.md", place]]);
+    std::fs::write(&ctx_path, ctx.to_string()).unwrap();
+    std::fs::create_dir_all(staging.join(".spyc/case-1")).unwrap();
+    std::fs::write(staging.join("README.md"), b"another's\n").unwrap();
+    let read = || {
+        let path = archive.join("README.md").display().to_string();
+        let resp = call_get_file_content(&ctx_path, &path);
+        let text = resp["result"]["content"][0]["text"].as_str();
+        text.map(ToString::to_string)
+    };
+    let stored = "# from inside the archive\n";
+    assert_eq!(read().as_deref(), Some(stored), "not extracted");
+    std::fs::write(staging.join(place), b"its own, edited\n").unwrap();
+    assert_eq!(read().as_deref(), Some("its own, edited\n"));
 }
 
 #[test]
@@ -1725,6 +1752,7 @@ fn an_understated_member_size_does_not_defeat_the_mcp_read_cap() {
             root: archive.clone(),
             staging,
             source: None,
+            apart: Vec::new(),
         }],
     };
     let ctx_path = context::context_path(&dir);

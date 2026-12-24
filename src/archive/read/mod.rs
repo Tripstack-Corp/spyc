@@ -42,21 +42,25 @@ pub fn available_space(path: &Path) -> Option<u64> {
 /// Index a seekable container — a zip's central directory, or a tar's headers —
 /// without extracting anything.
 pub fn index_seekable(archive: &Path, format: ArchiveFormat, cap: usize) -> Result<Indexed> {
+    index_with(archive, format, IndexBuilder::new(cap))
+}
+
+/// [`index_seekable`], the index made by `builder`.
+pub fn index_with(archive: &Path, format: ArchiveFormat, builder: IndexBuilder) -> Result<Indexed> {
     match format {
-        ArchiveFormat::Zip => index_zip(archive, cap),
-        ArchiveFormat::Tar => index_tar(archive, cap),
+        ArchiveFormat::Zip => index_zip(archive, builder),
+        ArchiveFormat::Tar => index_tar(archive, builder),
         // A compressed tar has no index to read without decompressing it, which
         // is `stream_mount`'s job.
         _ => bail!("{} is not seekable", format.label()),
     }
 }
 
-fn index_zip(archive: &Path, cap: usize) -> Result<Indexed> {
+fn index_zip(archive: &Path, mut builder: IndexBuilder) -> Result<Indexed> {
     let (file, seen) = print::opened(archive)?;
     let compressed_size = seen.size;
     let mut zip = zip::ZipArchive::new(BufReader::new(file))
         .with_context(|| format!("reading zip {}", archive.display()))?;
-    let mut builder = IndexBuilder::new(cap);
     let mut print = print::ZipPrint::default();
     for i in 0..zip.len() {
         // `by_index_raw` reads the member's central-directory record and does
@@ -117,10 +121,9 @@ fn index_zip(archive: &Path, cap: usize) -> Result<Indexed> {
     Ok(Indexed { index, facts })
 }
 
-fn index_tar(archive: &Path, cap: usize) -> Result<Indexed> {
+fn index_tar(archive: &Path, mut builder: IndexBuilder) -> Result<Indexed> {
     let (file, seen) = print::opened(archive)?;
     let compressed_size = seen.size;
-    let mut builder = IndexBuilder::new(cap);
     let mut printing = print::Printing::new(file);
     let mut tar = tar::Archive::new(BufReader::new(&mut printing));
     let entries = tar
@@ -160,17 +163,19 @@ pub fn stream_mount(
     cancel: &AtomicBool,
 ) -> Result<Indexed> {
     let put = &mut |_: &Path, _| {};
-    stream_mount_telling(archive, format, staging_root, budget, cap, cancel, put)
+    let builder = IndexBuilder::new(cap);
+    stream_mount_telling(archive, format, staging_root, budget, builder, cancel, put)
 }
 
-/// [`stream_mount`], telling `put` of each file as it is extracted: its path
-/// under `staging_root`, and its size and time as spyc leaves it.
+/// [`stream_mount`], the index made by `builder`, telling `put` of each file as
+/// it is extracted: its path under `staging_root`, and its size and time as spyc
+/// leaves it.
 pub fn stream_mount_telling(
     archive: &Path,
     format: ArchiveFormat,
     staging_root: &Path,
     budget: u64,
-    cap: usize,
+    mut builder: IndexBuilder,
     cancel: &AtomicBool,
     put: &mut dyn FnMut(&Path, StagedStat),
 ) -> Result<Indexed> {
@@ -181,7 +186,6 @@ pub fn stream_mount_telling(
     private::make_dir(staging_root)
         .with_context(|| format!("creating staging dir {}", staging_root.display()))?;
 
-    let mut builder = IndexBuilder::new(cap);
     let mut written: u64 = 0;
     let mut tar = tar::Archive::new(reader);
     let entries = tar

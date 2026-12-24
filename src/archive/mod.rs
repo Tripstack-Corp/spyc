@@ -4,10 +4,12 @@
 //! Split so every decision is testable without a live mount: `index` (the entry
 //! table + name normalization), `scan` (what we may safely do with it),
 //! `budget` (whether to mount at all), `journal` (pending in-mount changes),
-//! `listing` (index + journal → an `fs::Listing`), and `read` — the only half
+//! `listing` (index + journal → an `fs::Listing`), `given` (whose a staged copy
+//! another program has is), and `read` — the only half
 //! that touches the filesystem.
 
 pub mod budget;
+pub mod given;
 pub mod index;
 pub mod journal;
 pub mod listing;

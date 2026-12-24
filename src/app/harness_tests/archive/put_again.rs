@@ -8,7 +8,7 @@ use super::*;
 use crate::app::file_ops::FileOp;
 use crate::app::graveyard_ops::GraveyardOp;
 
-const NEW: &str = "a new file\n";
+pub(super) const NEW: &str = "a new file\n";
 
 /// Run `check` on each format, watched or not, and with `b.txt` read or not
 /// before `first` is done to the mount and written.
