@@ -504,7 +504,12 @@ impl PtyHost {
                 super::append_pty_debug(bytes);
             }
             match event {
-                PtyEvent::Bytes(bytes) => on_bytes(&bytes),
+                PtyEvent::Bytes(bytes) => {
+                    if let Some(jar) = &self.snapshots {
+                        jar.count_read(bytes.len());
+                    }
+                    on_bytes(&bytes);
+                }
                 PtyEvent::Closed => {
                     if !self.closed {
                         newly_closed = true;
