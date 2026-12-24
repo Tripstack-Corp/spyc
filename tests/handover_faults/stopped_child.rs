@@ -99,6 +99,21 @@ fn ctrl_z_to_a_program_on_spycs_screen_leaves_it_running() {
     runs_on_after_a_stop("tr a-z A-Z && true", Some(b"\x1a"));
 }
 
+/// #2174: helix's `^Z` sends `SIGSTOP` to its own process group.
+#[test]
+fn an_editor_that_stops_itself_with_sigstop_runs_on() {
+    runs_on_after_a_stop("kill -STOP 0 && tr a-z A-Z", None);
+}
+
+/// #2173: `^Z` stops a pager's parent, a shell or `git`, at once, and the
+/// pager itself once it has put its screen away, as GNU `less` does. spyc
+/// hears of its child's stop alone, and has continued it by then.
+#[test]
+fn a_pager_behind_a_shell_that_stops_itself_later_runs_on() {
+    let pager = "trap \"\" TSTP; kill -TSTP 0; sleep 0.5; kill -STOP $$; exec tr a-z A-Z";
+    runs_on_after_a_stop(&format!("sh -c '{pager}' && true"), None);
+}
+
 /// vim's `^Z` sends `SIGTSTP` to its own process group.
 #[test]
 fn a_program_on_spycs_screen_that_stops_itself_runs_on() {
