@@ -133,7 +133,9 @@ they land in a session-scoped staging dir that is cleaned up on exit.
   copy of that container in staging, since bytes have to be a real file before
   anything can read them, so `[archive] max_depth` (default 2) bounds it. Writing
   the inner one leaves the outer with a pending change of its own — it says so,
-  and `:archive write` there puts it back.
+  and `:archive write` there puts it back. If the member is a symlink, the
+  written archive takes the link's place in the outer one, and the file it led to
+  isn't changed.
 - **Coming back to a place inside one** — a mark (`ma`), a harpoon slot (`Ha`)
   and the session you quit from can all point inside an archive. Jumping to one
   mounts the archive again on the way, so it doesn't matter that nothing has it

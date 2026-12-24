@@ -138,7 +138,12 @@ pub fn repack(
 ) -> Result<RepackReport> {
     // The file the bytes live in — the staged copy for a nested archive, whose
     // address names a member of the archive above it.
-    let archive = &followed(index.source());
+    let archive = &match &index.source {
+        // A link there leads out of the archive it is a member of: what is
+        // written takes its place.
+        Some(staged) => staged.clone(),
+        None => followed(&index.archive),
+    };
     let parent = archive
         .parent()
         .filter(|p| !p.is_empty())
