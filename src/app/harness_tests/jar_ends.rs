@@ -20,6 +20,8 @@ use crate::app::TaskStatus;
 use crate::fork_lock::Fork;
 use std::path::{Path, PathBuf};
 
+mod kept_session;
+
 /// The pale red the divider draws a failed task in.
 const ALARM: ratatui::style::Color = ratatui::style::Color::Rgb(0xF7, 0x76, 0x8E);
 
