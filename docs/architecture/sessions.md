@@ -251,7 +251,10 @@ saved sessions (`load_manifests_in`) goes through
 `state::sessions::started_since`, which names each tab restarted since its save
 as that restart left it. A tab saved while its first start was still going
 names no program, and is read with the one its mark names, so it can be started
-again once that has ended (#2539). The marks are read before the sessions,
+again once that has ended (#2539). A restored tab keeps its id, so the mark of
+the start a restore makes replaces none: it is followed once the program the
+save names has ended, as that start found first, and names a jar and a program
+that the save doesn't. The marks are read before the sessions,
 since a mark goes only once a save says as much as it does: never at a save
 made while its tab was still starting, which says nothing of what that start
 began. So a start that fails once its jar was asked for its program leaves its
