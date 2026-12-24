@@ -58,6 +58,7 @@ use input_writer::InputWriter;
 pub use input_writer::MAX_BYTES as MAX_INPUT_BYTES;
 pub use input_writer::{ReplyWriter, never_went};
 pub use program_end::{ProgramEnd, Verdict};
+pub use reader::Bell;
 use reader::reader_loop;
 
 /// How long [`PtyHost::reap_exit`] polls for a cleanly-exiting child after
@@ -97,6 +98,7 @@ pub struct Wake {
 /// Reader-thread → main-loop event. One message per chunk of pty
 /// bytes, then exactly one `Closed` when the master sees EOF.
 pub enum PtyEvent {
+    /// Never empty from the reader: an empty chunk is a [`Bell`].
     Bytes(Vec<u8>),
     Closed,
 }
@@ -213,6 +215,8 @@ pub struct PtyHost {
     /// the main thread (`PendingCapture`, `BackgroundTask`) leave
     /// the receiver in place and call [`Self::drain`].
     pub event_rx: Option<mpsc::Receiver<PtyEvent>>,
+    /// Ends the wait of whoever took `event_rx` ([`Self::bell`]).
+    bell: Bell,
     /// Set by the reader thread when it sees EOF — exposes the
     /// closed state to whichever thread holds the parser. `closed`
     /// (below) is the main-thread-only mirror that also tracks
@@ -374,6 +378,8 @@ impl PtyHost {
         // `send`, applying backpressure so a firehose child can't grow it
         // without limit when the consumer falls behind (see the const).
         let (tx, event_rx) = mpsc::sync_channel::<PtyEvent>(READER_CHANNEL_CAP);
+        let tx = Arc::new(tx);
+        let bell = Bell::of(&tx);
         let closed_atomic = Arc::new(AtomicBool::new(false));
         let closed_flag = Arc::clone(&closed_atomic);
         // MVU Phase 3c: the wake slot the reader re-loads each iteration.
@@ -401,6 +407,7 @@ impl PtyHost {
             input,
             child,
             event_rx: Some(event_rx),
+            bell,
             closed_atomic,
             untaken,
             closed: false,
@@ -428,6 +435,12 @@ impl PtyHost {
     /// elsewhere.
     pub const fn take_event_rx(&mut self) -> Option<mpsc::Receiver<PtyEvent>> {
         self.event_rx.take()
+    }
+
+    /// The bell of the receiver [`Self::take_event_rx`] gave: rung, a wait on
+    /// it ends with no output.
+    pub fn bell(&self) -> Bell {
+        self.bell.clone()
     }
 
     /// MVU Phase 3c: install (or replace) the reader-thread wake. Called
@@ -508,6 +521,8 @@ impl PtyHost {
                 super::append_pty_debug(bytes);
             }
             match event {
+                // The bell of a pane this host was.
+                PtyEvent::Bytes(bytes) if bytes.is_empty() => {}
                 PtyEvent::Bytes(bytes) => {
                     if let Some(jar) = &self.snapshots {
                         jar.count_read(bytes.len());

@@ -60,8 +60,10 @@ mod worker_tests {
         });
         let mut worker = ParserWorker {
             stop: Arc::clone(&stop),
+            bell: super::super::Bell::default(),
             handle: Some(handle),
             rx_home_rx: home_rx,
+            waits: super::super::Waits::default(),
         };
         assert!(worker.stop_and_reclaim_rx().is_some());
         assert!(stop.load(Ordering::Acquire), "stop flag must be set");
@@ -87,8 +89,10 @@ mod worker_tests {
         });
         let worker = ParserWorker {
             stop: Arc::clone(&stop),
+            bell: super::super::Bell::default(),
             handle: Some(handle),
             rx_home_rx: home_rx,
+            waits: super::super::Waits::default(),
         };
         drop(worker);
         assert!(stop.load(Ordering::Acquire), "Drop must set the stop flag");
@@ -104,6 +108,7 @@ fn quiet(sync_timeout: std::time::Duration) -> super::WorkerOpts {
         replies: None,
         snapshots: None,
         program: None,
+        waits: super::Waits::default(),
     }
 }
 
