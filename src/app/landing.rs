@@ -130,9 +130,9 @@ impl<T> Landing<T> {
 
     /// Block until a value lands or `timeout` passes, leaving it for the next
     /// drain. Whether one did.
-    #[cfg(test)]
     pub fn wait(&mut self, timeout: std::time::Duration) -> bool {
-        if !self.is_empty() {
+        self.held.extend(self.rx.try_iter());
+        if !self.held.is_empty() {
             return true;
         }
         match self.rx.recv_timeout(timeout) {
