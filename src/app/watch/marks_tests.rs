@@ -230,6 +230,78 @@ fn steps_before_the_first_walk_lands_are_walked_for_once() {
     });
 }
 
+/// A folder just come to, whose tree the watcher is still counting: `^L` walks
+/// at once, and an agent that stops has the walk made when the watcher's word
+/// is in. Either asks for one.
+#[test]
+fn what_asks_before_the_watchers_word_is_answered() {
+    let tmp = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let root = repository(tmp.path());
+        let small = repository(other.path());
+        for redraws in [true, false] {
+            std::fs::write(root.join("src/a/b/deep.txt"), "one\n").unwrap();
+            let mut app = browsing(&small);
+            hears(&mut app, &[(&small, true)]);
+            app.state.chdir(&root).unwrap();
+            assert_eq!(walks(&app), 1, "premise: another repository is walked");
+            land(&mut app);
+            std::fs::write(root.join("src/a/b/deep.txt"), "changed\n").unwrap();
+            if redraws {
+                app.apply(&Action::Redraw).unwrap();
+            } else {
+                app.state.walk_unheard();
+            }
+            hears(&mut app, &[(&root, false)]);
+            app.state.refresh_git_state();
+            assert_eq!(walks(&app), 1, "^L: {redraws}");
+            land(&mut app);
+            assert!(marked(&app, "src"), "^L: {redraws}");
+            app.state.refresh_git_state();
+            assert_eq!(walks(&app), 0, "nothing asked");
+        }
+    });
+}
+
+/// Going down a large tree faster than the watcher follows: a folder it hasn't
+/// come to yet isn't taken for one heard.
+#[test]
+fn a_step_on_before_the_watchers_word_is_walked() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let root = repository(tmp.path());
+        let mut app = browsing(&root);
+        hears(&mut app, &[(&root, false)]);
+        app.state.chdir(&root.join("src")).unwrap();
+        land(&mut app);
+        std::fs::write(root.join("src/a/b/deep.txt"), "changed\n").unwrap();
+        app.state.chdir(&root.join("src/a")).unwrap();
+        assert_eq!(walks(&app), 1);
+        land(&mut app);
+        assert!(marked(&app, "b"));
+    });
+}
+
+/// A walk put off in one repository isn't made again in the next, which is
+/// walked on arriving.
+#[test]
+fn a_walk_asked_for_answers_the_one_put_off() {
+    let tmp = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let root = repository(tmp.path());
+        let small = repository(other.path());
+        let mut app = browsing(&root);
+        app.apply(&Action::Redraw).unwrap();
+        app.apply(&Action::Redraw).unwrap();
+        app.state.chdir(&small).unwrap();
+        land(&mut app);
+        app.state.refresh_git_state();
+        assert_eq!(walks(&app), 0);
+    });
+}
+
 /// A tree heard all the way down is walked for its changes alone: entering its
 /// folders walks nothing.
 #[test]
