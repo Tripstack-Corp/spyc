@@ -30,11 +30,12 @@ use super::pager_handler::pager_menu;
 use super::state::archive::read_only_refusal;
 use super::view_state::{CommandRow, MenuState};
 use super::{App, ChordHint, Effect, HintEntry, View};
-use crate::keymap::ChordEntry;
+use crate::keymap::live_key::{Place, live_key};
 use crate::keymap::menu::{
     DividerFacts, EntryFacts, GitFacts, ProjectFacts, ProjectsFacts, SplitFacts, TabFacts, Target,
     menu_for,
 };
+use crate::keymap::{Action, ChordEntry};
 use crate::ui::status_segments::StatusSegment;
 
 impl App {
@@ -87,13 +88,18 @@ impl App {
             self.note_staging_edits();
             rows.extend(self.archive_rows());
         }
-        self.show_menu(format!("{title} · ? all keys"), rows)
+        self.show_menu(format!("{title}{}", self.all_keys_hint()), rows)
     }
 
-    /// `target`'s rows, each `(keys, label, entry)`. Inside a mounted archive
+    /// `target`'s rows, each `(keys, label, entry)`, with the key that fires it
+    /// under the user's bindings, or none where none does. Inside a mounted archive
     /// the rows whose action the mount refuses are left out, as `apply_inner`
     /// would refuse them.
     fn menu_rows(&self, target: Target) -> Vec<(String, String, HintEntry)> {
+        let place = match target {
+            Target::PaneTab(_) | Target::Divider(_) | Target::VDivider(_) => Place::Pane,
+            _ => Place::List,
+        };
         menu_for(target)
             .into_iter()
             .filter(|row| {
@@ -101,15 +107,37 @@ impl App {
             })
             .map(|e| {
                 let label = e.label().to_string();
-                (e.keys().to_string(), label, HintEntry::Chord(e))
+                let key = match &e {
+                    ChordEntry::Act(keys, action) => self.key_now(keys, action, place),
+                    ChordEntry::Range(keys, _) | ChordEntry::Sub(keys, ..) => {
+                        Some((*keys).to_string())
+                    }
+                };
+                (key.unwrap_or_default(), label, HintEntry::Chord(e))
             })
             .collect()
+    }
+
+    /// [`live_key`] under the bindings of the project in view.
+    pub(super) fn key_now(&self, keys: &str, action: &Action, place: Place) -> Option<String> {
+        live_key(
+            keys,
+            action,
+            &self.state.active_project().user_keymap,
+            place,
+        )
+    }
+
+    /// What ends an object menu's title: the key that lists every key.
+    fn all_keys_hint(&self) -> String {
+        self.key_now("?", &Action::Help, Place::List)
+            .map_or_else(String::new, |key| format!(" · {key} all keys"))
     }
 
     /// The git segment's menu: the repo's rows, `gM` among them.
     fn open_git_menu(&mut self) -> Option<Effect> {
         let rows = self.menu_rows(self.git_target());
-        self.show_menu("git · ? all keys".to_string(), rows)
+        self.show_menu(format!("git{}", self.all_keys_hint()), rows)
     }
 
     /// Inside a mounted archive, a row for each `:archive` verb that would
@@ -152,7 +180,7 @@ impl App {
             HintEntry::Command(Some(CommandRow::Edit(self.session_name_line()))),
         ));
         let title = self.state.session_name.as_deref().unwrap_or("session");
-        self.show_menu(format!("{title} · ? all keys"), rows)
+        self.show_menu(format!("{title}{}", self.all_keys_hint()), rows)
     }
 
     /// What the `:` line holds to rename the session, as its menu's `:name`
@@ -242,10 +270,10 @@ impl App {
     /// task that `:fg N` brings back, labelled with its command. `:fg` refuses
     /// every task while a capture is live, so then only `gB` is offered.
     pub(super) fn open_tasks_menu(&mut self) -> Vec<Effect> {
-        let viewer = crate::keymap::Action::OpenTaskViewer;
+        let viewer = Action::OpenTaskViewer;
         let key = super::mouse::TASK_VIEWER_KEY;
         let mut rows = vec![(
-            key.to_string(),
+            self.key_now(key, &viewer, Place::Pane).unwrap_or_default(),
             viewer.describe().to_string(),
             HintEntry::Chord(ChordEntry::Act(key, viewer)),
         )];

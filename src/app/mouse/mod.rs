@@ -59,6 +59,8 @@ pub(super) mod tab_hit;
 #[cfg(test)]
 mod task_indicator_tests;
 
+use crate::keymap::live_key::Place;
+
 // Re-exported so the impure half and its callers keep referring to
 // `mouse::route_mouse` / `mouse::Region` exactly as before this split.
 pub(super) use route::{
@@ -726,7 +728,8 @@ impl super::App {
         let effects = self.press_project_key(action);
         if let Some((key, label)) = route::project_click_hint(action) {
             let name = crate::keymap::Action::Project(action).canonical_name();
-            self.name_the_key(Some(key), &label, name, before);
+            let key = self.key_now(&key, &crate::keymap::Action::Project(action), Place::Chord);
+            self.name_the_key(key, &label, name, before);
         }
         effects
     }
@@ -800,7 +803,7 @@ impl super::App {
             self.state.flash_error(format!("tasks: {e:#}"));
             Vec::new()
         });
-        let key = Some(TASK_VIEWER_KEY.to_string());
+        let key = self.key_now(TASK_VIEWER_KEY, &action, Place::Pane);
         self.name_the_key(key, action.describe(), action.canonical_name(), None);
         self.relocate_flash_into_pager();
         fx
@@ -943,8 +946,17 @@ impl super::App {
         // fired, so it can be typed next time.
         let Some((entry, key, label)) = self.view.chord_hint.as_ref().and_then(|hint| {
             let (keys, label) = hint.rows.get(index)?;
+            let entry = hint.entries.get(index)?.clone();
             let key = crate::keymap::menu::key_hint(hint.prefix, keys);
-            Some((hint.entries.get(index)?.clone(), Some(key), label.clone()))
+            // An object's menu shows each row's key as the user has it bound;
+            // a chord's popup, the defaults the chord completes.
+            let key = match &entry {
+                HintEntry::Chord(ChordEntry::Act(_, action)) if hint.menu.is_none() => {
+                    self.key_now(&key, action, Place::Chord)
+                }
+                _ => Some(key).filter(|key| !key.is_empty()),
+            };
+            Some((entry, key, label.clone()))
         }) else {
             return Vec::new();
         };

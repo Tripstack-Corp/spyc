@@ -80,7 +80,9 @@ quick-select and `y` in the pager are the mouse-free yank paths.
   row, the agent strip, or the divider while the prompt row has its place),
   the leader menu opens.
 
-Each row shows the key that does the same, so the menu teaches it. A row
+Each row shows the key that does the same, so the menu teaches it: your own
+where you have [bound one](../config/keymap.md), and none where a binding of
+yours took the default's first key and no key is left. A row
 shown with `(list)` works from the file list, since in the pane the key
 would be typed into the agent. `↑` and `↓` highlight a row and `Enter` fires
 it; `Esc` closes the menu. A menu too tall for the screen flows into columns,

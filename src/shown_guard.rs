@@ -135,7 +135,7 @@ const SHOWN_RAW: &[(&str, &str, &str)] = &[
     ),
     (
         "src/app/menus.rs",
-        "{title} · ? all keys",
+        "{title}{}",
         "a tab's menu is titled by `TabLabel::shown()` (`tab_target`); an entry's by its file's name as it is, older than #1868 and filed as #1976",
     ),
     (
