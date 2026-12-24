@@ -472,10 +472,10 @@ nothing. Your tabs run on, and `spyc -r` brings the saved session back.
 
 `:upgrade` moves the session to a spyc you've installed since this one started (`make install`,
 or a package update), and says so when there's none. In a session that runs in its own jar,
-spyc restarts in place: your terminal stays attached, your tabs come back with their programs
-untouched, and what `spyc -r` doesn't keep starts afresh. In a plain spyc, `:upgrade` is a
-`^d` whose jar runs the new spyc. Either way it asks first when an archive has unwritten changes,
-which it would drop.
+spyc restarts in place: your terminal stays attached, with a line saying so until the new spyc
+draws, your tabs come back with their programs untouched, and what `spyc -r` doesn't keep starts
+afresh. In a plain spyc, `:upgrade` is a `^d` whose jar runs the new spyc. Either way it asks
+first when an archive has unwritten changes, which it would drop.
 
 If the spyc installed is older than the one running, as after you put an earlier release back,
 `:upgrade` says so and asks before it moves the session to it. Only `y` moves it; any other key

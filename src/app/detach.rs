@@ -111,9 +111,9 @@ mod upgrade;
 mod upgrade_ask;
 pub use upgrade::BinaryStamp;
 pub(super) use upgrade::cmd_upgrade;
-use upgrade::next_image;
 #[cfg(test)]
 use upgrade::upgrade_args;
+use upgrade::{next_image, say_it_upgrades};
 pub(super) use upgrade_ask::UpgradeAsk;
 
 impl App {
@@ -578,6 +578,7 @@ impl App {
         self.see_closes_out(leaving);
         self.close_event_log();
         if *in_place {
+            say_it_upgrades(exe);
             // Between spycs: this image's MCP socket gone, the next's not yet bound.
             crate::pause::at("upgrade.exec");
             let err = next_image(exe).exec();
