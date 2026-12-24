@@ -18,6 +18,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use notify::{Event, EventKind};
 
@@ -27,6 +28,10 @@ use crate::app::{App, Wake};
 /// The most paths held behind a batch that is out.
 const MAX_WAITING: usize = 4096;
 
+/// How far apart batches start. A checker costs one path what it costs
+/// thousands, and a build would have one built the moment the last was done.
+const APART: Duration = Duration::from_millis(100);
+
 /// The paths a worker is judging, and those waiting for the next.
 #[derive(Default)]
 pub struct IgnoredEvents {
@@ -34,11 +39,22 @@ pub struct IgnoredEvents {
     waiting: Vec<(Judge, Waiting)>,
     /// A batch is with a worker.
     out: bool,
+    /// When the next batch may start.
+    next: Option<Instant>,
     /// What a batch kept.
     kept: Landing<Kept>,
     /// A test's word that the next batch's worker panics.
     #[cfg(test)]
     panics: bool,
+}
+
+impl IgnoredEvents {
+    /// When a batch sent `now` starts, [`APART`] from the one before.
+    fn start(&mut self, now: Instant) -> Instant {
+        let at = self.next.map_or(now, |next| next.max(now));
+        self.next = Some(at + APART);
+        at
+    }
 }
 
 /// What a batch kept: paths, each with what happened to it, and folders
@@ -58,8 +74,17 @@ struct Waiting {
 
 impl Waiting {
     fn add(&mut self, path: PathBuf, kind: EventKind, judge: &Judge) {
-        if !self.folders.is_empty() && path.ancestors().any(|up| self.folders.contains(up)) {
-            return;
+        // A folder above a listing doesn't stand for what is in the listing.
+        for up in path.ancestors().skip(1) {
+            if self.folders.is_empty() {
+                break;
+            }
+            if self.folders.contains(up) {
+                return;
+            }
+            if judge.columns.iter().any(|(_, listing)| listing == up) {
+                break;
+            }
         }
         // An arrival isn't lost to what happened to the path after it.
         let was = self.paths.entry(path).or_insert(kind);
@@ -237,6 +262,7 @@ impl App {
     fn send_to_a_worker(&mut self, batch: Vec<(Judge, Waiting)>) {
         let held = &mut self.runtime.ignored_events;
         held.out = true;
+        let at = held.start(Instant::now());
         let kept = (held.kept).sender(self.runtime.pane_wake_tx.clone(), Wake::IgnoredEvents);
         // What a worker that panics lands: that each listing changed.
         let listings = (batch.iter().flat_map(|(judge, _)| &judge.columns))
@@ -249,6 +275,7 @@ impl App {
             move || {
                 #[cfg(test)]
                 assert!(!panics, "a test asked for it");
+                std::thread::sleep(at.saturating_duration_since(Instant::now()));
                 judge_all(batch)
             },
             move |_| Kept {
@@ -383,6 +410,31 @@ mod tests {
             );
             app.drop_gitignored_fs_events(&mut pending);
             assert_eq!(paths(&pending), [source]);
+        });
+    }
+
+    /// A checker costs a batch of one path what it costs one of thousands, so
+    /// under a build they don't follow one another at once. A change after a
+    /// quiet moment is judged at once.
+    #[test]
+    fn batches_start_apart() {
+        in_a_repo(|app, repo| {
+            let mut pending = vec![event(&repo.join("src/main.rs"))];
+            app.drop_gitignored_fs_events(&mut pending);
+            let held = &mut app.runtime.ignored_events;
+            assert!(held.kept.wait(Duration::from_secs(60)), "no answer");
+            let next = held.next.expect("a batch went out");
+            let quiet = next + APART;
+            assert_eq!(held.start(quiet), quiet);
+            assert_eq!(held.start(quiet), quiet + APART);
+
+            app.drop_gitignored_fs_events(&mut Vec::new());
+            app.runtime.ignored_events.next = Some(next + Duration::from_secs(3600));
+            pending = vec![event(&repo.join("src/main.rs"))];
+            app.drop_gitignored_fs_events(&mut pending);
+            assert!(app.runtime.ignored_events.out, "not sent");
+            let early = Duration::from_millis(300);
+            assert!(!app.runtime.ignored_events.kept.wait(early), "judged early");
         });
     }
 

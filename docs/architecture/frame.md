@@ -224,6 +224,13 @@ judged as the paths would be. Nothing is taken unjudged: that let a build's
 events through, and each few thousand of them cost a walk. A kept folder counts
 as changed, a refresh too many at worst.
 
+A first thread that isn't held up by the judging takes each event as it comes,
+a pass of the loop for each, and has the next batch judged the moment the last
+is done: more CPU under a build than judging on the first thread cost. So the
+watcher's events gather for 20 ms between one burst and the next (`watch.rs`,
+`gather`), and batches start 100 ms apart. A change after a quiet moment waits
+for neither.
+
 ## Mouse routing
 
 `src/app/mouse/`. The layer is split pure/impure on the `route.rs` / `focus.rs`
