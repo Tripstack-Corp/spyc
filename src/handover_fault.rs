@@ -24,7 +24,7 @@
 //!   session's jar runs, its spyc waiting for this one's jars),
 //!   `detach.released` (a jar let go, once per tab, task and `!` capture), and
 //!   `detach.kept` (the session saved again as this spyc's when its jar
-//!   didn't start).
+//!   didn't start, or a later try couldn't be saved).
 //! - `:upgrade` in spyc's own jar: `upgrade.saved`, `upgrade.released` (once
 //!   per tab, task and capture).
 //! - `:detach project`: `move.saved` (the new session on disk),

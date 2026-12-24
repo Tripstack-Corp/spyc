@@ -193,7 +193,10 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   `^a R` restarts is saved as soon as its program runs, and if spyc crashes
   before that, `spyc -r` still brings the restarted program back. It only
   writes when
-  something actually changed, so an idle spyc does no disk work.
+  something actually changed, so an idle spyc does no disk work. When a
+  save fails (a full disk, say) spyc says so once, with the cause, and
+  tries again by itself, at first after 2 s and in the end once a minute,
+  until it works; `:events` then says the session is saved again.
 - **Auto-save** — on quit, spyc saves column `a`'s directory, all pane
   tabs (command, label, directory: a shell tab's where its shell is, an
   agent tab's where the agent started), active tab, pane height, focus state,

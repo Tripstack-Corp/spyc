@@ -115,7 +115,7 @@ fn one_autosave_is_in_flight_at_a_time() {
         settle(app, &mut ctx);
         assert_eq!(app.runtime.autosaves.awaited(), 1, "a second one started");
         assert!(
-            app.runtime.autosave_due.at.is_some(),
+            app.runtime.autosave.due.is_some(),
             "the change was dropped"
         );
         assert!(
@@ -127,6 +127,23 @@ fn one_autosave_is_in_flight_at_a_time() {
         settle(app, &mut ctx);
         app.finish_autosave();
         assert_eq!(saved(), "one");
+    });
+}
+
+/// A change made while an autosave is in flight isn't in what that one
+/// wrote, so its landing doesn't count the change as saved.
+#[test]
+fn a_change_made_as_an_autosave_is_in_flight_is_saved_after_it() {
+    with_something_to_save(|app| {
+        let mut ctx = RunCtx::for_test();
+        settle(app, &mut ctx);
+        assert_eq!(app.runtime.autosaves.awaited(), 1, "premise: in flight");
+        set(app, "two");
+        app.finish_autosave();
+        assert_eq!(saved(), "one", "premise: the first one wrote the first value");
+        settle(app, &mut ctx);
+        app.finish_autosave();
+        assert_eq!(saved(), "two", "the change made meanwhile is unsaved");
     });
 }
 

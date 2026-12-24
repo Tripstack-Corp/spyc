@@ -360,7 +360,9 @@ starting a jar saves it and stops.
   first. So the pick can't tell which ended it, nor whether that was before
   the jar was asked, and its words, which name no time, are true of each.
   A jar already gone when the picker judged its row ended before, and the pick says nothing of it, whatever the row said. That check sits in the restore (`ended_since_asked`), so a
-  take-over and any restore that acts on an earlier ask make it too. A restore that
+  take-over and any restore that acts on an earlier ask make it too. A save that fails is no save: the flash then says the jar is
+  kept, not kept saved, with the cause, and the autosave tries again (#2100).
+  A restore that
   keeps no jar leaves its save to the autosave, unless it claimed the session
   and left a project of it: that one saves at once too, before its claim goes
   (`one-restore-adopts`, #1882). Once that spyc has gone, a later `spyc -r` of

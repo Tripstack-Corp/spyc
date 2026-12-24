@@ -157,9 +157,7 @@ impl App {
                 &format!("this agent's tab moved to session {name}"),
             );
         }
-        if self.autosave_session() {
-            self.runtime.autosave_last_saved_fp = Some(self.session_fingerprint());
-        }
+        self.autosave_now();
         crate::pause::at("move-tab.resaved");
         handover_fault::reached(Point::MoveTabResaved);
     }

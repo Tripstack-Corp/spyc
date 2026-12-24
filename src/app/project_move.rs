@@ -256,9 +256,7 @@ impl App {
         crate::mcp::panes_moved(panes);
         // Severed first, so what dropping a tab sends its jar goes nowhere.
         self.forget_project(id, &format!("this agent's project moved to session {name}"));
-        if self.autosave_session() {
-            self.runtime.autosave_last_saved_fp = Some(self.session_fingerprint());
-        }
+        self.autosave_now();
         crate::pause::at("move.resaved");
         handover_fault::reached(Point::MoveResaved);
     }
@@ -553,7 +551,7 @@ impl App {
         self.carry_live(&mut own);
         let kept = crate::state::sessions::save_session_durably(&own);
         if kept.is_ok() {
-            self.runtime.autosave_last_saved_fp = Some(self.session_fingerprint());
+            self.note_session_saved();
             handover_fault::reached(Point::TakeSaved);
         }
         if kept.is_ok()
@@ -604,7 +602,7 @@ impl App {
         let mut own = self.build_manifest();
         self.carry_live(&mut own);
         if crate::state::sessions::save_session_durably(&own).is_ok() {
-            self.runtime.autosave_last_saved_fp = Some(self.session_fingerprint());
+            self.note_session_saved();
             handover_fault::reached(Point::TakeTabsSaved);
             if let Err(e) = crate::state::sessions::remove_session(manifest.id) {
                 crate::spyc_debug!("attach: {name}'s file stays: {e:#}");

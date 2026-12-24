@@ -247,9 +247,12 @@ impl App {
                 Moving::Project(_) | Moving::Tab { .. } => {}
             }
             self.let_go_handover();
-            self.state.flash_info(format!(
-                "{shown} runs on as session {name}: `spyc attach {name}` reaches it"
-            ));
+            let told =
+                format!("{shown} runs on as session {name}: `spyc attach {name}` reaches it");
+            match self.say_unsaved() {
+                None => self.state.flash_info(told),
+                Some(why) => self.state.flash_error(format!("{told}; {why}")),
+            }
         }
         drawn
     }
@@ -328,5 +331,63 @@ impl App {
             stopped.join(", ")
         ));
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #2100: a project whose session's jar runs is let go, and this session
+    /// saved without it. When that save fails, this session's file still
+    /// names the project's jars, so the detach says so, with the cause, and
+    /// the loop saves again once it can.
+    #[test]
+    fn a_detach_whose_own_session_cant_be_saved_says_so_and_saves_it_later() {
+        let tmp = tempfile::tempdir().unwrap();
+        let homes = ["xproj", "yproj"].map(|d| tmp.path().join(d));
+        for home in &homes {
+            std::fs::create_dir(home).unwrap();
+        }
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let mut app = App::test_app(homes[0].clone());
+            app.state.session_id = Some(77);
+            let x = app.state.active;
+            app.ready_test_project(x, &homes[0]);
+            app.add_test_project(&homes[1]);
+            app.make_active(x);
+            app.autosave_now();
+            // Its clock starts before any time spyc reads below.
+            let mut ctx = crate::app::RunCtx::for_test();
+            let file = crate::state::sessions::sessions_dir()
+                .unwrap()
+                .join("77.json");
+            std::fs::remove_file(&file).expect("premise: the session is saved");
+            std::fs::create_dir(&file).unwrap();
+            app.runtime.moved_starts.land(Progress::Done(MovedStart {
+                shown: "xproj".into(),
+                name: "MOVED_NAME".into(),
+                moving: Moving::Project(x),
+                panes: Vec::new(),
+                id: 78,
+                started: Ok(()),
+            }));
+            app.apply_moved_starts();
+            assert!(!app.state.has_project(x), "premise: the project went");
+            let flash = app.flash_text().unwrap_or_default().to_string();
+            assert!(
+                flash.contains("spyc attach MOVED_NAME")
+                    && flash.contains("Is a directory")
+                    && flash.contains("tries again"),
+                "the unsaved session isn't said: {flash:?}"
+            );
+            std::fs::remove_dir(&file).unwrap();
+            app.settle_autosave(ctx.last_refresh, &mut ctx);
+            let at = ctx.scheduler.next().expect("nothing wakes the loop again");
+            app.settle_autosave(at, &mut ctx);
+            let saved = crate::state::sessions::load_manifests();
+            assert_eq!(saved.len(), 1, "{saved:?}");
+            assert_eq!(saved[0].projects.len(), 1, "the project that went is saved");
+        });
     }
 }
