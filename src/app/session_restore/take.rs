@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use crate::app::{App, Effect, Mode, Prompt, PromptKind};
 use crate::state::sessions::claim::{self, Shown};
-use crate::state::sessions::{Judged, Manifest, SavedProgramState, SavedTab, Taken};
+use crate::state::sessions::{Judged, Manifest, SavedProgramState, SavedProject, SavedTab, Taken};
 
 /// How a session is named to a person: its name came off disk, perhaps
 /// another machine's, so through the one cleaner (#1868).
@@ -390,10 +390,19 @@ pub(super) fn left_with(read: &Manifest, held: &HashSet<PathBuf>) -> Option<Stri
     if !theirs(read) {
         return None;
     }
-    let tabs = read.projects.iter().flat_map(|p| &p.tabs);
-    let tabs = tabs.filter(|t| t.jar_socket.as_ref().is_some_and(|s| held.contains(s)));
+    let tabs = |p: &SavedProject| {
+        let sockets = p.tabs.iter().filter_map(|t| t.jar_socket.as_ref());
+        sockets.filter(|s| held.contains(*s)).count()
+    };
     let tasks = read.tasks.iter().filter(|t| held.contains(&t.jar_socket));
-    let counts = [(tabs.count(), "tab(s)"), (tasks.count(), "task(s)")];
+    let counts = [
+        (read.projects.iter().map(tabs).sum(), "tab(s)"),
+        (
+            read.closed_projects.iter().map(|c| tabs(&c.project)).sum(),
+            "tab(s) of closed projects",
+        ),
+        (tasks.count(), "task(s)"),
+    ];
     let what: Vec<String> = (counts.iter())
         .filter(|(n, _)| *n > 0)
         .map(|(n, what)| format!("{n} {what}"))
