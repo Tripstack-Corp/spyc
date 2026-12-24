@@ -482,7 +482,8 @@ fn prune_old(dir: &std::path::Path, just_saved: &std::path::Path) {
             (e.path, saved)
         })
         .collect();
-    for path in prune_sparing(files, just_saved, MAX_SESSIONS, kept_from_the_prune) {
+    let now = std::time::SystemTime::now();
+    for path in prune_sparing(files, just_saved, (MAX_SESSIONS, now), kept_from_the_prune) {
         let _ = crate::state::private::remove(&path);
     }
 }
@@ -494,26 +495,33 @@ fn prune_victims(
     keep: &std::path::Path,
     max: usize,
 ) -> Vec<PathBuf> {
-    prune_sparing(files, keep, max, |_| false)
+    let now = std::time::SystemTime::now();
+    prune_sparing(files, keep, (max, now), |_| false)
 }
 
-/// The session files to delete to get back down to `max`: the least recently
-/// written, never `keep`, the file the current save just wrote, and none
-/// `spared` says so of: a session whose spyc runs keeps its file however long
-/// it has sat idle (H8 of the 3.0 review). The directory holds more than
-/// `max` only while more than that many are spared. `spared` is asked only
-/// of a file that would go.
+/// How far ahead of the clock a session file may be dated and still rank by
+/// its date: two machines that share a home differ by less.
+const AHEAD_AT_MOST: std::time::Duration = std::time::Duration::from_hours(1);
+
+/// The session files to delete to get back down to `max`: those dated more
+/// than [`AHEAD_AT_MOST`] ahead of `now`, whose dates say nothing of when
+/// they were written (#2116), then the least recently written, never `keep`,
+/// the file the current save just wrote, and none `spared` says so of: a
+/// session whose spyc runs keeps its file however long it has sat idle (H8 of
+/// the 3.0 review). The directory holds more than `max` only while more than
+/// that many are spared. `spared` is asked only of a file that would go.
 ///
 /// SPYC-TRAP(session-prune-by-last-save): rank by write time, never by name.
 fn prune_sparing(
     mut files: Vec<(PathBuf, std::time::SystemTime)>,
     keep: &std::path::Path,
-    max: usize,
+    (max, now): (usize, std::time::SystemTime),
     spared: impl Fn(&std::path::Path) -> bool,
 ) -> Vec<PathBuf> {
     let excess = files.len().saturating_sub(max);
     files.retain(|(path, _)| path != keep);
-    files.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+    let ahead = |written: std::time::SystemTime| written > now + AHEAD_AT_MOST;
+    files.sort_by_cached_key(|(path, written)| (!ahead(*written), *written, path.clone()));
     files
         .into_iter()
         .map(|(path, _)| path)

@@ -395,7 +395,8 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   Enter to restore, n for a new session, 1-9 for direct selection.
 - Capped at the 20 most recently saved sessions. A session you restore
   keeps its place by when it was last saved, not when it was created, and
-  one restored only in part keeps what was left in it.
+  one restored only in part keeps what was left in it. A session whose file
+  is dated more than an hour ahead of the clock is the first to go.
 - A quit that ends all a session had to bring back, a background task with
   no tab open say, leaves no session in the list.
 - **A session a later spyc saved** — back on an older spyc, a session
