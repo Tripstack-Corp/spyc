@@ -150,6 +150,35 @@ fn a_quit_keeps_a_session_with_anything_of_the_users_in_it() {
     assert!(lost.is_empty(), "{}", lost.join("\n"));
 }
 
+/// A quit whose save fails says so, with the cause, and keeps the older file:
+/// the saves may work again by the time its task has ended.
+#[test]
+fn a_quit_whose_save_fails_says_so_and_keeps_the_older_file() {
+    let dir = short_dir();
+    let _program = EndIfOutlived(dir.path());
+    crate::state::with_state_root(&dir.path().join("state"), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        app.state.session_id = Some(ID);
+        start(&mut app, dir.path(), End::Lost);
+        assert!(app.autosave_now(), "premise: saved while the task ran");
+        let file = crate::state::sessions::sessions_dir().unwrap();
+        let file = file.join(format!("{ID}.json"));
+        let older = std::fs::read(&file).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).expect("a folder where the file goes fails the save");
+        app.save_session();
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::write(&file, older).unwrap();
+        app.end_tasks_at_quit();
+        let said = app.exit_summary.clone().unwrap_or_default();
+        assert!(
+            said.starts_with("session NOT saved (") && said.contains("Is a directory"),
+            "the failure isn't said: {said:?}"
+        );
+        assert!(session_exists(ID), "the older file went: {said:?}");
+    });
+}
+
 /// The one session a quit removes: this spyc's own, that never had more than
 /// the task.
 #[test]
