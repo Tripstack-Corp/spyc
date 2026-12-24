@@ -471,7 +471,9 @@ project.
 
 A session's spyc starting in its jar (as `^d` or `:upgrade` hands the session over) waits for
 that jar to answer for as long as the jar runs. After 20 s with no answer it says so on the
-terminal, naming the jar and its pid, and that `^C` stops waiting. `^C`, or a terminate signal,
+terminal, naming the jar and its pid, and that `^C` stops waiting; when the folder the
+jar's socket is in is open to other users, which spyc won't connect through, it says that
+instead, and goes on once you close it. `^C`, or a terminate signal,
 stops the wait: spyc says the jar still runs, or that it can't tell, and that `spyc attach NAME`
 reaches it, and exits having started nothing, the jar left as it was. When the jar answers but won't
 take its spyc, or another session has the name by then, spyc says so and exits having started

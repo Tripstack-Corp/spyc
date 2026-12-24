@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use spyc_jar::proto::{Msg, Role};
 
+use super::super::place;
 use super::{LINK_WAIT, OwnJar, own_session, shown_name};
 
 mod wont_take;
@@ -76,6 +77,9 @@ impl Stopped {
 struct Named {
     name: String,
     pid: Option<u32>,
+    /// Why spyc doesn't trust the folder its socket is in, when it doesn't:
+    /// spyc connects to no jar there until that is put right (#2569).
+    folder: Option<String>,
 }
 
 impl Named {
@@ -91,9 +95,13 @@ impl Named {
             (_, spyc_jar::lock::Holder::Held(pid)) => Some(pid),
             _ => None,
         };
+        let folder = socket
+            .parent()
+            .and_then(|dir| place::trusted_dir(dir).err());
         Self {
             name: spyc_jar::client::shown(&name),
             pid,
+            folder: folder.map(|why| spyc_jar::client::shown(&format!("{why:#}"))),
         }
     }
 
@@ -107,9 +115,15 @@ impl Named {
 
     /// The notice of a wait that has gone on for a `LINK_WAIT`.
     fn waiting(&self) -> String {
-        format!(
-            "spyc: waiting for its session jar {} to answer; ^C stops waiting",
-            self.shown()
+        let jar = self.shown();
+        self.folder.as_ref().map_or_else(
+            || format!("spyc: waiting for its session jar {jar} to answer; ^C stops waiting"),
+            |why| {
+                format!(
+                    "spyc: can't reach its session jar {jar} yet: {why}. It goes on once that is \
+                     put right; ^C stops waiting"
+                )
+            },
         )
     }
 
