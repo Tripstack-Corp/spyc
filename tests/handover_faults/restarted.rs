@@ -132,7 +132,7 @@ fn no_jar_left_over(world: &World, r: &Spyc) {
 }
 
 /// `spyc -r`, its one session picked.
-fn restored(world: &World) -> Spyc {
+pub fn restored(world: &World) -> Spyc {
     let name = session_name(world);
     let (r, _, number) = spyc_r_row_in(world, &name, "hr");
     r.type_keys(&[number]);
@@ -237,6 +237,65 @@ fn a_tab_a_save_caught_starting_starts_again_once_its_program_has_ended() {
         r.tail()
     );
     no_check_fired(&world, "after the -r");
+}
+
+/// A quit while the tab's first start stands at `point`, the save made and
+/// `ran` programs started: the quit ends what there is, so `spyc -r` starts
+/// the tab again.
+fn a_tab_quit_as_it_starts_starts_again(point: &str, ran: usize) {
+    let _turn = Turn::take();
+    let world = world_pausing_at(point);
+    let go = fifo(&world, point);
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let _ = std::process::Command::new(spyc)
+        .arg("--version")
+        .fork_output();
+    let mut a = Spyc::start(
+        &world,
+        spyc,
+        (&world.home("ha", 1), &world.project("alpha")),
+        &[],
+        None,
+    );
+    let held = hold(&go, "the tab's start stands");
+    a.type_keys(b"\x01k:q\r");
+    let says = |what: &str| squeezed(&a.text()).contains(what);
+    eventually("spyc asks to quit", || says("quitanyway?"), || a.tail());
+    a.type_keys(b"y");
+    eventually(
+        "the quit waits for the start",
+        || says("stillstarting,toendthem"),
+        || a.tail(),
+    );
+    drop(held);
+    std::fs::remove_file(&go).unwrap();
+    assert!(a.exit().success(), "the quit failed: {}", a.tail());
+    assert_eq!(world.starts().len(), ran, "premise: what the start ran");
+    let left = running_programs(&world);
+    assert!(left.is_empty(), "the quit left the programs {left:?}");
+    let r = restored(&world);
+    let refused = || squeezed(&r.text()).contains("can'tberestarted");
+    eventually(
+        "the -r spyc starts the tab, or refuses to",
+        || world.starts().len() > ran || refused(),
+        || r.tail(),
+    );
+    assert!(
+        !refused() && world.starts().len() == ran + 1,
+        "the tab wasn't started, though the quit ended all it had: {}",
+        r.tail()
+    );
+    no_check_fired(&world, "after the -r");
+}
+
+#[test]
+fn a_tab_quit_before_its_jar_is_asked_starts_again() {
+    a_tab_quit_as_it_starts_starts_again("jar-spawned", 0);
+}
+
+#[test]
+fn a_tab_quit_once_its_program_runs_starts_again() {
+    a_tab_quit_as_it_starts_starts_again("tab.jar-started", 1);
 }
 
 /// A home whose one tab runs `program` once it has noted its start, in a jar
