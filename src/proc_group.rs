@@ -361,10 +361,15 @@ fn errno_in(why: &str) -> i32 {
 fn read_start(pid: u32) -> Result<Raw, i32> {
     let srch = rustix::io::Errno::SRCH.raw_os_error();
     let stat = read_stat(pid).map_err(|e| {
-        if e.kind() == std::io::ErrorKind::NotFound {
+        // `/proc` may not show a process that runs: not mounted, or hiding
+        // what spyc may not look at (`hidepid`). One a signal finds hasn't
+        // gone (#2533).
+        if e.kind() != std::io::ErrorKind::NotFound {
+            e.raw_os_error().unwrap_or(0)
+        } else if signalable(pid) == Signalable::NoSuchProcess {
             srch
         } else {
-            e.raw_os_error().unwrap_or(0)
+            0
         }
     })?;
     // `comm` is parenthesized and may hold anything: count from the last `)`.
@@ -774,8 +779,11 @@ pub fn left_of_exactly(pid: u32, started: u64, exact: Exact) -> Left {
     if exact::other_boot(exact, read.exact) == Some(true) {
         return Left::default();
     }
-    let gone = matches!(read.start, Start::Gone);
-    let judged = (!gone).then(|| saved_exactly(pid, started, exact));
+    // One read, and a look after it: a program that ends between them has
+    // gone, and what it left is looked for (#2533).
+    let runs = signalable(pid);
+    let gone = matches!(read.start, Start::Gone) || runs == Signalable::NoSuchProcess;
+    let judged = (!gone).then(|| judge_exactly(runs, read, started, exact));
     if judged.is_some_and(|j| !matches!(j, Saved::Ours | Saved::Unconfirmed)) {
         return Left::default();
     }
