@@ -42,9 +42,9 @@
 //! - **A string may be due** ([`Owed::doubtful`]): it was asked for through a
 //!   tmux, which drops a question without a word when it passes nothing on.
 //!   A lone `Esc` goes at once, as for DA1's answer: tmux hands a string's
-//!   start on as one key, Alt+`_`. That is held for the `G` of a kitty
-//!   graphics answer, and the answer for the rest of it, each for
-//!   [`TMUX_WAIT`] at most. Any other key lets go of an Alt+`_` at once.
+//!   start on as one key, Alt+`_`. That is held for the `Gi=31` of a kitty
+//!   graphics answer, and the answer for the rest of it, each key for
+//!   [`TMUX_WAIT`] at most. Any other key lets go of what was typed at once.
 //! - **Not due**: nothing is held for a key still to come, so a typed `Esc`,
 //!   Alt+Shift+P or Alt+_ goes at once, in its own write, as it would with no
 //!   filter. Only a string that has already come with its start (in the same
@@ -99,6 +99,11 @@ const DCS_OPENINGS: [&str; 5] = ["1$r", "0$r", "1+r", "0+r", ">|"];
 
 /// What a kitty graphics reply opens with after `ESC _`.
 const APC_OPENINGS: [&str; 1] = ["G"];
+
+/// What kitty's answer to the probe's question opens with after `ESC _`: the
+/// probe asks with the id 31 (`image_probe`). Asked for where a string may
+/// never come: a hand types `G` after an Alt+`_`, never this (#2555).
+const KITTY_ANSWER: &str = "Gi=31";
 
 /// Where DA1's answer stands, the last a terminal gives.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -272,6 +277,11 @@ fn opening(intro: char, after: &str) -> Option<bool> {
     } else {
         &APC_OPENINGS
     };
+    one_of(openings, after)
+}
+
+/// [`opening`], against `openings`.
+fn one_of(openings: &[&str], after: &str) -> Option<bool> {
     if openings.contains(&after) {
         Some(true)
     } else {
@@ -382,9 +392,14 @@ impl ReplyStrings {
             }
             (State::Opening(intro), Class::Char(c)) => {
                 self.after.push(c);
-                match opening(intro, &self.after) {
+                let opened = if maybe(intro) {
+                    one_of(&[KITTY_ANSWER], &self.after)
+                } else {
+                    opening(intro, &self.after)
+                };
+                match opened {
                     Some(true) => Some(State::Body),
-                    Some(false) if more => Some(State::Opening(intro)),
+                    Some(false) if more || maybe(intro) => Some(State::Opening(intro)),
                     _ => None,
                 }
             }
@@ -460,6 +475,9 @@ impl ReplyStrings {
     /// What is held is a string whose start a reply's opening follows
     /// (`ESC P` then `1$r`, `ESC _` then `G`, …), which no hand types.
     fn opened_as_reply(&self) -> bool {
+        if matches!(self.state, State::Opening(_)) {
+            return false;
+        }
         let mut classes = self.held.iter().map(class);
         let intro = match classes.next() {
             Some(Class::AltIntro(intro) | Class::Intro(intro)) => intro,
