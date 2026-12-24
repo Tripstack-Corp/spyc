@@ -253,6 +253,14 @@ setting alike: nothing decides what a build does by its version
   `one_function_starts_a_tabs_program_and_checks_first`, which lists the
   other primitives that start a program (the session's own jar, `exec`) and
   why each starts no tab's.
+  An exit seen settles it for a restart's first look too (#2177). A jar sends
+  the exit before it takes its socket and lock file away and ends, and for
+  that while `jar::held` still says it may hold a program. So a tab that has
+  seen its program exit names no jar to end first (`App::held_jar_of`): the
+  restart asks nothing, refuses nothing and doesn't wait on that jar, as once
+  the jar has gone. A lost connection is no exit. Guarded by
+  `a_restart_right_after_its_programs_exit_is_not_refused_as_its_jar_ends`
+  and `a_restart_right_after_its_programs_exit_asks_nothing_as_its_jar_ends`.
   A tab's saved jar and program change in one step (#1869): each saved tab
   says what its save knew of its program (`SavedTab::program_state`): it
   runs, was told to end, ended, or a start in its place was in flight, the jar
