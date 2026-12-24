@@ -141,6 +141,15 @@ impl FakeJar {
         self.answering.lock().held = true;
     }
 
+    /// Wait until [`Self::hold_answers`] holds an answer back: the jar has
+    /// read an `Input` frame and the ping behind it, and said what else it
+    /// says of the frame.
+    pub fn until_an_answer_is_held(&self) {
+        crate::patience::until("the jar to hold back an answer", HEARD_POLL, || {
+            self.answering.lock().owed.is_some()
+        });
+    }
+
     /// Send one answer [`Self::hold_answers`] holds back, or the next one,
     /// when the jar hasn't read its ping yet.
     pub fn answer_one(&mut self) {

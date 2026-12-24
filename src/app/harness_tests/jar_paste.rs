@@ -282,3 +282,29 @@ fn a_paste_keeps_its_marks_in_a_tab_moved_to_a_task_and_back() {
         jar.vanish();
     });
 }
+
+/// What a pane says of the marks, for the pane that takes its place: nothing
+/// until it has read the replay, or a tab whose lease lapsed again by then
+/// would start with the marks off.
+#[test]
+fn a_pane_says_whether_pastes_are_marked_only_once_it_knows() {
+    for (replay, marked) in [(&b"\x1b[?2004hready"[..], true), (b"ready", false)] {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            let mut jar = taken_back(&mut app, replay.len());
+            let says = |app: &mut App| tabs(app).active().known_paste_mode();
+            assert_eq!(says(&mut app), None, "it has read nothing");
+            jar.send(&Msg::Output {
+                offset: 0,
+                bytes: replay.to_vec(),
+            });
+            eventually("the pane has read the replay", || {
+                app.drain_pane_output();
+                tabs(&mut app).active().host.replay_ended()
+            });
+            assert_eq!(says(&mut app), Some(marked));
+            jar.vanish();
+        });
+    }
+}

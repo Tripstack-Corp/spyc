@@ -574,6 +574,40 @@ mod checks {
         }
     }
 
+    /// #2608: the jar refuses a key, and its connection ends before the pong
+    /// behind the refusal. The refusal alone says that the program never read
+    /// the key: it goes again, and the tab says nothing of a lost one.
+    #[test]
+    fn a_key_refused_as_its_jar_goes_goes_again() {
+        let (jar, mut host) = super::super::fake::host_in_fake_jar(std::process::id());
+        jar.hold_answers();
+        jar.refuse_inputs(1, proto::reason::INVALID);
+        host.write_all(b"K").expect("queued");
+        jar.until_an_answer_is_held();
+        jar.vanish();
+        assert_eq!(kept_once_it_went(&host), [b"K".to_vec()]);
+        assert_eq!(host.take_jar_notes(), Vec::<String>::new());
+    }
+
+    /// #2608: a program that ends with a key unanswered will never read it, and
+    /// its tab isn't taken back. Its writer leaves the connection open: closed
+    /// under a jar that reads slowly, it could drop the word that its exit was
+    /// heard, which the jar waits for.
+    #[test]
+    fn a_key_unanswered_as_its_program_ends_closes_nothing() {
+        let (mut jar, host) = a_key_unanswered();
+        jar.send(&proto::Msg::Exited {
+            code: 0,
+            signaled: false,
+        });
+        assert_eq!(kept_once_it_went(&host), Vec::<Vec<u8>>::new());
+        assert_eq!(host.take_jar_notes(), Vec::<String>::new());
+        assert!(
+            !host.jar_signals().expect("a jar").closing(),
+            "the writer closed the connection as the program ended"
+        );
+    }
+
     /// The next `count` bytes the jar takes, as the `Input` and `Reply` frames
     /// they came in, empty ones aside.
     fn frames_of(jar: &super::super::fake::FakeJar, count: usize) -> Vec<proto::Msg> {

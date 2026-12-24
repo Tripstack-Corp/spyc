@@ -1278,6 +1278,64 @@ mod tests {
         }
     }
 
+    /// An outbox no writer serves, over `sock`, and what it queues.
+    fn unserved(sock: UnixStream) -> (Outbox, mpsc::Receiver<Queued>) {
+        let (queue, frames) = mpsc::channel();
+        let out = Outbox {
+            queue,
+            sock: Arc::new(sock),
+            queued: Arc::default(),
+            writing: Arc::default(),
+            closing: Arc::default(),
+        };
+        (out, frames)
+    }
+
+    /// #2608: frames sent together go to the writer as one write, so a client
+    /// stopped just after an input it sent has sent the ping that asks for
+    /// its answer too.
+    #[test]
+    fn frames_sent_together_go_in_one_write() {
+        let (ours, _jar) = UnixStream::pair().unwrap();
+        let (out, frames) = unserved(ours);
+        let msgs = [
+            Msg::Ping { n: 1 },
+            Msg::Input {
+                bytes: b"k".to_vec(),
+            },
+            Msg::Ping { n: 2 },
+        ];
+        out.send_all(&msgs).unwrap();
+        let Ok(Queued::Frames(bytes, lens)) = frames.try_recv() else {
+            panic!("nothing was queued");
+        };
+        let each = msgs.each_ref().map(proto::encode);
+        assert_eq!(bytes, each.concat(), "one write holds every frame");
+        assert_eq!(lens, each.map(|frame| frame.len()));
+        assert!(frames.try_recv().is_err(), "a second write was queued");
+    }
+
+    /// #2608: an input whose write is still in hand once the wait is out may
+    /// yet go, so nothing says that it never went until the writer has ended.
+    #[test]
+    fn an_input_still_being_written_may_yet_go() {
+        let (ours, _jar) = UnixStream::pair().unwrap();
+        let (out, _frames) = unserved(ours);
+        let input = Msg::Input {
+            bytes: b"k".to_vec(),
+        };
+        out.send(&input).unwrap();
+        assert!(
+            !out.input_never_went(Duration::ZERO),
+            "its writer hasn't ended"
+        );
+        drop(WriterEnded(&out.writing));
+        assert!(
+            out.input_never_went(Duration::ZERO),
+            "its writer ended without it"
+        );
+    }
+
     /// Pings keep the jar's deadline when the owner has nothing to say.
     #[test]
     fn an_idle_outbox_pings() {
