@@ -173,6 +173,155 @@ mod checks {
         );
     }
 
+    /// The token file of the jar at `socket`, and its owner record, as they
+    /// are: each `None` when it isn't there.
+    fn token_kept(state: &Path, socket: &Path) -> (Option<Vec<u8>>, Option<Vec<u8>>) {
+        let stem = socket.file_stem().unwrap();
+        let read = |dir: &str| std::fs::read(state.join(dir).join(stem)).ok();
+        (read("jar-tokens"), read("jar-token-owners"))
+    }
+
+    /// A start whose jar's binary is as `make` leaves it in spyc's state,
+    /// which it names, fails before that jar runs, for `why`: the token file
+    /// it found, with a token kept and with none, is left as it was (#2151).
+    fn a_start_that_never_ran_its_jar_leaves_the_token(make: impl Fn(&Path) -> PathBuf, why: &str) {
+        let left: Vec<_> = [Some(b"the session's before".as_slice()), None]
+            .into_iter()
+            .map(|kept| {
+                let (state, dir) = (tempfile::tempdir().unwrap(), TestDir::new("tn"));
+                let binary = make(state.path());
+                let hold = Duration::from_secs(3600);
+                let place = place(dir.path(), state.path(), binary, hold);
+                let socket = socket_in(&place.prepare_sessions().unwrap(), NAME).unwrap();
+                if let Some(kept) = kept {
+                    crate::state::with_state_root(state.path(), || {
+                        super::super::tokens::save(&place, &socket, kept).unwrap();
+                    });
+                }
+                let before = token_kept(state.path(), &socket);
+                assert_eq!(before.0.as_deref(), kept, "premise: the token kept there");
+                assert_eq!(before.1.is_some(), kept.is_some(), "premise: its owner");
+                let ended = wait_for(start_on(place, state.path(), dir.path(), || {}));
+                assert!(
+                    matches!(&ended, Err((false, said)) if said.contains(why)),
+                    "premise: the start fails as {why:?}: {ended:?}"
+                );
+                token_kept(state.path(), &socket) == before
+            })
+            .collect();
+        assert_eq!(
+            left,
+            [true, true],
+            "a start that never ran its jar didn't leave the token file as it found it \
+             (a token kept there, none kept)"
+        );
+    }
+
+    /// #2151: `spyc-jar` gone, as in the middle of a reinstall: the spawn
+    /// fails, and the token file is as the start found it.
+    #[test]
+    fn a_start_whose_jar_binary_is_missing_gives_back_the_token_it_found() {
+        a_start_that_never_ran_its_jar_leaves_the_token(
+            |state| state.join("no-spyc-jar"),
+            "No such file or directory",
+        );
+    }
+
+    /// #2151: a `spyc-jar` kept in spyc's state that others may write is
+    /// refused before it is run, and the token file is as the start found it.
+    #[test]
+    fn a_start_refused_a_binary_others_can_write_gives_back_the_token_it_found() {
+        use std::os::unix::fs::PermissionsExt;
+        a_start_that_never_ran_its_jar_leaves_the_token(
+            |state| {
+                let open = state.join("open-jar");
+                crate::fork_lock::write_program(&open, "#!/bin/sh\nexit 3\n").unwrap();
+                std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o777)).unwrap();
+                open
+            },
+            "it was moved aside",
+        );
+    }
+
+    /// A start whose jar fails leaves the token another starter, which
+    /// skipped the start lock, kept over its own meanwhile: that one's jar
+    /// may run, and only that token reaches it.
+    #[test]
+    fn a_failed_start_leaves_a_token_another_starter_kept_over_its_own() {
+        let (state, dir) = (tempfile::tempdir().unwrap(), TestDir::new("to"));
+        let binary = dir.path().join("another-starters");
+        let token = state.path().join("jar-tokens").join(NAME);
+        crate::fork_lock::write_program(
+            &binary,
+            format!(
+                "#!/bin/sh\nprintf 'the other starter' > '{}'\nexit 1\n",
+                token.display()
+            ),
+        )
+        .unwrap();
+        let hold = Duration::from_secs(3600);
+        let place = place(dir.path(), state.path(), binary, hold);
+        let socket = socket_in(&place.prepare_sessions().unwrap(), NAME).unwrap();
+        crate::state::with_state_root(state.path(), || {
+            super::super::tokens::save(&place, &socket, b"the session's before").unwrap();
+        });
+        let ended = wait_for(start_on(place, state.path(), dir.path(), || {}));
+        assert!(
+            matches!(&ended, Err((false, _))),
+            "premise: the start fails: {ended:?}"
+        );
+        assert_eq!(
+            token_kept(state.path(), &socket).0.as_deref(),
+            Some(b"the other starter".as_slice()),
+            "a failed start replaced the token another starter kept"
+        );
+    }
+
+    /// Notes that panic once the jar runs: the start asks `stopped` only
+    /// then.
+    struct PanicsOnceItRuns;
+
+    impl StartNotes for PanicsOnceItRuns {
+        fn stopped(&mut self) -> bool {
+            panic!("the asker panicked");
+        }
+    }
+
+    /// A start that panics once its jar runs leaves that jar its token: the
+    /// jar runs on, and nothing else reaches it.
+    #[test]
+    fn a_start_that_panics_once_its_jar_runs_leaves_the_jar_its_token() {
+        let state = tempfile::tempdir().unwrap();
+        let dir = TestDir::new("tp");
+        let place = place(
+            dir.path(),
+            state.path(),
+            built_jar(),
+            Duration::from_secs(3600),
+        );
+        let socket = socket_in(&place.prepare_sessions().unwrap(), NAME).unwrap();
+        let started = start_on(place, state.path(), dir.path(), PanicsOnceItRuns);
+        crate::patience::until("the start to panic", LOOK, || started.is_finished());
+        assert!(started.join().is_err(), "premise: the start panicked");
+        crate::patience::until("its jar to answer", LOOK, || {
+            spyc_jar::client::answers_now(&socket)
+        });
+        let token = token_kept(state.path(), &socket)
+            .0
+            .expect("a jar that runs lost its token");
+        let owned = super::super::place::connect(
+            &socket,
+            spyc_jar::proto::Role::Owner,
+            crate::patience::HANG_GUARD,
+            &token,
+        );
+        assert!(
+            owned.is_ok(),
+            "the token kept isn't the running jar's: {:?}",
+            owned.err()
+        );
+    }
+
     /// A start whose jar doesn't speak this wire version (it says so and
     /// exits 75 before it reads anything) names that in the words a tab's
     /// start uses, not as a bare exit, with the tab's hint to check spyc's

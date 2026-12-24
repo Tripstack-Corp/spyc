@@ -546,7 +546,8 @@ the tabs and tasks that end with it and the archives whose unwritten changes it 
 first (`-y` doesn't ask, and says afterwards which changes it dropped). An archive changed
 after the question is kept, as [Archives](archives.md) says. Like `spyc attach`, it refuses to run
 from inside spyc, a pane or a shell spyc started; run it from a terminal outside spyc. The session is saved, so `spyc -r`
-can bring it back, its programs started afresh. `^D` detaches too: most
+can bring it back, its programs started afresh, and its name is free for it as soon as
+`spyc shutdown` returns, which says so in the rare case that the jar holds the name a while longer. `^D` detaches too: most
 terminals send it as `^d`. A session renamed with `:name` while it runs in its own jar
 keeps the name it started as too: `spyc attach` finds it by either.
 

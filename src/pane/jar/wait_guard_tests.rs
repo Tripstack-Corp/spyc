@@ -44,7 +44,7 @@ mod checks {
     ];
 
     /// The rest, by file and name, with what running out costs.
-    const SHORTER: [(&str, &str, &str); 46] = [
+    const SHORTER: [(&str, &str, &str); 47] = [
         (
             "src/pane/jar/attach.rs",
             "TERM_GRACE",
@@ -185,6 +185,11 @@ mod checks {
             "src/pane/jar/shutdown.rs",
             "SHUTDOWN_POLL",
             "how often `spyc shutdown` looks for the session's spyc to end, not a wait",
+        ),
+        (
+            "src/pane/jar/shutdown.rs",
+            "COLLECT_WAIT",
+            "how long `spyc shutdown` gives an ended session's jar to hand its exit over and end: running out says the jar still holds the name, as its lock does",
         ),
         (
             "src/pane/jar/snapshots.rs",

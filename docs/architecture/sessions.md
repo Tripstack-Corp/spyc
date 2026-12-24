@@ -164,6 +164,16 @@ gone by its start time; `spyc attach` also checks the spyc it attached to, by
 its pid and start time. A socket file a cleaner removed, its lock held, is a
 running session. A session no file speaks for keeps its token.
 
+A session jar's token is on disk before its jar runs, so a start that fails
+puts back what the token file held before it, whichever step failed
+(`session::TokenGiveBack`, #2151). A panic doesn't: the jar may be running, and
+only that token reaches it.
+
+A session jar whose spyc has ended keeps the exit for an owner, and with it the
+session's name (`attach::named_elsewhere` counts it). A quit from an attached
+terminal has that owner; `spyc shutdown` of a detached session collects the
+exit itself, so the jar ends and the name is free (#2195).
+
 ## A jar's start is marked before the jar runs
 
 <!-- SPYC-TRAP: jar-start-marked-first -->
@@ -238,7 +248,8 @@ nothing can look for, and refused it for good. The mark now says `unasked`
 until an owner's hello is about to go: `place::connect_owner`,
 `place::connect_owner_asking` and `place::connect_owner_at_most`, the only
 roads to one (a start, a take-back, a restart's end, a discard, the end of what
-a closed tab or a quit leaves starting), first write the mark without it, and
+a closed tab or a quit leaves starting, a `spyc shutdown` collecting its
+session's exit), first write the mark without it, and
 send no hello when they can't. Written after the hello, a crash between the two
 would leave a program running that the mark says never started, and `spyc -r`
 would start a second. A spyc from before the mark said so asks without clearing it, so the

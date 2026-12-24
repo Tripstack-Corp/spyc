@@ -305,6 +305,28 @@ const DISCARD_WAIT: Duration = Duration::from_secs(5);
 /// How often a discard looks for the program's exit, within [`DISCARD_WAIT`].
 const DISCARD_POLL: Duration = Duration::from_millis(200);
 
+/// Own the jar at `socket`, connecting for at most `wait`, to hear its
+/// program's exit: that comes in the stream an owner asks for, and nothing
+/// the program printed before is wanted. Refused while the jar has an owner.
+/// `tokens` is where the jar's token and its start's mark are kept.
+pub(super) fn own_for_its_exit(
+    tokens: &Path,
+    socket: &Path,
+    token: &[u8],
+    wait: Duration,
+) -> anyhow::Result<spyc_jar::client::Client> {
+    let (jar, welcome) = super::place::connect_owner(tokens, socket, wait, token)?;
+    let head = match welcome {
+        Msg::Welcome { head, .. } => head,
+        _ => 0,
+    };
+    jar.send(&Msg::Replay { from: head })?;
+    // SPYC-TRAP(new-owner-caught-up): without it, a jar whose program printed
+    // past the window since its last owner never reads on to the exit.
+    jar.send(&Msg::Ack { offset: head })?;
+    Ok(jar)
+}
+
 /// End the jar at `socket` in `place` (this user's when `None`), and its
 /// program: a hangup, then a kill if it hasn't ended, its exit collected so
 /// the jar ends. Blocks: never on the loop.
@@ -315,17 +337,7 @@ pub fn discard(place: Option<Place>, socket: &Path) -> anyhow::Result<()> {
     };
     let token = super::tokens::load(&place, socket)
         .with_context(|| format!("no token here for the jar at {}", socket.display()))?;
-    let (mut jar, welcome) = super::place::connect_owner(&place, socket, DISCARD_WAIT, &token)?;
-    // The program's exit comes in the stream an owner asks for; nothing it
-    // printed before is wanted.
-    let head = match welcome {
-        Msg::Welcome { head, .. } => head,
-        _ => 0,
-    };
-    jar.send(&Msg::Replay { from: head })?;
-    // SPYC-TRAP(new-owner-caught-up): without it, a jar whose program printed
-    // past the window since its last owner never reads on to the exit.
-    jar.send(&Msg::Ack { offset: head })?;
+    let mut jar = own_for_its_exit(&place.tokens, socket, &token, DISCARD_WAIT)?;
     jar.send(&Msg::Signal {
         signal: JarSignal::Hangup as i32,
     })?;
