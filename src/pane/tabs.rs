@@ -568,7 +568,7 @@ pub fn shown_label(label: &str) -> String {
 /// load.
 pub fn strip_exit_suffix(label: &str) -> String {
     // mark_exited writes ` [exited N]`, where N is a decimal code,
-    // `signal` and its number, or `?` (`exit_suffix`). The
+    // `signal` and its number, a signal's name, or `?` (`exit_suffix`). The
     // marker substring " [exited " is reserved (any user-set label
     // containing it is recovering display behaviour they likely
     // didn't intend anyway), and the suffix is always at the *end*
@@ -597,8 +597,9 @@ pub(super) fn signal_number(text: &str) -> Option<i32> {
         .ok()
 }
 
-/// What a closed tab's label adds: `exited N`, `exited signal N` for a
-/// program a signal ended when its number is known, or for a jarred program
+/// What a closed tab's label adds: `exited N`; for a program a signal ended,
+/// `exited signal N`, or its name where the number isn't known, `exited
+/// Killed`; or for a jarred program
 /// whose jar went or ended its lease, or couldn't learn how it ended, why
 /// there's no exit to show.
 fn exit_suffix(status: Option<&portable_pty::ExitStatus>) -> String {
@@ -611,10 +612,11 @@ fn exit_suffix(status: Option<&portable_pty::ExitStatus>) -> String {
         (None, _) if signal == Some(super::jar::EXIT_UNKNOWN) => {
             super::jar::EXIT_UNKNOWN.to_string()
         }
-        (None, Some(s)) => s.signal().and_then(signal_number).map_or_else(
-            || format!("exited {}", s.exit_code()),
-            |n| format!("exited signal {n}"),
-        ),
+        (None, Some(s)) => match (signal, signal.and_then(signal_number)) {
+            (_, Some(n)) => format!("exited signal {n}"),
+            (Some(name), None) => format!("exited {name}"),
+            (None, None) => format!("exited {}", s.exit_code()),
+        },
         (None, None) => "exited ?".to_string(),
     }
 }
