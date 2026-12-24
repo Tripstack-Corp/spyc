@@ -8,6 +8,37 @@ use std::path::{Path, PathBuf};
 use super::git_view_session::{DiffScope, GitViewKind};
 use super::{App, Effect, state};
 
+/// The git worker's answer to `req`; none to a look that finds the exclude
+/// files as they were, so it wakes nothing.
+///
+/// The walk has the stat-before-AND-after consistency guard
+/// (`repo_status_stable`): the cache-key mtimes are re-checked across the walk
+/// so the entries are never paired with a mtime they don't correspond to. The
+/// "newer key, older status" combination — a stale snapshot stamped with the
+/// current index mtime — would make the 1 Hz poll short-circuit forever, hiding
+/// committed/staged changes until an unrelated later write moved the mtime (the
+/// stale-marker bug this guards against).
+pub(super) fn answer(req: state::GitWorkerRequest) -> Option<state::GitWorkerResult> {
+    // Borrowed: the look is out until the walk it asks for is done too.
+    if req.look.as_ref().is_some_and(|look| !look.finds_a_change()) {
+        return None;
+    }
+    // Before the walk, so a file changed during it is found by the next look.
+    let excludes = crate::git::excludes::Stamp::of(&req.repo_root);
+    let (entries, index_mtime, head_mtime) = crate::git::status::repo_status_stable(&req.repo_root);
+    Some(state::GitWorkerResult {
+        generation: req.generation,
+        repo_root: req.repo_root,
+        // Echo the requesting column so the result routes back to it.
+        project: req.project,
+        side: req.side,
+        entries,
+        index_mtime,
+        head_mtime,
+        excludes,
+    })
+}
+
 impl App {
     /// `g r` — restore the cursor's deleted (struck-through) file from the
     /// index/HEAD back into the worktree. Only acts on a ghost row; the actual
@@ -89,6 +120,7 @@ impl App {
         {
             return false;
         }
+        self.state.col_mut(side).git_cache.excludes = result.excludes;
         let Some(entries) = result.entries else {
             // The status walk failed (not in a repo by the time the
             // worker ran, etc.). Leave existing state.
@@ -402,6 +434,68 @@ mod tests {
         }
     }
 
+    /// #2558: with the worker there, each poll asks it for one look at the
+    /// exclude files, and for no other while that one is out. A look answers
+    /// only when a file changed, with the walk that shows the change.
+    #[test]
+    fn a_poll_asks_for_one_look_at_the_exclude_files_at_a_time() {
+        use super::answer;
+        use crate::app::App;
+        use crate::app::state::{GitWorkerRequest, Side};
+        use crate::git::test_support::run_git;
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let base = std::fs::canonicalize(tmp.path()).expect("canonical");
+        let (repo, own) = (base.join("r"), base.join("own-excludes"));
+        std::fs::create_dir(&repo).expect("mkdir");
+        run_git(&repo, &["init", "-q"]);
+        let named = own.to_str().expect("utf-8");
+        run_git(&repo, &["config", "core.excludesFile", named]);
+        std::fs::write(repo.join("a.txt"), "one\n").expect("write");
+        run_git(&repo, &["add", "."]);
+        run_git(&repo, &["commit", "-q", "-m", "c1"]);
+        std::fs::write(repo.join("scratch.txt"), "x\n").expect("write");
+
+        let mut app = App::test_app(repo.clone());
+        app.wire_git_worker();
+        app.state.update_repo_root(Side::Left, &repo);
+        let polled = |app: &mut App| -> Option<GitWorkerRequest> {
+            app.state.refresh_git_state();
+            let mut asked = std::mem::take(&mut app.state.cur_mut().git_cache.pending_git_requests);
+            assert!(asked.len() < 2, "{asked:?}");
+            asked.pop()
+        };
+        let marked = |app: &App| app.state.cur().git.files.contains_key("scratch.txt");
+
+        let walk = polled(&mut app).expect("the first poll asks for a walk");
+        assert!(walk.look.is_none(), "{walk:?}");
+        app.apply_git_worker_result(answer(walk).expect("a walk answers"));
+        assert!(marked(&app), "premise: scratch.txt is new");
+
+        let look = polled(&mut app).expect("a poll asks for a look");
+        assert!(look.look.is_some(), "{look:?}");
+        for _ in 0..3 {
+            assert!(polled(&mut app).is_none(), "a second look while one is out");
+        }
+        assert!(
+            answer(look).is_none(),
+            "nothing changed, so nothing is said"
+        );
+
+        for (rules, shown) in [(Some("scratch.txt\n"), false), (None, true)] {
+            match rules {
+                Some(rules) => std::fs::write(&own, rules).expect("write"),
+                None => std::fs::remove_file(&own).expect("remove"),
+            }
+            let look = polled(&mut app).expect("the next look, the last one over");
+            let walked = answer(look).expect("a changed file is walked for");
+            assert!(app.apply_git_worker_result(walked), "the markers changed");
+            assert_eq!(marked(&app), shown, "{rules:?}");
+            let look = polled(&mut app).expect("a look at the file as it is now");
+            assert!(answer(look).is_none(), "the walk noted the change");
+        }
+    }
+
     /// The 1 Hz poll must fall silent once a walk has landed. It compares
     /// `compute_git_mtime_key_fast` against `git_poll_cache`, and
     /// `apply_git_worker_result` is what fills that cache — so the walk's key
@@ -457,6 +551,7 @@ mod tests {
             entries,
             index_mtime,
             head_mtime,
+            excludes: crate::git::excludes::Stamp::default(),
         });
 
         app.state.refresh_git_state();
@@ -618,6 +713,7 @@ mod tests {
                 entries: Some(Vec::new()),
                 index_mtime: Some(UNIX_EPOCH),
                 head_mtime: Some(UNIX_EPOCH),
+                excludes: crate::git::excludes::Stamp::default(),
             };
 
             assert!(!app.apply_git_worker_result(result(ProjectId::new())));

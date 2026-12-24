@@ -469,7 +469,9 @@ mod parity_tests {
     /// Set a file's mtime to a fixed instant (no wall-clock dependence, so the
     /// assertions below don't flake under the parallel suite's timing).
     fn set_mtime(path: &Path, t: SystemTime) {
-        std::fs::File::open(path)
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
             .and_then(|f| f.set_modified(t))
             .unwrap_or_else(|e| panic!("set mtime on {path:?}: {e}"));
     }
@@ -511,17 +513,14 @@ mod parity_tests {
         let newer = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(2_000_000_000);
         set_mtime(&gd.join("HEAD"), older);
         set_mtime(&gd.join("refs/heads/main"), older);
-        for made_by_init in ["info", "info/exclude"] {
-            set_mtime(&gd.join(made_by_init), older);
-        }
         set_mtime(&config, newer);
         assert_eq!(
-            poll_key(&gd, Some(&config), None).map(|(_, head)| head),
+            poll_key(&gd, Some(&config)).map(|(_, head)| head),
             Some(newer),
             "a config write must move the key's head half",
         );
         assert_eq!(
-            poll_key(&gd, None, None).map(|(_, head)| head),
+            poll_key(&gd, None).map(|(_, head)| head),
             Some(older),
             "no config path → the HEAD/ref side still keys the poll",
         );

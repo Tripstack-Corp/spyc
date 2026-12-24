@@ -248,27 +248,8 @@ impl App {
         let (git_req_tx, git_req_rx) = std::sync::mpsc::channel::<state::GitWorkerRequest>();
         let (git_res_tx, git_res_rx) = std::sync::mpsc::channel::<state::GitWorkerResult>();
         std::thread::spawn(move || {
-            while let Ok(req) = git_req_rx.recv() {
-                // Walk status with the stat-before-AND-after consistency guard
-                // (`repo_status_stable`): the cache-key mtimes are re-checked
-                // across the walk so the entries are never paired with a mtime
-                // they don't correspond to. The "newer key, older status"
-                // combination — a stale snapshot stamped with the current index
-                // mtime — would make the 1 Hz poll short-circuit forever, hiding
-                // committed/staged changes until an unrelated later write moved
-                // the mtime (the stale-marker bug this guards against).
-                let (entries, index_mtime, head_mtime) =
-                    crate::git::status::repo_status_stable(&req.repo_root);
-                let _ = git_res_tx.send(state::GitWorkerResult {
-                    generation: req.generation,
-                    repo_root: req.repo_root,
-                    // Echo the requesting column so the result routes back to it.
-                    project: req.project,
-                    side: req.side,
-                    entries,
-                    index_mtime,
-                    head_mtime,
-                });
+            for answer in git_req_rx.iter().filter_map(super::git_state::answer) {
+                let _ = git_res_tx.send(answer);
             }
         });
         // The worker thread is up.

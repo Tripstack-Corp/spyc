@@ -81,7 +81,9 @@ impl AppState {
         // ` ~`/clean marker without waiting for a chdir.
         let force_rewalk =
             std::mem::take(&mut self.col_mut(side).git_cache.pending_worktree_rewalk);
-        if !force_rewalk && key.is_some() && key == self.col(side).git_cache.git_poll_cache {
+        let settled =
+            !force_rewalk && key.is_some() && key == self.col(side).git_cache.git_poll_cache;
+        if settled && !self.excludes_need_a_walk(side) {
             return false;
         }
         // A re-walk is warranted (mtime moved, or `force_rewalk` — a working-tree
@@ -91,7 +93,8 @@ impl AppState {
         // steady until `apply_git_worker_result` swaps in the fresh walk. Nulling
         // here is what made the status bar flicker under worktree churn.
         let listing_dir = self.col(side).listing.dir.clone();
-        let new_git_files = self.git_file_statuses_cached(side, &listing_dir, force_rewalk);
+        let new_git_files =
+            self.git_file_statuses_cached(side, &listing_dir, force_rewalk || settled);
         let new_git_info = self.compute_git_info_fast(side);
         // Stash on success so the next idle poll skips the subprocesses.
         self.col_mut(side).git_cache.git_poll_cache = key;
@@ -100,6 +103,31 @@ impl AppState {
         }
         self.col_mut(side).git.set(new_git_info, new_git_files);
         true
+    }
+
+    /// Whether an exclude file changed since the walk `side` shows, which its
+    /// key can't tell. The worker looks, and walks if one did: the user's own
+    /// may be on a mount that doesn't answer, so this thread reads none (#2558).
+    /// With no worker the look is made here, as the walk is.
+    fn excludes_need_a_walk(&mut self, side: Side) -> bool {
+        let available = self.git_worker_available;
+        let project = self.active;
+        let cache = &mut self.col_mut(side).git_cache;
+        if !available {
+            return !cache.excludes.is_current();
+        }
+        if let Some(repo_root) = cache.current_repo_root.clone()
+            && let Some(look) = cache.next_excludes_look()
+        {
+            cache.pending_git_requests.push(GitWorkerRequest {
+                generation: cache.git_generation,
+                repo_root,
+                project,
+                side,
+                look: Some(look),
+            });
+        }
+        false
     }
 
     /// Whether `side`'s cached statuses are `repo_root`'s, walked at the key its
@@ -141,12 +169,6 @@ impl AppState {
         };
         // Decide whether to reuse the cached raw output.
         let reuse = self.git_status_cache_is_current(side, &repo_root);
-        if !reuse {
-            // SPYC-TRAP(git-poll-key-single-source): the walk stamps its result
-            // with the exclude file it finds, so the poll looks at the same one.
-            self.col_mut(side).git_cache.own_excludes_path =
-                crate::git::discovery::own_excludes_path(&repo_root);
-        }
         if force || !reuse {
             let mtimes = self.compute_git_mtime_key_fast(side);
             // A walk is needed. The `git status` spawn walks the entire index
@@ -168,13 +190,16 @@ impl AppState {
                     repo_root,
                     project,
                     side,
+                    look: None,
                 });
                 c.git_cache.last_git_request_at = Some(std::time::Instant::now());
             } else {
                 // No worker (tests, App::new bootstrap) — walk synchronously and
                 // refill in-band; the fresh entries are immediate, no async
                 // window to flicker.
-                self.col_mut(side).git_cache.git_status_cache = None;
+                let c = self.col_mut(side);
+                c.git_cache.git_status_cache = None;
+                c.git_cache.excludes = crate::git::excludes::Stamp::of(&repo_root);
                 if let Some(entries) = crate::git::status::repo_status(&repo_root)
                     && let Some((index_mtime, head_mtime)) = mtimes
                 {
@@ -257,9 +282,8 @@ impl AppState {
 
     /// The hot-path (1 Hz poll) freshness key for `side` —
     /// [`crate::git::status::poll_key`] over the `current_gitdir` /
-    /// `current_config_path` resolved once at chdir and the `own_excludes_path`
-    /// found when a walk was last asked for, so this never opens gix; it's pure
-    /// `lstat` + `modified()`.
+    /// `current_config_path` resolved once at chdir, so this never opens gix;
+    /// it's pure `lstat` + `modified()`.
     ///
     /// SPYC-TRAP(git-poll-key-single-source): the walk that fills the cache
     /// stamps its result with the same fn — keep them one function.
@@ -271,7 +295,6 @@ impl AppState {
         crate::git::status::poll_key(
             gc.current_gitdir.as_deref()?,
             gc.current_config_path.as_deref(),
-            gc.own_excludes_path.as_deref(),
         )
     }
 
@@ -291,7 +314,7 @@ impl AppState {
             .and_then(crate::git::discovery::shared_config_path);
         let c = self.col_mut(side);
         c.git_cache.current_config_path = config_path;
-        c.git_cache.own_excludes_path = None;
+        c.git_cache.excludes = crate::git::excludes::Stamp::default();
         c.git_cache.current_gitdir = gitdir;
         c.git_cache.current_repo_root = repo_root;
         self.read_worktree_lock(side);
@@ -455,9 +478,7 @@ mod config_key_tests {
             std::fs::write(&file, "scratch.txt\n").expect("write");
             assert!(!marked(&mut app), "excluded again in {}", file.display());
             std::fs::remove_file(&file).expect("remove");
-            if !file.ends_with("own-excludes") {
-                assert!(marked(&mut app), "{} removed", file.display());
-            }
+            assert!(marked(&mut app), "{} removed", file.display());
         }
     }
 }

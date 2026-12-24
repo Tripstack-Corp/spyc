@@ -272,13 +272,10 @@ fn why_git_lines(app: &App) -> Vec<String> {
         // and the config fold), which reads as an impossible cache-newer-than-
         // disk line and makes the verdict below lie.
         let cache_key = gc.git_poll_cache;
-        let live = gc.current_gitdir.as_deref().and_then(|gd| {
-            crate::git::status::poll_key(
-                gd,
-                gc.current_config_path.as_deref(),
-                gc.own_excludes_path.as_deref(),
-            )
-        });
+        let live = gc
+            .current_gitdir
+            .as_deref()
+            .and_then(|gd| crate::git::status::poll_key(gd, gc.current_config_path.as_deref()));
         let (live_idx, live_head) = (live.map(|(i, _)| i), live.map(|(_, h)| h));
         out.push(format!(
             "    poll_cache: index={} head={}",
@@ -286,7 +283,7 @@ fn why_git_lines(app: &App) -> Vec<String> {
             epoch_secs(cache_key.map(|(_, h)| h)),
         ));
         out.push(format!(
-            "    on-disk:    index={} head={}  (head = latest of HEAD/ref, config, excludes)",
+            "    on-disk:    index={} head={}  (head = latest of HEAD/ref + config)",
             epoch_secs(live_idx),
             epoch_secs(live_head)
         ));
@@ -299,6 +296,11 @@ fn why_git_lines(app: &App) -> Vec<String> {
                     .and_then(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok())
             ),
         ));
+        // As the last walk found them: they are read on the git worker alone.
+        for (file, time) in gc.excludes.files() {
+            let time = epoch_secs(*time);
+            out.push(format!("    excludes:   {} mtime={time}", file.display()));
+        }
         // Mirrors `refresh_git_state_for`: skip the walk iff a full cached key
         // equals the (both-present) on-disk key and no rewalk is forced.
         let short_circuits = matches!(cache_key, Some((ci, ch)) if live_idx == Some(ci) && live_head == Some(ch))

@@ -182,9 +182,9 @@ chdir into a new repo and on HEAD change.
 `git::status::poll_key` is the *only* place the 1 Hz marker poll's
 freshness key is computed — `index`'s mtime plus the latest of
 `head_ref_mtime` (the HEAD file **and** the resolved branch ref, since a
-commit moves only the ref), the shared `config` and the exclude files
-(`info/exclude` and the user's own), which decide what `status` reports —
-`core.bare = true` makes a dirty tree read clean — while moving neither.
+commit moves only the ref) and the shared `config` (which decides what
+`status` reports — `core.bare = true` makes a dirty tree read clean —
+while moving neither).
 
 Both ends of the cache must use it: `refresh_git_state_for` compares the
 live key against `git_poll_cache`, and the status walk that fills the
@@ -203,6 +203,15 @@ affected column against `7` on a healthy one.
 
 `:why-git`'s `on-disk` line calls the same fn, so the dump can't drift
 from the mechanism it exists to explain.
+
+The exclude files outside the worktree (`info/exclude` and the user's own)
+decide what `status` reports too, and are not in the key: `core.excludesFile`
+names any path, and one on a mount that doesn't answer would hold up the
+thread that reads the key, keys and a quit with it (#2558). Each walk notes
+their times (`git::excludes::Stamp`), and a poll whose key stands still asks
+the git worker to look at them again. The worker walks if one changed and
+otherwise answers nothing, so an idle spyc is not woken. A column has one
+look out at a time, so one that never comes back is followed by no other.
 
 ## Mouse routing
 

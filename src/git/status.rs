@@ -426,19 +426,18 @@ pub fn repo_status_stable(
         .and_then(crate::git::discovery::shared_config_path);
     // SPYC-TRAP(git-poll-key-single-source): stamp the walk with `poll_key`, the
     // same fn the poll compares against — never a hand-rolled subset of it.
-    let own_excludes = crate::git::discovery::own_excludes_path(repo_root);
     let stat = || {
         gitdir
             .as_deref()
-            .and_then(|gd| poll_key(gd, config.as_deref(), own_excludes.as_deref()))
+            .and_then(|gd| poll_key(gd, config.as_deref()))
     };
     let (entries, key) = stable_walk(stat, || repo_status(repo_root), 3);
     (entries, key.map(|(i, _)| i), key.map(|(_, h)| h))
 }
 
 /// The marker poll's freshness key for `gitdir`: `index`'s mtime paired with the
-/// latest of [`head_ref_mtime`], the repo's shared `config` and the exclude
-/// files (`None` when `index` or `HEAD` can't be stat'd).
+/// latest of [`head_ref_mtime`] and the repo's shared `config` (`None` when
+/// either file can't be stat'd).
 ///
 /// Config is folded in because it decides what `status` even reports — a repo
 /// flipped to `core.bare` reports clean with no worktree — while moving neither
@@ -446,33 +445,17 @@ pub fn repo_status_stable(
 /// until the user chdir'd, because nothing else could invalidate the key. An
 /// absent or unreadable config contributes nothing rather than failing the key.
 ///
-/// The exclude files decide it too: the repo's shared `info/exclude`, and
-/// `own_excludes`, the user's own. The time of `info/` counts with the first,
-/// so its removal shows.
-///
 /// SPYC-TRAP(git-poll-key-single-source): every producer and consumer of
 /// `git_poll_cache` computes the key HERE. Two subtly different key functions
 /// never compare equal, and the 1 Hz poll then re-walks the whole repo forever.
-pub fn poll_key(
-    gitdir: &Path,
-    config: Option<&Path>,
-    own_excludes: Option<&Path>,
-) -> Option<(SystemTime, SystemTime)> {
-    let changed = |p: &Path| {
-        if own_excludes == Some(p) {
-            crate::pause::at_once_made("git.excludes");
-        }
-        std::fs::metadata(p).and_then(|m| m.modified()).ok()
-    };
-    let index = changed(&gitdir.join("index"))?;
+pub fn poll_key(gitdir: &Path, config: Option<&Path>) -> Option<(SystemTime, SystemTime)> {
+    let index = std::fs::metadata(gitdir.join("index"))
+        .and_then(|m| m.modified())
+        .ok()?;
     let head = head_ref_mtime(gitdir)?;
-    let info = common_gitdir(gitdir).join("info");
-    let exclude = info.join("exclude");
-    let head = [config, own_excludes, Some(&info), Some(&exclude)]
-        .into_iter()
-        .flatten()
-        .filter_map(changed)
-        .fold(head, SystemTime::max);
+    let head = config
+        .and_then(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok())
+        .map_or(head, |cfg| head.max(cfg));
     Some((index, head))
 }
 

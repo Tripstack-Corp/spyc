@@ -469,6 +469,7 @@ mod tests {
             entries: None,
             index_mtime: None,
             head_mtime: None,
+            excludes: crate::git::excludes::Stamp::default(),
         }
     }
 
