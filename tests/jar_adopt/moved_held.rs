@@ -828,9 +828,13 @@ fn a_call_as_the_spyc_a_tab_left_lets_its_jars_go_is_answered_where_it_came_back
     );
 }
 
-/// What a spyc logs as it answers a call "not run" on a connection whose
+/// What a spyc logs before it answers a call "not run" on a connection whose
 /// pane it marked moved (`src/mcp/server.rs`).
 const NOT_RUN: &str = "its pane moved to another spyc; answered \"not run\"";
+
+/// What a proxy logs once it has a spyc's "not run" answer to a call, which
+/// it then sends on (`src/mcp/proxy.rs`).
+const HEARD_NOT_RUN: &str = "the spyc didn't run a request, as its pane moved";
 
 /// A `^d`, the spyc it leaves held once it has let its jars go and before it
 /// ends (`detach.says`, #2163): the agent's call then, on the connection it
@@ -904,7 +908,9 @@ fn a_call_as_an_upgrade_lets_the_jars_go_is_answered_by_the_upgraded_spyc() {
     attached.type_keys(b":upgrade\r");
     let between = held_at(&attached, fifo);
     proxy.send(&context_call(3));
-    let (early, passed_on) = reply_or_logged(&held, &proxy, NOT_RUN);
+    // The `exec` ends the thread that answers, so the old image goes on only
+    // once the proxy has its answer: `NOT_RUN` is logged before that is sent.
+    let (early, passed_on) = reply_or_logged(&held, &proxy, HEARD_NOT_RUN);
     drop(between);
     let answered = context_in(reply_after(&mut proxy, early).as_ref());
     assert!(
