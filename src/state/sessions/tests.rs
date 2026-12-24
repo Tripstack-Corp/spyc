@@ -847,6 +847,48 @@ fn prune_never_selects_the_file_just_written() {
     assert_eq!(prune_victims(files, keep, 2), vec![PathBuf::from("2.json")]);
 }
 
+/// The sessions left once `MAX_SESSIONS` are on disk, each of `dated` (its id,
+/// and its date from now in seconds) among them, and one more is saved.
+fn left_by_a_save_beside(dated: &[(u64, i64)]) -> Vec<u64> {
+    let tmp = tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let save = |id| {
+            let dir = std::path::Path::new("/w");
+            save_session(&Manifest::one_project(id, 0, "CUMIN", dir, Vec::new())).unwrap();
+        };
+        let filling = (100..).take(MAX_SESSIONS - dated.len());
+        let all = dated.iter().copied().chain(filling.map(|id| (id, -60)));
+        for (id, from_now) in all {
+            save(id);
+            let by = std::time::Duration::from_secs(from_now.unsigned_abs());
+            let now = std::time::SystemTime::now();
+            let date = if from_now < 0 { now - by } else { now + by };
+            let path = sessions_dir().unwrap().join(format!("{id}.json"));
+            let file = std::fs::File::options().write(true).open(path).unwrap();
+            file.set_modified(date).unwrap();
+        }
+        save(999);
+        let mut left: Vec<u64> = load_manifests().iter().map(|m| m.id).collect();
+        assert_eq!(left.len(), MAX_SESSIONS, "premise: one went");
+        assert!(left.contains(&999), "premise: never the one just saved");
+        left.retain(|id| dated.iter().any(|(d, _)| d == id));
+        left.sort_unstable();
+        left
+    })
+}
+
+/// #2116: a session file dated well ahead of the clock is the first a prune
+/// takes, before older real saves; one a little ahead, as two machines'
+/// clocks differ, ranks as dated; and of several well ahead, as a clock set
+/// back leaves them, the earliest goes first.
+#[test]
+fn a_session_dated_well_ahead_of_the_clock_is_pruned_first() {
+    const YEAR: i64 = 365 * 24 * 60 * 60;
+    assert_eq!(left_by_a_save_beside(&[(1, YEAR), (2, -YEAR)]), [2]);
+    assert_eq!(left_by_a_save_beside(&[(1, 10 * 60), (2, -YEAR)]), [1]);
+    assert_eq!(left_by_a_save_beside(&[(1, 2 * YEAR), (2, YEAR)]), [1]);
+}
+
 /// Full save→disk→load round-trip: multiple tabs survive in order
 /// with distinct session ids/kinds, and cwd / labels / commands /
 /// project_home / session name / active tab / pane geometry all
