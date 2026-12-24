@@ -8,13 +8,13 @@ use super::super::place::{SocketState, describe, socket_state};
 use super::runs_on;
 use crate::state::sessions::Manifest;
 
-/// What `spyc attach` or `spyc shutdown` (`command`) says of the running
+/// What `spyc attach` or `spyc shutdown` (`subcommand`) says of the running
 /// session `name` with no token kept for its jar. A spyc deletes its token as
 /// it quits, before it ends, so a session seen in between is one that quits,
 /// which nothing here tells from one whose token was deleted otherwise: that
 /// one's spyc, `pid`, answers neither command, and ended by a signal leaves
 /// its tabs to `spyc -r` (#2542).
-pub fn no_token(command: &str, name: &str, pid: Option<i32>) -> String {
+pub fn no_token(subcommand: &str, name: &str, pid: Option<i32>) -> String {
     let deleted = pid.map_or_else(String::new, |pid| {
         format!(
             "; if its token was deleted, `kill {pid}` ends its spyc, and `spyc -r` then brings \
@@ -22,8 +22,8 @@ pub fn no_token(command: &str, name: &str, pid: Option<i32>) -> String {
         )
     });
     format!(
-        "{name} is quitting, or its token was deleted, so `spyc {command}` can't reach it: if \
-         it was quitting, `spyc {command} {name}` again in a moment says what became of \
+        "{name} is quitting, or its token was deleted, so `spyc {subcommand}` can't reach it: if \
+         it was quitting, `spyc {subcommand} {name}` again in a moment says what became of \
          it{deleted}"
     )
 }
