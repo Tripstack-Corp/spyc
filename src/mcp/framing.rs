@@ -151,6 +151,52 @@ mod tests {
         assert!(err.to_string().contains("unframed"), "got {err}");
     }
 
+    /// #2005: a test or a debug build stops on an answer that carries text
+    /// spyc's cleaner never saw, whatever wrote it: a result's own string or
+    /// key, one inside the JSON a tool or a resource answers as text. What
+    /// the source guard can't read of a write, this reads.
+    #[test]
+    fn an_answer_holding_uncleaned_text_stops_a_test_build() {
+        let raw = "a\u{202e}b";
+        let in_json = json!([{"name": raw}]).to_string();
+        for result in [
+            json!({"name": raw}),
+            json!({"deep": [[raw]]}),
+            json!({raw: 1}),
+            json!({"name": "a\u{1b}b"}),
+            json!({"content": [{"type": "text", "text": raw}]}),
+            json!({"content": [{"type": "text", "text": in_json}]}),
+            json!({"contents": [{"text": json!({"cwd": "a\u{1b}b"}).to_string()}]}),
+        ] {
+            let sent = std::panic::catch_unwind(|| {
+                let _ = send_result(&mut Vec::new(), &json!(1), result.clone());
+            });
+            let why = sent.expect_err(&format!("{result} went out"));
+            let why = why.downcast_ref::<String>().expect("a message");
+            assert!(why.contains("uncleaned"), "{why}");
+        }
+    }
+
+    /// Its other side: what an answer carries clean goes out, and so do a
+    /// file's bytes as they are, line breaks and tabs, and a string that
+    /// is JSON itself, which an agent reads as text.
+    #[test]
+    fn a_clean_answer_and_a_files_bytes_go_out() {
+        let mut out = Vec::new();
+        let json_text = json!({"a": "\u{1b}"}).to_string();
+        for text in ["a\u{202e}b", "one\n\ttwo\n", json_text.as_str()] {
+            let hit = json!([{"text": text, "path": text}]).to_string();
+            send_tool_result(&mut out, &json!(1), &hit).unwrap();
+            send_tool_result(&mut out, &json!(1), text).unwrap();
+            send_tool_error(&mut out, &json!("i\u{202e}d"), text).unwrap();
+            send_error(&mut out, json!(1), -32000, text).unwrap();
+        }
+        assert!(!String::from_utf8(out).unwrap().contains("a\u{202e}b"));
+        let mut file = Vec::new();
+        send_file_bytes(&mut file, &json!(1), "a\u{202e}b").unwrap();
+        assert!(String::from_utf8(file).unwrap().contains("a\u{202e}b"));
+    }
+
     #[test]
     fn read_lsp_message_rejects_oversized_content_length() {
         // A hostile/garbage header must not trigger a multi-GB allocation;
