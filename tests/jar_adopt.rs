@@ -2990,6 +2990,8 @@ mod held_calls;
 mod knobs;
 #[path = "jar_adopt/moved_held.rs"]
 mod moved_held;
+#[path = "jar_adopt/nested.rs"]
+mod nested;
 #[path = "jar_adopt/older_install.rs"]
 mod older_install;
 #[path = "jar_adopt/slow_spyc_jar.rs"]

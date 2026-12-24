@@ -54,6 +54,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, anyhow, bail};
 use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage};
 
+use crate::client::{Timeout, set_timeout_unless_closed};
 use crate::handover;
 use crate::holder::{holder_went, unanswered, write_until};
 use crate::jar::{Conn, Shared, Who};
@@ -762,8 +763,11 @@ fn hold(
     let answered = write_until(&ours, &(blob.len() as u64).to_be_bytes(), until)
         .and_then(|()| write_until(&ours, blob, until))
         .and_then(|()| {
+            // The holder told all of it, its answer not yet waited for.
+            crate::pause::at("holder-told");
             let left = until.saturating_duration_since(Instant::now());
-            ours.set_read_timeout(Some(left.max(crate::limits::SHORTEST_WAIT)))?;
+            let left = left.max(crate::limits::SHORTEST_WAIT);
+            set_timeout_unless_closed(&ours, Timeout::Read, left)?;
             let mut ack = [0u8; 1];
             (&ours).read_exact(&mut ack)
         });

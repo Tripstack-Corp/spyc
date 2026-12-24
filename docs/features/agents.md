@@ -18,8 +18,9 @@ by typing its name into a shell tab. That tab then follows the agent: it shows
 the agent's activity dot while it runs, drops its status and session when it
 exits, reads as a shell while it is stopped with `^Z`, and is saved as the shell
 it was launched as. An agent that outlived its spyc (a Claude Code background
-session across `spyc -r`) reaches the restarted one instead. How the entry finds
-the right spyc: [docs/architecture/mcp.md → "MCP server"](../architecture/mcp.md#mcp-server).
+session across `spyc -r`) reaches the restarted one instead. Until a spyc has its
+tab again, spyc's tools only read in an agent's new connection: it never acts
+through another project's spyc. How the entry finds the right spyc: [docs/architecture/mcp.md → "MCP server"](../architecture/mcp.md#mcp-server).
 
 **`spyc --install-agents`** does the same from the command line, without
 waiting for a launch: claude's `settings.json` (in `$CLAUDE_CONFIG_DIR`, else
@@ -69,14 +70,17 @@ What a tool answers that spyc didn't write, such as a tab's label, a file,
 branch or worktree name, a commit's subject or another agent's scope claim,
 reaches the agent with its control and format characters escaped
 (`\u{202e}`), and each description says so; spyc keeps the text as given
-everywhere else. Nothing is cut, so a path or a name handed back still
-works, and one or two zero-width joiners between letters stay as they are,
-so an emoji sequence or a Persian word comes back as it is on disk. A
-file's own text, from `get_file_content` or the lines of a `git_diff`
-patch, comes as it is; the file names in the patch's headers are escaped.
-A content search hit's `text` is a preview of the line, not the line: at
-most 400 characters (`cut` says when it was cut), tabs widened and control
-characters drawn as `·`. `get_file_content` gives the line as it is.
+everywhere else. Nothing is cut, and a path or a branch handed back with its
+escapes still names the same one, even beside one whose name holds those
+very characters: its backslash comes as `\u{5c}`. One or two zero-width
+joiners between letters stay as they are, so an emoji sequence or a Persian
+word comes back as it is on disk. A file's own text, from
+`get_file_content` or the lines of a `git_diff` patch, comes as it is; the
+file names in the patch's headers are escaped.
+A content search hit's `text` is the line as the file has it, tabs
+included, so part of it can be handed back to an edit or another search: at
+most 400 characters (`cut` says when it was cut), its control and format
+characters escaped. `get_file_content` gives the bytes.
 
 **Read tools:**
 - **`get_spyc_context`** -- returns cwd, cursor file, picks, inventory,
@@ -184,7 +188,8 @@ a pane is never stranded.
   Returns repo-relative paths, fzf-style ranked.
 - **`search_content(pattern, [limit])`** -- regex content search,
   with the same matcher as `:grep`. Returns
-  `{path, line, col, text, cut}` objects, `text` a preview of the line.
+  `{path, line, col, text, cut}` objects, `text` the line itself, up to 400
+  characters.
 - **`search_picks(pattern, [limit])`** -- *spyc-shaped*: content
   search restricted to the user's currently-picked files. Picks
   are TUI multi-select state Claude can't see otherwise, so this
