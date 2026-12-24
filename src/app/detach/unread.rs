@@ -65,9 +65,12 @@ impl App {
                     (*looks, sends) = (Looks::default(), true);
                     return true;
                 }
+                if !host.input_outran_terminal() {
+                    return false;
+                }
                 let look = host.input_look();
                 unread.push(look);
-                host.input_outran_terminal() && !looks.settled(look)
+                !looks.settled(look)
             });
             let Some((first, ..)) = waits.first() else {
                 return;

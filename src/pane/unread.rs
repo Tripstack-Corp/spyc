@@ -8,7 +8,8 @@
 //! the jar's thread that fills it say it ([`Look`]): a jar that holds any
 //! writes as soon as its program has read the terminal down to [`LOW`] bytes,
 //! so once the terminal is that empty and the thread has slept on for
-//! [`LOOKS`] looks, nothing is coming.
+//! [`LOOKS`] looks, nothing is coming. Where either can't be read, the jar is
+//! taken to hold some, as it is while it is stopped or waits for a processor.
 //!
 //! The terminal alone doesn't say so. Looks fall where they fall between a
 //! program's reads and the jar's writes: a program quicker than its jar can
@@ -47,17 +48,20 @@ const FEEDER: &str = "jar-input";
 
 /// One look at a program's terminal and at its jar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Look {
-    /// [`in_terminal`].
-    pub left: u64,
-    /// `None` when the jar's process can't be read: then the terminal alone
-    /// says it.
-    feeder: Option<Feeder>,
+pub enum Look {
+    /// The program, or its jar, has ended: nothing will read any more.
+    Over,
+    At {
+        /// [`in_terminal`].
+        left: Option<u64>,
+        /// `None` when the thread can't be read, or isn't found by its name.
+        feeder: Option<Feeder>,
+    },
 }
 
 /// What the thread that fills the terminal is at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Feeder {
+pub struct Feeder {
     /// It waits, and nothing has woken it; never so while its jar is stopped.
     asleep: bool,
     /// Differs once the thread has run: how often it has gone to sleep, or on
@@ -66,17 +70,20 @@ struct Feeder {
 }
 
 impl Look {
-    /// Nothing in the terminal, and nothing known of a jar.
-    pub const NOTHING: Self = Self {
-        left: 0,
-        feeder: None,
-    };
-
     pub(super) fn at(facts: JarFacts) -> Self {
-        Self {
-            left: facts.program().map_or(0, in_terminal),
+        let ended = |process: Option<JarProcess>| process.is_some_and(|p| !runs(p));
+        if ended(facts.program()) || ended(facts.process) {
+            return Self::Over;
+        }
+        Self::At {
+            left: facts.program().and_then(in_terminal),
             feeder: facts.process.and_then(|jar| feeder(jar.pid, FEEDER)),
         }
+    }
+
+    /// Whether the program's terminal holds input, or may.
+    pub(super) const fn may_hold(self) -> bool {
+        !matches!(self, Self::Over | Self::At { left: Some(0), .. })
     }
 }
 
@@ -91,13 +98,19 @@ pub struct Looks {
 impl Looks {
     /// Count `look`; whether the jar is now known to hold nothing.
     pub fn settled(&mut self, look: Look) -> bool {
-        let before = std::mem::replace(&mut self.last, look.feeder);
-        self.quiet = if look.left > 0 || look.feeder.is_some_and(|f| !f.asleep) {
-            0
-        } else if look.feeder == before {
-            self.quiet + 1
-        } else {
-            1
+        let Look::At { left, feeder } = look else {
+            return true;
+        };
+        let before = std::mem::replace(&mut self.last, feeder);
+        self.quiet = match feeder {
+            Some(now) if now.asleep && left == Some(0) => {
+                if before == feeder {
+                    self.quiet + 1
+                } else {
+                    1
+                }
+            }
+            _ => 0,
         };
         self.quiet >= LOOKS
     }
@@ -121,10 +134,10 @@ pub fn unread<'a, T>(hosts: impl Iterator<Item = (T, &'a PtyHost)>) -> Vec<T> {
         for (_, host, looks, unread) in &mut hosts {
             if unread.is_none() {
                 let look = host.input_look();
-                if look.left > 0 {
-                    *unread = Some(true);
-                } else if looks.settled(look) {
+                if looks.settled(look) {
                     *unread = Some(false);
+                } else if look.may_hold() {
+                    *unread = Some(true);
                 }
             }
         }
@@ -138,19 +151,13 @@ pub fn unread<'a, T>(hosts: impl Iterator<Item = (T, &'a PtyHost)>) -> Vec<T> {
 /// How much input waits unread in `program`'s terminal, when more may wait
 /// behind it: 0 for [`LOW`] bytes or fewer. One that reads by the line counts
 /// only whole lines, and any of those can be all that is counted of a full
-/// terminal. 0 too once the program has ended, or where this platform can't
-/// say.
-pub(super) fn in_terminal(program: JarProcess) -> u64 {
+/// terminal. `None` when it can't be read.
+fn in_terminal(program: JarProcess) -> Option<u64> {
     use rustix::termios::{LocalModes, tcgetattr};
-    if !runs(program) {
-        return 0;
-    }
-    let Some(tty) = terminal_of(program.pid) else {
-        return 0;
-    };
+    let tty = terminal_of(program.pid)?;
     let by_the_line = tcgetattr(&tty).is_ok_and(|t| t.local_modes.contains(LocalModes::ICANON));
-    let held = rustix::io::ioctl_fionread(&tty).unwrap_or(0);
-    if held > LOW || by_the_line { held } else { 0 }
+    let held = rustix::io::ioctl_fionread(&tty).ok()?;
+    Some(if held > LOW || by_the_line { held } else { 0 })
 }
 
 /// The terminal `pid` runs on, opened again, never as spyc's own.
@@ -247,8 +254,8 @@ mod tests {
     use super::*;
 
     const fn look(left: u64, asleep: bool, ran: u64) -> Look {
-        Look {
-            left,
+        Look::At {
+            left: Some(left),
             feeder: Some(Feeder { asleep, ran }),
         }
     }
@@ -276,8 +283,22 @@ mod tests {
         assert_eq!(settled_after(wrote), Some(30));
         let full = (0..100).map(|n| look(u64::from(n == 10), true, 7));
         assert_eq!(settled_after(full), Some(31));
-        // A jar that can't be read leaves the terminal alone to say it.
-        assert_eq!(settled_after((0..100).map(|_| Look::NOTHING)), Some(20));
+    }
+
+    /// What can't be read is taken for unread: the jar's thread (another
+    /// user's, or one by another name), or the terminal, which a sleeping
+    /// thread may wait on full. An end leaves nothing to read.
+    #[test]
+    fn what_cant_be_read_is_never_taken_for_empty() {
+        let feeder = Some(Feeder {
+            asleep: true,
+            ran: 7,
+        });
+        for (left, feeder) in [(Some(0), None), (None, feeder), (None, None)] {
+            let look = Look::At { left, feeder };
+            assert_eq!(settled_after([look; 100]), None, "{look:?}");
+        }
+        assert_eq!(settled_after([Look::Over]), Some(1));
     }
 
     /// A thread's sleep and its having run are read of another by its name,

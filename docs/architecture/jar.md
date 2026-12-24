@@ -471,8 +471,9 @@ quit that waits for the start.
   `libproc`, so a jar must keep that name. Until then spyc asks or refuses
   first, and it gives a program that is reading time to finish: at most 40 s,
   and 2 s in which neither its terminal's count changes nor that thread runs
-  (`app::detach::unread`, `pane::unread`, #2613). Of a jar whose threads
-  can't be read, the terminal alone says it. And each message only an owner may send looks at the lease
+  (`app::detach::unread`, `pane::unread`, #2613). A jar that is
+  stopped or waits for a processor, and a jar or a terminal that can't be
+  read, count as holding some. And each message only an owner may send looks at the lease
   again under the lock it acts under, so one the jar read before the lease
   went changes nothing after it (`conn::held_by`, #2085). A connection
   whose writer has stopped queues nothing more (`Conn::queue`). The writer

@@ -129,7 +129,8 @@ impl Given {
     /// Count `n` more bytes, before they go. A terminal with input in it that
     /// isn't counted, as when the tab was taken back, may be full.
     fn add(&self, n: usize) {
-        let others = self.bytes.load(Ordering::Acquire) == 0 && unread::Look::at(self.jar).left > 0;
+        let others =
+            self.bytes.load(Ordering::Acquire) == 0 && unread::Look::at(self.jar).may_hold();
         let n = if others { n + unread::SURE } else { n };
         self.bytes.fetch_add(n, Ordering::AcqRel);
     }
@@ -155,7 +156,7 @@ impl Given {
             let look = unread::Look::at(self.jar);
             if looks.settled(look) {
                 self.bytes.store(0, Ordering::Release);
-            } else if look.left > 0 {
+            } else if look.may_hold() {
                 break;
             }
         }
