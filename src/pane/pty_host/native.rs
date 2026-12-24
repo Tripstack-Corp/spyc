@@ -112,7 +112,7 @@ pub(in crate::pane) fn spawn(
     let open_max = open_max();
     // SAFETY: the closure runs in the forked child before `exec`, where only
     // async-signal-safe calls may run. It calls `signal`, `sigemptyset`,
-    // `sigprocmask`, `setsid` and `close`, each on POSIX's list of
+    // `sigprocmask`, `setsid` and `fcntl`, each on POSIX's list of
     // async-signal-safe functions; `ioctl(TIOCSCTTY)` and, on Linux,
     // `syscall(SYS_close_range)`, each a bare system call; and
     // `io::Error::last_os_error`, which reads `errno` and allocates nothing.
@@ -139,14 +139,20 @@ pub(in crate::pane) fn spawn(
             if libc::ioctl(0, tiocsctty, 0) == -1 {
                 return Err(std::io::Error::last_os_error());
             }
+            // Marked, not closed: std's own pipe, which tells the parent why
+            // `exec` failed, is one of them (#1889). A kernel older than 5.11
+            // refuses the flag.
             #[cfg(target_os = "linux")]
-            let swept = libc::syscall(libc::SYS_close_range, 3, libc::c_uint::MAX, 0) == 0;
+            let marked = libc::syscall(
+                libc::SYS_close_range,
+                3,
+                libc::c_uint::MAX,
+                libc::CLOSE_RANGE_CLOEXEC,
+            ) == 0;
             #[cfg(not(target_os = "linux"))]
-            let swept = false;
-            if !swept {
-                for fd in 3..open_max {
-                    libc::close(fd);
-                }
+            let marked = false;
+            if !marked {
+                mark_each_close_on_exec(open_max);
             }
             Ok(())
         });
@@ -171,9 +177,19 @@ fn runnable_or_sh(shell: Option<OsString>) -> OsString {
         .unwrap_or_else(|| "/bin/sh".into())
 }
 
-/// One past the highest descriptor this process may hold: the bound of the
-/// child's sweep where `close_range` isn't there.
-fn open_max() -> i32 {
+/// Mark every descriptor from 3 to below `open_max` close-on-exec, where
+/// `close_range` can't. Runs in a forked child: it only calls `fcntl`.
+pub(super) fn mark_each_close_on_exec(open_max: i32) {
+    for fd in 3..open_max {
+        // SAFETY: `fcntl(F_SETFD)` takes no pointer and is async-signal-safe;
+        // on a number that is no descriptor it fails with `EBADF`.
+        unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
+    }
+}
+
+/// One past the highest descriptor this process may hold: the bound of
+/// [`mark_each_close_on_exec`].
+pub(super) fn open_max() -> i32 {
     rustix::process::getrlimit(rustix::process::Resource::Nofile)
         .current
         .and_then(|n| i32::try_from(n).ok())
@@ -212,13 +228,15 @@ fn resolve(program: &Path, dir: &Path, path: Option<&OsString>) -> anyhow::Resul
     )
 }
 
-/// Why [`unrunnable`] finds nothing at a path.
+/// Why [`unrunnable`] finds nothing at a path: nothing there, or a file where
+/// the path has a directory.
 const MISSING: &str = "doesn't exist";
 
 /// Why `path` can't be run, or `None` when it can.
 fn unrunnable(path: &Path) -> Option<&'static str> {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
     match std::fs::metadata(path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(MISSING),
+        Err(e) if matches!(e.kind(), NotFound | NotADirectory) => Some(MISSING),
         Err(_) => Some("can't be read"),
         Ok(meta) if meta.is_dir() => Some("is a directory"),
         Ok(_) if rustix::fs::access(path, Access::EXEC_OK).is_err() => Some("isn't executable"),
@@ -404,5 +422,70 @@ mod tests {
         let path = format!("/no/such/entry:{}", tmp.path().display());
         let err = failure("gone", Path::new("/"), &path);
         assert_eq!(err, "gone isn't on PATH");
+    }
+
+    /// A PATH entry that is a file holds no program: it is skipped as a
+    /// missing entry is, never named as one that can't be read (#1870).
+    #[test]
+    fn a_path_entry_that_is_a_file_is_skipped_as_missing() {
+        let tmp = programs();
+        let dir = tmp.path().display();
+        let path = format!("{dir}/plain:{dir}");
+        assert_eq!(failure("gone", Path::new("/"), &path), "gone isn't on PATH");
+        let found = resolve("run".as_ref(), Path::new("/"), Some(&path.into()))
+            .expect("run is on PATH, after the file");
+        assert_eq!(found, tmp.path().join("run"));
+    }
+
+    /// Why the start of `argv` on a PTY fails.
+    fn refusal(argv: &[String]) -> String {
+        let (_master, slave) = open(PtySize::default()).expect("open a PTY");
+        match spawn(&slave, argv, Path::new("/"), &[]) {
+            Err(e) => format!("{e:#}"),
+            Ok(mut child) => {
+                let end = child.wait().expect("reap the child");
+                panic!("the start of a program that can't run succeeded; its child ended: {end}")
+            }
+        }
+    }
+
+    /// The kernel refuses a program some process holds open for writing: the
+    /// start fails and says so (#1889). macOS runs such a program.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_program_open_for_writing_fails_its_start_with_the_reason() {
+        let tmp = programs();
+        let run = tmp.path().join("run");
+        let writer = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&run)
+            .expect("hold the program open for writing");
+        let why = refusal(&[run.display().to_string()]);
+        drop(writer);
+        assert!(why.contains("Text file busy"), "{why}");
+    }
+
+    /// An argument longer than the kernel takes: over Linux's 128 KiB for
+    /// one, and macOS's 1 MiB for all of them (#1889).
+    #[test]
+    fn an_argument_exec_refuses_fails_its_start_with_the_reason() {
+        let why = refusal(&["/bin/sh".to_string(), "a".repeat((1 << 20) + 1)]);
+        assert!(why.contains("Argument list too long"), "{why}");
+    }
+
+    /// A script whose interpreter isn't there is an executable file, so only
+    /// `exec` finds that it can't run (#1889).
+    #[test]
+    fn a_script_with_no_interpreter_fails_its_start_with_the_reason() {
+        let tmp = programs();
+        let script = tmp.path().join("script");
+        crate::fork_lock::write_program(&script, "#!/no/such/interpreter\n")
+            .expect("write a script");
+        let script = script.display().to_string();
+        let why = refusal(std::slice::from_ref(&script));
+        assert_eq!(
+            why,
+            format!("start {script} on a PTY: No such file or directory (os error 2)")
+        );
     }
 }

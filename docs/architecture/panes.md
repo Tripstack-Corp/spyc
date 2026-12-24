@@ -134,7 +134,10 @@ program's output doesn't end until that process does (#1844). portable-pty
 can't start a program on a pair it didn't open, so `native::spawn` does what
 its `spawn_command` did, in one `unsafe` `pre_exec` of async-signal-safe
 calls: a session of its own with the PTY as its controlling terminal, six
-signals back at their defaults, an empty mask, and no descriptor above 2.
+signals back at their defaults, an empty mask, and every descriptor above 2
+marked close-on-exec. They are marked and not closed because std's own pipe is
+one of them: a failed `exec` sends its reason through it, and with the pipe
+closed the start reads as a success whose program died (#1889).
 `pty_host::stray_tests` starts PTYs beside a thread starting processes. With no
 `SHELL` in spyc's environment, a start reads the user's shell from the password
 database through `uzers` (`getpwuid_r`), never through portable-pty's
