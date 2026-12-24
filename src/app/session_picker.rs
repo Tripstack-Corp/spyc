@@ -163,6 +163,10 @@ pub(super) struct Judging {
     /// The picker shown last, by count: a landing for an older one is
     /// dropped.
     generation: u64,
+    /// A test's fault: each worker begun from now on stops as a panic stops
+    /// it.
+    #[cfg(test)]
+    pub(super) workers_stop: bool,
 }
 
 impl App {
@@ -224,9 +228,13 @@ impl App {
             .landed
             .sender_waking(self.loop_waker(Wake::SessionsJudged));
         let (manifest, stopped) = (manifest.clone(), manifest.clone());
+        #[cfg(test)]
+        let stops = self.runtime.sessions_judged.workers_stop;
         spawn_worker(
             results,
             move || {
+                #[cfg(test)]
+                assert!(!stops, "a test's fault: the worker stops");
                 let around = Around {
                     sessions: &sessions,
                     own: own.as_deref(),
