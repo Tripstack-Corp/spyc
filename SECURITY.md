@@ -493,9 +493,10 @@ was built by this repo's release workflow, not merely that a hash
 matches a file someone published alongside it.
 
 **Actions permissions.** Every workflow defaults to
-`contents: read`. Only the release publish job widens it —
+`contents: read`. In `release.yml` two jobs widen it. The publish job holds
 `contents: write` (create the release), `id-token: write` (OIDC for
-attestation and cosign), `attestations: write`, and `actions: write`
+attestation and cosign) and `attestations: write`. The job after it holds
+`contents: write` (delete an old release candidate) and `actions: write`
 (to dispatch the homebrew and apt workflows, because a release created
 by `GITHUB_TOKEN` does not fire `on: release`). The crates.io job holds
 `id-token: write` and nothing else. `apt.yml` holds `contents: read`, and
@@ -614,6 +615,15 @@ the bump gate. `.config/deny.toml` records the same.
   the exception: spyc can't tell who started it, and it reaches the spyc rooted
   at its directory, unattributed. The entries outlive spyc, so remove them with
   `spyc --remove-agents` before uninstalling it.
+
+## Supported versions
+
+| Version | Security fixes |
+|---|---|
+| 3.0.x | yes |
+| 2.x | no: 2.4.1 is the last 2.x release |
+| older | no |
+| release candidates | no, they are for testing |
 
 ## Reporting a vulnerability
 

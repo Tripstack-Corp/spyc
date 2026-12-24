@@ -43,13 +43,13 @@ Otherwise it goes to milestone 3.0.1 and doesn't block rc.1. 3.1 is for features
 - [ ] **The size ratchets held.** At the commit proposed for rc.1, `git diff v2.4.0 -- src/size_guard.rs src/fn_size_guard.rs` shows no pin added or raised, or each one is justified in its PR (#1447).
 - [ ] **`make package-check` passes** with no publish-age override.
 - [ ] **The CHANGELOG reads right:** `make changelog` lists every merged PR under its type. #1504's subject is retyped in `.config/cliff.toml`.
-- [ ] **Intel Macs dropped.** The release ships an Apple silicon macOS tarball only. `homebrew.yml` moves the tap's formula from `macos-universal` to `macos-aarch64` itself.
+- [x] **Intel Macs dropped.** The release ships an Apple silicon macOS tarball only. `homebrew.yml` moves the tap's formula to `macos-aarch64` itself, and keeps an Intel Mac on the last 2.x.
 
 ## rc.1
 
-- [ ] `make release-prep VERSION=3.0.0-rc.1` on a release branch; its PR merges.
-- [ ] `make release-tag VERSION=3.0.0-rc.1` on `main`.
-- [ ] `release.yml` succeeds, its crates.io publish included. `homebrew.yml` and `apt.yml` skip an rc, so each is dry-run against it (`docs/RELEASE_ENGINEERING.md`, "Rehearsing the channels at rc.1"). Each artifact installs and runs on macOS (Apple silicon) and Linux (x86_64, aarch64).
+- [x] `make release-prep VERSION=3.0.0-rc.1` on a release branch; its PR merges.
+- [x] `make release-tag VERSION=3.0.0-rc.1` on `main`.
+- [x] `release.yml` succeeds, its crates.io publish included. `homebrew.yml` and `apt.yml` skip an rc, so each is dry-run against it (`docs/RELEASE_ENGINEERING.md`, "Rehearsing the channels at rc.1"). Each artifact installs and runs on macOS (Apple silicon) and Linux (x86_64, aarch64).
 - [ ] The soak: daily use with jars on, including `^d`, `:upgrade`, `spyc attach` and `spyc -r` across a logout and a reboot. A fix during the soak is a new rc.
 
 ## Between rc.1 and 3.0.0: keeping the tests honest

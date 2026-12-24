@@ -97,7 +97,8 @@ SemVer, with FreeBSD's patch-level mapping made explicit:
     the real `2.1.0` — the same ordering rule the `2.0.0~rc.N` debs rely on.
   - After a minor ships, a follow-up PR opens the next cycle by setting `main`
     to the following `-CURRENT`: `make set-version VERSION=N.M.0-CURRENT`,
-    then `cargo update -p spyc -p spyc-jar`.
+    then `cargo update -p spyc -p spyc-jar`. When a patch follows within days,
+    `main` stays at `N.M.0` until its tag, and then goes to the next `-CURRENT`.
   - **During a release candidate's soak, `main` carries that rc's version**
     (`2.2.0-rc.1`). The rc's release PR sets it, a fix merged during the soak
     builds as `2.2.0-rc.1 (<sha>)`, and the next rc or the release itself is
