@@ -196,3 +196,48 @@ fn a_quit_removes_a_session_that_only_ever_had_the_task_it_ended() {
     assert!(left.is_none(), "an empty session stays in the list: {said}");
     assert_eq!(said, "no session saved — what it had to restore has ended");
 }
+
+/// #2619: a background task that ended by itself leaves the session empty, as
+/// spyc itself then saves it. Neither the save made while the task ran nor the
+/// one after it costs the oldest of a full list.
+#[test]
+fn a_task_that_ended_by_itself_leaves_every_older_session_in_the_list() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let start = std::fs::canonicalize(tmp.path()).unwrap();
+        let older: Vec<u64> = (1..).take(crate::state::sessions::MAX_SESSIONS).collect();
+        for id in &older {
+            let tab = crate::state::sessions::elsewhere::plain_tab("cat", &start);
+            let saved = Manifest::one_project(*id, 1, "SAVED", &start, vec![tab]);
+            save_session(&saved).unwrap();
+        }
+        let mut app = App::test_app(start.clone());
+        app.state.session_id = Some(ID);
+        app.state.session_name = Some(crate::state::session_names::generate());
+        // As `App::new` starts one: at home where it was started.
+        app.state.active_project_mut().home = Some(start.clone());
+        let mut running = app.build_manifest();
+        running.tasks.push(crate::state::sessions::SavedTask {
+            title: "x".into(),
+            cmd_display: "x".into(),
+            jar_socket: start.join("x.sock"),
+        });
+        save_session(&running).unwrap();
+        let gone = |older: &[u64]| -> Vec<u64> {
+            let there = |id: &u64| session_exists(*id);
+            older.iter().copied().filter(|id| !there(id)).collect()
+        };
+        assert_eq!(gone(&older), [] as [u64; 0], "gone while the task ran");
+
+        // The task over, the autosave leaves the session empty.
+        assert!(app.autosave_now());
+        let own = load_manifests().into_iter().find(|m| m.id == ID);
+        assert_eq!(own.map(|m| m.tasks), Some(vec![]), "premise: saved empty");
+        assert_eq!(gone(&older), [] as [u64; 0], "gone once it had ended");
+        // Another spyc's save, of a session already in the list.
+        let tab = crate::state::sessions::elsewhere::plain_tab("cat", &start);
+        save_session(&Manifest::one_project(1, 1, "SAVED", &start, vec![tab])).unwrap();
+        assert_eq!(gone(&older), [] as [u64; 0], "gone at another save");
+        assert!(!session_exists(ID), "the empty one makes way");
+    });
+}
