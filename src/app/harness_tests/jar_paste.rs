@@ -68,6 +68,43 @@ fn a_paste_as_the_tab_is_taken_back_keeps_its_marks() {
     });
 }
 
+/// The program asked for marks, then printed more than its jar keeps, so no
+/// replay says it asked; nor does a snapshot, due after a second of quiet or
+/// five of output. The pane it had knew.
+#[test]
+fn a_paste_keeps_its_marks_past_what_the_jar_kept() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let got = dir.path().join("got");
+        let program = format!(
+            "sh -c \"stty raw -echo; printf '\\033[?2004h'; \
+             head -c 5000000 /dev/zero | tr '\\000' y; \
+             printf '\\r\\nready' || exit 1; exec cat > '{}'\"",
+            got.display()
+        );
+        assert!(app.open_pane_tab_in(&program, dir.path()));
+        land(&mut app);
+        shows(&mut app, "ready");
+        lapse(&mut app);
+        assert!(app.retake_lapsed_tabs(), "the tab is taken back");
+        paste(&mut app, "one\ntwo\n");
+        type_into(&mut app, b"k");
+        land(&mut app);
+        let read = || std::fs::read(&got).unwrap_or_default();
+        eventually("the program reads the paste and the key", || {
+            app.drain_pane_output();
+            read().ends_with(b"k")
+        });
+        assert_eq!(
+            String::from_utf8_lossy(&read()),
+            "\x1b[200~one\ntwo\n\x1b[201~k",
+            "the program read the paste without its marks"
+        );
+        tabs(&mut app).active_mut().shutdown_reporting(END, || {});
+    });
+}
+
 /// The tab of `app` taken back from a jar whose replay, `head` bytes, is
 /// still to come.
 fn taken_back(app: &mut App, head: usize) -> FakeJar {
