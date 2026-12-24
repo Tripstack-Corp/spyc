@@ -347,6 +347,105 @@ fn an_archive_copied_in_as_a_link_is_written_there_and_not_where_it_leads() {
     }
 }
 
+/// `archive` moved to another name, and a link to it left in its place: where it
+/// is now.
+fn behind_a_link(archive: &Path) -> PathBuf {
+    let real = archive.with_file_name("the-archive");
+    std::fs::rename(archive, &real).unwrap();
+    symlink("the-archive", archive).unwrap();
+    real
+}
+
+/// Save `text` as `a.txt` of `archive`, where the user is, and write that.
+fn saved_and_written(app: &mut App, archive: &Path, text: &str, how: &str) {
+    let a = opened(app, archive, "a.txt");
+    save(&a, text, false);
+    app.scan_archive_edits();
+    assert_eq!(badge(app, archive), "~1", "{how}: premise: a change");
+    write_back(app);
+    let said = app.flash_text().unwrap_or_default().to_string();
+    assert_eq!(badge(app, archive), "", "{how}: {said}");
+}
+
+/// A write went to `real`, which had `was`, and `link` still leads there.
+fn went_through(link: &Path, real: &Path, was: &[u8], how: &str) {
+    let found = std::fs::symlink_metadata(link).unwrap();
+    assert!(found.is_symlink(), "{how}: the link is gone");
+    let now = std::fs::read(real).unwrap();
+    assert!(now != was, "{how}: the archive it leads to is as it was");
+}
+
+/// The mount is read again after each write, and the next one still goes where
+/// the link leads.
+#[test]
+fn an_archive_opened_by_a_link_is_written_where_it_is_each_time() {
+    for name in NAMES {
+        entered(name, false, |app, archive, _| {
+            let real = behind_a_link(archive);
+            for n in 1..=3 {
+                let how = format!("{name}, write {n}");
+                let was = std::fs::read(&real).unwrap();
+                saved_and_written(app, archive, &SAVED.repeat(n), &how);
+                went_through(archive, &real, &was, &how);
+            }
+            let fx = app.cmd_archive("unmount");
+            settle(app, fx);
+            assert!(app.state.mounts.get(archive).is_none(), "{name}");
+            let fx = app.request_mount(archive, false);
+            settle(app, fx);
+            let _ = opened(app, archive, "a.txt");
+            assert_eq!(text(app, archive, "a.txt"), SAVED.repeat(3), "{name}");
+        });
+    }
+}
+
+/// The same for the archive around another, that one a file in it or copied in as
+/// a link, whose own file stays as it was.
+#[test]
+fn an_archive_inside_one_opened_by_a_link_is_written_there_each_time() {
+    let pairs = NAMES
+        .iter()
+        .flat_map(|name| NAMES.iter().map(move |inner| (name, inner)));
+    for (name, inner) in pairs {
+        for as_link in [false, true] {
+            entered(name, false, |app, archive, _| {
+                let real = behind_a_link(archive);
+                let new = archive.with_file_name(format!("new-{inner}"));
+                let outside = archive.with_file_name(format!("outside-{inner}"));
+                std::fs::write(&outside, packed(inner, OPENED)).unwrap();
+                if as_link {
+                    symlink(&outside, &new).unwrap();
+                } else {
+                    std::fs::copy(&outside, &new).unwrap();
+                }
+                copy_in(app, new, archive.to_path_buf());
+                let at = archive.join(format!("new-{inner}"));
+                for n in 1..=3 {
+                    let how = format!("{inner} in {name}, a link {as_link}, write {n}");
+                    let was = std::fs::read(&real).unwrap();
+                    enter(app, &at);
+                    for text in [SAVED.repeat(2 * n), AGAIN.repeat(n)] {
+                        saved_and_written(app, &at, &text, &how);
+                    }
+                    app.state.change_dir(archive, None, None, "");
+                    let _ = app.state.mounts.remove(&at);
+                    write_back(app);
+                    went_through(archive, &real, &was, &how);
+                    enter(app, &at);
+                    let _ = opened(app, &at, "a.txt");
+                    assert_eq!(text(app, &at, "a.txt"), AGAIN.repeat(n), "{how}");
+                    app.state.change_dir(archive, None, None, "");
+                    let _ = app.state.mounts.remove(&at);
+                    assert!(
+                        std::fs::read(&outside).unwrap() == packed(inner, OPENED),
+                        "{how}: the file outside was written"
+                    );
+                }
+            });
+        }
+    }
+}
+
 /// Whoever could read or change the archive before a write still can.
 #[test]
 fn a_write_keeps_the_archives_mode() {
