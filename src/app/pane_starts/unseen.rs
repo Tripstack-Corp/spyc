@@ -547,7 +547,8 @@ pub(super) fn restored_beside_survivors(
 /// outlives a start that failed before it saw that program end, as the
 /// stand-in's restart saw, whatever stopped the start since (#1792, P7);
 /// one that saw the end leaves the tab free to start (#2532); what the start
-/// started, nothing named. One that failed before it looked for `earlier`, the
+/// started is named where its jar's welcome named it, and told to end
+/// (`Forget::left_to_end`). One that failed before it looked for `earlier`, the
 /// program the tab had, leaves that for the next start to look for, and for a
 /// save to name (#2494); where nothing names it, no jar holding it, the tab
 /// refuses, naming what still runs of a program its restart never saw end
@@ -598,6 +599,8 @@ pub(super) fn failed_start(
     } else {
         e
     };
+    // What this start left was told to end too.
+    let told = told || forget.left_to_end().is_some();
     let known = Known {
         told,
         next: Next::after(forget, kept),
@@ -609,8 +612,7 @@ pub(super) fn failed_start(
         wake,
     )?;
     pane.host.forget = forget.clone();
-    // What this start left was told to end too.
-    (pane.host).set_told_to_end(told || forget.left_to_end().is_some());
+    pane.host.set_told_to_end(told);
     pane.host.keep_earlier(kept);
     Ok(looking_on(pane, &e, unended))
 }
@@ -651,6 +653,8 @@ enum Next {
     Looks,
     /// Refuses: nothing names that program.
     Refuses,
+    /// Looks for the program the failed start ran, which was told to end.
+    Ends,
     /// Refuses: the failed start ran, and nothing names what it started.
     Forgot,
 }
@@ -659,6 +663,7 @@ impl Next {
     /// After the start `forget` is of, which left `kept` to look for.
     fn after(forget: &Forget, kept: Earlier) -> Self {
         match kept {
+            _ if forget.left_to_end().is_some_and(|l| l.program.is_some()) => Self::Ends,
             _ if forget.forgot() => Self::Forgot,
             Earlier::None | Earlier::Ended => Self::Starts,
             Earlier::Ran { .. } => Self::Looks,
@@ -799,6 +804,7 @@ fn ended_reading(e: &anyhow::Error, found: Option<jar::Lost>, next: Next) -> (St
         Next::Starts => "^a R starts it again",
         // Written once, so it names no pid (#2048).
         Next::Looks => "^a R starts it again once the program this tab had has ended",
+        Next::Ends => "Its program was told to end: ^a R starts it again once it has ended",
         Next::Refuses => {
             "Nothing names the program this tab had, so this tab can't be restarted: ^a x closes \
              the tab."

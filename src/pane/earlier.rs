@@ -376,7 +376,8 @@ impl Forget {
         let _ = self.0.2.left.set(left);
     }
 
-    /// What it left so: what a save of the tab names, and no start goes by.
+    /// What it left so: what a save of the tab names, and the next start looks
+    /// for.
     #[must_use]
     pub fn left_to_end(&self) -> Option<LeftToEnd> {
         self.0.2.left.get().copied().filter(|_| self.forgot())
@@ -531,9 +532,17 @@ impl super::Pane {
                 jarred,
             };
         }
-        // A start ran in the tab's place and nothing named what it started.
+        // A start ran in the tab's place, and what it started is named only
+        // where it failed once its jar's welcome had, and told that to end.
         if self.host.forget.forgot() {
-            return unknown;
+            let left = self.host.forget.left_to_end();
+            return left
+                .and_then(|left| left.program)
+                .map_or(unknown, |program| Earlier::Ran {
+                    program,
+                    told,
+                    jarred: true,
+                });
         }
         // A start whose spawn the OS refused ran nothing in the tab's place,
         // its earlier program shown ended first.

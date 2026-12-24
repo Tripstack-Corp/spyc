@@ -311,8 +311,8 @@ kill the program, as on a start that failed any other way. Such a start, if
 it started the jar, also says in its mark that the jar was told to end
 (`jar::start_mark::Unfinished`, #2050): its own spyc's look would otherwise
 offer it as a jar no spyc owns once the jar had let its owner go. That start had
-run, so its tab names no program (#1792): `^a R` refuses on it, saying so,
-and `^a x` closes it. A `!` capture's start holds the same guard until its
+run, and its jar's welcome named its program (#1792): `^a R` on its tab
+starts nothing beside that program, and starts the tab once it has ended. A `!` capture's start holds the same guard until its
 host is ready to land (#2137).
 A take-back's panic is the exception (#2134). The program was running before
 the start, so it isn't the start's to end: until the pane is made
