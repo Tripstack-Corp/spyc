@@ -6,7 +6,9 @@
 //! already taken (G8i), and a spyc giving its session up (#1943):
 //! `release.answer`, its socket thread holding the loop's answer to
 //! `spyc/release` before it writes it, `release.written`, once that write
-//! has returned, and `release.let-go`, every jar let go and the context
+//! has returned, `release.severed`, every jar let go and the context files
+//! still there (a `^d` and an `:upgrade` pass it too, #2164), and
+//! `release.let-go`, every jar let go and the context
 //! files removed, before spyc quits (#2155); `move.resaved`, `:detach
 //! project` with every moved jar let go and this session saved without the
 //! project (#1965), and `move-tab.resaved`, `:detach tab`'s (#2037); a

@@ -148,6 +148,18 @@ fn a_tab_hosting_with(
     point: Option<&'static str>,
     more: &[(&str, &std::ffi::OsStr)],
 ) -> Held {
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    a_tab_hosting_from(spyc, agent, pausable, point, more)
+}
+
+/// [`a_tab_hosting_with`], its spyc the one at `spyc`.
+fn a_tab_hosting_from(
+    spyc: &Path,
+    agent: &str,
+    pausable: bool,
+    point: Option<&'static str>,
+    more: &[(&str, &std::ffi::OsStr)],
+) -> Held {
     let probe = tempfile::NamedTempFile::new_in("/tmp").unwrap();
     let env_file = probe.path().to_path_buf();
     let dirs = dirs_hosting(
@@ -170,7 +182,7 @@ fn a_tab_hosting_with(
         extra.push(("SPYC_PAUSE_DIR", pause.as_os_str()));
     }
     extra.extend_from_slice(more);
-    let first = Spyc::start_env(&dirs, &[], &extra);
+    let first = Spyc::start_from_env(spyc, &dirs, &[], &extra);
     left.0.push(first.pid());
     first.eventually("the tab's program starts", || {
         !noted(&dirs.pidfile).is_empty()
@@ -788,6 +800,156 @@ fn a_call_as_the_spyc_a_tab_left_quits_is_answered_where_it_came_back() {
         next.starts_with(&format!("pid {first_pid},")) && !next.contains("pane none"),
         "the call as the spyc the tab left quits, its jars let go: {next}"
     );
+}
+
+/// The same call a step earlier (#2164): every jar let go and the context
+/// files still there (`release.severed`). The spyc the tab left marks its
+/// panes moved before it lets a jar go, so the call is answered by the spyc
+/// that has the tab by then.
+#[test]
+fn a_call_as_the_spyc_a_tab_left_lets_its_jars_go_is_answered_where_it_came_back() {
+    let (pauses, fifo) = pause_at("release.severed");
+    let mut held = a_tab_hosting_env("claude", false, &pausing(&pauses, "release.severed"));
+    let first_pid = i64::from(held.first.pid());
+    let mut proxy = initialized(&held);
+    let (name, moved) = move_away(&mut held, Move::Tab);
+    taken_back(&held, moved);
+    let away = context(&mut proxy, 3);
+    held.first
+        .type_keys(format!(":attach tab {name}\r").as_bytes());
+    let letting_go = held_at(&held.first, fifo);
+    taken_back(&held, first_pid);
+    let next = context(&mut proxy, 4);
+    drop(letting_go);
+    assert!(away.starts_with(&format!("pid {moved},")), "away: {away}");
+    assert!(
+        next.starts_with(&format!("pid {first_pid},")) && !next.contains("pane none"),
+        "the call as the spyc the tab left lets its jars go: {next}"
+    );
+}
+
+/// What a spyc logs as it answers a call "not run" on a connection whose
+/// pane it marked moved (`src/mcp/server.rs`).
+const NOT_RUN: &str = "its pane moved to another spyc; answered \"not run\"";
+
+/// A `^d`, the spyc it leaves held once it has let its jars go and before it
+/// ends (`detach.says`, #2163): the agent's call then, on the connection it
+/// has to that spyc, is answered for its pane by the session jar's spyc.
+#[test]
+fn a_call_as_ctrl_d_lets_the_jars_go_is_answered_by_the_session_jars_spyc() {
+    let (pauses, fifo) = pause_at("detach.says");
+    let mut held = a_tab_hosting_env("claude", false, &pausing(&pauses, "detach.says"));
+    let first_pid = i64::from(held.first.pid());
+    let mut proxy = initialized(&held);
+    let before = context(&mut proxy, 2);
+    held.first.type_keys(b"\x04");
+    let leaving = held_at(&held.first, fifo);
+    let (_, socket) = session_jar(&held.dirs).expect("the session's jar runs");
+    if let Some(jar) = described(&socket, "pid").and_then(|p| p.parse().ok()) {
+        held.left.0.push(jar);
+    }
+    let own: i32 = described(&socket, "program_pid").unwrap().parse().unwrap();
+    held.left.0.push(own);
+    proxy.send(&context_call(3));
+    let (early, passed_on) = reply_or_logged(&held, &proxy, NOT_RUN);
+    let answered = context_in(reply_after(&mut proxy, early).as_ref());
+    drop(leaving);
+    assert!(
+        before.starts_with(&format!("pid {first_pid},")),
+        "premise: the spyc the tab is in answers: {before}"
+    );
+    assert!(
+        answered.starts_with(&format!("pid {own},")) && !answered.contains("pane none"),
+        "the call as the ^d let the jars go: {answered}"
+    );
+    assert!(passed_on, "premise: the call reached the spyc that leaves");
+    taken_back(&held, i64::from(own));
+}
+
+/// An `:upgrade` in the session's own jar, the old image held once it has let
+/// its jars go and before it runs the new one (`upgrade.exec`, #2163): the
+/// agent's call then is answered for its pane by the new image, at the same
+/// pid, once that has taken the tab back.
+#[test]
+fn a_call_as_an_upgrade_lets_the_jars_go_is_answered_by_the_upgraded_spyc() {
+    let bin = tempfile::tempdir_in("/tmp").unwrap();
+    let built = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let spyc = bin.path().join("spyc");
+    copy_program(built, &spyc).unwrap();
+    copy_program(
+        built.with_file_name("spyc-jar"),
+        bin.path().join("spyc-jar"),
+    )
+    .unwrap();
+    let (pauses, fifo) = pause_at("upgrade.exec");
+    let env = pausing(&pauses, "upgrade.exec");
+    let mut held = a_tab_hosting_from(&spyc, "claude", false, None, &env);
+    let (name, _, own) = detach_plain(&mut held.first, &held.dirs, &mut held.left);
+    let own: i64 = own.parse().unwrap();
+    taken_back(&held, own);
+    let mut proxy = initialized(&held);
+    let before = context(&mut proxy, 2);
+    let attached = Spyc::start_from(&spyc, &held.dirs, &["attach", &name]);
+    held.left.0.push(attached.pid());
+    attached.eventually("the session drawn", || {
+        attached.since_last_screen().contains(&name)
+    });
+    // An install: a new file at the path, run once so macOS has scanned it.
+    let next = bin.path().join("spyc.new");
+    copy_program(built, &next).unwrap();
+    std::fs::rename(&next, &spyc).unwrap();
+    let _ = std::process::Command::new(&spyc)
+        .arg("--version")
+        .fork_output();
+    attached.type_keys(b":upgrade\r");
+    let between = held_at(&attached, fifo);
+    proxy.send(&context_call(3));
+    let (early, passed_on) = reply_or_logged(&held, &proxy, NOT_RUN);
+    drop(between);
+    let answered = context_in(reply_after(&mut proxy, early).as_ref());
+    assert!(
+        before.starts_with(&format!("pid {own},")),
+        "premise: the session's spyc answers: {before}"
+    );
+    assert!(
+        answered.starts_with(&format!("pid {own},")) && !answered.contains("pane none"),
+        "the call as the upgrade let the jars go: {answered}"
+    );
+    assert!(passed_on, "premise: the call reached the old image");
+    taken_back(&held, own);
+}
+
+/// A directory for a spyc's pause points, and the FIFO that holds it at
+/// `point`.
+fn pause_at(point: &str) -> (tempfile::TempDir, PathBuf) {
+    let pauses = tempfile::tempdir().unwrap();
+    let fifo = pauses.path().join(point);
+    let made = std::process::Command::new(crate::fork_lock::tool("mkfifo"))
+        .arg(&fifo)
+        .fork_status()
+        .unwrap();
+    assert!(made.success(), "mkfifo");
+    (pauses, fifo)
+}
+
+/// The environment of a spyc held at `point` by the FIFO [`pause_at`] made.
+fn pausing<'a>(
+    pauses: &'a tempfile::TempDir,
+    point: &'a str,
+) -> [(&'static str, &'a std::ffi::OsStr); 2] {
+    [
+        ("SPYC_PAUSE", point.as_ref()),
+        ("SPYC_PAUSE_DIR", pauses.path().as_os_str()),
+    ]
+}
+
+/// A proxy of the agent's in `held`'s tab, its `initialize` answered.
+fn initialized(held: &Held) -> Proxy {
+    let mut proxy = Proxy::start(&held.dirs, &held.agent_env);
+    proxy.send(INITIALIZE);
+    assert!(proxy.reply().is_some(), "the proxy initialized");
+    proxy.send(INITIALIZED);
+    proxy
 }
 
 /// A tab that `:attach tab` would bring back, the handover unconfirmed: the
