@@ -252,6 +252,8 @@ fn a_save_while_the_archive_is_written_or_read_again_is_no_other_members() {
                 write_back(app);
                 let said = app.flash_text().unwrap_or_default().to_string();
                 assert_eq!(badge(app, archive), "+1", "{how}: {said}");
+                let size = size_shown(app, "a-2.txt");
+                assert_eq!(size, Some(SAVED.len() as u64), "{how}: {said}");
                 write_back(app);
                 let all = [("a-2.txt", SAVED), ("a.txt", B), ("c.txt", C)];
                 let all = all.map(|(name, text)| (name.to_string(), text.to_string()));
@@ -259,6 +261,39 @@ fn a_save_while_the_archive_is_written_or_read_again_is_no_other_members() {
             });
         }
     }
+}
+
+/// The size the listing has for `name`; `None` when it has no such row.
+fn size_shown(app: &App, name: &str) -> Option<u64> {
+    let rows = &app.state.cur().listing.entries;
+    rows.iter().find(|row| row.name == name).map(|row| row.size)
+}
+
+/// The file to add is a member like any other: listed with its size, and a program
+/// that opened it at its own path saves there once it was renamed and written.
+#[test]
+fn a_file_a_late_save_adds_is_known_by_its_own_path_too() {
+    each_way(|app, archive, how| {
+        let a = a_gone(app, archive);
+        rename(app, archive, "b.txt", "a.txt");
+        write_back(app);
+        save(&a, SAVED, false);
+        noticed(app, archive, how);
+        assert_eq!(
+            size_shown(app, "a-2.txt"),
+            Some(SAVED.len() as u64),
+            "{how}"
+        );
+        let at = opened(app, archive, "a-2.txt");
+        rename(app, archive, "a-2.txt", "z.txt");
+        write_back(app);
+        save(&at, AGAIN, false);
+        noticed(app, archive, how);
+        write_back(app);
+        let all = [("a.txt", B), ("c.txt", C), ("z.txt", AGAIN)];
+        let all = all.map(|(name, text)| (name.to_string(), text.to_string()));
+        assert_eq!(members(app, archive), all, "{how}");
+    });
 }
 
 /// A member whose name and path were another's is changed like any other: read,
