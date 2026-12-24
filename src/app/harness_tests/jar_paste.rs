@@ -217,23 +217,9 @@ fn a_paste_goes_in_a_tab_made_of_a_task_taken_back() {
     crate::state::with_state_root(tmp.path(), || {
         let mut app = App::test_app(tmp.path().to_path_buf());
         let (mut jar, host) = host_in_fake_jar_at(std::process::id(), replay.len() as u64);
-        let id = app.runtime.background_tasks.allocate_id();
-        let task = crate::app::tasks::BackgroundTask {
-            id,
-            title: "sh".into(),
-            cmd_display: "sh".into(),
-            host,
-            buffer: Vec::new(),
-            status: crate::app::TaskStatus::Running,
-            started: std::time::Instant::now(),
-            finished_at: None,
-            has_unread_output: false,
-            viewed_in_task_viewer: false,
-            paused: false,
-            jar_start: None,
-            why: None,
-        };
-        app.runtime.background_tasks.tasks.push(task);
+        app.start_capture("cat", "cat", "cat");
+        app.runtime.pending_capture.as_mut().expect("runs").host = host;
+        app.background_capture();
         jar.send(&Msg::Output {
             offset: 0,
             bytes: replay.to_vec(),
