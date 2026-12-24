@@ -2,7 +2,7 @@
 //! undone, a save dropped, a member read or written as another (#2612, #2546).
 
 use super::put_again::{copy_in, outside, remove, rename};
-use super::replaced::{NAMES, entered, opened};
+use super::replaced::{NAMES, OPENED, entered, opened, packed};
 use super::resaved::{SAVED, badge, noticed, save, text, write_back};
 use super::*;
 
@@ -233,6 +233,34 @@ fn a_write_of_an_archive_inside_a_watched_one_is_a_change_to_that_one() {
             }
             app.scan_archive_edits();
             assert_eq!(badge(app, &outer), "~1", "{name}: {:?}", app.flash_text());
+        });
+    }
+}
+
+/// The archive is entered by a link to it.
+#[test]
+fn an_archive_opened_by_a_link_is_written_where_it_is() {
+    for name in NAMES {
+        entered(name, false, |app, archive, _| {
+            let folder = archive.with_file_name("elsewhere");
+            std::fs::create_dir(&folder).unwrap();
+            let real = folder.join("the-archive");
+            std::fs::rename(archive, &real).unwrap();
+            std::os::unix::fs::symlink("elsewhere/the-archive", archive).unwrap();
+            changed(app, archive, "a.txt", name);
+            write_back(app);
+            let said = app.flash_text().unwrap_or_default().to_string();
+            let link = std::fs::symlink_metadata(archive).unwrap();
+            assert!(link.is_symlink(), "{name}: the link is gone: {said}");
+            assert!(
+                std::fs::read(&real).unwrap() != packed(name, OPENED),
+                "{name}: the archive is as it was: {said}"
+            );
+            let _ = opened(app, archive, "a.txt");
+            assert_eq!(text(app, archive, "a.txt"), SAVED, "{name}: {said}");
+            assert_eq!(badge(app, archive), "", "{name}: {said}");
+            let left = std::fs::read_dir(&folder).unwrap().count();
+            assert_eq!(left, 1, "{name}: something is left beside it");
         });
     }
 }
