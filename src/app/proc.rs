@@ -61,13 +61,14 @@ impl Drop for ReaderHandle {
         self.stop.store(true, std::sync::atomic::Ordering::Release);
         if let Some(h) = self.handle.take() {
             h.thread().unpark(); // in case it's parked
-            // It comes back within its poll, unless its terminal has closed:
+            // It comes back once rung, unless its terminal has closed:
             // crossterm then holds it for ever (#2530), and the watch says so.
+            let mut bell = crate::terminal::looks::Bell::default();
             while !h.is_finished() {
                 if self.reader_done.load(std::sync::atomic::Ordering::Acquire) {
                     return;
                 }
-                std::thread::sleep(Duration::from_millis(1));
+                bell.ring_then_rest();
             }
             let _ = h.join();
         }
@@ -181,13 +182,11 @@ impl Drop for ReaderDeath {
     }
 }
 
-/// Spawn the parkable input reader. It uses a FINITE `event::poll(10ms)`
-/// loop — never a bare `event::read()`, which would pin crossterm's
-/// process-global reader mutex indefinitely — so a parked reader holds
-/// no lock and issues no tty read, leaving a foreground child's stdin
-/// uncontended. On park it drains crossterm's buffered events to empty
-/// (dropping them) BEFORE acking, so nothing is stranded across the
-/// child's tty ownership.
+/// Spawn the parkable input reader. It waits in `event::poll`, never a bare
+/// `event::read()`: a park or a stop rings it out of the wait
+/// ([`crate::terminal::looks::Bell`]), so parked it holds no lock and reads no
+/// tty, a foreground child's now. On park it first drops what crossterm has
+/// buffered, so nothing is stranded across the child's tty ownership.
 pub(super) fn spawn_input_reader(
     tx: std::sync::mpsc::Sender<Message>,
     sent: std::sync::Arc<std::sync::atomic::AtomicU64>,
@@ -212,6 +211,7 @@ pub(super) fn spawn_input_reader(
             err_tx,
             tx,
             sent,
+            size: crate::terminal::looks::Size::now(),
         };
         std::thread::Builder::new()
             .name(crate::terminal::INPUT_READER.to_string())
@@ -264,6 +264,7 @@ struct Reader {
     err_tx: std::sync::mpsc::Sender<std::io::Error>,
     tx: std::sync::mpsc::Sender<Message>,
     sent: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    size: crate::terminal::looks::Size,
 }
 
 impl Reader {
@@ -310,8 +311,7 @@ impl Reader {
             }
             let newly = reply_strings::newly_owed(&mut posted);
             owed.settle(&mut strings, newly, began.elapsed());
-            let held = strings.hold_for();
-            let held = held.map(|w| w.saturating_sub(last.elapsed()));
+            let held = (strings.hold_for()).map(|w| w.saturating_sub(last.elapsed()));
             let wait = crate::terminal::looks::wait(held, owed.remaining(began.elapsed()), heard);
             crate::pause::at_once_made("input.looks");
             let taken = match event::poll(wait) {
@@ -357,10 +357,12 @@ impl Reader {
         }
     }
 
-    /// Pass `ev` to the loop, unless [`reader_forwards`] drops it; false
-    /// once the loop is gone.
+    /// Pass `ev` to the loop, unless it is the bell or [`reader_forwards`]
+    /// drops it; false once the loop is gone.
     fn forward(&self, ev: Event) -> bool {
-        if !reader_forwards(&ev) {
+        use std::sync::atomic::Ordering::Acquire;
+        let told = self.park.load(Acquire) || self.stop.load(Acquire);
+        if self.size.is_bell(&ev, told) || !reader_forwards(&ev) {
             return true;
         }
         // Counted before it's sent, so the loop never takes an input the
@@ -393,6 +395,7 @@ impl ForegroundExec {
         self.acked.store(false, Release);
         self.park.store(true, Release);
         let deadline = std::time::Instant::now() + Duration::from_millis(200);
+        let mut bell = crate::terminal::looks::Bell::default();
         while !self.acked.load(Acquire) {
             if self.reader_done.load(Acquire) {
                 // The reader exited, or the terminal closed (#2242): there
@@ -403,7 +406,7 @@ impl ForegroundExec {
                 spyc_debug!("FG park ack timed out; proceeding");
                 break;
             }
-            std::thread::sleep(Duration::from_millis(1));
+            bell.ring_then_rest();
         }
     }
 
@@ -1420,6 +1423,39 @@ mod foreground_exec_tests {
         stop.store(true, Release);
         handle.thread().unpark();
         let _ = handle.join();
+    }
+
+    /// #2610: a reader waits for a key with no end, so a stop rings it. This
+    /// one stands in for it: only a window's change ends its wait.
+    #[test]
+    fn a_stop_ends_a_wait_that_no_key_does() {
+        let rung = Arc::new(AtomicBool::new(false));
+        let change = signal_hook::consts::SIGWINCH;
+        let heard = signal_hook::flag::register(change, Arc::clone(&rung)).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let reader = {
+            let stop = Arc::clone(&stop);
+            std::thread::spawn(move || {
+                while !(stop.load(Acquire) && rung.load(Acquire)) {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            })
+        };
+        let handle = super::ReaderHandle {
+            stop,
+            park: Arc::default(),
+            acked: Arc::default(),
+            reader_done: Arc::default(),
+            read_err: std::sync::mpsc::channel().1,
+            handle: Some(reader),
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            _close_watch: None,
+        };
+        let stopped = std::thread::spawn(move || drop(handle));
+        crate::patience::until("the reader's end", Duration::from_millis(1), || {
+            stopped.is_finished()
+        });
+        signal_hook::low_level::unregister(heard);
     }
 
     /// `park_and_wait` short-circuits (does not burn the full ~200 ms
