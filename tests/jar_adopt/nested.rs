@@ -457,6 +457,33 @@ fn an_agent_told_the_outer_panes_jar_whose_tab_is_back_acts_in_its_own_project()
     nested.acts_in_its_own_project(&env);
 }
 
+/// The ended spyc's pid is a third one's now, whose socket has the name the
+/// agent knows. It is asked for the pane, though the jar named has an owner.
+#[test]
+fn an_agent_told_the_outer_panes_jar_whose_spycs_pid_another_took_acts_nowhere() {
+    let mut nested = spyc_in_a_pane(false);
+    nested.inner_ends();
+    let third = nested.dirs.root.path().join("p3");
+    std::fs::create_dir(&third).unwrap();
+    repo_at(&third);
+    // It has no tab of its own.
+    let rc = nested.dirs.home.join(".spycrc.toml");
+    std::fs::write(rc, "[pane]\njars = true\n").unwrap();
+    let own = std::mem::replace(&mut nested.dirs.project, third.clone());
+    let other = Spyc::start(&nested.dirs, &[]);
+    nested.left.0.push(other.pid());
+    nested.dirs.project = own;
+    let state = nested.dirs.state.join("spyc");
+    let socket = state.join(format!("mcp-{}.sock", other.pid()));
+    other.eventually("the third spyc serves", || {
+        socket.with_extension("root").exists()
+    });
+    let env = with(&nested.agent, "SPYC_JAR_SOCKET", Some(&nested.outer_jar));
+    let env = with(&env, "SPYC_MCP_SOCK", Some(&socket));
+    nested.acts_nowhere(&env, "own");
+    assert_eq!(branches(&third), ["main"], "the third spyc's repo");
+}
+
 /// A jarred tab spyc gives no pane's id names the outer pane still, and that
 /// pane's spyc; its own jar says whose tab it is.
 #[test]
@@ -488,6 +515,22 @@ fn a_script_in_a_jar_whose_spyc_ended_acts_nowhere() {
     nested.acts_nowhere(&nested.script, "own");
 }
 
+/// Its own spyc runs, but its socket is gone: the outer spyc, whose socket the
+/// environment names, isn't taken in its place.
+#[test]
+fn a_script_in_a_jar_whose_spyc_cannot_be_reached_acts_nowhere() {
+    let nested = spyc_in_a_pane(true);
+    let jar = given(&nested.script, "SPYC_JAR_SOCKET").expect("a jarred tab");
+    let socket = given(&nested.agent, "SPYC_MCP_SOCK").unwrap();
+    assert_eq!(
+        described(&jar, "owner_mcp").map(PathBuf::from).as_ref(),
+        Some(&socket),
+        "premise: the jar names its own spyc"
+    );
+    std::fs::remove_file(&socket).unwrap();
+    nested.acts_nowhere(&nested.script, "own");
+}
+
 /// A `!` capture is told less than a script's tab: nothing of its own spyc
 /// but its jar. Once the outer spyc has left, nothing says whether that jar is
 /// its own or the outer pane's, so its agent's calls run nowhere.
@@ -512,6 +555,18 @@ fn a_script_of_a_spyc_in_a_pane_with_no_jars_is_not_taken_for_the_outer_pane() {
     assert!(!made, "{reply}");
     let env = &nested.script;
     for name in ["SPYC_MCP_SOCK", "SPYC_PANE_ID"] {
+        assert_eq!(given(env, name), None, "{name}");
+    }
+    let jar = given(env, "SPYC_JAR_SOCKET");
+    assert_eq!(jar.as_ref(), Some(&nested.outer_jar));
+}
+
+/// Nor is a capture without a jar, which is told no context file of its own.
+#[test]
+fn a_capture_of_a_spyc_in_a_pane_with_no_jars_is_told_only_the_jar_it_is_in() {
+    let nested = nested(Starts::Capture { jars: false }, false);
+    let env = &nested.script;
+    for name in ["SPYC_MCP_SOCK", "SPYC_PANE_ID", "SPYC_CONTEXT"] {
         assert_eq!(given(env, name), None, "{name}");
     }
     let jar = given(env, "SPYC_JAR_SOCKET");
