@@ -412,14 +412,14 @@ fn a_detached_start_returns_once_its_jar_is_ready_and_names_it() {
 }
 
 /// Write `start` in two halves, the second once the first has been read and a
-/// reader that doesn't wait has had time to look for more.
+/// reader that doesn't wait has had time to look for more, past one look's end.
 fn write_in_halves(mut input: UnixStream, theirs: &UnixStream, start: &[u8]) {
     let (first, second) = start.split_at(start.len() / 2);
     input.write_all(first).expect("the first half");
     eventually("the first half to be read", || {
         rustix::io::ioctl_fionread(theirs).expect("what is unread") == 0
     });
-    std::thread::sleep(Duration::from_millis(500));
+    std::thread::sleep(Duration::from_millis(1500));
     // A start that gave up has gone: its line says so.
     let _ = input.write_all(second);
     let _ = input.shutdown(std::net::Shutdown::Write);
