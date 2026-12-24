@@ -300,6 +300,10 @@ impl App {
                 Event::Key(_) | Event::Paste(_) | Event::Mouse(_)
             ))
         );
+        // A window's change is no typing, and is followed as ever.
+        if held && self.runtime.inputs_handled <= self.view.typed_before_program {
+            return Ok(DispatchFlow::Proceed);
+        }
         let key = match &effective {
             Ok(Message::Input(Event::Key(key))) => Some(*key),
             _ => None,

@@ -1,6 +1,8 @@
 //! What was typed before the input reader parks: dropped before a foreground
 //! child takes the terminal, and passed on as a terminal that attached is set
-//! up, since it was typed at spyc (#2617).
+//! up, since it was typed at spyc (#2617). What the reader had sent the loop
+//! by then waits behind the key that started the child: the loop drops that
+//! as it comes to it (`ViewState::typed_before_program`).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
