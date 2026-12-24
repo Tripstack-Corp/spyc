@@ -58,9 +58,8 @@ fn cwd_span(
     tags_width: usize,
 ) -> Option<ratatui::text::Span<'static>> {
     let entry = &tabs.tabs()[tabs.active_index()];
-    let live = entry.live_cwd();
-    let cwd_display = crate::paths::display_tilde(&live);
-    let drift = live != entry.info.cwd;
+    let (cwd, drift) = entry.shown_cwd();
+    let cwd_display = crate::paths::display_tilde(cwd);
     let cwd_prefix = if drift { "── ↪ " } else { "── " };
     // Its own prefix and trailing space, then a dash of rule before the tags,
     // or the 12 columns a divider without tags keeps clear, whichever is more.

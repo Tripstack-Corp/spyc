@@ -3,7 +3,7 @@
 //! `PaneTabs` wraps a `Vec<TabEntry>` and an active-tab index, keeping
 //! all tab lifecycle logic out of `App`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use super::{Closes, Pane};
@@ -503,6 +503,22 @@ pub struct Marked {
     pub late: bool,
 }
 
+/// Where a lookup found a tab's program.
+struct Found {
+    cwd: PathBuf,
+    /// Whether that is another folder than the one the tab started in, however
+    /// the two are spelled: the system gives `cwd` with every link resolved.
+    moved: bool,
+}
+
+impl Found {
+    /// Reads the disk, so it is for the lookup's own thread.
+    fn new(cwd: PathBuf, start: &Path) -> Self {
+        let moved = cwd != start && !crate::fs::ops::same_file(&cwd, start);
+        Self { cwd, moved }
+    }
+}
+
 /// A single tab: a `Pane` plus its metadata.
 pub struct TabEntry {
     pub pane: Pane,
@@ -512,13 +528,13 @@ pub struct TabEntry {
     /// (driven from `prepare_panes`, the pre-draw settle point) updates it
     /// from `live_cwd_lookup` when a background refresh lands. `None` until
     /// the first refresh succeeds.
-    live_cwd_cache: Option<PathBuf>,
+    live_cwd_cache: Option<Found>,
     /// The background cwd lookup in flight, if one is: at most one at a time.
     /// `cwd_for_pid` is a `lsof` fork-exec on macOS (~5–17 ms); running it
     /// inline in the render path stalled the whole event loop once per
     /// `LIVE_CWD_TTL` (a visible per-second typing hitch), so it runs
     /// off-thread and the result is picked up on a later frame.
-    live_cwd_lookup: Option<Receiver<Option<PathBuf>>>,
+    live_cwd_lookup: Option<Receiver<Option<Found>>>,
     /// When we last kicked a refresh — the `LIVE_CWD_TTL` gate.
     live_cwd_kicked_at: Option<std::time::Instant>,
     /// Stashed `^a-v` scrollback pager. Holds the whole `PagerView`
@@ -640,14 +656,25 @@ impl TabEntry {
     /// contract (a TestBackend snapshot render no longer forks `lsof`).
     pub fn live_cwd(&self) -> std::path::PathBuf {
         self.live_cwd_cache
-            .clone()
-            .unwrap_or_else(|| self.info.cwd.clone())
+            .as_ref()
+            .map_or_else(|| self.info.cwd.clone(), |found| found.cwd.clone())
+    }
+
+    /// [`Self::live_cwd`] as the divider shows it, and whether the program has
+    /// left the folder the tab started in, which keeps the user's spelling.
+    /// Only for show: a link's own parents aren't its folder's, so whoever
+    /// looks for a repo from it needs the resolved path.
+    pub fn shown_cwd(&self) -> (&Path, bool) {
+        match &self.live_cwd_cache {
+            Some(found) if found.moved => (&found.cwd, true),
+            _ => (&self.info.cwd, false),
+        }
     }
 
     /// Record that the child has moved to `cwd`, as a landed refresh would.
     #[cfg(test)]
     pub fn set_live_cwd(&mut self, cwd: PathBuf) {
-        self.live_cwd_cache = Some(cwd);
+        self.live_cwd_cache = Some(Found::new(cwd, &self.info.cwd));
     }
 
     /// `&mut` settle step (called from `prepare_panes`, NOT the draw): pick up
@@ -681,8 +708,10 @@ impl TabEntry {
             self.live_cwd_kicked_at = Some(now);
             let (tx, rx) = mpsc::channel();
             self.live_cwd_lookup = Some(rx);
+            let start = self.info.cwd.clone();
             std::thread::spawn(move || {
-                let _ = tx.send(crate::proc_cwd::cwd_for_pid(pid));
+                let cwd = crate::proc_cwd::cwd_for_pid(pid);
+                let _ = tx.send(cwd.map(|cwd| Found::new(cwd, &start)));
             });
         }
     }
@@ -960,7 +989,7 @@ impl PaneTabs {
 
 #[cfg(test)]
 mod tests {
-    use super::{PaneTabs, TabEntry, TabInfo, strip_exit_suffix};
+    use super::{Found, PaneTabs, TabEntry, TabInfo, strip_exit_suffix};
     use crate::pane::{Closes, Pane};
 
     /// A shell tab's agent is the one detected in its foreground, timed from
@@ -1221,7 +1250,8 @@ mod tests {
         // kick), then the pure read reflects it.
         let landed = PathBuf::from("/tmp/spyc-live-cwd-test");
         let (tx, rx) = std::sync::mpsc::channel();
-        tx.send(Some(landed.clone())).unwrap();
+        tx.send(Some(Found::new(landed.clone(), &spawn_cwd)))
+            .unwrap();
         entry.live_cwd_lookup = Some(rx);
         entry.live_cwd_kicked_at = Some(std::time::Instant::now());
         entry.refresh_live_cwd();
@@ -1233,7 +1263,7 @@ mod tests {
     #[test]
     fn a_dead_lookup_ends_its_flight() {
         let mut entry = dummy_tab();
-        let (tx, rx) = std::sync::mpsc::channel::<Option<std::path::PathBuf>>();
+        let (tx, rx) = std::sync::mpsc::channel::<Option<Found>>();
         drop(tx);
         entry.live_cwd_lookup = Some(rx);
         entry.live_cwd_kicked_at = Some(std::time::Instant::now());
