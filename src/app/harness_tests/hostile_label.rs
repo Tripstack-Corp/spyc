@@ -542,7 +542,7 @@ const JOINED: &str =
 
 /// A zero-width joiner between letters or emoji is part of the name: a file's
 /// and a project's menu titles, and the project a flash leads with, show it as
-/// it is, as 3.0.0 did.
+/// it is.
 #[test]
 fn a_joiner_inside_a_name_shows_as_it_is() {
     use crate::ui::status_segments::StatusSegment;

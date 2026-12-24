@@ -223,7 +223,7 @@ fn a_crash_between_the_token_and_the_mark_starts_one_copy() {
     let mut f = failed(&mut world, PLAIN);
     f.kill_jar();
     // The save that said its start failed may take the token yet, spyc then
-    // dead before these keys (seen under load): the next one does otherwise.
+    // dead before these keys: the next one does otherwise.
     f.a.type_keys(other_focus(&world));
     f.a.killed_at(&world, point);
     assert!(f.mark.exists() && !f.token.exists(), "{}", f.a.tail());

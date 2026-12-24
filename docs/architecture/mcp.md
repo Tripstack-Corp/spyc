@@ -90,7 +90,7 @@ reaches it.
 The owner is asked because the jar named may not be the pane's. A spyc run in
 another spyc's pane sees that pane's `SPYC_JAR_SOCKET`, and a 3.0.0 spyc
 passed it on to its tabs with no jar, whose agents would act in the outer
-spyc's project by it. Now a tab with no jar is given nothing of the outer
+spyc's project by it. So a tab with no jar is given nothing of the outer
 pane, but for one spyc gives no id (a script's) or a capture, which keeps that
 one name, as `spyc attach` and `spyc shutdown` refuse by it
 (`pty_host::native::inherited`). A tab 3.0.0 started keeps what it was given.

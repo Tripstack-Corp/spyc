@@ -111,34 +111,34 @@ fn a_tab_starts_again_while_its_jar_ends(point: &str, by: By) {
     });
 }
 
-/// Its socket and lock file gone, its process not yet: `^a R` said the jar
-/// "still runs but can't be reached" and started nothing.
+/// Its socket and lock file gone, its process not yet: `^a R` doesn't say that
+/// the jar "still runs but can't be reached".
 #[test]
 fn a_restart_right_after_its_programs_exit_is_not_refused_as_its_jar_ends() {
     a_tab_starts_again_while_its_jar_ends("files-gone", By::Key);
 }
 
-/// Its lock file still held: `^a R` asked whether to end a program that
+/// Its lock file still held: `^a R` doesn't ask whether to end a program that
 /// "still runs in its jar".
 #[test]
 fn a_restart_right_after_its_programs_exit_asks_nothing_as_its_jar_ends() {
     a_tab_starts_again_while_its_jar_ends("socket-gone", By::Key);
 }
 
-/// With jars off since the tab started, as with them on: refused.
+/// With jars off since the tab started, as with them on: not refused.
 #[test]
 fn a_restart_without_jars_right_after_its_programs_exit_is_not_refused() {
     a_tab_starts_again_while_its_jar_ends("files-gone", By::KeyJarsOff);
 }
 
-/// With jars off since the tab started, as with them on: asked.
+/// With jars off since the tab started, as with them on: nothing is asked.
 #[test]
 fn a_restart_without_jars_right_after_its_programs_exit_asks_nothing() {
     a_tab_starts_again_while_its_jar_ends("socket-gone", By::KeyJarsOff);
 }
 
-/// `:hooks on!` left the tab alone, saying its program still ran in its
-/// jar, whose files had gone.
+/// `:hooks on!` starts the tab too, its jar's files gone, and doesn't leave it
+/// alone as one whose program still runs.
 #[test]
 fn a_hooks_restart_right_after_its_programs_exit_starts_it_as_its_jar_goes() {
     a_tab_starts_again_while_its_jar_ends("files-gone", By::Hooks);

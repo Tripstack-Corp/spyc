@@ -1390,8 +1390,8 @@ fn judged_in(text: &str, name: &str) -> Option<(String, u8)> {
 }
 
 /// A picker's row read while it is still being drawn says nothing of its
-/// session, wherever the read cuts it: a `running` read as `runnin` failed
-/// a test (#2504), and a `checking` read as `checki` is no answer either.
+/// session, wherever the read cuts it: neither a `running` read as
+/// `runnin` (#2504) nor a `checking` read as `checki` is an answer.
 #[test]
 fn a_row_still_being_drawn_is_not_judged() {
     let frame = |status: &str| {

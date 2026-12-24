@@ -334,8 +334,8 @@ fn shows_typed(text: &str, command: &str) -> bool {
     screen::shown(text, SCREEN).contains(&format!(":{command}_"))
 }
 
-/// #2634: spyc draws its whole screen again between two letters, and two others
-/// come in one frame, as a failed run's terminal was sent them. The command
+/// #2634: spyc may draw its whole screen again between two letters, and draw
+/// two others in one frame, as it does in what is sent here. The command
 /// shows once its last letter is drawn, and no sooner.
 #[test]
 fn a_command_typed_across_a_whole_redraw_shows() {

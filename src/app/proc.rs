@@ -628,8 +628,9 @@ fn wait_continuing_terminal_stops(pid: rustix::process::Pid) {
     use rustix::process::{Signal, WaitOptions};
     /// How often spyc looks once the child has stopped.
     const LOOK: Duration = Duration::from_millis(50);
-    /// How many looks also look at the group each time. The last ends them all
-    /// if nothing is stopped; else one in as many looks again.
+    /// How many looks in a row also look at the group. The last of them ends
+    /// the looks if nothing is stopped; past it, one in this many looks at the
+    /// group, and ends them the same way.
     const OFTEN: u32 = 100;
     let from_terminal = [Signal::TSTP, Signal::TTIN, Signal::TTOU].map(Signal::as_raw);
     let run_on = || {

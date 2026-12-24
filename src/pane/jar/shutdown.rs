@@ -44,8 +44,8 @@ const SHUTDOWN_POLL: Duration = Duration::from_millis(50);
 const COLLECT_WAIT: Duration = Duration::from_secs(5);
 
 /// How long [`free_ended`] waits for a jar to say whether it holds only its
-/// spyc's exit, and for an attached terminal to take that exit: one that
-/// doesn't answer, or isn't let end, keeps the name.
+/// spyc's exit, and for an attached terminal to take that exit: a jar that
+/// doesn't answer, or whose exit isn't taken in time, keeps the name.
 const ENDED_LOOK: Duration = Duration::from_millis(500);
 
 /// `spyc shutdown [NAME] [-y]`.

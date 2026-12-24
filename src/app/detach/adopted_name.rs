@@ -46,8 +46,8 @@ impl App {
     }
 
     /// Whether no other running spyc is known to go by the session's name:
-    /// none did as this one took it. While another has the lock to itself, a
-    /// moment, it isn't known, and one may.
+    /// none did as this one took it. False too while this one holds no lock on
+    /// the name, as when another has it to itself for a moment: one may then.
     pub(in crate::app) fn alone_in_name(&self) -> bool {
         self.runtime
             .handover_state

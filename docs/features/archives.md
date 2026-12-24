@@ -68,7 +68,7 @@ they land in a session-scoped staging dir that is cleaned up on exit.
   only touched or copied over itself, is written. `:archive discard` throws the
   pending changes away instead; unmounting a changed archive offers to write it
   first: `Y` writes it and leaves it mounted, so unmount again, and `n` unmounts
-  it and drops the changes, or asks again when another was saved meanwhile. `Q`, `ZZ` and `:q` warn before dropping unwritten
+  it and drops the changes, or asks again when another change was saved meanwhile. `Q`, `ZZ` and `:q` warn before dropping unwritten
   changes, and `spyc shutdown`'s question names the archives. `:upgrade`, and
   the first `^d` after you start spyc or run `spyc -r`, which moves spyc into a
   jar of its own, would drop them too, so each asks first (`[y/N]`); after that

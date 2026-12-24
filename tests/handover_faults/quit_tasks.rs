@@ -639,8 +639,8 @@ fn quit_with_a_task(world: &World, a: &mut Spyc) -> String {
 
 /// #2501: a quit that ends the only task of a session with no tab keeps the
 /// session when it has two projects and a name the user gave, made here or
-/// brought back by `spyc -r`, and says it is saved. Its first fix removed the
-/// file and said that what it had to restore had ended.
+/// brought back by `spyc -r`, and says it is saved, not that what it had
+/// to restore has ended.
 #[test]
 fn colon_q_keeps_a_named_session_of_two_projects_whose_task_it_ends() {
     let _turn = Turn::take();

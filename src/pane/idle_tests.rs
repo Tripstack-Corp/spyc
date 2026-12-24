@@ -1,5 +1,5 @@
-//! #2610: a quiet tab's parser worker waits for output alone. It woke 20
-//! times a second to look for its stop and for a snapshot that might be due.
+//! #2610: a quiet tab's parser worker waits for output alone, and doesn't
+//! wake to look for its stop or for a snapshot that might be due.
 
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex, mpsc};

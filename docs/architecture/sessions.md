@@ -175,8 +175,8 @@ session's name (`attach::named_elsewhere` counts it). A quit from an attached
 terminal has that owner; `spyc shutdown` of a detached session collects the
 exit itself, so the jar ends and the name is free (#2195). So does a restore
 of the session saved under that name (`shutdown::free_ended`): straight after a
-crash it came back under another name, told that its own was another
-session's (#2542).
+crash it would otherwise come back under another name, told that its own was
+another session's (#2542).
 
 ## A jar's start is marked before the jar runs
 
@@ -301,7 +301,7 @@ the program too.
 A quit saves the session, then ends what it saved. A start still under way then
 is waited for, and what it had begun by its end is saved after it
 (`App::save_what_a_quit_ended`): the program its jar ran, or that it ran
-nothing, so the tab starts again. A quit that reached such a tab once left it
+nothing, so the tab starts again. Without that, such a tab would be
 refused for good (#2594).
 
 A start that lands, or fails, is saved without the autosave's debounce, once no start is
@@ -322,9 +322,8 @@ before the jar runs, since a spyc that crashes from then on leaves a jar only
 that token reaches. One start of a socket's jar goes at a time, under a lock
 beside the socket (`jar::start_token::Starting`), from that look to its jar's
 welcome or its failure: of two spycs that start one tab at once, the second
-then finds the first's jar and writes nothing, where it used to replace the
-winner's token. A start that meets that lock looks at the tab's earlier
-program before it waits: a tab restored from a save written in the middle of
+then finds the first's jar and writes nothing, so the winner's token stays. A
+start that meets that lock looks at the tab's earlier program before it waits: a tab restored from a save written in the middle of
 that other start is refused as one whose program may still run, since a start
 that only gave up waiting would leave `^a R` to start a second copy
 (`a_restart_of_a_tab_restored_from_a_save_before_its_welcome_refuses`).

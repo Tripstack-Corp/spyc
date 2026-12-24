@@ -303,9 +303,9 @@ quit that waits for the start.
 - **A jar holds its program's pid until it has kept the exit** (issue
   #2083). Once a process is reaped its pid, and the group of that number,
   can be anyone's, and a jar takes "no exit kept" as proof that the pid is
-  its program's. It reaped the program, wrote the exit's line to its record,
-  and only then kept the exit, so a signal sent in between, up to a
-  `SIGKILL`, could reach another of the user's processes. Now the waiter
+  its program's. Were the program reaped and the exit kept only after its line
+  is in the record, a signal sent in between, up to a `SIGKILL`, could reach
+  another of the user's processes. So the waiter
   (`jar/life.rs`, `wait_child`) reads how the program ended with
   `child_end::wait`, which leaves a zombie that holds the pid and takes no
   stop for an end, writes the record, and then keeps

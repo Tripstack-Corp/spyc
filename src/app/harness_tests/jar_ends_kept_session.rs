@@ -138,10 +138,9 @@ const KEEPS: &[(&str, Did)] = &[
     }),
 ];
 
-/// #2501's fix removed the file whenever no tab, split, claim, variable or
-/// closed project was left in it: a named session of several projects went,
-/// and one `spyc -r` had brought back, its last line saying that what it had
-/// to restore had ended.
+/// #2501: a file with no tab, split, claim, variable or closed project left in
+/// it may still hold something of the user's, as a named session of several
+/// projects does, or one `spyc -r` brought back: it stays.
 #[test]
 fn a_quit_keeps_a_session_with_anything_of_the_users_in_it() {
     let mut lost = Vec::new();

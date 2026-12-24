@@ -242,7 +242,7 @@ impl App {
             return;
         }
         let manifest = self.build_manifest();
-        // The task it was made for ended by itself (#2619).
+        // The task this session's file was made for ended by itself (#2619).
         if !self.state.keeps_session
             && manifest.tasks.is_empty()
             && crate::state::sessions::forget_if_only_tasks(manifest.id)

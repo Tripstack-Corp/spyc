@@ -330,8 +330,7 @@ impl App {
                         // a chord prefix) won't actually touch disk.
                         self.view.project_mut().context_dirty = true;
                         if self.arrow_is_throttled(&key, std::time::Instant::now()) {
-                            // Early-out: skip the rest of this iteration
-                            // (the old inline `continue;`).
+                            // Early-out: skip the rest of this iteration.
                             return Ok(DispatchFlow::Continue);
                         }
                         // MVU Phase 4: the handler returns a list of

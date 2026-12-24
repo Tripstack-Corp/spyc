@@ -1,9 +1,9 @@
 //! Input as a tab is taken back from its jar.
 //!
-//! A paste (#2607). Whether the
-//! program asked for pastes to be marked (bracketed paste) is known once the
-//! pane has read what the jar replays; a paste sent before that without its
-//! marks would have a shell run its lines as commands.
+//! A paste (#2607): whether the program asked for pastes to be marked
+//! (bracketed paste) is known once the pane has read what the jar replays; a
+//! paste sent before that without its marks would have a shell run its lines as
+//! commands.
 
 use super::jar_start::{
     built_jar, eventually, jar_app, jar_says, land, lapse, short_dir, shows, tabs, type_into,

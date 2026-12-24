@@ -1,6 +1,5 @@
 //! A tab whose start failed, or whose jar went, once spyc knows that nothing
 //! of its program runs: `^a R` starts it again, one copy (#2532, #2553).
-//! Each once refused for good.
 
 use super::saved::{restored, saved_now};
 use super::survivors::{

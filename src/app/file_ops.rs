@@ -618,9 +618,9 @@ impl App {
             } else if self.state.focused_side() == side
                 && self.state.col(side).listing.dir == listing.dir
             {
-                // Its rows were rebuilt meanwhile, by a git result as much as
-                // by a newer read. Which is not known, and the change this
-                // read was for must be shown: read it again.
+                // Its rows were rebuilt meanwhile, by a git result or by a
+                // newer read, and nothing tells which. The change this read
+                // was for must be shown, so read the directory again.
                 self.runtime.listing_refresh.dirty = true;
             }
         }

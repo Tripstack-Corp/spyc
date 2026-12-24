@@ -423,8 +423,8 @@ pub(super) fn initial_pane(
 /// running session in `sessions` goes by or is addressed at, as `:name`
 /// refuses one (#1732), nor one a saved session goes by, which `spyc -r
 /// NAME` restores (#1743), nor one another running spyc holds, whose event
-/// log this one would write to (#2158). A spyc that went by another's name
-/// took `:attach project NAME` of that session for its own. Its look reads
+/// log this one would write to (#2158). A spyc going by another's name would
+/// take `:attach project NAME` of that session for its own. Its look reads
 /// each session's lock, never its jar.
 pub(super) fn launch_name(sessions: &std::path::Path) -> NameHold {
     let saved = crate::state::sessions::names_saved(None);

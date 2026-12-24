@@ -1,7 +1,7 @@
 //! #2574: a key typed as the window changes size. crossterm takes the change
-//! first and forgets that the terminal had input too, so the key waited in the
-//! terminal until another was typed. The input reader's bell is such a change
-//! too (#2610).
+//! first and forgets that the terminal had input too, so the key would
+//! wait in the terminal until another is typed. The input reader's bell is such
+//! a change too (#2610).
 
 use super::detach_window::hold;
 use super::subshell::{PROMPT, shown_since};
@@ -75,7 +75,7 @@ fn reader_waits(pid: i32) -> u64 {
         .sum()
 }
 
-/// #2610: the input reader looked at its terminal 100 times a second. Eight
+/// #2610: the input reader doesn't look at its terminal on a clock. Eight
 /// keys over two seconds are a few waits each; a slow machine makes no more.
 #[cfg(target_os = "linux")]
 #[test]

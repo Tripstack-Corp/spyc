@@ -825,8 +825,8 @@ fn a_client_back_while_its_jar_is_parked_attaches_once_the_park_ends() {
 }
 
 /// Keys typed once the jar has the client as its owner, and before the client
-/// can send them, reach the program: the first `exit` typed at a session taken
-/// over in its subshell was lost there.
+/// can send them, reach the program, as an `exit` typed at a session taken over
+/// in its subshell must.
 #[test]
 fn keys_typed_as_the_client_takes_its_connection_into_use_reach_the_program() {
     let jar = Jar::start();

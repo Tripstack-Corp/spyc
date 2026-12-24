@@ -327,8 +327,8 @@ impl Marked {
     }
 
     /// The start succeeded: the mark stays until a save of this spyc's
-    /// session lists the tab ([`taken_by_a_save`]), so no look finds the jar neither
-    /// marked nor listed while this spyc runs, though it stops before it
+    /// session lists the tab ([`taken_by_a_save`]), so no look finds the jar
+    /// unmarked and unlisted while this spyc runs, though it stops before it
     /// saves (#1793), and no restore misses it if this spyc crashes first
     /// (#2541).
     pub(in crate::pane) fn keep(mut self) {

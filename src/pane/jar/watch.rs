@@ -50,8 +50,8 @@ impl Watch {
 
     /// Give up a jar's message this thread is partway through once the tab is
     /// no longer wanted, until what this returns drops: a jar that stopped in
-    /// one held a closed tab's start, and the quit that waits for it, for up
-    /// to an hour (#2588).
+    /// one would hold a closed tab's start, and the quit that waits for it, for
+    /// up to an hour (#2588).
     pub(super) fn reads_while_wanted(&self) -> spyc_jar::client::rest::Asking {
         let watch = self.clone();
         spyc_jar::client::rest::while_wanted(move || watch.wanted())

@@ -78,8 +78,7 @@ fn typed(terminal: &Terminal, keys: &[u8]) {
 }
 
 /// Keys the input reader took in one read as spyc asked it to leave the
-/// terminal be, to set the one that attached up: it passed the first on and
-/// dropped the rest.
+/// terminal be, to set the one that attached up: it passes them all on.
 #[test]
 fn keys_read_as_a_terminal_attaches_are_all_kept() {
     let dirs = Dirs::new();
@@ -141,7 +140,7 @@ fn what_was_typed_before_a_program_takes_the_terminal_is_dropped() {
 }
 
 /// The same with the window's change told of as the keys are, which leaves
-/// them unread in the terminal (#2574), where the shell found them.
+/// them unread in the terminal (#2574), where the shell would find them.
 #[test]
 fn what_was_typed_as_the_window_changed_before_a_program_is_dropped() {
     typed_before_a_program(true);
