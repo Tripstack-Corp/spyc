@@ -566,6 +566,13 @@ impl App {
             }
             return;
         }
+        // The buffer starts empty but for this: a program asks for marked
+        // pastes once, and a tab made of the task starts from its buffer.
+        let buffer = if pane.bracketed_paste_enabled() {
+            crate::pane::paste::mode(true).to_vec()
+        } else {
+            Vec::new()
+        };
         // Stop the parser worker and reclaim the byte receiver so
         // the background task's drain still sees raw bytes.
         let host = pane.take_host();
@@ -596,7 +603,7 @@ impl App {
             title: label.clone(),
             cmd_display: info.command,
             host,
-            buffer: Vec::new(),
+            buffer,
             status: TaskStatus::Running,
             started: info.spawn_at,
             finished_at: None,
