@@ -48,6 +48,8 @@
 //! passed and its kill not yet sent, and `app.gone`, the loop ended and the
 //! `App` dropped, the process still to exit, a panic's unwinding included
 //! (#2556);
+//! `input.looks`, the input reader about to look for a key, once the test has
+//! made the point's FIFO (#2574);
 //! `autosave.writing`, the first autosave's worker about to write once the
 //! test has made the point's FIFO ([`at_once_made`]), and `session.writing`,
 //! any other save of a session about to write, on the thread that syncs it,
