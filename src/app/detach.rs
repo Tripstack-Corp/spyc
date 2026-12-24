@@ -159,7 +159,7 @@ impl App {
         if let Some(what) = self.unjarred() {
             return Some(format!(
                 "can't detach: {}",
-                what.said(" and would end with spyc", "; press ^d again in a moment")
+                what.said(" and would end with spyc", "; try again in a moment")
             ));
         }
         self.state
