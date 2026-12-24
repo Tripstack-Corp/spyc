@@ -937,6 +937,49 @@ fn refused_detach(e: &anyhow::Error) -> String {
 mod tests {
     use super::*;
 
+    /// #2217: a `spyc/release` whose answer wasn't confirmed, taken in the same
+    /// quit as an `:upgrade` in place, keeps the session and drops the upgrade
+    /// too: a later quit ends spyc rather than run the new one.
+    #[test]
+    fn a_release_kept_in_an_upgrades_quit_leaves_the_next_quit_a_quit() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            app.state.session_id = Some(2217);
+            app.state.session_name = Some("KEPT".into());
+            app.runtime.handover_state.handover = Some(Handover {
+                name: "KEPT".into(),
+                in_place: true,
+                exe: std::path::PathBuf::from("/nowhere/spyc"),
+                saved: SavedReleased { id: 2217 },
+            });
+            let (say, answer) = crate::mcp_cmd::ReleaseAnswer::new(None);
+            let told = app.release_session(answer);
+            assert!(
+                matches!(told, crate::mcp_cmd::McpResponse::Ok { .. }),
+                "premise: the release was taken: {told:?}"
+            );
+            say.say(Err("its write failed: Broken pipe".into()));
+            assert!(!app.let_released_jars_go(), "premise: spyc stays");
+            assert!(
+                app.take_handover().is_none(),
+                "the next quit would run the new spyc"
+            );
+        });
+    }
+
+    /// #2217: a command another spyc doesn't ask is refused, not a crash of the
+    /// session's spyc.
+    #[test]
+    fn a_command_no_other_spyc_asks_is_refused() {
+        let mut app = App::test_app(std::env::temp_dir());
+        let told = app.answer_attach(crate::mcp_cmd::McpCommand::ClearPicks);
+        assert!(
+            matches!(told, crate::mcp_cmd::McpResponse::Error { .. }),
+            "{told:?}"
+        );
+    }
+
     /// What `Q` and `:q` warn of, each asked afresh: `Q`'s flash and
     /// `:q`'s prompt.
     fn quit_warnings(app: &mut App) -> (String, String) {
