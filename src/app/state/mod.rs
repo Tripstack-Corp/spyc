@@ -38,6 +38,7 @@ mod flash;
 mod git;
 mod git_cache;
 mod homes;
+pub use git_cache::WatchReach;
 pub use git_cache::{GitCache, GitState, GitStatusCache, GitWorkerRequest, GitWorkerResult};
 mod listing;
 mod navigation;
@@ -443,15 +444,13 @@ pub struct AppState {
     /// Space` goes. Set by `App::switch_project`, never by `App::in_project`,
     /// whose switches are an agent's, not the user's.
     pub last_project: Option<ProjectId>,
-    /// Whether the background git-status worker is wired. Set by `App::new`
-    /// once the worker thread spawns; `false` in tests and during the
-    /// AppState bootstrap before the worker exists. When `true`, a
-    /// cache-miss in `git_file_statuses_cached` enqueues a request into the
-    /// column's `pending_git_requests` — the Model holds no channel, so the
-    /// App run loop flushes that outbox to the Runtime-owned `git_worker_tx`.
-    /// When `false`, the synchronous `git status` spawn path runs inline. One
-    /// worker serves every project's columns, so the flag is app-wide.
+    /// Whether the background git-status worker, one for every project, is
+    /// wired: `App::new` sets it once the thread is up, and no test does by
+    /// itself. With it, a walk is asked for in the column's
+    /// `pending_git_requests`; without it, the walk runs inline.
     pub git_worker_available: bool,
+    /// How far down the watcher hears, by listing, as it last said.
+    pub watch_reach: WatchReach,
 }
 
 impl AppState {
@@ -950,6 +949,7 @@ impl AppState {
             in_background: false,
             last_project: None,
             git_worker_available: false,
+            watch_reach: WatchReach::default(),
             inventory: Inventory::new(),
             marks: Marks::default(),
             resolver: Resolver::new(),

@@ -1,8 +1,8 @@
 //! What the listing watches take of the user's inotify budget (#888): on a
 //! real inotify where one is to be had, and against a stand-in that runs out.
 
-use super::{Slots, Watches};
-use crate::app::{App, Wake};
+use super::{Slots, WatchNote, Watches};
+use crate::app::App;
 use notify::RecursiveMode;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -163,8 +163,8 @@ fn a_listing_too_large_to_watch_is_flashed() {
     crate::state::with_state_root(tmp.path(), || {
         let mut app = App::test_app(tmp.path().to_path_buf());
         assert!(!app.apply_watch_notes(), "nothing landed");
-        let landed = app.runtime.watched_flat.sender(None, Wake::WatchedFlat);
-        landed.send(PathBuf::from("/srv/large")).unwrap();
+        let large = WatchNote::TooLarge(PathBuf::from("/srv/large"));
+        app.runtime.watch_notes.land(large);
         assert!(app.apply_watch_notes());
         assert_eq!(
             app.state.flash.as_ref().map(|f| f.text.as_str()),
@@ -175,7 +175,7 @@ fn a_listing_too_large_to_watch_is_flashed() {
 
 #[cfg(target_os = "linux")]
 mod real {
-    use super::super::{WatchCommand, spawn_watch_worker};
+    use super::super::{WatchCommand, WatchNote, spawn_watch_worker};
     use crate::app::Message;
     use crate::fs::WakingSender;
     use crate::patience;
@@ -220,8 +220,7 @@ mod real {
     struct Worker {
         tx: Arc<Sender<WatchCommand>>,
         heard: Receiver<Message>,
-        /// The listings it said it watches at their top alone.
-        flat: Receiver<PathBuf>,
+        notes: Receiver<WatchNote>,
         barriers: tempfile::TempDir,
         settled: usize,
     }
@@ -229,12 +228,12 @@ mod real {
     impl Worker {
         fn start() -> Self {
             let (msg_tx, heard) = std::sync::mpsc::channel();
-            let (flat_tx, flat) = std::sync::mpsc::channel();
-            let tell = WakingSender::new(flat_tx, Arc::new(|| {}));
+            let (notes_tx, notes) = std::sync::mpsc::channel();
+            let tell = WakingSender::new(notes_tx, Arc::new(|| {}));
             Self {
                 tx: spawn_watch_worker(&msg_tx, Vec::new(), tell).expect("a watcher"),
                 heard,
-                flat,
+                notes,
                 barriers: tempfile::tempdir().unwrap(),
                 settled: 0,
             }
@@ -309,8 +308,9 @@ mod real {
         worker.show(small.path());
         assert_eq!(held(&all), 0, "left, and still held");
         worker.show(&root);
-        let told: Vec<_> = worker.flat.try_iter().collect();
-        assert_eq!(told, [root], "told once");
+        let mut told: Vec<_> = worker.notes.try_iter().collect();
+        told.retain(|note| matches!(note, WatchNote::TooLarge(_)));
+        assert_eq!(told, [WatchNote::TooLarge(root)], "told once");
     }
 
     /// A small tree is watched whole: a change far down is heard.
@@ -325,7 +325,7 @@ mod real {
         std::fs::write(deep.join("new"), "").unwrap();
         worker.hears(&deep.join("new"));
         assert_eq!(held(&inodes(&root)), 4);
-        assert_eq!(worker.flat.try_iter().count(), 0, "nothing to tell");
+        assert_eq!(worker.notes.try_iter().count(), 0, "nothing to tell");
     }
 
     /// A tree that grows past the bound under its watch is let go of too.

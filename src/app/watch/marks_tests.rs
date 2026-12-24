@@ -2,7 +2,9 @@
 //! goes unheard there, so spyc looks again where the user goes, and at `^L`.
 
 use crate::app::App;
+use crate::app::state::{GitWorkerResult, Side, WatchReach};
 use crate::git::test_support::run_git;
+use crate::keymap::Action;
 use std::path::{Path, PathBuf};
 
 /// A repository in `tmp` with one committed file, `src/a/b/deep.txt`.
@@ -21,6 +23,160 @@ fn repository(tmp: &Path) -> PathBuf {
 fn marked(app: &App, name: &str) -> bool {
     let files = &app.state.cur().git.files;
     files.keys().any(|k| k.trim_end_matches('/') == name)
+}
+
+/// The watcher says how far down it hears: of each folder, whether whole.
+fn hears(app: &mut App, listings: &[(&Path, bool)]) {
+    let of = |(dir, whole): &(&Path, bool)| (dir.to_path_buf(), *whole);
+    let reach = WatchReach(listings.iter().map(of).collect());
+    let reach = crate::app::watch::WatchNote::Reach(reach);
+    app.runtime.watch_notes.land(reach);
+    app.apply_watch_notes();
+}
+
+/// spyc at `dir`, its markers read and its git worker's requests kept for
+/// [`walks`] and [`land`].
+fn browsing(dir: &Path) -> App {
+    let mut app = App::test_app(dir.to_path_buf());
+    app.state.chdir(dir).unwrap();
+    app.wire_git_worker();
+    app
+}
+
+/// The walks the worker has yet to make.
+fn walks(app: &App) -> usize {
+    app.state.cur().git_cache.pending_git_requests.len()
+}
+
+/// The worker makes the walks asked of it, and the last one's result lands.
+fn land(app: &mut App) {
+    let cache = &mut app.state.cur_mut().git_cache;
+    let asked = cache.pending_git_requests.drain(..).next_back();
+    let asked = asked.expect("a walk was asked for");
+    let (entries, index_mtime, head_mtime) =
+        crate::git::status::repo_status_stable(&asked.repo_root);
+    app.apply_git_worker_result(GitWorkerResult {
+        generation: asked.generation,
+        repo_root: asked.repo_root,
+        project: asked.project,
+        side: asked.side,
+        entries,
+        index_mtime,
+        head_mtime,
+    });
+}
+
+/// Folders entered and `^L` pressed during a walk ask for one more between
+/// them, made when that walk is over; then nothing is walked until something
+/// asks again.
+#[test]
+fn walks_never_queue_behind_one_another() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let root = repository(tmp.path());
+        let mut app = browsing(&root);
+        hears(&mut app, &[(&root, false)]);
+        assert_eq!(walks(&app), 0, "the walk made on arriving still holds");
+
+        app.state.chdir(&root.join("src")).unwrap();
+        assert_eq!(walks(&app), 1);
+        hears(&mut app, &[(&root.join("src"), false)]);
+        app.state.chdir(&root.join("src/a")).unwrap();
+        app.apply(&Action::Redraw).unwrap();
+        app.state.refresh_git_state();
+        assert_eq!(walks(&app), 1, "one under way");
+
+        land(&mut app);
+        std::fs::write(root.join("src/a/b/deep.txt"), "changed\n").unwrap();
+        app.state.refresh_git_state();
+        assert_eq!(walks(&app), 1, "the one put off");
+        land(&mut app);
+        assert!(marked(&app, "b"));
+        for _ in 0..3 {
+            app.state.refresh_git_state();
+        }
+        assert_eq!(walks(&app), 0, "nothing asked");
+    });
+}
+
+/// A tree heard all the way down is walked for its changes alone: entering its
+/// folders and `^L` walk nothing.
+#[test]
+fn a_tree_heard_whole_is_not_walked_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let root = repository(tmp.path());
+        let mut app = browsing(&root);
+        for whole in [&root, &root.join("src")] {
+            app.state.chdir(whole).unwrap();
+            app.apply(&Action::Redraw).unwrap();
+            hears(&mut app, &[(whole, true)]);
+        }
+        app.state.refresh_git_state();
+        assert_eq!(walks(&app), 0);
+    });
+}
+
+/// Entering a large tree walks it once the watcher says it hears its top
+/// alone, since what changed in it before then went unheard.
+#[test]
+fn a_large_tree_entered_from_elsewhere_is_walked() {
+    let tmp = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let root = repository(tmp.path());
+        let mut app = browsing(&root);
+        app.state.chdir(elsewhere.path()).unwrap();
+        app.state.chdir(&root).unwrap();
+        assert_eq!(walks(&app), 0, "premise: its statuses were kept");
+        hears(&mut app, &[(&root, false)]);
+        assert_eq!(walks(&app), 1);
+    });
+}
+
+/// A change unheard in a large tree is found on coming back into a small
+/// folder of it from outside the repository.
+#[test]
+fn an_unheard_change_outlasts_a_visit_elsewhere() {
+    let tmp = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let root = repository(tmp.path());
+        let away = std::fs::canonicalize(elsewhere.path()).unwrap();
+        let mut app = browsing(&root);
+        hears(&mut app, &[(&root, false)]);
+        std::fs::write(root.join("src/a/b/deep.txt"), "changed\n").unwrap();
+        app.state.chdir(&away).unwrap();
+        hears(&mut app, &[(&away, true)]);
+        app.state.refresh_git_state();
+        assert_eq!(walks(&app), 0, "no repository here");
+        app.state.chdir(&root.join("src/a/b")).unwrap();
+        land(&mut app);
+        assert!(marked(&app, "deep.txt"));
+    });
+}
+
+/// Each column is walked for itself: `^L` leaves alone one whose tree is heard
+/// whole.
+#[test]
+fn a_redraw_walks_only_the_column_that_may_have_missed_a_change() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let root = repository(tmp.path());
+        let small = root.join("src/a");
+        let mut app = browsing(&small);
+        app.open_second_commander_at(&root);
+        let asked = |app: &mut App, side| {
+            let cache = &mut app.state.col_mut(side).git_cache;
+            cache.pending_git_requests.drain(..).count()
+        };
+        let _first = asked(&mut app, Side::Right);
+        hears(&mut app, &[(&small, true), (&root, false)]);
+        assert_eq!(asked(&mut app, Side::Right), 0, "walked as it opened");
+        app.apply(&Action::Redraw).unwrap();
+        assert_eq!(asked(&mut app, Side::Left), 0);
+        assert_eq!(asked(&mut app, Side::Right), 1);
+    });
 }
 
 /// On a real inotify, whose bound a tree of ignored folders passes.

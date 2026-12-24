@@ -10,7 +10,7 @@
 
 use std::path::Path;
 
-use super::{AppState, GitStatusCache, GitWorkerRequest, Side};
+use super::{AppState, GitCache, GitStatusCache, Side, WatchReach};
 
 use super::find_repo_root;
 
@@ -58,6 +58,54 @@ impl AppState {
         flagged
     }
 
+    /// Whether a change beneath `side`'s listing may have gone unheard: the
+    /// watcher hears a large tree at its top alone (`app::watch`).
+    pub(super) fn misses_beneath(&self, side: Side) -> bool {
+        self.watch_reach.misses_beneath(&self.col(side).listing.dir)
+    }
+
+    /// Take the watcher's word on how far down it hears, and walk each column
+    /// that came to its folder without a walk and may have missed a change.
+    /// Whether a column's git changed.
+    pub fn note_watch_reach(&mut self, reach: WatchReach) -> bool {
+        self.watch_reach = reach;
+        self.walk_where(|cache| !cache.walked_here)
+    }
+
+    /// Walk each column that may have missed a change: the user, or something
+    /// that has just happened, asks. Whether a column's git changed.
+    pub fn walk_unheard(&mut self) -> bool {
+        self.walk_where(|_| true)
+    }
+
+    /// Walk the columns that may have missed a change and that `wanted` picks,
+    /// each at once, or at the first poll after the walk it has under way.
+    fn walk_where(&mut self, wanted: impl Fn(&GitCache) -> bool) -> bool {
+        let mut any = false;
+        for side in self.active_sides() {
+            if !self.misses_beneath(side) || !wanted(&self.col(side).git_cache) {
+                continue;
+            }
+            self.col_mut(side).git_cache.pending_worktree_rewalk = true;
+            let changed = self.refresh_git_state_for(side);
+            if changed {
+                self.rebuild_rows_for(side);
+            }
+            any |= changed;
+        }
+        any
+    }
+
+    /// Take `side`'s put-off re-walk, if it has one and may start it: it is
+    /// kept while a walk is under way, so walks never queue, and outside a
+    /// repository, for the return to one.
+    pub(super) fn take_rewalk(&mut self, side: Side) -> bool {
+        let cache = &mut self.col_mut(side).git_cache;
+        cache.current_repo_root.is_some()
+            && !cache.is_walking()
+            && std::mem::take(&mut cache.pending_worktree_rewalk)
+    }
+
     /// Re-poll one column's git state (`git.info` + `git.files`) and update only
     /// if it changed. Returns `true` iff that column was different. Does NOT
     /// rebuild rows — the [`Self::refresh_git_state`] orchestrator does that once
@@ -79,8 +127,7 @@ impl AppState {
         // invalidation) forces a re-walk: the mtime key can't see an unstaged
         // edit, so honouring this flag is the only thing that converges a stale
         // ` ~`/clean marker without waiting for a chdir.
-        let force_rewalk =
-            std::mem::take(&mut self.col_mut(side).git_cache.pending_worktree_rewalk);
+        let force_rewalk = self.take_rewalk(side);
         if !force_rewalk && key.is_some() && key == self.col(side).git_cache.git_poll_cache {
             return false;
         }
@@ -152,18 +199,12 @@ impl AppState {
             // (`apply_git_worker_result`). Returning an empty map / nulling here
             // flickers the dirty star + gutter for the ~1 poll the walk takes
             // under worktree churn.
+            self.col_mut(side).git_cache.walked_here = true;
             if self.git_worker_available {
-                let generation = self.col(side).git_cache.git_generation.wrapping_add(1);
                 let project = self.active;
-                let c = self.col_mut(side);
-                c.git_cache.git_generation = generation;
-                c.git_cache.pending_git_requests.push(GitWorkerRequest {
-                    generation,
-                    repo_root,
-                    project,
-                    side,
-                });
-                c.git_cache.last_git_request_at = Some(std::time::Instant::now());
+                self.col_mut(side)
+                    .git_cache
+                    .ask_for_a_walk(repo_root, project, side);
             } else {
                 // No worker (tests, App::new bootstrap) — walk synchronously and
                 // refill in-band; the fresh entries are immediate, no async

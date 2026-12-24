@@ -11,8 +11,10 @@
 //! budget all the user's programs share, so a listing takes a bounded share of
 //! it ([`budget`]). Past the bound, or where the budget is spent, the listing
 //! is watched at its top alone and the user is told once: what is in view
-//! still refreshes, and changes further down aren't followed. Events arrive on
-//! the unified channel as [`Message::FsEvent`].
+//! still refreshes, and changes further down aren't followed. The worker says
+//! how far down it hears ([`WatchReach`]), so the git markers are walked again
+//! where a change may have gone unheard: on entering a folder, and at `^L`.
+//! Events arrive on the unified channel as [`Message::FsEvent`].
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
@@ -21,6 +23,7 @@ use std::sync::{Arc, Weak};
 use notify::event::{AccessKind, AccessMode};
 use notify::{EventKind, RecursiveMode, Watcher};
 
+use super::state::WatchReach;
 use super::{App, Message, RunCtx, Wake};
 use crate::fs::WakingSender;
 
@@ -152,25 +155,49 @@ impl App {
         msg_tx: &Sender<Message>,
         config_parents: Vec<PathBuf>,
     ) -> Option<Arc<Sender<WatchCommand>>> {
-        let watched_flat = self
+        let notes = self
             .runtime
-            .watched_flat
+            .watch_notes
             .sender_waking(self.loop_waker(Wake::WatchedFlat));
-        spawn_watch_worker(msg_tx, config_parents, watched_flat)
+        spawn_watch_worker(msg_tx, config_parents, notes)
     }
 
-    /// Say that a listing is watched at its top alone, which the worker lands
-    /// once a run. Whether it did.
+    /// Take what the worker landed: how far down it hears, for the git markers,
+    /// and that a listing is too large to watch whole, for the user. Whether
+    /// the frame changed.
     pub(super) fn apply_watch_notes(&mut self) -> bool {
-        let Some(dir) = self.runtime.watched_flat.latest() else {
-            return false;
-        };
-        self.state.flash_info(format!(
-            "{} has too many folders to watch: changes far down aren't followed",
-            crate::paths::display_tilde(&dir)
-        ));
-        true
+        let mut changed = false;
+        for note in self.runtime.watch_notes.drain() {
+            changed |= match note {
+                WatchNote::Reach(reach) => self.state.note_watch_reach(reach),
+                WatchNote::TooLarge(dir) => {
+                    self.state.flash_info(format!(
+                        "{} has too many folders to watch: changes far down aren't followed",
+                        crate::paths::display_tilde(&dir)
+                    ));
+                    true
+                }
+            };
+        }
+        changed
     }
+
+    /// `^L`: draw the whole screen afresh, and look again for git changes the
+    /// watcher may have missed.
+    pub(super) fn redraw(&mut self) {
+        self.view.needs_full_repaint = true;
+        self.state.walk_unheard();
+    }
+}
+
+/// What the watch worker tells the loop, on `Runtime::watch_notes`.
+#[derive(Debug, PartialEq, Eq)]
+pub enum WatchNote {
+    /// How far down each listing is heard, whenever that changes and one is,
+    /// or was, heard at its top alone.
+    Reach(WatchReach),
+    /// The first listing watched at its top alone; said once a run.
+    TooLarge(PathBuf),
 }
 
 /// Spawn the watch-control worker. Returns the command sender, or `None` if
@@ -181,12 +208,12 @@ impl App {
 /// `config_parents` are the parent directories of the config files, watched
 /// non-recursively up front. The worker terminates (and drops the watcher,
 /// stopping `notify`'s thread) when the returned sender drops at teardown —
-/// the same detached-thread lifecycle as the git/MCP forwarders. The first
-/// listing watched at its top alone is sent on `watched_flat`.
+/// the same detached-thread lifecycle as the git/MCP forwarders. What it has
+/// to say is sent on `notes`.
 pub fn spawn_watch_worker(
     msg_tx: &Sender<Message>,
     config_parents: Vec<PathBuf>,
-    watched_flat: WakingSender<PathBuf>,
+    notes: WakingSender<WatchNote>,
 ) -> Option<Arc<Sender<WatchCommand>>> {
     let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<WatchCommand>();
     let cmd_tx = Arc::new(cmd_tx);
@@ -223,8 +250,8 @@ pub fn spawn_watch_worker(
     slots.sync_config(&mut watcher, config_parents);
 
     std::thread::spawn(move || {
-        // Taken by the first listing watched flat, so it is told once.
-        let mut watched_flat = Some(watched_flat);
+        let mut told = false;
+        let mut last = WatchReach::default();
         // Owned by the worker: the dirs the watcher currently holds. The main
         // loop tracks the last-requested targets separately, only to avoid
         // sending redundant commands.
@@ -249,10 +276,15 @@ pub fn spawn_watch_worker(
                 }
                 WatchCommand::Recount => slots.recount(&mut watcher),
             }
+            let reach = slots.reach();
+            if reach != last && (reach.any_flat() || last.any_flat()) {
+                let _ = notes.send(WatchNote::Reach(reach.clone()));
+            }
+            last = reach;
             if let Some(dir) = slots.went_flat.take()
-                && let Some(tell) = watched_flat.take()
+                && !std::mem::replace(&mut told, true)
             {
-                let _ = tell.send(dir);
+                let _ = notes.send(WatchNote::TooLarge(dir));
             }
         }
         // cmd_tx dropped at teardown → recv errs → drop `watcher` here, which
@@ -310,6 +342,8 @@ struct Slots {
     listing_right: Option<Held>,
     git_right: Option<Held>,
     preview: Option<Held>,
+    /// The listings on screen, watched or not.
+    listed: Vec<PathBuf>,
     /// The file the preview slot is for, whose dir it holds only where the
     /// listing's watch doesn't reach.
     previewed: Option<PathBuf>,
@@ -339,6 +373,11 @@ impl Slots {
         gitdir_right: Option<&Path>,
         preview: Option<&Path>,
     ) {
+        self.listed = [Some(dir), dir_right]
+            .into_iter()
+            .flatten()
+            .map(Path::to_path_buf)
+            .collect();
         // Recursive: catches changes anywhere below the listing dir so git
         // status markers update on the parent directory row when a file is
         // added/modified in a subdirectory (e.g. touching `docs/foo.md` while
@@ -383,6 +422,18 @@ impl Slots {
             RecursiveMode::NonRecursive,
         );
         self.ask_for_a_count();
+    }
+
+    /// Whether each listing is heard all the way down. One that took no watch
+    /// isn't.
+    fn reach(&self) -> WatchReach {
+        let whole = |dir: &Path| self.recursive().any(|held| dir.starts_with(held));
+        WatchReach(
+            self.listed
+                .iter()
+                .map(|dir| (dir.clone(), whole(dir)))
+                .collect(),
+        )
     }
 
     /// Reconcile the preview's slot to the file previewed and to how the

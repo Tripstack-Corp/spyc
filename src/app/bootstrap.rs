@@ -78,7 +78,6 @@ impl App {
         // 200-500 ms on a ~110k-file repo. Cache-miss handling in
         // the chdir / event-loop path will populate `git_info` and
         // `git_files` once the worker reports back.
-        let git_info: Option<String> = None;
         let git_files: std::collections::HashMap<String, crate::ui::list_view::GitFileStatus> =
             std::collections::HashMap::new();
         let (config, load_note) = launch_config(&cwd);
@@ -148,7 +147,7 @@ impl App {
             // and empty cache/worker plumbing until the first chdir +
             // `refresh_git_state` populate it. See [`state::GitCache`].
             git: state::GitState {
-                info: git_info,
+                info: None,
                 files: git_files,
             },
             git_cache: state::GitCache::default(),
@@ -181,6 +180,7 @@ impl App {
             in_background: false,
             last_project: None,
             git_worker_available: false,
+            watch_reach: state::WatchReach::default(),
             inventory: Inventory::load(),
             marks: Marks::load(),
             mounts: state::Mounts::default(),
