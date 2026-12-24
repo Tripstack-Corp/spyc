@@ -315,6 +315,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::Message;
     use crate::app::state::Side;
 
     fn event(path: &Path) -> Event {
@@ -386,6 +387,44 @@ mod tests {
             assert_eq!(paths(&pending), [source], "kept by the worker");
             assert_eq!(crate::git::excludes::checker_builds(), 0, "read here");
             assert!(!app.runtime.ignored_events.out, "the batch is over");
+        });
+    }
+
+    /// A file ignored by its own name says nothing of the folder it is in: the
+    /// user's edit beside a build's file counts.
+    #[test]
+    fn a_change_beside_an_ignored_file_is_kept() {
+        in_a_repo(|app, repo| {
+            std::fs::write(repo.join(".gitignore"), "*.o\n").unwrap();
+            let [built, source] = ["src/deep/a.o", "src/deep/main.rs"].map(|p| repo.join(p));
+            let mut pending = vec![event(&built), event(&source)];
+            app.drop_gitignored_fs_events(&mut pending);
+            assert!(
+                (app.runtime.ignored_events.kept).wait(std::time::Duration::from_secs(60)),
+                "the worker answered nothing"
+            );
+            app.drop_gitignored_fs_events(&mut pending);
+            assert_eq!(paths(&pending), [source]);
+        });
+    }
+
+    /// What a batch kept is taken at once, not when something else next wakes
+    /// the loop.
+    #[test]
+    fn a_batch_that_lands_wakes_the_loop() {
+        in_a_repo(|app, repo| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            app.runtime.pane_wake_tx = Some(tx);
+            let mut pending = vec![event(&repo.join("src/main.rs"))];
+            app.drop_gitignored_fs_events(&mut pending);
+            assert!(
+                (app.runtime.ignored_events.kept).wait(Duration::from_secs(60)),
+                "the worker answered nothing"
+            );
+            // The wake follows what landed; the worker lets go of the channel.
+            app.runtime.pane_wake_tx = None;
+            let woke = |m| matches!(m, Message::Wake(Wake::IgnoredEvents));
+            assert!(rx.iter().any(woke), "the loop sleeps on");
         });
     }
 
