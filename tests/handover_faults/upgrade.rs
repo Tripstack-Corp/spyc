@@ -220,7 +220,8 @@ pub fn moved_into_its_jar(world: &World) -> (PathBuf, PathBuf, Vec<PathBuf>) {
 }
 
 /// The spyc at `installed` started with its tabs and moved into its session's
-/// own jar by `^d`: the session's socket and the tabs' jars.
+/// own jar by `^d`, the tabs taken back there: the session's socket and the
+/// tabs' jars.
 fn moved_from(world: &World, installed: &Path) -> (PathBuf, Vec<PathBuf>) {
     let (mut a, jars) = plain(world, installed, ("ha", "alpha"), Runs::Tabs, None);
     let before = running(world, &[(a.pid(), jars)]);
@@ -231,8 +232,12 @@ fn moved_from(world: &World, installed: &Path) -> (PathBuf, Vec<PathBuf>) {
         || world.sessions().len() == 1,
         String::new,
     );
-    let jars = before.jars.keys().cloned().collect();
-    (world.sessions().remove(0), jars)
+    let jars: Vec<PathBuf> = before.jars.keys().cloned().collect();
+    let socket = world.sessions().remove(0);
+    // spyc notes the binary it runs from in `App::new` and takes its tabs
+    // back after: an install made before the note would be what it notes.
+    wait_owned(world, &jars, answered_pid(&socket, "program_pid"));
+    (socket, jars)
 }
 
 /// A newer install: another file at the path spyc runs from.
