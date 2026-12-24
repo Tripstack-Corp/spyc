@@ -517,10 +517,11 @@ impl Drop for WriterEnded<'_> {
 }
 
 /// The frames an outbox closed without writing, by kind, oldest first: those
-/// it had queued, and those sent once its writer had ended. A frame over the
-/// limit is in neither: its sender was told. At least these: on macOS a write
-/// just after the jar shut the connection can succeed, its bytes dropped
-/// (#2205).
+/// it had queued, and those sent once its writer had ended.
+///
+/// A frame over the limit is in neither: its sender was told. At least these:
+/// on macOS a write just after the jar shut the connection can succeed, its
+/// bytes dropped (#2205).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Unsent(pub Vec<u8>);
 

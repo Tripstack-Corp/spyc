@@ -693,8 +693,13 @@ mod tests {
         type Road = fn(&Place, &Path) -> anyhow::Result<()>;
         let roads: [(&str, Road); 3] = [
             ("connect_owner", |place, socket| {
-                super::super::place::connect_owner(&place.tokens, socket, Duration::from_secs(5), b"t")
-                    .map(drop)
+                super::super::place::connect_owner(
+                    &place.tokens,
+                    socket,
+                    Duration::from_secs(5),
+                    b"t",
+                )
+                .map(drop)
             }),
             ("connect_owner_asking", |place, socket| {
                 let mut looks = 0;

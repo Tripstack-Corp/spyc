@@ -177,6 +177,6 @@ fn a_take_back_whose_replay_shows_output_before_the_push_keeps_the_jars_owner() 
                 "to {who}, the answer before the replay: {answered_first}"
             );
         }
-        jar.hang_up();
+        jar.vanish();
     }
 }
