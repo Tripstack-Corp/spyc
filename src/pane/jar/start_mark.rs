@@ -1239,6 +1239,64 @@ mod tests {
         assert!(!path.exists(), "the save names it");
     }
 
+    /// A tab restarted once its start had failed, that start's jar standing: a save
+    /// that lists the tab leaves the mark and the token of that jar, by the id the
+    /// tab had, until the jar has gone.
+    #[test]
+    fn a_save_of_a_restarted_tab_leaves_its_failed_starts_mark() {
+        let tmp = tempfile::tempdir().unwrap();
+        let place = place_in(tmp.path());
+        place.prepare().unwrap();
+        let (old, new) = (place.socket("old"), place.socket("tab"));
+        let left = |jar| {
+            super::Starter::this(super::Start {
+                replaces: Vec::new(),
+                ..told("old", &old, jar)
+            })
+        };
+        let runs = crate::pane::jar::process_of(std::process::id());
+        let path = failed(&place, &old, &left(runs));
+        super::super::tokens::save(&place, &new, b"t").unwrap();
+        super::mark_start(&place, &new, "tab", vec!["old".into()])
+            .unwrap()
+            .keep();
+        let saved = session(serde_json::json!({
+            "pane_id": "tab", "jar_socket": new, "program_state": "running",
+        }));
+        super::taken_by_a_save(&place.tokens, &saved);
+        let mark = super::path_in(&place.tokens, &new).unwrap();
+        assert!(!mark.exists(), "premise: the save lists the restart");
+        let token = || super::super::tokens::load(&place, &old).is_some();
+        assert!(path.exists() && token(), "taken, its jar running");
+        let gone = Some(crate::pane::jar::test_dir::gone_jar());
+        failed(&place, &old, &left(gone));
+        super::taken_by_a_save(&place.tokens, &saved);
+        assert!(!path.exists() && !token(), "outlived its jar");
+    }
+
+    /// A jar its failed start told to end is taken back: its program is a tab's
+    /// again, which the mark says while the take goes on and once it has. A take
+    /// that fails puts back that it was told.
+    #[test]
+    fn a_take_back_of_a_jar_told_to_end_says_so_no_longer() {
+        let tmp = tempfile::tempdir().unwrap();
+        let place = place_in(tmp.path());
+        let socket = place.socket("tab");
+        failed(
+            &place,
+            &socket,
+            &super::Starter::this(told("tab", &socket, None)),
+        );
+        let says = || super::told_to_end(Some(&place), &socket);
+        assert!(says(), "premise");
+        let taking = super::mark_taken(&place, &socket);
+        assert!(!says(), "while it is taken back");
+        drop(taking);
+        assert!(says(), "the take failed");
+        super::mark_taken(&place, &socket).keep();
+        assert!(!says(), "taken back");
+    }
+
     /// A program that runs, leading its group, which is what is looked for.
     fn sleeping() -> std::process::Child {
         std::os::unix::process::CommandExt::process_group(

@@ -346,10 +346,10 @@ fn a_kill_a_jar_reads_too_late_is_sent_again() {
 }
 
 /// The jar stops answering once the tab is picked: `spyc -r` starts nothing, and
-/// the tab says that its program was told to end, never that it runs. Its save
-/// and the mark still name that program. Once the jar goes on, `^a R` ends it and
-/// starts the tab, and `^a x` in its place (`closes`) leaves the program to the
-/// mark, and to `spyc --jars`.
+/// the tab says that its program was told to end, as a restart that sent the kill
+/// itself says it, and never that it runs. Its save and the mark still name that
+/// program. Once the jar goes on, `^a R` ends it and starts the tab, and `^a x`
+/// in its place (`closes`) leaves the program to the mark, and to `spyc --jars`.
 fn an_end_a_restore_doesnt_see(closes: bool) {
     let _turn = Turn::take();
     let left = a_failed_start_then_a_crash(false, false);
@@ -362,8 +362,7 @@ fn an_end_a_restore_doesnt_see(closes: bool) {
     eventually(
         "the tab says its program's end wasn't seen, or a program starts",
         || {
-            shown_since(&r, 0).contains("anditsendwasn'tseen")
-                || shown_since(&r, 0).contains("butitsendwasn'tseen")
+            shown_since(&r, 0).contains("butitsendwasn'tseen")
                 || left.world.starts().len() > left.ran
         },
         || r.tail(),
