@@ -144,6 +144,49 @@ fn an_api_error_outside_a_turn_leaves_an_idle_tab_done() {
     });
 }
 
+/// #1950: the hooks Claude Code 2.1.355 fires when a finished background task
+/// wakes it and the woken turn's first request fails, as a live run recorded
+/// them. `UserPromptSubmit` comes first and opens the turn, so the error is one
+/// inside a turn: the tab goes `blocked` with why, and doesn't stay `waiting`.
+#[test]
+fn a_woken_turn_that_fails_at_once_needs_the_user_rather_than_waiting_on() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let mut app = agent_app(tmp.path(), "claude");
+        for (status, event, shows) in [
+            (
+                "working",
+                json!({"hook_event_name":"UserPromptSubmit"}),
+                (AgentActivity::Working, false),
+            ),
+            (
+                "waiting",
+                json!({"hook_event_name":"Stop", "background_tasks":1, "session_crons":0}),
+                (AgentActivity::Waiting, false),
+            ),
+            (
+                "working",
+                json!({"hook_event_name":"UserPromptSubmit", "source":"system"}),
+                (AgentActivity::Working, false),
+            ),
+            (
+                "blocked",
+                json!({"hook_event_name":"StopFailure", "error":"unknown"}),
+                (AgentActivity::Blocked, true),
+            ),
+        ] {
+            hook(&mut app, status, &event);
+            assert_eq!(settle(&mut app, Instant::now()), shows, "{event}");
+        }
+        assert!(
+            reported(&app)
+                .unwrap()
+                .note
+                .is_some_and(|note| note.starts_with("stopped: "))
+        );
+    });
+}
+
 /// spyc can start, or restore a tab, while a turn runs, and so never see its
 /// prompt: a `StopFailure` on a tab with no report yet still needs the user.
 #[test]
