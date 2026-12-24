@@ -1,17 +1,23 @@
-//! Git markers in a listing watched at its top alone (#888). A change far down
-//! goes unheard there, so spyc looks again where the user goes, and at `^L`.
+//! Git markers where a change went unheard: far down a listing watched at its
+//! top alone (#888), or beside the folder the user stands in. spyc looks again
+//! where the user goes, and at `^L`.
 
 use crate::app::App;
 use crate::app::state::{Side, WatchReach};
 use crate::git::test_support::run_git;
 use crate::keymap::Action;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::{Terminal, TerminalOptions, Viewport, backend::CrosstermBackend, layout::Rect};
 use std::path::{Path, PathBuf};
 
-/// A repository in `tmp` with one committed file, `src/a/b/deep.txt`.
+/// A repository in `tmp` with two committed files, `src/a/b/deep.txt` and
+/// `docs/x.txt`.
 fn repository(tmp: &Path) -> PathBuf {
     let root = std::fs::canonicalize(tmp).unwrap().join("repo");
     std::fs::create_dir_all(root.join("src/a/b")).unwrap();
+    std::fs::create_dir(root.join("docs")).unwrap();
     std::fs::write(root.join("src/a/b/deep.txt"), "one\n").unwrap();
+    std::fs::write(root.join("docs/x.txt"), "one\n").unwrap();
     std::fs::write(root.join(".gitignore"), "many/\n").unwrap();
     run_git(&root, &["init", "-q", "--initial-branch=main"]);
     run_git(&root, &["add", "."]);
@@ -56,6 +62,84 @@ fn land(app: &mut App) {
     let asked = asked.into_iter().rfind(|r| r.look.is_none());
     let result = asked.and_then(crate::app::git_state::answer);
     app.apply_git_worker_result(result.expect("a walk was asked for"));
+}
+
+/// Press `code` in the file list, and run what it asks for as the loop does.
+fn press(app: &mut App, code: KeyCode) {
+    let effects = app
+        .handle_key(KeyEvent::new(code, KeyModifiers::NONE))
+        .unwrap();
+    let mut terminal = Terminal::with_options(
+        CrosstermBackend::new(crate::term_out::TermOut::default()),
+        TerminalOptions {
+            viewport: Viewport::Fixed(Rect::new(0, 0, 100, 32)),
+        },
+    )
+    .unwrap();
+    let fg = crate::app::ForegroundExec {
+        park: std::sync::Arc::default(),
+        acked: std::sync::Arc::default(),
+        reader_done: std::sync::Arc::default(),
+        reader: std::thread::current(),
+    };
+    app.run_effects(effects, &mut terminal, &fg);
+}
+
+/// `u`: up to the parent folder.
+fn climb(app: &mut App) {
+    let to = app.state.cur().listing.dir.parent().unwrap().to_path_buf();
+    press(app, KeyCode::Char('u'));
+    assert_eq!(app.state.cur().listing.dir, to);
+}
+
+/// `Enter`, with the cursor on the folder `name`.
+fn enter(app: &mut App, name: &str) {
+    let to = app.state.cur().listing.dir.join(name);
+    let at = app.state.cur().rows.iter().position(|r| r.path == to);
+    app.state.cur_mut().cursor.index = at.expect("the folder is listed");
+    press(app, KeyCode::Enter);
+    assert_eq!(app.state.cur().listing.dir, to);
+}
+
+/// What changed beside the folder the user stands in went unheard, so going up
+/// looks for it, and it is marked in its own folder too.
+#[test]
+fn a_change_beside_the_folder_is_marked_on_going_up() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let root = repository(tmp.path());
+        let mut app = browsing(&root);
+        enter(&mut app, "src");
+        assert_eq!(walks(&app), 0, "all of it was heard until now");
+        std::fs::write(root.join("docs/x.txt"), "changed\n").unwrap();
+        climb(&mut app);
+        assert_eq!(walks(&app), 1);
+        land(&mut app);
+        assert!(marked(&app, "docs"));
+        assert_eq!(app.state.cur().git.info.as_deref(), Some("main*"));
+        enter(&mut app, "docs");
+        assert!(marked(&app, "x.txt"));
+    });
+}
+
+/// `^L` looks for what went unheard, beside the folder or in it.
+#[test]
+fn a_redraw_finds_a_change_that_went_unheard() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let root = repository(tmp.path());
+        for (stands_in, row) in [("src", None), ("docs", Some("x.txt"))] {
+            std::fs::write(root.join("docs/x.txt"), "one\n").unwrap();
+            let mut app = browsing(&root.join(stands_in));
+            std::fs::write(root.join("docs/x.txt"), "changed\n").unwrap();
+            app.apply(&Action::Redraw).unwrap();
+            assert_eq!(walks(&app), 1, "{stands_in}");
+            land(&mut app);
+            let info = app.state.cur().git.info.as_deref();
+            assert_eq!(info, Some("main*"), "{stands_in}");
+            assert!(row.is_none_or(|name| marked(&app, name)), "{stands_in}");
+        }
+    });
 }
 
 /// Folders entered and `^L` pressed during a walk ask for one more between
@@ -195,6 +279,13 @@ mod real {
         /// The listing at `dir`, once the user is told it is watched at its
         /// top alone.
         fn at(dir: &Path) -> Self {
+            let mut spyc = Self::starting_at(dir);
+            patience::until("the note", Duration::from_millis(5), || spyc.turn());
+            spyc
+        }
+
+        /// The listing at `dir`, its watch asked for.
+        fn starting_at(dir: &Path) -> Self {
             let mut app = App::test_app(dir.to_path_buf());
             app.state.chdir(dir).unwrap();
             let (to_loop, heard) = std::sync::mpsc::channel();
@@ -207,7 +298,7 @@ mod real {
                 heard,
                 _to_loop: to_loop,
             };
-            patience::until("the note", Duration::from_millis(5), || spyc.turn());
+            spyc.turn();
             spyc
         }
 
@@ -249,6 +340,22 @@ mod real {
             std::fs::create_dir_all(root.join(format!("many/{i}"))).unwrap();
         }
         root
+    }
+
+    /// In a small repository too: a change beside the folder the user stands in
+    /// is marked as they go up, and in its own folder.
+    #[test]
+    fn a_change_beside_the_folder_is_marked_on_going_up() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let root = repository(tmp.path());
+            let mut spyc = Browsing::starting_at(&root.join("src"));
+            std::fs::write(root.join("docs/x.txt"), "changed\n").unwrap();
+            super::climb(&mut spyc.app);
+            spyc.until_marked("docs", true);
+            super::enter(&mut spyc.app, "docs");
+            spyc.until_marked("x.txt", true);
+        });
     }
 
     /// A file changed far down is marked in its own folder, and so is each
