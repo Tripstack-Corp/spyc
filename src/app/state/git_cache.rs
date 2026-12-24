@@ -22,6 +22,12 @@ impl WatchReach {
         self.0.iter().any(|(_, whole)| !whole)
     }
 
+    /// Whether the watcher has come to `dir`, so far as its last word tells: it
+    /// says nothing of a tree it hears whole, unless it heard the last in part.
+    pub(super) fn speaks_of(&self, dir: &Path) -> bool {
+        self.0.iter().any(|(listed, _)| listed == dir)
+    }
+
     /// Whether a change beneath `dir` may have gone unheard. Of a dir the
     /// watcher hasn't come to, so while any listing is heard at its top alone.
     pub(super) fn misses_beneath(&self, dir: &Path) -> bool {
@@ -257,7 +263,8 @@ pub struct GitCache {
     pub pending_worktree_rewalk: bool,
     /// The last walk asked of the worker, while it is queued or under way.
     pub walk_out: Weak<()>,
-    /// A walk was asked for since the column came to its folder.
+    /// A walk was asked for since the column came to its folder, and nothing has
+    /// asked again before the watcher's word on it.
     pub walked_here: bool,
 }
 

@@ -75,8 +75,15 @@ impl AppState {
     }
 
     /// Walk each column that may have missed a change beneath its listing, as
-    /// something that has just happened asks. Whether a column's git changed.
+    /// something that has just happened asks. A folder the watcher has yet to
+    /// speak of is walked at its word ([`Self::note_watch_reach`]), if that is
+    /// that it misses some. Whether a column's git changed.
     pub fn walk_unheard(&mut self) -> bool {
+        for side in self.active_sides() {
+            if !self.watch_reach.speaks_of(&self.col(side).listing.dir) {
+                self.col_mut(side).git_cache.walked_here = false;
+            }
+        }
         self.walk_where(Self::misses_beneath)
     }
 
