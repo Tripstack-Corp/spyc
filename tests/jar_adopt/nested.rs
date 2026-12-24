@@ -239,8 +239,27 @@ struct InAPane {
 /// What the inner spyc starts.
 #[derive(Clone, Copy)]
 enum Starts {
-    Tabs { jars: bool },
-    Capture { jars: bool },
+    Tabs {
+        jars: bool,
+    },
+    /// The script's tab alone, in a jar, that spyc held with the script
+    /// running and the jar not yet told what it holds. The jar stops at
+    /// [`OWNER_LEAVING`] once a test makes its FIFO in the root.
+    HeldScript,
+    Capture {
+        jars: bool,
+    },
+}
+
+/// Its owner's connection has closed, and the jar hasn't yet said so.
+const OWNER_LEAVING: &str = "owner-leaving";
+
+fn mkfifo(path: &Path) {
+    let made = std::process::Command::new(crate::fork_lock::tool("mkfifo"))
+        .arg(path)
+        .fork_status()
+        .unwrap();
+    assert!(made.success(), "mkfifo");
 }
 
 /// The variable `name` in `env`.
@@ -269,31 +288,41 @@ fn inner_script(root: &Path, starts: Starts) -> PathBuf {
     let script = at("script");
     fork_lock::write_file(&script, format!("#!/bin/sh\n{}\n", notes("script.env"))).unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut held = String::new();
     let (jars, args) = match starts {
         Starts::Tabs { jars } => (jars, String::new()),
+        // No test lets it go on.
+        Starts::HeldScript => {
+            let point = "tab.jar-started";
+            mkfifo(&at(point));
+            let dir = root.display();
+            held = format!(
+                "SPYC_PAUSE={point} SPYC_PAUSE_DIR={dir} \
+                 SPYC_JAR_PAUSE={OWNER_LEAVING} SPYC_JAR_PAUSE_DIR={dir} "
+            );
+            (true, String::new())
+        }
         // It reads no terminal, and runs until the test ends.
         Starts::Capture { jars } => {
             let noted = notes("script.env").replace("exec cat", "exec tail -f /dev/null");
             (jars, format!(" -c '!{noted}'"))
         }
     };
-    let tabs = if matches!(starts, Starts::Capture { .. }) {
-        String::new()
-    } else {
-        format!(
-            "\n[[pane.tab]]\ncommand = \"{}\"\n\n\
-             [[pane.tab]]\ncommand = \"sh -c '{}'\"\nagent = \"claude\"\n",
-            script.display(),
-            notes("agent.env")
-        )
-    };
+    let mut tabs = String::new();
+    if !matches!(starts, Starts::Capture { .. }) {
+        tabs = format!("\n[[pane.tab]]\ncommand = \"{}\"\n", script.display());
+    }
+    if matches!(starts, Starts::Tabs { .. }) {
+        let agent = notes("agent.env");
+        tabs += &format!("\n[[pane.tab]]\ncommand = \"sh -c '{agent}'\"\nagent = \"claude\"\n");
+    }
     let rc = format!("[pane]\njars = {jars}\n{tabs}");
     std::fs::write(home.join(".spycrc.toml"), rc).unwrap();
     let start = at("inner.sh");
     std::fs::write(
         &start,
         format!(
-            "cd {}\nHOME={} {}{args}\nexec cat\n",
+            "cd {}\n{held}HOME={} {}{args}\nexec cat\n",
             inner_dir.display(),
             home.display(),
             env!("CARGO_BIN_EXE_spyc")
@@ -385,13 +414,21 @@ impl InAPane {
         assert!(!own.iter().any(|b| b == branch), "{own:?}: {reply}");
     }
 
+    /// The pid of the inner spyc, with tabs.
+    fn inner_pid(&self) -> i32 {
+        let context = given(&self.script, "SPYC_CONTEXT").unwrap();
+        let pid = context
+            .file_name()
+            .and_then(|s| s.to_str()?.strip_prefix(".spyc-context-"))
+            .and_then(|s| s.split(['-', '.']).next());
+        let inner: i32 = pid.unwrap().parse().unwrap();
+        assert_ne!(inner, self.outer.pid(), "premise: the inner spyc's");
+        inner
+    }
+
     /// The inner spyc, with tabs, is killed.
     fn inner_ends(&self) {
-        let sock = given(&self.agent, "SPYC_MCP_SOCK").unwrap();
-        let pid = sock
-            .file_stem()
-            .and_then(|s| s.to_str()?.strip_prefix("mcp-"));
-        let inner: i32 = pid.unwrap().parse().unwrap();
+        let inner = self.inner_pid();
         kill(inner);
         let ended = || !alive(inner);
         self.outer.eventually("the inner spyc ends", ended);
@@ -543,6 +580,47 @@ fn a_script_in_a_jar_whose_spyc_ended_acts_nowhere() {
         described(&jar, "owner_pid").is_none_or(|p| p.is_empty())
     });
     nested.acts_nowhere(&nested.script, "own");
+}
+
+/// The same, its spyc killed before it told the jar what it holds, as in the
+/// first moments of a tab on a slow machine: the jar can't say that it isn't
+/// the outer pane's.
+#[test]
+fn a_script_in_a_jar_told_nothing_whose_spyc_ended_acts_nowhere() {
+    let nested = nested(Starts::HeldScript, false);
+    let jar = given(&nested.script, "SPYC_JAR_SOCKET").expect("a jarred tab");
+    assert_ne!(jar, nested.outer_jar, "premise: a jar of its own");
+    nested.inner_ends();
+    eventually("the script's jar has no owner", || {
+        described(&jar, "owner_pid").is_none_or(|p| p.is_empty())
+    });
+    let said = spyc_jar::client::describe(&jar).expect("premise: the jar answers");
+    let told = |key: &str| said.iter().any(|(k, v)| k == key && !v.is_empty());
+    assert!(!told("is") && !told("pane_id"), "premise: {said:?}");
+    nested.acts_nowhere(&nested.script, "own");
+}
+
+/// The same, the call made before the jar has seen its spyc end: the jar names
+/// that spyc still, and no other is taken in its place.
+#[test]
+fn a_script_in_a_jar_that_hasnt_seen_its_spyc_end_acts_nowhere() {
+    let nested = nested(Starts::HeldScript, false);
+    let jar = given(&nested.script, "SPYC_JAR_SOCKET").expect("a jarred tab");
+    let leaving = nested.dirs.root.path().join(OWNER_LEAVING);
+    mkfifo(&leaving);
+    let inner = nested.inner_pid().to_string();
+    nested.inner_ends();
+    nested.acts_nowhere(&nested.script, "early");
+    assert_eq!(described(&jar, "owner_pid"), Some(inner), "premise: unseen");
+    let mut go_on = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&leaving)
+        .unwrap();
+    go_on.write_all(b"!").unwrap();
+    eventually("the script's jar has no owner", || {
+        described(&jar, "owner_pid").is_none_or(|p| p.is_empty())
+    });
+    nested.acts_nowhere(&nested.script, "late");
 }
 
 /// Its own spyc runs, but its socket is gone: the outer spyc, whose socket the
