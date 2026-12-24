@@ -278,6 +278,8 @@ impl Reader {
         let mut last = began;
         let mut posted = 0;
         let mut owed = reply_strings::Wait::default();
+        // An event was read since the terminal was last asked for more (#2574).
+        let mut heard = false;
         loop {
             if self.stop.load(Acquire) {
                 self.done.store(true, Release);
@@ -309,6 +311,7 @@ impl Reader {
             let taken = match event::poll(wait) {
                 Ok(true) => event::read().map(|ev| {
                     f12_panic_point(&ev);
+                    heard = true;
                     last = std::time::Instant::now();
                     // Whether the next event has come already: a reply's
                     // string came with its start, or a key was typed later.
@@ -320,7 +323,12 @@ impl Reader {
                 Ok(false) if strings.hold_for().is_some_and(|w| last.elapsed() >= w) => {
                     Ok(strings.quiet())
                 }
-                Ok(false) => Ok(Vec::new()),
+                Ok(false) => {
+                    if std::mem::take(&mut heard) {
+                        crate::terminal::stranded::tell_again();
+                    }
+                    Ok(Vec::new())
+                }
                 Err(e) => Err(e),
             };
             match taken {
