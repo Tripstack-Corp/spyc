@@ -543,6 +543,7 @@ mod jar_lapse;
 mod jar_later_kind;
 mod jar_lost_restart;
 mod jar_orphans;
+mod jar_paste;
 mod jar_queue;
 mod jar_signals;
 mod jar_silence;

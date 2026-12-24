@@ -1,0 +1,130 @@
+//! A paste into a tab being taken back from its jar (#2607). Whether the
+//! program asked for pastes to be marked (bracketed paste) is known once the
+//! pane has read what the jar replays; a paste sent before that without its
+//! marks would have a shell run its lines as commands.
+
+use super::jar_start::{
+    built_jar, eventually, jar_app, land, lapse, short_dir, shows, tabs, type_into,
+};
+use super::*;
+use crate::pane::engine::Engine;
+use crate::pane::jar::fake::{FakeJar, Heard, host_in_fake_jar_at};
+use spyc_jar::proto::Msg;
+use std::time::Duration;
+
+/// A test's program is ended before the test is: a pane's jar outlives it.
+const END: Duration = Duration::from_millis(500);
+
+/// Paste `text` as the terminal hands it, the pane in focus.
+fn paste(app: &mut App, text: &str) {
+    app.set_pane_focus(true);
+    for effect in app.handle_paste(text.into()) {
+        let Effect::SendToPane {
+            target,
+            input,
+            on_ok,
+            err_prefix,
+        } = effect
+        else {
+            panic!("a paste goes to the pane");
+        };
+        app.execute_pane_input(target, input, on_ok, err_prefix);
+    }
+}
+
+/// Two lines are pasted while the tab's jar is being taken back, on the
+/// stand-in, whose empty screen says nothing of the program's modes.
+#[test]
+fn a_paste_as_the_tab_is_taken_back_keeps_its_marks() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let got = dir.path().join("got");
+        let program = format!(
+            "sh -c \"stty raw -echo; printf '\\033[?2004hready' || exit 1; exec cat > '{}'\"",
+            got.display()
+        );
+        assert!(app.open_pane_tab_in(&program, dir.path()));
+        land(&mut app);
+        shows(&mut app, "ready");
+        lapse(&mut app);
+        assert!(app.retake_lapsed_tabs(), "the tab is taken back");
+        paste(&mut app, "one\ntwo\n");
+        type_into(&mut app, b"k");
+        land(&mut app);
+        let read = || std::fs::read(&got).unwrap_or_default();
+        eventually("the program reads the paste and the key", || {
+            app.drain_pane_output();
+            read().ends_with(b"k")
+        });
+        assert_eq!(
+            String::from_utf8_lossy(&read()),
+            "\x1b[200~one\ntwo\n\x1b[201~k",
+            "the program read the paste without its marks"
+        );
+        tabs(&mut app).active_mut().shutdown_reporting(END, || {});
+    });
+}
+
+/// The tab of `app` taken back from a jar whose replay, `head` bytes, is
+/// still to come.
+fn taken_back(app: &mut App, head: usize) -> FakeJar {
+    let head = u64::try_from(head).expect("a short replay");
+    let (jar, host) = host_in_fake_jar_at(std::process::id(), head);
+    let engine = <crate::pane::PaneEngine as Engine>::new(24, 80, 100);
+    let pane = crate::pane::Pane::adopt(host, engine, std::sync::Arc::new(|| {}));
+    let info = crate::pane::tabs::TabInfo::new("sh", app.state.cur().listing.dir.clone());
+    let entry = crate::pane::tabs::TabEntry::new(pane, info);
+    app.runtime.project_mut().pane_tabs = Some(crate::pane::tabs::PaneTabs::new(entry));
+    jar
+}
+
+/// What the program is sent once `text` is pasted, then `k` typed, before
+/// the pane has read `replay`.
+fn sent_before_the_replay(replay: &[u8], text: &str) -> String {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        let mut jar = taken_back(&mut app, replay.len());
+        paste(&mut app, text);
+        type_into(&mut app, b"k");
+        jar.send(&Msg::Output {
+            offset: 0,
+            bytes: replay.to_vec(),
+        });
+        eventually("the pane has read the replay", || {
+            app.drain_pane_output();
+            tabs(&mut app).active().host.replay_ended()
+        });
+        // The end may be noted just after that look.
+        app.drain_pane_output();
+        let mut sent = Vec::new();
+        while !sent.ends_with(b"k") {
+            match jar.heard_for("the paste, then the key") {
+                Heard::Frame(Msg::Input { bytes }) => sent.extend(bytes),
+                Heard::Frame(_) => {}
+                Heard::Closed => panic!("the connection closed after {sent:?}"),
+            }
+        }
+        jar.vanish();
+        String::from_utf8(sent).expect("text")
+    })
+}
+
+/// The replay says the program takes marked pastes.
+#[test]
+fn a_paste_before_the_replay_is_read_goes_as_the_replay_says() {
+    assert_eq!(
+        sent_before_the_replay(b"\x1b[?2004hready", "one\ntwo\n"),
+        "\x1b[200~one\ntwo\n\x1b[201~k"
+    );
+}
+
+/// The replay says it doesn't: the marks would be typed at it.
+#[test]
+fn a_paste_before_the_replay_is_read_goes_unmarked_to_a_program_that_asked_for_no_marks() {
+    assert_eq!(
+        sent_before_the_replay(b"ready", "one\ntwo\n"),
+        "one\ntwo\nk"
+    );
+}

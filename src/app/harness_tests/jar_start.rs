@@ -453,7 +453,7 @@ pub(super) fn live_tab(app: &mut App, dir: &Path) -> i32 {
 
 /// End the tab's connection as its jar does a lapsed lease, and wait until
 /// spyc sees it.
-fn lapse(app: &mut App) {
+pub(super) fn lapse(app: &mut App) {
     tabs(app).active().host.sever_jar();
     eventually("the tab's lease lapsed", || {
         app.drain_pane_output();
