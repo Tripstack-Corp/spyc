@@ -39,8 +39,10 @@ servers, and spyc installs only the hooks there. Files are edited in place:
 a symlinked `settings.json` stays a link, a file that won't parse is left
 alone with the reason printed, and an MCP server named `spyc` that runs
 something else is never replaced. codex's `config.toml` keeps its comments and
-layout. codex asks you to approve new hooks once, in `/hooks`, and from then on
-they apply in every project, trusted or not.
+layout, except that one table's dotted keys with others between them are put
+together, and Windows line endings become plain ones. codex asks you to approve
+new hooks once, in `/hooks`, and from then on they apply in every project,
+trusted or not.
 
 spyc starts codex panes with **`--no-daemon`**, so codex runs the session
 itself rather than on its shared background server, whose hooks and tools

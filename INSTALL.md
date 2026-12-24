@@ -255,9 +255,10 @@ The entry spyc registers for Claude Code looks like this:
   it once restarted.) An agent spyc didn't launch gets a server with no
   tools.
 
-spyc edits these files in place: your own settings and their order are kept,
-a symlinked file stays a link, and a file that won't parse is left alone with
-the reason shown.
+spyc edits these files in place: your own settings and their order are kept
+(but in codex's `config.toml`, one table's dotted keys with others between them
+are put together), a symlinked file stays a link, and a file that won't parse is
+left alone with the reason shown.
 
 **Upgrading from a version before 2.2.** Older versions wrote the wiring into
 each project an agent ran in, and 2.2 took it back out on first launch. If you
