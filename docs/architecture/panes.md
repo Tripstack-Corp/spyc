@@ -265,7 +265,10 @@ then sends what it held, each key encoded by the owner named. No answer within
 the jar's describe bound falls back to the group in front, and the event log
 says so. Input is held only while the flags are on or the replay runs: once
 the pane has replayed to where the jar was, flags that were off there, or are
-off now, drop the question and the wait. A confirmed file-pipe waits in the
+off now, drop the question and the wait. A paste waits for that replay
+whatever the flags say, and what is sent after it waits behind it: only then
+does the pane know whether the program asked for pastes to be marked, and a
+shell sent a paste without its marks runs its lines (#2607). A confirmed file-pipe waits in the
 same queue, and a tab taken back again hands what it held, through its
 stand-in, to the next pane.
 

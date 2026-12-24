@@ -445,9 +445,9 @@ pub enum PaneInput {
     /// own variant so nothing that reads a typed key (prompt tracking, an
     /// interrupt, a blocked agent's answer) takes a release for one.
     KeyRelease(KeyEvent),
-    /// Text tracking commits only after the child input queue accepts the paste.
+    /// Marked as a paste when the child asked for that. Text tracking commits
+    /// only after the child input queue accepts the paste.
     Paste {
-        bytes: Vec<u8>,
         text: String,
     },
     /// Large file content explicitly confirmed for this exact recipient.
@@ -467,7 +467,8 @@ impl PaneInput {
     /// Deliver to `pane` via the matching write path.
     pub(crate) fn send_to(&mut self, pane: &mut Pane) -> Result<()> {
         match self {
-            Self::Bytes(bytes) | Self::Paste { bytes, .. } => pane.send_bytes(bytes),
+            Self::Bytes(bytes) => pane.send_bytes(bytes),
+            Self::Paste { text } => pane.send_paste(text),
             Self::ConfirmedPipe { bytes, .. } => pane.send_confirmed_pipe(std::mem::take(bytes)),
             Self::Key(key) | Self::KeyRelease(key) => pane.send_key(*key),
             Self::Paths(paths) => {
@@ -482,12 +483,7 @@ impl PaneInput {
             Self::Prompt(text) => {
                 // Fresh, for the reason `Paths` reads it fresh.
                 let cwd = pane.process_id().and_then(crate::proc_cwd::cwd_for_pid);
-                let text = text.render(cwd.as_deref());
-                let bytes = super::key_dispatch::paste_bytes_for_pane(
-                    &text,
-                    pane.bracketed_paste_enabled(),
-                );
-                pane.send_bytes(&bytes)
+                pane.send_paste(&text.render(cwd.as_deref()))
             }
         }
     }

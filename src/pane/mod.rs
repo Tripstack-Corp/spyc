@@ -37,6 +37,7 @@ pub mod jar;
 mod kitty;
 mod launch;
 pub mod launch_env;
+pub mod paste;
 pub mod pty_host;
 mod scroll;
 mod send;

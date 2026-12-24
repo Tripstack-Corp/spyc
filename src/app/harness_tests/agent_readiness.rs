@@ -1114,8 +1114,7 @@ fn ordinary_input_keeps_a_working_report() {
             PaneInput::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
             PaneInput::Bytes(b"\x1b[A".to_vec()),
             PaneInput::Paste {
-                bytes: b"\x1b\x03".to_vec(),
-                text: "paste".into(),
+                text: "\x1b\x03".into(),
             },
         ] {
             report(&mut app, "working");

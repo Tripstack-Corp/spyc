@@ -7,6 +7,11 @@
 //! submits its prompt. The loop goes on drawing meanwhile. The wait is the
 //! jar's own describe bound; past it the pane takes the group in front, as it
 //! does with no answer, and says so for the event log.
+//!
+//! A paste waits for the replay too, and what follows it waits behind it:
+//! whether the program asked for pastes to be marked is known once the pane
+//! has read up to where its jar was, and a shell handed a paste without its
+//! marks runs its lines (#2607).
 
 use super::{Pane, input, preview_bytes};
 
@@ -14,6 +19,8 @@ use super::{Pane, input, preview_bytes};
 pub(super) enum Held {
     Key(crossterm::event::KeyEvent),
     Bytes(Vec<u8>),
+    /// A paste's text, marked by the program's mode as it goes.
+    Paste(String),
     /// A confirmed file-pipe's payload.
     Pipe(Vec<u8>),
 }
@@ -43,6 +50,17 @@ impl Pane {
             return Ok(());
         }
         self.send_bytes_now(bytes)
+    }
+
+    /// Paste `text`, in bracketed-paste markers when the child has the mode on;
+    /// held, in order, while a taken-back tab awaits its jar's answer or has
+    /// yet to read the replay that says the mode.
+    pub fn send_paste(&mut self, text: &str) -> anyhow::Result<()> {
+        if self.holding() || !self.host.replay_ended() {
+            self.held_input.0.push(Held::Paste(text.to_owned()));
+            return Ok(());
+        }
+        self.send_paste_now(text)
     }
 
     /// Deliver the payload of a confirmed file-pipe prompt through the same
@@ -110,6 +128,12 @@ impl Pane {
         Ok(())
     }
 
+    /// [`Self::send_paste`], now.
+    fn send_paste_now(&mut self, text: &str) -> anyhow::Result<()> {
+        let bytes = super::paste::paste_bytes_for_pane(text, self.bracketed_paste_enabled());
+        self.send_bytes_now(&bytes)
+    }
+
     /// [`Self::send_bytes`], now.
     fn send_bytes_now(&mut self, bytes: &[u8]) -> anyhow::Result<()> {
         if crate::key_trace::is_enabled() {
@@ -123,24 +147,40 @@ impl Pane {
     }
 
     /// Whether input waits: for the jar's answer, taken first if it has come,
-    /// or on a stand-in for the pane that replaces it.
+    /// behind a paste, or on a stand-in for the pane that replaces it.
     fn holding(&mut self) -> bool {
         self.settle_kitty_answer();
-        self.holds_input || self.kitty_answer_pending()
+        self.holds_input || self.kitty_answer_pending() || self.paste_waits()
+    }
+
+    /// Whether a paste is held that the replay, not yet read, says how to send.
+    fn paste_waits(&self) -> bool {
+        !self.host.replay_ended()
+            && self
+                .held_input
+                .0
+                .iter()
+                .any(|h| matches!(h, Held::Paste(_)))
     }
 
     /// Take the jar's answer if it has come, or drop it once moot, and with
-    /// none awaited send what was held, in the order it came. A stand-in holds
-    /// what it was handed for the pane that replaces it, and sends nothing.
+    /// none awaited, nor a paste's replay, send what was held, in the order it
+    /// came. A stand-in holds what it was handed for the pane that replaces it,
+    /// and sends nothing.
     pub(super) fn settle_kitty_answer(&mut self) {
         self.take_kitty_answer();
-        if self.starting || self.kitty_answer_pending() || self.held_input.0.is_empty() {
+        if self.starting
+            || self.kitty_answer_pending()
+            || self.held_input.0.is_empty()
+            || self.paste_waits()
+        {
             return;
         }
         for held in std::mem::take(&mut self.held_input).0 {
             let sent = match held {
                 Held::Key(key) => self.send_key_now(key),
                 Held::Bytes(bytes) => self.send_bytes_now(&bytes),
+                Held::Paste(text) => self.send_paste_now(&text),
                 Held::Pipe(bytes) => self.host.write_confirmed_pipe(bytes),
             };
             if let Err(e) = sent {
