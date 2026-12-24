@@ -259,7 +259,7 @@ fn decompressed<'a>(
     })
 }
 
-/// Re-extract only the members whose staged copies have gone missing.
+/// Re-extract those of the members `wanted` whose staged copies have gone missing.
 ///
 /// Staging is a cache in a user-writable directory, and things outside spyc remove
 /// files from it — a backup or indexing daemon reaping macOS AppleDouble (`._*`)
@@ -278,6 +278,7 @@ pub fn restage_missing(
     mut file: &File,
     index: &super::ArchiveIndex,
     staging_root: &Path,
+    wanted: impl Fn(&str) -> bool,
     cap: usize,
 ) -> Result<usize> {
     file.seek(SeekFrom::Start(0))?;
@@ -303,7 +304,8 @@ pub fn restage_missing(
         // Asked of the index rather than derived from the name: `staging_rel` is
         // what a reader looks under, and only the entry knows its case rank. A
         // member the index doesn't hold has no reader to satisfy.
-        let Some(entry_in_index) = index.get(&clean.inner) else {
+        let entry_in_index = index.get(&clean.inner);
+        let Some(entry_in_index) = entry_in_index.filter(|entry| wanted(&entry.inner)) else {
             continue;
         };
         let staged = entry_in_index.staging_rel();

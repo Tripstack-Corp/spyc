@@ -247,26 +247,29 @@ pub fn once_looked(then: impl FnOnce() + 'static) {
 /// which is a cache: something outside spyc can remove a file from it, and then
 /// the archive could never be written again. The container still holds those
 /// bytes, so refill what's gone before writing — never overwriting a staged copy
-/// that's there, since an edited one is the change being written.
+/// that's there, since an edited one is the change being written, and never one
+/// of a member the write leaves out: a file there would be a save of it.
 fn refill_staging(
     index: &ArchiveIndex,
     original: &File,
     steps: &[RepackStep],
     staging_root: &Path,
 ) -> Result<()> {
-    let missing = steps.iter().any(|step| match &step.source {
-        StepSource::Archived { inner } => index.get(inner).is_some_and(|entry| {
+    let missing = steps.iter().filter_map(|step| match &step.source {
+        StepSource::Archived { inner } => index.get(inner).filter(|entry| {
             matches!(entry.locator, Locator::Staged)
                 && !staging_root.join(entry.staging_rel()).exists()
         }),
-        StepSource::Staging { .. } => false,
+        StepSource::Staging { .. } => None,
     });
-    if missing {
+    let missing: std::collections::HashSet<&str> = missing.map(|e| e.inner.as_str()).collect();
+    if !missing.is_empty() {
         read::restage_missing(
             index.source(),
             original,
             index,
             staging_root,
+            |inner| missing.contains(inner),
             index.entries.len().saturating_add(1024),
         )
         .context("refilling the staging tree from the archive")?;

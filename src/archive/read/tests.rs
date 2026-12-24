@@ -1601,6 +1601,7 @@ fn a_refill_puts_a_case_ranked_member_back_where_its_reader_looks() {
         &File::open(&archive).unwrap(),
         &indexed.index,
         &staging,
+        |_| true,
         1000,
     )
     .unwrap();
@@ -1792,6 +1793,7 @@ fn a_refill_after_a_root_swap_looks_in_the_checked_root() {
             &File::open(&archive).unwrap(),
             &indexed.index,
             &staging,
+            |_| true,
             1000,
         )
     })
