@@ -65,6 +65,9 @@ struct Answered {
     refused: Option<(u16, String)>,
     /// The last pair answered: its second ping, and the refusal between.
     last: Option<(u64, Option<(u16, String)>)>,
+    /// How many pairs have been answered.
+    #[cfg(test)]
+    done: u64,
     /// No answer will come: the connection, or the program, has ended.
     ended: bool,
 }
@@ -95,6 +98,10 @@ impl Answers {
                 answered.open = false;
                 let refused = answered.refused.take();
                 answered.last = Some((n, refused));
+                #[cfg(test)]
+                {
+                    answered.done += 1;
+                }
             } else {
                 answered.open = true;
                 answered.refused = None;
@@ -113,6 +120,12 @@ impl Answers {
             answered.refused = Some((reason, why.to_owned()));
         }
         answered.open
+    }
+
+    /// How many pairs the jar has answered.
+    #[cfg(test)]
+    pub(in crate::pane::jar) fn pairs_answered(&self) -> u64 {
+        self.lock().done
     }
 
     /// No more answers will come.

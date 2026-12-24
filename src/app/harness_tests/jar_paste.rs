@@ -1,4 +1,6 @@
-//! A paste into a tab being taken back from its jar (#2607). Whether the
+//! Input as a tab is taken back from its jar.
+//!
+//! A paste (#2607). Whether the
 //! program asked for pastes to be marked (bracketed paste) is known once the
 //! pane has read what the jar replays; a paste sent before that without its
 //! marks would have a shell run its lines as commands.
@@ -127,4 +129,37 @@ fn a_paste_before_the_replay_is_read_goes_unmarked_to_a_program_that_asked_for_n
         sent_before_the_replay(b"ready", "one\ntwo\n"),
         "one\ntwo\nk"
     );
+}
+
+/// #2608: a key went as the jar's connection ended, and nothing says whether
+/// the program read it. As the tab is taken back, spyc says so.
+#[test]
+fn a_key_that_may_be_lost_is_said_as_the_tab_is_taken_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        let jar = taken_back(&mut app, 0);
+        jar.hold_answers();
+        type_into(&mut app, b"k");
+        loop {
+            match jar.heard_for("the key") {
+                Heard::Frame(Msg::Input { bytes }) if bytes == b"k" => break,
+                Heard::Frame(_) => {}
+                Heard::Closed => panic!("the connection closed before the key"),
+            }
+        }
+        jar.vanish();
+        eventually("the tab's lease lapsed", || {
+            // The pane alone is drained: the loop's drain says the note too.
+            let tab = tabs(&mut app).active_mut();
+            tab.drain_output();
+            tab.lease_lapsed()
+        });
+        assert!(app.retake_lapsed_tabs(), "the tab is taken back");
+        let said = app.flash_text().unwrap_or_default();
+        assert!(
+            said.contains("may not have reached the program"),
+            "spyc said: {said:?}"
+        );
+    });
 }

@@ -505,6 +505,75 @@ mod checks {
         );
     }
 
+    /// A paste the jar took the first frame of never goes again from its start,
+    /// though its second surely never went: the tab says where it was cut.
+    #[test]
+    fn a_paste_cut_as_its_jar_goes_never_goes_again_from_its_start() {
+        use super::super::fake::{Heard, host_in_fake_jar};
+        use spyc_jar::proto::Msg;
+        let (jar, mut host) = host_in_fake_jar(std::process::id());
+        // The second frame, more than the socket holds, never goes whole.
+        jar.hold_after_answering(1);
+        let paste = bracketed(&lines(2 << 20, b'f'));
+        host.write_confirmed_pipe(paste.clone())
+            .expect("the paste is taken");
+        loop {
+            match jar.heard_for("the paste's first frame") {
+                Heard::Frame(Msg::Input { bytes }) if bytes == paste[..1 << 20] => break,
+                Heard::Frame(_) => {}
+                Heard::Closed => panic!("the connection closed before the paste"),
+            }
+        }
+        let taken = || host.jar_signals().expect("a jar").0.input.pairs_answered();
+        crate::patience::until(
+            "the tab to hear that the first frame was taken",
+            Duration::from_millis(10),
+            || taken() == 1,
+        );
+        jar.vanish();
+        let again = kept_once_it_went(&host);
+        assert!(
+            again.is_empty(),
+            "{} bytes would go again",
+            again.concat().len()
+        );
+        assert_eq!(
+            first_note(&host),
+            format!(
+                "input cut: {} of {} bytes went, then its jar's connection ended",
+                1 << 20,
+                paste.len()
+            )
+        );
+    }
+
+    /// A paste of one frame that never went whole goes again, all of it: the
+    /// jar acts on whole frames alone. So does one the jar refused.
+    #[test]
+    fn a_paste_the_jar_surely_never_took_goes_again_whole() {
+        use super::super::fake::host_in_fake_jar;
+        for refused in [false, true] {
+            let (jar, mut host) = host_in_fake_jar(std::process::id());
+            let paste = bracketed(&lines(900 << 10, b'g'));
+            if refused {
+                jar.refuse_inputs(1, proto::reason::INVALID);
+                jar.hold_after_answering(1);
+            } else {
+                jar.hold();
+            }
+            host.write_confirmed_pipe(paste.clone())
+                .expect("the paste is taken");
+            if refused {
+                assert!(first_note(&host).starts_with("input waits: "));
+            }
+            jar.vanish();
+            assert!(
+                kept_once_it_went(&host).concat() == paste,
+                "the paste was dropped, refused by the jar: {refused}"
+            );
+        }
+    }
+
     /// The next `count` bytes the jar takes, as the `Input` and `Reply` frames
     /// they came in, empty ones aside.
     fn frames_of(jar: &super::super::fake::FakeJar, count: usize) -> Vec<proto::Msg> {
