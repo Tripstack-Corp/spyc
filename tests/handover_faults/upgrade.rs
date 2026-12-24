@@ -199,7 +199,7 @@ fn words_once_owned(world: &World, jars: &[PathBuf], owner: i32) -> Vec<String> 
 /// A spyc started from an install of its own with its tabs, moved into its
 /// session's own jar by `^d`: the spyc installed, the session's socket and
 /// the tabs' jars.
-fn moved_into_its_jar(world: &World) -> (PathBuf, PathBuf, Vec<PathBuf>) {
+pub fn moved_into_its_jar(world: &World) -> (PathBuf, PathBuf, Vec<PathBuf>) {
     let bin = world.root.join("bin");
     std::fs::create_dir(&bin).unwrap();
     let installed = bin.join("spyc");
@@ -232,7 +232,7 @@ pub fn newer_install(installed: &Path) {
 /// note that it started again, in whichever session's log: one that gave its
 /// jar up runs as another session. Whether that jar's socket and lock file
 /// were there as it had.
-fn upgraded_there(world: &World, socket: &Path, own: i32, terminal: &Terminal) -> bool {
+pub fn upgraded_there(world: &World, socket: &Path, own: i32, terminal: &Terminal) -> bool {
     let logs = world.state().join("spyc/events");
     let started = format!("started, pid {own}");
     eventually(

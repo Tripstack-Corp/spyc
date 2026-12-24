@@ -189,3 +189,29 @@ pub(super) fn spyc_runs_by(fields: &[(String, String)], pid: u32) -> bool {
         .any(|(k, v)| k == "program_pid" && *v == program);
     names && !fields.iter().any(|(k, _)| k == "exit")
 }
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::net::UnixListener;
+
+    use super::super::super::test_dir::TestDir;
+    use super::spyc_runs;
+
+    /// #2496: a jar that is there and doesn't say whether it runs its spyc
+    /// hasn't said that the spyc has gone, so what waits for the spyc waits on.
+    /// One that has gone runs none.
+    #[test]
+    fn a_silent_jar_is_not_one_whose_spyc_has_gone() {
+        let dir = TestDir::new("rs");
+        let socket = dir.path().join("SILENT.sock");
+        let listening = UnixListener::bind(&socket).unwrap();
+        let pid = std::process::id();
+        assert!(
+            spyc_runs(&socket, pid),
+            "no answer was taken for a spyc that has gone"
+        );
+        drop(listening);
+        std::fs::remove_file(&socket).unwrap();
+        assert!(!spyc_runs(&socket, pid), "a jar that has gone runs no spyc");
+    }
+}

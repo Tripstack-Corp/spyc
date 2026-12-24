@@ -153,6 +153,35 @@ fn a_shutdown_before_the_detaching_spyc_lets_its_jars_go_says_what_runs_on() {
     shut_down_with_a_spyc_held_at("upgrade.left-loop", |_, own| !alive(own));
 }
 
+/// #2496: asked while the session's spyc is between its images, the shutdown
+/// says it may be restarting and what to do, not that a file isn't there.
+#[test]
+fn a_shutdown_while_the_spyc_restarts_says_so() {
+    let _turn = Turn::take();
+    let (world, go) = World::pausing_spyc_at("upgrade.exec");
+    let (installed, socket, jars) = upgrade::moved_into_its_jar(&world);
+    let own = answered_pid(&socket, "program_pid");
+    wait_owned(&world, &jars, own);
+    upgrade::newer_install(&installed);
+    let terminal = Terminal::attach(&world, &socket);
+    eventually(
+        "spyc draws on the attached terminal",
+        || terminal.text().contains("alpha-files.txt"),
+        || terminal.text(),
+    );
+    terminal.type_keys(b":upgrade\r");
+    let gate = detach_window::hold(&go, "the upgrade stands before its new spyc runs");
+    let (ended, said) = shutdown(&world);
+    assert!(!ended, "{said}");
+    assert!(
+        said.contains("may be restarting") && said.contains("spyc shutdown "),
+        "the shutdown doesn't say the session's spyc may be restarting: {said}"
+    );
+    assert!(!said.contains("No such file"), "{said}");
+    drop(gate);
+    upgrade::upgraded_there(&world, &socket, own, &terminal);
+}
+
 /// Every session's event log.
 fn logs(world: &World) -> Vec<String> {
     std::fs::read_dir(world.state().join("spyc/events"))
