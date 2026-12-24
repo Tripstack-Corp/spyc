@@ -362,6 +362,58 @@ fn a_detach_asks_while_a_stopped_jar_holds_a_paste() {
     });
 }
 
+/// A program quicker than its jar has its terminal empty at every look while
+/// the paste goes through it: the jar here runs for 2 ms in every 32, and
+/// `cat` reads at once what it writes then.
+#[test]
+fn a_reader_whose_terminal_always_looks_empty_is_waited_for() {
+    use rustix::process::{Pid, Signal, kill_process};
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let got = reading_tab(&mut app, dir.path());
+        let facts = super::jar_start::tabs(&mut app).active().host.jar_facts();
+        let pid = |p: Option<crate::pane::jar::JarProcess>| {
+            Pid::from_raw(i32::try_from(p.unwrap().pid).unwrap()).unwrap()
+        };
+        let (jar, cat) = (pid(facts.process), pid(facts.program()));
+        let paste = [long_paste(), long_paste()].concat();
+        // Nothing is read until the jar holds it all.
+        kill_process(cat, Signal::STOP).unwrap();
+        type_into(&mut app, &paste);
+        eventually("the jar has the paste", || {
+            let host = &super::jar_start::tabs(&mut app).active().host;
+            !host.input_writing()
+        });
+        let ms = std::time::Duration::from_millis;
+        kill_process(jar, Signal::STOP).unwrap();
+        kill_process(cat, Signal::CONT).unwrap();
+        let pulses = std::thread::spawn(move || {
+            for _ in 0..40 {
+                kill_process(jar, Signal::STOP).unwrap();
+                std::thread::sleep(ms(30));
+                kill_process(jar, Signal::CONT).unwrap();
+                std::thread::sleep(ms(2));
+            }
+        });
+        std::thread::sleep(ms(50));
+        let before = read_so_far(&got);
+        let mut said = Vec::new();
+        app.wait_for_reads(&mut said);
+        let read = read_so_far(&got);
+        pulses.join().unwrap();
+        end(&mut app);
+        let said = String::from_utf8(said).unwrap();
+        assert!(before < paste.len() / 2, "premise: {before} read already");
+        // What `cat` has read it may still be writing.
+        assert!(
+            paste.len() - read <= 128 << 10,
+            "left with {read} of {} bytes read: {said:?}",
+            paste.len()
+        );
+    });
+}
+
 /// One that reads nothing is left, and named.
 #[test]
 fn a_program_left_with_input_unread_is_named() {
