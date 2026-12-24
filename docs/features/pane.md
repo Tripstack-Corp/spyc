@@ -655,8 +655,8 @@ match is overlaid with a 1- or 2-letter label.
 - **`q` / `Esc`** — exit without action
 
 `^a u` labels the live pane, so leave the `^a v` scrollback with
-`Esc` first. In an agent that scrolls its own full-screen view,
-scroll there and press `^a u`. At the bottom of a
+`Esc` first; spyc says so if you don't. In an agent that scrolls its own
+full-screen view, scroll there and press `^a u`. At the bottom of a
 codex or agy pane it leaves out the agent's input box and footer, and an
 approval dialog on screen, so a draft you're typing gets no labels.
 

@@ -584,6 +584,7 @@ mod projects_reopen;
 mod projects_switcher;
 mod prompt_nudge;
 mod prompt_templates;
+mod quick_select;
 mod restart_resume;
 mod restore_prompts;
 mod second_commander;
