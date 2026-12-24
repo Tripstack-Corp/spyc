@@ -14,6 +14,9 @@ use super::{MAX_SESSIONS, Manifest, kept_from_the_prune, parse_manifest};
 /// What a session file holds, as the prune weighs it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Holds {
+    /// Nothing, since the file went after it was listed: another spyc's prune
+    /// or quit removed it.
+    Gone,
     /// Nothing a restore would bring back but a directory, nor a name the
     /// user gave: spyc makes no file for a directory alone.
     Nothing,
@@ -77,18 +80,20 @@ fn prune_sparing(
     spared: impl Fn(&Path) -> bool,
     holds: impl Fn(&Path) -> Holds,
 ) -> Vec<PathBuf> {
-    let excess = files.len().saturating_sub(max);
-    if excess == 0 {
+    if files.len() <= max {
         return Vec::new();
     }
+    let mut there = files.len();
     let (mut empty, mut counted) = (Vec::new(), Vec::new());
     for (path, written) in files {
         match holds(&path) {
+            Holds::Gone => there -= 1,
             Holds::Nothing => empty.push((path, written)),
             Holds::Tasks if path == keep || spared(&path) => {}
             Holds::Tasks | Holds::More => counted.push((path, written)),
         }
     }
+    let excess = there.saturating_sub(max);
     let over = counted.len().saturating_sub(max);
     let first = |mut files: Vec<(PathBuf, SystemTime)>, n: usize| {
         files.retain(|(path, _)| path != keep);
@@ -104,16 +109,18 @@ fn prune_sparing(
 
 /// Whether the session file at `path` holds tasks alone, or nothing.
 pub(super) fn only_tasks(path: &Path) -> bool {
-    holds(path) != Holds::More
+    matches!(holds(path), Holds::Nothing | Holds::Tasks)
 }
 
 /// What the session file at `path` holds. One this build doesn't read whole,
 /// down to a field a later spyc added, may hold what it can't see.
 fn holds(path: &Path) -> Holds {
-    let Some(json) = crate::state::private::read_to_string(path)
-        .ok()
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-    else {
+    let text = match crate::state::private::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Holds::Gone,
+        Err(_) => return Holds::More,
+    };
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else {
         return Holds::More;
     };
     let Some(session) = parse_manifest(json.clone()) else {

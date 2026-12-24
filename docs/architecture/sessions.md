@@ -762,7 +762,9 @@ column was in doesn't count, as spyc makes no file for it either. A session with
 nothing but tasks doesn't count while its spyc runs, since they may end and
 leave it empty; left by a crash, it ranks with the others. A file this build
 doesn't read whole, down to a field a later spyc added, is never taken for
-empty: what it holds can't be seen.
+empty: what it holds can't be seen. One gone since the prune listed it, as
+another spyc's prune removed it, counts for nothing: taken for a session, it cost
+the oldest kept one its place.
 
 A restore that brings back part of a session marks its file
 as just written before it saves the copy, so that save can't take the rest

@@ -402,7 +402,8 @@ spyc auto-saves your workspace on quit and can restore it on startup.
 - A session with nothing in it to bring back, as one whose only background
   task ended by itself, never pushes out one that has something: it goes
   first, once there are more than 20. One with a name you gave it, a tab, a
-  split, picks, a filter or anything else of yours is never taken for empty.
+  split, picks, a filter or anything else of yours is never taken for empty,
+  but for a directory you went to: that alone counts as nothing.
 - A quit leaves no session in the list when background tasks, which it ends or
   which ended before it, are all that session ever had to bring back. One you named or restored, or with
   a second project, a closed one, a tab, a split, picks, a filter or anything
