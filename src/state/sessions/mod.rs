@@ -406,6 +406,15 @@ pub fn saved_for_2x(id: u64) -> Option<u32> {
     manifest::version_2x_restores(&serde_json::from_str(&text).ok()?)
 }
 
+/// Count the session saved under `id` as just saved, its file as it is: the
+/// next save's prune then takes an older one.
+// SPYC-TRAP(session-prune-by-last-save): a restore of part of a session, long
+// unsaved, would lose the rest to the copy's own save (#2540).
+pub fn touch_session(id: u64) -> std::io::Result<()> {
+    let dir = sessions_dir().ok_or(std::io::ErrorKind::NotFound)?;
+    crate::state::private::touch(&dir.join(session_file_name(id)))
+}
+
 /// Whether a restore point is already saved under `id`.
 pub fn session_exists(id: u64) -> bool {
     sessions_dir().is_some_and(|dir| {

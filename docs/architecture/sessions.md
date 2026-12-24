@@ -747,7 +747,9 @@ recently. Ranking the prune by name deleted that file in the same call that
 wrote it, whenever the directory already held `MAX_SESSIONS` newer-named files.
 Nothing reported it, and the quit summary still said "session saved".
 `prune_sparing` ranks by file write time instead, and never selects the file the
-current save just wrote, whatever its timestamp says.
+current save just wrote, whatever its timestamp says. A restore that brings back part of a session marks its file
+as just written before it saves the copy, so that save can't take the rest
+(#2540).
 
 Nor does it select a file whose spyc still runs (`another_spyc_runs`, on the
 file's `pid` and `process_started` read on their own, so a form this build

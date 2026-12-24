@@ -145,6 +145,10 @@ impl App {
         adopted: bool,
     ) {
         let leaves_some = !adopted && claim.0.is_some();
+        // First, or this spyc's own save could prune what the restore left.
+        if leaves_some && let Err(e) = crate::state::sessions::touch_session(read.id) {
+            crate::spyc_debug!("restore: the session it left part of isn't touched: {e:#}");
+        }
         // Saved before the claim goes, so whoever wins it next reads the copy.
         let saved = self.save_what_a_restore_kept(leaves_some);
         if !(leaves_some && saved) {
