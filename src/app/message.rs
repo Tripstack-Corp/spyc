@@ -241,7 +241,7 @@ pub enum Wake {
     /// `ClosedRows`; `apply_worktree_rows` drains it in the pre-recv scan.
     WorktreeRows,
     /// A make menu's Makefile was read (`Effect::ReadMakefile`) and landed on
-    /// `runtime.make_results`. Payloadless, same shape as `ClosedRows`;
+    /// `runtime.makefile_reads`. Payloadless, same shape as `ClosedRows`;
     /// `apply_makefile_reads` drains it in the pre-recv scan.
     Makefile,
     /// A `:pane-info` read (`Effect::ReadPaneInfo`) landed on its project's

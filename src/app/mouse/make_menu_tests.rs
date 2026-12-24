@@ -91,7 +91,7 @@ fn land_the_read(app: &mut App, fx: Vec<Effect>) {
     let (mut terminal, fg) = terminal_and_foreground();
     app.run_effects(fx, &mut terminal, &fg);
     let mut patience = crate::patience::Patience::new("the Makefile read to land");
-    while app.runtime.make_results.is_empty() {
+    while app.runtime.makefile_reads.results.is_empty() {
         patience.tick(String::new);
         std::thread::sleep(Duration::from_millis(5));
     }
