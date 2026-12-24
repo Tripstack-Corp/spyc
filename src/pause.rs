@@ -14,6 +14,7 @@
 //! `detach.jar-starting` (`^d`) and `move.jar-starting` (`:detach project`,
 //! `:detach tab`) before the jar starts, and `move.jar-started` once it
 //! runs, before this spyc hears so and lets anything go;
+//! `detach.says`, a `^d` done and its line still to print (#2529);
 //! `foreground.spawned`, a foreground child (`$`, the editor) started and
 //! spyc's own hand-over of the terminal to it still to come (#2136);
 //! `upgrade.left-loop`, the loop ended (an `:upgrade` in place among the

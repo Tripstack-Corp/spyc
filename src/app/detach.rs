@@ -589,6 +589,7 @@ impl App {
                 )
             });
         }
+        crate::pause::at("detach.says");
         println!("[detached from {name}: `spyc attach {name}` brings it back]");
         Ok(())
     }
