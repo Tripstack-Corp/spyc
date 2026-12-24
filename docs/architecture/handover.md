@@ -183,7 +183,7 @@ doesn't carry. A `report_status` that lands while the jar starts reaches this
 spyc after the save the jar's spyc restores, so that spyc shows the status
 saved at `^d` until the agent reports again; refusing the report would lose
 it as surely. And the spyc in the jar keeps the pid of the spyc it took the
-session from (`--handed-over-by`, `TOOK_OVER_FROM` in `pane::jar::take`) for
+session from (`--handed-over-by`, `TOOK_OVER_FROM` in `take/givers.rs`) for
 its whole life: a jar whose owner has that pid is waited for, on the jar's
 word, rather than named as another spyc's. Once that spyc has gone, this
 matters only if its pid comes back as another spyc's that owns a jar, and
