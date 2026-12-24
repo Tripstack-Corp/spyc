@@ -722,3 +722,41 @@ fn a_pick_that_asks_again_reads_the_sessions_off_the_loop() {
         assert_eq!(read, 0, "every saved session was read on the loop");
     });
 }
+
+/// #2142: what a restore left may be a closed project's tabs alone, which it
+/// counts too.
+#[test]
+fn a_restore_counts_the_closed_projects_tabs_it_left() {
+    in_a_home(|dir| {
+        let jar = dir.join("one.sock");
+        let tabs = || {
+            vec![crate::state::sessions::SavedTab {
+                program_state: crate::state::sessions::SavedProgramState::Running,
+                ..elsewhere::tab("cat", crate_root(), "pane-0", &jar)
+            }]
+        };
+        let left = elsewhere::save_here(1, "LEFT_FOR_LATER", crate_root(), tabs());
+        edit_json(&left, |json| {
+            let mut closed = json["projects"][0].clone();
+            closed["id"] = serde_json::to_value(state::ProjectId::new()).unwrap();
+            json["closed_projects"] = serde_json::json!([{ "closed_secs": 1, "project": closed }]);
+            json["projects"][0]["tabs"] = serde_json::json!([]);
+        });
+        let holder = elsewhere::save_here(2, "HOLDER", crate_root(), tabs());
+        let live = std::os::unix::process::parent_id();
+        edit_json(&holder, |json| {
+            json["pid"] = live.into();
+            json["process_started"] = super::super::manifest_v2::started_at(live).into();
+        });
+        let mut app = App::test_app(dir.to_path_buf());
+        let _ = app.restore_session(&record(1));
+        assert!(restored(&app), "premise: the session was restored");
+        let said = app.flash_text().unwrap_or_default().to_owned();
+        assert!(
+            said.contains(&format!(
+                "; 1 tab(s) of closed projects left to HOLDER (pid {live}), still running there"
+            )),
+            "the restore doesn't say what it left: {said:?}"
+        );
+    });
+}
