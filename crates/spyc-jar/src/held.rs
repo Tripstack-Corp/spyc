@@ -257,9 +257,9 @@ fn reap(held: &Held) {
                     let programs = held.program_pid == 0
                         || u32::try_from(pid).is_ok_and(|p| p == held.program_pid);
                     let (kind, line) = if programs {
-                        (Kind::ProgramEnd, crate::record::program_ended(pid, status))
+                        (Kind::ProgramEnd, crate::record::program_ended(pid, status.into()))
                     } else {
-                        let how = crate::record::ended(status);
+                        let how = crate::record::ended(status.into());
                         (Kind::Note, format!("another child, pid {pid}, {how}"))
                     };
                     crate::record::note(socket, kind, &line);

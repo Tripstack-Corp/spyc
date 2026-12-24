@@ -157,26 +157,62 @@ pub(crate) fn note(socket: &Path, kind: Kind, line: &str) {
     let _ = log.write_all(text.as_bytes());
 }
 
-/// The record's line for program `pid`'s end, `status` as `waitpid` gave it.
-pub(crate) fn program_ended(pid: i32, status: rustix::process::WaitStatus) -> String {
-    format!("its program, pid {pid}, {}", ended(status))
+/// How a program ended, the same whether its status was read by reaping it
+/// or before (`waitid` with `NOWAIT`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ended {
+    /// It exited with this code, 0 to 255.
+    Code(i32),
+    /// This signal ended it.
+    Signal { number: i32, core: bool },
+    /// Neither: the status, or `waitid`'s reason, as the system gave it.
+    Other(i32),
 }
 
-/// How a process ended, from its `waitpid` status: its code, or the signal
-/// that ended it and whether it dumped core.
-pub(crate) fn ended(status: rustix::process::WaitStatus) -> String {
-    match (status.exit_status(), status.terminating_signal()) {
-        (Some(code), _) => format!("exited with code {code}"),
-        (None, Some(signal)) => {
-            // `WCOREDUMP`'s bit, the same on Linux and macOS.
-            let core = if status.as_raw() & 0x80 == 0 {
-                ""
-            } else {
-                ", dumping core"
-            };
-            format!("was ended by signal {signal}{core}")
+impl From<rustix::process::WaitStatus> for Ended {
+    fn from(status: rustix::process::WaitStatus) -> Self {
+        match (status.exit_status(), status.terminating_signal()) {
+            (Some(code), _) => Self::Code(code),
+            (None, Some(number)) => Self::Signal {
+                number,
+                // `WCOREDUMP`'s bit, the same on Linux and macOS.
+                core: status.as_raw() & 0x80 != 0,
+            },
+            _ => Self::Other(status.as_raw()),
         }
-        _ => format!("ended with status {:#x}", status.as_raw()),
+    }
+}
+
+impl From<&rustix::process::WaitIdStatus> for Ended {
+    fn from(status: &rustix::process::WaitIdStatus) -> Self {
+        match (status.exit_status(), status.terminating_signal()) {
+            // macOS gives `waitid` more of what the program passed to
+            // `exit` than `waitpid` keeps: -1 is 255 by every other reading.
+            (Some(code), _) => Self::Code(code & 0xff),
+            (None, Some(number)) => Self::Signal {
+                number,
+                core: status.dumped(),
+            },
+            _ => Self::Other(status.raw_code()),
+        }
+    }
+}
+
+/// The record's line for program `pid`'s end.
+pub(crate) fn program_ended(pid: i32, how: Ended) -> String {
+    format!("its program, pid {pid}, {}", ended(how))
+}
+
+/// How a process ended, in the record's words: its code, or the signal that
+/// ended it and whether it dumped core.
+pub(crate) fn ended(how: Ended) -> String {
+    match how {
+        Ended::Code(code) => format!("exited with code {code}"),
+        Ended::Signal { number, core } => {
+            let core = if core { ", dumping core" } else { "" };
+            format!("was ended by signal {number}{core}")
+        }
+        Ended::Other(status) => format!("ended with status {status:#x}"),
     }
 }
 
@@ -270,6 +306,54 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("spyc-jar-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("a directory");
         dir
+    }
+
+    /// Issue #2083: a jar reads how its program ended before it reaps it,
+    /// and what it reads is what reaping says: the code as a parent sees it
+    /// (a program's `exit(-1)` is 255), or the signal, a core dump with it.
+    #[test]
+    #[expect(clippy::zombie_processes, reason = "`waitpid` reaps it, by its pid")]
+    fn an_end_read_before_the_reap_is_the_one_the_reap_gives() {
+        use rustix::process::{Pid, WaitId, WaitIdOptions, WaitOptions, waitid, waitpid};
+        const AS: &str = "SPYC_JAR_TEST_END_AS";
+        if let Ok(how) = std::env::var(AS) {
+            match how.as_str() {
+                "abort" => std::process::abort(),
+                code => std::process::exit(code.parse().expect("a code")),
+            }
+        }
+        for (how, want) in [
+            ("0", Some(Ended::Code(0))),
+            ("3", Some(Ended::Code(3))),
+            ("-1", Some(Ended::Code(255))),
+            // Whether it dumps core is the machine's to say.
+            ("abort", None),
+        ] {
+            let name = std::thread::current().name().unwrap_or_default().to_owned();
+            let child = std::process::Command::new(std::env::current_exe().expect("this test"))
+                .args(["--exact", &name])
+                .env(AS, how)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .expect("run this test as the program");
+            let pid = Pid::from_child(&child);
+            let seen = waitid(
+                WaitId::Pid(pid),
+                WaitIdOptions::EXITED | WaitIdOptions::NOWAIT,
+            )
+            .expect("waitid")
+            .expect("its status");
+            let (_, reaped) = waitpid(Some(pid), WaitOptions::empty())
+                .expect("waitpid")
+                .expect("its status");
+            let seen = Ended::from(&seen);
+            assert_eq!(seen, Ended::from(reaped), "{how}: read, and reaped");
+            match want {
+                Some(want) => assert_eq!(seen, want, "{how}"),
+                None => assert!(matches!(seen, Ended::Signal { number: 6, .. }), "{seen:?}"),
+            }
+        }
     }
 
     /// #1792, the refuter's round on c86eef869: a failure noted with no

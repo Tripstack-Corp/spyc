@@ -85,3 +85,149 @@ fn a_signal_for_a_program_that_ended_meanwhile_goes_nowhere() {
         "a signal for a program that ended after the jar looked was sent, not refused"
     );
 }
+
+/// Issue #2083: a jar holds its program's pid, unreaped, until it has kept
+/// the program's exit. A signal goes to that pid, or to the group of that
+/// number, while no exit is kept, so a pid let go first could be another
+/// process's by then. The jar stands between the exit's line in its record
+/// and the exit it keeps (`program-noted`): the pid must still be the
+/// program's. Once an owner is told the exit, the program is reaped.
+#[test]
+fn a_programs_pid_stays_held_until_its_exit_is_kept() {
+    let pause = Pause::new(&["program-noted"]);
+    let mut jar = Jar::start_env(&pause.env(), &[], &sh("exit 3"));
+    let at = pause.reached("program-noted");
+    let said = spyc_jar::client::describe(&jar.socket).expect("describe");
+    let record = std::fs::read_to_string(field(&said, "record")).unwrap_or_default();
+    assert!(
+        record.contains("exited with code 3"),
+        "premise: the record says how the program ended: {record:?}"
+    );
+    assert!(
+        said.iter().all(|(k, _)| k != "exit"),
+        "premise: the exit isn't kept yet: {said:?}"
+    );
+    let program: u32 = field(&said, "program_pid").parse().expect("a pid");
+    assert!(
+        running(program),
+        "the program's pid was let go before the jar kept its exit: a signal sent now goes to whoever has the pid"
+    );
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    drop(at);
+    let seen = read_until(&mut owner, true, |s| {
+        s.frames.iter().any(|f| matches!(f, Msg::Exited { .. }))
+    });
+    assert!(
+        seen.frames.contains(&Msg::Exited {
+            code: 3,
+            signaled: false
+        }),
+        "the owner is told the program's exit: {:?}",
+        seen.frames
+    );
+    assert!(
+        !running(program),
+        "the program's exit was told and the program never reaped"
+    );
+}
+
+/// A jar at `point` of ending its program, its owner gone and its linger
+/// run out, whose program ([`test_programs::leaves_a_job_in_its_group`])
+/// ends while it stands there, its exit kept, and leaves a job in its
+/// process group: a signal the jar sends that group once it goes on shows in
+/// the job.
+struct EndedMeanwhile {
+    dir: tempfile::TempDir,
+    jar: Jar,
+    job: nix::unistd::Pid,
+}
+
+impl EndedMeanwhile {
+    /// The jar let go on from `point` and ended, with how many hangups the
+    /// job had taken before it was.
+    fn at(point: &str) -> (Self, usize) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let program = test_programs::leaves_a_job_in_its_group(dir.path());
+        let pause = Pause::new(&[point]);
+        let mut jar = Jar::start_env(
+            &pause.env(),
+            &["--linger-ownerless-ms", "300"],
+            &sh(&program),
+        );
+        let owner = jar.connect(Role::Owner);
+        let read = |name: &str| std::fs::read_to_string(dir.path().join(name)).unwrap_or_default();
+        eventually("the job to listen", || {
+            read("said").contains("ready") && read("job").ends_with('\n')
+        });
+        let job = nix::unistd::Pid::from_raw(read("job").trim().parse().expect("the job's pid"));
+        owner.drop_connection();
+        let at = pause.reached(point);
+        std::fs::write(dir.path().join("go"), "").expect("let the program end");
+        eventually("the jar to keep its program's exit", || {
+            spyc_jar::client::describe(&jar.socket)
+                .is_ok_and(|f| f.iter().any(|(k, _)| k == "exit"))
+        });
+        let mut ended = Self { dir, jar, job };
+        // The terminal's own hangup, as its session's leader went, is in.
+        assert!(
+            ended.job_answers(1),
+            "premise: the job outlives its program"
+        );
+        let hangups = ended.hangups();
+        drop(at);
+        assert!(ended.jar.ended(), "the jar ends, its program gone");
+        (ended, hangups)
+    }
+
+    fn said(&self) -> String {
+        std::fs::read_to_string(self.dir.path().join("said")).unwrap_or_default()
+    }
+
+    fn hangups(&self) -> usize {
+        self.said().lines().filter(|l| *l == "hup").count()
+    }
+
+    /// Whether the job takes its `nth` `SIGUSR1`, or has gone. A shell
+    /// takes the signals it has waiting lowest first, so a hangup sent before
+    /// is noted before.
+    fn job_answers(&self, nth: usize) -> bool {
+        let sent = nix::sys::signal::kill(self.job, nix::sys::signal::Signal::SIGUSR1);
+        let mut patience = Patience::new("the job's answer");
+        while sent.is_ok() && nix::sys::signal::kill(self.job, None).is_ok() {
+            if self.said().lines().filter(|l| *l == "usr1").count() >= nth {
+                return true;
+            }
+            patience.tick(|| self.said());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        false
+    }
+}
+
+/// Issue #2083: a jar that ends its program once its linger has run out
+/// sends the hangup only while it holds the program's pid. The program ends
+/// just before (`end-begins`), its exit kept and its pid let go, so the
+/// hangup must go nowhere.
+#[test]
+fn a_program_that_ended_as_its_linger_ran_out_is_sent_no_hangup() {
+    let (ended, before) = EndedMeanwhile::at("end-begins");
+    assert!(ended.job_answers(2), "the job a program left was killed");
+    assert_eq!(
+        ended.hangups(),
+        before,
+        "a hangup went to the group of a program that had ended and been reaped"
+    );
+}
+
+/// Issue #2083: nor is the kill sent, that a program gets two seconds after
+/// the hangup, when it ended between the jar's last look and the kill
+/// (`end-kills`).
+#[test]
+fn a_program_that_ended_in_its_grace_is_sent_no_kill() {
+    let (ended, _) = EndedMeanwhile::at("end-kills");
+    assert!(
+        ended.job_answers(2),
+        "a kill went to the group of a program that had ended and been reaped"
+    );
+}
