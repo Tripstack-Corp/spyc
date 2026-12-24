@@ -614,3 +614,27 @@ fn reconnect(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::detaches;
+
+    /// `^\` detaches alone, or last of the first read, and never as part of a
+    /// paste, whole, or cut before its end's mark.
+    #[test]
+    fn only_a_typed_detach_key_detaches() {
+        for (keys, first, ends) in [
+            (&b"\x1c"[..], false, true),
+            (b"\x1c", true, true),
+            (b"jk\x1c", true, true),
+            (b"jk\x1c", false, false),
+            (b"\x1cjk", true, false),
+            (b"\x1b[200~a paste\x1c", true, false),
+            (b"\x1b[200~a\x1cb\x1b[201~", true, false),
+            (b"\x1b[200~a paste\x1b[201~\x1c", true, true),
+            (b"\x1b[200~a\x1b[201~\x1b[200~b\x1c", true, false),
+        ] {
+            assert_eq!(detaches(keys, first), ends, "{keys:?}, first: {first}");
+        }
+    }
+}
