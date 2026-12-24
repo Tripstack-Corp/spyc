@@ -56,7 +56,8 @@
 //!
 //! A session whose spyc ends with no quit of its own, a crash or a panic,
 //! ends its jar; its tabs' jars run on, and `spyc attach`, its terminal given
-//! back, says that `spyc -r` brings the session back (`ended_hint`).
+//! back, says that the session ended and that `spyc -r` brings it back
+//! (`session_over`).
 //!
 //! The terminal's SSH agent goes with it: `spyc attach` names it, and the
 //! session's spyc points its tabs there (`pane::ssh_agent`).
@@ -189,8 +190,13 @@ pub fn run(name: Option<&str>, force: bool) -> anyhow::Result<()> {
     // crashed): its jar, holding only the exit, ends too. Judged on evidence:
     // the jar's lock, or the spyc it ran gone by its start time.
     if session_ended(&chosen.socket) || spyc.is_some_and(gone) {
+        // A spyc that quits, or whose session moves into another, forgets the
+        // token first, and says on this terminal what became of the session.
+        let died = super::session::token_of(&chosen.socket).as_deref() == Some(token.as_slice());
         super::session::forget_this_token(&chosen.socket, &token);
-        eprintln!("spyc: {}", session_over(&chosen.name));
+        if let Some(said) = session_over(&chosen.name, died) {
+            eprintln!("spyc: {said}");
+        }
     }
     attached
 }
@@ -205,10 +211,16 @@ fn displaced(name: &str) -> String {
     )
 }
 
-/// That the session `name` ended, and what its tabs still run (`ended_hint`).
-fn session_over(name: &str) -> String {
-    let hint = ended_hint(name).map_or_else(String::new, |hint| format!("; {hint}"));
-    format!("the session {name} ended{hint}")
+/// What a terminal is left saying of the session `name` it showed: that it
+/// ended, when its spyc `died` and couldn't say so (#2008), and what its tabs
+/// still run (`ended_hint`).
+fn session_over(name: &str, died: bool) -> Option<String> {
+    let hint = ended_hint(name);
+    if !died {
+        return hint;
+    }
+    let hint = hint.map_or_else(String::new, |hint| format!("; {hint}"));
+    Some(format!("the session {name} ended{hint}"))
 }
 
 /// `e`, why `spyc attach` of the session `name` ends before it attaches,
