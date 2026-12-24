@@ -155,8 +155,8 @@ pub(super) struct Runtime {
     /// Where sessions' own jars are, for `:name` to refuse a name another
     /// session goes by. `None` in the test harness.
     pub(super) sessions_dir: Option<std::path::PathBuf>,
-    /// The own jar's attaches the loop has set the terminal up for.
-    pub(super) attaches_seen: u64,
+    /// The own jar's attach the loop has set the terminal up for.
+    pub(super) attach: super::own_screen::Attach,
     /// How many times spyc has been continued (`SIGCONT`), counted by its
     /// signal thread, and how many the loop has taken the terminal back for.
     pub(super) continues: std::sync::Arc<std::sync::atomic::AtomicU64>,
@@ -521,7 +521,7 @@ impl Runtime {
             pane_wake_tx: None,
             own_jar: None,
             sessions_dir: None,
-            attaches_seen: 0,
+            attach: super::own_screen::Attach::default(),
             continues: std::sync::Arc::default(),
             continues_seen: 0,
             ssh: TabAgent::here(),

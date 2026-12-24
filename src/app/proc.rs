@@ -758,7 +758,7 @@ impl super::App {
         // The first terminal may have attached before spyc heard the jar, so
         // whether one is attached is what the log follows, as well as each
         // new attach.
-        let new_client = attached && attaches != self.runtime.attaches_seen;
+        let new_client = attached && attaches != self.runtime.attach.seen;
         if attached && (new_client || !self.runtime.terminal_noted) {
             let (cols, rows) = crossterm::terminal::size().unwrap_or_default();
             self.state
@@ -772,7 +772,7 @@ impl super::App {
         if !new_client {
             return settled;
         }
-        self.runtime.attaches_seen = attaches;
+        self.runtime.attach.seen = attaches;
         self.follow_attached_agent();
         if let Some(jar) = &self.runtime.own_jar {
             jar.follow_terminal();
@@ -788,6 +788,7 @@ impl super::App {
                 .state
                 .flash_error(format!("the terminal that attached: {e:#}")),
         }
+        self.mark_own_screen(terminal);
         self.set_shift_esc(crate::terminal::keyboard_enhancement_supported());
         // Read after the probe: its reply came through the client after the
         // client named its terminal.
@@ -918,7 +919,7 @@ impl super::App {
         self.runtime
             .own_jar
             .as_ref()
-            .is_none_or(|jar| jar.attached() && jar.attaches() == self.runtime.attaches_seen)
+            .is_none_or(|jar| jar.attached() && jar.attaches() == self.runtime.attach.seen)
     }
 }
 

@@ -433,7 +433,9 @@ left says so. `spyc attach` needs a terminal: `ssh HOST spyc attach` gives it no
 `ssh -t HOST spyc attach`. Over SSH, `ServerAliveInterval 30` for that host in your `~/.ssh/config` keeps an idle connection from
 being dropped. From inside spyc,
 a pane or a shell spyc started, `spyc attach` refuses, since the session would show inside
-one of its own panes; `spyc attach --force` attaches anyway. Your tabs reach the SSH agent
+one of its own panes; `spyc attach --force` attaches anyway. A terminal that turns out to be a
+tab of the very session it attached to, as through `ssh localhost`, is detached again and
+says so. Your tabs reach the SSH agent
 of the terminal attached now: after you attach from a new SSH login, an agent's `git push`
 uses that login's agent, though the program started under another. A tab spyc can't give its
 own way to the agent, as where the path would be too long for a socket's, gets a flash saying

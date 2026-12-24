@@ -215,8 +215,9 @@ impl App {
         if pane_draw {
             ctx.draw.mark(pane_reason);
         }
-        // A tab whose jar ended its lease is taken back (`pane_starts`).
-        if self.retake_lapsed_tabs() {
+        // A tab that shows this session's own screen (`own_screen`), and one
+        // whose jar ended its lease, taken back (`pane_starts`).
+        if self.let_own_screen_go(terminal) | self.retake_lapsed_tabs() {
             ctx.draw.mark(3);
         }
 
