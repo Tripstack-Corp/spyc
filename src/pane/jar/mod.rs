@@ -95,6 +95,8 @@ mod fake_tests;
 #[cfg(test)]
 mod guard_tests;
 #[cfg(test)]
+mod half_frame_tests;
+#[cfg(test)]
 mod input_tests;
 #[cfg(test)]
 mod input_upgrade_tests;
