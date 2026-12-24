@@ -120,7 +120,12 @@ pub fn written(
     spyc.wait_drawn(&dirs.mark());
     eventually("the cursor is on the archive", || dirs.context_shows(name));
     spyc.type_keys(b"\r");
-    eventually("the archive is entered", || dirs.context_shows("a.txt"));
+    patience::until_seen(
+        "the archive is entered",
+        Duration::from_millis(50),
+        || dirs.context_shows("a.txt"),
+        || format!("the terminal was sent:\n{:?}", spyc.text()),
+    );
     if [ZIP, TAR].contains(&name) {
         spyc.type_keys(b"\r");
         eventually("a.txt is extracted", || extracted(dirs, "a.txt").is_some());
