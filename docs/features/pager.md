@@ -96,7 +96,8 @@ highlighting on modified lines — every changed region is marked, so an
 unchanged token between two changed ones is never swept in. `[diff]
 intraline` picks the granularity: `"char"` (default) marks just the
 characters that differ, `"word"` marks the whole changed token the way
-`git --word-diff` does.
+`git --word-diff` does. A submodule shows as the commit it was at and the
+one it's at now, never the uncommitted changes inside it.
 
 - **gd** — diff vs HEAD for the selection (cursor file or picks):
   staged + unstaged + new files, everything different from HEAD
