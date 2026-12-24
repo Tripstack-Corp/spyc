@@ -11,40 +11,50 @@ use super::*;
 /// typed.
 const MARK: &[u8] = b"#";
 
-/// The key writer of a terminal [`Spyc::close_terminal`] closes, dropped with
-/// the terminal in raw mode, as spyc keeps it: its program reads nothing from
+/// The key writer [`Spyc::start_closable`] gives a terminal, dropped as
+/// [`Spyc::close_terminal`] drops it, but with the terminal kept open: a
+/// program there that reads its keys raw, as spyc does, reads nothing from
 /// the drop.
+// `_master` is named for keeping the PTY open; this types through it too.
+#[allow(clippy::used_underscore_binding)]
 #[test]
 fn dropping_a_closable_terminals_key_writer_types_nothing() {
-    use rustix::fs::{Mode, OFlags};
-    let pair = native_pty_system()
-        .openpty(PtySize {
-            rows: 30,
-            cols: 120,
-            pixel_width: 0,
-            pixel_height: 0,
-        })
-        .unwrap();
-    let tty = pair.master.tty_name().expect("the PTY's name");
-    let program = rustix::fs::open(&tty, OFlags::RDWR | OFlags::NOCTTY, Mode::empty()).unwrap();
-    let mut modes = rustix::termios::tcgetattr(&program).unwrap();
-    modes.make_raw();
-    rustix::termios::tcsetattr(&program, rustix::termios::OptionalActions::Now, &modes).unwrap();
-    drop(terminal_keys(&*pair.master, true));
-    // Through a plain copy, which types only this whatever `terminal_keys` does.
-    std::fs::File::from(own_copy(&*pair.master))
-        .write_all(MARK)
-        .unwrap();
-    let mut read = Vec::new();
-    let mut buf = [0u8; 64];
-    while !read.ends_with(MARK) {
-        let n = rustix::io::read(&program, &mut buf).unwrap();
-        assert!(n > 0, "the terminal ended before the mark: {read:02x?}");
-        read.extend_from_slice(&buf[..n]);
-    }
-    let typed = &read[..read.len() - MARK.len()];
+    let _turn = Turn::take();
+    let world = World::new();
+    let (script, read) = (world.root.join("reads-keys"), world.root.join("read"));
+    write_program(
+        &script,
+        format!(
+            "#!/bin/sh\nstty raw -echo\necho reads its keys\nexec cat > '{}'\n",
+            read.display()
+        ),
+    )
+    .unwrap();
+    let home = world.home("ha", 0);
+    let mut a = Spyc::start_closable(&world, &script, (&home, &world.project("alpha")));
+    eventually(
+        "the program reads its keys",
+        || a.text().contains("reads its keys"),
+        || a.tail(),
+    );
+    *a.keys.lock().unwrap() = Box::new(std::io::sink());
+    // Through a plain copy, which types only this whatever the harness's does.
+    let master = own_copy(&**a._master.lock().unwrap().as_ref().unwrap());
+    std::fs::File::from(master).write_all(MARK).unwrap();
+    let mut typed = Vec::new();
+    eventually(
+        "the program reads the mark",
+        || {
+            typed = std::fs::read(&read).unwrap_or_default();
+            typed.ends_with(MARK)
+        },
+        || a.tail(),
+    );
+    typed.truncate(typed.len() - MARK.len());
     assert!(
         typed.is_empty(),
         "dropping the key writer typed {typed:02x?} into the terminal"
     );
+    a.close_terminal();
+    a.exit();
 }
